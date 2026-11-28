@@ -243,16 +243,7 @@ struct SessionNavQueue: View, Equatable {
             session, bots: visibleBots, scopeProfileID: sidebarSnapshot.inputs.profileScopeID)
     }
 
-    /// Opens a chat from any bot. Another bot's chat switches the profile
-    /// first, synchronously, so the scope change cannot replace the resume.
     private func openSession(_ session: HermesSession) {
-        if !sessionPanes.hasOpenSession(session.id, profileID: session.profileID),
-            let profileID = session.profileID, profileID != model.profileScopeID,
-            visibleBots.contains(where: { $0.id == profileID })
-        {
-            onSelectProfile(profileID)
-        }
-        navigationState.selectSession(session.id)
         onSelectSession(session)
     }
 
@@ -933,10 +924,7 @@ struct SessionNavQueue: View, Equatable {
                 updatingSessionVisibilityID: sidebarSnapshot.inputs.updatingSessionVisibilityID,
                 renamingSessionID: sidebarSnapshot.inputs.renamingSessionID,
                 creatingProjectPath: creatingProjectPath,
-                onSelectSession: { session in
-                    navigationState.selectSession(session.id)
-                    onSelectSession(session)
-                },
+                onSelectSession: openSession,
                 onRefresh: {
                     controlCenter.refreshProjectNavigation()
                 },

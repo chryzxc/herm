@@ -34,22 +34,29 @@ extension DockPopover {
             isIssuesActive: fullscreenSurface == .issues,
             onNewConversation: startNewConversation,
             onSelectSession: { session in
-                // A detached conversation lives in its own window: bring that forward and
-                // keep the sidebar on what the main window still shows.
-                if ConversationWindowStore.shared.focus(sessionID: session.id) {
-                    if let shown = model.navigationSessionID {
-                        sessionNavNavigation.selectSession(shown)
-                    } else {
-                        sessionNavNavigation.clearSelection()
+                openSidebarConversation(
+                    focusDetached: { ConversationWindowStore.shared.focus(sessionID: session.id) },
+                    leave: leaveIntegrations,
+                    focusSplit: {
+                        sessionPanes.focusOpenSession(
+                            session.id, profileID: session.profileID ?? workspaceModel.profileScopeID)
+                    },
+                    switchProfile: {
+                        if let profile = session.profileID, profile != workspaceModel.profileScopeID,
+                            botMode.bots.contains(where: { $0.id == profile && !$0.isHidden })
+                        {
+                            botMode.selectProfile(profile)
+                            return changeProfileScope(botMode.selectedProfileID, clearNavigation: false)
+                        }
+                        return nil
+                    },
+                    openTarget: { focused in
+                        sessionNavNavigation.selectSession(session.id)
+                        fullscreenSurface = .conversation
+                        inspectorScope = .session
+                        if !focused { openSessionInWorkspace(session) }
                     }
-                    return
-                }
-                leaveIntegrations {
-                    sessionNavNavigation.selectSession(session.id)
-                    fullscreenSurface = .conversation
-                    inspectorScope = .session
-                    openSessionInWorkspace(session)
-                }
+                )
             },
             onSelectTask: { task in
                 leaveIntegrations {
@@ -279,25 +286,31 @@ extension DockPopover {
                 surface: .global, tab: tab, sessionID: nil, gitHubSection: nil, gitHubItemID: nil))
     }
 
-    func handleProfileScopeChange(_ profileID: String?, reopenConversation: Bool = true) {
+    func handleProfileScopeChange(_ profileID: String?) {
+        switchProfileOnly(
+            { changeProfileScope(profileID) },
+            open: { returningSession in
+                if fullscreenSurface == .conversation { sessionNavNavigation.selectSession(returningSession.id) }
+                openSessionInWorkspace(returningSession)
+            })
+    }
+
+    @discardableResult
+    func changeProfileScope(_ profileID: String?, clearNavigation: Bool = true) -> HermesSession? {
         let normalized = profileID?.trimmingCharacters(in: .whitespacesAndNewlines)
         let selected = normalized?.isEmpty == false ? normalized : nil
         if workspaceModel.profileScopeID == selected, !workspaceModel.profileScopeUnavailable {
             controlCenter.setProjectProfile(selected)
-            return
+            return nil
         }
         sessionPanes.focusWorkspaceConversation()
         let returningSession = workspaceModel.setProfileScope(selected)
         controlCenter.setProjectProfile(selected)
-        sessionNavNavigation.clearSelection()
+        if clearNavigation { sessionNavNavigation.clearSelection() }
         clearSessionSurfaceSelections()
         cachedProjectName = nil
         cachedSessionRepositoryPath = nil
-        // The profile picker reopens its last chat; a tile already names its destination.
-        if reopenConversation, let returningSession {
-            if fullscreenSurface == .conversation { sessionNavNavigation.selectSession(returningSession.id) }
-            openSessionInWorkspace(returningSession)
-        }
+        return returningSession
     }
 
     var fullscreenGlobalControlSurface: some View {
@@ -370,7 +383,7 @@ extension DockPopover {
                         sessionPanes.focusWorkspaceConversation()
                         if let profile = session.profileID, profile != workspaceModel.profileScopeID {
                             botMode.selectProfile(profile)
-                            handleProfileScopeChange(botMode.selectedProfileID, reopenConversation: false)
+                            changeProfileScope(botMode.selectedProfileID)
                         }
                     }
                 ) {

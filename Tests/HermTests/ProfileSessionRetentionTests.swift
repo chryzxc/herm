@@ -96,6 +96,76 @@ private final class ProfileSessionsRPCClient: HermesRPCClientProtocol {
 
 @MainActor
 struct ProfileSessionRetentionTests {
+    @Test func sidebarNamedTargetSkipsRetainedRestoreAndHonorsFocusAndLeave() {
+        var events: [String] = []
+        var detached = false
+        var split = false
+        var canLeave = true
+        func open() {
+            openSidebarConversation(
+                focusDetached: {
+                    events.append("detached")
+                    return detached
+                },
+                leave: { action in
+                    events.append("leave")
+                    if canLeave { action() }
+                },
+                focusSplit: {
+                    events.append("split")
+                    return split
+                },
+                switchProfile: {
+                    events.append("scope-without-restore")
+                    return nil
+                },
+                openTarget: { focused in events.append(focused ? "reveal" : "target") }
+            )
+        }
+        open()
+        #expect(events == ["detached", "leave", "split", "scope-without-restore", "target"])
+        events = []
+        split = true
+        open()
+        #expect(events == ["detached", "leave", "split", "reveal"])
+        events = []
+        detached = true
+        open()
+        #expect(events == ["detached"])
+        events = []
+        detached = false
+        canLeave = false
+        open()
+        #expect(events == ["detached", "leave"])
+    }
+
+    @Test func sidebarSwitchStartsClickedChatButPickerRestoresRetainedChat() async throws {
+        try await withModel { model, _ in
+            model.setProfileScope("bot-b")
+            await settle(model)
+            let retained = HermesSession(
+                id: "retained", profileID: "bot-a", title: "", preview: "", startedAt: nil,
+                messageCount: 0, source: "")
+            let clicked = HermesSession(
+                id: "clicked", profileID: "bot-a", title: "", preview: "", startedAt: nil,
+                messageCount: 0, source: "")
+            model.retainedProfileSessions["bot-a"] = RetainedProfileSessions(
+                sessions: [retained], pinnedSessions: [], historyLoadedAt: Date(), openSession: retained)
+            var starts: [String] = []
+            openSidebarConversation(
+                focusDetached: { false }, leave: { $0() }, focusSplit: { false },
+                switchProfile: { model.setProfileScope("bot-a") },
+                openTarget: { focused in if !focused { starts.append(clicked.id) } }
+            )
+            #expect(starts == ["clicked"])
+            model.setProfileScope("bot-b")
+            model.retainedProfileSessions["bot-a"] = RetainedProfileSessions(
+                sessions: [retained, clicked], pinnedSessions: [], historyLoadedAt: Date(), openSession: retained)
+            switchProfileOnly({ model.setProfileScope("bot-a") }) { starts.append($0.id) }
+            #expect(starts == ["clicked", "retained"])
+        }
+    }
+
     private func withModel(
         _ body: (DockModel, ProfileSessionsRPCClient) async throws -> Void
     ) async throws {

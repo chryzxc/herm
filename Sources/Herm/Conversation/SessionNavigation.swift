@@ -4,6 +4,27 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+@MainActor
+func openSidebarConversation(
+    focusDetached: () -> Bool,
+    leave: (@escaping () -> Void) -> Void,
+    focusSplit: @escaping () -> Bool,
+    switchProfile: @escaping () -> HermesSession?,
+    openTarget: @escaping (Bool) -> Void
+) {
+    guard !focusDetached() else { return }
+    leave {
+        let focused = focusSplit()
+        if !focused { _ = switchProfile() }
+        openTarget(focused)
+    }
+}
+
+@MainActor
+func switchProfileOnly(_ switchScope: () -> HermesSession?, open: (HermesSession) -> Void) {
+    if let returningSession = switchScope() { open(returningSession) }
+}
+
 /// Native panel placement is owned by AppKit, while this state lets the
 /// SwiftUI surface match its silhouette without resetting conversation state.
 final class DockPanelPresentation: ObservableObject {
