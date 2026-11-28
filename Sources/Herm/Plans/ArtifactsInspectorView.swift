@@ -1212,7 +1212,6 @@ struct ArtifactsInspectorView: View {
         )
     }
 
-
     private func refresh(force: Bool) async {
         let manualRefreshID = refreshID
         let automaticID = automaticRefreshID
@@ -1239,7 +1238,10 @@ struct ArtifactsInspectorView: View {
         let invalidatedSessions = Set(changedSession.map { [$0] } ?? [])
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await progress.run() }
-            defer { progress.stop(); group.cancelAll() }
+            defer {
+                progress.stop()
+                group.cancelAll()
+            }
             await scanArtifacts(
                 force: force, generation: generation, manualRefreshID: manualRefreshID,
                 automaticID: automaticID, invalidatedSessions: invalidatedSessions, progress: progress)

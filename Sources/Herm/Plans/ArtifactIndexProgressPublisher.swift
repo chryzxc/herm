@@ -7,7 +7,8 @@ final class ArtifactIndexProgressPublisher {
         let isComplete: Bool
     }
 
-    typealias Prepare = @Sendable (RichArtifactIndex.Snapshot, [ProfileScopedID: Update]) async -> RichArtifactIndex.Snapshot?
+    typealias Prepare =
+        @Sendable (RichArtifactIndex.Snapshot, [ProfileScopedID: Update]) async -> RichArtifactIndex.Snapshot?
 
     private var base: RichArtifactIndex.Snapshot
     private let commit: @MainActor (RichArtifactIndex.Snapshot) -> Void
