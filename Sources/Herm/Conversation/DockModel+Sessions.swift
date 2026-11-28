@@ -305,6 +305,10 @@ extension DockModel {
                 ))
             let owner = SessionComposerDraft.Key(
                 profileID: Self.normalizedProfileID(session.profileID ?? profileScopeID), sessionID: session.id)
+            let recoveryKey = ProfileScopedID(profileID: owner.profileID, resourceID: session.id)
+            backgroundTurnOwners[recoveryKey] = nil
+            inFlightTurnActivityBySessionID[recoveryKey] = nil
+            unconfirmedUserMessagesBySessionID[recoveryKey] = nil
             for pending in pendingSessionSends where pending.owner == owner {
                 cleanupImageAttachments(pending.snapshot.images)
             }
@@ -911,6 +915,11 @@ extension DockModel {
             pendingWorktreeDirectory = nil
         }
         prepareLeavingTranscript()
+        currentTurnRuntimeID = nil
+        currentTurnAdmissionID = nil
+        currentTurnExecutionID = nil
+        currentTurnAuthorityEpoch = nil
+        currentTurnExecutionGeneration = nil
         cacheLeavingTranscript()
         if let sessionStorageID {
             cacheAgentState(for: sessionStorageID)
@@ -1255,7 +1264,10 @@ extension DockModel {
             // Mid-turn messages Hermes has not stored yet stay until it does.
             let pendingUserMessages =
                 sessionStorageID
-                .flatMap { unconfirmedUserMessagesBySessionID.removeValue(forKey: $0) }
+                .flatMap {
+                    unconfirmedUserMessagesBySessionID.removeValue(
+                        forKey: ProfileScopedID(profileID: owningProfileID, resourceID: $0))
+                }
                 .map { Self.missingUserMessages($0, from: restored.messages) } ?? []
             messages = restored.messages + [liveRow].compactMap { $0 }
             let pendingSends = reconcilePendingSends(
@@ -1272,7 +1284,11 @@ extension DockModel {
                 }
             }
             let stashedTurnActivity = sessionStorageID.flatMap {
-                inFlightTurnActivityBySessionID.removeValue(forKey: $0)
+                inFlightTurnActivityBySessionID.removeValue(
+                    forKey: ProfileScopedID(profileID: owningProfileID, resourceID: $0))
+            }
+            if let sessionStorageID {
+                backgroundTurnOwners[ProfileScopedID(profileID: owningProfileID, resourceID: sessionStorageID)] = nil
             }
             if liveRow == nil, (result["running"] as? Bool) == true {
                 adoptRunningTurn(
@@ -1281,10 +1297,22 @@ extension DockModel {
             } else if liveRow == nil, !restored.trailingActivity.isEmpty {
                 showExternalTurn(restored.trailingActivity, generation: resumeGeneration)
             }
-            // Only a turn still running can apply them; otherwise Hermes dropped them.
-            if streamingMessageID != nil, !pendingUserMessages.isEmpty {
+            // A pending redirect may outlive its original streaming turn.
+            let redirectCorrectionID = sessionStorageID.flatMap { id -> UUID? in
+                guard let redirect = redirectingPrompts[id], redirect.runtimeSessionID == sessionID,
+                    redirect.profileID == owningProfileID
+                else { return nil }
+                return redirect.correctionID
+            }
+            let recoverableMessages: [ChatMessage]
+            if streamingMessageID != nil {
+                recoverableMessages = pendingUserMessages
+            } else {
+                recoverableMessages = pendingUserMessages.filter { $0.id == redirectCorrectionID }
+            }
+            if !recoverableMessages.isEmpty {
                 let index = messages.firstIndex { $0.id == streamingMessageID } ?? messages.endIndex
-                messages.insert(contentsOf: Self.missingUserMessages(pendingUserMessages, from: messages), at: index)
+                messages.insert(contentsOf: Self.missingUserMessages(recoverableMessages, from: messages), at: index)
             }
             if let reviewCutoff = context.reviewCutoff {
                 let seenStore = SidebarSessionSeenStore.shared
@@ -1470,10 +1498,30 @@ extension DockModel {
     }
 
     private func prepareLeavingTranscript() {
-        if let sessionStorageID, streamingMessageID != nil {
-            inFlightTurnActivityBySessionID[sessionStorageID] = streamingTurnActivity
-            unconfirmedUserMessagesBySessionID[sessionStorageID] = Self.unconfirmedUserMessages(
-                messages, isStored: hasStoredTranscriptRow(for:))
+        if !hasShutDown, let sessionStorageID, let sessionID {
+            let key = ProfileScopedID(profileID: sessionProfileID ?? profileScopeID, resourceID: sessionStorageID)
+            let redirect = redirectingPrompts[sessionStorageID]
+            let pendingCorrection =
+                redirect?.runtimeSessionID == sessionID && redirect?.profileID == key.profileID
+                ? redirect?.correctionID : nil
+            if streamingMessageID != nil || pendingCorrection != nil {
+                backgroundTurnOwners[key] = BackgroundTurnOwner(
+                    runtimeID: sessionID, profileID: key.profileID,
+                    epoch: gatewayReplayEpoch, sequence: highestGatewaySequenceBySessionID[sessionID],
+                    admissionID: currentTurnRuntimeID == sessionID ? currentTurnAdmissionID : nil,
+                    executionID: currentTurnRuntimeID == sessionID ? currentTurnExecutionID : nil,
+                    authorityEpoch: currentTurnRuntimeID == sessionID ? currentTurnAuthorityEpoch : nil,
+                    executionGeneration: currentTurnRuntimeID == sessionID ? currentTurnExecutionGeneration : nil)
+                if streamingMessageID != nil {
+                    inFlightTurnActivityBySessionID[key] = streamingTurnActivity
+                    unconfirmedUserMessagesBySessionID[key] = Self.unconfirmedUserMessages(
+                        messages, isStored: hasStoredTranscriptRow(for:))
+                } else {
+                    unconfirmedUserMessagesBySessionID[key] = messages.filter {
+                        $0.id == pendingCorrection && !hasStoredTranscriptRow(for: $0.id)
+                    }
+                }
+            }
         }
         commitStreamingMessage()
     }

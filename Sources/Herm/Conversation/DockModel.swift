@@ -415,11 +415,29 @@ final class DockModel: ObservableObject {
     var splitOffCallIDs: Set<String> = []
     /// The turn log of a session left while its turn was still running,
     /// keyed by stored session ID, so returning to it restores its steps.
-    var inFlightTurnActivityBySessionID: [String: [ActiveToolCall]] = [:]
+    var inFlightTurnActivityBySessionID: [ProfileScopedID: [ActiveToolCall]] = [:]
     /// User messages sent into a running turn that Hermes may not have stored
     /// yet (a steer waits in memory for the current tool batch), keyed like
     /// `inFlightTurnActivityBySessionID`, so a reload cannot drop them.
-    var unconfirmedUserMessagesBySessionID: [String: [ChatMessage]] = [:]
+    var unconfirmedUserMessagesBySessionID: [ProfileScopedID: [ChatMessage]] = [:]
+    struct BackgroundTurnOwner {
+        let runtimeID: String
+        let profileID: String?
+        let epoch: String?
+        let sequence: Int?
+        let admissionID: String?
+        let executionID: String?
+        let authorityEpoch: Int?
+        let executionGeneration: Int?
+    }
+    var currentTurnAdmissionID: String?
+    var currentTurnExecutionID: String?
+    var currentTurnRuntimeID: String?
+    var currentTurnAuthorityEpoch: Int?
+    var currentTurnExecutionGeneration: Int?
+    var backgroundTurnOwners: [ProfileScopedID: BackgroundTurnOwner] = [:] {
+        didSet { sessionEventOwnersChanged?() }
+    }
     @Published var hasUnreadResponse = false
     @Published var completionNotificationsEnabled: Bool
     var recentEvents: [AgentEvent] = [] { didSet { if oldValue != recentEvents { scheduleActivityPresentation() } } }
