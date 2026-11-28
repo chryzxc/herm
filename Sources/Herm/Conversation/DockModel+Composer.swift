@@ -470,7 +470,10 @@ extension DockModel {
                         text, sessionID: queueSessionID, profileID: queueProfile, mentionProfiles: mentionProfiles)
                 }
                 let recoveryKey = ProfileScopedID(profileID: queueProfile, resourceID: queueSessionID)
-                if redirectStatus != "queued" || redirect.completedTurns >= 2 || redirect.wasInterrupted {
+                let awaitsCompletion =
+                    (redirectStatus == "redirected" && redirect.completedTurns == 0)
+                    || (redirectStatus == "queued" && redirect.completedTurns < 2)
+                if !awaitsCompletion || redirect.wasInterrupted {
                     self.releaseBackgroundRedirectCorrection(correction.id, for: recoveryKey)
                 }
                 if redirect.completedTurns > 0, !redirect.wasInterrupted {
