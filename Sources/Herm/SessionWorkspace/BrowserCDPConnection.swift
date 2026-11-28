@@ -8,8 +8,14 @@ import os
 final class CDPConnection {
     struct Frame: Sendable { let image: CGImage }
 
-    private let task: URLSessionWebSocketTask
+    typealias ReceiveCompletion = @Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void
+    typealias Receive = (@escaping ReceiveCompletion) -> Void
+
+    private let receive: Receive
+    private let cancel: () -> Void
+    private let onReceiveProcessed: () -> Void
     private let writer: Writer
+    private var isClosed = false
     private let frameSession = OSAllocatedUnfairLock<String?>(initialState: nil)
     /// CDP results are plain JSON values, only touched on the main actor.
     private struct Reply: @unchecked Sendable { let value: [String: Any] }
@@ -17,15 +23,27 @@ final class CDPConnection {
     var onEvent: ((String, [String: Any], String?) -> Void)?
     var onClose: (() -> Void)?
 
-    init(url: URL) {
+    convenience init(url: URL) {
         let task = URLSession.shared.webSocketTask(with: url)
-        self.task = task
-        writer = Writer { text, completion in
+        let writer = Writer { text, completion in
             task.send(.string(text), completionHandler: completion)
         }
         // Screencast frames and screenshots are base64 images, well past the 1 MB default.
         task.maximumMessageSize = 64 << 20
         task.resume()
+        self.init(
+            receive: { task.receive(completionHandler: $0) }, writer: writer,
+            cancel: { task.cancel(with: .goingAway, reason: nil) })
+    }
+
+    init(
+        receive: @escaping Receive, writer: Writer, cancel: @escaping () -> Void,
+        onReceiveProcessed: @escaping () -> Void = {}
+    ) {
+        self.receive = receive
+        self.writer = writer
+        self.cancel = cancel
+        self.onReceiveProcessed = onReceiveProcessed
         receiveNext()
     }
 
@@ -40,10 +58,12 @@ final class CDPConnection {
     }
 
     func close() {
+        guard !isClosed else { return }
+        isClosed = true
         frameSession.withLock { $0 = nil }
         onEvent = nil
         onClose = nil
-        task.cancel(with: .goingAway, reason: nil)
+        cancel()
         failPending(CancellationError())
     }
 
@@ -61,20 +81,22 @@ final class CDPConnection {
     }
 
     private func receiveNext() {
-        task.receive { [weak self, frameSession, writer] result in
+        receive { [weak self, frameSession, writer] result in
             switch result {
             case .failure:
                 Task { @MainActor in
-                    guard let self else { return }
+                    defer { self?.onReceiveProcessed() }
+                    guard let self, !self.isClosed else { return }
                     self.failPending(URLError(.networkConnectionLost))
                     self.onClose?()
                 }
             case .success(let message):
                 let object = Self.decode(message, writer: writer) { session in frameSession.withLock { $0 == session } }
                 Task { @MainActor in
-                    guard let self else { return }
-                    if let object { self.dispatch(object) }
+                    defer { self?.onReceiveProcessed() }
+                    guard let self, !self.isClosed else { return }
                     self.receiveNext()
+                    if let object { self.dispatch(object) }
                 }
             }
         }
