@@ -83,7 +83,7 @@ final class ConversationWorktreeState: ObservableObject {
 
     /// Re-reads the registered worktrees so a stale picker row cannot act.
     private func isSelectable(_ target: String, from path: String) async -> Bool {
-        guard let trees = await RepositoryService.worktrees(path: path), repositoryPath == path,
+        guard let trees = await RepositoryService.worktrees(path: path, fresh: true), repositoryPath == path,
             trees.contains(where: { $0.path == target && !$0.isPrunable }),
             FileManager.default.fileExists(atPath: target)
         else {

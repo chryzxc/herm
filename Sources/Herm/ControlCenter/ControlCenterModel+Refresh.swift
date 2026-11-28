@@ -58,6 +58,7 @@ extension ControlCenterModel {
             projectProfileID = nil
             projectIDBySessionID = [:]
             resolvedProjectIDBySessionID = [:]
+            invalidatedProjectSessionIDs.removeAll()
             searchResults = []
             isSearching = false
             kanbanTasks = []
@@ -179,6 +180,16 @@ extension ControlCenterModel {
         }
         bindVoiceAssistant(to: model)
         dockModel = model
+        attentionStateSubscription = Publishers.CombineLatest(
+            model.$status.removeDuplicates(), model.$approvalText.removeDuplicates()
+        )
+        .dropFirst()
+        .sink { [weak self, weak model] _, _ in
+            Task { @MainActor in
+                guard let self, let model, self.dockModel === model else { return }
+                self.rebuildAttention()
+            }
+        }
         rpc = HermesControlRPC(client: model.controlRPCClient)
         cli = HermesCLIAdapter(rpc: HermesControlRPC(client: model.controlRPCClient))
         remindersAdapter = AppleRemindersAdapter(client: model.controlRPCClient)
@@ -228,6 +239,7 @@ extension ControlCenterModel {
         completedProjectNavigationIDs = []
         projects = []
         projectIDBySessionID = [:]
+        invalidatedProjectSessionIDs = []
         resolvedProjectIDBySessionID = [:]
         projectSessionsByProjectID = [:]
         selectedProjectID = nil
@@ -490,48 +502,7 @@ extension ControlCenterModel {
                                 current: projects, incoming: parsedProjects)
                             guard !Task.isCancelled, self.isCurrentRefresh(generation, clientIdentity: clientIdentity)
                             else { return }
-                            let oldProjects = Dictionary(
-                                projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                            var changedHydratedIDs = Set<String>()
-                            for project in refreshedProjects where projectSessionsByProjectID[project.id] != nil {
-                                if let old = oldProjects[project.id],
-                                    old.sessionIDs != project.sessionIDs || old.sessionCount != project.sessionCount
-                                {
-                                    changedHydratedIDs.insert(project.id)
-                                }
-                            }
-                            if projects != refreshedProjects { projects = refreshedProjects }
-                            let validProjectIDs = Set(refreshedProjects.map(\.id))
-                            let retainedSessions = projectSessionsByProjectID.filter {
-                                validProjectIDs.contains($0.key) && !changedHydratedIDs.contains($0.key)
-                            }
-                            if projectSessionsByProjectID != retainedSessions {
-                                projectSessionsByProjectID = retainedSessions
-                            }
-                            // A compact tree response may provide only session counts.
-                            // Keep memberships already verified through
-                            // `projects.project_sessions` as long as their project is
-                            // still present, then enrich them with inline rows.
-                            var memberships = resolvedProjectIDBySessionID.filter { validProjectIDs.contains($0.value) }
-                            for project in refreshedProjects {
-                                for sessionID in project.sessionIDs {
-                                    memberships[sessionID] = project.id
-                                }
-                            }
-                            if resolvedProjectIDBySessionID != memberships {
-                                resolvedProjectIDBySessionID = memberships
-                            }
-                            if projectIDBySessionID != memberships { projectIDBySessionID = memberships }
-                            if let selectedProjectID,
-                                let refreshedSelection = refreshedProjects.first(where: { $0.id == selectedProjectID })
-                            {
-                                selectedProject = refreshedSelection
-                            }
-                            // The projects projection can complete after focus was
-                            // set (or before a dock model is bound). Resolve against
-                            // the focused session, which is the authoritative UI
-                            // selection for this model.
-                            resolveProjectMembership(for: currentFocus?.sessionID)
+                            let changedHydratedIDs = applyProjectTree(refreshedProjects)
                             recordProjectionSuccess("projects")
                             for projectID in changedHydratedIDs { loadProjectNavigationSessions(projectID) }
                         } catch {

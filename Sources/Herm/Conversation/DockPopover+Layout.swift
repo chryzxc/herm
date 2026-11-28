@@ -745,6 +745,11 @@ extension DockPopover {
                                                     }
                                                 )
                                                 .id(sessionWorkspaceIdentity)
+                                                .task(id: activeSessionRepositoryScope?.repositoryPath) {
+                                                    await developerWorkflow.setActiveRepository(
+                                                        path: activeSessionRepositoryScope?.repositoryPath,
+                                                        preferences: repositoryPreferences, control: controlCenter)
+                                                }
                                                 .frame(width: railWidth - DockSpacing.section)
                                                 .padding(.trailing, DockSpacing.section)
                                                 .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -790,6 +795,11 @@ extension DockPopover {
                             selectedFilePath: selectedChange?.scope == activeSessionRepositoryScope
                                 ? selectedChange?.file.path : nil
                         )
+                        .task(id: activeSessionRepositoryScope?.repositoryPath) {
+                            guard let path = activeSessionRepositoryScope?.repositoryPath else { return }
+                            await developerWorkflow.setActiveRepository(
+                                path: path, preferences: repositoryPreferences, control: controlCenter)
+                        }
                     }
                 }
             }
@@ -818,19 +828,20 @@ extension DockPopover {
                 openQuota: { panelPresentation.quotaRequest += 1 },
                 projectPicker: newChatProjectPicker,
                 worktreeBar: activeSessionRepositoryScope.flatMap { scope in
-                    // The snapshot path is standardized; a project stored with a trailing slash
-                    // or `./` segment still matches, as it does for the session rail.
-                    guard scope.containsGitRepository(developerWorkflow.repository) else { return nil }
+                    guard let registeredPath = developerWorkflow.registeredPath,
+                        URL(fileURLWithPath: registeredPath).standardizedFileURL
+                            == URL(fileURLWithPath: scope.repositoryPath).standardizedFileURL
+                    else { return nil }
                     return WorktreePicker(
                         worktrees: developerWorkflow.worktrees,
-                        selection: developerWorkflow.repository.path,
-                        worktreesUnavailable: developerWorkflow.repository.isGitRepository
-                            && developerWorkflow.worktreesUnavailable,
+                        selection: scope.repositoryPath,
+                        worktreesUnavailable: developerWorkflow.worktreesUnavailable,
                         onOpenWorktree: { await openWorktreeInNewChat($0) },
                         // A chat with no session yet simply starts in the chosen worktree.
                         onMoveChat: model.sessionID == nil ? nil : { await moveChatToWorktree($0) },
                         canMoveChat: model.canMoveSessionWorkspace,
-                        newTask: { await startWorktreeTask(from: scope.repositoryPath) }
+                        newTask: { await startWorktreeTask(from: scope.repositoryPath) },
+                        worktreeRevision: developerWorkflow.worktreeRevision
                     )
                 },
                 returnApprovalID: speechInput.isRecording ? nil : visibleApprovalID

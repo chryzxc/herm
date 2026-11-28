@@ -33,6 +33,7 @@ final class ControlCenterModel: ObservableObject {
     var routineReportClient: HermesControlRPC? { rpc }
     let gatewayService = HermesGatewayLifecycleModel()
     @Published var attention: [AttentionItem] = []
+    var attentionStateSubscription: AnyCancellable?
     @Published var reminders: [ReminderSummary] = []
     var lastCreatedCronJobID: String?
     @Published var cronJobs: [CronSummary] = []
@@ -218,6 +219,7 @@ final class ControlCenterModel: ObservableObject {
     var latestActivityCache: [String: LatestActivityCacheEntry] = [:]
     var eventRefreshTask: Task<Void, Never>?
     var pendingEventRefreshes: Set<EventRefresh> = []
+    var invalidatedProjectSessionIDs: Set<String> = []
     var inFlightEventRefreshes: Set<EventRefresh> = []
     var refreshGeneration: UInt64 = 0
     var clientBindingGeneration: UInt64 = 0

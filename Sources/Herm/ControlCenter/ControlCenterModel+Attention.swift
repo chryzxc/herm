@@ -178,6 +178,20 @@ extension ControlCenterModel {
         let sessionID = eventSessionID ?? dockModel?.sessionID
         guard let sessionID, !sessionID.isEmpty else { return }
 
+        switch type {
+        case "approval.request", "clarification.request", "clarify.request", "error":
+            break
+        case "message.complete":
+            guard let existing = knownAttention["failure:\(sessionID)"], existing.state != .resolved else { return }
+            var resolved = existing
+            resolved.state = .resolved
+            knownAttention[resolved.id] = resolved
+            rebuildAttention()
+            return
+        default:
+            return
+        }
+
         let detail =
             (payload["message"] as? String)
             ?? (params["message"] as? String)
@@ -247,12 +261,6 @@ extension ControlCenterModel {
                     state: .open,
                     actions: [.resume, .stop]
                 ))
-        case "message.complete":
-            if let existing = knownAttention["failure:\(sessionID)"] {
-                var resolved = existing
-                resolved.state = .resolved
-                knownAttention[resolved.id] = resolved
-            }
         default:
             break
         }
@@ -309,13 +317,7 @@ extension ControlCenterModel {
                 let kinds = Set(events.map(\.kind))
                 let needsOverview = self.visibleSidebarTabs.values.contains(.core)
                 let needsProjects = self.visibleSidebarTabs.values.contains(.projects)
-                if kinds.contains("sessions.changed"), needsOverview || needsProjects {
-                    self.refresh(includeFocusedDetails: false)
-                    while self.isRefreshing, !Task.isCancelled {
-                        try? await Task.sleep(for: .milliseconds(250))
-                    }
-                    await self.refreshFocusedEventDetails(events)
-                } else {
+                do {
                     self.inFlightEventRefreshes = events
                     let generation = self.refreshGeneration
                     if kinds.contains("message.complete") || kinds.contains("process.changed")
@@ -323,6 +325,7 @@ extension ControlCenterModel {
                     {
                         await self.refreshEventSessions()
                     }
+                    guard !Task.isCancelled else { return }
                     if generation != self.refreshGeneration {
                         self.inFlightEventRefreshes.removeAll()
                         continue
@@ -330,25 +333,36 @@ extension ControlCenterModel {
                     if kinds.contains("sessions.changed") || (kinds.contains("message.complete") && needsProjects) {
                         await self.refreshEventActivity()
                     }
+                    guard !Task.isCancelled else { return }
                     if generation != self.refreshGeneration {
                         self.inFlightEventRefreshes.removeAll()
                         continue
                     }
-                    guard !Task.isCancelled else { return }
-                    if kinds.contains("message.complete"), self.isLatestActivityRequested {
+                    if !kinds.isDisjoint(with: ["message.complete", "sessions.changed"]), self.isLatestActivityRequested
+                    {
                         self.refreshLatestActivityProjection()
                     }
-                    if needsOverview {
+                    if needsOverview,
+                        !kinds.isDisjoint(with: ["sessions.changed", "message.complete", "process.changed"])
+                    {
                         await self.refreshEventDelegation()
                     }
+                    guard !Task.isCancelled else { return }
                     if generation != self.refreshGeneration {
                         self.inFlightEventRefreshes.removeAll()
                         continue
                     }
                     await self.refreshFocusedEventDetails(events)
+                    guard !Task.isCancelled else { return }
+                    if generation != self.refreshGeneration {
+                        self.inFlightEventRefreshes.removeAll()
+                        continue
+                    }
                     if kinds.contains("cron.changed") {
                         await self.refreshRoutineInventory(
                             profileID: self.dockModel?.profileScopeID, includeSessions: true)
+                        guard !Task.isCancelled else { return }
+                        guard generation == self.refreshGeneration else { continue }
                         self.refreshCronRuns()
                     }
                     self.inFlightEventRefreshes.removeAll()
@@ -421,9 +435,16 @@ extension ControlCenterModel {
                     projectProfileID == profile
                 else { return }
                 let refreshed = Self.reconcileProjectRefresh(current: projects, incoming: Self.parseProjects(tree))
-                if refreshed != projects {
-                    refresh(includeFocusedDetails: false)
-                    return
+                let changedHydratedIDs = applyProjectTree(refreshed)
+                for projectID in changedHydratedIDs {
+                    let rows = try await readProjectSessions(projectID, profileID: profile)
+                    guard !Task.isCancelled, isCurrentRefresh(generation, clientIdentity: identity),
+                        projectProfileID == profile
+                    else { return }
+                    projectSessionsByProjectID[projectID] = rows
+                    invalidatedProjectSessionIDs.remove(projectID)
+                    if selectedProjectID == projectID { projectSessions = rows }
+                    applyProjectMembership(projectID: projectID, sessionIDs: Set(rows.map(\.id)))
                 }
                 if profile != nil {
                     for project in refreshed where projectSessionsByProjectID[project.id] != nil {
@@ -435,6 +456,8 @@ extension ControlCenterModel {
                             projectSessionsByProjectID[project.id] = rows
                             if selectedProjectID == project.id { projectSessions = rows }
                         }
+                        invalidatedProjectSessionIDs.remove(project.id)
+                        applyProjectMembership(projectID: project.id, sessionIDs: Set(rows.map(\.id)))
                     }
                 }
                 let state = refreshState(for: "projects")

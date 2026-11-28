@@ -341,8 +341,8 @@ extension WorkspaceActivitySidebar {
                 isRefreshingRepository = false
             }
         }
-        await workflow.setActiveRepository(path: path, preferences: commandCenterPreferences, control: control)
-        await workflow.refresh(preferences: commandCenterPreferences, control: control)
+        await workflow.setActiveRepository(
+            path: path, preferences: commandCenterPreferences, control: control, force: true)
         guard path == activeRepositoryPath else { return }
         selectedRepositoryDiff = nil
     }

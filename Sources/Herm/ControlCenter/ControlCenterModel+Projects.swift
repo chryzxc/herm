@@ -2,6 +2,54 @@ import Combine
 import Foundation
 
 extension ControlCenterModel {
+    func applyProjectMembership(projectID: String, sessionIDs: Set<String>) {
+        resolvedProjectIDBySessionID = resolvedProjectIDBySessionID.filter {
+            $0.value != projectID || sessionIDs.contains($0.key)
+        }
+        projectIDBySessionID = projectIDBySessionID.filter {
+            $0.value != projectID || sessionIDs.contains($0.key)
+        }
+        for id in sessionIDs {
+            resolvedProjectIDBySessionID[id] = projectID
+            projectIDBySessionID[id] = projectID
+        }
+        resolveProjectMembership(for: currentFocus?.sessionID)
+    }
+
+    @discardableResult
+    func applyProjectTree(_ refreshedProjects: [ProjectSummary]) -> Set<String> {
+        let oldProjects = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var changedHydratedIDs = Set<String>()
+        for project in refreshedProjects where projectSessionsByProjectID[project.id] != nil {
+            if let old = oldProjects[project.id],
+                old.sessionIDs != project.sessionIDs || old.sessionCount != project.sessionCount
+            {
+                changedHydratedIDs.insert(project.id)
+            }
+        }
+        if projects != refreshedProjects { projects = refreshedProjects }
+        let validProjectIDs = Set(refreshedProjects.map(\.id))
+        let retainedSessions = projectSessionsByProjectID.filter {
+            validProjectIDs.contains($0.key) && !changedHydratedIDs.contains($0.key)
+        }
+        if projectSessionsByProjectID != retainedSessions { projectSessionsByProjectID = retainedSessions }
+        invalidatedProjectSessionIDs.formUnion(changedHydratedIDs)
+        invalidatedProjectSessionIDs.formIntersection(validProjectIDs)
+        var memberships = resolvedProjectIDBySessionID.filter { validProjectIDs.contains($0.value) }
+        for project in refreshedProjects {
+            for sessionID in project.sessionIDs { memberships[sessionID] = project.id }
+        }
+        if resolvedProjectIDBySessionID != memberships { resolvedProjectIDBySessionID = memberships }
+        if projectIDBySessionID != memberships { projectIDBySessionID = memberships }
+        if let selectedProjectID,
+            let selection = refreshedProjects.first(where: { $0.id == selectedProjectID })
+        {
+            selectedProject = selection
+        }
+        resolveProjectMembership(for: currentFocus?.sessionID)
+        return invalidatedProjectSessionIDs
+    }
+
     func readProjectSessions(_ projectID: String, profileID: String?) async throws -> [SessionSummary] {
         try Task.checkCancellation()
         guard let rpc else { throw HermesGateway.GatewayError.disconnected }
@@ -60,11 +108,9 @@ extension ControlCenterModel {
                 else { return }
                 projectSessions = rows
                 projectSessionsByProjectID[project.id] = projectSessions
+                invalidatedProjectSessionIDs.remove(project.id)
                 recordProjectionSuccess(projectionKey, count: projectSessions.count)
-                for session in projectSessions {
-                    projectIDBySessionID[session.id] = project.id
-                    resolvedProjectIDBySessionID[session.id] = project.id
-                }
+                applyProjectMembership(projectID: project.id, sessionIDs: Set(projectSessions.map(\.id)))
             } catch {
                 guard generation == projectSessionsGeneration,
                     selectedProjectID == project.id,
@@ -215,6 +261,15 @@ extension ControlCenterModel {
     /// Hydrates the expanded project that asked for rows, independently of its siblings.
     @discardableResult
     func loadProjectNavigationSessions(_ projectID: String) -> Task<Void, Never>? {
+        if invalidatedProjectSessionIDs.contains(projectID),
+            projects.first(where: { $0.id == projectID })?.sessionCount == 0
+        {
+            projectSessionsByProjectID[projectID] = []
+            applyProjectMembership(projectID: projectID, sessionIDs: [])
+            if selectedProjectID == projectID { projectSessions = [] }
+            invalidatedProjectSessionIDs.remove(projectID)
+            return nil
+        }
         guard rpc != nil, !projectProfileScopeUnavailable, !isRefreshingProjectNavigation,
             projectNavigationReads[projectID] == nil, projectSessionsByProjectID[projectID] == nil,
             projects.contains(where: { $0.id == projectID && $0.sessionCount > 0 })
@@ -234,7 +289,9 @@ extension ControlCenterModel {
                 guard projectNavigationReads[projectID] == request, projects.contains(where: { $0.id == projectID })
                 else { return }
                 projectSessionsByProjectID[projectID] = rows
+                invalidatedProjectSessionIDs.remove(projectID)
                 if selectedProjectID == projectID { projectSessions = rows }
+                applyProjectMembership(projectID: projectID, sessionIDs: Set(rows.map(\.id)))
                 recordProjectionSuccess(key, count: rows.count)
             } catch {
                 guard projectNavigationReads[projectID] == request else { return }
@@ -253,6 +310,9 @@ extension ControlCenterModel {
         projectSessionsByProjectID = projectSessionsByProjectID.merging(pendingProjectNavigationSessions) { _, new in
             new
         }
+        for (projectID, rows) in pendingProjectNavigationSessions {
+            applyProjectMembership(projectID: projectID, sessionIDs: Set(rows.map(\.id)))
+        }
         if let selectedProjectID,
             let refreshedSessions = projectSessionsByProjectID[selectedProjectID]
         {
@@ -263,6 +323,17 @@ extension ControlCenterModel {
         projectNavigationRefreshIDs = []
         projectNavigationRefreshGeneration = nil
         isRefreshingProjectNavigation = false
+        for projectID in invalidatedProjectSessionIDs {
+            projectSessionsByProjectID.removeValue(forKey: projectID)
+            if projects.first(where: { $0.id == projectID })?.sessionCount == 0 {
+                projectSessionsByProjectID[projectID] = []
+                applyProjectMembership(projectID: projectID, sessionIDs: [])
+                if selectedProjectID == projectID { projectSessions = [] }
+                invalidatedProjectSessionIDs.remove(projectID)
+            } else {
+                loadProjectNavigationSessions(projectID)
+            }
+        }
     }
 
     func closeProject() {

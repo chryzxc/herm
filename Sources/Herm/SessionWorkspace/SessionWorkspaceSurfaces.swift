@@ -374,6 +374,33 @@ struct SessionSurfacePreviewPlaceholder: View {
     }
 }
 
+struct WorktreeStatusLabel: View {
+    let tree: RepositoryWorktreeSummary
+    let revision: UUID?
+    @State private var snapshot: RepositorySnapshot?
+    @State private var lastRevision: UUID?
+    @State private var lastPath: String?
+
+    var body: some View {
+        Text(RepositoryService.worktreeStatus(snapshot: snapshot, isPrunable: tree.isPrunable))
+            .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(1)
+            .accessibilityLabel(
+                snapshot == nil && !tree.isPrunable
+                    ? "Loading" : RepositoryService.worktreeStatus(snapshot: snapshot, isPrunable: tree.isPrunable)
+            )
+            .task(id: "\(tree.path):\(revision?.uuidString ?? "")") {
+                snapshot = nil
+                guard !tree.isPrunable, !Task.isCancelled else { return }
+                let fresh = lastPath == tree.path && lastRevision != revision
+                lastPath = tree.path
+                lastRevision = revision
+                let result = await RepositoryService.worktreeBadge(path: tree.path, fresh: fresh)
+                guard !Task.isCancelled else { return }
+                snapshot = result
+            }
+    }
+}
+
 /// The composer shows the session workspace and moves this chat, or a new one, to another worktree.
 struct WorktreePicker: View {
     @Environment(\.dockWorkspaceScale) private var workspaceScale
@@ -385,6 +412,7 @@ struct WorktreePicker: View {
     var onMoveChat: ((String) async -> Void)? = nil
     var canMoveChat = true
     var newTask: (() async -> Void)? = nil
+    var worktreeRevision: UUID? = nil
     @State private var isOpen = false
     @State private var isConfirmingNewTask = false
     @State private var isCreatingTask = false
@@ -425,7 +453,7 @@ struct WorktreePicker: View {
                             DispatchQueue.main.async { isConfirmingNewTask = true }
                         },
                         onMove: onMoveChat.map { _ in { path in run(onMoveChat, path) } },
-                        canMove: canMoveChat
+                        canMove: canMoveChat, worktreeRevision: worktreeRevision
                     )
                 }
             } else if current != nil {
@@ -498,6 +526,7 @@ struct WorktreeChooserPanel: View {
     /// whether to move this chat or open a new one.
     var onMove: ((String) -> Void)? = nil
     var canMove = true
+    var worktreeRevision: UUID? = nil
     @State private var query = ""
     @State private var chosen: RepositoryWorktreeSummary?
 
@@ -624,16 +653,10 @@ struct WorktreeChooserPanel: View {
     }
 
     private func row(_ tree: RepositoryWorktreeSummary) -> some View {
-        let changed = tree.snapshot?.changedFiles ?? 0
-        let status =
-            tree.isPrunable || tree.snapshot == nil || tree.snapshot?.isStale == true
-            ? "Unavailable" : (changed > 0 ? "\(changed) changed" : "")
         return HStack(spacing: 8) {
             DockIcon(tree.isLocked ? .lock : .gitBranch, size: 12, color: .dockMetadataText).frame(width: 16)
             Self.worktreeDetails(tree)
-            if !status.isEmpty {
-                Text(status).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(1)
-            }
+            WorktreeStatusLabel(tree: tree, revision: worktreeRevision)
             if !tree.isPrunable { DockIcon(.caretRight, size: 10, color: .dockMetadataText) }
         }
         .dockPadding(.horizontal, 8)
@@ -641,7 +664,7 @@ struct WorktreeChooserPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(tree.displayName), \(Self.branchLabel(tree))\(status.isEmpty ? "" : ", " + status)")
+
     }
 
     static func branchLabel(_ tree: RepositoryWorktreeSummary?) -> String {
