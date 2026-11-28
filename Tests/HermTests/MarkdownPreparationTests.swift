@@ -116,6 +116,193 @@ struct MarkdownPreparationTests {
         #expect(mounted.sectionMeasurementCount == 0)
     }
 
+    @Test func adjacentTableRequiresStyledOutputEvenWithCachedHeight() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 620, height: 400), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        let scroll = NSScrollView(frame: window.contentView!.bounds)
+        window.contentView?.addSubview(scroll)
+        window.orderFrontRegardless()
+        let controller = ConversationScrollController()
+        controller.allowsOccludedPreparationForTesting = true
+        controller.clipView = scroll.contentView
+        let context = NativeMarkdownDocumentContainerView.MeasurementContext(
+            width: 620, bodySize: DockTypography.size(.conversation), bodyWeight: .regular,
+            themeRevision: DockThemeRuntime.revision, mentionRevision: BotMentions.revision,
+            themeID: DockThemeRuntime.current)
+        controller.markdownMeasurementContext = context
+        let source =
+            "| Header | Value |\n|---|---|\n"
+            + (0..<100).map { "| \(UUID().uuidString) | row \($0) |" }.joined(separator: "\n")
+        let document = MarkdownRenderDocumentBuilder.build(
+            source: source, key: MarkdownMessageView.renderKey(for: source))
+        let section = try #require(document.sections.first { $0.kind == .table })
+        let key = NativeMarkdownDocumentContainerView.measurementKey(for: section, context: context)
+        NativeMarkdownCompletedHeightCache.store(100, for: key)
+        var messages = (0..<24).map { _ in ChatMessage(role: .user, text: "fixture") }
+        messages[7] = ChatMessage(role: .hermes, text: source)
+        let prefetch = ConversationMarkdownPrefetch()
+        defer {
+            prefetch.cancel()
+            window.orderOut(nil)
+        }
+        prefetch.update(
+            messages: messages, range: 8..<20, sessionID: "table-height-only", streamingID: nil,
+            controller: controller, isCurrent: { _, _ in true })
+        #expect(!prefetch.isReady(messageIDs: [messages[7].id], context: context))
+        let deadline = Date().addingTimeInterval(20)
+        while !prefetch.isReady(messageIDs: [messages[7].id], context: context), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let page = try #require(prefetch.preparedPage)
+        let output = try #require(page.tableOutputs[key])
+        #expect(output.string.string.contains("row 99"))
+        #expect(prefetch.preparationSlices > 1)
+        prefetch.cancelRequest()
+        #expect(prefetch.preparedPage == nil)
+    }
+
+    @Test func coldAdjacentTableReadyHeightMatchesFullMeasurement() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 620, height: 400), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        let scroll = NSScrollView(frame: window.contentView!.bounds)
+        window.contentView?.addSubview(scroll)
+        window.orderFrontRegardless()
+        let controller = ConversationScrollController()
+        controller.allowsOccludedPreparationForTesting = true
+        controller.clipView = scroll.contentView
+        let context = NativeMarkdownDocumentContainerView.MeasurementContext(
+            width: 620, bodySize: DockTypography.size(.conversation), bodyWeight: .regular,
+            themeRevision: DockThemeRuntime.revision, mentionRevision: BotMentions.revision,
+            themeID: DockThemeRuntime.current)
+        controller.markdownMeasurementContext = context
+        let source =
+            "| Header | Value |\n|---|---|\n"
+            + (0..<100).map { "| \(UUID().uuidString) | row \($0) |" }.joined(separator: "\n")
+        let document = MarkdownRenderDocumentBuilder.build(
+            source: source, key: MarkdownMessageView.renderKey(for: source))
+        let section = try #require(document.sections.first { $0.kind == .table })
+        let key = NativeMarkdownDocumentContainerView.measurementKey(for: section, context: context)
+        #expect(NativeMarkdownCompletedHeightCache.height(for: key) == nil)
+        var messages = (0..<24).map { _ in ChatMessage(role: .user, text: "fixture") }
+        messages[7] = ChatMessage(role: .hermes, text: source)
+        let prefetch = ConversationMarkdownPrefetch()
+        defer {
+            prefetch.cancel()
+            window.orderOut(nil)
+        }
+        prefetch.update(
+            messages: messages, range: 8..<20, sessionID: "cold-table", streamingID: nil,
+            controller: controller, isCurrent: { _, _ in true })
+        #expect(!prefetch.isReady(messageIDs: [messages[7].id], context: context))
+        let deadline = Date().addingTimeInterval(20)
+        while !prefetch.isReady(messageIDs: [messages[7].id], context: context), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let page = try #require(prefetch.preparedPage)
+        _ = try #require(page.tableOutputs[key])
+        let height = try #require(page.measurements[key]?.height)
+        let reference = NativeMarkdownTextSectionView()
+        reference.update(
+            markdown: section.source, kind: section.kind, bodySize: context.bodySize, bodyWeight: context.bodyWeight)
+        #expect(height == reference.measuredHeight(forWidth: context.width))
+    }
+
+    @Test(arguments: [false, true]) func completionSurvivesInvalidation(changeStyle: Bool) async throws {
+        let controller = ConversationScrollController()
+        let context = NativeMarkdownDocumentContainerView.MeasurementContext(
+            width: 620, bodySize: DockTypography.size(.conversation), bodyWeight: .regular,
+            themeRevision: DockThemeRuntime.revision, mentionRevision: BotMentions.revision,
+            themeID: DockThemeRuntime.current)
+        controller.markdownMeasurementContext = context
+        let source =
+            "| Header | Value |\n|---|---|\n"
+            + (0..<100).map { "| \(UUID().uuidString) | @fixture \($0) |" }.joined(separator: "\n")
+        let key = MarkdownMessageView.renderKey(for: source)
+        var slices = 0
+        var revision = context.mentionRevision
+        let document = await ConversationMarkdownPrefetch.prepareCompletion(
+            source, key: key, controller: controller
+        ) {
+            revision
+        } onTableSlice: {
+            slices += 1
+            if slices == 1 {
+                if changeStyle {
+                    revision &+= 1
+                } else {
+                    controller.markdownMeasurementContext = .init(
+                        width: 500, bodySize: context.bodySize, bodyWeight: context.bodyWeight,
+                        themeRevision: context.themeRevision, mentionRevision: context.mentionRevision,
+                        themeID: context.themeID)
+                }
+            }
+        }
+        let section = try #require(document?.sections.first { $0.kind == .table })
+        #expect(slices == 1)
+        #expect(
+            NativeMarkdownAttributedOutputCache.cachedOutput(
+                markdown: section.source, kind: section.kind, themeRevision: context.themeRevision,
+                bodySize: context.bodySize, bodyWeight: context.bodyWeight) == nil)
+        let measurement = NativeMarkdownDocumentContainerView.measurementKey(for: section, context: context)
+        #expect(NativeMarkdownCompletedHeightCache.height(for: measurement) == nil)
+    }
+
+    @Test func cancellationDuringTableSliceDoesNotPublish() async throws {
+        let controller = ConversationScrollController()
+        let context = NativeMarkdownDocumentContainerView.MeasurementContext(
+            width: 620, bodySize: DockTypography.size(.conversation), bodyWeight: .regular,
+            themeRevision: DockThemeRuntime.revision, mentionRevision: BotMentions.revision,
+            themeID: DockThemeRuntime.current)
+        controller.markdownMeasurementContext = context
+        let source =
+            "| Header | Value |\n|---|---|\n"
+            + (0..<100).map { "| \(UUID().uuidString) | row \($0) |" }.joined(separator: "\n")
+        let key = MarkdownMessageView.renderKey(for: source)
+        var slices = 0
+        let task = Task {
+            await ConversationMarkdownPrefetch.prepareCompletion(source, key: key, controller: controller) {
+                slices += 1
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        #expect(await task.value?.source == nil)
+        #expect(slices == 1)
+        let document = MarkdownRenderDocumentBuilder.build(source: source, key: key)
+        let section = try #require(document.sections.first { $0.kind == .table })
+        #expect(
+            NativeMarkdownAttributedOutputCache.cachedOutput(
+                markdown: section.source, kind: section.kind, themeRevision: context.themeRevision,
+                bodySize: context.bodySize, bodyWeight: context.bodyWeight) == nil)
+        let measurement = NativeMarkdownDocumentContainerView.measurementKey(for: section, context: context)
+        #expect(NativeMarkdownCompletedHeightCache.height(for: measurement) == nil)
+    }
+
+    @Test func completionColdTableHeightMatchesFullMeasurement() async throws {
+        let controller = ConversationScrollController()
+        let context = NativeMarkdownDocumentContainerView.MeasurementContext(
+            width: 620, bodySize: DockTypography.size(.conversation), bodyWeight: .regular,
+            themeRevision: DockThemeRuntime.revision, mentionRevision: BotMentions.revision,
+            themeID: DockThemeRuntime.current)
+        controller.markdownMeasurementContext = context
+        let source =
+            "| Header | Value |\n|---|---|\n"
+            + (0..<100).map { "| \(UUID().uuidString) | row \($0) |" }.joined(separator: "\n")
+        let document = try #require(
+            await ConversationMarkdownPrefetch.prepareCompletion(
+                source, key: MarkdownMessageView.renderKey(for: source), controller: controller))
+        let section = try #require(document.sections.first { $0.kind == .table })
+        let measurement = NativeMarkdownDocumentContainerView.measurementKey(for: section, context: context)
+        let height = try #require(NativeMarkdownCompletedHeightCache.height(for: measurement))
+        let reference = NativeMarkdownTextSectionView()
+        reference.update(
+            markdown: section.source, kind: section.kind, bodySize: context.bodySize, bodyWeight: context.bodyWeight)
+        #expect(height == reference.measuredHeight(forWidth: context.width))
+    }
+
     @Test func completedCodeHeightIsReusedAtDifferentWidths() {
         NativeMarkdownCompletedHeightCache.removeAll()
         let source = "```swift\nlet value = \(UUID().uuidString)\n```"

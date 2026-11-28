@@ -728,6 +728,18 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
                 } else {
                     preparedSize = nil
                 }
+                if !isStreamingDocument, case .table = entry.section.kind {
+                    let context = MeasurementContext(
+                        width: bounds.width, bodySize: bodySize, bodyWeight: bodyWeight,
+                        themeRevision: DockThemeRuntime.revision, mentionRevision: BotMentions.revision,
+                        themeID: DockThemeRuntime.current)
+                    let key = Self.measurementKey(for: entry.section, context: context)
+                    if let output = scrollController?.preparedPage?.tableOutputs[key] {
+                        NativeMarkdownAttributedOutputCache.storeOutput(
+                            output, markdown: entry.section.source, kind: entry.section.kind,
+                            themeRevision: context.themeRevision, bodySize: bodySize, bodyWeight: bodyWeight)
+                    }
+                }
                 Self.update(
                     view, with: entry.section, bodySize: bodySize, bodyWeight: bodyWeight,
                     preparedCodeSize: preparedSize)
@@ -1074,6 +1086,29 @@ enum NativeMarkdownAttributedOutputCache {
         return cache
     }()
 
+    private static func key(
+        _ markdown: String, _ kind: MarkdownRenderSectionKind, _ themeRevision: Int,
+        _ bodySize: CGFloat, _ bodyWeight: NSFont.Weight
+    ) -> NSString {
+        "\(themeRevision)|\(bodySize)|\(bodyWeight.rawValue)|\(BotMentions.revision)|\(kind)|\(markdown)" as NSString
+    }
+
+    static func cachedOutput(
+        markdown: String, kind: MarkdownRenderSectionKind, themeRevision: Int,
+        bodySize: CGFloat, bodyWeight: NSFont.Weight
+    ) -> NativeMarkdownAttributedTextBuilder.Output? {
+        cache.object(forKey: key(markdown, kind, themeRevision, bodySize, bodyWeight))?.output
+    }
+
+    static func storeOutput(
+        _ output: NativeMarkdownAttributedTextBuilder.Output, markdown: String,
+        kind: MarkdownRenderSectionKind, themeRevision: Int, bodySize: CGFloat, bodyWeight: NSFont.Weight
+    ) {
+        cache.setObject(
+            Entry(output), forKey: key(markdown, kind, themeRevision, bodySize, bodyWeight),
+            cost: max(1, markdown.utf8.count * 4))
+    }
+
     static func output(
         markdown: String,
         kind: MarkdownRenderSectionKind,
@@ -1082,12 +1117,16 @@ enum NativeMarkdownAttributedOutputCache {
         bodyWeight: NSFont.Weight = .regular,
         build: () -> NativeMarkdownAttributedTextBuilder.Output
     ) -> NativeMarkdownAttributedTextBuilder.Output {
-        let key =
-            "\(themeRevision)|\(bodySize)|\(bodyWeight.rawValue)|\(BotMentions.revision)|\(kind)|\(markdown)"
-            as NSString
-        if let entry = cache.object(forKey: key) { return entry.output }
+        if let cached = cachedOutput(
+            markdown: markdown, kind: kind, themeRevision: themeRevision,
+            bodySize: bodySize, bodyWeight: bodyWeight)
+        {
+            return cached
+        }
         let output = build()
-        cache.setObject(Entry(output), forKey: key, cost: max(1, markdown.utf8.count * 4))
+        storeOutput(
+            output, markdown: markdown, kind: kind, themeRevision: themeRevision,
+            bodySize: bodySize, bodyWeight: bodyWeight)
         return output
     }
 }
@@ -1242,59 +1281,12 @@ enum NativeMarkdownAttributedTextBuilder {
     }
 
     static func table(_ markdown: String, palette: NativeMarkdownPalette) -> Output {
-        var rows: [[String]] = []
-        var hasHeader = false
-        for line in markdown.split(separator: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty else { continue }
-            let cells = tableCells(trimmed)
-            if isSeparatorRow(cells) {
-                if rows.count == 1 { hasHeader = true }
-                continue
-            }
-            rows.append(cells)
+        guard let prepared = MarkdownPreparedTable.prepare(markdown) else {
+            return Output(string: NSAttributedString(), quoteRanges: [])
         }
-        guard !rows.isEmpty else { return Output(string: NSAttributedString(), quoteRanges: []) }
-        let columns = max(1, rows.map(\.count).max() ?? 1)
-        let table = NSTextTable()
-        table.numberOfColumns = columns
-        table.layoutAlgorithm = .automaticLayoutAlgorithm
-        table.collapsesBorders = true
-        table.hidesEmptyCells = false
-        table.setContentWidth(100, type: .percentageValueType)
-        let result = NSMutableAttributedString()
-        for (rowIndex, row) in rows.enumerated() {
-            let isHeader = hasHeader && rowIndex == 0
-            for column in 0..<columns {
-                let block = NSTextTableBlock(
-                    table: table, startingRow: rowIndex, rowSpan: 1, startingColumn: column, columnSpan: 1)
-                block.setWidth(4, type: .absoluteValueType, for: .padding, edge: .minY)
-                block.setWidth(4, type: .absoluteValueType, for: .padding, edge: .maxY)
-                block.setWidth(8, type: .absoluteValueType, for: .padding, edge: .minX)
-                block.setWidth(8, type: .absoluteValueType, for: .padding, edge: .maxX)
-                block.setWidth(0.5, type: .absoluteValueType, for: .border, edge: .maxY)
-                block.setBorderColor(palette.border)
-                if isHeader { block.backgroundColor = palette.surface }
-                let style = NSMutableParagraphStyle()
-                style.textBlocks = [block]
-                let value = column < row.count ? row[column] : ""
-                let font: NSFont =
-                    isHeader
-                    ? DockSkinPresentation.nativeFont(size: palette.bodySize, weight: .semibold)
-                    : DockSkinPresentation.nativeFont(size: palette.bodySize)
-                // An empty cell still needs one character to own its block.
-                let parsed = value.isEmpty ? AttributedString(" ") : inlineMarkdown(value)
-                let cell = NSMutableAttributedString(
-                    attributedString: inline(parsed, font: font, color: palette.primary, palette: palette, style: style)
-                )
-                cell.append(NSAttributedString(string: "\n", attributes: [.font: font, .paragraphStyle: style]))
-                result.append(cell)
-            }
-        }
-        // The final paragraph terminates at the end of the text; a trailing
-        // newline would add an empty line fragment below the table.
-        if result.length > 0 { result.deleteCharacters(in: NSRange(location: result.length - 1, length: 1)) }
-        return Output(string: result, quoteRanges: [])
+        let styler = NativeMarkdownTableStyler(prepared, palette: palette)
+        while !styler.isFinished { styler.advance() }
+        return styler.output()
     }
 
     /// Markdown here includes agent output and third-party GitHub PR/issue
