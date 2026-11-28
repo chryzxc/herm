@@ -67,18 +67,13 @@ struct ArtifactsInspectorView: View {
     @State private var selectedVersionID: String?
     @State private var comparingVersions = false
     @State private var recordIndex = RichArtifactIndex.Snapshot([])
-    private var records: [ArtifactRecord] {
-        get { recordIndex.records }
-        nonmutating set { recordIndex = RichArtifactIndex.Snapshot(newValue) }
-    }
+    private var records: [ArtifactRecord] { recordIndex.records }
     @State private var presentationCache = ArtifactBrowserProjectionCache()
     @State private var projection = ArtifactBrowserProjectionCache.Projection()
     @State private var hasProjection = false
     @State private var indexedSessions: [ProfileScopedID: HermesSession] = [:]
     @State private var artifactCache: [ProfileScopedID: ArtifactIndexLoader.CachedSession] = [:]
-    @State private var artifactProgress: [ProfileScopedID: [ArtifactRecord]] = [:]
-    @State private var pendingArtifactUpdates: [ProfileScopedID: (records: [ArtifactRecord], isComplete: Bool)] = [:]
-    @State private var artifactProgressTask: Task<Void, Never>?
+
     @State private var query = ""
     @State private var filter: ArtifactFilter = .all
     @State private var imagePage = 1
@@ -1217,30 +1212,6 @@ struct ArtifactsInspectorView: View {
         )
     }
 
-    private func publishArtifactUpdates(generation: UUID) {
-        guard artifactProgressTask == nil else { return }
-        artifactProgressTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(33))
-            guard !Task.isCancelled, refreshGeneration == generation else { return }
-            artifactProgressTask = nil
-            let updates = pendingArtifactUpdates
-            pendingArtifactUpdates.removeAll()
-            var merged: [String: ArtifactRecord] = [:]
-            for record in records where updates[record.scopedSessionID]?.isComplete != true {
-                merged[record.id] = record
-            }
-            for update in updates.values {
-                for record in update.records { merged[record.id] = record }
-            }
-            guard merged.count != records.count || !records.allSatisfy({ merged[$0.id] == $0 }) else { return }
-            records = merged.values.sorted(by: Self.newestFirst)
-        }
-    }
-
-    private static func newestFirst(_ lhs: ArtifactRecord, _ rhs: ArtifactRecord) -> Bool {
-        if lhs.timestamp != rhs.timestamp { return lhs.timestamp > rhs.timestamp }
-        return lhs.id < rhs.id
-    }
 
     private func refresh(force: Bool) async {
         let manualRefreshID = refreshID
@@ -1254,23 +1225,34 @@ struct ArtifactsInspectorView: View {
         guard !Task.isCancelled else { return }
         let generation = UUID()
         refreshGeneration = generation
-        artifactProgressTask?.cancel()
-        artifactProgressTask = nil
-        artifactProgress = [:]
-        pendingArtifactUpdates = [:]
         isLoading = true
         defer {
             if refreshGeneration == generation {
-                artifactProgressTask?.cancel()
-                artifactProgressTask = nil
                 isLoading = false
             }
         }
         errorMessage = nil
+        let progress = ArtifactIndexProgressPublisher(base: recordIndex) { snapshot in
+            guard refreshGeneration == generation else { return }
+            recordIndex = snapshot
+        }
+        let invalidatedSessions = Set(changedSession.map { [$0] } ?? [])
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await progress.run() }
+            defer { progress.stop(); group.cancelAll() }
+            await scanArtifacts(
+                force: force, generation: generation, manualRefreshID: manualRefreshID,
+                automaticID: automaticID, invalidatedSessions: invalidatedSessions, progress: progress)
+        }
+    }
+
+    private func scanArtifacts(
+        force: Bool, generation: UUID, manualRefreshID: Int, automaticID: Int,
+        invalidatedSessions: Set<ProfileScopedID>, progress: ArtifactIndexProgressPublisher
+    ) async {
         let previous = records
         var sessionsByID: [ProfileScopedID: HermesSession] = [:]
         var results: [ArtifactIndexLoader.SessionResult] = []
-        let invalidatedSessions = Set(changedSession.map { [$0] } ?? [])
         func indexBatch(_ sessions: [HermesSession]) async {
             guard !Task.isCancelled, refreshGeneration == generation else { return }
             let batch = Dictionary(sessions.map { ($0.scopedID, $0) }, uniquingKeysWith: { first, _ in first })
@@ -1281,18 +1263,11 @@ struct ArtifactsInspectorView: View {
                 owner: ObjectIdentifier(model), force: force, invalidatedSessions: invalidatedSessions,
                 onSession: { result in
                     guard !Task.isCancelled, refreshGeneration == generation, result.error == nil else { return }
-                    let key = ProfileScopedID(profileID: result.profileID, resourceID: result.sessionID)
-                    artifactProgress.removeValue(forKey: key)
-                    pendingArtifactUpdates[key] = (result.records, true)
-                    publishArtifactUpdates(generation: generation)
+                    progress.receive(result)
                 },
-                onProgress: { progress in
-                    guard refreshGeneration == generation, !progress.records.isEmpty else { return }
-                    let key = ProfileScopedID(profileID: progress.profileID, resourceID: progress.sessionID)
-                    guard artifactProgress[key] != progress.records else { return }
-                    artifactProgress[key] = progress.records
-                    pendingArtifactUpdates[key] = (progress.records, false)
-                    publishArtifactUpdates(generation: generation)
+                onProgress: { update in
+                    guard refreshGeneration == generation, !update.records.isEmpty else { return }
+                    progress.receive(update)
                 },
                 messages: { session, offset in
                     try await model.artifactMessages(for: session, offset: offset)
@@ -1330,9 +1305,7 @@ struct ArtifactsInspectorView: View {
             return
         }
         guard !Task.isCancelled, refreshGeneration == generation else { return }
-        artifactProgressTask?.cancel()
-        artifactProgressTask = nil
-        pendingArtifactUpdates.removeAll()
+        progress.stop()
         if !indexIncomplete { indexedSessions = sessionsByID }
         var next: [ArtifactRecord] = []
         var failedSessionIDs = Set<ProfileScopedID>()
@@ -1351,8 +1324,7 @@ struct ArtifactsInspectorView: View {
             }
         }
         artifactCache = nextCache
-        next.append(contentsOf: artifactProgress.values.flatMap { $0 })
-        artifactProgress = [:]
+        next.append(contentsOf: progress.partialRecords.values.flatMap { $0 })
         // Keep the prior artifacts for sessions that could not be read this
         // cycle, while allowing successful sessions and removed sessions to
         // converge to the latest authoritative index.
@@ -1371,7 +1343,7 @@ struct ArtifactsInspectorView: View {
             guard sessionScope == nil || sessionScope == bookmark.record.scopedSessionID else { continue }
             finalRecords[bookmark.id] = bookmark.record
         }
-        var ordered = finalRecords.values.sorted(by: Self.newestFirst)
+        var ordered = finalRecords.values.sorted(by: ArtifactIndexProgressPublisher.newestFirst)
         savedTools.reconcile(ordered.compactMap { $0.generated?.reference })
         for bookmark in savedTools.bookmarks where finalRecords[bookmark.id] == nil {
             let reference = bookmark.reference
@@ -1382,7 +1354,7 @@ struct ArtifactsInspectorView: View {
                     value: "", sessionID: reference.sessionID, sessionTitle: bookmark.sessionTitle,
                     timestamp: .distantPast, profileID: reference.profileID, unavailableBookmark: bookmark))
         }
-        if records != ordered { records = ordered }
+        if records != ordered { recordIndex = RichArtifactIndex.Snapshot(ordered) }
         completedManualRefreshID = manualRefreshID
         completedAutomaticRefreshID = automaticID
         resetPages()
