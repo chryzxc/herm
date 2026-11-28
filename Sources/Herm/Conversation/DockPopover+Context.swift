@@ -287,10 +287,12 @@ extension DockPopover {
     }
 
     func handleProfileScopeChange(_ profileID: String?) {
-        switchProfileOnly({ changeProfileScope(profileID) }) { returningSession in
-            if fullscreenSurface == .conversation { sessionNavNavigation.selectSession(returningSession.id) }
-            openSessionInWorkspace(returningSession)
-        }
+        switchProfileOnly(
+            { changeProfileScope(profileID) },
+            open: { returningSession in
+                if fullscreenSurface == .conversation { sessionNavNavigation.selectSession(returningSession.id) }
+                openSessionInWorkspace(returningSession)
+            })
     }
 
     @discardableResult

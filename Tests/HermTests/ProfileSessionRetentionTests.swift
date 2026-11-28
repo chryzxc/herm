@@ -103,10 +103,22 @@ struct ProfileSessionRetentionTests {
         var canLeave = true
         func open() {
             openSidebarConversation(
-                focusDetached: { events.append("detached"); return detached },
-                leave: { action in events.append("leave"); if canLeave { action() } },
-                focusSplit: { events.append("split"); return split },
-                switchProfile: { events.append("scope-without-restore"); return nil },
+                focusDetached: {
+                    events.append("detached")
+                    return detached
+                },
+                leave: { action in
+                    events.append("leave")
+                    if canLeave { action() }
+                },
+                focusSplit: {
+                    events.append("split")
+                    return split
+                },
+                switchProfile: {
+                    events.append("scope-without-restore")
+                    return nil
+                },
                 openTarget: { focused in events.append(focused ? "reveal" : "target") }
             )
         }
