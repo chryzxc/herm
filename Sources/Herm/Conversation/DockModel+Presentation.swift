@@ -244,6 +244,8 @@ extension DockModel {
 
     struct RedirectingPrompt {
         let runtimeSessionID: String
+        var profileID: String?
+        var correctionID: UUID?
         var completedTurns = 0
         var isQueuedByHermes = false
         var wasInterrupted = false
