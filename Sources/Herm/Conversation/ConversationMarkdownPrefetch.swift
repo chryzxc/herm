@@ -340,7 +340,7 @@ final class ConversationMarkdownPrefetch {
             warmTask = nil
             return .finished
         }
-        guard let clipView = controller.clipView,
+        guard !controller.isHostResizing, let clipView = controller.clipView,
             !Self.isDraggingDivider(above: clipView), let window = clipView.window,
             window.isVisible, !window.isMiniaturized, !window.inLiveResize,
             window.occlusionState.contains(.visible) || controller.allowsOccludedPreparationForTesting,

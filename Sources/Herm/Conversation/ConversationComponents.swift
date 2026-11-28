@@ -316,6 +316,8 @@ extension EnvironmentValues {
 @MainActor
 final class ConversationScrollController {
     weak var clipView: NSClipView? { didSet { applyConcealment() } }
+    weak var resizeObserver: ConversationScrollEventObserver.Coordinator?
+    var isHostResizing: Bool { resizeObserver?.hostResizing ?? false }
     /// Hides the transcript while a restored position lands, so the reader
     /// sees one frame already in place instead of the window top, then a jump.
     var isConcealed = false { didSet { applyConcealment() } }
@@ -395,6 +397,7 @@ final class ConversationScrollController {
 /// `onScroll` receives them synchronously for cheap edge checks, and only the
 /// settled transition is reported through `onScrollSettled`.
 struct ConversationScrollEventObserver: NSViewRepresentable {
+    @Environment(\.dockHostResizing) private var hostResizing
     var controller: ConversationScrollController
     var onScroll: (ConversationScrollGeometry, _ deltaTop: CGFloat) -> Void
     var onScrollSettled: (ConversationScrollGeometry) -> Void
@@ -402,10 +405,26 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
     /// Called after AppKit applies a document or viewport size change.
     var onContentResize: () -> Void = {}
 
+    init(
+        controller: ConversationScrollController,
+        onScroll: @escaping (ConversationScrollGeometry, CGFloat) -> Void,
+        onScrollSettled: @escaping (ConversationScrollGeometry) -> Void,
+        onScrollAwayFromBottom: @escaping () -> Void = {},
+        onContentResize: @escaping () -> Void = {}
+    ) {
+        self.controller = controller
+        self.onScroll = onScroll
+        self.onScrollSettled = onScrollSettled
+        self.onScrollAwayFromBottom = onScrollAwayFromBottom
+        self.onContentResize = onContentResize
+    }
+
     func makeCoordinator() -> Coordinator {
-        Coordinator(
+        let coordinator = Coordinator(
             controller: controller, onScroll: onScroll, onScrollSettled: onScrollSettled,
             onScrollAwayFromBottom: onScrollAwayFromBottom, onContentResize: onContentResize)
+        coordinator.hostResizing = hostResizing
+        return coordinator
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -431,6 +450,7 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         let coordinator = context.coordinator
+        coordinator.hostResizing = hostResizing
         coordinator.onScroll = onScroll
         coordinator.onScrollSettled = onScrollSettled
         coordinator.onScrollAwayFromBottom = onScrollAwayFromBottom
@@ -450,6 +470,7 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
         static let settleDelayNanoseconds: UInt64 = 80_000_000
 
         let controller: ConversationScrollController
+        var hostResizing = false
         var onScroll: (ConversationScrollGeometry, CGFloat) -> Void
         var onScrollSettled: (ConversationScrollGeometry) -> Void
         var onScrollAwayFromBottom: () -> Void
@@ -491,16 +512,20 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
             settleTask = nil
             for observer in observers { NotificationCenter.default.removeObserver(observer) }
             observers.removeAll()
-            if controller.clipView === clipView {
-                controller.cancelPendingAdjustments()
-                controller.clipView = nil
-                controller.userScrollDidSettle()
+            if controller.resizeObserver === self {
+                controller.resizeObserver = nil
+                if controller.clipView === clipView {
+                    controller.cancelPendingAdjustments()
+                    controller.clipView = nil
+                    controller.userScrollDidSettle()
+                }
             }
             clipView = nil
         }
 
         private func attach(to clipView: NSClipView) {
             self.clipView = clipView
+            controller.resizeObserver = self
             controller.clipView = clipView
             observers.append(
                 NotificationCenter.default.addObserver(

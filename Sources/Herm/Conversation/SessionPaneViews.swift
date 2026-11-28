@@ -29,6 +29,7 @@ struct SessionPaneRow<Primary: View>: View {
     @State private var columnFractions: [CGFloat] = []
     @Environment(\.dockHostResizing) private var hostResizing
     @State private var resizeStart: [CGFloat]?
+    @GestureState private var isResizingColumns = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Slot: Identifiable {
@@ -148,7 +149,10 @@ struct SessionPaneRow<Primary: View>: View {
             }
             .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.28), value: slots.map(\.id))
             .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.2), value: target)
-            .environment(\.dockHostResizing, hostResizing || resizeStart != nil)
+            .environment(\.dockHostResizing, hostResizing || isResizingColumns)
+            .onChange(of: isResizingColumns) { _, active in
+                if !active { resizeStart = nil }
+            }
             .onDrop(
                 of: isEnabled ? [SessionPaneDrag.pasteboardType.rawValue] : [],
                 delegate: SessionPaneDropDelegate(
@@ -172,6 +176,7 @@ struct SessionPaneRow<Primary: View>: View {
                     .modifier(ColumnResizeCursor())
                     .gesture(
                         DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .updating($isResizingColumns) { _, active, _ in active = available > 0 }
                             .onChanged { value in
                                 if #unavailable(macOS 15) { NSCursor.resizeLeftRight.set() }
                                 guard available > 0 else { return }
