@@ -5,6 +5,7 @@ struct ConversationPreparedPage {
     let documents: [MarkdownRenderKey: MarkdownRenderDocument]
     let measurements: [NativeMarkdownCompletedHeightCache.Key: NativeMarkdownCompletedHeightCache.Measurement]
     let layouts: [MarkdownRenderKey: NativeMarkdownPreparedLayout]
+    var tableOutputs: [NativeMarkdownCompletedHeightCache.Key: NativeMarkdownAttributedTextBuilder.Output] = [:]
 }
 
 @MainActor
@@ -31,9 +32,11 @@ final class ConversationMarkdownPrefetch {
     private struct WarmJob {
         let input: Input
         let document: MarkdownRenderDocument
+        let tables: [Int: MarkdownPreparedTable]
         var index = 0
         var context: NativeMarkdownDocumentContainerView.MeasurementContext?
         var offset: Int?
+        var styler: NativeMarkdownTableStyler?
     }
     @MainActor private final class SectionMeasurers {
         lazy var text = NativeMarkdownTextSectionView()
@@ -61,6 +64,8 @@ final class ConversationMarkdownPrefetch {
     private var requestedMeasurements:
         [NativeMarkdownCompletedHeightCache.Key: NativeMarkdownCompletedHeightCache.Measurement] = [:]
     private var requestedLayouts: [MarkdownRenderKey: NativeMarkdownPreparedLayout] = [:]
+    private var requestedTableOutputs:
+        [NativeMarkdownCompletedHeightCache.Key: NativeMarkdownAttributedTextBuilder.Output] = [:]
     private var readyFrames: [CGRect] = []
     private(set) var preparedPage: ConversationPreparedPage?
     var onProgress: (() -> Void)?
@@ -69,13 +74,16 @@ final class ConversationMarkdownPrefetch {
     private(set) var maximumPreparationSliceNanoseconds: UInt64 = 0
 
     static func prepareCompletion(
-        _ source: String, key: MarkdownRenderKey, controller: ConversationScrollController?
+        _ source: String, key: MarkdownRenderKey, controller: ConversationScrollController?,
+        mentionRevision: @MainActor () -> Int = { BotMentions.revision },
+        onTableSlice: (@MainActor () -> Void)? = nil
     ) async -> MarkdownRenderDocument? {
         let cached = MarkdownRenderDocumentCache.cached(source: source, key: key)
         let worker = Task.detached(priority: .userInitiated) {
-            cached ?? MarkdownRenderDocumentBuilder.build(source: source, key: key)
+            let document = cached ?? MarkdownRenderDocumentBuilder.build(source: source, key: key)
+            return (document, Self.prepareTables(document))
         }
-        let document = await withTaskCancellationHandler {
+        let (document, tables) = await withTaskCancellationHandler {
             await worker.value
         } onCancel: {
             worker.cancel()
@@ -86,6 +94,9 @@ final class ConversationMarkdownPrefetch {
         {
             let measurers = SectionMeasurers()
             var sliceStart = DispatchTime.now().uptimeNanoseconds
+            func currentStyle() -> Bool {
+                Self.styleIsCurrent(context) && mentionRevision() == context.mentionRevision
+            }
             func resumePreparation() async -> Bool {
                 guard !Task.isCancelled else { return false }
                 if DispatchTime.now().uptimeNanoseconds - sliceStart >= 2_000_000 {
@@ -102,10 +113,35 @@ final class ConversationMarkdownPrefetch {
                 }
                 return true
             }
-            for section in document.sections {
+            sections: for (index, section) in document.sections.enumerated() {
                 guard await resumePreparation() else { return nil }
-                guard controller.markdownMeasurementContext == context else { break }
+                guard controller.markdownMeasurementContext == context, currentStyle() else { break }
                 let measurement = NativeMarkdownDocumentContainerView.measurementKey(for: section, context: context)
+                if case .table = section.kind,
+                    NativeMarkdownAttributedOutputCache.cachedOutput(
+                        markdown: section.source, kind: section.kind, themeRevision: context.themeRevision,
+                        bodySize: context.bodySize, bodyWeight: context.bodyWeight) == nil,
+                    let prepared = tables[index]
+                {
+                    let styler = NativeMarkdownTableStyler(
+                        prepared,
+                        palette: NativeMarkdownPalette(bodySize: context.bodySize, bodyWeight: context.bodyWeight))
+                    while !styler.isFinished {
+                        guard await resumePreparation() else { return nil }
+                        guard controller.markdownMeasurementContext == context, currentStyle() else {
+                            break sections
+                        }
+                        styler.advance()
+                        onTableSlice?()
+                        await Task.yield()
+                    }
+                    guard !Task.isCancelled else { return nil }
+                    guard controller.markdownMeasurementContext == context, currentStyle() else { break }
+                    NativeMarkdownAttributedOutputCache.storeOutput(
+                        styler.output(), markdown: section.source, kind: section.kind,
+                        themeRevision: context.themeRevision, bodySize: context.bodySize,
+                        bodyWeight: context.bodyWeight)
+                }
                 if NativeMarkdownCompletedHeightCache.height(for: measurement) != nil { continue }
                 if case .code(let language) = section.kind {
                     let code = measurers.code
@@ -118,7 +154,7 @@ final class ConversationMarkdownPrefetch {
                         offset = code.advanceIncrementalLayout(from: offset)
                     }
                     code.finishIncrementalLayout()
-                    guard controller.markdownMeasurementContext == context else { break }
+                    guard controller.markdownMeasurementContext == context, currentStyle() else { break }
                     NativeMarkdownCompletedHeightCache.store(
                         code.measuredHeight(forWidth: context.width), for: measurement, codeSize: code.contentSize)
                 } else {
@@ -133,7 +169,7 @@ final class ConversationMarkdownPrefetch {
                         offset = text.advanceIncrementalLayout(from: offset)
                     }
                     let size = text.finishIncrementalLayout(forWidth: context.width)
-                    guard controller.markdownMeasurementContext == context else { break }
+                    guard controller.markdownMeasurementContext == context, currentStyle() else { break }
                     NativeMarkdownCompletedHeightCache.store(size.height, for: measurement)
                 }
             }
@@ -144,6 +180,11 @@ final class ConversationMarkdownPrefetch {
         guard await DockScrollActivity.waitForInputIdle() else { return nil }
         if cached == nil { MarkdownRenderDocumentCache.insert(document, prefetched: true) }
         return document
+    }
+
+    private static func styleIsCurrent(_ context: NativeMarkdownDocumentContainerView.MeasurementContext) -> Bool {
+        context.themeRevision == DockThemeRuntime.revision && context.themeID == DockThemeRuntime.current
+            && context.mentionRevision == BotMentions.revision
     }
 
     func cancel() {
@@ -247,6 +288,7 @@ final class ConversationMarkdownPrefetch {
                 let parseStarted = DispatchTime.now().uptimeNanoseconds
                 let document = cached ?? MarkdownRenderDocumentBuilder.build(source: input.source, key: input.key)
                 let blockParseTime = DispatchTime.now().uptimeNanoseconds - parseStarted
+                let tables = Self.prepareTables(document)
                 let inlineStarted = DispatchTime.now().uptimeNanoseconds
                 var parsed: [(String, [MarkdownPreparedBlock])] = []
                 for section in document.sections {
@@ -272,7 +314,8 @@ final class ConversationMarkdownPrefetch {
                         MarkdownRenderDocumentCache.insert(document, prefetched: true)
                         self.committedDocuments += 1
                     }
-                    self.enqueueWarm(input, document: document, controller: controller, isCurrent: isCurrent)
+                    self.enqueueWarm(
+                        input, document: document, tables: tables, controller: controller, isCurrent: isCurrent)
                     self.onProgress?()
                 }
             }
@@ -285,11 +328,12 @@ final class ConversationMarkdownPrefetch {
     }
 
     private func enqueueWarm(
-        _ input: Input, document: MarkdownRenderDocument, controller: ConversationScrollController?,
+        _ input: Input, document: MarkdownRenderDocument, tables: [Int: MarkdownPreparedTable],
+        controller: ConversationScrollController?,
         isCurrent: @escaping @MainActor (UUID, Int) -> Bool
     ) {
         guard let controller else { return }
-        warmQueue.append(WarmJob(input: input, document: document))
+        warmQueue.append(WarmJob(input: input, document: document, tables: tables))
         guard warmTask == nil else { return }
         let generation = generation
         warmTask = Task { @MainActor [weak self, weak controller] in
@@ -345,8 +389,7 @@ final class ConversationMarkdownPrefetch {
             window.isVisible, !window.isMiniaturized, !window.inLiveResize,
             window.occlusionState.contains(.visible) || controller.allowsOccludedPreparationForTesting,
             let context = controller.markdownMeasurementContext,
-            context.themeRevision == DockThemeRuntime.revision,
-            context.mentionRevision == BotMentions.revision, context.themeID == DockThemeRuntime.current
+            Self.styleIsCurrent(context)
         else { return .waiting }
         let requested = warmQueue.indices.filter { isRequested(warmQueue[$0].input) }
             .min { priority(warmQueue[$0].input) < priority(warmQueue[$1].input) }
@@ -354,8 +397,9 @@ final class ConversationMarkdownPrefetch {
         let next = requested ?? 0
         // Both scratch views are shared, so an interrupted section must restart
         // if a newly requested page takes over the measurer.
-        for index in warmQueue.indices where index != next && warmQueue[index].offset != nil {
+        for index in warmQueue.indices where index != next {
             warmQueue[index].offset = nil
+            warmQueue[index].styler = nil
         }
         var job = warmQueue.remove(at: next)
         guard isCurrent(job.input.messageID, job.input.revision) else { return .worked }
@@ -363,10 +407,38 @@ final class ConversationMarkdownPrefetch {
             job.context = context
             job.index = 0
             job.offset = nil
+            job.styler = nil
         }
         guard job.index < job.document.sections.count else { return .worked }
         let section = job.document.sections[job.index]
         let key = NativeMarkdownDocumentContainerView.measurementKey(for: section, context: context)
+        if case .table = section.kind {
+            var output =
+                requestedTableOutputs[key]
+                ?? NativeMarkdownAttributedOutputCache.cachedOutput(
+                    markdown: section.source, kind: section.kind, themeRevision: context.themeRevision,
+                    bodySize: context.bodySize, bodyWeight: context.bodyWeight)
+            if output == nil, let prepared = job.tables[job.index] {
+                if job.styler == nil {
+                    job.styler = NativeMarkdownTableStyler(
+                        prepared,
+                        palette: NativeMarkdownPalette(bodySize: context.bodySize, bodyWeight: context.bodyWeight))
+                }
+                job.styler?.advance()
+                if job.styler?.isFinished == false {
+                    warmQueue.insert(job, at: 0)
+                    return .worked
+                }
+                output = job.styler?.output()
+                job.styler = nil
+            }
+            if let output {
+                NativeMarkdownAttributedOutputCache.storeOutput(
+                    output, markdown: section.source, kind: section.kind, themeRevision: context.themeRevision,
+                    bodySize: context.bodySize, bodyWeight: context.bodyWeight)
+                if isRequested(job.input) { requestedTableOutputs[key] = output }
+            }
+        }
         if job.offset == nil, let measurement = NativeMarkdownCompletedHeightCache.measurement(for: key) {
             if isRequested(job.input) { requestedMeasurements[key] = measurement }
             job.index += 1
@@ -417,6 +489,10 @@ final class ConversationMarkdownPrefetch {
     func readyPrefix(
         messageIDs: [UUID], context: NativeMarkdownDocumentContainerView.MeasurementContext
     ) -> (count: Int, page: ConversationPreparedPage) {
+        guard Self.styleIsCurrent(context) else {
+            cancelRequest()
+            return (0, currentPage())
+        }
         if requestedOrder != messageIDs || requestedContext != context {
             cancelRequest()
             requestedOrder = messageIDs
@@ -443,6 +519,18 @@ final class ConversationMarkdownPrefetch {
                 while readySection < document.sections.count {
                     let section = document.sections[readySection]
                     let key = NativeMarkdownDocumentContainerView.measurementKey(for: section, context: context)
+                    if case .table = section.kind {
+                        guard
+                            let output = requestedTableOutputs[key]
+                                ?? NativeMarkdownAttributedOutputCache.cachedOutput(
+                                    markdown: section.source, kind: section.kind, themeRevision: context.themeRevision,
+                                    bodySize: context.bodySize, bodyWeight: context.bodyWeight)
+                        else {
+                            restartIfIdle()
+                            return (readyCount, currentPage())
+                        }
+                        requestedTableOutputs[key] = output
+                    }
                     guard
                         let measurement = requestedMeasurements[key]
                             ?? NativeMarkdownCompletedHeightCache.measurement(for: key)
@@ -477,7 +565,8 @@ final class ConversationMarkdownPrefetch {
 
     private func currentPage() -> ConversationPreparedPage {
         ConversationPreparedPage(
-            documents: requestedDocuments, measurements: requestedMeasurements, layouts: requestedLayouts)
+            documents: requestedDocuments, measurements: requestedMeasurements, layouts: requestedLayouts,
+            tableOutputs: requestedTableOutputs)
     }
 
     func isReady(messageIDs: [UUID], context: NativeMarkdownDocumentContainerView.MeasurementContext) -> Bool {
@@ -495,6 +584,7 @@ final class ConversationMarkdownPrefetch {
         requestedDocuments.removeAll()
         requestedMeasurements.removeAll()
         requestedLayouts.removeAll()
+        requestedTableOutputs.removeAll()
         readyFrames.removeAll()
         preparedPage = nil
     }
@@ -534,12 +624,14 @@ final class ConversationMarkdownPrefetch {
             for (input, cached) in work {
                 guard !Task.isCancelled, let controller else { return }
                 let document = cached ?? MarkdownRenderDocumentBuilder.build(source: input.source, key: input.key)
+                let tables = Self.prepareTables(document)
                 await MainActor.run { [weak self] in
                     guard let self, self.generation == generation, isCurrent(input.messageID, input.revision) else {
                         return
                     }
                     if cached == nil { MarkdownRenderDocumentCache.insert(document, prefetched: true) }
-                    self.enqueueWarm(input, document: document, controller: controller, isCurrent: isCurrent)
+                    self.enqueueWarm(
+                        input, document: document, tables: tables, controller: controller, isCurrent: isCurrent)
                 }
             }
             await MainActor.run { [weak self] in
@@ -548,6 +640,15 @@ final class ConversationMarkdownPrefetch {
                 self.onProgress?()
             }
         }
+    }
+
+    nonisolated private static func prepareTables(_ document: MarkdownRenderDocument) -> [Int: MarkdownPreparedTable] {
+        var tables: [Int: MarkdownPreparedTable] = [:]
+        for (index, section) in document.sections.enumerated() {
+            guard !Task.isCancelled else { break }
+            if case .table = section.kind { tables[index] = MarkdownPreparedTable.prepare(section.source) }
+        }
+        return tables
     }
 
     private static func isDraggingDivider(above view: NSView) -> Bool {
