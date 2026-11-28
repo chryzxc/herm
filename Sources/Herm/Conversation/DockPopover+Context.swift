@@ -258,13 +258,13 @@ extension DockPopover {
             workspaceModel.voiceCapture.onStartNotchVoice?()
         case .refresh:
             controlCenter.refresh(forceCapabilities: true)
+            let path = activeSessionRepositoryPath
             Task {
                 await developerWorkflow.setActiveRepository(
-                    path: activeSessionRepositoryPath,
+                    path: path,
                     preferences: repositoryPreferences,
-                    control: controlCenter
+                    control: controlCenter, force: true
                 )
-                await developerWorkflow.refresh(preferences: repositoryPreferences, control: controlCenter)
             }
         case .artifacts:
             navigate(
@@ -746,7 +746,7 @@ extension DockPopover {
         // This task belongs to the shared context panel, not the Global
         // sidebar. The sidebar is removed in Session scope, but the session
         // inspector still needs the same repository projection loaded.
-        .task(id: activeSessionRepositoryIdentity) {
+        .task(id: "\(activeSessionRepositoryIdentity):\(inspectorPanelIsVisible)") {
             // Capture the resolved path at the start of the task. Project
             // membership can transiently disappear during a refresh after
             // this task has been scheduled; that must not turn a valid
@@ -757,7 +757,8 @@ extension DockPopover {
             await developerWorkflow.setActiveRepository(
                 path: repositoryPath,
                 preferences: repositoryPreferences,
-                control: controlCenter
+                control: controlCenter,
+                metadataOnly: !inspectorPanelIsVisible
             )
         }
         .onAppear {
@@ -786,7 +787,10 @@ extension DockPopover {
                                 path: explorerSelection.scope.repositoryPath, filePath: explorerSelection.document.path,
                                 contents: draft, expectedContents: expected)
                         else { return false }
-                        await refreshSessionWorkflow()
+                        guard self.activeSessionRepositoryScope == explorerSelection.scope else { return true }
+                        await developerWorkflow.refreshIfActive(
+                            path: explorerSelection.scope.repositoryPath,
+                            preferences: repositoryPreferences, control: controlCenter)
                         guard self.activeSessionRepositoryScope == explorerSelection.scope else { return true }
                         self.explorerSelection = ScopedRepositoryDocument(
                             scope: explorerSelection.scope,
@@ -950,7 +954,7 @@ extension DockPopover {
     private func isSelectableWorktree(_ path: String) async -> Bool {
         guard let scope = activeSessionRepositoryScope else { return false }
         let owner = sessionWorkspaceIdentity
-        guard let trees = await RepositoryService.worktrees(path: scope.repositoryPath),
+        guard let trees = await RepositoryService.worktrees(path: scope.repositoryPath, fresh: true),
             owner == sessionWorkspaceIdentity, activeSessionRepositoryScope == scope,
             trees.contains(where: { $0.path == path && !$0.isPrunable }),
             FileManager.default.fileExists(atPath: path)

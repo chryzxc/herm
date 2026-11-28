@@ -62,6 +62,29 @@ struct SessionWorktreeTests {
 }
 
 extension SessionWorktreeTests {
+    @Test func badgeRefreshSeparatesInvalidationFromForcedRead() {
+        let initial = WorktreeBadgeRevision(fresh: false)
+        let automatic = WorktreeBadgeRevision(fresh: false)
+        let explicit = WorktreeBadgeRevision(fresh: true)
+        #expect(initial.id != automatic.id)
+        #expect(!automatic.fresh)
+        #expect(explicit.fresh)
+    }
+
+    @Test func worktreeBadgeDistinguishesPendingAndUnavailable() {
+        #expect(RepositoryService.worktreeStatus(snapshot: nil, isPrunable: false) == "")
+        #expect(RepositoryService.worktreeStatus(snapshot: nil, isPrunable: true) == "Unavailable")
+    }
+
+    @Test func repositoryReadFlightsDoNotCacheCompletedReads() async {
+        let flights = RepositoryReadFlights<String, Int>()
+        let counter = RepositoryFlightTestCounter()
+        let first = await flights.read(key: "checkout") { await counter.next() }
+        let second = await flights.read(key: "checkout") { await counter.next() }
+        #expect(first == 1)
+        #expect(second == 2)
+    }
+
     @Test func findsExternalWorktreeAndItsOwnRoot() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("herm-trees-\(UUID())")
         let repo = base.appendingPathComponent("source")
@@ -85,7 +108,14 @@ extension SessionWorktreeTests {
             "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "initial",
         ])
         try git(["worktree", "add", "--quiet", "-b", "feature/example", tree.path])
+        let nonGit = await RepositoryService.worktreeRegistration(path: base.path)
+        #expect(!nonGit.isGit && nonGit.listing == nil)
+        let registered = await RepositoryService.worktreeRegistration(path: repo.path)
+        #expect(registered.isGit && registered.listing != nil)
         let trees = try #require(await RepositoryService.worktrees(path: repo.path))
+        #expect(trees.allSatisfy { $0.snapshot == nil })
+        let detail = await RepositoryService.worktreeDetail(path: tree.path)
+        #expect(detail.isGitRepository)
         let expected = tree.resolvingSymlinksInPath().path
         #expect(
             trees.contains {
@@ -95,5 +125,14 @@ extension SessionWorktreeTests {
         let root = await RepositoryService.worktreeRoot(path: tree.path)
         #expect(root.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path } == expected)
         #expect(await RepositoryService.worktrees(path: base.appendingPathComponent("missing").path) == nil)
+    }
+}
+
+private actor RepositoryFlightTestCounter {
+    private var value = 0
+
+    func next() -> Int {
+        value += 1
+        return value
     }
 }

@@ -312,19 +312,14 @@ extension WorkspaceActivitySidebar {
                     DisclosureGroup("WORKTREES  ·  \(workflow.worktrees.count)") {
                         ForEach(workflow.worktrees) { worktree in
                             HStack(spacing: 8) {
-                                DockIcon(worktree.snapshot?.conflictedFiles ?? 0 > 0 ? .warningOctagon : .gitBranch)
-                                    .foregroundStyle(
-                                        worktree.snapshot?.conflictedFiles ?? 0 > 0
-                                            ? Color.dockDestructive : Color.dockAccent)
+                                DockIcon(.gitBranch).foregroundStyle(Color.dockAccent)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(worktree.displayName).foregroundStyle(Color.dockPrimaryText)
                                     Text(worktree.branch ?? "DETACHED HEAD").dockFont(.metadata).foregroundStyle(
                                         Color.dockMetadataText)
                                 }
                                 Spacer()
-                                Text("\(worktree.snapshot?.changedFiles ?? 0) CHANGED").dockFont(
-                                    .compactStatus, weight: .regular
-                                ).foregroundStyle(Color.dockSecondaryText)
+                                WorktreeStatusLabel(tree: worktree, revision: workflow.worktreeRevision)
                                 Button("USE") { store.attachProject(at: worktree.path, toSessionID: model.sessionID) }
                             }
                             .dockFont(.body)

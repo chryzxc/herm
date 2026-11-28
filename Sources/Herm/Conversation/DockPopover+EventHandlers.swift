@@ -139,8 +139,23 @@ extension DockPopover {
     func handleModelStatusChange(_ status: HermesStatus) {
         synchronizeWorkspace(status: status)
         // Picks up worktrees/branches the agent created during the turn.
-        if status == .idle, activeSessionRepositoryPath != nil {
-            Task { await refreshSessionWorkflow() }
+        if status == .idle, let path = activeSessionRepositoryPath {
+            let statusPreferences = StatusBarPreferences.shared
+            let footerNeedsDetails =
+                statusPreferences.isVisible(inFloatingPanel: !usesWindowChrome)
+                && (statusPreferences.isOn(.verification) || statusPreferences.isOn(.unpushed))
+            let needsDetails =
+                inspectorPanelIsVisible || sessionWorkspaceMode == .sourceControl
+                || isSessionRailVisible || footerNeedsDetails
+            Task {
+                if needsDetails {
+                    await developerWorkflow.refreshIfActive(
+                        path: path, preferences: repositoryPreferences, control: controlCenter)
+                } else {
+                    await developerWorkflow.refreshRegistration(
+                        path: path, preferences: repositoryPreferences, control: controlCenter)
+                }
+            }
         }
         guard case .localFallback = model.voiceState, model.voiceSessionID == model.sessionID,
             sessionWorkspaceMode == .voice,

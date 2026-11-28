@@ -649,8 +649,6 @@ extension WorkspaceActivitySidebar {
                 }
                 .onDisappear { control.visibleSidebarTabs[sidebarVisibilityID] = nil }
                 .onChange(of: initialMode) { _, mode in selectedMode = mode }
-                .onChange(of: model.status) { _, _ in control.rebuildAttention() }
-                .onChange(of: model.approvalText) { _, _ in control.rebuildAttention() }
                 .onChange(of: model.sessionID) { _, sessionID in
                     sessionSteerFeedback = nil
                     guard hostVisible, control.currentFocus?.sessionID != sessionID else { return }

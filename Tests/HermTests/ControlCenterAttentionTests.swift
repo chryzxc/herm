@@ -17,6 +17,7 @@ private final class ClarificationResponseRPCClient: HermesRPCClientProtocol {
     var firstSessionRead: CheckedContinuation<[String: Any], Never>?
     var sessions: [[String: Any]] = []
     var agents: [[String: Any]] = []
+    var projects: [[String: Any]] = []
     var promptTokens = 0
     private(set) var httpPaths: [String] = []
 
@@ -37,7 +38,7 @@ private final class ClarificationResponseRPCClient: HermesRPCClientProtocol {
             return ["sessions": sessions]
         }
         if method == "session.list" { return ["data": [[String: Any]](), "has_more": false] }
-        if method == "projects.tree" { return ["projects": [[String: Any]]()] }
+        if method == "projects.tree" { return ["projects": projects] }
         if method == "delegation.status" { return ["agents": agents] }
         if method == "shell.exec" { return ["stdout": "{\"total_tokens\":\(promptTokens)}", "code": 0] }
         return [:]
@@ -180,6 +181,30 @@ struct ControlCenterAttentionTests {
         #expect(Set(model.attention.map(\.id)) == ["approval:earlier", "approval:background"])
     }
 
+    @Test func noiseSkipsAttentionRebuildButTransitionsRemainImmediate() {
+        let suite = "attention-noise-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = ControlCenterModel(presentationDefaults: defaults)
+        model.upsertAttention(
+            AttentionItem(
+                id: "failure:earlier", reference: .init(source: .hermesSession, sourceID: "earlier"),
+                kind: .failure, title: "Failure", detail: "Recover", createdAt: .distantPast,
+                state: .open, actions: [.resume]))
+
+        for type in ["process.changed", "cron.changed", "sessions.changed", "message.complete", "other"] {
+            model.ingestEvent(type, params: ["session_id": "background"])
+        }
+        #expect(model.attention.isEmpty)
+        model.ingestEvent("error", params: ["session_id": "background", "message": "Failed"])
+        #expect(Set(model.attention.map(\.id)) == ["failure:earlier", "failure:background"])
+        model.ingestEvent("message.complete", params: ["session_id": "background"])
+        #expect(model.attention.map(\.id) == ["failure:earlier"])
+        model.ingestEvent("approval.request", params: ["session_id": "background"])
+        #expect(Set(model.attention.map(\.id)) == ["failure:earlier", "approval:background"])
+        model.eventRefreshTask?.cancel()
+    }
+
     @Test func hiddenMessageRefreshOnlyReadsSharedSessionsWithoutPublishingUnchangedState() async {
         let client = ClarificationResponseRPCClient()
         let model = ControlCenterModel(rpc: HermesControlRPC(client: client), capabilities: [])
@@ -232,6 +257,45 @@ struct ControlCenterAttentionTests {
         #expect(model.activeAgents.first?.id == "agent-a")
         #expect(model.promptBudget?.totalTokens == 42)
         #expect(client.calls.contains { $0.method == "shell.exec" })
+    }
+
+    @Test func sessionChangesRefreshOnlyTargetedProjections() async {
+        let client = ClarificationResponseRPCClient()
+        let model = ControlCenterModel(rpc: HermesControlRPC(client: client), capabilities: [])
+        let dock = DockModel(loadArchives: false, rpcClient: client)
+        defer { dock.shutdown() }
+        model.dockModel = dock
+        model.projectProfileScopeUnavailable = false
+        model.visibleSidebarTabs[UUID()] = .projects
+        client.projects = [["id": "project-a", "path": "/work/project-a", "sessionCount": 1]]
+        model.ingestEvent("sessions.changed", params: ["session_id": "session-a"])
+        await model.eventRefreshTask?.value
+        #expect(model.projects.map(\.id) == ["project-a"])
+        #expect(client.calls.map(\.method) == ["session.active_list", "projects.tree"])
+        #expect(client.httpPaths.isEmpty)
+    }
+
+    @Test func invalidatedProjectRowsSurviveAnUnchangedTree() {
+        let model = ControlCenterModel()
+        let project = ProjectSummary(
+            id: "project-a", name: "/work/project-a", repoCount: 1, sessionCount: 1,
+            sessionIDs: [], preview: nil, isActive: false, previewSessions: nil)
+        #expect(model.applyProjectTree([project]).isEmpty)
+        model.projectSessionsByProjectID[project.id] = []
+        let changed = ProjectSummary(
+            id: project.id, name: project.name, repoCount: 1, sessionCount: 2,
+            sessionIDs: [], preview: nil, isActive: false, previewSessions: nil)
+        #expect(model.applyProjectTree([changed]) == ["project-a"])
+        #expect(model.applyProjectTree([changed]) == ["project-a"])
+    }
+
+    @Test func authoritativeProjectMembershipRemovesOnlyDisprovedOwners() {
+        let model = ControlCenterModel()
+        model.resolvedProjectIDBySessionID = ["gone": "a", "kept": "a", "unknown": "b"]
+        model.projectIDBySessionID = model.resolvedProjectIDBySessionID
+        model.applyProjectMembership(projectID: "a", sessionIDs: ["kept", "new"])
+        #expect(model.resolvedProjectIDBySessionID == ["kept": "a", "new": "a", "unknown": "b"])
+        #expect(model.projectIDBySessionID == model.resolvedProjectIDBySessionID)
     }
 
     @Test func unchangedProjectsRecoverFromError() async {

@@ -295,7 +295,7 @@ enum RepositoryDiffAuditor {
     }
 }
 
-struct RepositorySnapshot: Equatable {
+struct RepositorySnapshot: Equatable, Sendable {
     var path: String
     var branch: String
     var changedFiles: Int
@@ -358,6 +358,11 @@ struct RepositorySnapshot: Equatable {
 }
 
 enum RepositoryService {
+    private static let registrationReads = RepositoryReadFlights<String, String?>()
+    private static let worktreeDetails = RepositoryReadFlights<String, RepositorySnapshot>()
+    private static let worktreeBadges = RepositoryReadFlights<String, RepositorySnapshot>()
+    private static let worktreeBadgeLimit = RepositoryReadLimit(8)
+
     static func createTaskWorktree(path: String, id: UUID, storage: URL? = nil) async throws -> String {
         let snapshot = await inspect(path: path)
         guard snapshot.isGitRepository, let head = snapshot.headRevision else {
@@ -1060,48 +1065,77 @@ enum RepositoryService {
         return URL(fileURLWithPath: result.output).standardizedFileURL.path
     }
 
-    static func worktrees(path: String) async -> [RepositoryWorktreeSummary]? {
-        let result = await runGit(path: path, arguments: ["worktree", "list", "--porcelain", "-z"])
-        guard result.exitCode == 0 else { return nil }
-        let records = result.output.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
+    static func worktrees(path: String, fresh: Bool = false) async -> [RepositoryWorktreeSummary]? {
+        await worktreeRegistration(path: path, fresh: fresh).listing
+    }
+
+    static func worktreeRegistration(
+        path: String, fresh: Bool = false
+    ) async -> (isGit: Bool, listing: [RepositoryWorktreeSummary]?) {
+        let common = await runGit(path: path, arguments: ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        guard common.exitCode == 0, common.output.hasPrefix("/"), !Task.isCancelled else { return (false, nil) }
+        let key = URL(fileURLWithPath: common.output).standardizedFileURL.resolvingSymlinksInPath().path
+        let output = await registrationReads.read(key: key, fresh: fresh) {
+            let result = await runGit(path: path, arguments: ["worktree", "list", "--porcelain", "-z"])
+            return result.exitCode == 0 ? result.output : nil
+        }
+        guard let output, !Task.isCancelled else { return (true, nil) }
+        let records = output.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
         var rows: [[String]] = [[]]
         for record in records {
             if record.hasPrefix("worktree "), !rows.last!.isEmpty { rows.append([]) }
             rows[rows.count - 1].append(record)
         }
-        return await withTaskGroup(of: RepositoryWorktreeSummary?.self, returning: [RepositoryWorktreeSummary].self) {
-            group in
-            var iterator = rows.makeIterator()
-            func add(_ row: [String]) {
-                group.addTask {
-                    guard let worktree = row.first(where: { $0.hasPrefix("worktree ") }) else { return nil }
-                    let worktreePath = String(worktree.dropFirst("worktree ".count))
-                    let branchRow = row.first(where: { $0.hasPrefix("branch ") })
-                    let branch = branchRow.map {
-                        String($0.dropFirst("branch refs/heads/".count))
-                    }
-                    let head = row.first(where: { $0.hasPrefix("HEAD ") }).map {
-                        String($0.dropFirst("HEAD ".count).prefix(12))
-                    }
-                    let snapshot = await inspect(path: worktreePath)
-                    return RepositoryWorktreeSummary(
-                        path: worktreePath, displayName: URL(fileURLWithPath: worktreePath).lastPathComponent,
-                        branch: branch, headRevision: head, isDetached: branch == nil,
-                        isLocked: row.contains(where: { $0 == "locked" || $0.hasPrefix("locked ") }),
-                        isPrunable: row.contains(where: { $0.hasPrefix("prunable") }),
-                        snapshot: snapshot.isGitRepository ? snapshot : nil)
-                }
+        let listing = rows.compactMap { row -> RepositoryWorktreeSummary? in
+            guard let worktree = row.first(where: { $0.hasPrefix("worktree ") }) else { return nil }
+            let worktreePath = String(worktree.dropFirst("worktree ".count))
+            let branch = row.first(where: { $0.hasPrefix("branch ") }).map {
+                String($0.dropFirst("branch refs/heads/".count))
             }
-            for _ in 0..<min(maxConcurrentWorktreeInspections, rows.count) {
-                if let row = iterator.next() { add(row) }
+            let head = row.first(where: { $0.hasPrefix("HEAD ") }).map {
+                String($0.dropFirst("HEAD ".count).prefix(12))
             }
-            var summaries: [RepositoryWorktreeSummary] = []
-            while let summary = await group.next() {
-                if let summary { summaries.append(summary) }
-                if let row = iterator.next() { add(row) }
-            }
-            return summaries.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+            return RepositoryWorktreeSummary(
+                path: worktreePath, displayName: URL(fileURLWithPath: worktreePath).lastPathComponent,
+                branch: branch, headRevision: head, isDetached: branch == nil,
+                isLocked: row.contains(where: { $0 == "locked" || $0.hasPrefix("locked ") }),
+                isPrunable: row.contains(where: { $0.hasPrefix("prunable") }), snapshot: nil)
+        }.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        return (true, listing)
+    }
+
+    static func worktreeDetail(path: String, fresh: Bool = false) async -> RepositorySnapshot {
+        let key = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+        return await worktreeDetails.read(key: key, fresh: fresh) { await inspect(path: path) }
+    }
+
+    static func worktreeBadge(path: String, fresh: Bool = false) async -> RepositorySnapshot {
+        let key = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+        return await worktreeBadges.read(key: key, fresh: fresh) {
+            await worktreeBadgeLimit.acquire()
+            let limit = 2 * 1_024 * 1_024
+            let result = await runGit(
+                path: key,
+                arguments: ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "-z"],
+                trimOutput: false, timeout: 30, maxOutputBytes: limit)
+            await worktreeBadgeLimit.release()
+            let valid =
+                result.exitCode == 0 && result.output.utf8.count < limit
+                && (result.output.isEmpty || result.output.hasSuffix("\0"))
+            let files = valid ? parsePorcelainV1(result.output) : []
+            return RepositorySnapshot(
+                path: key, branch: "", changedFiles: files.count, latestCommit: "", isGitRepository: valid,
+                conflictedFiles: files.filter { $0.status == .conflicted }.count)
         }
+    }
+
+    static func worktreeStatus(snapshot: RepositorySnapshot?, isPrunable: Bool) -> String {
+        if isPrunable { return "Unavailable" }
+        guard let snapshot else { return "" }
+        if !snapshot.isGitRepository || snapshot.isStale { return "Unavailable" }
+        if snapshot.conflictedFiles > 0 { return "\(snapshot.conflictedFiles) conflicts" }
+        if snapshot.changedFiles > 0 { return "\(snapshot.changedFiles) changed" }
+        return "Clean"
     }
 
     private static func reviewFile(path: String, file: RepositoryFileChange) async -> RepositoryReviewFile {

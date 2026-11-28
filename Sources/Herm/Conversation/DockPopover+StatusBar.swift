@@ -8,6 +8,11 @@ extension DockPopover {
                 status: statusModel, edgeState: status, interruptions: status.interruptions,
                 isFloating: !usesWindowChrome, isCompact: isNarrowLayout,
                 terminalScope: statusTerminalScope, workflow: developerWorkflow,
+                repositoryDetailPath: activeSessionRepositoryPath,
+                requestRepositoryDetails: {
+                    await developerWorkflow.setActiveRepository(
+                        path: activeSessionRepositoryPath, preferences: repositoryPreferences, control: controlCenter)
+                },
                 performAction: performStatusAction, openSettings: openStatusBarSettings
             )
             .onAppear {

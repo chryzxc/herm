@@ -16,6 +16,8 @@ struct WorkspaceStatusBar: View {
     var isCompact = false
     var terminalScope: WorkspaceStatusModel.TerminalScope?
     var workflow: DeveloperWorkflowModel?
+    var repositoryDetailPath: String?
+    var requestRepositoryDetails: (() async -> Void)?
     let performAction: (StatusBarEntry.Action) -> Void
     let openSettings: () -> Void
 
@@ -65,6 +67,15 @@ struct WorkspaceStatusBar: View {
                         await status.monitorTerminals(in: monitor.scope, servers: monitor.servers)
                     }
             }
+        }
+        .task(
+            id: isVisible && (preferences.isOn(.verification) || preferences.isOn(.unpushed))
+                ? repositoryDetailPath : nil
+        ) {
+            guard isVisible, preferences.isOn(.verification) || preferences.isOn(.unpushed),
+                repositoryDetailPath != nil
+            else { return }
+            await requestRepositoryDetails?()
         }
         .onChange(of: isVisible) { _, visible in
             guard !visible else { return }
