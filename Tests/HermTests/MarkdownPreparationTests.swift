@@ -264,10 +264,12 @@ struct MarkdownPreparationTests {
         let key = MarkdownMessageView.renderKey(for: source)
         var slices = 0
         let task = Task {
-            await ConversationMarkdownPrefetch.prepareCompletion(source, key: key, controller: controller) {
-                slices += 1
-                withUnsafeCurrentTask { $0?.cancel() }
-            }
+            await ConversationMarkdownPrefetch.prepareCompletion(
+                source, key: key, controller: controller,
+                onTableSlice: {
+                    slices += 1
+                    withUnsafeCurrentTask { $0?.cancel() }
+                })
         }
         #expect(await task.value?.source == nil)
         #expect(slices == 1)
