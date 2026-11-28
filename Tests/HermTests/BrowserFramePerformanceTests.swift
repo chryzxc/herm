@@ -176,6 +176,202 @@ struct BrowserFramePerformanceTests {
         #expect(try commands() == expected)
     }
 
+    @Test func receiveRearmsBeforeFrameDelivery() async throws {
+        let payload = try losslessFramePayload()
+        let first = try frameMessage(session: "visible", frame: 12, payload: payload)
+        let successor = try frameMessage(session: "visible", frame: 13, payload: payload)
+        for closeDuringDelivery in [false, true] {
+            let pump = ReceiveFixture()
+            let connection = pump.connection()
+            defer { connection.close() }
+            connection.fire("Page.startScreencast", session: "visible")
+            var delivered: [Int?] = []
+            connection.onEvent = { method, params, session in
+                delivered.append(params["sessionId"] as? Int)
+                #expect(method == "Page.screencastFrame")
+                #expect(session == "visible")
+                #expect((params["decodedFrame"] as? CDPConnection.Frame)?.image.width == 32)
+                if delivered.count == 1 {
+                    #expect(pump.registrations == 2)
+                    let firstAck = pump.commands().contains {
+                        $0.method == "Page.screencastFrameAck" && $0.params["sessionId"] == 12
+                    }
+                    #expect(firstAck)
+                    pump.completeInBackgroundAndWait(.success(successor))
+                    let successorAck = pump.commands().contains {
+                        $0.method == "Page.screencastFrameAck" && $0.params["sessionId"] == 13
+                    }
+                    #expect(successorAck)
+                    #expect(delivered == [12])
+                    #expect(pump.registrations == 2)
+                    if closeDuringDelivery { connection.close() }
+                }
+            }
+            pump.complete(.success(first))
+            try await waitUntil { pump.processed == 2 }
+            #expect(delivered == (closeDuringDelivery ? [12] : [12, 13]))
+            #expect(pump.registrations == (closeDuringDelivery ? 2 : 3))
+        }
+    }
+
+    @Test func receivePumpPreservesReplyAndCloseContracts() async throws {
+        let pump = ReceiveFixture()
+        let connection = pump.connection()
+        defer { connection.close() }
+        var events: [String] = []
+        connection.onEvent = { method, _, _ in events.append(method) }
+        var reply: Result<Int?, Error>?
+        let replyTask = Task {
+            do {
+                try Task.checkCancellation()
+                reply = .success(try await connection.send("Page.enable")["value"] as? Int)
+            } catch { reply = .failure(error) }
+        }
+        defer { replyTask.cancel() }
+        try await waitUntil { !pump.commands().isEmpty }
+        let id = try #require(pump.commands().first?.id)
+        pump.complete(.success(.string("{\"method\":\"first\"}")))
+        try await waitUntil { pump.registrations == 2 }
+        pump.complete(.success(.string("not json")))
+        try await waitUntil { pump.registrations == 3 }
+        pump.complete(.success(.string("{\"id\":\(id),\"result\":{\"value\":42}}")))
+        try await waitUntil { pump.registrations == 4 }
+        pump.complete(.success(.string("{\"method\":\"second\"}")))
+        try await waitUntil { events.count == 2 && reply != nil }
+        #expect(try reply?.get() == 42)
+        #expect(events == ["first", "second"])
+        connection.close()
+
+        let failed = ReceiveFixture()
+        let lostConnection = failed.connection()
+        defer { lostConnection.close() }
+        var closed = 0
+        lostConnection.onClose = { closed += 1 }
+        var lostReply: Result<Void, Error>?
+        let lostTask = Task {
+            do {
+                try Task.checkCancellation()
+                _ = try await lostConnection.send("Page.enable")
+                lostReply = .success(())
+            } catch { lostReply = .failure(error) }
+        }
+        defer { lostTask.cancel() }
+        try await waitUntil { !failed.commands().isEmpty }
+        failed.complete(.failure(URLError(.networkConnectionLost)))
+        try await waitUntil { lostReply != nil }
+        do {
+            try lostReply?.get()
+            Issue.record("Expected network loss")
+        } catch {
+            #expect((error as? URLError)?.code == .networkConnectionLost)
+        }
+        #expect(closed == 1)
+        #expect(failed.registrations == 1)
+        lostConnection.close()
+
+        let stopped = ReceiveFixture()
+        let closedConnection = stopped.connection()
+        defer { closedConnection.close() }
+        var lateEvents = 0
+        var lateClose = 0
+        closedConnection.onEvent = { _, _, _ in lateEvents += 1 }
+        closedConnection.onClose = { lateClose += 1 }
+        var cancelledReply: Result<Void, Error>?
+        let cancelledTask = Task {
+            do {
+                try Task.checkCancellation()
+                _ = try await closedConnection.send("Page.enable")
+                cancelledReply = .success(())
+            } catch { cancelledReply = .failure(error) }
+        }
+        defer {
+            cancelledTask.cancel()
+            stopped.failWrites()
+        }
+        try await waitUntil { !stopped.commands().isEmpty }
+        closedConnection.close()
+        closedConnection.close()
+        stopped.complete(.success(.string("{\"method\":\"late\"}")))
+        try await waitUntil { cancelledReply != nil && stopped.processed == 1 }
+        do {
+            try cancelledReply?.get()
+            Issue.record("Expected cancellation")
+        } catch {
+            #expect(error is CancellationError)
+        }
+
+        #expect(stopped.cancellations == 1)
+        #expect(stopped.registrations == 1)
+        #expect(lateEvents == 0)
+        #expect(lateClose == 0)
+    }
+
+    private enum PumpTimeout: Error { case expired }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw PumpTimeout.expired
+    }
+
+    @MainActor
+    private final class ReceiveFixture {
+        var completion: CDPConnection.ReceiveCompletion?
+        var registrations = 0
+        var cancellations = 0
+        var processed = 0
+        let enqueued = OSAllocatedUnfairLock(initialState: [String]())
+        let writeCompletions = OSAllocatedUnfairLock(initialState: [@Sendable (Error?) -> Void]())
+
+        func connection() -> CDPConnection {
+            let writer = CDPConnection.Writer { [enqueued, writeCompletions] text, completion in
+                enqueued.withLock { $0.append(text) }
+                writeCompletions.withLock { $0.append(completion) }
+            }
+            return CDPConnection(
+                receive: { completion in
+                    #expect(self.completion == nil, "Receive registration overwritten")
+                    self.registrations += 1
+                    self.completion = completion
+                }, writer: writer, cancel: { self.cancellations += 1 },
+                onReceiveProcessed: { self.processed += 1 })
+        }
+
+        func complete(_ result: Result<URLSessionWebSocketTask.Message, Error>) {
+            let callback = completion
+            completion = nil
+            #expect(callback != nil, "No receive registered")
+            callback?(result)
+        }
+
+        func completeInBackgroundAndWait(_ result: Result<URLSessionWebSocketTask.Message, Error>) {
+            let callback = completion
+            completion = nil
+            #expect(callback != nil, "No successor receive registered")
+            let finished = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                callback?(result)
+                finished.signal()
+            }
+            #expect(finished.wait(timeout: .now() + 2) == .success, "Successor callback timed out")
+        }
+
+        func commands() -> [WireCommand] {
+            enqueued.withLock { $0 }.compactMap { try? JSONDecoder().decode(WireCommand.self, from: Data($0.utf8)) }
+        }
+
+        func failWrites() {
+            let completions = writeCompletions.withLock { completions in
+                let pending = completions
+                completions.removeAll()
+                return pending
+            }
+            for completion in completions { completion(CancellationError()) }
+        }
+    }
+
     private struct WireCommand: Decodable, Equatable {
         let id: Int
         let method: String
