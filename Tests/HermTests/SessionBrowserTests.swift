@@ -38,15 +38,32 @@ struct SessionBrowserTests {
         let connection = UUID()
         let first = Task { await browser.prepareForTurn(client: client, connection: connection) }
         await client.waitForStatus()
-        let second = Task { await browser.prepareForTurn(client: client, connection: connection) }
-        await Task.yield()
-        client.releaseStatus()
+        // The main actor releases status only after the second call suspends.
+        let release = Task { @MainActor in client.releaseStatus() }
+        let second = await browser.prepareForTurn(client: client, connection: connection)
+        await release.value
         #expect(await first.value == browser.lifecycleGeneration)
-        #expect(await second.value == browser.lifecycleGeneration)
+        #expect(second == browser.lifecycleGeneration)
         #expect(client.requests.compactMap { $0["action"] as? String } == ["status", "connect"])
         #expect(client.requests.allSatisfy { $0["profile"] as? String == "cold-profile" })
         await browser.prepareForTurn(client: client, connection: UUID())
         #expect(client.requests.compactMap { $0["action"] as? String } == ["status", "connect", "status"])
+    }
+
+    @Test func warmUnattachedTurnSkipsHandoffButAttachedTurnRevalidates() async {
+        let client = BrowserHandoffRPCClient()
+        let browser = AgentBrowser(profileID: "warm-profile")
+        _ = browser.browserDidStart(endpoint: client.endpoint)
+        let connection = UUID()
+        let first = await browser.prepareForTurn(client: client, connection: connection, requiresAttachedTab: false)
+        #expect(first == browser.lifecycleGeneration)
+        #expect(client.requests.count == 2)
+        let warm = await browser.prepareForTurn(client: client, connection: connection, requiresAttachedTab: false)
+        #expect(warm == first)
+        #expect(client.requests.count == 2)
+        let attached = await browser.prepareForTurn(client: client, connection: connection, requiresAttachedTab: true)
+        #expect(attached == first)
+        #expect(client.requests.count == 3)
     }
 
     @Test func exactSharedTargetMustSurviveTheCurrentProfileHandoff() async throws {

@@ -66,7 +66,7 @@ final class HermesGateway: NSObject {
         }
     }
     private var connectionIdentity = UUID()
-    var prepareBrowserForPrompt: ((String?, UUID) async -> (AgentBrowser, UUID)?)?
+    var prepareBrowserForPrompt: ((String?, UUID, Bool) async -> (AgentBrowser, UUID)?)?
     private var port: Int?
     private var token = ""
     private var nextID = 0
@@ -261,7 +261,7 @@ final class HermesGateway: NSObject {
         let profile = params["profile"] as? String
         var handoff: (AgentBrowser, UUID)?
         if isLocal && preparesBrowser, let prepareBrowserForPrompt {
-            handoff = await prepareBrowserForPrompt(profile, connection)
+            handoff = await prepareBrowserForPrompt(profile, connection, !sharedBrowserTabs.isEmpty)
         }
         if preparesBrowser || !sharedBrowserTabs.isEmpty {
             try Self.checkPromptAdmission(

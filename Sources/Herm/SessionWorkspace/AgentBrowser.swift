@@ -221,6 +221,7 @@ final class AgentBrowser: ObservableObject {
     private weak var turnClient: (any HermesRPCClientProtocol)?
     private var ownerClient: (any HermesRPCClientProtocol)?
     private var turnPreparation: (connection: UUID, id: UUID, task: Task<UUID?, Never>)?
+    private var preparedConnection: UUID?
     private var turnRetryAfter: ContinuousClock.Instant?
     private(set) var lifecycleGeneration = UUID()
     @Published private(set) var handoffFailed = false
@@ -266,6 +267,7 @@ final class AgentBrowser: ObservableObject {
         if let cdpURL, cdpURL != endpoint {
             lifecycleGeneration = UUID()
             turnPreparation = nil
+            preparedConnection = nil
             turnRetryAfter = nil
         }
         cdpURL = endpoint
@@ -320,12 +322,20 @@ final class AgentBrowser: ObservableObject {
     // MARK: Lifecycle
 
     @discardableResult
-    func prepareForTurn(client: HermesRPCClientProtocol, connection: UUID) async -> UUID? {
+    func prepareForTurn(
+        client: HermesRPCClientProtocol, connection: UUID, requiresAttachedTab: Bool = true
+    ) async -> UUID? {
         guard !Task.isCancelled else { return nil }
         if let turnPreparation, turnPreparation.connection == connection, turnClient === client {
             return await turnPreparation.task.value
         }
+        if !requiresAttachedTab, turnPreparation == nil, preparedConnection == connection, turnClient === client,
+            state == .running, !handoffFailed
+        {
+            return lifecycleGeneration
+        }
         if let turnRetryAfter, .now < turnRetryAfter { return nil }
+        preparedConnection = nil
         turnClient = client
         let id = UUID()
         let task = Task<UUID?, Never> { @MainActor [weak self] in
@@ -338,6 +348,7 @@ final class AgentBrowser: ObservableObject {
             guard turnPreparation?.id == id, lifecycleGeneration == generation else { return nil }
             turnPreparation = nil
             if handedOff {
+                preparedConnection = connection
                 turnRetryAfter = nil
                 return generation
             } else {
@@ -450,6 +461,7 @@ final class AgentBrowser: ObservableObject {
         lifecycleGeneration = UUID()
         cdpURL = nil
         turnPreparation = nil
+        preparedConnection = nil
         turnRetryAfter = nil
         pointerTracker?.stop()
         pointerTracker = nil

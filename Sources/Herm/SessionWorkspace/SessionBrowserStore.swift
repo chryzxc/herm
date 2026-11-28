@@ -301,10 +301,16 @@ final class SessionBrowserStore: ObservableObject {
         activeKey = key
     }
 
-    func prepareForTurn(profileID: String?, client: HermesGateway, connection: UUID) async -> (AgentBrowser, UUID)? {
+    func prepareForTurn(
+        profileID: String?, client: HermesGateway, connection: UUID, requiresAttachedTab: Bool
+    ) async -> (AgentBrowser, UUID)? {
         guard client.isLocal, !Task.isCancelled else { return nil }
         let agent = agent(for: profileID)
-        guard let generation = await agent.prepareForTurn(client: client, connection: connection) else { return nil }
+        guard
+            let generation = await agent.prepareForTurn(
+                client: client, connection: connection, requiresAttachedTab: requiresAttachedTab
+            )
+        else { return nil }
         return (agent, generation)
     }
 

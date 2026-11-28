@@ -204,6 +204,7 @@ final class HermesControlRPC {
         }
         let detail =
             (result["message"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            ?? (result["messages"] as? [String])?.last
             ?? "Hermes could not connect to the browser."
         throw NSError(domain: "Herm.AgentBrowser", code: 1, userInfo: [NSLocalizedDescriptionKey: detail])
     }

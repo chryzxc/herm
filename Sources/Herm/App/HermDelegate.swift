@@ -132,10 +132,11 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         super.init()
         model.interruptionCoordinator = interruptions
         if let gateway = model.gateway {
-            gateway.prepareBrowserForPrompt = { [weak gateway] profile, connection in
+            gateway.prepareBrowserForPrompt = { [weak gateway] profile, connection, requiresAttachedTab in
                 guard let gateway else { return nil }
                 return await SessionBrowserStore.shared.prepareForTurn(
-                    profileID: profile, client: gateway, connection: connection)
+                    profileID: profile, client: gateway, connection: connection,
+                    requiresAttachedTab: requiresAttachedTab)
             }
         }
         Self.current = self
