@@ -115,7 +115,8 @@ final class DeveloperWorkflowModel: ObservableObject {
     @Published private(set) var worktrees: [RepositoryWorktreeSummary] = []
     @Published private(set) var worktreesUnavailable = false
     @Published private(set) var registeredPath: String?
-    @Published private(set) var worktreeRevision = UUID()
+    @Published private(set) var registeredGitPath: String?
+    @Published private(set) var worktreeRevision = WorktreeBadgeRevision(fresh: false)
     @Published private(set) var notices: [RepositoryChangeNotice] = []
     @Published private(set) var watchState: RepositoryWatchState = .inactive
     @Published private(set) var baselineStatus: RepositoryReviewBaselineStatus = .none
@@ -207,6 +208,7 @@ final class DeveloperWorkflowModel: ObservableObject {
         }
         activePath = path
         registeredPath = nil
+        registeredGitPath = nil
         commits = []
         stashes = []
         stashesError = nil
@@ -256,11 +258,13 @@ final class DeveloperWorkflowModel: ObservableObject {
     ) async {
         guard activePath == path else { return }
         let token = generation
-        let listing = await RepositoryService.worktrees(path: path)
+        let registration = await RepositoryService.worktreeRegistration(path: path)
         guard !Task.isCancelled, token == generation, activePath == path else { return }
-        worktrees = listing ?? []
-        worktreesUnavailable = listing == nil
+        worktrees = registration.listing ?? []
+        worktreesUnavailable = registration.listing == nil
+        if registration.isGit { registeredGitPath = path }
         registeredPath = path
+        worktreeRevision = WorktreeBadgeRevision(fresh: false)
         syncWatchers(preferences: preferences, control: control)
     }
 
@@ -272,13 +276,13 @@ final class DeveloperWorkflowModel: ObservableObject {
     func refresh(preferences: CommandCenterPreferencesStore, control: ControlCenterModel, fresh: Bool = true) async {
         preferencesStore = preferences
         guard let path = activePath else { return }
-        if fresh { worktreeRevision = UUID() }
+        worktreeRevision = WorktreeBadgeRevision(fresh: fresh)
         let token = UUID()
         generation = token
         isRefreshing = true
         defer { if token == generation { isRefreshing = false } }
         publish(\.error, nil)
-        async let worktrees = RepositoryService.worktrees(path: path, fresh: fresh)
+        async let worktrees = RepositoryService.worktreeRegistration(path: path, fresh: fresh)
         async let branches = RepositoryService.branches(path: path)
         async let githubRemote = RepositoryService.githubRemote(path: path)
         async let recentCommits = RepositoryService.recentCommits(path: path)
@@ -311,8 +315,9 @@ final class DeveloperWorkflowModel: ObservableObject {
         publish(\.githubRepository, resolvedGitHubRemote)
         publish(\.changes, resolvedChanges, unchangedWhen: Self.sameChanges)
         publish(\.sourceControlError, resolvedChanges.error)
-        if let resolvedWorktrees { publish(\.worktrees, resolvedWorktrees, unchangedWhen: Self.sameWorktrees) }
-        publish(\.worktreesUnavailable, resolvedWorktrees == nil)
+        if let listing = resolvedWorktrees.listing { publish(\.worktrees, listing, unchangedWhen: Self.sameWorktrees) }
+        publish(\.worktreesUnavailable, resolvedWorktrees.listing == nil)
+        if resolvedWorktrees.isGit || resolvedSnapshot.isGitRepository { registeredGitPath = path }
         registeredPath = path
         publish(\.branches, resolvedBranches)
         if githubRepositoryChanged {

@@ -62,6 +62,15 @@ struct SessionWorktreeTests {
 }
 
 extension SessionWorktreeTests {
+    @Test func badgeRefreshSeparatesInvalidationFromForcedRead() {
+        let initial = WorktreeBadgeRevision(fresh: false)
+        let automatic = WorktreeBadgeRevision(fresh: false)
+        let explicit = WorktreeBadgeRevision(fresh: true)
+        #expect(initial.id != automatic.id)
+        #expect(!automatic.fresh)
+        #expect(explicit.fresh)
+    }
+
     @Test func worktreeBadgeDistinguishesPendingAndUnavailable() {
         #expect(RepositoryService.worktreeStatus(snapshot: nil, isPrunable: false) == "")
         #expect(RepositoryService.worktreeStatus(snapshot: nil, isPrunable: true) == "Unavailable")
@@ -99,6 +108,10 @@ extension SessionWorktreeTests {
             "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "initial",
         ])
         try git(["worktree", "add", "--quiet", "-b", "feature/example", tree.path])
+        let nonGit = await RepositoryService.worktreeRegistration(path: base.path)
+        #expect(!nonGit.isGit && nonGit.listing == nil)
+        let registered = await RepositoryService.worktreeRegistration(path: repo.path)
+        #expect(registered.isGit && registered.listing != nil)
         let trees = try #require(await RepositoryService.worktrees(path: repo.path))
         #expect(trees.allSatisfy { $0.snapshot == nil })
         let detail = await RepositoryService.worktreeDetail(path: tree.path)

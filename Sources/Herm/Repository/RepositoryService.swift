@@ -1066,21 +1066,27 @@ enum RepositoryService {
     }
 
     static func worktrees(path: String, fresh: Bool = false) async -> [RepositoryWorktreeSummary]? {
+        await worktreeRegistration(path: path, fresh: fresh).listing
+    }
+
+    static func worktreeRegistration(
+        path: String, fresh: Bool = false
+    ) async -> (isGit: Bool, listing: [RepositoryWorktreeSummary]?) {
         let common = await runGit(path: path, arguments: ["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        guard common.exitCode == 0, common.output.hasPrefix("/"), !Task.isCancelled else { return nil }
+        guard common.exitCode == 0, common.output.hasPrefix("/"), !Task.isCancelled else { return (false, nil) }
         let key = URL(fileURLWithPath: common.output).standardizedFileURL.resolvingSymlinksInPath().path
         let output = await registrationReads.read(key: key, fresh: fresh) {
             let result = await runGit(path: path, arguments: ["worktree", "list", "--porcelain", "-z"])
             return result.exitCode == 0 ? result.output : nil
         }
-        guard let output, !Task.isCancelled else { return nil }
+        guard let output, !Task.isCancelled else { return (true, nil) }
         let records = output.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
         var rows: [[String]] = [[]]
         for record in records {
             if record.hasPrefix("worktree "), !rows.last!.isEmpty { rows.append([]) }
             rows[rows.count - 1].append(record)
         }
-        return rows.compactMap { row -> RepositoryWorktreeSummary? in
+        let listing = rows.compactMap { row -> RepositoryWorktreeSummary? in
             guard let worktree = row.first(where: { $0.hasPrefix("worktree ") }) else { return nil }
             let worktreePath = String(worktree.dropFirst("worktree ".count))
             let branch = row.first(where: { $0.hasPrefix("branch ") }).map {
@@ -1095,6 +1101,7 @@ enum RepositoryService {
                 isLocked: row.contains(where: { $0 == "locked" || $0.hasPrefix("locked ") }),
                 isPrunable: row.contains(where: { $0.hasPrefix("prunable") }), snapshot: nil)
         }.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        return (true, listing)
     }
 
     static func worktreeDetail(path: String, fresh: Bool = false) async -> RepositorySnapshot {

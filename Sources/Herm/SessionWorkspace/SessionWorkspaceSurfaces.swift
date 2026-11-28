@@ -374,11 +374,16 @@ struct SessionSurfacePreviewPlaceholder: View {
     }
 }
 
+struct WorktreeBadgeRevision: Equatable {
+    let id = UUID()
+    let fresh: Bool
+}
+
 struct WorktreeStatusLabel: View {
     let tree: RepositoryWorktreeSummary
-    let revision: UUID?
+    let revision: WorktreeBadgeRevision?
     @State private var snapshot: RepositorySnapshot?
-    @State private var lastRevision: UUID?
+    @State private var lastRevision: WorktreeBadgeRevision?
     @State private var lastPath: String?
 
     var body: some View {
@@ -388,10 +393,10 @@ struct WorktreeStatusLabel: View {
                 snapshot == nil && !tree.isPrunable
                     ? "Loading" : RepositoryService.worktreeStatus(snapshot: snapshot, isPrunable: tree.isPrunable)
             )
-            .task(id: "\(tree.path):\(revision?.uuidString ?? "")") {
+            .task(id: "\(tree.path):\(revision?.id.uuidString ?? "")") {
                 snapshot = nil
                 guard !tree.isPrunable, !Task.isCancelled else { return }
-                let fresh = lastPath == tree.path && lastRevision != revision
+                let fresh = lastPath == tree.path && lastRevision != revision && revision?.fresh == true
                 lastPath = tree.path
                 lastRevision = revision
                 let result = await RepositoryService.worktreeBadge(path: tree.path, fresh: fresh)
@@ -412,7 +417,7 @@ struct WorktreePicker: View {
     var onMoveChat: ((String) async -> Void)? = nil
     var canMoveChat = true
     var newTask: (() async -> Void)? = nil
-    var worktreeRevision: UUID? = nil
+    var worktreeRevision: WorktreeBadgeRevision? = nil
     @State private var isOpen = false
     @State private var isConfirmingNewTask = false
     @State private var isCreatingTask = false
@@ -526,7 +531,7 @@ struct WorktreeChooserPanel: View {
     /// whether to move this chat or open a new one.
     var onMove: ((String) -> Void)? = nil
     var canMove = true
-    var worktreeRevision: UUID? = nil
+    var worktreeRevision: WorktreeBadgeRevision? = nil
     @State private var query = ""
     @State private var chosen: RepositoryWorktreeSummary?
 

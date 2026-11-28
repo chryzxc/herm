@@ -828,7 +828,8 @@ extension DockPopover {
                 openQuota: { panelPresentation.quotaRequest += 1 },
                 projectPicker: newChatProjectPicker,
                 worktreeBar: activeSessionRepositoryScope.flatMap { scope in
-                    guard let registeredPath = developerWorkflow.registeredPath,
+                    guard let registeredPath = developerWorkflow.registeredGitPath,
+                        URL(fileURLWithPath: scope.repositoryPath).standardizedFileURL.path != "/",
                         URL(fileURLWithPath: registeredPath).standardizedFileURL
                             == URL(fileURLWithPath: scope.repositoryPath).standardizedFileURL
                     else { return nil }
