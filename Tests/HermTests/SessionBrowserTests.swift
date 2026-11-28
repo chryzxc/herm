@@ -121,7 +121,8 @@ struct SessionBrowserTests {
         let model = DockModel(initialSessionID: "draft-chat", loadArchives: false, rpcClient: client)
         let tab = ChatContext.SharedBrowserTab(
             owner: .init(profileID: nil, sessionID: "draft-chat"), generation: UUID(), targetID: "old-tab")
-        var attachment = BrowserPageContext.make(url: "https://example.com/", title: "Page", targetID: "old-tab")
+        var attachment = BrowserPageContext.make(
+            url: "https://example.com/", title: "Page", targetID: "old-tab", selection: "")
         attachment.sharedBrowserTab = tab
         model.draft = "Keep this draft"
         model.attachedContexts = [attachment]
