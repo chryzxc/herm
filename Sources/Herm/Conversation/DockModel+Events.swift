@@ -19,7 +19,17 @@ extension DockModel {
                 guard let self else { return }
                 // The idle wake listener has no chat yet, so it doesn't need global runtime events.
                 if isNotchVoiceConversation, !voiceState.isNativeConversationActive, sessionID == nil { return }
-                receiveGatewayEvent(type, params: params)
+                let event = HermesEventRouter.Event(type: type, params: params)
+                if let owner = event.sessionID,
+                    !sessionEventOwners(requestedSessionID: requestedSessionID, includeRecovery: false).contains(owner),
+                    backgroundTurnOwners.values.contains(where: { $0.runtimeID == owner })
+                {
+                    if type == "message.complete" || type == "error" {
+                        handleGatewayEvent(event, recoveryOnly: true)
+                    }
+                } else {
+                    receiveGatewayEvent(type, params: params)
+                }
             })
         sessionEventOwnersChanged = { [weak self, weak router] in
             guard let self else { return }
@@ -28,11 +38,12 @@ extension DockModel {
         return subscription
     }
 
-    private func sessionEventOwners(requestedSessionID: String?) -> Set<String> {
+    private func sessionEventOwners(requestedSessionID: String?, includeRecovery: Bool = true) -> Set<String> {
         var owners = currentSessionIDs
         if isRestoringSession, let requestedSessionID { owners.insert(requestedSessionID) }
         owners.formUnion(quickSessionOwners.keys)
         owners.formUnion(inFlightBotActivities.values.compactMap(\.botChatSessionID))
+        if includeRecovery { owners.formUnion(backgroundTurnOwners.values.map(\.runtimeID)) }
         return owners
     }
 
@@ -57,7 +68,7 @@ extension DockModel {
         return currentSessionIDs.contains(owner) ? "events.current" : "events.background"
     }
 
-    private func handleGatewayEvent(_ event: HermesEventRouter.Event) {
+    private func handleGatewayEvent(_ event: HermesEventRouter.Event, recoveryOnly: Bool = false) {
         let type = event.type
         let params = event.params
         let noticePayload = event.payload
@@ -85,10 +96,91 @@ extension DockModel {
                 return owner
             } : nil
         guard acceptGatewayEvent(type: type, params: params) else { return }
-        if type == "approval.request", !capturePendingApproval(event) { return }
-        if let owner = queueCompletionOwner {
+        if matchesSelection == true, let eventSessionID,
+            Self.eventBelongsToSession(
+                type: type, envelopeSessionID: params["session_id"] as? String, eventSessionID: eventSessionID,
+                payload: noticePayload, currentSessionID: eventSessionID, agents: []),
+            type == "message.start" || Self.isMidTurnEvent(type)
+        {
+            if type == "message.start" || currentTurnRuntimeID != eventSessionID {
+                currentTurnAdmissionID = nil
+                currentTurnExecutionID = nil
+                currentTurnAuthorityEpoch = nil
+                currentTurnExecutionGeneration = nil
+            }
+            currentTurnRuntimeID = eventSessionID
+            currentTurnAdmissionID =
+                (noticePayload["admission_id"] as? String) ?? (params["admission_id"] as? String)
+                ?? currentTurnAdmissionID
+            currentTurnExecutionID =
+                (noticePayload["execution_id"] as? String) ?? (params["execution_id"] as? String)
+                ?? currentTurnExecutionID
+            currentTurnAuthorityEpoch =
+                (noticePayload["authority_epoch"] as? Int) ?? (params["authority_epoch"] as? Int)
+                ?? currentTurnAuthorityEpoch
+            currentTurnExecutionGeneration =
+                (noticePayload["execution_generation"] as? Int) ?? (params["execution_generation"] as? Int)
+                ?? currentTurnExecutionGeneration
+        }
+        var recoveredOwner: ProfileScopedID?
+        if type == "message.complete" || type == "error", let runtimeID = eventSessionID,
+            matchesSelection != true, !hasShutDown
+        {
+            let matches = backgroundTurnOwners.filter { $0.value.runtimeID == runtimeID }
+            let admissionID = (noticePayload["admission_id"] as? String) ?? (params["admission_id"] as? String)
+            let executionID = (noticePayload["execution_id"] as? String) ?? (params["execution_id"] as? String)
+            let authorityEpoch = (noticePayload["authority_epoch"] as? Int) ?? (params["authority_epoch"] as? Int)
+            let executionGeneration =
+                (noticePayload["execution_generation"] as? Int) ?? (params["execution_generation"] as? Int)
+            let acceptedStop = sessionStopAttempts.contains { owner, attempt in
+                guard let sessionID = owner.sessionID else { return false }
+                return matches.keys.contains(ProfileScopedID(profileID: owner.profileID, resourceID: sessionID))
+                    && attempt.outcome == .accepted && attempt.tailPending
+            }
+            if matches.count == 1, let (storageID, captured) = matches.first,
+                type == "message.complete" || acceptedStop, captured.epoch == gatewayReplayEpoch,
+                Self.eventBelongsToSession(
+                    type: type, envelopeSessionID: params["session_id"] as? String, eventSessionID: runtimeID,
+                    payload: noticePayload, currentSessionID: runtimeID, agents: []),
+                admissionID == nil || captured.admissionID == nil || admissionID == captured.admissionID,
+                executionID == nil || captured.executionID == nil || executionID == captured.executionID,
+                authorityEpoch == nil || captured.authorityEpoch == nil || authorityEpoch == captured.authorityEpoch,
+                executionGeneration == nil || captured.executionGeneration == nil
+                    || executionGeneration == captured.executionGeneration,
+                (admissionID != nil && admissionID == captured.admissionID)
+                    || (executionID != nil && executionID == captured.executionID)
+                    || (authorityEpoch != nil && authorityEpoch == captured.authorityEpoch
+                        && executionGeneration != nil && executionGeneration == captured.executionGeneration)
+                    || (captured.sequence.map { previous in
+                        (params["seq"] as? NSNumber).map { $0.intValue > previous } ?? false
+                    } ?? true),
+                [params["profile"] as? String, noticePayload["profile"] as? String].compactMap({ $0 })
+                    .allSatisfy({ Self.normalizedProfileID($0) == captured.profileID })
+            {
+                recoveredOwner = storageID
+                inFlightTurnActivityBySessionID[storageID] = nil
+                if let redirect = redirectingPrompts[storageID.resourceID], redirect.runtimeSessionID == runtimeID,
+                    redirect.profileID == captured.profileID, let correctionID = redirect.correctionID
+                {
+                    unconfirmedUserMessagesBySessionID[storageID]?.removeAll { $0.id != correctionID }
+                    backgroundTurnOwners[storageID] = BackgroundTurnOwner(
+                        runtimeID: captured.runtimeID, profileID: captured.profileID, epoch: captured.epoch,
+                        sequence: (params["seq"] as? NSNumber)?.intValue ?? captured.sequence,
+                        admissionID: nil, executionID: nil, authorityEpoch: nil, executionGeneration: nil)
+                } else {
+                    unconfirmedUserMessagesBySessionID[storageID] = nil
+                    backgroundTurnOwners[storageID] = nil
+                }
+            }
+        }
+        if let owner = recoveryOnly ? (recoveredOwner == nil ? nil : eventSessionID) : queueCompletionOwner {
             for (key, pending) in redirectingPrompts
-            where key == rowSessionID(owner) || pending.runtimeSessionID == owner {
+            where pending.runtimeSessionID == owner
+                && [params["profile"] as? String, noticePayload["profile"] as? String].compactMap({ $0 })
+                    .allSatisfy({ Self.normalizedProfileID($0) == pending.profileID })
+                && (recoveredOwner == nil
+                    || (key == recoveredOwner?.resourceID && pending.profileID == recoveredOwner?.profileID))
+            {
                 var redirect = pending
                 redirect.completedTurns += 1
                 if sessionStopAttempts.contains(where: { stopOwner, attempt in
@@ -99,10 +191,30 @@ extension DockModel {
                 // Hermes owns one follow-up after the original turn.
                 if redirect.isQueuedByHermes, redirect.completedTurns >= 2 || redirect.wasInterrupted {
                     redirectingPrompts.removeValue(forKey: key)
+                    if let correctionID = redirect.correctionID {
+                        releaseBackgroundRedirectCorrection(
+                            correctionID, for: ProfileScopedID(profileID: redirect.profileID, resourceID: key))
+                    }
                 } else {
                     redirectingPrompts[key] = redirect
                 }
             }
+        }
+        if recoveryOnly {
+            if let recoveredOwner {
+                let owner = SessionComposerDraft.Key(
+                    profileID: recoveredOwner.profileID, sessionID: recoveredOwner.resourceID)
+                if sessionStopAttempts[owner]?.outcome == .accepted { sessionStopAttempts[owner]?.tailPending = false }
+            }
+            return
+        }
+        if type == "approval.request", !capturePendingApproval(event) { return }
+        if settlesTurn, matchesSelection == true {
+            currentTurnRuntimeID = nil
+            currentTurnAdmissionID = nil
+            currentTurnExecutionID = nil
+            currentTurnAuthorityEpoch = nil
+            currentTurnExecutionGeneration = nil
         }
         let failed =
             type == "error" || type == "message.error"
@@ -215,6 +327,16 @@ extension DockModel {
         handleEvent(type, params: params)
         if !isStoredSelection, let eventSessionID {
             settleStoppedTurnTail(type, eventSessionID: eventSessionID)
+        }
+    }
+
+    func releaseBackgroundRedirectCorrection(_ correctionID: UUID, for key: ProfileScopedID) {
+        unconfirmedUserMessagesBySessionID[key]?.removeAll { $0.id == correctionID }
+        if unconfirmedUserMessagesBySessionID[key]?.isEmpty == true {
+            unconfirmedUserMessagesBySessionID[key] = nil
+        }
+        if inFlightTurnActivityBySessionID[key] == nil, unconfirmedUserMessagesBySessionID[key] == nil {
+            backgroundTurnOwners[key] = nil
         }
     }
 
@@ -443,7 +565,19 @@ extension DockModel {
                     guard let type = frame["type"] as? String else { continue }
                     var replayed = frame
                     replayed["herm_trace_replayed"] = true
-                    self.receiveGatewayEvent(type, params: replayed)
+                    let event = HermesEventRouter.Event(type: type, params: replayed)
+                    let borrowed =
+                        event.sessionID.map { owner in
+                            !self.sessionEventOwners(requestedSessionID: nil, includeRecovery: false).contains(owner)
+                                && self.backgroundTurnOwners.values.contains { $0.runtimeID == owner }
+                        } ?? false
+                    if borrowed {
+                        if type == "message.complete" || type == "error" {
+                            self.handleGatewayEvent(event, recoveryOnly: true)
+                        }
+                    } else {
+                        self.receiveGatewayEvent(type, params: replayed)
+                    }
                 }
                 // Server requests are returned separately from the sequenced event history.
                 for request in result["open_requests"] as? [[String: Any]] ?? [] {

@@ -18,6 +18,9 @@ extension DockModel {
         streamingMessageFlushTask?.cancel()
         externalTurnWatchTask?.cancel()
         sessionResumeTask?.cancel()
+        backgroundTurnOwners.removeAll()
+        inFlightTurnActivityBySessionID.removeAll()
+        unconfirmedUserMessagesBySessionID.removeAll()
         clearStoredSearch()
         storedTranscriptAttach = nil
         pendingAttachedEvents.removeAll()
