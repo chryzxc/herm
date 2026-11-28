@@ -133,7 +133,8 @@ extension DockModel {
             let executionGeneration =
                 (noticePayload["execution_generation"] as? Int) ?? (params["execution_generation"] as? Int)
             let acceptedStop = sessionStopAttempts.contains { owner, attempt in
-                matches.keys.contains(ProfileScopedID(profileID: owner.profileID, resourceID: owner.sessionID))
+                guard let sessionID = owner.sessionID else { return false }
+                return matches.keys.contains(ProfileScopedID(profileID: owner.profileID, resourceID: sessionID))
                     && attempt.outcome == .accepted && attempt.tailPending
             }
             if matches.count == 1, let (storageID, captured) = matches.first,
