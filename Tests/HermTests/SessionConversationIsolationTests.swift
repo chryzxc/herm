@@ -1032,6 +1032,83 @@ struct SessionConversationIsolationTests {
         #expect(model.status == .idle)
     }
 
+    @Test func backgroundCompletionsReleaseOnlyTheirRecovery() async throws {
+        let rpc = SessionIsolationRPCClient()
+        rpc.resumeResponses = [
+            ["session_id": "runtime-a", "session_key": "stored-a", "messages": []],
+            ["session_id": "runtime-b", "session_key": "stored-b", "messages": []],
+            ["session_id": "runtime-c", "session_key": "stored-c", "messages": []],
+            [
+                "session_id": "runtime-d", "session_key": "stored-d",
+                "messages": [["role": "assistant", "content": "Visible reply"]],
+            ],
+            ["session_id": "runtime-c", "session_key": "stored-c", "messages": [], "running": true],
+        ]
+        let model = DockModel(rpcClient: rpc)
+        func key(_ id: String) -> ProfileScopedID {
+            ProfileScopedID(profileID: nil, resourceID: "stored-\(id)")
+        }
+        func session(_ id: String) -> HermesSession {
+            HermesSession(id: "stored-\(id)", title: id, preview: "", startedAt: nil, messageCount: 0, source: "test")
+        }
+        for id in ["a", "b", "c"] {
+            model.resumeSession(session(id))
+            #expect(await model.sessionResumeTask?.value == true)
+            #expect(model.sessionID == "runtime-\(id)")
+            model.messages.append(ChatMessage(role: .user, text: "question-\(id)"))
+            model.receiveGatewayEvent("message.start", params: ["session_id": "runtime-\(id)", "payload": [:]])
+            model.receiveGatewayEvent(
+                "tool.start", params: ["session_id": "runtime-\(id)", "payload": ["id": id, "name": "terminal"]])
+        }
+        model.resumeSession(session("d"))
+        try await waitUntil { !model.isRestoringSession && model.sessionID == "runtime-d" && !model.messages.isEmpty }
+        let visible = model.messages.map(\.id)
+        for id in ["a", "b"] {
+            #expect(model.inFlightTurnActivityBySessionID[key(id)]?.isEmpty == false)
+            #expect(model.unconfirmedUserMessagesBySessionID[key(id)]?.isEmpty == false)
+        }
+        let router = HermesEventRouter()
+        let subscription = model.subscribeSessionEvents(from: router, requestedSessionID: "stored-d")
+        defer { router.unsubscribe(subscription) }
+        model.receiveGatewayEvent("message.complete", params: ["session_id": "runtime-a", "payload": [:]])
+        router.route(type: "message.complete", params: ["session_id": "runtime-b", "payload": ["error": "failed"]])
+        #expect(model.inFlightTurnActivityBySessionID[key("a")] == nil)
+        #expect(model.unconfirmedUserMessagesBySessionID[key("a")] == nil)
+        #expect(model.inFlightTurnActivityBySessionID[key("b")] == nil)
+        #expect(model.unconfirmedUserMessagesBySessionID[key("b")] == nil)
+        #expect(model.inFlightTurnActivityBySessionID[key("c")]?.map(\.id) == ["c"])
+        #expect(model.messages.map(\.id) == visible)
+        #expect(model.sessionID == "runtime-d")
+        model.resumeSession(session("c"))
+        #expect(await model.sessionResumeTask?.value == true)
+        #expect(!model.isRestoringSession && model.sessionID == "runtime-c" && model.status == .working)
+        #expect(model.streamingTurnActivity.map(\.id) == ["c"])
+        #expect(model.messages.contains { $0.text == "question-c" })
+    }
+
+    @Test func shutdownReleasesBackgroundTurnRecovery() async throws {
+        let rpc = SessionIsolationRPCClient()
+        rpc.resumeResponses = [Fixtures.sessionAResponse, ["session_id": Fixtures.sessionB, "messages": []]]
+        let model = DockModel(rpcClient: rpc)
+        model.resumeSession(
+            HermesSession(
+                id: Fixtures.sessionA, title: "A", preview: "", startedAt: nil, messageCount: 0, source: "test"))
+        try await waitUntil { model.sessionID == Fixtures.sessionA && model.status == .idle }
+        model.receiveGatewayEvent("message.start", params: ["session_id": Fixtures.sessionA, "payload": [:]])
+        model.receiveGatewayEvent(
+            "tool.start", params: ["session_id": Fixtures.sessionA, "payload": ["id": "t1", "name": "terminal"]])
+        model.resumeSession(
+            HermesSession(
+                id: Fixtures.sessionB, title: "B", preview: "", startedAt: nil, messageCount: 0, source: "test"))
+        try await waitUntil { model.sessionID == Fixtures.sessionB && model.status == .idle }
+        #expect(
+            model.inFlightTurnActivityBySessionID[
+                ProfileScopedID(profileID: nil, resourceID: Fixtures.sessionA)]?.isEmpty == false)
+        model.shutdown()
+        #expect(model.inFlightTurnActivityBySessionID.isEmpty)
+        #expect(model.unconfirmedUserMessagesBySessionID.isEmpty)
+    }
+
     @Test func resumeToolRowsBecomeReplyActivity() {
         // The shape session.resume actually returns: no tool_calls, one
         // compact row per tool call.

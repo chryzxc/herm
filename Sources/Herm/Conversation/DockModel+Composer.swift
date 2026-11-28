@@ -417,12 +417,14 @@ extension DockModel {
             requeueRedirect(text, sessionID: queueSessionID, profileID: queueProfile, mentionProfiles: mentionProfiles)
             return
         }
-        redirectingPrompts[queueSessionID] = RedirectingPrompt(runtimeSessionID: sessionID)
+
         // Redirect cancels the model request, so its completion can race the
         // RPC response: record the correction first, below what already
         // streamed, and let the resumed output continue in a fresh row under it.
         let hadLiveStream = streamingMessageID != nil
         let correction = ChatMessage(role: .user, text: text)
+        redirectingPrompts[queueSessionID] = RedirectingPrompt(
+            runtimeSessionID: sessionID, profileID: queueProfile, correctionID: correction.id)
         if hadLiveStream, streamingMessageBuffer.isEmpty, streamingTurnActivity.isEmpty {
             discardStreamingMessage()
             messages.append(correction)
@@ -460,7 +462,10 @@ extension DockModel {
                 // Hermes rejects steer only when no turn is running.
                 hermesHasNoLiveTurn = steerStatus == "rejected"
             }
-            var redirect = self.redirectingPrompts[queueSessionID] ?? RedirectingPrompt(runtimeSessionID: sessionID)
+            guard var redirect = self.redirectingPrompts[queueSessionID],
+                redirect.runtimeSessionID == sessionID, redirect.profileID == queueProfile,
+                redirect.correctionID == correction.id
+            else { return }
             if redirectStatus == "queued", redirect.completedTurns < 2, !redirect.wasInterrupted {
                 redirect.isQueuedByHermes = true
                 self.redirectingPrompts[queueSessionID] = redirect
@@ -472,6 +477,13 @@ extension DockModel {
                 if redirectStatus != "redirected", redirectStatus != "queued" {
                     requeueRedirect(
                         text, sessionID: queueSessionID, profileID: queueProfile, mentionProfiles: mentionProfiles)
+                }
+                let recoveryKey = ProfileScopedID(profileID: queueProfile, resourceID: queueSessionID)
+                let awaitsCompletion =
+                    (redirectStatus == "redirected" && redirect.completedTurns == 0)
+                    || (redirectStatus == "queued" && redirect.completedTurns < 2)
+                if !awaitsCompletion || redirect.wasInterrupted {
+                    self.releaseBackgroundRedirectCorrection(correction.id, for: recoveryKey)
                 }
                 if redirect.completedTurns > 0, !redirect.wasInterrupted {
                     if queuedPromptSessionID == queueSessionID {
