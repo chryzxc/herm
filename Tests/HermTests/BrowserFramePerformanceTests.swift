@@ -406,9 +406,9 @@ struct BrowserFramePerformanceTests {
         }
 
         private func takeRead() -> CDPConnection.ReceiveCompletion? {
-            reads.withLock {
-                defer { $0.completion = nil }
-                return $0.completion
+            reads.withLock { read in
+                defer { read.completion = nil }
+                return read.completion
             }
         }
 
