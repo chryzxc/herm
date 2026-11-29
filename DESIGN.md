@@ -5196,6 +5196,9 @@ checks `DockIconButton` (Mark all as read), matching the sidebar Recents header.
 Refresh and New chat share the compact 28pt toolbar size and an 8pt gap. Narrow
 panels stack these actions when needed.
 A manual refresh keeps loaded tiles current; only a failed refresh marks them not current.
+During a scroll gesture, tiles pause pointer hit testing so hover effects do not
+replay on every card that passes under the pointer. Section headers and keyboard
+navigation remain available. Other windows retain their own pointer feedback.
 
 Cards lead with a two-line semibold conversation title and a trailing relative age.
 A compact metadata row groups the unread badge or activity indicator, actionable status,

@@ -106,7 +106,8 @@ final class DockHoverGate {
         // Outside a scroll each host handles a move once, in the same event as AppKit's own
         // cursor updates. Deferring it lets text views set the I-beam or link hand, then SwiftUI
         // hover resets the cursor a frame later, so the pointer flickers on every move.
-        if gate.deferred == nil, !DockScrollActivity.isScrolling(at: ProcessInfo.processInfo.systemUptime) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if gate.deferred == nil, !DockScrollActivity.isScrolling(in: window, at: now) {
             if let last = seen.object(forKey: host), isSameMove(last, event) { return false }
             seen.setObject(event, forKey: host)
             return true
@@ -117,15 +118,24 @@ final class DockHoverGate {
             depth += 1
             parent = view.superview
         }
-        return gate.admit(event, depth: depth) { [weak host, weak window] move in
-            guard let window, host?.window === window, let content = window.contentView,
-                content.bounds.contains(content.convert(window.mouseLocationOutsideOfEventStream, from: nil))
-            else { return }
-            replay(move)
-        }
+        return gate.admit(
+            event, depth: depth,
+            remainingSettle: { [weak window] in
+                guard let window else { return 0 }
+                return DockScrollActivity.remainingSettle(in: window, at: ProcessInfo.processInfo.systemUptime)
+            },
+            replay: { [weak host, weak window] move in
+                guard let window, host?.window === window, let content = window.contentView,
+                    content.bounds.contains(content.convert(window.mouseLocationOutsideOfEventStream, from: nil))
+                else { return }
+                replay(move)
+            })
     }
 
-    func admit(_ event: NSEvent, depth: Int, replay: @escaping (NSEvent) -> Void) -> Bool {
+    func admit(
+        _ event: NSEvent, depth: Int, remainingSettle: @escaping () -> TimeInterval = { 0 },
+        replay: @escaping (NSEvent) -> Void
+    ) -> Bool {
         if let delivered, Self.isSameMove(delivered, event) { return isReplaying }
         if let pending {
             guard event.timestamp >= pending.event.timestamp,
@@ -139,7 +149,7 @@ final class DockHoverGate {
             repeat {
                 try? await Task.sleep(for: .seconds(remaining))
                 guard !Task.isCancelled, self != nil else { return }
-                remaining = DockScrollActivity.remainingSettle(at: ProcessInfo.processInfo.systemUptime)
+                remaining = remainingSettle()
             } while remaining > 0
             guard let self, let move = self.pending else { return }
             self.deferred = nil
@@ -166,18 +176,21 @@ final class DockHoverGate {
 /// arrives, the scroll settles, or the view leaves the host.
 @MainActor
 final class DockScrollHitCache {
-    private var cached: (point: NSPoint, view: NSView?)?
+    private var cachedPoint: NSPoint?
+    private weak var cachedView: NSView?
 
     func hitTest(_ point: NSPoint, in host: NSView, compute: (NSPoint) -> NSView?) -> NSView? {
         let event = NSApp.currentEvent
-        let scrolling = DockScrollActivity.isScrolling(at: ProcessInfo.processInfo.systemUptime)
-        if scrolling, Self.canReuse(during: event), let cached, cached.point == point,
-            cached.view.map({ $0.window === host.window && $0.isDescendant(of: host) }) ?? true
+        let scrolling = DockScrollActivity.isScrolling(in: host.window, at: ProcessInfo.processInfo.systemUptime)
+        if scrolling, Self.canReuse(during: event), cachedPoint == point, let cachedView,
+            cachedView.window === host.window, cachedView.isDescendant(of: host),
+            !cachedView.isHiddenOrHasHiddenAncestor
         {
-            return cached.view
+            return cachedView
         }
         let view = compute(point)
-        cached = scrolling ? (point, view) : nil
+        cachedPoint = scrolling ? point : nil
+        cachedView = scrolling ? view : nil
         return view
     }
 
@@ -203,6 +216,7 @@ enum DockScrollActivity {
     static let settleInterval: TimeInterval = 0.15
     private static var lastScrollTimestamp: TimeInterval = -.infinity
     private static var lastInputTimestamp: TimeInterval = -.infinity
+    private static let windowScrollTimestamps = NSMapTable<NSWindow, NSNumber>.weakToStrongObjects()
     private static let monitor: Any? = NSEvent.addLocalMonitorForEvents(
         matching: [
             .scrollWheel, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged,
@@ -210,16 +224,18 @@ enum DockScrollActivity {
         ]
     ) { event in
         let isScrollWheel = event.type == .scrollWheel
+        let windowNumber = isScrollWheel ? event.windowNumber : 0
         MainActor.assumeIsolated {
             let now = ProcessInfo.processInfo.systemUptime
             lastInputTimestamp = now
-            if isScrollWheel { recordScroll(at: now) }
+            if isScrollWheel { recordScroll(in: NSApp?.window(withWindowNumber: windowNumber), at: now) }
         }
         return event
     }
 
-    static func recordScroll(at timestamp: TimeInterval) {
+    static func recordScroll(in window: NSWindow? = nil, at timestamp: TimeInterval) {
         lastScrollTimestamp = timestamp
+        if let window { windowScrollTimestamps.setObject(NSNumber(value: timestamp), forKey: window) }
         HermPerformanceRecorder.mark("scrollWheel")
     }
 
@@ -228,10 +244,16 @@ enum DockScrollActivity {
         return timestamp - lastScrollTimestamp < settleInterval
     }
 
-    /// Seconds until a live scroll counts as settled; 0 when none is live.
-    static func remainingSettle(at timestamp: TimeInterval) -> TimeInterval {
+    static func isScrolling(in window: NSWindow?, at timestamp: TimeInterval) -> Bool {
+        guard let window else { return false }
+        return remainingSettle(in: window, at: timestamp) > 0
+    }
+
+    /// A scroll in a separate conversation window must not defer this window's pointer work.
+    static func remainingSettle(in window: NSWindow, at timestamp: TimeInterval) -> TimeInterval {
         _ = monitor
-        return max(0, lastScrollTimestamp + settleInterval - timestamp)
+        let lastScroll = windowScrollTimestamps.object(forKey: window)?.doubleValue ?? -.infinity
+        return max(0, lastScroll + settleInterval - timestamp)
     }
 
     static func waitForInputIdle() async -> Bool {

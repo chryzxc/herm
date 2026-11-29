@@ -1636,30 +1636,36 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
         let visible = visibleRect
         guard !visible.isEmpty, let layoutManager, let textContainer else { return }
         let origin = textContainerOrigin
-        let glyphs = layoutManager.glyphRange(
-            forBoundingRect: visible.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
-        let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
-        let key = LinkRectKey(
-            textRevision: textRevision, containerSize: textContainer.size, origin: origin, characters: characters)
-        if linkRects?.key != key {
-            linkRectComputationCount += 1
-            linkRects = (key, markdownLinkRects(in: characters))
+        let layout = LinkRectLayout(textRevision: textRevision, containerSize: textContainer.size, origin: origin)
+        if linkRects?.layout != layout || linkRects?.visible != visible {
+            // A fully visible row keeps the same local rect while its ancestors move.
+            // Register the cursor again without asking TextKit to lay out glyphs again.
+            linkRectGlyphRangeReads += 1
+            let glyphs = layoutManager.glyphRange(
+                forBoundingRect: visible.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
+            let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            if linkRects?.layout != layout || linkRects?.characters != characters {
+                linkRectComputationCount += 1
+                linkRects = (layout, visible, characters, markdownLinkRects(in: characters))
+            } else {
+                linkRects?.visible = visible
+            }
         }
         for rect in linkRects?.rects ?? [] where rect.intersects(visible) {
             addCursorRect(rect, cursor: .pointingHand)
         }
     }
 
-    private struct LinkRectKey: Equatable {
+    private struct LinkRectLayout: Equatable {
         var textRevision: Int
         var containerSize: NSSize
         var origin: NSPoint
-        var characters: NSRange
     }
     private var textRevision = 0
     private var hasLinks = false
-    private var linkRects: (key: LinkRectKey, rects: [CGRect])?
+    private var linkRects: (layout: LinkRectLayout, visible: NSRect, characters: NSRange, rects: [CGRect])?
     private(set) var linkRectComputationCount = 0
+    private(set) var linkRectGlyphRangeReads = 0
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -1671,7 +1677,8 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
         // text (not a neighbouring button) is what the mouse is over.
         // Mid-scroll moves only chase text sliding under a still pointer;
         // the claim below re-hit-tests the whole window.
-        guard !DockScrollActivity.isScrolling(at: event.timestamp), claimsMarkdownCursor(for: event) else { return }
+        guard !DockScrollActivity.isScrolling(in: window, at: event.timestamp), claimsMarkdownCursor(for: event)
+        else { return }
         super.mouseMoved(with: event)
         markdownCursor(for: event).set()
     }

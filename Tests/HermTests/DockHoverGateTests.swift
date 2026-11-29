@@ -44,6 +44,23 @@ struct DockHoverGateTests {
         #expect(!DockHoverGate.admit(event, in: pane) { _ in })
     }
 
+    @Test func scrollingOneWindowDoesNotDeferHoverInAnother() {
+        let scrolling = NSWindow()
+        let other = NSWindow()
+        let left = NSView(frame: NSRect(x: 0, y: 0, width: 50, height: 50))
+        let right = NSView(frame: left.bounds)
+        scrolling.contentView = left
+        other.contentView = right
+        let now = ProcessInfo.processInfo.systemUptime
+        DockScrollActivity.recordScroll(in: scrolling, at: now)
+        defer { DockScrollActivity.recordScroll(in: scrolling, at: -.infinity) }
+
+        #expect(DockScrollActivity.isScrolling(in: scrolling, at: now))
+        #expect(!DockScrollActivity.isScrolling(in: other, at: now))
+        #expect(!DockHoverGate.admit(move(at: now), in: left) { _ in })
+        #expect(DockHoverGate.admit(move(at: now), in: right) { _ in })
+    }
+
     private func scroll(at seconds: TimeInterval, phase: Int64) -> NSEvent {
         let cg = CGEvent(
             scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 4, wheel2: 0, wheel3: 0)!

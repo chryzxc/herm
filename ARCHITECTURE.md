@@ -25,12 +25,21 @@ can schedule a transcript snapshot.
 The live Bot status board uses a separate presentation source. Workspaces pass
 its stable reference through the environment, so Bot status changes update the
 badges and faces that read them without publishing through the workspace shell.
+Roster polling sends its live-session map to that board without making the map
+part of the published roster. Avatar thumbnails and recognition results have
+separate count and byte budgets. Large raster uploads are downsampled before
+entering the display cache.
+Gateway replay retains a bounded recent set for idle sessions in each epoch.
+The selected conversation, working sessions and in-flight recovery keep their
+watermarks. A reopened idle conversation reads canonical history from Hermes.
 The transcript resolves mounted row bounds together in
 one document-space geometry reader. Activity and reply content share one measured row,
 including zero-height hidden rows.
 Mounted native Markdown replies share clip notifications and batch geometry
 changes. A partly visible reply skips viewport work while its full mount band
-stays valid. Completed replies reuse their current layout during an active resize
+stays valid. Cursor resets reuse TextKit's visible glyph range until local
+geometry or text changes. Hover deferral belongs to the scrolling window.
+Completed replies reuse their current layout during an active resize
 and solve the final width when the drag ends. The transcript indexes stored
 rows in both directions so the outgoing cache gathers metadata for its 36
 retained messages directly.

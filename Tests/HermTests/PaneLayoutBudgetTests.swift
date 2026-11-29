@@ -75,11 +75,11 @@ struct PaneLayoutBudgetTests {
         DockHostLayoutTiming.layoutObserver = { counts[$0, default: 0] += 1 }
         defer {
             DockHostLayoutTiming.layoutObserver = nil
-            DockScrollActivity.recordScroll(at: -.infinity)
+            DockScrollActivity.recordScroll(in: window, at: -.infinity)
         }
 
         for step in 1...Self.steps {
-            if wheel { DockScrollActivity.recordScroll(at: ProcessInfo.processInfo.systemUptime) }
+            if wheel { DockScrollActivity.recordScroll(in: window, at: ProcessInfo.processInfo.systemUptime) }
             let clip = scrollView.contentView
             clip.scroll(to: NSPoint(x: 0, y: CGFloat(step) * 40))
             scrollView.reflectScrolledClipView(clip)

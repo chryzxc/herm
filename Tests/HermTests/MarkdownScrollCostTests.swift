@@ -182,16 +182,19 @@ import Testing
 
         text.resetCursorRects()
         let computed = text.linkRectComputationCount
+        let glyphRangeReads = text.linkRectGlyphRangeReads
         text.resetCursorRects()
         text.resetCursorRects()
 
         #expect(computed >= 1)
         #expect(text.linkRectComputationCount == computed)
+        #expect(text.linkRectGlyphRangeReads == glyphRangeReads)
 
         text.update(markdown: "Now [one link](https://example.net).", kind: .prose)
         text.resetCursorRects()
 
         #expect(text.linkRectComputationCount == computed + 1)
+        #expect(text.linkRectGlyphRangeReads == glyphRangeReads + 1)
 
         text.update(markdown: "Plain text with no links.", kind: .prose)
         text.resetCursorRects()

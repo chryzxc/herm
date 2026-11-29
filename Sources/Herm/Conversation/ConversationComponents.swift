@@ -221,7 +221,8 @@ final class NativeMarkdownTextView: NSTextView {
         // text (not a neighbouring button) is what the mouse is over.
         // Mid-scroll moves only chase text sliding under a still pointer;
         // the claim below re-hit-tests the whole window.
-        guard !DockScrollActivity.isScrolling(at: event.timestamp), claimsMarkdownCursor(for: event) else { return }
+        guard !DockScrollActivity.isScrolling(in: window, at: event.timestamp), claimsMarkdownCursor(for: event)
+        else { return }
         super.mouseMoved(with: event)
         markdownCursor(for: event).set()
     }

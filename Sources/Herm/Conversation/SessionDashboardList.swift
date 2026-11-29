@@ -174,7 +174,7 @@ struct SessionDashboardList: View, Equatable {
             .frame(maxWidth: .infinity, alignment: .leading)
             .dockPadding(.horizontal, 20)
             .dockPadding(.vertical, 16)
-            ScrollView {
+            HoverPausingScrollView(pausesAllHitTesting: false) {
                 if !projection.hasLoaded {
                     DockLoadingState(title: "Loading sessions…")
                 } else if isEmpty {
@@ -244,6 +244,7 @@ struct SessionDashboardList: View, Equatable {
             model: model, bot: tileBots[row.session.profileID ?? "default"], onRespond: { onSelect(row.session) }
         )
         .equatable()
+        .dockPauseHitTestingWhileScrolling()
     }
 
     private var searchField: some View {
