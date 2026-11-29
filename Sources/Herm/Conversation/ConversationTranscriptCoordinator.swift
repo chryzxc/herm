@@ -468,10 +468,12 @@ final class ConversationTranscriptCoordinator: ObservableObject {
     private func observeProxyLanding() {
         if let landing = navigationLanding, landing.proxy, landing.generation == generation,
             let geometry = controller.geometry,
-            let row = rowViewports.first(where: { $0.index == landing.index }),
-            abs(row.minY - geometry.visibleTop) <= 1
+            let row = rowViewports.first(where: { $0.index == landing.index })
         {
-            navigationLanding = nil
+            // The navigator uses a center anchor, clamped at either document edge.
+            let centeredTop = (row.minY + row.maxY - geometry.visibleHeight) / 2
+            let targetTop = min(max(0, centeredTop), max(0, geometry.documentHeight - geometry.visibleHeight))
+            if abs(targetTop - geometry.visibleTop) <= 1 { navigationLanding = nil }
         }
     }
 

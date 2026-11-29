@@ -52,6 +52,42 @@ struct ConversationTranscriptCoordinatorTests {
     }
     private let identities = (0..<500).map { _ in UUID() }
 
+    @Test func centeredProxyLandingReleasesForegroundAnchorAtCenterAndEdges() async throws {
+        for index in [0, 250, 499] {
+            let controller = ConversationScrollController()
+            let coordinator = ConversationTranscriptCoordinator(controller: controller)
+            let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 600))
+            let document = Document(frame: NSRect(x: 0, y: 0, width: 640, height: 1_000))
+            scroll.documentView = document
+            controller.clipView = scroll.contentView
+            coordinator.reset(sessionID: "one", totalCount: 500, bubbleCount: 500)
+            var navigated = false
+            coordinator.jump(to: index) { navigated = true }
+            let initial = layout(coordinator)
+            document.setFrameSize(NSSize(width: 640, height: CGFloat(initial.range.count) * 300))
+            let row = try #require(initial.rows.first { $0.index == index })
+            let geometry = try #require(controller.geometry)
+            let target = min(
+                max(0, (row.minY + row.maxY - geometry.visibleHeight) / 2),
+                max(0, geometry.documentHeight - geometry.visibleHeight))
+            controller.shiftVisibleTop(by: target - geometry.visibleTop)
+            coordinator.receiveLayout(initial)
+            for _ in 0..<100 where !navigated { await Task.yield() }
+            #expect(navigated)
+            coordinator.receiveLayout(initial)
+            let before = try #require(controller.geometry).visibleTop
+            controller.willCommitForegroundMarkdown?()
+            document.setFrameSize(NSSize(width: 640, height: geometry.documentHeight + 100))
+            let shifted = ConversationTranscriptLayout(
+                sessionID: initial.sessionID, generation: initial.generation, range: initial.range,
+                rows: initial.rows.map {
+                    MessageNavigatorViewport(target: $0.target, index: $0.index, minY: $0.minY + 50, maxY: $0.maxY + 50)
+                })
+            coordinator.receiveLayout(shifted)
+            #expect(abs((try #require(controller.geometry)).visibleTop - before - 50) < 1)
+        }
+    }
+
     @Test func historyWaitsForPreparationAndRejectsAReversedGesture() throws {
         let controller = ConversationScrollController()
         let coordinator = ConversationTranscriptCoordinator(controller: controller)
