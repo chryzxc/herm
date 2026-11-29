@@ -1307,6 +1307,8 @@ Click the connection indicator at the bottom of the navigation rail for these sa
 
 #### Local vs. remote backends
 
+Local mode starts a separate Herm-managed `hermes serve` on a temporary loopback port, even when Hermes Agent already serves Webapp. A Webapp listener alone does not provide all the session and profile workflow compatibility Herm needs to replace that backend. A Remote connection to loopback is not equivalent to Local: Mac-only features still follow Remote mode's restrictions.
+
 Herm adapts to the saved Gateway mode at launch, so choosing Remote, SSH, or Cloud and restarting is all it takes. Everything Hermes serves follows the backend; features that depend on this Mac's files, Hermes home, or loopback stay local and switch off rather than show this Mac's data as if it were the backend's.
 
 | Feature | Local | Remote, SSH, or Cloud |
