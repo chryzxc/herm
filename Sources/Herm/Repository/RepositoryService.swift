@@ -731,7 +731,7 @@ enum RepositoryService {
 
     static func projectFiles(path: String, includeGenerated: Bool = false) async -> [ProjectFileEntry] {
         let root = explorerRoot(path)
-        return await Task.detached(priority: .utility) {
+        let scan = Task.detached(priority: .utility) {
             // Keep the project tree faithful to the filesystem. Hidden
             // project files such as .github, .husky, and dotfiles are useful
             // source files. Generated/dependency trees are omitted by default
@@ -743,12 +743,13 @@ enum RepositoryService {
             var entries: [ProjectFileEntry] = []
 
             func visit(_ directory: URL, isRoot: Bool = false) {
+                guard !Task.isCancelled, isRoot || entries.count < maxProjectExplorerEntries else { return }
                 var directories: [URL] = []
                 // Add every direct child before descending. This guarantees
                 // that a large folder cannot consume the entry budget and
                 // hide sibling files at the project root.
                 for (entry, url) in explorerChildren(of: directory, root: root, includeGenerated: includeGenerated) {
-                    if !isRoot && entries.count >= maxProjectExplorerEntries { continue }
+                    if !isRoot && entries.count >= maxProjectExplorerEntries { break }
                     entries.append(entry)
                     if entry.isDirectory && !shallowTrees.contains(url.lastPathComponent) {
                         directories.append(url)
@@ -762,7 +763,12 @@ enum RepositoryService {
                 if lhs.path == rhs.path { return lhs.isDirectory && !rhs.isDirectory }
                 return lhs.path.localizedStandardCompare(rhs.path) == .orderedAscending
             }
-        }.value
+        }
+        return await withTaskCancellationHandler {
+            await scan.value
+        } onCancel: {
+            scan.cancel()
+        }
     }
 
     /// Direct children of one project folder, loaded when the Explorer expands it.

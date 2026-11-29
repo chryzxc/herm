@@ -1,10 +1,47 @@
+import AppKit
 import Foundation
 import SwiftUI
 import Testing
 
 @testable import Herm
 
+@MainActor
+private final class DocumentNotesFixture: AnyAnnotationCoordinator {
+    var appliedHighlights: [AnnotationHighlight] = []
+    func mouseUp(in textView: NSTextView, at point: NSPoint) {}
+    func open(_ highlight: AnnotationHighlight) {}
+}
+
 struct FileAnnotationTests {
+    @MainActor
+    @Test func documentMarkerLayoutOnlyVisitsTheRequestedBand() {
+        let text = ReviewTextView()
+        text.frame = CGRect(x: 0, y: 0, width: 600, height: 2000)
+        text.textContainer?.containerSize.width = 560
+        let line = "A short line for an annotation.\n"
+        text.string = String(repeating: line, count: 100)
+        let notes = DocumentNotesFixture()
+        text.coordinator = notes
+        let firstID = UUID()
+        notes.appliedHighlights = [
+            AnnotationHighlight(id: firstID, range: NSRange(location: 2, length: 5), style: .draft, number: 1),
+            AnnotationHighlight(
+                id: UUID(), range: NSRange(location: line.utf16.count * 90 + 2, length: 5), style: .draft, number: 2),
+        ]
+        let band = CGRect(x: 0, y: 0, width: 600, height: 100)
+        #expect(text.markers(in: band).map(\.highlight.id) == [firstID])
+    }
+    @MainActor
+    @Test func preparedDocumentPreservesRenderedTableAndQuoteOffsets() throws {
+        let source = "## Title\n\n> A quote\n\n| Name | Count |\n| --- | --- |\n| **A** | 3 |\n\nClosing."
+        let palette = NativeMarkdownPalette()
+        let before = NativeMarkdownAttributedTextBuilder.document(source, palette: palette)
+        let input = try #require(PreparedReviewMarkdown.prepare(source))
+        let after = NativeMarkdownAttributedTextBuilder.document(input, palette: palette)
+        #expect(after.string.string == before.string.string)
+        #expect(after.quoteRanges == before.quoteRanges)
+    }
+
     @Test func renderedSelectionsMatchRawMarkdown() {
         let doc = "Use **SQLite** for `local` storage, see [docs](https://x.y).\n- Step one"
         #expect(FileAnnotationText.contains(doc, "Use SQLite for local storage"))

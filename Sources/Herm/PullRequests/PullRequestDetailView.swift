@@ -18,6 +18,7 @@ struct PullRequestDetailView: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dockHostVisible) private var hostVisible
     @State private var reviewerRecord: PullRequestRecord?
     @State private var commitDiffTarget: PullRequestCommitDiffTarget?
     @State private var readingGuide = false
@@ -32,6 +33,9 @@ struct PullRequestDetailView: View {
     @StateObject private var reviewPreferences = PullRequestReviewPreferenceStore()
     @State private var selectedFileID: String?
     @State private var fileQuery = ""
+    @State private var fileTreeProjection:
+        (input: PullRequestFileTreeInput, output: PullRequestFileTreeInput.Projection)?
+    @State private var detailViewer = UUID()
     @State private var sourceDiffFileIDs: Set<String> = []
     @State private var checksExpanded = true
     @State private var activityExpanded = true
@@ -39,7 +43,6 @@ struct PullRequestDetailView: View {
     @State private var chatExpanded = false
     @ObservedObject private var chats: PullRequestChatStore
     private var commentDraft: String { center.commentDrafts[center.selectedID ?? ""] ?? "" }
-    @StateObject private var diffPresentationCache = PullRequestDiffPresentationCache()
     @StateObject private var mutationCoordinator = PullRequestMutationCoordinator()
     @Environment(\.dockTitleRow) private var titleRow
 
@@ -70,17 +73,21 @@ struct PullRequestDetailView: View {
                     ).modifier(ReviewSheetContext())
                 }
             }
-            .task(id: "\(center.selectedID ?? ""):\(center.isRefreshing):\(detailRefreshID)") {
-                guard center.selectedID != nil, !center.isRefreshing else { return }
+            .task(id: hostVisible ? "\(center.selectedID ?? ""):\(center.isRefreshing):\(detailRefreshID)" : nil) {
+                guard hostVisible, center.selectedID != nil, !center.isRefreshing else { return }
                 await center.loadSelectedDetail()
             }
+            .onChange(of: hostVisible ? center.selectedID : nil, initial: true) { _, id in
+                center.details.setVisibleSelection(id, for: detailViewer)
+            }
+            .onDisappear { center.details.setVisibleSelection(nil, for: detailViewer) }
             .onChange(of: center.selectedID) { _, _ in
                 chatExpanded = false
                 inlineTarget = nil
                 commitDiffTarget = nil
                 selectedFileID = nil
                 sourceDiffFileIDs.removeAll()
-                diffPresentationCache.removeAll()
+                fileTreeProjection = nil
                 checksExpanded = true
                 activityExpanded = true
                 mutationCoordinator.cancel()
@@ -946,7 +953,8 @@ struct PullRequestDetailView: View {
     }
 
     private func fileTree(_ files: [PullRequestFile]) -> some View {
-        let filesByID = Dictionary(files.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let input = PullRequestFileTreeInput(files: files, query: fileQuery)
+        let current = fileTreeProjection.flatMap { $0.input.files == files ? $0.output : nil }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text("Changed files")
@@ -957,8 +965,7 @@ struct PullRequestDetailView: View {
                     .foregroundStyle(Color.dockMetadataText)
                     .dockPill()
                 Spacer(minLength: 4)
-                PullRequestDiffStat(
-                    additions: files.reduce(0) { $0 + $1.additions }, deletions: files.reduce(0) { $0 + $1.deletions })
+                if let current { PullRequestDiffStat(additions: current.additions, deletions: current.deletions) }
             }
             .dockPadding(.horizontal, 12)
             .frame(height: 36)
@@ -966,15 +973,10 @@ struct PullRequestDetailView: View {
             TextField("Find changed file", text: $fileQuery).textFieldStyle(.dockGlass).dockPadding(8)
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 1) {
-                    ForEach(
-                        PullRequestFileTreeBuilder.make(
-                            files: files.filter {
-                                fileQuery.isEmpty || $0.path.localizedCaseInsensitiveContains(fileQuery)
-                            })
-                    ) { node in
+                    ForEach(current?.nodes ?? []) { node in
                         PullRequestFileTreeRow(
                             node: node,
-                            file: node.fileID.flatMap { filesByID[$0] },
+                            file: node.fileID.flatMap { current?.filesByID[$0] },
                             // Folders have no fileID; comparing optionals would highlight them all when nothing is selected.
                             isSelected: node.fileID != nil && selectedFileID == node.fileID
                         ) {
@@ -992,6 +994,20 @@ struct PullRequestDetailView: View {
         }
         .frame(width: 240, alignment: .leading)
         .overlay(alignment: .trailing) { Color.dockBorderLight.frame(width: 0.5) }
+        .task(id: hostVisible ? input : nil) {
+            guard hostVisible, fileTreeProjection?.input != input else { return }
+            if !input.query.isEmpty {
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            }
+            let worker = Task.detached(priority: .userInitiated) { input.project() }
+            let output = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            fileTreeProjection = (input, output)
+        }
     }
 
     private func fileSection(_ file: PullRequestFile) -> some View {

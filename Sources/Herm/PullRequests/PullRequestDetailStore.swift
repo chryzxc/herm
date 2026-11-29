@@ -5,15 +5,57 @@ import Foundation
 @MainActor
 final class PullRequestDetailStore: ObservableObject {
     static let shared = PullRequestDetailStore()
-    @Published var records: [String: PullRequestRecord] = [:]
-    @Published var files: [String: [PullRequestFile]] = [:]
-    @Published var fileRevisions: [String: String] = [:]
-    @Published var comments: [String: [PullRequestComment]] = [:]
-    @Published var commits: [String: [PullRequestCommit]] = [:]
-    @Published var events: [String: [PullRequestEvent]] = [:]
-    @Published var drafts: [String: String] = [:]
+    enum Change {
+        case records(Set<String>)
+        case details(Set<String>)
+    }
+    let changes = PassthroughSubject<Change, Never>()
+    @Published var records: [String: PullRequestRecord] = [:] {
+        didSet { publishChanges(oldValue, records, kind: Change.records) }
+    }
+    var files: [String: [PullRequestFile]] = [:] { didSet { publishChanges(oldValue, files) } }
+    var fileRevisions: [String: String] = [:] { didSet { publishChanges(oldValue, fileRevisions) } }
+    var comments: [String: [PullRequestComment]] = [:] { didSet { publishChanges(oldValue, comments) } }
+    var commits: [String: [PullRequestCommit]] = [:] { didSet { publishChanges(oldValue, commits) } }
+    var events: [String: [PullRequestEvent]] = [:] { didSet { publishChanges(oldValue, events) } }
+    var drafts: [String: String] = [:] { didSet { publishChanges(oldValue, drafts) } }
     var reviews: [String: PullRequestReviewModel] = [:]
     let chats = PullRequestChatStore()
+    private var visibleSelections: [UUID: String] = [:]
+    private var recentDetails: [String] = []
+
+    private func publishChanges<Value: Equatable>(
+        _ old: [String: Value], _ new: [String: Value], kind: (Set<String>) -> Change = Change.details
+    ) {
+        var changed = Set(old.keys.filter { old[$0] != new[$0] })
+        changed.formUnion(new.keys.filter { old[$0] == nil })
+        if !changed.isEmpty { changes.send(kind(changed)) }
+    }
+
+    func setVisibleSelection(_ id: String?, for viewer: UUID) {
+        visibleSelections[viewer] = id
+        if let id, files[id] != nil { retainPayload(for: id) } else { trimPayloads() }
+    }
+
+    func retainPayload(for id: String) {
+        recentDetails.removeAll { $0 == id }
+        recentDetails.append(id)
+        trimPayloads()
+    }
+
+    private func trimPayloads() {
+        let selections = Set(visibleSelections.values)
+        let evicted = Set(recentDetails.filter { !selections.contains($0) }.dropLast(24))
+        recentDetails.removeAll { evicted.contains($0) }
+        for id in evicted {
+            // Summaries preserve merge knowledge. Drafts and active review objects are not a cache.
+            files[id] = nil
+            fileRevisions[id] = nil
+            comments[id] = nil
+            commits[id] = nil
+            events[id] = nil
+        }
+    }
 }
 
 extension PullRequestRecord {

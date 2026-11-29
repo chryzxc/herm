@@ -2995,8 +2995,10 @@ that projection. Fixed-height labels and bars share one native vertical viewport
 and mount nearby rows with a viewport of buffer, preserving the full scroll extent.
 Pixel movement updates the grid without republishing the row window until its buffered range changes.
 VoiceOver, Switch Control, and full keyboard access retain the complete row hierarchy.
-The grid and ruler draw only the visible region. Clock bounds are prepared once per
-projection; the 10Hz clock updates duration, ruler, nearby bars, and a running step's
+The grid and ruler draw only the visible region. Stable combined activity and
+disclosed rows reuse their projections. Step search prepares matches outside the
+UI thread. Clock bounds are prepared once per projection; the 10Hz clock updates
+duration, ruler, nearby bars, and a running step's
 detail metrics, never step labels, static counts, or Markdown. Native horizontal
 scroll keeps the ruler and grid aligned. Hidden timelines cancel their subscriptions
 and scheduled projection work; returning reads the current canonical state.
@@ -4239,6 +4241,9 @@ hidden by default, while `.git` remains excluded for safety. Compact layouts
 drill into the editor and provide a 44pt Back action. The workspace continues
 to use the global cool-navy Herm tokens and does not inherit sidebar brand
 concept colors.
+The initial Explorer scan stops descending once its row budget is met, but always
+lists direct root entries. Expanding a folder loads its children on demand. Git
+badges reuse the same ancestor status index until the working-tree snapshot changes.
 
 ### Artifacts
 
@@ -4494,6 +4499,9 @@ area. A complete refresh clears the warning; other diagnostics remain visible.
 
 When a pull request chat closes, Herm keeps the most recent idle chats ready to
 reopen. Open chats, running turns, and unsent drafts stay available.
+Changed-file trees prepare rows outside the UI thread and reuse them while their
+file list and search stay the same. Detail updates notify the matching PR. Recently
+viewed details stay available for quick reopening without evicting open reviews or drafts.
 
 The pull request detail header is one toolbar row: tabs lead and actions trail, stacking only when narrow. In Changes, the branch line and diff tools share a single 38pt row so the diff keeps the space.
 
