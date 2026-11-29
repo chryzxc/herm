@@ -816,6 +816,8 @@ struct ConversationTranscriptIntegrationTests {
         let fixture = Fixture()
         defer { fixture.window.orderOut(nil) }
         try await fixture.settle()
+        let clip = try #require(fixture.controller.clipView)
+        let document = try #require(clip.documentView)
         let stale = ConversationTranscriptLayout(
             sessionID: fixture.coordinator.sessionID,
             generation: fixture.coordinator.generation, range: fixture.coordinator.mountedRange,
@@ -824,11 +826,15 @@ struct ConversationTranscriptIntegrationTests {
         fixture.model.messages = (0..<4).map { ChatMessage(role: .hermes, text: "Replacement message \($0)") }
         try await fixture.settle()
         fixture.coordinator.receiveLayout(stale)
+        #expect(fixture.controller.clipView === clip, "Session selection should reuse the native scroll view")
+        #expect(clip.documentView === document, "The native document boundary should also stay mounted")
         #expect(fixture.coordinator.sessionID == fixture.model.transcriptPresentationID)
         #expect(fixture.coordinator.mountedRange == 0..<4)
         #expect(fixture.coordinator.pendingPage == nil)
         #expect(fixture.coordinator.rowViewports.allSatisfy { $0.target.sessionID == "replacement" })
         #expect(fixture.coordinator.rowViewports.count == 4)
+        #expect(fixture.coordinator.presentation.isAtBottom)
+        #expect(fixture.controller.geometry.map { $0.distanceToBottom < 1 } == true)
     }
 
     @Test func timelineAndChatStayIsolatedDuringLiveActivityAndHistoryPaging() async throws {

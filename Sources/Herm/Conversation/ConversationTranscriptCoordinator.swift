@@ -454,8 +454,8 @@ final class ConversationTranscriptCoordinator: ObservableObject {
     }
 
     /// Lands the pending page, or keeps a restored session position pinned,
-    /// against the latest mounted rows. The transcript gets a new scroll view
-    /// per session that attaches after its first layout, so this also runs on attach.
+    /// against the latest mounted rows. This runs on both layout and attachment
+    /// because a transcript can lay out before its pane enters a window.
     private func applyAnchor() {
         guard pendingPage != nil || restoredAnchor != nil else { return }
         guard laidOutGeneration == generation, let geometry = controller.geometry else { return }

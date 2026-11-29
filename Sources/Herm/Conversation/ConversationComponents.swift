@@ -320,7 +320,13 @@ final class ConversationScrollController {
     var isHostResizing: Bool { resizeObserver?.hostResizing ?? false }
     /// Hides the transcript while a restored position lands, so the reader
     /// sees one frame already in place instead of the window top, then a jump.
-    var isConcealed = false { didSet { applyConcealment() } }
+    var isConcealed = false {
+        didSet {
+            guard isConcealed != oldValue else { return }
+            applyConcealment()
+            resizeObserver?.rebaseScrollReporting()
+        }
+    }
     var allowsOccludedPreparationForTesting = false
     var markdownMeasurementContext: NativeMarkdownDocumentContainerView.MeasurementContext?
     var preparedPage: ConversationPreparedPage?
@@ -552,27 +558,24 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
 
         private func boundsDidChange() {
             // A session's outgoing scroll view must not report as reader movement.
-            guard controller.clipView === clipView else { return }
+            // The viewport can also clamp an old offset while the new session lands in the same clip.
+            guard controller.clipView === clipView, !controller.isConcealed,
+                let geometry = controller.geometry, geometry != lastGeometry
+            else { return }
+            let previous = lastGeometry
+            lastGeometry = geometry
             lastBoundsChange = DispatchTime.now().uptimeNanoseconds
-            if let geometry = controller.geometry {
-                let delta =
-                    lastGeometry.map {
-                        geometry.userScrollDelta(
-                            from: $0, isFlipped: controller.clipView?.documentView?.isFlipped ?? true)
-                    } ?? 0
-                lastGeometry = geometry
-                let userMovement = !controller.isAdjustingScroll && delta != 0
-                if delta != 0, userMovement {
-                    controller.userScrollDidMove()
-                }
-                // Yield to the reader before a queued tail scroll can fire;
-                // history-anchor corrections must keep the follow state.
-                if delta < 0, geometry.distanceToBottom > 1, userMovement {
-                    onScrollAwayFromBottom()
-                }
-                if userMovement { onScroll(geometry, delta) }
+            // Layout and anchor corrections still move the navigator's visible markers.
+            defer { scheduleSettle() }
+            guard !controller.isAdjustingScroll, let previous else { return }
+            let delta = geometry.userScrollDelta(from: previous, isFlipped: clipView?.documentView?.isFlipped ?? true)
+            guard delta != 0 else { return }
+            controller.userScrollDidMove()
+            // Yield to the reader before a queued tail scroll can fire.
+            if delta < 0, geometry.distanceToBottom > 1 {
+                onScrollAwayFromBottom()
             }
-            scheduleSettle()
+            onScroll(geometry, delta)
         }
 
         /// One sleeping task per gesture instead of one per bounds change:
@@ -596,11 +599,22 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
             }
         }
 
+        func rebaseScrollReporting() {
+            settleTask?.cancel()
+            settleTask = nil
+            lastGeometry = controller.geometry
+            controller.userScrollDidSettle()
+            // The destination still needs a visible-row report, even without a new gesture.
+            guard lastGeometry != nil, !controller.isConcealed else { return }
+            lastBoundsChange = DispatchTime.now().uptimeNanoseconds
+            scheduleSettle()
+        }
+
         private func reportSettled() {
             controller.userScrollDidSettle()
             guard let geometry = controller.geometry else { return }
             lastGeometry = geometry
-            onScrollSettled(geometry)
+            if !controller.isConcealed { onScrollSettled(geometry) }
         }
 
         deinit {

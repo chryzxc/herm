@@ -3526,6 +3526,10 @@ New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
 
+When a pane switches conversations, reuse its native scroll view. Replace its
+session-scoped rows and restore the saved reading position or live tail after
+the new layout is ready. Geometry changes while it lands do not count as reading.
+
 With Chats collapsed and the inspector open, pane widths follow window resizing
 without revisiting the workspace root for every minimum-width change.
 The desktop window minimum is 900 points multiplied by the workspace window

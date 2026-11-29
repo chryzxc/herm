@@ -1002,6 +1002,16 @@ refreshes skip writing an already empty stale timestamp, and the recorder
 reports footer publications under `workspaceStatus`. A live Release trackpad
 comparison remains pending.
 
+### Reusing the transcript viewport
+
+An optimized standalone AppKit fixture used the same transcript observer and
+alternated two warm switch passes per layout. Keying the scroll view by session
+replaced its native clip on all 20 switches per pass. Keying only the rows
+replaced it on none. P95 layout and display work went from 15.4 ms in both
+passes to 12.8–13.3 ms. A separate scroll fixture doubled the root layout count
+from 60 to 120 when it wrapped the SwiftUI scroller in another hosting view.
+These are programmatic fixture results, not live frame pacing in Herm.
+
 ### Workspace refresh work
 
 The shared-host AppKit fixture ran two 120-step passes per layout and surface.

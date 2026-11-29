@@ -182,6 +182,46 @@ struct ConversationScrollObserverTests {
         #expect(newBottom.userScrollDelta(from: oldBottom, isFlipped: true) == 0)
     }
 
+    @Test func reusingTheClipIgnoresMovementDuringSessionLanding() async throws {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 4_000))
+        scroll.documentView = document
+        let controller = ConversationScrollController()
+        let recorder = Recorder()
+        let observer = ConversationScrollEventObserver.Coordinator(
+            controller: controller, onScroll: { _, delta in recorder.deltas.append(delta) },
+            onScrollSettled: { recorder.settledTops.append($0.visibleTop) }
+        )
+        observer.attachIfNeeded(from: document)
+        defer { observer.detach() }
+        let clip = scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 80))
+        #expect(controller.isUserScrolling)
+        let settledBefore = recorder.settledTops.count
+        recorder.deltas.removeAll()
+
+        controller.isConcealed = true
+        clip.scroll(to: NSPoint(x: 0, y: 400))
+        #expect(recorder.deltas.isEmpty)
+        #expect(!controller.isUserScrolling)
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(recorder.settledTops.count == settledBefore, "A stale settle must not land in the new session")
+
+        controller.isConcealed = false
+        NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: clip)
+        for _ in 0..<100 where recorder.settledTops.count == settledBefore {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(recorder.settledTops.count == settledBefore + 1)
+        #expect(recorder.settledTops.last == controller.geometry?.visibleTop)
+
+        clip.scroll(to: NSPoint(x: 0, y: 420))
+        #expect(recorder.deltas.count == 1)
+        let delta = try #require(recorder.deltas.first)
+        #expect(abs(abs(delta) - 20) < 0.5)
+        #expect(controller.isUserScrolling)
+    }
+
     @Test func streamingGrowthFollowsOnlyWhileAtTheBottom() async throws {
         let content = TranscriptContent()
         let controller = ConversationScrollController()

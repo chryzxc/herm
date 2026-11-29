@@ -142,6 +142,9 @@ struct ConversationTranscriptView: View, Equatable {
                                             value: workingCrewIDs)
                                 }
                             }
+                            // Rows and their local state belong to a session. The native scroller and
+                            // its observers belong to the pane and are reused on selection changes.
+                            .id(snapshot.layoutSessionID)
                             .task(
                                 id: [
                                     snapshot.sessionID ?? "", snapshot.context.actionsReady ? "ready" : "loading",
@@ -194,7 +197,6 @@ struct ConversationTranscriptView: View, Equatable {
                             )
                         }
                     }
-                    .id(snapshot.layoutSessionID)
                     .onPreferenceChange(ConversationTranscriptLayoutPreferenceKey.self) { layout in
                         if let layout { coordinator.receiveLayout(layout) }
                     }
