@@ -88,12 +88,12 @@ struct BotAvatarView: View {
 
     private func canvas(herm: Bool, mood: BotMood, frame: DockBotIndicatorFrame, showsToolRing: Bool) -> some View {
         DockBotOrbitCanvas(
-            id: bot.id, image: herm ? nil : imageData.flatMap(Self.decoded), size: points, mood: mood,
+            id: bot.id, image: herm ? nil : imageData.flatMap(BotAvatarImages.image), size: points, mood: mood,
             pose: frame.face(id: bot.id, busy: mood.moves, animated: animated), showsToolRing: showsToolRing)
     }
 
     @ViewBuilder private func standalone(herm: Bool, mood: BotMood, showsToolRing: Bool) -> some View {
-        if !herm, let imageData, let image = Self.decoded(imageData) {
+        if !herm, let imageData, let image = BotAvatarImages.image(imageData) {
             BotLiveImage(image: image, id: bot.id, size: points, busy: mood.moves, animated: animated)
                 .frame(width: points, height: points)
                 .clipShape(RoundedRectangle(cornerRadius: points * 0.28, style: .continuous))
@@ -102,20 +102,13 @@ struct BotAvatarView: View {
         }
     }
 
-    /// Rows re-render on every scroll frame; decode each avatar once.
-    private static let images = NSCache<NSData, NSImage>()
-
-    private static func decoded(_ data: Data) -> NSImage? {
-        let key = data as NSData
-        if let cached = images.object(forKey: key) { return cached }
-        guard let image = NSImage(data: data) else { return nil }
-        images.setObject(image, forKey: key)
-        return image
+    private struct FaceAsset: Hashable {
+        let id: String
+        let bytes: Data
     }
 
-    /// Last verdict per Bot. Animated views ask every frame, so this must stay
-    /// a dictionary lookup plus a byte compare, not a pixel match.
-    @MainActor private static var hermFaces: [String: (data: Data, match: Bool)] = [:]
+    @MainActor private static var hermFaces = BotAvatarCache<FaceAsset, Bool>(
+        countLimit: 128, byteLimit: 8 * 1_024 * 1_024)
 
     /// Herm faces are recognized by content, not Hermes' `custom` flag, so an
     /// upload replaced by Generate Avatars animates immediately.
@@ -126,9 +119,10 @@ struct BotAvatarView: View {
     /// "Populate avatars" saved frozen `BotFaceMark` PNGs to Hermes; draw those
     /// live instead. Anything else (uploads, generated art) stays an image.
     @MainActor private static func isHermFace(_ data: Data, id: String) -> Bool {
-        if let memo = hermFaces[id], memo.data == data { return memo.match }
+        let asset = FaceAsset(id: id, bytes: data)
+        if let cached = hermFaces[asset] { return cached }
         let match = matchesHermFace(data, id: id)
-        hermFaces[id] = (data, match)
+        hermFaces.insert(match, for: asset, cost: data.count)
         return match
     }
 
