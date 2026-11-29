@@ -130,7 +130,24 @@ final class DockHoverTipPresenter {
     private let hovered = NSHashTable<DockHoverTipAnchorView>.weakObjects()
     private(set) weak var activeAnchor: DockHoverTipAnchorView?
     private(set) var panel: DockHoverTipPanel?
+    private lazy var host: NSHostingController<AnyView> = {
+        let host = NSHostingController(rootView: AnyView(EmptyView()))
+        host.sizingOptions = []
+        return host
+    }()
+    private lazy var reusablePanel: DockHoverTipPanel = {
+        let panel = DockHoverTipPanel(
+            contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+            defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.contentViewController = host
+        return panel
+    }()
     private var pending: Task<Void, Never>?
+    private weak var observedWindow: NSWindow?
     private var observers: [NSObjectProtocol] = []
     private var eventMonitor: Any?
 
@@ -172,7 +189,6 @@ final class DockHoverTipPresenter {
         let center = CGPoint(x: anchorFrame.midX, y: anchorFrame.midY)
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? window.screen
         else { return }
-        hidePanel()
         let scale = CGFloat(
             DockWorkspaceScale.supportedTextSize(
                 UserDefaults.standard.object(forKey: DockWorkspaceScale.preferenceKey) as? Double
@@ -204,35 +220,32 @@ final class DockHoverTipPresenter {
         .overlay(shape.strokeBorder(isPreview ? Color.dockBorderLight : Color.dockBorderStrong, lineWidth: 1))
         .accessibilityHidden(true)
         .dockThemedRoot().environment(\.dockWorkspaceScale, scale)
-        let host = NSHostingController(rootView: tip)
-        host.sizingOptions = []
+        let panel = reusablePanel
+        panel.appearance = window.effectiveAppearance
+        host.rootView = AnyView(tip)
         let size = host.sizeThatFits(
             in: CGSize(width: width, height: screen.visibleFrame.height - 16))
         let frame = DockHoverTipPlacement.frame(
             anchor: anchorFrame, size: size,
             edge: anchor.edge, gap: anchor.gap, visibleFrame: screen.visibleFrame)
-        let panel = DockHoverTipPanel(
-            contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
-            defer: false)
-        panel.isReleasedWhenClosed = false
         panel.backgroundColor = isPreview ? .clear : NSColor(Color.dockOpaqueCanvas).withAlphaComponent(1)
         panel.isOpaque = !isPreview
         panel.hasShadow = isPreview
-        panel.ignoresMouseEvents = true
-        panel.hidesOnDeactivate = false
         panel.level = window.level
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.appearance = window.effectiveAppearance
-        panel.contentViewController = host
         panel.setFrame(frame, display: true)
-        window.addChildWindow(panel, ordered: .above)
-        panel.orderFrontRegardless()
+        if panel.parent !== window {
+            panel.parent?.removeChildWindow(panel)
+            window.addChildWindow(panel, ordered: .above)
+            panel.orderFrontRegardless()
+        }
         self.panel = panel
         observe(window)
     }
 
     private func observe(_ window: NSWindow?) {
-        guard let window else { return }
+        guard let window, window !== observedWindow else { return }
+        stopObserving()
+        observedWindow = window
         let center = NotificationCenter.default
         for name in [
             NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification,
@@ -274,14 +287,20 @@ final class DockHoverTipPresenter {
     }
 
     private func hidePanel() {
+        stopObserving()
+        if let panel {
+            panel.parent?.removeChildWindow(panel)
+            panel.orderOut(nil)
+            host.rootView = AnyView(EmptyView())
+        }
+        panel = nil
+    }
+
+    private func stopObserving() {
+        observedWindow = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
         if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
         eventMonitor = nil
-        if let panel {
-            panel.parent?.removeChildWindow(panel)
-            panel.orderOut(nil)
-        }
-        panel = nil
     }
 }
