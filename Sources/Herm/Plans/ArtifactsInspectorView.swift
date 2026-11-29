@@ -64,6 +64,7 @@ struct ArtifactsInspectorView: View {
     }
 
     @ObservedObject private var savedTools = RichArtifactStateStore.shared
+    @Environment(\.dockHostVisible) private var hostVisible
     @State private var selectedVersionID: String?
     @State private var comparingVersions = false
     @State private var recordIndex = RichArtifactIndex.Snapshot([])
@@ -171,17 +172,15 @@ struct ArtifactsInspectorView: View {
                 inspectorBody
             }
         }
-        .task(
-            id:
-                "\(sessionScope.map { "\($0.profileID ?? "default"):\($0.resourceID)" } ?? "global"):\(refreshID):\(automaticRefreshID)"
-        ) {
+        .task(id: hostVisible ? refreshKey : nil) {
+            guard hostVisible else { return }
             await refresh(force: refreshID != completedManualRefreshID)
         }
         .onChange(of: model.isSending) { _, sending in if !sending { automaticRefreshID += 1 } }
         .onChange(of: query) { resetPages() }
         .onChange(of: filter) { resetPages() }
-        .task(id: request) {
-            guard request == projectionRequest, let next = await presentationCache.project(request),
+        .task(id: hostVisible ? request : nil) {
+            guard hostVisible, request == projectionRequest, let next = await presentationCache.project(request),
                 !Task.isCancelled, request == projectionRequest
             else { return }
             projection = next
@@ -201,6 +200,10 @@ struct ArtifactsInspectorView: View {
                     .frame(minWidth: 640, minHeight: 500).modifier(ReviewSheetContext())
             }
         }
+    }
+
+    private var refreshKey: String {
+        "\(sessionScope.map { "\($0.profileID ?? "default"):\($0.resourceID)" } ?? "global"):\(refreshID):\(automaticRefreshID)"
     }
 
     private var inspectorBody: some View {
