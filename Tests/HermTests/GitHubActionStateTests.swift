@@ -62,6 +62,51 @@ private final class SuspendedStatusWrite: PullRequestMutationExecuting {
 
 @MainActor
 struct GitHubActionStateTests {
+    @Test func sharedDetailsOnlyPublishToTheSelectedPullRequest() {
+        let details = PullRequestDetailStore()
+        let first = PullRequestCenterModel(details: details)
+        let second = PullRequestCenterModel(details: details)
+        first.selectedID = "one"
+        second.selectedID = "two"
+        var firstChanges = 0
+        var secondChanges = 0
+        let firstObservation = first.objectWillChange.sink { _ in firstChanges += 1 }
+        let secondObservation = second.objectWillChange.sink { _ in secondChanges += 1 }
+        defer {
+            firstObservation.cancel()
+            secondObservation.cancel()
+        }
+        details.fileRevisions["one"] = "base:head"
+        details.fileRevisions["one"] = "base:head"
+        details.drafts["two"] = "A comment"
+        details.fileRevisions["other"] = "base:head"
+        #expect(firstChanges == 1)
+        #expect(secondChanges == 1)
+    }
+
+    @Test func detailCacheKeepsSelectedPayloadsAndDraftsWhenItEvicts() {
+        let details = PullRequestDetailStore()
+        let center = PullRequestCenterModel(details: details)
+        center.selectedID = "selected"
+        let viewer = UUID()
+        details.setVisibleSelection("selected", for: viewer)
+        details.files["selected"] = []
+        details.retainPayload(for: "selected")
+        details.drafts["0"] = "Keep this"
+        for index in 0..<30 {
+            details.files["\(index)"] = []
+            details.fileRevisions["\(index)"] = "base:head"
+            details.retainPayload(for: "\(index)")
+        }
+        #expect(center.filesByID["selected"] != nil)
+        #expect(details.files.count == 25)
+        #expect(details.files["0"] == nil && details.fileRevisions["0"] == nil)
+        #expect(details.drafts["0"] == "Keep this")
+        details.setVisibleSelection(nil, for: viewer)
+        #expect(center.selectedID == "selected")
+        #expect(details.files["selected"] == nil)
+    }
+
     private func record() -> PullRequestRecord {
         PullRequestCenterAPI().parse(
             [

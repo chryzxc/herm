@@ -178,12 +178,32 @@ final class PullRequestReviewPreferenceStore: ObservableObject {
     }
 }
 
-struct PullRequestFileTreeNode: Identifiable, Equatable {
+struct PullRequestFileTreeNode: Identifiable, Equatable, Sendable {
     let id: String
     let title: String
     let depth: Int
     let isDirectory: Bool
     let fileID: String?
+}
+
+struct PullRequestFileTreeInput: Equatable, Sendable {
+    let files: [PullRequestFile]
+    let query: String
+
+    struct Projection: Sendable {
+        let nodes: [PullRequestFileTreeNode]
+        let filesByID: [String: PullRequestFile]
+        let additions: Int
+        let deletions: Int
+    }
+
+    func project() -> Projection {
+        let filtered = query.isEmpty ? files : files.filter { $0.path.localizedCaseInsensitiveContains(query) }
+        return Projection(
+            nodes: PullRequestFileTreeBuilder.make(files: filtered),
+            filesByID: Dictionary(files.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+            additions: files.reduce(0) { $0 + $1.additions }, deletions: files.reduce(0) { $0 + $1.deletions })
+    }
 }
 
 enum PullRequestFileTreeBuilder {
@@ -219,25 +239,6 @@ typealias PullRequestDiffLineKind = DiffLineKind
 typealias PullRequestDiffLine = DiffLine
 typealias PullRequestDiffSplitRow = DiffSplitRow
 typealias PullRequestDiffPresentation = DiffPresentation
-
-/// Keeps patch parsing out of SwiftUI's scrolling/layout pass. A patch is
-/// immutable for the lifetime of a loaded pull request, so its presentation
-/// rows are safe to reuse until the selected pull request changes.
-@MainActor
-final class PullRequestDiffPresentationCache: ObservableObject {
-    private var rowsByPatch: [String: [PullRequestDiffSplitRow]] = [:]
-
-    func rows(for patch: String) -> [PullRequestDiffSplitRow] {
-        if let rows = rowsByPatch[patch] { return rows }
-        let rows = PullRequestDiffPresentation.splitRows(PullRequestDiffPresentation.lines(patch))
-        rowsByPatch[patch] = rows
-        return rows
-    }
-
-    func removeAll() {
-        rowsByPatch.removeAll(keepingCapacity: true)
-    }
-}
 
 struct PullRequestReviewToolbarIcon: View {
     let name: Ph

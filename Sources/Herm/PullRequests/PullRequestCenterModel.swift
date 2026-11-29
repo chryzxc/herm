@@ -7,7 +7,7 @@ final class PullRequestCenterModel: ObservableObject {
     let api: PullRequestCenterAPI
     let details: PullRequestDetailStore
     private var detailChanges: AnyCancellable?
-    private var recordChanges: AnyCancellable?
+    private var recordIndex: [String: Int] = [:]
     private let mutationExecutor: any PullRequestMutationExecuting
     private var statusVersions: [String: UUID] = [:]
     private var summaryTasks: [String: Task<PullRequestRecord?, Never>] = [:]
@@ -19,6 +19,9 @@ final class PullRequestCenterModel: ObservableObject {
     @Published private var storedRecords: [PullRequestRecord] = [] {
         didSet {
             visibleCache = nil
+            recordIndex = Dictionary(
+                records.enumerated().map { ($0.element.id, $0.offset) },
+                uniquingKeysWith: { first, _ in first })
             guard hasLoaded else { return }
             let previous = Dictionary(oldValue.map { ($0.id, $0.updatedAt) }, uniquingKeysWith: { a, _ in a })
             for row in records where row.id != selectedID {
@@ -68,7 +71,14 @@ final class PullRequestCenterModel: ObservableObject {
         get { details.drafts }
         set { details.drafts = newValue }
     }
-    @Published var selectedID: String? { didSet { if let selectedID { changedIDs.remove(selectedID) } } }
+    @Published var selectedID: String? {
+        didSet {
+            if let selectedID {
+                changedIDs.remove(selectedID)
+                if filesByID[selectedID] != nil { details.retainPayload(for: selectedID) }
+            }
+        }
+    }
     @Published var browsing = GitHubBrowseOptions() { didSet { visibleCache = nil } }
     private enum ListCoverage {
         case search(String)
@@ -112,17 +122,25 @@ final class PullRequestCenterModel: ObservableObject {
         self.api = api
         self.details = details ?? PullRequestDetailStore()
         self.mutationExecutor = mutationExecutor ?? api
-        detailChanges = self.details.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
-        recordChanges = self.details.$records.sink { [weak self] values in
-            guard let self else { return }
-            for index in self.records.indices {
-                if var updated = values[self.records[index].id],
-                    (updated.refreshedAt ?? .distantPast) >= (self.records[index].refreshedAt ?? .distantPast)
-                {
-                    updated.localPath = self.records[index].localPath
-                    if updated != self.records[index] { self.records[index] = updated }
-                }
+        detailChanges = self.details.changes.sink { [weak self] change in self?.refreshDetails(change) }
+    }
+
+    private func refreshDetails(_ change: PullRequestDetailStore.Change) {
+        switch change {
+        case .details(let ids):
+            if let selectedID, ids.contains(selectedID) { objectWillChange.send() }
+        case .records(let ids):
+            var next: [PullRequestRecord]?
+            for id in ids {
+                guard let index = recordIndex[id], var updated = details.records[id] else { continue }
+                let current = records[index]
+                guard (updated.refreshedAt ?? .distantPast) >= (current.refreshedAt ?? .distantPast) else { continue }
+                updated.localPath = current.localPath
+                guard updated != current else { continue }
+                if next == nil { next = records }
+                next?[index] = updated
             }
+            if let next { records = next } else if let selectedID, ids.contains(selectedID) { objectWillChange.send() }
         }
     }
 
@@ -509,6 +527,7 @@ final class PullRequestCenterModel: ObservableObject {
         if let loadedComments { commentsByID[selected.id] = loadedComments }
         if let loadedCommits { commitsByID[selected.id] = loadedCommits }
         if let loadedEvents { eventsByID[selected.id] = loadedEvents }
+        details.retainPayload(for: selected.id)
         if let count = selected.changedFiles, let loadedFiles, loadedFiles.count < count {
             errorMessage =
                 "Showing \(loadedFiles.count) of \(count) changed files. GitHub limits file results; open the pull request on GitHub for complete coverage."
