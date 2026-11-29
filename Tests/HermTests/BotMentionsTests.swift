@@ -1,10 +1,45 @@
 import AppKit
+import Observation
 import Testing
 
 @testable import Herm
 
+private final class ThemeObservation: @unchecked Sendable {
+    var changed = false
+}
+
 @MainActor
 struct BotMentionsTests {
+    @Test func snapshotRendersCapturedSkinAfterThemeChange() throws {
+        let bot = BotSummary(
+            id: "fixture", name: "Fixture", title: nil, description: nil, model: nil, isActive: false, chat: nil,
+            avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
+        let theme = DockThemeRuntime.current
+        let revision = DockThemeRuntime.revision
+        defer {
+            DockThemeRuntime.current = theme
+            DockThemeRuntime.revision = revision
+            BotMentions.update(bots: [], avatars: [:])
+        }
+        BotMentions.update(bots: [bot], avatars: [:])
+        DockThemeRuntime.current = .clean
+        DockThemeRuntime.revision += 1
+        let snapshot = BotMentions.snapshot()
+        let original = try #require(BotMentions.pill(for: bot, snapshot: snapshot)?.tiffRepresentation)
+        DockThemeRuntime.current = .mono
+        DockThemeRuntime.revision += 1
+        let observation = ThemeObservation()
+        withObservationTracking {
+            _ = DockThemeRuntime.current
+        } onChange: {
+            observation.changed = true
+        }
+        let captured = try #require(BotMentions.pill(for: bot, snapshot: snapshot)?.tiffRepresentation)
+        #expect(captured == original)
+        #expect(DockThemeRuntime.current == .mono)
+        #expect(!observation.changed)
+    }
+
     @Test func activityChangesDoNotInvalidateMentionArtwork() {
         var bot = BotSummary(
             id: "fixture", name: "Fixture", title: nil, description: nil, model: nil, isActive: false, chat: nil,

@@ -18,6 +18,22 @@ enum BotMentions {
     private static var botsByID: [String: BotSummary] = [:]
     private static var avatars: [String: Data] = [:]
     private static var pills: [String: NSImage] = [:]
+    struct Snapshot {
+        let revision: Int
+        let theme: DockThemeID
+        let themeRevision: Int
+        let colorScheme: ColorScheme
+        fileprivate let byHandle: [String: BotSummary]
+        fileprivate let botsByID: [String: BotSummary]
+        fileprivate let avatars: [String: Data]
+    }
+
+    static func snapshot() -> Snapshot {
+        Snapshot(
+            revision: revision, theme: DockThemeRuntime.current, themeRevision: DockThemeRuntime.revision,
+            colorScheme: NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light,
+            byHandle: byHandle, botsByID: botsByID, avatars: avatars)
+    }
     /// Every bot's main-chat session: the Bots page owns these, so Chats hides them.
     private(set) static var mainChatSessionIDs: Set<String> = []
     private static let pattern = try! NSRegularExpression(pattern: #"(?<![\w@/.])@([A-Za-z0-9][A-Za-z0-9_-]*)"#)
@@ -55,8 +71,10 @@ enum BotMentions {
     }
 
     /// Known-bot mentions in `text`, as UTF-16 ranges covering the `@handle`.
-    static func matches(in text: String, bots: [BotSummary]? = nil) -> [(range: NSRange, bot: BotSummary)] {
-        let byHandle = bots.map(index) ?? byHandle
+    static func matches(in text: String, bots: [BotSummary]? = nil, snapshot: Snapshot? = nil)
+        -> [(range: NSRange, bot: BotSummary)]
+    {
+        let byHandle = bots.map(index) ?? snapshot?.byHandle ?? byHandle
         guard !byHandle.isEmpty, text.contains("@") else { return [] }
         let ns = text as NSString
         return pattern.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in
@@ -80,29 +98,37 @@ enum BotMentions {
         return id
     }
 
-    static func pill(for bot: BotSummary, colorScheme: ColorScheme? = nil, textScale: CGFloat = 1) -> NSImage? {
+    static func pill(
+        for bot: BotSummary, colorScheme: ColorScheme? = nil, textScale: CGFloat = 1, snapshot: Snapshot? = nil
+    ) -> NSImage? {
         let dark =
-            colorScheme.map { $0 == .dark }
+            (colorScheme ?? snapshot?.colorScheme).map { $0 == .dark }
             ?? (NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
         let key = "\(bot.id)|\(bot.name)|\(dark)|\(DockThemeRuntime.revision)|\(textScale)"
-        if let cached = pills[key] { return cached }
+        let usesLiveCache =
+            snapshot == nil
+            || (snapshot?.revision == revision
+                && snapshot?.theme == DockThemeRuntime.current && snapshot?.themeRevision == DockThemeRuntime.revision)
+        if usesLiveCache, let cached = pills[key] { return cached }
         let renderer = ImageRenderer(
             content: BotChip(
-                id: bot.id, botsByID: botsByID, avatarImages: avatars, displayName: bot.name, showsPreview: true
+                id: bot.id, botsByID: snapshot?.botsByID ?? botsByID, avatarImages: snapshot?.avatars ?? avatars,
+                displayName: bot.name, showsPreview: true, theme: snapshot?.theme
             )
             .environment(\.colorScheme, dark ? .dark : .light)
             .environment(\.dockWorkspaceScale, textScale))
         renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
         let image = renderer.nsImage
-        pills[key] = image
+        if usesLiveCache { pills[key] = image }
         return image
     }
 
     /// Replaces mentions with pill attachments, skipping code and link runs.
     static func pilled(
-        _ text: NSAttributedString, bots: [BotSummary]? = nil, colorScheme: ColorScheme? = nil, textScale: CGFloat = 1
+        _ text: NSAttributedString, bots: [BotSummary]? = nil, colorScheme: ColorScheme? = nil, textScale: CGFloat = 1,
+        snapshot: Snapshot? = nil
     ) -> NSAttributedString {
-        let found = matches(in: text.string, bots: bots)
+        let found = matches(in: text.string, bots: bots, snapshot: snapshot)
         guard !found.isEmpty else { return text }
         let result = NSMutableAttributedString(attributedString: text)
         for (range, bot) in found.reversed() {
@@ -113,7 +139,7 @@ enum BotMentions {
             }
             guard attributes[.link] == nil, intent?.contains(.code) != true,
                 font?.fontDescriptor.symbolicTraits.contains(.monoSpace) != true,
-                let image = pill(for: bot, colorScheme: colorScheme, textScale: textScale)
+                let image = pill(for: bot, colorScheme: colorScheme, textScale: textScale, snapshot: snapshot)
             else { continue }
             let attachment = NSTextAttachment()
             attachment.image = image

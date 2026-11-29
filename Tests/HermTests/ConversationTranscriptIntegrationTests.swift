@@ -162,6 +162,27 @@ struct ConversationTranscriptIntegrationTests {
         }
     }
 
+    @Test func foregroundCommitDoesNotOverrideQueuedOrSupersedingJump() async throws {
+        let messages = (0..<500).map { ChatMessage(role: .hermes, text: "Jump fixture \($0)") }
+        let fixture = Fixture(messages: messages)
+        fixture.window.orderFrontRegardless()
+        defer { fixture.window.orderOut(nil) }
+        try await fixture.settle()
+        fixture.coordinator.jump(to: 200)
+        fixture.controller.willCommitForegroundMarkdown?()
+        fixture.coordinator.jump(to: 250)
+        fixture.controller.willCommitForegroundMarkdown?()
+        try await fixture.settle()
+        let row = try #require(fixture.coordinator.rowViewports.first { $0.target.messageID == messages[250].id })
+        let geometry = try #require(fixture.controller.geometry)
+        #expect(abs(row.minY - geometry.visibleTop) < 2)
+        fixture.controller.willCommitForegroundMarkdown?()
+        try await fixture.settle()
+        let landed = try #require(fixture.coordinator.rowViewports.first { $0.target.messageID == messages[250].id })
+        let after = try #require(fixture.controller.geometry)
+        #expect(abs(landed.minY - after.visibleTop) < 2)
+    }
+
     @Test func unreadDividerMountsAndJumpsToItsMessage() async throws {
         let messages = (0..<60).map { ChatMessage(role: .hermes, text: "Reply \($0)") }
         let fixture = Fixture(messages: messages)

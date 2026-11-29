@@ -9,12 +9,13 @@ struct DockBotOrbitCanvas: View {
     let mood: BotMood
     let pose: BotFacePose
     var showsToolRing = true
+    var theme: DockThemeID?
     @ObservedObject private var themeStore = DockThemeStore.shared
     @DockChromeTheme private var chrome
 
     var body: some View {
-        let theme = themeStore.selectedThemeID
-        let ink = chrome
+        let theme = theme ?? themeStore.selectedThemeID
+        let ink = self.theme ?? chrome
         Canvas { context, box in
             var avatar = context
             avatar.translateBy(x: (box.width - size) / 2, y: (box.height - size) / 2)

@@ -164,6 +164,10 @@ struct NativeMarkdownDocumentHost: NSViewRepresentable, Equatable {
             nsView, source: source, key: key, sections: streamingSections, cacheResult: cacheResult)
     }
 
+    static func dismantleNSView(_ view: NativeMarkdownDocumentContainerView, coordinator: Coordinator) {
+        view.cancelForegroundPreparation()
+    }
+
     func sizeThatFits(
         _ proposal: ProposedViewSize,
         nsView: NativeMarkdownDocumentContainerView,
@@ -338,6 +342,24 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     /// stay hidden subviews, so `subviews` is not the mounted set.
     var mountedSectionViews: [NSView] { mountedIndices.sorted().compactMap { entries[$0].view } }
     private var source = ""
+    private struct ForegroundStyle: Equatable {
+        let size: CGFloat
+        let weight: NSFont.Weight
+        let theme: DockThemeID
+        let revision: Int
+        let mentions: Int
+    }
+    private(set) var foregroundTask: Task<Void, Never>?
+    private var foregroundGeneration: UInt64 = 0
+    private var pendingStyle: ForegroundStyle?
+    private var requestedDocument: MarkdownRenderDocument?
+    private var requestedSize: CGFloat = DockTypography.size(.conversation)
+    private var requestedWeight: NSFont.Weight = .regular
+    private var retainedTableOutputs: [String: NativeMarkdownAttributedTextBuilder.Output] = [:]
+    private var retainedStyle: ForegroundStyle?
+    private var retainedPalette: NativeMarkdownPalette?
+    private(set) var foregroundSliceCount = 0
+    var onForegroundSlice: (@MainActor (Int) -> Void)?
     private var completedDocumentKey: MarkdownRenderKey?
     private var renderedSections: [MarkdownRenderSection] = []
     private var isStreamingDocument = false
@@ -530,13 +552,17 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     func measuredHeight(forWidth proposedWidth: CGFloat) -> CGFloat {
         // Keep using the solved reply while the divider moves. The final width
         // reuses exact prepared or shared measurements on the next layout.
-        if usesFrozenWidth, let cachedIntrinsicHeight { return cachedIntrinsicHeight }
         let width = max(1, proposedWidth)
         let context = MeasurementContext(
             width: width, bodySize: bodySize, bodyWeight: bodyWeight,
+            themeRevision: retainedStyle?.revision ?? DockThemeRuntime.revision,
+            mentionRevision: retainedStyle?.mentions ?? BotMentions.revision,
+            themeID: retainedStyle?.theme ?? DockThemeRuntime.current)
+        scrollController?.markdownMeasurementContext = MeasurementContext(
+            width: width, bodySize: requestedSize, bodyWeight: requestedWeight,
             themeRevision: DockThemeRuntime.revision, mentionRevision: BotMentions.revision,
             themeID: DockThemeRuntime.current)
-        scrollController?.markdownMeasurementContext = context
+        if usesFrozenWidth, let cachedIntrinsicHeight { return cachedIntrinsicHeight }
         if let cached = cachedIntrinsicHeight, cachedSolveWidth == width {
             return cached
         }
@@ -573,7 +599,11 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
                     } else {
                         measuringView = textMeasurer
                     }
-                    Self.update(measuringView, with: entry.section, bodySize: bodySize, bodyWeight: bodyWeight)
+                    Self.update(
+                        measuringView, with: entry.section, bodySize: bodySize, bodyWeight: bodyWeight,
+                        preparedOutput: retainedTableOutputs[entry.section.source],
+                        themeRevision: retainedStyle?.revision, mentionRevision: retainedStyle?.mentions,
+                        palette: retainedPalette)
                     height = measuringView.measuredHeight(forWidth: width)
                     sectionMeasurementCount += 1
                     if Self.tracksPerformance { Self.totalForegroundMeasurements += 1 }
@@ -719,8 +749,9 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
                 if !isStreamingDocument, case .code = entry.section.kind {
                     let context = MeasurementContext(
                         width: bounds.width, bodySize: bodySize, bodyWeight: bodyWeight,
-                        themeRevision: DockThemeRuntime.revision, mentionRevision: BotMentions.revision,
-                        themeID: DockThemeRuntime.current)
+                        themeRevision: retainedStyle?.revision ?? DockThemeRuntime.revision,
+                        mentionRevision: retainedStyle?.mentions ?? BotMentions.revision,
+                        themeID: retainedStyle?.theme ?? DockThemeRuntime.current)
                     let key = Self.measurementKey(for: entry.section, context: context)
                     preparedSize =
                         scrollController?.preparedPage?.measurements[key]?.codeSize
@@ -731,10 +762,13 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
                 if !isStreamingDocument, case .table = entry.section.kind {
                     let context = MeasurementContext(
                         width: bounds.width, bodySize: bodySize, bodyWeight: bodyWeight,
-                        themeRevision: DockThemeRuntime.revision, mentionRevision: BotMentions.revision,
-                        themeID: DockThemeRuntime.current)
+                        themeRevision: retainedStyle?.revision ?? DockThemeRuntime.revision,
+                        mentionRevision: retainedStyle?.mentions ?? BotMentions.revision,
+                        themeID: retainedStyle?.theme ?? DockThemeRuntime.current)
                     let key = Self.measurementKey(for: entry.section, context: context)
-                    if let output = scrollController?.preparedPage?.tableOutputs[key] {
+                    if context.mentionRevision == BotMentions.revision,
+                        let output = scrollController?.preparedPage?.tableOutputs[key]
+                    {
                         NativeMarkdownAttributedOutputCache.storeOutput(
                             output, markdown: entry.section.source, kind: entry.section.kind,
                             themeRevision: context.themeRevision, bodySize: bodySize, bodyWeight: bodyWeight)
@@ -742,7 +776,9 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
                 }
                 Self.update(
                     view, with: entry.section, bodySize: bodySize, bodyWeight: bodyWeight,
-                    preparedCodeSize: preparedSize)
+                    preparedCodeSize: preparedSize, preparedOutput: retainedTableOutputs[entry.section.source],
+                    themeRevision: retainedStyle?.revision, mentionRevision: retainedStyle?.mentions,
+                    palette: retainedPalette)
                 entry.view = view
                 viewIndices[ObjectIdentifier(view)] = index
                 if let code = view as? NativeMarkdownCodeView {
@@ -812,17 +848,123 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     private var bodySize: CGFloat = DockTypography.size(.conversation)
     private var bodyWeight: NSFont.Weight = .regular
     func setBodyStyle(size: CGFloat, weight: NSFont.Weight) {
-        guard bodySize != size || bodyWeight != weight else { return }
-        bodySize = size
-        bodyWeight = weight
-        renderedThemeRevision = -1
-        applyProjection(
-            MarkdownRenderDocument(
-                key: MarkdownRenderKey(messageID: UUID(), contentRevision: 0, themeRevision: DockThemeRuntime.revision),
-                source: source, sections: renderedSections))
+        guard requestedSize != size || requestedWeight != weight else { return }
+        requestedSize = size
+        requestedWeight = weight
+        if let document = requestedDocument {
+            apply(document: document)
+        } else {
+            bodySize = size
+            bodyWeight = weight
+            renderedThemeRevision = -1
+            applyProjection(
+                MarkdownRenderDocument(
+                    key: MarkdownRenderKey(
+                        messageID: UUID(), contentRevision: 0, themeRevision: DockThemeRuntime.revision),
+                    source: source, sections: renderedSections))
+        }
     }
 
     func apply(document: MarkdownRenderDocument) {
+        let style = ForegroundStyle(
+            size: requestedSize, weight: requestedWeight, theme: DockThemeRuntime.current,
+            revision: DockThemeRuntime.revision, mentions: BotMentions.revision)
+        if foregroundTask != nil, requestedDocument == document, pendingStyle == style { return }
+        let palette = NativeMarkdownPalette(bodySize: style.size, bodyWeight: style.weight)
+        requestedDocument = document
+        cancelForegroundPreparation()
+        pendingStyle = style
+        let generation = foregroundGeneration
+        var outputs: [String: NativeMarkdownAttributedTextBuilder.Output] = [:]
+        var missing: [String] = []
+        for section in document.sections where section.kind == .table {
+            let pageOutput = scrollController?.preparedPage?.tableOutputs.first { key, _ in
+                key.source == section.source && key.kind == section.kind && key.bodySize == style.size
+                    && key.bodyWeight == style.weight.rawValue && key.themeID == style.theme
+                    && key.themeRevision == style.revision && key.mentionRevision == style.mentions
+            }?.value
+            if let output = (retainedStyle == style ? retainedTableOutputs[section.source] : nil)
+                ?? pageOutput
+                ?? NativeMarkdownAttributedOutputCache.cachedOutput(
+                    markdown: section.source, kind: .table, themeRevision: style.revision,
+                    bodySize: style.size, bodyWeight: style.weight, mentionRevision: style.mentions)
+            {
+                outputs[section.source] = output
+            } else if !missing.contains(section.source) {
+                missing.append(section.source)
+            }
+        }
+        guard !missing.isEmpty else {
+            commitForeground(document, style: style, palette: palette, outputs: outputs)
+            return
+        }
+        if source != document.source && !isStreamingDocument {
+            scrollController?.willCommitForegroundMarkdown?()
+            resetProjection()
+        }
+        let missingSources = missing
+        foregroundTask = Task { [weak self] in
+            let worker = Task.detached(priority: .userInitiated) {
+                missingSources.compactMap { source in MarkdownPreparedTable.prepare(source).map { (source, $0) } }
+            }
+            let prepared = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard let self, !Task.isCancelled, self.foregroundGeneration == generation else { return }
+            guard prepared.count == missingSources.count else { return }
+            for (source, table) in prepared {
+                let styler = NativeMarkdownTableStyler(table, palette: palette)
+                while !styler.isFinished {
+                    guard !Task.isCancelled, self.foregroundGeneration == generation else { return }
+                    let previous = styler.cursor
+                    styler.advance()
+                    self.foregroundSliceCount += 1
+                    self.onForegroundSlice?(styler.cursor - previous)
+                    do { try await Task.sleep(for: .milliseconds(2)) } catch { return }
+                }
+                outputs[source] = styler.output()
+            }
+            while self.scrollController?.isUserScrolling == true {
+                do { try await Task.sleep(for: .milliseconds(32)) } catch { return }
+            }
+            guard !Task.isCancelled, self.foregroundGeneration == generation else { return }
+            let current = ForegroundStyle(
+                size: self.requestedSize, weight: self.requestedWeight, theme: DockThemeRuntime.current,
+                revision: DockThemeRuntime.revision, mentions: BotMentions.revision)
+            guard current == style else {
+                self.apply(document: document)
+                return
+            }
+            self.scrollController?.willCommitForegroundMarkdown?()
+            self.commitForeground(document, style: style, palette: palette, outputs: outputs)
+            self.foregroundTask = nil
+        }
+    }
+
+    func cancelForegroundPreparation() {
+        foregroundGeneration &+= 1
+        foregroundTask?.cancel()
+        foregroundTask = nil
+        pendingStyle = nil
+    }
+
+    private func commitForeground(
+        _ document: MarkdownRenderDocument, style: ForegroundStyle, palette: NativeMarkdownPalette,
+        outputs: [String: NativeMarkdownAttributedTextBuilder.Output]
+    ) {
+        for (source, output) in outputs {
+            NativeMarkdownAttributedOutputCache.storeOutput(
+                output, markdown: source, kind: .table, themeRevision: style.revision,
+                bodySize: style.size, bodyWeight: style.weight, mentionRevision: style.mentions)
+        }
+        if bodySize != style.size || bodyWeight != style.weight { renderedThemeRevision = -1 }
+        bodySize = style.size
+        bodyWeight = style.weight
+        retainedTableOutputs = outputs
+        retainedStyle = style
+        retainedPalette = palette
         let finishingStream = isStreamingDocument
         isStreamingDocument = false
         completedDocumentKey = document.key
@@ -870,7 +1012,13 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
                 entry.spacingBefore = spacing
             } else {
                 let view = existing?.view.flatMap { Self.isCompatible($0, with: section) ? $0 : nil }
-                if let view { Self.update(view, with: section, bodySize: bodySize, bodyWeight: bodyWeight) }
+                if let view {
+                    Self.update(
+                        view, with: section, bodySize: bodySize, bodyWeight: bodyWeight,
+                        preparedOutput: retainedTableOutputs[section.source],
+                        themeRevision: retainedStyle?.revision, mentionRevision: retainedStyle?.mentions,
+                        palette: retainedPalette)
+                }
                 entry = Entry(section: section, view: view, spacingBefore: spacing)
                 entry.horizontalOffset = existing?.horizontalOffset ?? 0
             }
@@ -907,6 +1055,11 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     }
 
     func applyStreaming(sections: [MarkdownRenderSection], source: String, retained: Int = -1) {
+        cancelForegroundPreparation()
+        requestedDocument = nil
+        retainedTableOutputs = [:]
+        retainedStyle = nil
+        retainedPalette = nil
         if retained >= 0, isStreamingDocument, renderedThemeRevision == DockThemeRuntime.revision,
             renderedMentionRevision == BotMentions.revision, retained == entries.count - 1,
             sections.count == entries.count, let section = sections.last, let old = entries.last,
@@ -937,6 +1090,15 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     }
 
     func reset() {
+        cancelForegroundPreparation()
+        requestedDocument = nil
+        retainedTableOutputs = [:]
+        retainedStyle = nil
+        retainedPalette = nil
+        resetProjection()
+    }
+
+    private func resetProjection() {
         for entry in entries { entry.view?.removeFromSuperview() }
         entries.removeAll(keepingCapacity: true)
         mountedIndices.removeAll()
@@ -999,7 +1161,9 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
 
     private static func update(
         _ view: any NativeMarkdownMeasurableSection, with section: MarkdownRenderSection, bodySize: CGFloat,
-        bodyWeight: NSFont.Weight, preparedCodeSize: NSSize? = nil
+        bodyWeight: NSFont.Weight, preparedCodeSize: NSSize? = nil,
+        preparedOutput: NativeMarkdownAttributedTextBuilder.Output? = nil,
+        themeRevision: Int? = nil, mentionRevision: Int? = nil, palette: NativeMarkdownPalette? = nil
     ) {
         switch view {
         case let codeView as NativeMarkdownCodeView:
@@ -1008,7 +1172,10 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
                     code: section.source, language: language, bodySize: bodySize, preparedSize: preparedCodeSize)
             }
         case let textView as NativeMarkdownTextSectionView:
-            textView.update(markdown: section.source, kind: section.kind, bodySize: bodySize, bodyWeight: bodyWeight)
+            textView.update(
+                markdown: section.source, kind: section.kind, bodySize: bodySize, bodyWeight: bodyWeight,
+                preparedOutput: preparedOutput, themeRevision: themeRevision, mentionRevision: mentionRevision,
+                appliedPalette: palette)
         default:
             break
         }
@@ -1052,6 +1219,8 @@ struct NativeMarkdownPalette {
 
     let bodySize: CGFloat
     let bodyWeight: NSFont.Weight
+    let mentions: BotMentions.Snapshot
+    let fontDesign: Font.Design
     var rendersBotMentions = true
     func fontSize(_ compactSize: CGFloat) -> CGFloat {
         let scale = bodySize / NativeMarkdownAttributedTextBuilder.bodySize
@@ -1060,6 +1229,8 @@ struct NativeMarkdownPalette {
     init(bodySize: CGFloat = DockTypography.size(.conversation), bodyWeight: NSFont.Weight = .regular) {
         self.bodySize = bodySize
         self.bodyWeight = bodyWeight
+        mentions = BotMentions.snapshot()
+        fontDesign = DockThemeStyle.current.fontDesign
         primary = NSColor(Color.dockMarkdownText)
         secondary = NSColor(Color.dockSecondaryText)
         metadata = NSColor(Color.dockMetadataText)
@@ -1088,24 +1259,28 @@ enum NativeMarkdownAttributedOutputCache {
 
     private static func key(
         _ markdown: String, _ kind: MarkdownRenderSectionKind, _ themeRevision: Int,
-        _ bodySize: CGFloat, _ bodyWeight: NSFont.Weight
+        _ bodySize: CGFloat, _ bodyWeight: NSFont.Weight, _ mentionRevision: Int
     ) -> NSString {
-        "\(themeRevision)|\(bodySize)|\(bodyWeight.rawValue)|\(BotMentions.revision)|\(kind)|\(markdown)" as NSString
+        "\(themeRevision)|\(bodySize)|\(bodyWeight.rawValue)|\(mentionRevision)|\(kind)|\(markdown)" as NSString
     }
 
     static func cachedOutput(
         markdown: String, kind: MarkdownRenderSectionKind, themeRevision: Int,
-        bodySize: CGFloat, bodyWeight: NSFont.Weight
+        bodySize: CGFloat, bodyWeight: NSFont.Weight, mentionRevision: Int? = nil
     ) -> NativeMarkdownAttributedTextBuilder.Output? {
-        cache.object(forKey: key(markdown, kind, themeRevision, bodySize, bodyWeight))?.output
+        cache.object(
+            forKey: key(markdown, kind, themeRevision, bodySize, bodyWeight, mentionRevision ?? BotMentions.revision)
+        )?.output
     }
 
     static func storeOutput(
         _ output: NativeMarkdownAttributedTextBuilder.Output, markdown: String,
-        kind: MarkdownRenderSectionKind, themeRevision: Int, bodySize: CGFloat, bodyWeight: NSFont.Weight
+        kind: MarkdownRenderSectionKind, themeRevision: Int, bodySize: CGFloat, bodyWeight: NSFont.Weight,
+        mentionRevision: Int? = nil
     ) {
         cache.setObject(
-            Entry(output), forKey: key(markdown, kind, themeRevision, bodySize, bodyWeight),
+            Entry(output),
+            forKey: key(markdown, kind, themeRevision, bodySize, bodyWeight, mentionRevision ?? BotMentions.revision),
             cost: max(1, markdown.utf8.count * 4))
     }
 
@@ -1115,18 +1290,19 @@ enum NativeMarkdownAttributedOutputCache {
         themeRevision: Int,
         bodySize: CGFloat = DockTypography.size(.conversation),
         bodyWeight: NSFont.Weight = .regular,
+        mentionRevision: Int? = nil,
         build: () -> NativeMarkdownAttributedTextBuilder.Output
     ) -> NativeMarkdownAttributedTextBuilder.Output {
         if let cached = cachedOutput(
             markdown: markdown, kind: kind, themeRevision: themeRevision,
-            bodySize: bodySize, bodyWeight: bodyWeight)
+            bodySize: bodySize, bodyWeight: bodyWeight, mentionRevision: mentionRevision)
         {
             return cached
         }
         let output = build()
         storeOutput(
             output, markdown: markdown, kind: kind, themeRevision: themeRevision,
-            bodySize: bodySize, bodyWeight: bodyWeight)
+            bodySize: bodySize, bodyWeight: bodyWeight, mentionRevision: mentionRevision)
         return output
     }
 }
@@ -1189,13 +1365,16 @@ enum NativeMarkdownAttributedTextBuilder {
                     inline(
                         text,
                         font: DockSkinPresentation.nativeFont(
-                            size: palette.fontSize(headingSize(level)), weight: .semibold), color: palette.primary,
+                            size: palette.fontSize(headingSize(level)), weight: .semibold, design: palette.fontDesign),
+                        color: palette.primary,
                         palette: palette, style: style))
             case .paragraph(let text):
                 let style = paragraphStyle(spacingBefore: spacingBefore, lineSpacing: 3)
                 result.append(
                     inline(
-                        text, font: DockSkinPresentation.nativeFont(size: palette.bodySize, weight: palette.bodyWeight),
+                        text,
+                        font: DockSkinPresentation.nativeFont(
+                            size: palette.bodySize, weight: palette.bodyWeight, design: palette.fontDesign),
                         color: palette.primary, palette: palette, style: style))
             case .listItem(let text, let marker):
                 let style = paragraphStyle(spacingBefore: spacingBefore, lineSpacing: 3)
@@ -1206,13 +1385,16 @@ enum NativeMarkdownAttributedTextBuilder {
                     NSAttributedString(
                         string: "\(marker)\t",
                         attributes: [
-                            .font: DockSkinPresentation.nativeFont(size: palette.bodySize, weight: .medium),
+                            .font: DockSkinPresentation.nativeFont(
+                                size: palette.bodySize, weight: .medium, design: palette.fontDesign),
                             .foregroundColor: palette.accent,
                             .paragraphStyle: style,
                         ]))
                 result.append(
                     inline(
-                        text, font: DockSkinPresentation.nativeFont(size: palette.bodySize, weight: palette.bodyWeight),
+                        text,
+                        font: DockSkinPresentation.nativeFont(
+                            size: palette.bodySize, weight: palette.bodyWeight, design: palette.fontDesign),
                         color: palette.primary, palette: palette, style: style))
             case .quote(let text):
                 let style = paragraphStyle(spacingBefore: spacingBefore, lineSpacing: 3)
@@ -1220,7 +1402,9 @@ enum NativeMarkdownAttributedTextBuilder {
                 style.firstLineHeadIndent = quoteIndent
                 result.append(
                     inline(
-                        text, font: DockSkinPresentation.nativeFont(size: palette.bodySize, weight: palette.bodyWeight),
+                        text,
+                        font: DockSkinPresentation.nativeFont(
+                            size: palette.bodySize, weight: palette.bodyWeight, design: palette.fontDesign),
                         color: palette.secondary, palette: palette, style: style))
                 quoteRanges.append(NSRange(location: start, length: result.length - start))
             case .code(let code, let language):
@@ -1233,14 +1417,17 @@ enum NativeMarkdownAttributedTextBuilder {
                             NSAttributedString(
                                 string: "  │  ",
                                 attributes: [
-                                    .font: DockSkinPresentation.nativeFont(size: palette.bodySize),
+                                    .font: DockSkinPresentation.nativeFont(
+                                        size: palette.bodySize, design: palette.fontDesign),
                                     .foregroundColor: palette.metadata,
                                     .paragraphStyle: style,
                                 ]))
                     }
                     result.append(
                         inline(
-                            value, font: DockSkinPresentation.nativeFont(size: palette.bodySize),
+                            value,
+                            font: DockSkinPresentation.nativeFont(
+                                size: palette.bodySize, design: palette.fontDesign),
                             color: palette.primary, palette: palette, style: style))
                 }
             }
@@ -1375,7 +1562,8 @@ enum NativeMarkdownAttributedTextBuilder {
                     ], range: NSRange(location: start + range.location, length: range.length))
             }
         }
-        return palette.rendersBotMentions ? BotMentions.pilled(result, textScale: palette.bodySize / bodySize) : result
+        return palette.rendersBotMentions
+            ? BotMentions.pilled(result, textScale: palette.bodySize / bodySize, snapshot: palette.mentions) : result
     }
 
     private static func codeBlock(
@@ -1546,41 +1734,46 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
     private var renderedBodyWeight: NSFont.Weight?
     func update(
         markdown: String, kind: MarkdownRenderSectionKind, bodySize: CGFloat = DockTypography.size(.conversation),
-        bodyWeight: NSFont.Weight = .regular
+        bodyWeight: NSFont.Weight = .regular, preparedOutput: NativeMarkdownAttributedTextBuilder.Output? = nil,
+        themeRevision: Int? = nil, mentionRevision: Int? = nil, appliedPalette: NativeMarkdownPalette? = nil
     ) {
         // A theme change keeps the same markdown but changes every color, so
         // the rendered theme revision is part of what makes the text current.
-        let themeRevision = DockThemeRuntime.revision
+        let themeRevision = themeRevision ?? DockThemeRuntime.revision
+        let mentionRevision = mentionRevision ?? BotMentions.revision
         guard
             renderedMarkdown != markdown || renderedKind != kind || renderedThemeRevision != themeRevision
-                || renderedMentionRevision != BotMentions.revision || renderedBodySize != bodySize
+                || renderedMentionRevision != mentionRevision || renderedBodySize != bodySize
                 || renderedBodyWeight != bodyWeight
         else { return }
         renderedBodySize = bodySize
         renderedBodyWeight = bodyWeight
-        renderedMentionRevision = BotMentions.revision
+        renderedMentionRevision = mentionRevision
         renderedMarkdown = markdown
         renderedKind = kind
         renderedThemeRevision = themeRevision
-        let palette = NativeMarkdownPalette(bodySize: bodySize, bodyWeight: bodyWeight)
+        let palette = appliedPalette ?? NativeMarkdownPalette(bodySize: bodySize, bodyWeight: bodyWeight)
         linkTextAttributes = [.foregroundColor: palette.accent, .underlineStyle: NSUnderlineStyle.single.rawValue]
         quoteBarColor = palette.border
         let stylingStarted = DispatchTime.now().uptimeNanoseconds
-        let output = NativeMarkdownAttributedOutputCache.output(
-            markdown: markdown,
-            kind: kind,
-            themeRevision: themeRevision, bodySize: bodySize, bodyWeight: bodyWeight
-        ) {
-            switch kind {
-            case .code:
-                return .init(
-                    string: NativeMarkdownAttributedTextBuilder.code(markdown, palette: palette), quoteRanges: [])
-            case .table where NativeMarkdownAttributedTextBuilder.isPureTable(markdown):
-                return NativeMarkdownAttributedTextBuilder.table(markdown, palette: palette)
-            default:
-                return NativeMarkdownAttributedTextBuilder.document(markdown, palette: palette)
+        let output =
+            preparedOutput
+            ?? NativeMarkdownAttributedOutputCache.output(
+                markdown: markdown,
+                kind: kind,
+                themeRevision: themeRevision, bodySize: bodySize, bodyWeight: bodyWeight,
+                mentionRevision: mentionRevision
+            ) {
+                switch kind {
+                case .code:
+                    return .init(
+                        string: NativeMarkdownAttributedTextBuilder.code(markdown, palette: palette), quoteRanges: [])
+                case .table where NativeMarkdownAttributedTextBuilder.isPureTable(markdown):
+                    return NativeMarkdownAttributedTextBuilder.table(markdown, palette: palette)
+                default:
+                    return NativeMarkdownAttributedTextBuilder.document(markdown, palette: palette)
+                }
             }
-        }
         quoteRanges = output.quoteRanges
         hasLinks = false
         output.string.enumerateAttribute(.link, in: NSRange(location: 0, length: output.string.length)) {
@@ -1594,11 +1787,13 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
         typingAttributes = output.string.length > 0 ? output.string.attributes(at: 0, effectiveRange: nil) : [:]
         defaultParagraphStyle = typingAttributes[.paragraphStyle] as? NSParagraphStyle
         let installStarted = DispatchTime.now().uptimeNanoseconds
+        let selection = string == output.string.string ? selectedRanges : []
         if case .code = kind {
             NativeMarkdownCodeTiming.measure(.textInstallation) { setMarkdownText(output.string) }
         } else {
             setMarkdownText(output.string)
         }
+        if !selection.isEmpty { selectedRanges = selection }
         textRevision &+= 1
         let installed = DispatchTime.now().uptimeNanoseconds
         DebugLog.writePerformance(

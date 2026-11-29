@@ -938,22 +938,25 @@ struct BotChip: View {
     let avatarImages: [String: Data]
     var displayName: String? = nil
     var showsPreview = false
+    var theme: DockThemeID? = nil
 
     var body: some View {
         HStack(spacing: 4) {
             if let bot = botsByID[id] {
-                BotAvatarView(bot: bot, imageData: avatarImages[bot.id], size: 16, orbits: false)
+                BotAvatarView(bot: bot, imageData: avatarImages[bot.id], size: 16, orbits: false, theme: theme)
                 Text(bot.name).underline(showsPreview)
             } else {
-                BotFaceMark(id: id, size: 16, animated: true)
+                BotFaceMark(id: id, size: 16, animated: true, theme: theme)
                 Text(displayName ?? id).underline(showsPreview)
             }
         }
-        .dockFont(.body, weight: .medium)
-        .foregroundStyle(Color.dockSecondaryText)
+        .dockFont(.body, weight: .medium, design: theme?.style.fontDesign)
+        .foregroundStyle(DockThemePalette(theme: theme ?? DockThemeRuntime.current).secondaryText)
         .lineLimit(1)
         .dockPadding(.leading, 2).dockPadding(.trailing, 6).dockPadding(.vertical, 1)
-        .background(Capsule().fill(Color.dockPrimaryText.opacity(0.06)))
+        .background(
+            Capsule().fill(DockThemePalette(theme: theme ?? DockThemeRuntime.current).primaryText.opacity(0.06))
+        )
         .fixedSize()
     }
 }

@@ -45,13 +45,16 @@ enum DockTypography {
             default: .regular
             }
         let design: Font.Design =
-            switch role {
-            case .sectionLabel, .machineMetadata, .compactStatus, .code: .monospaced
-            case .metric: .rounded
-            default: DockThemeStyle.current.fontDesign
-            }
+            overrideDesign
+            ?? {
+                switch role {
+                case .sectionLabel, .machineMetadata, .compactStatus, .code: .monospaced
+                case .metric: .rounded
+                default: DockThemeStyle.current.fontDesign
+                }
+            }()
         let font = Font.system(
-            size: size(role, scale: scale), weight: weight ?? defaultWeight, design: overrideDesign ?? design)
+            size: size(role, scale: scale), weight: weight ?? defaultWeight, design: design)
         return role == .metric ? font.monospacedDigit() : font
     }
 

@@ -324,6 +324,7 @@ final class ConversationScrollController {
     var allowsOccludedPreparationForTesting = false
     var markdownMeasurementContext: NativeMarkdownDocumentContainerView.MeasurementContext?
     var preparedPage: ConversationPreparedPage?
+    var willCommitForegroundMarkdown: (@MainActor () -> Void)?
     private var adjustmentGeneration: UInt64 = 0
     private(set) var isAdjustingScroll = false
     private(set) var isUserScrolling = false

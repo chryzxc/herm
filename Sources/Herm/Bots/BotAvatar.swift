@@ -41,6 +41,7 @@ struct BotAvatarView: View {
     /// Off when a wrapper already drives the pose (the chat's working Bot).
     var statusMotion = true
     var live = false
+    var theme: DockThemeID?
     @Environment(\.dockBotIndicatorFrame) private var indicatorFrame
     @Environment(\.dockBotIndicatorLive) private var indicatorLive
     @Environment(\.dockWorkspaceScale) private var workspaceScale
@@ -88,7 +89,8 @@ struct BotAvatarView: View {
     private func canvas(herm: Bool, mood: BotMood, frame: DockBotIndicatorFrame, showsToolRing: Bool) -> some View {
         DockBotOrbitCanvas(
             id: bot.id, image: herm ? nil : imageData.flatMap(Self.decoded), size: points, mood: mood,
-            pose: frame.face(id: bot.id, busy: mood.moves, animated: animated), showsToolRing: showsToolRing)
+            pose: frame.face(id: bot.id, busy: mood.moves, animated: animated), showsToolRing: showsToolRing,
+            theme: theme)
     }
 
     @ViewBuilder private func standalone(herm: Bool, mood: BotMood, showsToolRing: Bool) -> some View {
@@ -97,7 +99,8 @@ struct BotAvatarView: View {
                 .frame(width: points, height: points)
                 .clipShape(RoundedRectangle(cornerRadius: points * 0.28, style: .continuous))
         } else {
-            BotFaceMark(id: bot.id, size: points, animated: animated, mood: mood, showsToolRing: showsToolRing)
+            BotFaceMark(
+                id: bot.id, size: points, animated: animated, mood: mood, theme: theme, showsToolRing: showsToolRing)
         }
     }
 

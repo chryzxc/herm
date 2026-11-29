@@ -21,8 +21,8 @@ struct DockSkinPresentation: Equatable {
     var composerShadow: CGFloat { composer == .floating ? 6 : 0 }
     var composerControlFill: Color { composer == .floating ? .dockControlSurface : .clear }
 
-    static func nativeFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-        switch DockThemeStyle.current.fontDesign {
+    static func nativeFont(size: CGFloat, weight: NSFont.Weight = .regular, design: Font.Design? = nil) -> NSFont {
+        switch design ?? DockThemeStyle.current.fontDesign {
         case .monospaced: return .monospacedSystemFont(ofSize: size, weight: weight)
         case .serif:
             let font = NSFont.systemFont(ofSize: size, weight: weight)

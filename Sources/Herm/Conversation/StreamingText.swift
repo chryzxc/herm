@@ -575,6 +575,10 @@ struct NativeStreamingMarkdownView: NSViewRepresentable {
             nsView, chunks: chunks, source: source, themeRevision: themeRevision, completedDocument: completedDocument)
     }
 
+    static func dismantleNSView(_ view: NativeMarkdownDocumentContainerView, coordinator: Coordinator) {
+        view.cancelForegroundPreparation()
+    }
+
     func sizeThatFits(
         _ proposal: ProposedViewSize,
         nsView: NativeMarkdownDocumentContainerView,

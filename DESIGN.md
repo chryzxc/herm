@@ -3813,6 +3813,9 @@ being resized, a completed reply can keep its existing line wraps until the fina
 width settles. Adjacent completed pages prefetch pure
 Markdown sections away from the main actor. Adjacent pages prepare native layout in
 small slices, and the current page stays visible until its next page is ready.
+Cold foreground tables prepare cell content away from the main actor and stage native
+styling in bounded slices before installing the complete table. A reading position
+above the tail stays anchored when the completed table changes the row height.
 Preparation creates native measurement views only for sections missing a cached size.
 Requested pages continue preparing during scrolling; speculative work waits for
 the reader to pause. Older stored pages parse and prepare message references off

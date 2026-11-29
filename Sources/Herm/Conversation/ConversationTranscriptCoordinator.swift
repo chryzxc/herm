@@ -91,6 +91,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
     var onPreparationCancelled: () -> Void = {}
     var onPreparationInvalidated: () -> Void = {}
     private var navigationAfterLayout: (@MainActor () -> Void)?
+    private var navigationLanding: (generation: UInt64, index: Int, proxy: Bool)?
     private var laidOutGeneration: UInt64?
     /// The reader repinned to the bottom of a widened window during a gesture.
     private var compactsWhenSettled = false
@@ -101,6 +102,19 @@ final class ConversationTranscriptCoordinator: ObservableObject {
 
     init(controller: ConversationScrollController = ConversationScrollController()) {
         self.controller = controller
+        controller.willCommitForegroundMarkdown = { [weak self] in self?.pinForegroundReadingPosition() }
+    }
+
+    private func pinForegroundReadingPosition() {
+        guard !presentation.isAtBottom, !controller.isUserScrolling, restoredAnchor == nil, pendingPage == nil,
+            navigationAfterLayout == nil, navigationLanding == nil, navigationLoad == nil,
+            laidOutGeneration == generation, let geometry = controller.geometry,
+            let row = rowViewports.filter({
+                $0.maxY > geometry.visibleTop && $0.minY < geometry.visibleTop + geometry.visibleHeight
+            }).min(by: { $0.index < $1.index })
+        else { return }
+        restoredAnchor = ConversationScrollAnchor(
+            messageID: row.target.messageID, offset: row.minY - geometry.visibleTop)
     }
 
     /// Remembers where the reader was in the session being left; capped like the transcript cache.
@@ -213,6 +227,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         controller.isConcealed = false
         controller.preparedPage = nil
         navigationAfterLayout = nil
+        navigationLanding = nil
         queuedDirection = 0
         cancelHistoryRequest()
         onPreparationInvalidated()
@@ -227,6 +242,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
     }
 
     func userMoved(_ geometry: ConversationScrollGeometry, delta: CGFloat) {
+        navigationLanding = nil
         pendingPage?.anchor.recordUserScroll(delta: delta)
         restoredAnchor = nil
         if let request = historyRequest, request.direction * delta < 0 {
@@ -439,6 +455,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         rowViewports = layout.rows
         laidOutGeneration = layout.generation
         if runNavigationIfAttached() { return }
+        observeProxyLanding()
         if pendingPage == nil, queuedDirection != 0, let geometry = controller.geometry {
             let direction = queuedDirection
             queuedDirection = 0
@@ -446,6 +463,16 @@ final class ConversationTranscriptCoordinator: ObservableObject {
             return
         }
         applyAnchor()
+    }
+
+    private func observeProxyLanding() {
+        if let landing = navigationLanding, landing.proxy, landing.generation == generation,
+            let geometry = controller.geometry,
+            let row = rowViewports.first(where: { $0.index == landing.index }),
+            abs(row.minY - geometry.visibleTop) <= 1
+        {
+            navigationLanding = nil
+        }
     }
 
     /// Lands the pending page, or keeps a restored session position pinned,
@@ -741,16 +768,31 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         presentation.unseenMessageCount = 0
         setRange(ConversationMessageWindow.jumpWindow(aroundIndex: index, totalCount: totalCount))
         navigationAfterLayout = { [weak self] in
-            self?.scheduleScroll(afterLayout ?? { [weak self] in self?.alignTop(index) })
+            guard let self else { return }
+            let token = self.generation
+            self.navigationLanding = (token, index, afterLayout != nil)
+            self.scheduleScroll { [weak self] in
+                guard let self else { return }
+                if let afterLayout {
+                    afterLayout()
+                    DispatchQueue.main.async { [weak self] in self?.observeProxyLanding() }
+                } else {
+                    self.alignTop(index) { [weak self] in
+                        guard self?.navigationLanding?.generation == token else { return }
+                        self?.navigationLanding = nil
+                    }
+                }
+            }
         }
     }
 
     /// Puts a mounted row at the top of the viewport natively, from its measured position.
-    private func alignTop(_ index: Int) {
+    private func alignTop(_ index: Int, completion: @escaping @MainActor () -> Void) {
         guard let geometry = controller.geometry, let row = rowViewports.first(where: { $0.index == index }) else {
+            completion()
             return
         }
-        controller.shiftVisibleTop(by: row.minY - geometry.visibleTop)
+        controller.shiftVisibleTop(by: row.minY - geometry.visibleTop, completion: completion)
     }
 
     func jumpToLatest(animated: Bool = false, reduceMotion: Bool = false) {
