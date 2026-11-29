@@ -407,7 +407,8 @@ struct SessionInspector: View {
                 recipes: matchingTerminalRecipes,
                 repositoryID: matchingRepositoryID,
                 repositoryFingerprint: matchingRepositoryID == nil ? nil : workflow.repositoryFingerprint,
-                workspaceKey: WorkspaceIdentity.session(model) + ":extra:" + extra.id.uuidString,
+                workspaceKey: WorkspaceIdentity.terminalSession(model) + ":extra:" + extra.id.uuidString,
+                workspaceOwner: WorkspaceIdentity.terminalSession(model),
                 discoveryActive: active
             )
         }
@@ -429,18 +430,18 @@ struct SessionInspector: View {
     }
 
     private func extraTerminalKey(_ extra: ExtraTab) -> String {
-        WorkspaceIdentity.session(model) + ":extra:" + extra.id.uuidString + ":"
+        WorkspaceIdentity.terminalSession(model) + ":extra:" + extra.id.uuidString + ":"
             + (sessionTerminalPath ?? sessionRepositoryPath ?? "home")
     }
     private var baseTerminalKey: String {
-        WorkspaceIdentity.session(model) + ":" + (sessionTerminalPath ?? sessionRepositoryPath ?? "home")
+        WorkspaceIdentity.terminalSession(model) + ":" + (sessionTerminalPath ?? sessionRepositoryPath ?? "home")
     }
     private func migrateNestedShells() {
-        let identity = WorkspaceIdentity.session(model)
+        let identity = WorkspaceIdentity.terminalSession(model)
         let path = sessionTerminalPath ?? sessionRepositoryPath ?? "home"
         let keys = [baseTerminalKey] + terminalExtras.map(extraTerminalKey)
         for key in keys {
-            let ids = TerminalWorkspaceStore.shared.separateShells(key: key) {
+            let ids = TerminalWorkspaceStore.shared.separateShells(key: key, owner: identity) {
                 identity + ":extra:" + $0.uuidString + ":" + path
             }
             for id in ids {
@@ -936,7 +937,8 @@ struct SessionInspector: View {
                     recipes: matchingTerminalRecipes,
                     repositoryID: matchingRepositoryID,
                     repositoryFingerprint: matchingRepositoryID == nil ? nil : workflow.repositoryFingerprint,
-                    workspaceKey: WorkspaceIdentity.session(model),
+                    workspaceKey: WorkspaceIdentity.terminalSession(model),
+                    workspaceOwner: WorkspaceIdentity.terminalSession(model),
                     discoveryActive: active
                 )
             }

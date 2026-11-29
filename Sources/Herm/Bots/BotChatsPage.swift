@@ -54,7 +54,7 @@ enum BotChatsOrdering {
 struct BotChatsPage: View, Equatable {
     @Environment(\.dockHostVisible) private var hostVisible
     @ObservedObject var bots: BotModeModel
-    @ObservedObject var groups: GroupChatStore
+    let groups: GroupChatStore
     let activeBotID: String?
     let style: DockThemePalette
     let usesWindowChrome: Bool
@@ -84,6 +84,7 @@ struct BotChatsPage: View, Equatable {
     @State private var folderName = ""
     @FocusState private var isRenameFocused: Bool
     @State private var renameClickMonitor: Any?
+    @State private var roomInventoryRevision = 0
 
     /// The host re-renders on every DockModel publication; skip those. The
     /// observed bot, group and folder stores still drive this page's own updates.
@@ -114,6 +115,7 @@ struct BotChatsPage: View, Equatable {
     }
 
     var body: some View {
+        let _ = roomInventoryRevision
         VStack(spacing: 0) {
             // Same strip as the Sessions list: the sidebar toggle beside the traffic lights.
             HStack(spacing: 0) {
@@ -140,6 +142,7 @@ struct BotChatsPage: View, Equatable {
             botList
         }
         .dockShellPane()
+        .onReceive(groups.sidebarInventoryChanges) { _ in roomInventoryRevision &+= 1 }
         .dockSheet(isPresented: $isShowingNewGroupChat) {
             NewGroupChatSheet(store: groups, botMode: bots, bots: visibleBots, onCreated: openRoom)
         }
@@ -235,14 +238,13 @@ struct BotChatsPage: View, Equatable {
             // Rows sliding under a still pointer otherwise flip every row's hover (and the
             // page-level hoveredBotID, which rebuilds the whole list) on each scroll frame.
             HoverPausingScrollView {
-                // ponytail: eager VStack so folder moves animate; a LazyVStack cross-fades them. Fine for a roster.
                 // Sections sit apart so a folder's last row never reads as part of the next group.
-                VStack(spacing: 12) {
+                LazyVStack(spacing: 12) {
                     ForEach(sections.folders) { section in
                         folderSection(section, selectedRoomID: selectedRoomID)
                             .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    VStack(spacing: DockSidebarListMetrics.rowSpacing) {
+                    LazyVStack(spacing: DockSidebarListMetrics.rowSpacing) {
                         if endGap {
                             RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
                                 .fill(style.selectedFill)
@@ -332,7 +334,7 @@ struct BotChatsPage: View, Equatable {
         let folder = section.folder
         let hasGap = folderGapID == folder.id
         let isTarget = dropTarget == folder.id && !hasGap
-        return VStack(spacing: DockSidebarListMetrics.rowSpacing) {
+        return LazyVStack(spacing: DockSidebarListMetrics.rowSpacing) {
             folderHeader(folder, count: section.items.count)
             if !folder.isCollapsed {
                 ForEach(section.items) { item in

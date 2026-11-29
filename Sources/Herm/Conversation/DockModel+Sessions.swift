@@ -276,6 +276,9 @@ extension DockModel {
             return false
         }
         guard deletingSessionID == nil else { return false }
+        // The selected profile can change while any of the deletion RPCs is in flight.
+        let profile = Self.normalizedProfileID(session.profileID ?? profileScopeID)
+        let owner = SessionComposerDraft.Key(profileID: profile, sessionID: session.id)
         sessionDeletionError = nil
         deletingSessionID = session.id
         defer { deletingSessionID = nil }
@@ -283,7 +286,7 @@ extension DockModel {
             try await sessionRPCClient.connect()
             // Hermes refuses to delete a session still loaded in the gateway, even one
             // we aren't viewing. Close idle live copies first; busy ones still fail loudly.
-            let live = try? await sessionRPCClient.request(HermesFeatureIDs.ID.sessionActiveList.rawValue, params: [:])
+            let live = try? await interruptRPC.activeSessions(profileID: profile)
             for row in (live?["sessions"] as? [[String: Any]]) ?? []
             where row["session_key"] as? String == session.id && (row["status"] as? String ?? "idle") == "idle" {
                 if let liveID = row["session_id"] as? String {
@@ -292,19 +295,14 @@ extension DockModel {
                 }
             }
             var params: [String: Any] = ["session_id": session.id]
-            if let profileID = session.profileID ?? profileScopeID { params["profile"] = profileID }
+            if let profile { params["profile"] = profile }
             _ = try await sessionRPCClient.request(HermesFeatureIDs.ID.sessionDelete.rawValue, params: params)
             invalidateArchivedSidebar()
-            let previewWorkspace = WorkspaceIdentity.session(
-                profileID: Self.normalizedProfileID(session.profileID ?? profileScopeID), sessionID: session.id)
+            let previewWorkspace = WorkspaceIdentity.session(profileID: profile, sessionID: session.id)
             sessionTranscriptCache.remove(previewWorkspace)
             SessionMessageTabs.shared.forget(previewWorkspace)
-            discardComposerDraft(
-                for: SessionComposerDraft.Key(
-                    profileID: Self.normalizedProfileID(session.profileID ?? profileScopeID), sessionID: session.id
-                ))
-            let owner = SessionComposerDraft.Key(
-                profileID: Self.normalizedProfileID(session.profileID ?? profileScopeID), sessionID: session.id)
+            TerminalWorkspaceStore.shared.closeWorkspaces(ownedBy: previewWorkspace)
+            discardComposerDraft(for: owner)
             let recoveryKey = ProfileScopedID(profileID: owner.profileID, resourceID: session.id)
             backgroundTurnOwners[recoveryKey] = nil
             inFlightTurnActivityBySessionID[recoveryKey] = nil
@@ -314,10 +312,11 @@ extension DockModel {
             }
             pendingSessionSends.removeAll { $0.owner == owner }
             sessionStopAttempts[owner] = nil
-            SessionBrowserStore.shared.delete(
-                SessionBrowserKey(profileID: session.profileID ?? profileScopeID, sessionID: session.id))
-            sessions.removeAll { $0.id == session.id }
-            forgetRetainedSession(session.id, profileID: session.profileID ?? profileScopeID)
+            SessionBrowserStore.shared.delete(SessionBrowserKey(profileID: profile, sessionID: session.id))
+            sessions.removeAll { row in
+                row.id == session.id && Self.normalizedProfileID(row.profileID ?? profileScopeID) == profile
+            }
+            forgetRetainedSession(session.id, profileID: profile)
             DebugLog.write("model: deleted saved session \(session.id)")
             return true
         } catch {

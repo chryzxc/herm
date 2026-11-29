@@ -33,6 +33,7 @@ extension DockPopover {
         let directory =
             model.sessionWorkspace?.cwd ?? projectPath ?? FileManager.default.homeDirectoryForCurrentUser.path
         let identity = WorkspaceIdentity.session(model)
+        let terminalIdentity = WorkspaceIdentity.terminalSession(model)
         return RichHostActionRouter(
             scope: scope, openSource: openRichSource,
             terminal: scope == nil || (model.sessionWorkspace != nil && projectPath == nil)
@@ -48,9 +49,10 @@ extension DockPopover {
                             "The session or working directory changed. Review the command again.")
                     }
                     let id = UUID()
-                    let key = identity + ":extra:" + id.uuidString + ":" + (projectPath == nil ? "home" : directory)
+                    let key =
+                        terminalIdentity + ":extra:" + id.uuidString + ":" + (projectPath == nil ? "home" : directory)
                     do {
-                        try TerminalWorkspaceStore.shared.workspace(key: key)
+                        try TerminalWorkspaceStore.shared.workspace(key: key, owner: terminalIdentity)
                             .runInNewShell(command, directory: directory)
                     } catch {
                         TerminalWorkspaceStore.shared.closeWorkspace(key: key)

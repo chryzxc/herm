@@ -727,10 +727,13 @@ final class DockModel: ObservableObject {
     /// whole transcript was delivered inline (legacy resume or a new session).
     var transcriptHistoryCursor: TranscriptHistoryCursor? {
         didSet {
+            if transcriptHistoryCursor == nil { transcriptHistoryCheckpoint = nil }
             messageNavigatorRevision &+= 1
             navigatorChangedRows = nil
         }
     }
+    var transcriptHistoryCheckpoint: TranscriptHistoryCheckpoint?
+    let visibleTranscriptCoordinators = NSHashTable<ConversationTranscriptCoordinator>.weakObjects()
     var storedSearchCache: (NavigatorHistorySearchKey, NavigatorStoredSearchIndex)?
     var storedSearchTask:
         (

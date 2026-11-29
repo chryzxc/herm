@@ -6,14 +6,16 @@ struct DockBuildBadge: View {
 
     var build: HermBuildInfo = .current
     var includesCommit = false
+    var animatesEntrance = true
 
     var body: some View {
         if let label = build.badge(includesCommit: includesCommit) {
             let tint: DockAccentColor = build.channel == .nightly ? .blue : .violet
+            let wantsEntrance = animatesEntrance && DockMotion.isEnabled(reduceMotion: reduceMotion)
             HStack(spacing: 4) {
                 DockIcon(build.channel == .nightly ? .moonStars : .terminal, size: 11, color: tint.color)
-                    .scaleEffect(appeared || !DockMotion.isEnabled(reduceMotion: reduceMotion) ? 1 : 0.65)
-                    .opacity(appeared || !DockMotion.isEnabled(reduceMotion: reduceMotion) ? 1 : 0.5)
+                    .scaleEffect(appeared || !wantsEntrance ? 1 : 0.65)
+                    .opacity(appeared || !wantsEntrance ? 1 : 0.5)
                 Text(label)
                     .dockFont(.metadata, weight: .semibold)
                     .foregroundStyle(Color.dockPrimaryText)
@@ -24,29 +26,12 @@ struct DockBuildBadge: View {
             .fixedSize()
             .accessibilityLabel("Herm \(label) build")
             .onAppear {
+                guard wantsEntrance else { return }
                 withAnimation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.35)) {
                     appeared = true
                 }
             }
         }
-    }
-}
-
-/// Reserves the badge's space in a title row and reports where it sits. The real badge
-/// is drawn once by `dockBuildBadgeOverlay`, which places it on the leftmost visible slot.
-struct DockBuildBadgeSlot: View {
-    @Environment(\.dockHostVisible) private var hostVisible
-
-    var body: some View {
-        DockBuildBadge().hidden().accessibilityHidden(true)
-            .anchorPreference(key: DockBuildBadgeSlotKey.self, value: .bounds) { hostVisible ? [$0] : [] }
-    }
-}
-
-private struct DockBuildBadgeSlotKey: PreferenceKey {
-    static let defaultValue: [Anchor<CGRect>] = []
-    static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) {
-        value.append(contentsOf: nextValue())
     }
 }
 
@@ -62,9 +47,11 @@ struct DockTitleLeadingControls<Toggle: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if showsBadge {
-                DockBuildBadgeSlot()
-                    .dockPadding(.trailing, HermBuildInfo.current.badge() == nil ? 0 : Self.badgeGap)
+            if showsBadge, HermBuildInfo.current.badge() != nil {
+                DockBuildBadge(animatesEntrance: false)
+                    .hidden()
+                    .accessibilityHidden(true)
+                    .dockPadding(.trailing, Self.badgeGap)
             }
             toggle()
             if showsHistory { DockHistoryButtons() }
@@ -72,23 +59,19 @@ struct DockTitleLeadingControls<Toggle: View>: View {
     }
 }
 
-extension View {
-    /// Draws the build badge once at the window's leading title row, above every page. It sits
-    /// exactly on the leftmost visible `DockBuildBadgeSlot`, so each page's own spacing holds.
-    func dockBuildBadgeOverlay() -> some View {
-        overlayPreferenceValue(DockBuildBadgeSlotKey.self, alignment: .topLeading) { anchors in
-            GeometryReader { proxy in
-                if let slot = anchors.map({ proxy[$0] }).min(by: { $0.minX < $1.minX }) {
-                    DockBuildBadge()
-                        .frame(height: slot.height)
-                        .offset(x: slot.minX, y: slot.minY)
-                } else {
-                    DockBuildBadge()
-                        .frame(height: DockWindowChrome.titleRowHeight)
-                        .padding(.leading, 52 + DockWindowChrome.sidebarToggleLeading)  // rail + toggle inset
-                }
-            }
+/// The leading gutter is shell geometry. Child pages don't participate in placing the badge.
+struct DockWindowBuildBadge: View {
+    var coversNavigationRail = false
+
+    var body: some View {
+        DockBuildBadge()
+            .frame(height: DockWindowChrome.titleRowHeight)
+            .dockPadding(
+                .leading,
+                coversNavigationRail
+                    ? DockWindowChrome.fullWidthTrafficLightClearance + 16 : DockWindowChrome.sidebarToggleLeading
+            )
+            .padding(.leading, coversNavigationRail ? 0 : DockWindowChrome.navigationRailWidth)
             .allowsHitTesting(false)
-        }
     }
 }

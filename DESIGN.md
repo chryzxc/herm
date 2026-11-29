@@ -2720,6 +2720,7 @@ it never inserts a label or close button into the strip. Labeled tabs keep their
 separate close target; compact tabs retain Close in the context menu. Native tracking
 areas provide hover feedback without changing the tab footprint.
 The drag preview captures the complete rendered tab, including its background and close action.
+Deleting a saved conversation also closes its profile-scoped local terminals.
 In the floating panel, the inspector tab row shares the adjacent chat header's canvas;
 the window presentation retains the shared title-row chrome.
 
@@ -3279,8 +3280,10 @@ closing the sheet leaves the room and confirmed registrations intact.
 
 The Bots destination is a Messenger-style page: the icon rail, a 360pt bot
 list, and the open chat: a bot's main chat (its canonical Bot Chat) with bot
-mode on, or a group room. It has no session sections and no inspector. The
-header shows only the title; a search field above the list filters bots and
+mode on, or a group room. It has no session sections and no inspector. The list
+mounts rows on demand and observes room list and preview changes. A group room
+releases loaded history and image previews when its last visible reader leaves.
+The header shows only the title; a search field above the list filters bots and
 rooms by name without changing the open chat. A + menu beside the search
 offers New Bot (when Hermes can create profiles), New Group Chat (when Hermes
 exposes its room driver; it stays a modal) and New Folder. New Bot replaces the
@@ -3542,6 +3545,10 @@ receipt when the gateway supplies it. A stored transcript row with a known
 identity can retain that label in the in-memory transcript cache. When there
 is no matching receipt or cached attribution, the footer omits the provider.
 
+A fully prepared history page mounts in one transaction. Partial pages keep the
+reading anchor. When every visible reader of a chat returns to its live tail,
+older loaded pages can be released and fetched again.
+
 When a conversation is loading, the shared loading mark appears above the status
 text. The collapsed review chat places the small mark beside the text.
 
@@ -3750,9 +3757,9 @@ content or session details change.
 A first visit that needs an unread check keeps the loading state until the opening
 row is known. Refreshing the unread divider preserves the current reading position.
 History pages prepare up to eight messages in either direction, starting at twice
-the reveal distance. A request wakes paused preparation immediately. During scrolling,
-pages mount in batches of up to four, and ready rows can appear near the edge while
-the rest prepare. The initial window stays at 12 messages and the normal mounting
+the reveal distance. A request wakes paused preparation immediately. A complete
+page mounts together, and up to four ready rows from an incomplete page can appear
+near the edge while the rest prepare. The initial window stays at 12 messages and the normal mounting
 backstop stays at 36. A larger visible span is protected from eviction.
 There are no show-more buttons, and the reader's position is held while a page
 mounts. The reading anchor also holds through later Markdown measurements until the reader
@@ -5456,7 +5463,7 @@ retain their original text. No separate local model-switch history is stored.
 
 Automation starts with a full-width searchable schedule list. Selecting a schedule opens its details and history; All automations returns to the list. Run output opens on request, keeping the overview and details focused.
 
-Shared history buttons inherit their actions from the window shell; keyboard shortcuts are registered once per window. Every leftmost title row places the build badge, sidebar toggle and history buttons through one `DockTitleLeadingControls`, so their gaps match on every page: the badge sits 6pt before the toggle's 28pt box, and the back and forward chevrons use 22pt-wide boxes so their narrow glyphs keep the same visual gap. The badge is drawn once by the window overlay on the leftmost visible slot. Shell dividers begin below the title row. Modal headers show their title, subtitle, close control, and optional identity badge. Group-chat transcripts and composers use the same reading widths as regular conversations; thread chips reveal longer titles on hover and respect Reduce Motion.
+Shared history buttons inherit their actions from the window shell; keyboard shortcuts are registered once per window. Every leftmost title row places the build badge, sidebar toggle and history buttons through one `DockTitleLeadingControls`, so their gaps match on every page: the badge sits 6pt before the toggle's 28pt box, and the back and forward chevrons use 22pt-wide boxes so their narrow glyphs keep the same visual gap. The window draws the badge once at the fixed title-row gutter. Title rows reserve its width without reporting their geometry. Shell dividers begin below the title row. Modal headers show their title, subtitle, close control, and optional identity badge. Group-chat transcripts and composers use the same reading widths as regular conversations; thread chips reveal longer titles on hover and respect Reduce Motion.
 
 ### Hermes compatibility tracker
 

@@ -187,7 +187,7 @@ struct SessionNavRail: View {
         .dockPadding(.horizontal, 7)
         .dockPadding(.top, 12)
         .dockPadding(.bottom, 8)
-        .frame(width: 52)
+        .frame(width: DockWindowChrome.navigationRailWidth)
         .frame(maxHeight: .infinity)
         .dockShellChrome()
         .accessibilityElement(children: .contain)

@@ -467,6 +467,13 @@ extension DockModel {
     private func prependEarlierTranscript(
         _ restored: RestoredTranscript, references: [UUID: StoredMessageReference], cursor: TranscriptHistoryCursor
     ) {
+        if transcriptHistoryCheckpoint?.resumeGeneration != sessionResumeGeneration,
+            let previous = transcriptHistoryCursor, previous.hasMore,
+            let oldest = messages.first
+        {
+            transcriptHistoryCheckpoint = TranscriptHistoryCheckpoint(
+                cursor: previous, oldestRetainedMessageID: oldest.id, resumeGeneration: sessionResumeGeneration)
+        }
         transcriptHistoryCursor = cursor
         guard !restored.messages.isEmpty else {
             transcriptPresentationChanges.send()
@@ -486,8 +493,15 @@ extension DockModel {
             restored.rowIDs.compactMap { row, id in stable.rowIDs[row].map { (id, $0) } },
             uniquingKeysWith: { first, _ in first })
         let superseded = Set(reconciliation.resolved.map(\.messageID))
-        let existing = Set(messages.lazy.map(\.id)).subtracting(superseded)
-        let inserted = stable.messages.filter { !existing.contains($0.id) }
+        let inserted: [ChatMessage]
+        if !superseded.isEmpty || restored.rowIDs.keys.contains(where: { transcriptMessageIDsByRowID[$0] != nil }) {
+            let existing = Set(messages.lazy.map(\.id)).subtracting(superseded)
+            inserted = stable.messages.filter { !existing.contains($0.id) }
+        } else {
+            // Freshly parsed rows get new UUIDs. Only overlapping or reconciled
+            // rows can reuse an ID already present in the transcript.
+            inserted = stable.messages
+        }
         let retained = superseded.isEmpty ? messages : messages.filter { !superseded.contains($0.id) }
         mergeTranscriptRowIDs(stable.rowIDs)
         storedMessageReferences.merge(references.lazy.map { (renamed[$0.key] ?? $0.key, $0.value) }) {
@@ -503,6 +517,36 @@ extension DockModel {
         )
         messages = inserted + retained
         DebugLog.write("model: loaded \(restored.messages.count) earlier messages (offset \(cursor.nextOffset))")
+    }
+
+    /// Drop materialized older pages once the reader is back at the live tail.
+    /// Rewind the stored cursor so scrollback and search can load them again.
+    func releaseOlderTranscriptAtTail() {
+        guard messages.count > TranscriptHistoryPaging.conversationRetainedMessageLimit,
+            !isLoadingEarlierTranscript, !isRestoringSession, sessionTranscriptPreview == nil,
+            visibleTranscriptCoordinators.allObjects.allSatisfy({
+                $0.presentation.isAtBottom && $0.pendingPage == nil && !$0.controller.isUserScrolling
+            }),
+            let checkpoint = transcriptHistoryCheckpoint, checkpoint.resumeGeneration == sessionResumeGeneration,
+            let current = transcriptHistoryCursor,
+            current.storageSessionID == checkpoint.cursor.storageSessionID,
+            current.profileID == checkpoint.cursor.profileID,
+            current.readOnlyResolvedSessionID == checkpoint.cursor.readOnlyResolvedSessionID,
+            let boundary = messages.firstIndex(where: { $0.id == checkpoint.oldestRetainedMessageID }),
+            boundary > 0, messages.prefix(boundary).allSatisfy({ hasStoredTranscriptRow(for: $0.id) })
+        else { return }
+
+        let retained = Array(messages[boundary...])
+        let rows = transcriptRowIDs(for: retained)
+        let evicted = Set(messages.prefix(boundary).lazy.map(\.id))
+        var cursor = checkpoint.cursor
+        cursor.seenRowIDs.formUnion(rows.keys)
+        replaceTranscriptRowIDs(rows)
+        storedMessageReferences = storedMessageReferences.filter { !evicted.contains($0.key) }
+        transcriptHistoryCursor = cursor
+        transcriptHistoryCheckpoint = nil
+        lastTranscriptPrepend = nil
+        messages = retained
     }
 
     /// Stored prompts older than the loaded transcript, oldest first.

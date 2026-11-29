@@ -128,7 +128,7 @@ struct ConversationTranscriptCoordinatorTests {
         #expect(!coordinator.hasHistoryRequest)
     }
 
-    @Test func readyHistoryMountsInTwoLayoutsDuringScroll() throws {
+    @Test func partialHistoryMountsInTwoLayoutsDuringScroll() throws {
         let controller = ConversationScrollController()
         let coordinator = ConversationTranscriptCoordinator(controller: controller)
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 600))
@@ -141,7 +141,8 @@ struct ConversationTranscriptCoordinatorTests {
         var requests: [Range<Int>] = []
         coordinator.pageReadiness = { range, _ in
             requests.append(range)
-            return .init(count: range.count, preparedPage: nil)
+            let ready = requests.count == 1 ? ConversationMessageWindow.minimumPartialPage : range.count
+            return .init(count: ready, preparedPage: nil)
         }
         controller.userScrollDidMove()
         for batch in 1...2 {
@@ -189,10 +190,10 @@ struct ConversationTranscriptCoordinatorTests {
         controller.shiftVisibleTop(by: -450)
         let beforeReveal = try #require(controller.geometry)
         coordinator.userMoved(beforeReveal, delta: -450)
-        let expectedStart = original.lowerBound - ConversationMessageWindow.minimumPartialPage
+        let expectedStart = original.lowerBound - ConversationMessageWindow.pageSize
         #expect(coordinator.mountedRange.lowerBound == expectedStart)
         #expect(coordinator.performance.pageTransactions == 1)
-        #expect(coordinator.hasHistoryRequest)
+        #expect(!coordinator.hasHistoryRequest)
         let anchor = try #require(coordinator.pendingPage?.anchor)
         let mounted = layout(coordinator)
         scroll.documentView?.setFrameSize(NSSize(width: 640, height: CGFloat(mounted.rows.count) * 300))

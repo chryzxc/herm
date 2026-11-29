@@ -337,7 +337,11 @@ extension DockPopover {
                         height: DockWindowChrome.titleRowHeight,
                         leadingClearance: DockWindowChrome.fullWidthTrafficLightClearance) : nil)
         )
-        .modifier(OptionalBuildBadge(enabled: usesWindowChrome))
+        .overlay(alignment: .topLeading) {
+            if usesWindowChrome, HermBuildInfo.current.badge() != nil {
+                DockWindowBuildBadge(coversNavigationRail: !expandedReviewRouter.layers.isEmpty)
+            }
+        }
         .dockSheet(item: $selectedChatImage) { preview in
             ChatImagePreviewModal(image: preview.image)
         }
@@ -378,7 +382,7 @@ extension DockPopover {
             }
             Button("Cancel", role: .cancel) { sessionPendingDeletion = nil }
         } message: { _ in
-            Text("This permanently deletes the saved conversation and its transcript.")
+            Text("The saved conversation and transcript will be deleted permanently. Its local terminals will close.")
         }
         .task {
             loadInitialModelConfiguration()
@@ -864,12 +868,5 @@ extension DockPopover {
             }
             .padding(.trailing, railWidth)
         }
-    }
-}
-
-private struct OptionalBuildBadge: ViewModifier {
-    let enabled: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if enabled { content.dockBuildBadgeOverlay() } else { content }
     }
 }

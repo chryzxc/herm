@@ -4,7 +4,7 @@ import SwiftUI
 /// activity time, and the newest message underneath.
 struct GroupChatSidebarRow: View {
     let room: GroupRoom
-    @ObservedObject var store: GroupChatStore
+    let store: GroupChatStore
     @ObservedObject var botMode: BotModeModel
     let style: DockThemePalette
     let isSelected: Bool
@@ -18,6 +18,7 @@ struct GroupChatSidebarRow: View {
     @State private var isHovered = false
     @State private var isEditing = false
     @State private var isConfirmingDisband = false
+    @State private var roomRevision = 0
 
     private var isWorking: Bool { store.workingRooms.contains(room.id) }
     private var isUnread: Bool { !isSelected && store.isUnread(room) }
@@ -27,6 +28,7 @@ struct GroupChatSidebarRow: View {
     }
 
     var body: some View {
+        let _ = roomRevision
         HStack(alignment: .center, spacing: 8) {
             avatars
             VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
@@ -81,6 +83,7 @@ struct GroupChatSidebarRow: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
         .dockHoverable().onTapGesture(perform: onOpen)
+        .onReceive(store.sidebarRowChanges(room.id)) { _ in roomRevision &+= 1 }
         .onHover { isHovered = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
@@ -1098,8 +1101,9 @@ struct GroupChatView: View {
                 Spacer(minLength: 40)
                 let split = ReplyQuote.split(GenerativeUIIntegration.displayUserText(event.text))
                 // Loaded images sit above the bubble like the main chat; the rest stay named rows.
-                let images = event.attachments.compactMap { store.attachmentImages[$0.id] }
-                let files = event.attachments.filter { store.attachmentImages[$0.id] == nil }
+                let loadedImages = store.attachmentImages[roomID] ?? [:]
+                let images = event.attachments.compactMap { loadedImages[$0.id] }
+                let files = event.attachments.filter { loadedImages[$0.id] == nil }
                 VStack(alignment: .trailing, spacing: 4) {
                     UserMessageImages(
                         images: images,
@@ -1143,7 +1147,8 @@ struct GroupChatView: View {
                     .dockPadding(.horizontal, 4)
                 }
                 .frame(maxWidth: metrics.userMessageWidthFraction * metrics.readingWidth, alignment: .trailing)
-                .task(id: event.id) {
+                .task(id: hostVisible ? "\(generation):\(roomID):\(event.id)" : nil) {
+                    guard hostVisible else { return }
                     await store.loadImages(event.attachments, event: event.id, in: roomID, generation: generation)
                 }
             }

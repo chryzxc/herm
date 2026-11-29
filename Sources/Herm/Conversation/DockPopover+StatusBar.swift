@@ -50,7 +50,8 @@ extension DockPopover {
             else { return }
             tabs.selectedID = shellID
             inspectorScope = .session
-            sessionInspectorTabRequest = .init(session: identity, section: .terminal, terminalTabID: tabID)
+            sessionInspectorTabRequest = .init(
+                session: WorkspaceIdentity.session(model), section: .terminal, terminalTabID: tabID)
             ensureInspectorPanelVisible()
         case .preview, .none: break
         }
@@ -67,7 +68,7 @@ extension DockPopover {
             repository.path == path && repository.isGitRepository && !repository.isStale
             && repository.statusError == nil
         return WorkspaceStatusModel.TerminalScope(
-            identity: WorkspaceIdentity.session(model), directory: directory,
+            identity: WorkspaceIdentity.terminalSession(model), directory: directory,
             repositoryID: matches ? repository.repositoryID : nil,
             fingerprint: matches ? developerWorkflow.repositoryFingerprint : nil)
     }
