@@ -129,20 +129,17 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
         }
     }
     let unreadInventory: UnreadInventory
-    /// Real projects an unlinked conversation can be added to.
-    var projectTargets: [SidebarProjectTarget] {
-        linkedProjectGroups.compactMap { group in
-            group.projectPath.map { SidebarProjectTarget(title: group.title, path: $0) }
-        }
+    private struct ProjectMoveDestination: Equatable, Sendable {
+        let target: SidebarProjectTarget
+        let sessionIDs: Set<String>
     }
+    private let projectMoveDestinations: [ProjectMoveDestination]
 
     /// Projects a conversation can move to: every real project except the
     /// ones that already list it.
     func projectTargets(forSessionID sessionID: String) -> [SidebarProjectTarget] {
-        linkedProjectGroups.compactMap { group in
-            guard let path = group.projectPath, !group.sessions.contains(where: { $0.id == sessionID })
-            else { return nil }
-            return SidebarProjectTarget(title: group.title, path: path)
+        projectMoveDestinations.compactMap { destination in
+            destination.sessionIDs.contains(sessionID) ? nil : destination.target
         }
     }
 
@@ -172,6 +169,7 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
         let reusesConversations = previous?.inputs.hasSameConversations(as: inputs) == true
         if let previous, reusesConversations {
             self.linkedProjectGroups = previous.linkedProjectGroups
+            self.projectMoveDestinations = previous.projectMoveDestinations
             self.conversations = previous.conversations
             self.linkedSessionIDs = previous.linkedSessionIDs
             self.projectNameBySessionID = previous.projectNameBySessionID
@@ -186,15 +184,24 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
             var linkedSessionIDs = Set<String>()
             var projectNameBySessionID: [String: String] = [:]
             var projectPathBySessionID: [String: String] = [:]
+            var projectMoveDestinations: [ProjectMoveDestination] = []
             for group in self.linkedProjectGroups {
+                var memberIDs = Set<String>(minimumCapacity: group.sessions.count)
                 for session in group.sessions {
+                    memberIDs.insert(session.id)
                     linkedSessionIDs.insert(session.id)
                     if projectNameBySessionID[session.id] == nil {
                         projectNameBySessionID[session.id] = group.title
                         projectPathBySessionID[session.id] = group.projectPath
                     }
                 }
+                if let path = group.projectPath {
+                    projectMoveDestinations.append(
+                        ProjectMoveDestination(
+                            target: SidebarProjectTarget(title: group.title, path: path), sessionIDs: memberIDs))
+                }
             }
+            self.projectMoveDestinations = projectMoveDestinations
             self.linkedSessionIDs = linkedSessionIDs
             self.projectNameBySessionID = projectNameBySessionID
             self.projectPathBySessionID = projectPathBySessionID

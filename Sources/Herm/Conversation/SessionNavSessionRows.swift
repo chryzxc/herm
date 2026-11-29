@@ -490,7 +490,7 @@ extension HermesSession {
     subscript(sidebarSection section: String) -> SidebarRowID { SidebarRowID(section: section, session: scopedID) }
 }
 
-struct SidebarProjectTarget: Identifiable, Equatable {
+struct SidebarProjectTarget: Identifiable, Equatable, Sendable {
     let title: String
     let path: String
     var id: String { path }
