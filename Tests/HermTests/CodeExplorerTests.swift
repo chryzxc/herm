@@ -55,6 +55,16 @@ struct CodeExplorerTests {
         #expect(SessionFilesView.projectRelativeStatus(files, projectPrefix: "app/") == ["src/a.ts": .modified])
     }
 
+    @Test func folderBadgesRollUpToExactAncestorsWithConflictPriority() {
+        let badges = SessionFilesView.folderStatuses([
+            "src/a/changed.swift": .renamed,
+            "src/b/conflict.swift": .conflicted,
+            "src-more/added.swift": .added,
+            "README.md": .modified,
+        ])
+        #expect(badges == ["src": .conflicted, "src/a": .modified, "src/b": .conflicted, "src-more": .added])
+    }
+
     @Test func fileChangesUseCategoryColorsAndReserveErrorsForConflicts() {
         #expect(SessionFilesView.color(for: .modified) == DockCategoryTone.modified.color)
         #expect(SessionFilesView.color(for: .renamed) == DockCategoryTone.renamed.color)

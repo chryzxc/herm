@@ -13,6 +13,7 @@ struct SessionFilesView: View {
     @Environment(\.chatContextRouter) private var contextRouter
     @State private var entries: [ProjectFileEntry] = []
     @State private var gitStatus: [String: RepositoryFileStatus] = [:]
+    @State private var gitFolderStatus: [String: RepositoryFileStatus] = [:]
     @State private var expandedDirectories = Set<String>()
     @State private var document: RepositoryFileDocument?
     @State private var isLoading = false
@@ -141,7 +142,7 @@ struct SessionFilesView: View {
     private func row(_ entry: ProjectFileEntry) -> some View {
         let isExpanded = !filterQuery.isEmpty || expandedDirectories.contains(entry.path)
         let isSelected = selectedPath == entry.path && !entry.isDirectory
-        let status = entry.isDirectory ? folderStatus(entry.path) : gitStatus[entry.path]
+        let status = entry.isDirectory ? gitFolderStatus[entry.path] : gitStatus[entry.path]
         return Button {
             entry.isDirectory ? toggle(entry.path) : open(entry)
         } label: {
@@ -318,12 +319,21 @@ struct SessionFilesView: View {
 
     // MARK: Git status
 
-    private func folderStatus(_ path: String) -> RepositoryFileStatus? {
-        let prefix = path + "/"
-        let statuses = gitStatus.filter { $0.key.hasPrefix(prefix) }.map(\.value)
-        if statuses.contains(.conflicted) { return .conflicted }
-        if statuses.contains(.modified) || statuses.contains(.renamed) { return .modified }
-        return statuses.first
+    nonisolated static func folderStatuses(_ files: [String: RepositoryFileStatus]) -> [String: RepositoryFileStatus] {
+        var folders: [String: RepositoryFileStatus] = [:]
+        for (path, status) in files {
+            var parent = path[...]
+            let rollup = status == .renamed ? .modified : status
+            while let separator = parent.lastIndex(of: "/") {
+                parent = parent[..<separator]
+                let key = String(parent)
+                let current = folders[key]
+                if current == nil || rollup == .conflicted || (rollup == .modified && current != .conflicted) {
+                    folders[key] = rollup
+                }
+            }
+        }
+        return folders
     }
 
     static func letter(for status: RepositoryFileStatus) -> String {
@@ -376,7 +386,7 @@ struct SessionFilesView: View {
     }
 
     /// Folders before files at every level, each group in Finder order.
-    static func foldersFirst(_ entries: [ProjectFileEntry]) -> [ProjectFileEntry] {
+    nonisolated static func foldersFirst(_ entries: [ProjectFileEntry]) -> [ProjectFileEntry] {
         let parts = entries.map { $0.path.split(separator: "/").map(String.init) }
         let order = entries.indices.sorted { a, b in
             let x = parts[a]
@@ -418,11 +428,28 @@ struct SessionFilesView: View {
     /// children. Load the folder's own level on expand, like VS Code.
     private func loadChildren(of directory: String) async {
         guard let projectPath else { return }
+        let includeGenerated = showsGeneratedFiles
         let children = await RepositoryService.projectDirectory(
-            path: projectPath, directory: directory, includeGenerated: showsGeneratedFiles)
-        let known = Set(entries.map(\.id))
-        let missing = children.filter { !known.contains($0.id) }
-        if !missing.isEmpty { entries = Self.foldersFirst(entries + missing) }
+            path: projectPath, directory: directory, includeGenerated: includeGenerated)
+        guard !Task.isCancelled, showsGeneratedFiles == includeGenerated, expandedDirectories.contains(directory)
+        else { return }
+        await mergeChildren(children)
+    }
+
+    private func mergeChildren(_ children: [ProjectFileEntry]) async {
+        guard !children.isEmpty else { return }
+        while !Task.isCancelled {
+            let current = entries
+            let merged = await Task.detached(priority: .utility) { () -> [ProjectFileEntry]? in
+                var known = Set(current.map(\.id))
+                let missing = children.filter { known.insert($0.id).inserted }
+                return missing.isEmpty ? nil : Self.foldersFirst(current + missing)
+            }.value
+            guard !Task.isCancelled else { return }
+            guard entries == current else { continue }
+            if let merged { entries = merged }
+            return
+        }
     }
 
     private func open(_ entry: ProjectFileEntry) {
@@ -463,23 +490,38 @@ struct SessionFilesView: View {
             return
         }
         isLoading = true
-        entries = Self.foldersFirst(
-            await RepositoryService.projectFiles(path: projectPath, includeGenerated: showsGeneratedFiles))
+        let includeGenerated = showsGeneratedFiles
+        let initial = await RepositoryService.projectFiles(path: projectPath, includeGenerated: includeGenerated)
+        let sorted = await Task.detached(priority: .utility) { Self.foldersFirst(initial) }.value
+        guard !Task.isCancelled, showsGeneratedFiles == includeGenerated else { return }
+        entries = sorted
         if resetDisclosure { expandedDirectories.removeAll() }
         isLoading = false
-        for directory in expandedDirectories { await loadChildren(of: directory) }
+        var restored: [ProjectFileEntry] = []
+        for directory in expandedDirectories {
+            guard !Task.isCancelled, showsGeneratedFiles == includeGenerated else { return }
+            restored += await RepositoryService.projectDirectory(
+                path: projectPath, directory: directory, includeGenerated: includeGenerated)
+        }
+        guard !Task.isCancelled, showsGeneratedFiles == includeGenerated else { return }
+        await mergeChildren(restored)
         await reloadGitStatus()
     }
 
     private func reloadGitStatus() async {
         guard let projectPath, let root = RepositoryService.repositoryRoot(projectPath) else {
             gitStatus = [:]
+            gitFolderStatus = [:]
             return
         }
         let snapshot = await RepositoryService.changeSnapshot(path: projectPath)
         let project = URL(fileURLWithPath: projectPath).standardizedFileURL.path
         let prefix = project.hasPrefix(root + "/") ? String(project.dropFirst(root.count + 1)) + "/" : ""
-        gitStatus = Self.projectRelativeStatus(snapshot.files, projectPrefix: prefix)
+        let statuses = Self.projectRelativeStatus(snapshot.files, projectPrefix: prefix)
+        let folders = await Task.detached(priority: .utility) { Self.folderStatuses(statuses) }.value
+        guard !Task.isCancelled else { return }
+        gitStatus = statuses
+        gitFolderStatus = folders
     }
 
     private func empty(_ icon: Ph, _ title: String, _ detail: String) -> some View {
