@@ -556,6 +556,8 @@ same history read to position the unread divider.
 Chats, Activity, and other desktop pages share the window's layout host. Showing
 or hiding the Chats list or inspector applies the new pane widths immediately
 and keeps each mounted pane's state.
+With Chats collapsed and the inspector open, pane widths follow window resizing
+without revisiting the workspace root for every minimum-width change.
 Chats groups and sorts background session activity off the main thread.
 Focusing an already-loaded split column keeps both conversations live while
 the inspector follows the selected column.

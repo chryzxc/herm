@@ -223,10 +223,7 @@ extension DockPopover {
         .background {
             GeometryReader { geometry in
                 Color.clear.onChange(of: geometry.size.width, initial: true) { _, width in
-                    let oldHidesList = hidesChatList
-                    let oldMinimum = desktopConversationMinimumWidth
-                    workspaceGeometry.width = width
-                    if oldHidesList != hidesChatList || oldMinimum != desktopConversationMinimumWidth {
+                    if workspaceGeometry.updateWidth(width, hidesChatList: { hidesChatList }) {
                         workspaceLayoutRevision &+= 1
                     }
                 }
@@ -423,6 +420,9 @@ extension DockPopover {
                         leadingFraction: DesktopWorkspaceFractions.queue,
                         minimumLeadingWidth: 300,
                         minimumTrailingWidth: desktopTrailingMinimumWidth,
+                        liveMinimumTrailingWidth: adaptiveConversationMinimum.map { minimum in
+                            { minimum() + 1 + 360 }
+                        },
                         isLeadingCollapsed: isNarrowLayout || !showsChatsPanel || hidesChatList
                     )
                     workspaceStatusFooter
@@ -536,15 +536,17 @@ extension DockPopover {
     /// the inspector's, or the inner split squeezes the conversation.
     var desktopTrailingMinimumWidth: CGFloat {
         guard !isGlobalSurfaceActive, sessionWorkspaceMode != .explorer else { return 360 }
-        let conversation = desktopConversationMinimumWidth
+        let conversation = DesktopWorkspaceFractions.minimumConversationWidth(isFullscreen: isFullscreen)
         return isInspectorVisibleForDesktopWorkspace ? conversation + 1 + 360 : conversation
     }
 
-    // The floating shell must fit the list, conversation, and inspector together.
-    var desktopConversationMinimumWidth: CGFloat {
-        let preferred = DesktopWorkspaceFractions.minimumConversationWidth(isFullscreen: isFullscreen)
-        guard hidesChatList, isInspectorVisibleForDesktopWorkspace else { return preferred }
-        return min(preferred, max(360, workspaceLayoutWidth - 52 - 2 - 360))
+    // Read the live minimum in each split, not while constructing the workspace root.
+    var adaptiveConversationMinimum: (@MainActor () -> CGFloat)? {
+        guard isFullscreen, hidesChatList, isInspectorVisibleForDesktopWorkspace,
+            !isGlobalSurfaceActive, sessionWorkspaceMode != .explorer
+        else { return nil }
+        let geometry = workspaceGeometry
+        return { geometry.expandedConversationMinimum }
     }
 
     var desktopTrailingWorkspace: AnyView {
@@ -576,11 +578,13 @@ extension DockPopover {
                         // conversation / inspector) rather than an even split.
                         leadingFraction: DesktopWorkspaceFractions.conversationOfRemainder,
                         minimumLeadingWidth: sessionWorkspaceMode == .explorer
-                            ? ExplorerWorkspaceMetrics.minimumNavigatorWidth : desktopConversationMinimumWidth,
+                            ? ExplorerWorkspaceMetrics.minimumNavigatorWidth
+                            : DesktopWorkspaceFractions.minimumConversationWidth(isFullscreen: isFullscreen),
                         maximumLeadingWidth: sessionWorkspaceMode == .explorer
                             ? ExplorerWorkspaceMetrics.maximumNavigatorWidth : nil,
                         minimumTrailingWidth: sessionWorkspaceMode == .explorer
                             ? ExplorerWorkspaceMetrics.minimumEditorWidth : 360,
+                        liveMinimumLeadingWidth: adaptiveConversationMinimum,
                         leadingWidth: sessionWorkspaceMode == .explorer ? $explorerNavigatorWidth : nil,
                         isLeadingCollapsed: isNarrowLayout && isVisible,
                         isTrailingCollapsed: !isVisible || besideColumn

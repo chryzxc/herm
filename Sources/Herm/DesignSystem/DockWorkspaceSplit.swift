@@ -9,6 +9,8 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
     let minimumLeadingWidth: CGFloat
     var maximumLeadingWidth: CGFloat?
     let minimumTrailingWidth: CGFloat
+    var liveMinimumLeadingWidth: (@MainActor () -> CGFloat)?
+    var liveMinimumTrailingWidth: (@MainActor () -> CGFloat)?
     var leadingWidth: Binding<CGFloat>?
     var isLeadingCollapsed = false
     var isTrailingCollapsed = false
@@ -20,12 +22,14 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
     @GestureState private var dragOffset: CGFloat?
 
     var body: some View {
-        GeometryReader { geometry in
+        let leadingMinimum = liveMinimumLeadingWidth?() ?? minimumLeadingWidth
+        let trailingMinimum = liveMinimumTrailingWidth?() ?? minimumTrailingWidth
+        return GeometryReader { geometry in
             let hidesTrailing = isTrailingCollapsed && !isLeadingCollapsed
             let hasDivider = !isLeadingCollapsed && !hidesTrailing
             let dividedWidth = max(0, geometry.size.width - DockLayout.hairline)
             let available = hasDivider ? dividedWidth : geometry.size.width
-            let limits = leadingLimits(available: dividedWidth)
+            let limits = leadingLimits(available: dividedWidth, leading: leadingMinimum, trailing: trailingMinimum)
             let preferred = leadingWidth?.wrappedValue ?? adjustedWidth ?? geometry.size.width * leadingFraction
             let start = min(max(preferred, limits.lowerBound), limits.upperBound)
             let dragged = min(max(start + (dragOffset ?? 0), limits.lowerBound), limits.upperBound)
@@ -88,9 +92,9 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
             .zIndex(1)
     }
 
-    private func leadingLimits(available: CGFloat) -> ClosedRange<CGFloat> {
-        let minimum = min(minimumLeadingWidth, available)
-        let maximum = max(minimum, available - minimumTrailingWidth)
+    private func leadingLimits(available: CGFloat, leading: CGFloat, trailing: CGFloat) -> ClosedRange<CGFloat> {
+        let minimum = min(leading, available)
+        let maximum = max(minimum, available - trailing)
         return minimum...max(minimum, min(maximum, maximumLeadingWidth ?? maximum))
     }
 
