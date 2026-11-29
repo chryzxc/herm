@@ -3537,6 +3537,10 @@ receipt when the gateway supplies it. A stored transcript row with a known
 identity can retain that label in the in-memory transcript cache. When there
 is no matching receipt or cached attribution, the footer omits the provider.
 
+A fully prepared history page mounts in one transaction. Partial pages keep the
+reading anchor. When every visible reader of a chat returns to its live tail,
+older loaded pages can be released and fetched again.
+
 When a conversation is loading, the shared loading mark appears above the status
 text. The collapsed review chat places the small mark beside the text.
 

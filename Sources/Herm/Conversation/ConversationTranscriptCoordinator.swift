@@ -85,6 +85,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
     var hasHistoryRequest: Bool { historyRequest != nil }
     private var deferredScroll: Task<Void, Never>?
     var onEarlierHistory: () -> Void = {}
+    var onTailSettled: () -> Void = {}
     var onAcceptedLayout: (String?) -> Void = { _ in }
     var onScrollToBottom: ((Bool) -> Void)?
     var pageReadiness: ((Range<Int>, CGFloat) -> ConversationPageReadiness)?
@@ -247,6 +248,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
             rowViewports.filter {
                 $0.maxY >= geometry.visibleTop && $0.minY <= geometry.visibleTop + geometry.visibleHeight
             }.map(\.target))
+        if presentation.isAtBottom { onTailSettled() }
     }
 
     /// Compaction unmounts most of the window, so a reader who repins
@@ -392,8 +394,11 @@ final class ConversationTranscriptCoordinator: ObservableObject {
             preparingDirection = direction
             return
         }
+        // A prepared page already has its native measurements. Splitting it
+        // would pay for two mounts and two anchor corrections during the same gesture.
         let count =
-            controller.isUserScrolling ? min(ConversationMessageWindow.minimumPartialPage, available) : available
+            controller.isUserScrolling && !isFullyReady
+            ? min(ConversationMessageWindow.minimumPartialPage, available) : available
         let next =
             direction < 0
             ? ConversationMessageWindow.revealEarlier(
@@ -535,7 +540,8 @@ final class ConversationTranscriptCoordinator: ObservableObject {
             totalCount: newCount)
         let lostWindow =
             newCount < oldCount
-            && (newCount <= ConversationMessageWindow.initialLimit || mountedRange.lowerBound >= newCount)
+            && (presentation.isAtBottom || newCount <= ConversationMessageWindow.initialLimit
+                || mountedRange.lowerBound >= newCount)
         let range = lostWindow ? ConversationMessageWindow.tailRange(totalCount: newCount) : clamped
         if range != mountedRange {
             cancelMounting()
@@ -547,7 +553,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         if presentation.isAtBottom {
             if oldCount == 0, !range.isEmpty {
                 queueTailLanding()
-            } else if newCount > oldCount || added > 0 {
+            } else if newCount != oldCount || added > 0 {
                 followTail()
             }
         } else if newCount >= oldCount {
@@ -763,9 +769,13 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         setRange(tail)
         if tailAlreadyMounted {
             followTail(animated: animated && !reduceMotion)
+            onTailSettled()
             return
         }
-        navigationAfterLayout = { [weak self] in self?.followTail(animated: animated && !reduceMotion) }
+        navigationAfterLayout = { [weak self] in
+            self?.followTail(animated: animated && !reduceMotion)
+            self?.onTailSettled()
+        }
         if totalCount == 0 {
             navigationAfterLayout?()
             navigationAfterLayout = nil

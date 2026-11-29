@@ -18,6 +18,13 @@ struct TranscriptHistoryCursor: Equatable, Sendable {
     var isSingleTimestampedTailPage = false
 }
 
+/// A stored boundary we can return to after the reader leaves older history.
+struct TranscriptHistoryCheckpoint {
+    let cursor: TranscriptHistoryCursor
+    let oldestRetainedMessageID: UUID
+    let resumeGeneration: Int
+}
+
 /// A page of older history inserted at the front of the canonical transcript.
 /// The transcript view shifts its mounted window by `count` so the rows the
 /// reader is looking at stay mounted and in place.
@@ -50,6 +57,8 @@ enum TranscriptHistoryPaging {
     static let pageRowLimit = 120
     /// A larger stored-history buffer for interactive conversation scrolling.
     static let conversationBufferRowLimit = 240
+    /// Retain the warm history until it grows past two buffers and the reader returns to the tail.
+    static let conversationRetainedMessageLimit = 480
     /// Hermes caps a single page at 500 rows.
     static let maximumPageRowLimit = 500
     /// Tool-heavy stretches can yield pages with no visible message; keep

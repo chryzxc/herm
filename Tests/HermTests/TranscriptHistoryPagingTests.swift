@@ -406,6 +406,40 @@ struct TranscriptHistoryPagingTests {
         #expect(jump?.windowRange.contains(index) == true)
     }
 
+    @Test func returningToTailReleasesOlderHistoryAndAllowsReadingItAgain() async throws {
+        let rpc = PagedTranscriptRPCClient()
+        rpc.storedRows = storedTranscript(turns: 270)
+        let model = DockModel(loadArchives: false, rpcClient: rpc)
+        defer { model.shutdown() }
+        let session = HermesSession(
+            id: "retention", title: "Retention", preview: "", startedAt: nil,
+            messageCount: rpc.storedRows.count, source: "test")
+        #expect(await model.resumeSession(session, reportFailure: true))
+        let initial = try #require(model.transcriptHistoryCursor)
+        let originalIDs = model.messages.map(\.id)
+        let olderID = try #require(await model.loadTranscriptHistory(through: 1))
+        #expect(model.messages.count > TranscriptHistoryPaging.conversationRetainedMessageLimit)
+        let unsent = ChatMessage(role: .user, text: "Still local")
+        model.messages.append(unsent)
+
+        let reader = ConversationTranscriptCoordinator()
+        reader.presentation.isAtBottom = false
+        model.visibleTranscriptCoordinators.add(reader)
+        model.releaseOlderTranscriptAtTail()
+        #expect(model.messages.first?.id == olderID)
+        reader.presentation.isAtBottom = true
+        model.releaseOlderTranscriptAtTail()
+        #expect(model.messages.map(\.id) == originalIDs + [unsent.id])
+        #expect(model.transcriptHistoryCursor?.nextOffset == initial.nextOffset)
+        #expect(model.hasUnloadedTranscript)
+        #expect(model.loadedMessageID(forRowID: 1) == nil)
+        #expect(model.storedMessageReferences[olderID] == nil)
+
+        let reloaded = try #require(await model.loadTranscriptHistory(through: 1))
+        #expect(model.messages.first?.id == reloaded)
+        #expect(model.messages.last?.id == unsent.id)
+    }
+
     @Test func searchFindsOlderRepliesWithoutPrependingUntilSelection() async throws {
         let rpc = PagedTranscriptRPCClient()
         rpc.storedRows = storedTranscript(turns: 400)

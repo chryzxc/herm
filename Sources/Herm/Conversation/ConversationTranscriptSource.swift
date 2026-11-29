@@ -158,6 +158,19 @@ final class ConversationTranscriptSource: ObservableObject {
             messages: coordinator.openingMessages(model: model), range: coordinator.mountedRange,
             generation: coordinator.generation,
             navigator: Self.readyNavigator(model, demanded: needsNavigator))
+        coordinator.onTailSettled = { [weak self] in
+            guard let self, self.model.transcriptHistoryCheckpoint != nil,
+                self.model.messages.count > TranscriptHistoryPaging.conversationRetainedMessageLimit
+            else { return }
+            let generation = self.model.sessionResumeGeneration
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isActive, self.coordinator.presentation.isAtBottom,
+                    self.model.sessionResumeGeneration == generation,
+                    self.coordinator.sessionID == self.model.transcriptPresentationID
+                else { return }
+                self.model.releaseOlderTranscriptAtTail()
+            }
+        }
         coordinator.onAcceptedLayout = { [weak self] sessionID in
             guard let self, self.model.transcriptPresentationID == sessionID,
                 self.snapshot.layoutSessionID == sessionID,
@@ -281,6 +294,7 @@ final class ConversationTranscriptSource: ObservableObject {
 
     func resume() {
         isActive = true
+        model.visibleTranscriptCoordinators.add(coordinator)
         refresh()
         prefetch()
     }
@@ -298,6 +312,7 @@ final class ConversationTranscriptSource: ObservableObject {
 
     func suspend() {
         isActive = false
+        model.visibleTranscriptCoordinators.remove(coordinator)
         cancelNavigator()
         coordinator.cancelHistoryRequest()
         markdownPrefetch.cancel()
