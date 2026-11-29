@@ -420,6 +420,33 @@ struct BotServiceTests {
         withExtendedLifetime((workspace, status)) {}
     }
 
+    @Test func liveSessionOnlyPollUpdatesBadgesWithoutRepublishingTheRoster() async {
+        let client = BotFixtureClient(result: [
+            "profiles": [["name": "research"], ["name": "coding"]],
+            "sessions": [["session_key": "background", "status": "working"]],
+        ])
+        let model = BotModeModel()
+        model.bind(to: client, capabilityAvailable: true)
+        model.updateActivitySession(.init(id: "background", profileID: "research"))
+        await model.refreshNow()
+        let initialRevision = model.rosterRevision
+        #expect(model.activity.status(of: "research") == .working)
+
+        var workspaceUpdates = 0
+        var statuses: [BotActivityStatus] = []
+        let workspace = model.objectWillChange.sink { workspaceUpdates += 1 }
+        let activity = model.activityPresentation.changes.sink { statuses.append($0.status(of: "research")) }
+        client.result["sessions"] = [["session_key": "background", "status": "waiting"]]
+        await model.refreshNow()
+        client.result["sessions"] = [] as [[String: String]]
+        await model.refreshNow()
+
+        #expect(statuses == [.working, .blocked, .idle])
+        #expect(model.rosterRevision == initialRevision)
+        #expect(workspaceUpdates == 0)
+        withExtendedLifetime((workspace, activity)) {}
+    }
+
     @Test func createParsesHermesCreateResultWithoutTitleParam() async throws {
         let client = BotFixtureClient(result: [
             "ok": true, "name": "writer", "path": "/private", "mirrored": ["env": true],

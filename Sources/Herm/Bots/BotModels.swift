@@ -153,8 +153,8 @@ struct BotInventory: Equatable, Sendable {
     let bots: [BotSummary]
     let diagnostic: String
     var isPluginEnabled = false
-    /// Every session the gateway reports live, by stored session ID; the
-    /// activity board maps them to Bots beyond each Bot's latest session.
+    /// Poll-only input. The model consumes it into the activity board before
+    /// comparing and publishing the roster.
     var liveSessions: [String: BotLiveSessionStatus] = [:]
 }
 

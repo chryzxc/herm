@@ -758,6 +758,7 @@ final class BotModeModel: ObservableObject {
     let activityPresentation = BotActivityPresentation()
     var activity: BotActivityBoard { activityPresentation.board }
     private var activityProjection = BotActivityBoard.Projection()
+    private var polledSessionStatuses: [String: BotLiveSessionStatus] = [:]
     @Published private(set) var isRefreshing = false
     private var isPolling = false
     private var lastInventoryAttempt: Date?
@@ -936,7 +937,7 @@ final class BotModeModel: ObservableObject {
         if force { isRefreshing = true } else { isPolling = true }
         isResolvingProfile = true
         if let onProfileReady { profileReadyActions.append(onProfileReady) }
-        let refreshed = await service.list { [self] roster in
+        var refreshed = await service.list { [self] roster in
             resolveSelectedProfile(in: roster)
             finishProfileResolution()
         }
@@ -965,16 +966,19 @@ final class BotModeModel: ObservableObject {
             let retained = avatarImages.filter { avatarIDs.contains($0.key) }
             if retained != avatarImages { avatarImages = retained }
         }
-        // Unchanged rosters must not republish: every observer (the rail,
-        // activity rows) re-renders on it.
+        // The gateway's active-session map is an input to the status board,
+        // not part of the roster that the workspace and chat rows observe.
+        polledSessionStatuses = refreshed.liveSessions
+        refreshed.liveSessions = [:]
         if inventory != refreshed {
             let events = BotActivityEvent.events(from: inventory.bots, to: refreshed.bots, excluding: selectedProfileID)
             inventory = refreshed
             if !events.isEmpty { announce(events) }
+        } else {
+            // A status-only poll or an aged-out heartbeat still changes the board.
+            resolveActivity()
         }
         finishProfileResolution()
-        // Every poll re-resolves, so a heartbeat that aged out clears too.
-        resolveActivity()
         if force { isRefreshing = false } else { isPolling = false }
         await loadAvatars()
     }
@@ -993,7 +997,8 @@ final class BotModeModel: ObservableObject {
 
     private func resolveActivity() {
         activityProjection.setRoster(
-            inventory.availability == .ready ? inventory.bots : [], live: inventory.liveSessions)
+            inventory.availability == .ready ? inventory.bots : [],
+            live: inventory.availability == .ready ? polledSessionStatuses : [:])
         publishActivity()
     }
 
