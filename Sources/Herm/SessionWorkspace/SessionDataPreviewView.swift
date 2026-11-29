@@ -18,7 +18,14 @@ struct SessionDataPreviewView: View {
             if case .message(let message) = content {
                 SessionMessageTabView(message: message, model: model)
             } else if case .file(let url) = content {
-                FilePreviewPane(url: url, model: model)
+                if !model.sharesMacWorkspace {
+                    GatewayFilePreviewView(
+                        client: model.controlRPCClient, path: url.path, profileID: model.sessionProfileID
+                    )
+                    .id(previewWorkspace + url.path)
+                } else {
+                    FilePreviewPane(url: url, model: model)
+                }
             } else if case .botSettings(let captured) = content {
                 BotProfileEditorSheet(
                     model: botMode, bot: botMode.botsByID[captured.id] ?? captured,
@@ -45,6 +52,7 @@ struct SessionDataPreviewView: View {
         .onReceive(model.activityPresentation.$revision.dropFirst().receive(on: RunLoop.main)) { _ in
             activityRevision &+= 1
         }
+        .environment(\.chatSharesMacFiles, model.sharesMacWorkspace)
         .environment(\.sessionPreviewWorkspace, previewWorkspace)
     }
 

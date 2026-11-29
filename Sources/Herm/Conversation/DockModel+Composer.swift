@@ -11,6 +11,11 @@ extension DockModel {
     func send(
         _ queued: QueuedPrompt? = nil, queueRuntimeID: String? = nil, onSubmission: ((String?) -> Void)? = nil
     ) {
+        if queued == nil, composer.peerBotMention != nil {
+            submitPeerBotMessage()
+            return
+        }
+        guard secondaryGatewaySettings == nil || isHermesConnected else { return }
         let queueOwner = queueRuntimeID.flatMap { _ in queued?.sessionID }
         let isForeground = queueRuntimeID == nil || queueRuntimeID == sessionID
         let originalText = queued?.text ?? draft
@@ -267,7 +272,7 @@ extension DockModel {
                 var baselineDirectory =
                     (ownsForeground(promptSessionID) ? sessionWorkspace?.cwd : nil)
                     ?? createdSessionProjectPaths[promptSessionID]
-                if baselineDirectory == nil {
+                if secondaryGatewaySettings == nil, sharesMacWorkspace, baselineDirectory == nil {
                     let origin = HermesSession(
                         id: baselineOrigin.sessionID ?? promptSessionID, profileID: baselineOrigin.profileID,
                         title: baselineOrigin.title, preview: "", startedAt: nil, messageCount: 0,
@@ -277,7 +282,7 @@ extension DockModel {
                     ).sessionDirectory(origin)
                     guard canSubmit(to: promptSessionID) else { return }
                 }
-                if let directory = baselineDirectory {
+                if secondaryGatewaySettings == nil, sharesMacWorkspace, let directory = baselineDirectory {
                     await DeveloperWorkflowModel.shared.captureTurnBaseline(
                         origin: baselineOrigin, path: directory, attemptID: baselineAttempt)
                     guard canSubmit(to: promptSessionID) else { return }
@@ -297,7 +302,9 @@ extension DockModel {
                         "text": outgoingText,
                         "voice_turn": isVoiceTurn, "queued": queued != nil,
                     ]), sharedBrowserTabs: sharedBrowserTabs)
-                if acknowledgment["status"] as? String == "streaming" {
+                if secondaryGatewaySettings == nil, sharesMacWorkspace,
+                    acknowledgment["status"] as? String == "streaming"
+                {
                     DeveloperWorkflowModel.shared.acknowledgeTurnBaseline(
                         origin: baselineOrigin, attemptID: baselineAttempt)
                 }
@@ -387,6 +394,10 @@ extension DockModel {
     /// slash commands, a turn parked on an approval) or a redirect Hermes
     /// refuses because the turn already ended goes to `queuedPrompts` instead.
     func steerDraft() {
+        if composer.peerBotMention != nil {
+            submitPeerBotMessage()
+            return
+        }
         guard sessionActionsReady, interruptState != .requesting else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let sessionID, !sessionID.isEmpty else { return }
@@ -585,6 +596,7 @@ extension DockModel {
 
     /// Parks the whole composer payload until the active turn settles.
     func queueDraft(resumePausedQueue: Bool = false) {
+        guard composer.peerBotMention == nil else { return }
         guard sessionActionsReady, let sessionID = queuedPromptSessionID else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !pendingImages.isEmpty || !pendingPDFURLs.isEmpty || !attachedContexts.isEmpty else {
@@ -702,6 +714,10 @@ extension DockModel {
 
     func submitComposerInput(mentionProfiles: [String]? = nil) {
         guard sessionActionsReady, interruptState != .requesting else { return }
+        if composer.peerBotMention != nil {
+            submitPeerBotMessage()
+            return
+        }
         if let mentionProfiles { composerMentionProfiles = mentionProfiles }
         if status == .needsClarification {
             respondToClarification(draft)

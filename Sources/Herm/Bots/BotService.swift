@@ -776,18 +776,25 @@ final class BotModeModel: ObservableObject {
     @Published private(set) var avatarImages: [String: Data] = [:] {
         didSet {
             rosterRevision &+= 1
-            BotMentions.update(bots: inventory.bots, avatars: avatarImages)
+            publishMentions()
         }
     }
     /// Bots whose avatar Hermes did not serve; they draw their face instead of waiting.
     @Published private(set) var unavailableAvatarIDs: Set<String> = []
     private var service: BotService?
     let groupChats = GroupChatStore()
+    let defaults: UserDefaults
+    lazy var folders = BotFolderStore(defaults: defaults)
+    private let publishesGlobalMentions: Bool
     private var capabilityAvailable = false
     private let selectedProfileKey = "hermes.dock.selected-profile.v1"
 
-    init() {
-        if let stored = UserDefaults.standard.string(forKey: selectedProfileKey) {
+    init(defaults: UserDefaults = .standard, publishesGlobalMentions: Bool = true) {
+        self.defaults = defaults
+        self.publishesGlobalMentions = publishesGlobalMentions
+        seenAt = (defaults.dictionary(forKey: Self.seenKey) as? [String: Double] ?? [:])
+            .mapValues { Date(timeIntervalSince1970: $0) }
+        if let stored = defaults.string(forKey: selectedProfileKey) {
             let normalized = stored.trimmingCharacters(in: .whitespacesAndNewlines)
             selectedProfileID = normalized.isEmpty ? nil : normalized
         } else {
@@ -795,20 +802,17 @@ final class BotModeModel: ObservableObject {
         }
     }
 
-    private let seenKey = "hermes.dock.bot-seen.v1"
+    private static let seenKey = "hermes.dock.bot-seen.v1"
     /// When the user last looked at each Bot. A Bot is unread when its roster
     /// activity is newer. ponytail: roster `last_active` only; per-session
     /// unread state exists for the selected Bot alone.
-    private var seenAt: [String: Date] = {
-        (UserDefaults.standard.dictionary(forKey: "hermes.dock.bot-seen.v1") as? [String: Double] ?? [:])
-            .mapValues { Date(timeIntervalSince1970: $0) }
-    }()
+    private var seenAt: [String: Date]
 
     /// Roster refreshes touch this constantly; only persist when asked.
     private func markSeen(_ ids: [String], persist: Bool = true) {
         let now = Date()
         for id in ids { seenAt[id] = now }
-        if persist { UserDefaults.standard.set(seenAt.mapValues(\.timeIntervalSince1970), forKey: seenKey) }
+        if persist { defaults.set(seenAt.mapValues(\.timeIntervalSince1970), forKey: Self.seenKey) }
     }
 
     func hasUnread(_ bot: BotSummary) -> Bool {
@@ -826,7 +830,11 @@ final class BotModeModel: ObservableObject {
         if let selectedProfileID { markSeen([selectedProfileID], persist: false) }
         botsByID = Dictionary(inventory.bots.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
         rosterRevision &+= 1
-        BotMentions.update(bots: inventory.bots, avatars: avatarImages)
+        publishMentions()
+    }
+
+    private func publishMentions() {
+        if publishesGlobalMentions { BotMentions.update(bots: inventory.bots, avatars: avatarImages) }
     }
 
     var bots: [BotSummary] { inventory.bots }
@@ -1022,9 +1030,9 @@ final class BotModeModel: ObservableObject {
         guard selectedProfileID != candidate else { return }
         selectedProfileID = candidate
         if let candidate {
-            UserDefaults.standard.set(candidate, forKey: selectedProfileKey)
+            defaults.set(candidate, forKey: selectedProfileKey)
         } else {
-            UserDefaults.standard.removeObject(forKey: selectedProfileKey)
+            defaults.removeObject(forKey: selectedProfileKey)
         }
     }
 
@@ -1042,7 +1050,7 @@ final class BotModeModel: ObservableObject {
         guard selectedProfileID != bot.id else { return }
         markSeen([selectedProfileID, bot.id].compactMap { $0 })
         selectedProfileID = bot.id
-        UserDefaults.standard.set(bot.id, forKey: selectedProfileKey)
+        defaults.set(bot.id, forKey: selectedProfileKey)
     }
 
     /// Returns true when Hermes accepted the new profile; the roster is

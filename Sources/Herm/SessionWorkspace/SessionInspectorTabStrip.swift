@@ -1,23 +1,25 @@
 import SwiftUI
 
 enum SessionInspectorTabLayout {
-    private static func widths(titles: [String], scale: CGFloat) -> [CGFloat] {
+    private static func widths(titles: [String], scale: CGFloat, unclosableIndices: Set<Int>) -> [CGFloat] {
         let font = DockSkinPresentation.nativeFont(size: DockTypography.size(.control, scale: scale), weight: .medium)
-        return titles.map { title in
+        return titles.enumerated().map { index, title in
             min(240, ceil((title as NSString).size(withAttributes: [.font: font]).width))
-                + DockWorkspaceScale.points(12, scale: scale) + 6 + 16 + 28
+                + DockWorkspaceScale.points(12, scale: scale) + 6 + 16 + (unclosableIndices.contains(index) ? 0 : 28)
         }
     }
 
-    static func fullWidth(titles: [String], scale: CGFloat = 1) -> CGFloat {
-        widths(titles: titles, scale: scale).reduce(0, +) + CGFloat(max(0, titles.count - 1)) * 2 + 20
+    static func fullWidth(titles: [String], scale: CGFloat = 1, unclosableIndices: Set<Int> = []) -> CGFloat {
+        widths(titles: titles, scale: scale, unclosableIndices: unclosableIndices).reduce(0, +)
+            + CGFloat(max(0, titles.count - 1)) * 2 + 20
     }
 
     static func collapsedIndices(
-        titles: [String], selectedIndex: Int?, availableWidth: CGFloat, scale: CGFloat = 1
+        titles: [String], selectedIndex: Int?, availableWidth: CGFloat, scale: CGFloat = 1,
+        unclosableIndices: Set<Int> = []
     ) -> Set<Int> {
-        let widths = widths(titles: titles, scale: scale)
-        var required = fullWidth(titles: titles, scale: scale)
+        let widths = widths(titles: titles, scale: scale, unclosableIndices: unclosableIndices)
+        var required = widths.reduce(0, +) + CGFloat(max(0, titles.count - 1)) * 2 + 20
         let compactWidth = DockWorkspaceScale.points(12, scale: scale) + 16
         let candidates = titles.indices.sorted {
             if $0 == selectedIndex { return false }
@@ -48,7 +50,8 @@ struct SessionInspectorTabStrip: View {
         GeometryReader { geometry in
             let collapsed = SessionInspectorTabLayout.collapsedIndices(
                 titles: tabs.map(\.title), selectedIndex: tabs.firstIndex(where: \.isSelected),
-                availableWidth: geometry.size.width, scale: scale)
+                availableWidth: geometry.size.width, scale: scale,
+                unclosableIndices: Set(tabs.indices.filter { tabs[$0].close == nil }))
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 2) {

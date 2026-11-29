@@ -6,6 +6,9 @@ import os
 @MainActor
 final class LocalTerminalSession: ObservableObject, Identifiable {
     let id = UUID()
+    let backend: GatewayConnectionSettings
+
+    init(backend: GatewayConnectionSettings = GatewayConnectionSettings()) { self.backend = backend }
     enum State: Equatable {
         case idle
         case starting
@@ -99,16 +102,17 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
     private var verificationTail = ""
 
     /// SSH mode opens the shell on the backend host, like Hermes Desktop; the
-    /// directory is a remote path and `cd` falls back to the remote home.
+    /// directory belongs to that host. An unset directory starts in remote home.
     nonisolated static func shellArguments(directory: String, backend: GatewayConnectionSettings) -> [String] {
         guard backend.mode == .ssh else { return ["/bin/zsh", "-il"] }
         let quoted = "'" + directory.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        return ["/usr/bin/ssh", "-tt"] + backend.sshOptions + ["cd \(quoted) 2>/dev/null; exec \"$SHELL\" -l"]
+        let path = directory.isEmpty ? #""$HOME""# : quoted
+        return ["/usr/bin/ssh", "-tt"] + backend.sshOptions + ["cd \(path) && exec \"${SHELL:-/bin/sh}\" -l"]
     }
 
     func start(directory: String) {
         close()
-        let backend = GatewayConnectionStore.backendSettings
+        let isSSH = backend.mode == .ssh
         let url = URL(fileURLWithPath: directory).standardizedFileURL
         var isDirectory: ObjCBool = false
         guard
@@ -125,7 +129,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         verificationMarker = nil
         verificationRun = nil
         verificationTail = ""
-        workingDirectory = url.path
+        workingDirectory = isSSH ? directory : url.path
         emulator.reset()
         var size = winsize(ws_row: 24, ws_col: 120, ws_xpixel: 0, ws_ypixel: 0)
         var fd: Int32 = -1
@@ -137,7 +141,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         // The ssh client itself runs from the Mac home; the remote shell does its own cd.
         let directoryPath = strdup(backend.mode == .ssh ? NSHomeDirectory() : url.path)
         let arguments: [UnsafeMutablePointer<CChar>?] =
-            Self.shellArguments(directory: url.path, backend: backend).map { strdup($0) } + [nil]
+            Self.shellArguments(directory: isSSH ? directory : url.path, backend: backend).map { strdup($0) } + [nil]
         let environmentPointers: [UnsafeMutablePointer<CChar>?] =
             environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer {

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 #if DEBUG
@@ -66,6 +67,8 @@ struct KanbanBoardView: View, Equatable {
     let onDrop: @MainActor (KanbanTaskSummary, KanbanLane) -> Void
     /// `nil` unassigns.
     let onAssign: (KanbanTaskSummary, String?) -> Void
+    var gateways: [String: GatewayPagePicker.Option] = [:]
+    var originalTaskIDs: [String: String] = [:]
 
     @MainActor private final class BoardCache {
         var inputs: ([KanbanTaskSummary], [BotSummary], [BotSummary])?
@@ -95,6 +98,8 @@ struct KanbanBoardView: View, Equatable {
             && lhs.bots == rhs.bots
             && lhs.visibleBots == rhs.visibleBots
             && lhs.avatarImages == rhs.avatarImages
+            && lhs.gateways == rhs.gateways
+            && lhs.originalTaskIDs == rhs.originalTaskIDs
     }
 
     var body: some View {
@@ -203,7 +208,7 @@ struct KanbanBoardView: View, Equatable {
             onSelect: onSelect,
             onAction: onAction,
             onMove: onDrop,
-            onAssign: onAssign
+            onAssign: onAssign, gateway: gateways[task.id], originalID: originalTaskIDs[task.id]
         )
         .equatable()
     }
@@ -396,6 +401,9 @@ private struct KanbanTaskCard: View, Equatable {
     let onMove: @MainActor (KanbanTaskSummary, KanbanLane) -> Void
     let onAssign: (KanbanTaskSummary, String?) -> Void
 
+    var gateway: GatewayPagePicker.Option?
+    var originalID: String?
+
     // Hover is local so it re-renders one card, not the board.
     @State private var isHovered = false
     @GestureState private var isDragging = false
@@ -412,6 +420,8 @@ private struct KanbanTaskCard: View, Equatable {
             && lhs.activityLabel == rhs.activityLabel
             && lhs.actions == rhs.actions
             && lhs.pendingActionIDs == rhs.pendingActionIDs
+            && lhs.gateway == rhs.gateway
+            && lhs.originalID == rhs.originalID
             && lhs.task == rhs.task
             && lhs.lane == rhs.lane
             && lhs.bot == rhs.bot
@@ -432,6 +442,10 @@ private struct KanbanTaskCard: View, Equatable {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .dockPadding(.trailing, 24)
+
+            if let gateway {
+                GatewaySessionPill(name: gateway.name, isLocal: gateway.isLocal)
+            }
 
             // Format only mounted cards; task bodies can be large on old boards.
             if let summary = KanbanBoardPresentation.cardDetail(task.detail) ?? nonEmpty(task.detail) {
@@ -530,7 +544,7 @@ private struct KanbanTaskCard: View, Equatable {
                 isDragging: false
             )
         )
-        .contextMenu { actionMenu }
+        .dockContextMenu { actionMenu }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("\(task.title), \(lane.rawValue)")
@@ -577,8 +591,15 @@ private struct KanbanTaskCard: View, Equatable {
                 .disabled(isLoadingDetail)
         }
         if let chatRouter {
-            Button("Send to chat", icon: .chatCircleText) {
-                chatRouter.attach(ChatContext(kanbanTask: task), to: nil)
+            SendToChatButton(defaultTitle: "New chat", primary: false) { destination in
+                let context = ChatContext(kanbanTask: task, originalID: originalID, gatewayName: gateway?.name)
+                if let destination {
+                    chatRouter.attach(context, toBot: destination)
+                } else {
+                    chatRouter.attach(context, to: nil)
+                }
+            } label: {
+                DockIconLabel("Send to chat", icon: .chatCircleText)
             }
         }
         let destinations = actions.destinations(for: task.status)
@@ -685,5 +706,48 @@ struct KanbanAssigneeInitialAvatar: View {
                 .foregroundStyle(color)
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// A single set of lanes for reading tasks across gateways. Opening a card hands the original task to its owner.
+struct GatewayKanbanBoard: View {
+    let sources: [GatewayReportSource]
+    let onOpen: (GatewayReportSource, KanbanTaskSummary) -> Void
+    @State private var tasksByGateway: [String: [KanbanTaskSummary]] = [:]
+
+    static func scopedID(source: GatewayReportSource, task: KanbanTaskSummary) -> String {
+        source.id + ":" + (task.boardSlug ?? "") + ":" + task.id
+    }
+
+    var body: some View {
+        let rows = sources.flatMap { source in
+            (tasksByGateway[source.id] ?? source.control.globalKanbanTasks).map { (source, $0) }
+        }
+        let routes = Dictionary(
+            rows.map { (Self.scopedID(source: $0.0, task: $0.1), $0) },
+            uniquingKeysWith: { first, _ in first })
+        let tasks = routes.map { id, row in row.1.forCombinedBoard(id: id) }.sorted {
+            let left = $0.latestEventAt ?? $0.startedAt ?? .distantPast
+            let right = $1.latestEventAt ?? $1.startedAt ?? .distantPast
+            return left == right ? $0.id < $1.id : left > right
+        }
+        KanbanBoardView(
+            tasks: tasks, bots: [], visibleBots: [], avatarImages: [:], selectedTaskID: nil,
+            actions: .init(details: true), pendingActionIDs: [], loadingDetailTaskID: nil,
+            onSelect: { task in
+                if let (source, original) = routes[task.id] { onOpen(source, original) }
+            },
+            onAction: { _, _ in }, onDrop: { _, _ in }, onAssign: { _, _ in },
+            gateways: routes.mapValues { $0.0.option }, originalTaskIDs: routes.mapValues { $0.1.id }
+        )
+        .equatable()
+        .onReceive(
+            Publishers.MergeMany(
+                sources.map { source in
+                    source.control.$globalKanbanTasks.map { (source.id, $0) }
+                })
+        ) { id, tasks in
+            if tasksByGateway[id] != tasks { tasksByGateway[id] = tasks }
+        }
     }
 }

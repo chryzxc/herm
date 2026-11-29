@@ -1,6 +1,10 @@
+import Foundation
+
 extension DockModel {
     func makeBotMode() -> BotModeModel {
-        let bots = BotModeModel()
+        let settings = gatewaySettings
+        let defaults = settings.presentationDefaults
+        let bots = BotModeModel(defaults: defaults, publishesGlobalMentions: secondaryGatewaySettings == nil)
         bots.bind(to: controlRPCClient, capabilityAvailable: false)
         isBotModeLoaded = true
         syncBotActivitySignals()

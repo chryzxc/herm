@@ -8,11 +8,13 @@ struct SessionInspectorTabItem: Identifiable {
     let icon: Ph
     let isSelected: Bool
     let select: () -> Void
-    let close: () -> Void
+    let close: (() -> Void)?
     /// Set for a group chat tab, whose members' avatars replace the icon.
     var groupRoomID: String?
     /// The Hermes profile a session tab belongs to; its bot's avatar replaces the icon.
     var profileID: String?
+    var gatewayID: String?
+    var sessionID: String?
     /// Set for a tab that shows one file; a known file type replaces `icon` with its type icon.
     var fileName: String?
 }
@@ -74,8 +76,8 @@ struct SessionInspectorTab: View {
     var body: some View {
         HStack(spacing: 0) {
             selectionButton
-            if showsTitle {
-                Button(action: tab.close) {
+            if showsTitle, let close = tab.close {
+                Button(action: close) {
                     DockIcon(.x, size: 12, color: tab.isSelected ? .dockPrimaryText : .dockSecondaryText)
                         .frame(width: 28, height: 32)
                         .contentShape(Rectangle())
@@ -113,8 +115,10 @@ struct SessionInspectorTab: View {
         .contextMenu {
             Button("Move tab left") { moveLeft?() }.disabled(moveLeft == nil)
             Button("Move tab right") { moveRight?() }.disabled(moveRight == nil)
-            Divider()
-            Button("Close tab", action: tab.close)
+            if let close = tab.close {
+                Divider()
+                Button("Close tab", action: close)
+            }
         }
     }
 

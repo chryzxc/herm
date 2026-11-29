@@ -117,6 +117,23 @@ struct MessagePinTests {
         #expect(store.pins(profile: "work", sessionID: "a").isEmpty)
     }
 
+    @Test func sidebarBookmarksListReferencesByProfileAndConversation() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("pins-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = MessagePinStore(fileURL: url)
+        let first = MessagePinRecord(rowID: 1, uid: nil, role: "user")
+        let second = MessagePinRecord(rowID: 2, uid: nil, role: "assistant")
+        store.save([first], profile: nil, sessionID: "same|session")
+        store.save([second], profile: "work", sessionID: "same|session")
+        let other = ProfileScopedID(profileID: "work", resourceID: "same|session")
+        #expect(
+            store.bookmarkedSessions() == [
+                ProfileScopedID(profileID: "default", resourceID: "same|session"): [first], other: [second],
+            ])
+        store.save([], profile: "work", sessionID: "same|session")
+        #expect(store.bookmarkedSessions()[other] == nil)
+    }
+
     @Test(arguments: [false, true]) func bubblePinClickWritesAndChangesToUnpin(mouseClick: Bool) async throws {
         let app = NSApplication.shared
         let accessibility = app.value(forKey: "accessibilityEnhancedUserInterface")

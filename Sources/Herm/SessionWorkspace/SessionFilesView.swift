@@ -10,6 +10,16 @@ struct SessionFilesView: View {
     var scope: SessionRepositoryScope? = nil
     var isCompact = false
     var onOpenFile: ((SessionRepositoryScope, RepositoryFileDocument) -> Void)? = nil
+    var gateway: GatewaySource? = nil
+
+    struct GatewaySource {
+        let client: HermesRPCClientProtocol
+        let profile: String?
+        let workspace: String
+        let directory: HermesGatewayDirectory
+    }
+
+    @State private var usedInitialGatewayDirectory = false
     @Environment(\.chatContextRouter) private var contextRouter
     @State private var entries: [ProjectFileEntry] = []
     @State private var gitStatus: [String: RepositoryFileStatus] = [:]
@@ -27,7 +37,8 @@ struct SessionFilesView: View {
     @State private var openRequestID = UUID()
 
     private var presentationIdentity: String {
-        (contextRouter?.model.map { WorkspaceIdentity.session($0) } ?? scope?.identity ?? "local") + ":files:"
+        (gateway?.workspace ?? contextRouter?.model.map { WorkspaceIdentity.session($0) } ?? scope?.identity ?? "local")
+            + ":files:"
             + (projectPath ?? "")
     }
     private func savePresentation() {
@@ -70,7 +81,7 @@ struct SessionFilesView: View {
             expandedDirectories = Set((saved?.expandedDirectories ?? []).filter(RepositoryService.isSafeRelativePath))
             await reload(resetDisclosure: false)
             guard !Task.isCancelled, presentationIdentity == identity else { return }
-            if onOpenFile == nil, document == nil, let file = saved?.openFile, let projectPath,
+            if gateway == nil, onOpenFile == nil, document == nil, let file = saved?.openFile, let projectPath,
                 RepositoryService.isSafeRelativePath(file)
             {
                 let loaded = await RepositoryService.loadDocument(path: projectPath, filePath: file)
@@ -120,7 +131,7 @@ struct SessionFilesView: View {
                     } else if entries.isEmpty {
                         empty(
                             .folder, "No files to show",
-                            showsGeneratedFiles
+                            gateway != nil || showsGeneratedFiles
                                 ? "The selected project folder has no readable files."
                                 : "Generated folders are hidden. Use Explorer options to show them.")
                     } else if visibleTreeResult.entries.isEmpty {
@@ -234,10 +245,12 @@ struct SessionFilesView: View {
         Divider()
         Button("Copy Relative Path") { copy(entry.path) }
         Button("Copy Path") { copy(absoluteURL(entry)?.path ?? entry.path) }
-        Divider()
-        Button("Reveal in Finder") { absoluteURL(entry).map { ExternalOpen.reveal([$0]) } }
-        if !entry.isDirectory {
-            Button("Open in Default App") { absoluteURL(entry).map(ExternalOpen.open) }
+        if gateway == nil {
+            Divider()
+            Button("Reveal in Finder") { absoluteURL(entry).map { ExternalOpen.reveal([$0]) } }
+            if !entry.isDirectory {
+                Button("Open in Default App") { absoluteURL(entry).map(ExternalOpen.open) }
+            }
         }
     }
 
@@ -256,29 +269,34 @@ struct SessionFilesView: View {
                 expandedDirectories.removeAll()
             }
             .disabled(expandedDirectories.isEmpty)
-            ExplorerToolbarButton(icon: .arrowClockwise, help: "Refresh files and git status", isBusy: isRefreshing) {
+            ExplorerToolbarButton(
+                icon: .arrowClockwise, help: gateway == nil ? "Refresh files and git status" : "Refresh files",
+                isBusy: isRefreshing
+            ) {
                 Task { await refresh() }
             }
             .disabled(isRefreshing)
-            DockMenu {
-                Button {
-                    showsGeneratedFiles.toggle()
+            if gateway == nil {
+                DockMenu {
+                    Button {
+                        showsGeneratedFiles.toggle()
+                    } label: {
+                        Label("Show generated files", icon: showsGeneratedFiles ? .eye : .eyeSlash)
+                    }
+                    Button {
+                        projectPath.map { ExternalOpen.reveal([URL(fileURLWithPath: $0)]) }
+                    } label: {
+                        Label("Reveal project in Finder", icon: .folderOpen)
+                    }
                 } label: {
-                    Label("Show generated files", icon: showsGeneratedFiles ? .eye : .eyeSlash)
+                    ExplorerToolbarIcon(icon: .dotsThree)
                 }
-                Button {
-                    projectPath.map { ExternalOpen.reveal([URL(fileURLWithPath: $0)]) }
-                } label: {
-                    Label("Reveal project in Finder", icon: .folderOpen)
-                }
-            } label: {
-                ExplorerToolbarIcon(icon: .dotsThree)
+                // `.borderlessButton` drops custom-shape labels on macOS.
+                .buttonStyle(.dockHover)
+                .fixedSize()
+                .dockHoverTip("Explorer options", edge: .leading)
+                .accessibilityLabel("Explorer options")
             }
-            // `.borderlessButton` drops custom-shape labels on macOS.
-            .buttonStyle(.dockHover)
-            .fixedSize()
-            .dockHoverTip("Explorer options", edge: .leading)
-            .accessibilityLabel("Explorer options")
         }
         .frame(height: ExplorerWorkspaceMetrics.headerHeight)
     }
@@ -429,11 +447,25 @@ struct SessionFilesView: View {
     private func loadChildren(of directory: String) async {
         guard let projectPath else { return }
         let includeGenerated = showsGeneratedFiles
-        let children = await RepositoryService.projectDirectory(
-            path: projectPath, directory: directory, includeGenerated: includeGenerated)
+        let children = await directoryChildren(
+            projectPath: projectPath, directory: directory, includeGenerated: includeGenerated)
         guard !Task.isCancelled, showsGeneratedFiles == includeGenerated, expandedDirectories.contains(directory)
         else { return }
         await mergeChildren(children)
+    }
+
+    private func directoryChildren(
+        projectPath: String, directory: String, includeGenerated: Bool
+    ) async -> [ProjectFileEntry] {
+        if let gateway {
+            guard RepositoryService.isSafeRelativePath(directory),
+                let listed = await gatewayDirectory(
+                    gateway, path: Self.childPath(root: projectPath, relative: directory))
+            else { return [] }
+            return Self.gatewayEntries(listed, parent: directory)
+        }
+        return await RepositoryService.projectDirectory(
+            path: projectPath, directory: directory, includeGenerated: includeGenerated)
     }
 
     private func mergeChildren(_ children: [ProjectFileEntry]) async {
@@ -454,6 +486,12 @@ struct SessionFilesView: View {
 
     private func open(_ entry: ProjectFileEntry) {
         guard let projectPath else { return }
+        if let gateway {
+            selectedPath = entry.path
+            let path = Self.childPath(root: projectPath, relative: entry.path)
+            SessionMessageTabs.shared.open(.file(URL(fileURLWithPath: path)), in: gateway.workspace)
+            return
+        }
         let requestID = UUID()
         openRequestID = requestID
         let requestedScope = scope
@@ -491,17 +529,28 @@ struct SessionFilesView: View {
         }
         isLoading = true
         let includeGenerated = showsGeneratedFiles
-        let initial = await RepositoryService.projectFiles(path: projectPath, includeGenerated: includeGenerated)
-        let sorted = await Task.detached(priority: .utility) { Self.foldersFirst(initial) }.value
+        let initial: [ProjectFileEntry]?
+        if let gateway {
+            if usedInitialGatewayDirectory {
+                initial = await gatewayDirectory(gateway, path: projectPath).map { Self.gatewayEntries($0) }
+            } else {
+                usedInitialGatewayDirectory = true
+                initial = Self.gatewayEntries(gateway.directory)
+            }
+        } else {
+            initial = await RepositoryService.projectFiles(path: projectPath, includeGenerated: includeGenerated)
+        }
+        let sorted = await Task.detached(priority: .utility) { initial.map(Self.foldersFirst) }.value
         guard !Task.isCancelled, showsGeneratedFiles == includeGenerated else { return }
-        entries = sorted
+        if let sorted { entries = sorted }
         if resetDisclosure { expandedDirectories.removeAll() }
         isLoading = false
         var restored: [ProjectFileEntry] = []
         for directory in expandedDirectories {
             guard !Task.isCancelled, showsGeneratedFiles == includeGenerated else { return }
-            restored += await RepositoryService.projectDirectory(
-                path: projectPath, directory: directory, includeGenerated: includeGenerated)
+            let children = await directoryChildren(
+                projectPath: projectPath, directory: directory, includeGenerated: includeGenerated)
+            if expandedDirectories.contains(directory) { restored += children }
         }
         guard !Task.isCancelled, showsGeneratedFiles == includeGenerated else { return }
         await mergeChildren(restored)
@@ -509,7 +558,7 @@ struct SessionFilesView: View {
     }
 
     private func reloadGitStatus() async {
-        guard let projectPath, let root = RepositoryService.repositoryRoot(projectPath) else {
+        guard gateway == nil, let projectPath, let root = RepositoryService.repositoryRoot(projectPath) else {
             gitStatus = [:]
             gitFolderStatus = [:]
             return
@@ -522,6 +571,35 @@ struct SessionFilesView: View {
         guard !Task.isCancelled else { return }
         gitStatus = statuses
         gitFolderStatus = folders
+    }
+
+    static func gatewayEntries(_ directory: HermesGatewayDirectory, parent: String = "") -> [ProjectFileEntry] {
+        let depth = parent.split(separator: "/").count
+        return directory.entries.compactMap { entry in
+            guard entry.name != ".", !entry.name.contains("/"), RepositoryService.isSafeRelativePath(entry.name) else {
+                return nil
+            }
+            let path = parent.isEmpty ? entry.name : parent + "/" + entry.name
+            return ProjectFileEntry(path: path, depth: depth, isDirectory: entry.isDirectory)
+        }
+    }
+
+    private static func childPath(root: String, relative: String) -> String {
+        root + (root.hasSuffix("/") ? "" : "/") + relative
+    }
+
+    private func gatewayDirectory(_ source: GatewaySource, path: String) async -> HermesGatewayDirectory? {
+        do {
+            let directory = try await HermesControlRPC(client: source.client)
+                .gatewayDirectory(path: path, profileID: source.profile)
+            guard !Task.isCancelled else { return nil }
+            error = nil
+            return directory
+        } catch {
+            guard !Task.isCancelled else { return nil }
+            self.error = HermesDiagnosticsService.safeSummary(error.localizedDescription)
+            return nil
+        }
     }
 
     private func empty(_ icon: Ph, _ title: String, _ detail: String) -> some View {

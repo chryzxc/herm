@@ -164,7 +164,7 @@ extension ControlCenterModel {
         let calendar = Calendar.current
         let monthStart = calendar.dateInterval(of: .month, for: month)?.start ?? calendar.startOfDay(for: month)
         let monthEnd = calendar.date(byAdding: .month, value: 1, to: monthStart) ?? monthStart
-        workCalendarRepoPaths = repoPaths
+        workCalendarRepoPaths = usesMacSources ? repoPaths : []
         let paths = workCalendarRepoPaths(monthStart: monthStart, monthEnd: monthEnd)
         if workCalendarMonth == monthStart, workCalendarTask != nil,
             paths.isSubset(of: workCalendarPaths[monthStart] ?? [])
@@ -211,8 +211,12 @@ extension ControlCenterModel {
         workCalendarTask = Task { @MainActor in
             defer { if generation == workCalendarGeneration { workCalendarTask = nil } }
             do {
-                async let commits = RepositoryService.commits(paths: paths, since: monthStart, until: monthEnd)
-                async let pullRequests = GitHubCodeHostService().mergedPullRequests(since: monthStart, until: monthEnd)
+                let readsMacSources = usesMacSources
+                async let commits =
+                    readsMacSources ? RepositoryService.commits(paths: paths, since: monthStart, until: monthEnd) : []
+                async let pullRequests =
+                    readsMacSources
+                    ? GitHubCodeHostService().mergedPullRequests(since: monthStart, until: monthEnd) : []
                 async let sessions = Self.workCalendarSessions(rpc: rpc, since: monthStart)
                 let usageDays = (calendar.dateComponents([.day], from: monthStart, to: Date()).day ?? -1) + 1
                 async let usage = Self.workCalendarUsage(rpc: rpc, days: usageDays)
@@ -264,6 +268,7 @@ extension ControlCenterModel {
     /// Hermes' projects are the working directories its sessions ran in, the same list the PR center reads.
     /// Kanban tasks add the worktrees they actually ran in, which often belong to repos no session is wired to.
     func workCalendarRepoPaths(monthStart: Date, monthEnd: Date) -> Set<String> {
+        guard usesMacSources else { return [] }
         let taskPaths = globalKanbanTasks.compactMap { task -> String? in
             guard let at = task.completedAt ?? task.startedAt, at >= monthStart, at < monthEnd else { return nil }
             return task.workspacePath

@@ -153,7 +153,13 @@ struct ChatComposerView: View {
                         isComposerFocused = true
                     },
                     onOpenChanged: { composer.isCompletionOpen = $0 },
-                    onBotSelected: { composer.selectBot($0, range: $1) }
+                    peerBotSources: {
+                        guard requiredContext == nil else { return [] }
+                        return GatewayWorkspaces.shared.peerBotSources(excluding: model.gatewaySettings.id)
+                    },
+                    onBotSelected: { mention in
+                        composer.selectBot(mention.bot, range: mention.range, peerGateway: mention.peerGateway)
+                    }
                 )
                 if historyMonitor == nil {
                     let dockModel = model
@@ -243,17 +249,17 @@ struct ChatComposerView: View {
             isSteeringTurn
             && (!model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty
                 || !model.attachedContexts.isEmpty || model.replyQuote != nil)
-        let submitLabel =
-            hasComposerContent && model.status != .needsClarification
-                && (model.hasQueuedOrRedirectingPrompt || queuesAttachments)
-            ? "Queue message"
-            : (isSteeringTurn ? DockSkinPresentation.current.steerLabel : DockSkinPresentation.current.submitLabel)
+        let submitLabel = composerSubmitLabel(
+            hasContent: hasComposerContent, queuesAttachments: queuesAttachments, isSteering: isSteeringTurn)
         // An idle composer with a queue left by a stopped turn sends the next one.
-        let canSubmit = hasComposerContent || (!model.isSending && !queuedPrompts.isEmpty)
+        let canSubmit =
+            (model.secondaryGatewaySettings == nil || model.isHermesConnected)
+            && (hasComposerContent || (!model.isSending && !queuedPrompts.isEmpty))
         let showStop = isResponding && !hasComposerContent && !speechInput.isRecording
         let stopLabel = isStopping ? "Stopping Herm response…" : "Stop Herm response"
         let submitDisabled =
-            isStopping || model.isRestoringSession || !model.sessionActionsReady || model.isUpdatingSessionModel
+            isStopping || model.isSubmittingPeerBot || model.isRestoringSession || !model.sessionActionsReady
+            || model.isUpdatingSessionModel
             || (!speechInput.isRecording
                 && (!canSubmit || model.isUpdatingSessionFast || (!isSteeringTurn && model.isSending)))
         // Keep stop reachable while a steer draft is typed or Hermes waits on a
@@ -318,7 +324,8 @@ struct ChatComposerView: View {
                     if dictation.isRecording {
                         ComposerDictationRecordingBar(
                             reading: dictation.reading,
-                            canSend: canSubmit && !model.isRestoringSession && model.sessionActionsReady
+                            canSend: canSubmit && !model.isSubmittingPeerBot && !model.isRestoringSession
+                                && model.sessionActionsReady
                                 && !model.isUpdatingSessionModel && !model.isUpdatingSessionFast
                                 && (isSteeringTurn || !model.isSending),
                             cancel: cancelDictation,
@@ -518,6 +525,8 @@ struct ChatComposerView: View {
                             }
                         }
                     }
+                    peerBotDeliveryLine
+
                     ForEach([model.pendingPDFError, model.pendingAttachmentError].compactMap { $0 }, id: \.self) {
                         error in
                         HStack(spacing: 6) {
@@ -790,12 +799,60 @@ struct ChatComposerView: View {
     }
 
     private func submitComposerInput() {
-        guard model.interruptState != .requesting else { return }
+        guard model.interruptState != .requesting, !model.isSubmittingPeerBot else { return }
         liveDictation = ComposerDictation()
         dictation.stop()
         completions.close()
         prepareRequiredContext()
         model.submitComposerInput(bots: botMode.bots.filter { !$0.isHidden })
+    }
+
+    private func composerSubmitLabel(hasContent: Bool, queuesAttachments: Bool, isSteering: Bool) -> String {
+        if let gateway = composer.peerBotMention?.peerGateway { return "Send to \(gateway.name)" }
+        if hasContent, model.status != .needsClarification, model.hasQueuedOrRedirectingPrompt || queuesAttachments {
+            return "Queue message"
+        }
+        return isSteering ? DockSkinPresentation.current.steerLabel : DockSkinPresentation.current.submitLabel
+    }
+
+    @ViewBuilder
+    private var peerBotDeliveryLine: some View {
+        if let delivery = composer.peerBotDelivery, delivery.owner == model.composerDraftKey,
+            let destination = delivery.destination, composer.text.isEmpty
+        {
+            HStack(spacing: 6) {
+                Text("Sent to \(delivery.botName) on \(delivery.gateway.name)")
+                    .lineLimit(1)
+                Button("Open Bot Chat") {
+                    if let id = destination.gatewayID, GatewayWorkspaces.shared.workspace(id) == nil {
+                        model.reportAttachmentError("\(delivery.gateway.name) is no longer active.")
+                    } else {
+                        ConversationWindowStore.shared.open(destination)
+                    }
+                }
+                .buttonStyle(.dockLink)
+            }
+            .dockFont(.metadata)
+            .foregroundStyle(Color.dockSecondaryText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if let mention = composer.peerBotMention, let gateway = mention.peerGateway {
+            HStack(spacing: 6) {
+                BotAvatarView(
+                    bot: mention.bot,
+                    imageData: GatewayWorkspaces.shared.botAvatar(
+                        gatewayID: gateway.id, botID: mention.bot.id),
+                    size: 16, orbits: false)
+                Text(
+                    model.isSubmittingPeerBot
+                        ? "Sending to \(mention.bot.name) on \(gateway.name)…"
+                        : "To \(mention.bot.name) on \(gateway.name) · Replies in Bot Chat"
+                )
+                .lineLimit(1)
+            }
+            .dockFont(.metadata)
+            .foregroundStyle(Color.dockSecondaryText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private func prepareRequiredContext() {
@@ -807,11 +864,21 @@ struct ChatComposerView: View {
 
     private func mentionRelayNotice(_ trigger: ComposerCompletionTrigger) -> String? {
         guard case .mention = trigger, completions.result.items.contains(where: { $0.bot != nil }) else { return nil }
+        let hasAttachments =
+            !model.attachedContexts.isEmpty || !model.pendingImages.isEmpty
+            || !model.pendingPDFURLs.isEmpty
+        if completions.result.items.indices.contains(completions.index),
+            let gateway = completions.result.items[completions.index].peerGateway
+        {
+            if hasAttachments || model.replyQuote != nil {
+                return "Remove attachments, context, and quotes to send to another gateway."
+            }
+            return "Only this request is sent to \(gateway.name). Replies appear in the Bot’s chat."
+        }
         return ComposerMentionPresentation.relayNotice(
             draft: composer.text,
             profileIDs: botMode.bots.filter { !$0.isHidden }.map(\.id),
-            hasAttachments: !model.attachedContexts.isEmpty || !model.pendingImages.isEmpty
-                || !model.pendingPDFURLs.isEmpty,
+            hasAttachments: hasAttachments,
             isQueued: model.hasQueuedOrRedirectingPrompt
         )
     }

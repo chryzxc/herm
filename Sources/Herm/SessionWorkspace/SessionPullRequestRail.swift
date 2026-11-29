@@ -270,6 +270,7 @@ struct SessionPullRequestRail: View {
     /// Its `processes` follow the current session; the composer's process strip keeps them polled.
     let control: ControlCenterModel
     let repositoryPath: String?
+    var usesMacTools = true
     let onViewAllChanges: () -> Void
     let onViewPullRequest: (GitHubItemReference) async -> Bool
     let onRefreshChanges: () async -> Void
@@ -289,16 +290,18 @@ struct SessionPullRequestRail: View {
     @State private var plans: (sessionID: String, plans: [SessionPlan])?
 
     private var changes: SessionRailChangeSummary? {
-        .make(path: repositoryPath, repository: workflow.repository, changes: workflow.changes)
+        usesMacTools ? .make(path: repositoryPath, repository: workflow.repository, changes: workflow.changes) : nil
     }
 
     private var summary: SessionRailSummary {
         var summary = SessionRailSummary.make(
-            model: model, repositoryPath: repositoryPath, repository: workflow.repository,
+            model: model, repositoryPath: usesMacTools ? repositoryPath : model.sessionWorkspace?.cwd,
+            repository: usesMacTools ? workflow.repository : .empty,
             outputs: outputs.snapshot, outputsError: outputs.error,
             contextFiles: contextFiles?.sessionID == model.navigationSessionID ? contextFiles?.files ?? [] : [],
-            processes: control.processes, checkpoints: control.restoreCheckpoints)
-        summary.isRestoringCheckpoint = control.restoreCheckpointState.isPending
+            processes: usesMacTools ? control.processes : [],
+            checkpoints: usesMacTools ? control.restoreCheckpoints : [])
+        summary.isRestoringCheckpoint = usesMacTools && control.restoreCheckpointState.isPending
         if plans?.sessionID == model.navigationSessionID { summary.plans = plans?.plans ?? [] }
         return summary
     }
@@ -310,9 +313,10 @@ struct SessionPullRequestRail: View {
                 repositoryName: repositoryPath.map { URL(fileURLWithPath: $0).lastPathComponent },
                 repositoryPath: repositoryPath,
                 changes: changes, lines: lineSnapshot == workflow.changes ? lineSummary : nil,
-                changesUnavailable: repositoryPath == workflow.repository.path && workflow.repository.isStale,
+                changesUnavailable: usesMacTools && repositoryPath == workflow.repository.path
+                    && workflow.repository.isStale,
                 references: rail.references, records: rail.details.records, failures: rail.failures,
-                isRefreshing: rail.isRefreshing || workflow.isRefreshing || outputs.isRefreshing,
+                isRefreshing: rail.isRefreshing || (usesMacTools && workflow.isRefreshing) || outputs.isRefreshing,
                 onRefresh: { refreshID = UUID() },
                 onViewAllChanges: onViewAllChanges, onViewPullRequest: onViewPullRequest,
                 summary: summary, onViewAllOutputs: onViewAllOutputs,
@@ -350,23 +354,23 @@ struct SessionPullRequestRail: View {
             if hostVisible { presentationRevision &+= 1 }
         }
         .onChange(of: hostVisible, initial: true) { _, visible in
-            if visible { rail.scheduleHistoryDiscovery(model) } else { rail.cancelDiscovery() }
+            if visible && usesMacTools { rail.scheduleHistoryDiscovery(model) } else { rail.cancelDiscovery() }
         }
         .onReceive(model.$messages.dropFirst()) { _ in
-            if hostVisible { rail.scheduleHistoryDiscovery(model) }
+            if hostVisible && usesMacTools { rail.scheduleHistoryDiscovery(model) }
         }
         .onReceive(
             model.activityPresentation.$revision
-                .filter { _ in hostVisible }
+                .filter { _ in hostVisible && usesMacTools }
                 .map { [model] _ in SessionPullRequestReferences.liveActivity(model: model) }
                 .removeDuplicates().dropFirst()
         ) { _ in rail.scheduleActivityDiscovery(model) }
         .onDisappear { rail.cancelDiscovery() }
         .task(id: hostVisible ? rail.references.map(\.id) + [refreshID.uuidString] : []) {
-            if hostVisible { await rail.refresh() }
+            if hostVisible && usesMacTools { await rail.refresh() }
         }
         .task(id: hostVisible ? [repositoryPath ?? "", refreshID.uuidString] : []) {
-            if hostVisible { await onRefreshChanges() }
+            if hostVisible && usesMacTools { await onRefreshChanges() }
         }
         .task(id: [
             refreshID.uuidString, String(model.isSending), String(model.isRestoringSession),
@@ -382,7 +386,7 @@ struct SessionPullRequestRail: View {
                 title: model.currentSessionTitle ?? "Session", preview: "", startedAt: nil,
                 updatedAt: model.messages.last?.timestamp, messageCount: model.messages.count,
                 source: HermesFeatureIDs.sessionSource)
-            control.refreshCheckpoints(sessionID: id)
+            if usesMacTools { control.refreshCheckpoints(sessionID: id) }
             async let pins: Void = model.refreshMessagePins()
             async let context = model.fetchSessionContextDetails()
             await outputs.refresh(session: session) {
@@ -400,7 +404,7 @@ struct SessionPullRequestRail: View {
         }
         .task(id: [model.navigationSessionID ?? "", repositoryPath ?? "", refreshID.uuidString, String(hostVisible)]) {
             guard hostVisible else { return }
-            guard let id = model.navigationSessionID else {
+            guard usesMacTools, let id = model.navigationSessionID else {
                 plans = nil
                 return
             }

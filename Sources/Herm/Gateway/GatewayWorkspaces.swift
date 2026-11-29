@@ -1,0 +1,670 @@
+import Combine
+import Foundation
+import Observation
+
+struct GatewaySessionReference: Hashable, Sendable {
+    let gatewayID: String
+    let session: ProfileScopedID
+}
+
+struct GatewayProject: Identifiable, Equatable {
+    let summary: ProjectSummary
+    let profileID: String
+
+    var id: ProfileScopedID { ProfileScopedID(profileID: profileID, resourceID: summary.id) }
+    var name: String { summary.name }
+}
+
+enum GatewayReachability: Equatable {
+    case connecting, connected, reconnecting, unavailable
+
+    var title: String {
+        switch self {
+        case .connecting: "Connecting…"
+        case .connected: "Connected"
+        case .reconnecting: "Reconnecting…"
+        case .unavailable: "Unavailable"
+        }
+    }
+}
+
+@MainActor
+final class GatewayWorkspaces: ObservableObject {
+    static let shared = GatewayWorkspaces()
+
+    @Published private(set) var workspaces: [SecondaryGatewayWorkspace] = []
+    private weak var primaryModel: DockModel?
+    private var observation: AnyCancellable?
+    private let makeWorkspace: (GatewayConnectionSettings) -> SecondaryGatewayWorkspace
+
+    init(
+        makeWorkspace: @escaping (GatewayConnectionSettings) -> SecondaryGatewayWorkspace = {
+            SecondaryGatewayWorkspace(settings: $0)
+        }
+    ) {
+        self.makeWorkspace = makeWorkspace
+    }
+
+    func start(store: GatewayConnectionStore = .shared, primaryModel: DockModel? = nil) {
+        self.primaryModel = primaryModel
+        guard observation == nil, !store.environmentOverride else { return }
+        let primary = store.launchSettings
+        observation = store.$connections.sink { [weak self] connections in
+            self?.reconcile(Self.additionalConnections(connections, primary: primary))
+        }
+    }
+
+    func stop() {
+        primaryModel = nil
+        observation = nil
+        for workspace in workspaces { workspace.stop() }
+        workspaces = []
+    }
+
+    func workspace(_ id: String) -> SecondaryGatewayWorkspace? {
+        workspaces.first { $0.id == id }
+    }
+
+    func paneRuntime(_ id: String?) -> DockModel? {
+        guard let id else { return primaryModel }
+        return workspace(id)?.model
+    }
+
+    private func runtime(_ id: String) -> DockModel? {
+        if let primaryModel, primaryModel.gatewaySettings.id == id { return primaryModel }
+        return workspace(id)?.model
+    }
+
+    func peerBotSources(excluding gatewayID: String) -> [GatewayBotListSource] {
+        var sources = workspaces.map { ($0.settings, $0.model) }
+        if let primaryModel { sources.insert((primaryModel.gatewaySettings, primaryModel), at: 0) }
+        return sources.compactMap { settings, model in
+            guard settings.id != gatewayID, model.isHermesConnected, model.botMode.inventory.availability == .ready
+            else { return nil }
+            return GatewayBotListSource(
+                gatewayID: settings.id, name: settings.name, isLocal: settings.mode == .local, bots: model.botMode)
+        }
+    }
+
+    func botAvatar(gatewayID: String, botID: String) -> Data? {
+        runtime(gatewayID)?.botMode.avatarImages[botID]
+    }
+
+    func sendBotMessage(
+        to gateway: ComposerBotGateway, bot: BotSummary, text: String, beforeSubmit: () throws -> Void
+    ) async throws -> QuickDestination {
+        let unavailable = QuickDraftError.message("\(gateway.name) isn’t available for this Bot message.")
+        guard let model = runtime(gateway.id), model.isHermesConnected,
+            model.botMode.inventory.availability == .ready,
+            let bot = model.botMode.bots.first(where: { $0.id == bot.id && !$0.isHidden })
+        else { throw unavailable }
+        let client = model.controlRPCClient
+        try await client.connect()
+        guard runtime(gateway.id) === model, model.isHermesConnected else { throw unavailable }
+        try Task.checkCancellation()
+        try beforeSubmit()
+        let session = try await HermesControlRPC(client: client).submitBotMessage(
+            profileID: bot.id, message: text, chatSessionID: bot.chat?.sessionID
+        ) { _ in
+            guard runtime(gateway.id) === model, model.isHermesConnected else { throw unavailable }
+            try Task.checkCancellation()
+            try beforeSubmit()
+        }
+        return QuickDestination(
+            profileID: bot.id, sessionID: bot.chat?.sessionID ?? session, runtimeID: session,
+            title: bot.name, gatewayID: model === primaryModel ? nil : gateway.id)
+    }
+
+    static func additionalConnections(
+        _ connections: [GatewayConnectionSettings], primary: GatewayConnectionSettings
+    ) -> [GatewayConnectionSettings] {
+        var ids = Set([primary.id])
+        var endpoints = Set([primary.endpoint])
+        return connections.compactMap { settings in
+            guard settings.connectsAlongside == true,
+                let settings = try? settings.validated(), !ids.contains(settings.id),
+                endpoints.insert(settings.endpoint).inserted
+            else { return nil }
+            ids.insert(settings.id)
+            return settings
+        }
+    }
+
+    private func reconcile(_ connections: [GatewayConnectionSettings]) {
+        let next = connections.map { settings in
+            if let current = workspace(settings.id), current.settings.usesSameTransport(as: settings) {
+                if current.settings != settings { current.settings = settings }
+                return current
+            }
+            let workspace = makeWorkspace(settings)
+            workspace.panes.gatewayRuntime = { [weak self] in self?.paneRuntime($0) }
+            workspace.start()
+            return workspace
+        }
+        for workspace in workspaces where !next.contains(where: { $0 === workspace }) {
+            if primaryModel != nil, SessionPaneStore.shared.runtime === primaryModel {
+                SessionPaneStore.shared.gatewayWasRemoved(workspace.id)
+            }
+            for peer in next where peer.id != workspace.id {
+                peer.panes.gatewayWasRemoved(workspace.id)
+            }
+            workspace.stop()
+        }
+        // Only membership and transport replacement affect workspace identity.
+        guard next.map(ObjectIdentifier.init) != workspaces.map(ObjectIdentifier.init) else { return }
+        workspaces = next
+    }
+}
+
+/// One runtime and set of projections per remote gateway. All HTTP and RPC
+/// calls, including requests initiated in the reused chat view, stay on it.
+@MainActor @Observable
+final class SecondaryGatewayWorkspace: Identifiable {
+    let id: String
+    var settings: GatewayConnectionSettings
+    private(set) var index: HermesProjectionState<[HermesSession]> = .loading
+    private(set) var projects: [GatewayProject] = []
+    private(set) var projectSessions: [ProfileScopedID: HermesProjectionState<[HermesSession]>] = [:]
+    private(set) var projectsIssue: String?
+    private(set) var isRefreshing = false
+    private(set) var issue: String?
+    private var hasLoadedIndex = false
+    private var isConnected = false
+
+    let model: DockModel
+    let control: ControlCenterModel
+    @ObservationIgnored lazy var workspaceStore = WorkspaceStore(gateway: settings)
+    @ObservationIgnored lazy var integrationsWorkspace = IntegrationsWorkspaceState(
+        client: model.controlRPCClient, store: workspaceStore)
+    var bots: BotModeModel { model.botMode }
+    let panes = SessionPaneStore()
+    var activeConversation: DockModel { panes.focusedProjection ?? model }
+    private let rpc: HermesControlRPC
+    private let refreshDelay: Duration
+    private let projectBackstopDelay: Duration
+    @ObservationIgnored private var connectionObservation: AnyCancellable?
+    @ObservationIgnored private var paneObservations: Set<AnyCancellable> = []
+    @ObservationIgnored private var eventSubscription: UUID?
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var rosterTask: Task<Void, Never>?
+    @ObservationIgnored private var delayedRefresh: Task<Void, Never>?
+    @ObservationIgnored private var projectBackstop: Task<Void, Never>?
+    @ObservationIgnored private var projectReads: [ProfileScopedID: ProjectRead] = [:]
+    @ObservationIgnored private var pending: Refresh = []
+    @ObservationIgnored private var connectionGeneration: UInt64 = 0
+    @ObservationIgnored private var projectScopeGeneration: UInt64 = 0
+    @ObservationIgnored private var authenticated = false
+    @ObservationIgnored private var stopped = false
+
+    private struct Refresh: OptionSet {
+        let rawValue: Int
+        static let recents = Self(rawValue: 1)
+        static let projects = Self(rawValue: 2)
+        static let authenticate = Self(rawValue: 4)
+        static let full: Self = [.recents, .projects, .authenticate]
+    }
+
+    private struct ProjectRead {
+        let token: UUID
+        let task: Task<Void, Never>
+        let previous: HermesProjectionState<[HermesSession]>?
+    }
+
+    init(
+        settings: GatewayConnectionSettings, client: HermesRPCClientProtocol? = nil,
+        refreshDelay: Duration = .seconds(2), projectBackstopDelay: Duration = .seconds(30)
+    ) {
+        self.refreshDelay = refreshDelay
+        self.projectBackstopDelay = projectBackstopDelay
+        id = settings.id
+        self.settings = settings
+        let defaults = UserDefaults(suiteName: "herm.gateway." + settings.id)!
+        control = ControlCenterModel(presentationDefaults: defaults)
+        let cache = FileManager.default.temporaryDirectory
+            .appendingPathComponent("herm-gateway-" + UUID().uuidString, isDirectory: true)
+        model = DockModel(
+            sessionAgentStateFileURL: cache.appendingPathComponent("agents.json"), defaults: defaults,
+            botActivityFileURL: cache.appendingPathComponent("bots.json"), loadArchives: false, rpcClient: client,
+            refreshesSessionIndexFromEvents: false, secondaryGatewaySettings: settings,
+            messagePinStore: MessagePinStore(fileURL: settings.scopedFile(MessagePinStore().fileURL)))
+        rpc = HermesControlRPC(client: model.controlRPCClient)
+        control.bind(to: model)
+        panes.runtime = model
+        model.$sessionStorageID.combineLatest(model.$sessionID)
+            .map { $0 ?? $1 }.removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [weak panes] in panes?.syncPrimary($0) }
+            .store(in: &paneObservations)
+        panes.$focusedProjection
+            .sink { [weak control] in
+                control?.focusedConversation = $0.flatMap { $0.secondaryGatewaySettings?.id == settings.id ? $0 : nil }
+            }
+            .store(in: &paneObservations)
+    }
+
+    var sessions: [HermesSession] { indexedSessions.filter { !$0.isHidden } }
+
+    private var indexedSessions: [HermesSession] {
+        switch index {
+        case .ready(let rows), .stale(let rows, _): rows
+        default: []
+        }
+    }
+
+    var canStartChat: Bool { isConnected && hasLoadedIndex && issue == nil }
+
+    var reachability: GatewayReachability {
+        if issue != nil { return isRefreshing ? .reconnecting : .unavailable }
+        return hasLoadedIndex ? .connected : .connecting
+    }
+
+    private func publishIndex(_ next: HermesProjectionState<[HermesSession]>) {
+        if index != next { index = next }
+        let nextIssue: String?
+        switch next {
+        case .stale(_, let message), .failed(let message), .unavailable(let message): nextIssue = message
+        default: nextIssue = nil
+        }
+        if issue != nextIssue { issue = nextIssue }
+        if hasLoadedIndex != (next != .loading) { hasLoadedIndex = next != .loading }
+    }
+
+    func reconnect() {
+        guard issue != nil, !isRefreshing else { return }
+        // The live client's authenticated reads redial its transport when down.
+        // Do not close the workspace, its chats, or any other connection.
+        refresh()
+    }
+
+    func reference(for session: HermesSession) -> GatewaySessionReference {
+        GatewaySessionReference(gatewayID: id, session: session.scopedID)
+    }
+
+    func start() {
+        guard connectionObservation == nil, !stopped else { return }
+        connectionObservation = model.$isHermesConnected.removeDuplicates().sink { [weak self] connected in
+            guard let self, !stopped, connected != isConnected else { return }
+            isConnected = connected
+            if connected {
+                if !isRefreshing { refresh() }
+                refreshRoster()
+            } else {
+                cancelReads()
+                publishIndex(DockModel.failedOrStale(index, safeMessage: "The connection was lost."))
+            }
+        }
+        eventSubscription = model.eventRouter.subscribe { [weak self] type, _ in
+            guard let self, isConnected, !stopped else { return }
+            switch type {
+            case "message.complete", "sessions.changed":
+                scheduleRefresh(.recents)
+                scheduleProjectBackstop()
+            case "projects.changed":
+                scheduleRefresh(.projects)
+            default: break
+            }
+        }
+        model.$sessionProfileID.map { $0 ?? "default" }.removeDuplicates().dropFirst()
+            .sink { [weak self] _ in
+                guard let self, isConnected else { return }
+                projectScopeGeneration &+= 1
+                cancelProjectReads()
+                scheduleRefresh(.projects)
+            }
+            .store(in: &paneObservations)
+        if !isRefreshing { refresh() }
+    }
+
+    func stop() {
+        stopped = true
+        cancelReads()
+        isConnected = false
+        connectionObservation = nil
+        paneObservations.removeAll()
+        panes.closeAll()
+        let closingTerminals = TerminalWorkspaceStore.shared.closeGateway(id)
+        ConversationWindowStore.shared.closeGatewayWindows(gatewayID: id)
+        if let eventSubscription { model.eventRouter.unsubscribe(eventSubscription) }
+        model.shutdown(closingTerminals: closingTerminals)
+    }
+
+    private func cancelReads() {
+        connectionGeneration &+= 1
+        authenticated = false
+        control.cancelEventRefreshes()
+        pending = []
+        refreshTask?.cancel()
+        refreshTask = nil
+        rosterTask?.cancel()
+        rosterTask = nil
+        delayedRefresh?.cancel()
+        delayedRefresh = nil
+        projectBackstop?.cancel()
+        projectBackstop = nil
+        cancelProjectReads()
+        if isRefreshing { isRefreshing = false }
+    }
+
+    private func cancelProjectReads() {
+        for (id, read) in projectReads {
+            read.task.cancel()
+            projectSessions[id] = read.previous
+        }
+        projectReads.removeAll()
+    }
+
+    private func refreshRoster() {
+        guard rosterTask == nil, !stopped else { return }
+        let generation = connectionGeneration
+        rosterTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if generation == connectionGeneration { rosterTask = nil } }
+            await bots.refreshNow(probeCapability: true, minimumInterval: 10)
+        }
+    }
+
+    func refresh() {
+        guard !stopped else { return }
+        pending.formUnion(.full)
+        delayedRefresh?.cancel()
+        delayedRefresh = nil
+        beginRefresh()
+    }
+
+    private func scheduleRefresh(_ work: Refresh) {
+        guard !stopped else { return }
+        pending.formUnion(work)
+        schedulePending()
+    }
+
+    private func schedulePending() {
+        guard refreshTask == nil, delayedRefresh == nil, !pending.isEmpty else { return }
+        let delay = refreshDelay
+        delayedRefresh = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            delayedRefresh = nil
+            beginRefresh()
+        }
+    }
+
+    // Session metadata can change the project tree even when projects.db does
+    // not move, and older backends do not broadcast projects.changed.
+    private func scheduleProjectBackstop() {
+        guard projectBackstop == nil else { return }
+        let delay = projectBackstopDelay
+        projectBackstop = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            projectBackstop = nil
+            scheduleRefresh(.projects)
+        }
+    }
+
+    private func beginRefresh() {
+        guard refreshTask == nil, !pending.isEmpty else { return }
+        let work = pending
+        pending = []
+        let explicit = work.contains(.authenticate)
+        if explicit { isRefreshing = true }
+        let generation = connectionGeneration
+        refreshTask = Task(priority: explicit ? .userInitiated : .utility) { [weak self] in
+            guard let self else { return }
+            await performRefresh(work, generation: generation)
+            guard generation == connectionGeneration else { return }
+            refreshTask = nil
+            if explicit { isRefreshing = false }
+            if pending.contains(.authenticate) { beginRefresh() } else { schedulePending() }
+        }
+    }
+
+    private func acceptsRead(_ generation: UInt64) -> Bool {
+        !Task.isCancelled && !stopped && generation == connectionGeneration
+    }
+
+    private func waitForConversationOpen(_ generation: UInt64) async -> Bool {
+        // The transcript cache is shared by owning tabs and detached chats.
+        while acceptsRead(generation),
+            model.sessionResumeTask != nil || model.isRestoringSession
+                || model.sessionTranscriptCache.foregroundReads > 0
+        {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return false }
+        }
+        return acceptsRead(generation)
+    }
+
+    private func performRefresh(_ work: Refresh, generation: UInt64) async {
+        guard await waitForConversationOpen(generation) else { return }
+        do {
+            if work.contains(.authenticate) || !authenticated {
+                // A public status response and socket pong alone do not verify
+                // authenticated session reads on older or proxied gateways.
+                let live = try await rpc.sessions(limit: 1)
+                guard live["sessions"] is [[String: Any]] else { throw HermesGateway.GatewayError.malformedResponse }
+                guard acceptsRead(generation) else { return }
+                authenticated = true
+            }
+            if work.contains(.recents) || issue != nil {
+                guard await waitForConversationOpen(generation) else { return }
+                let response = UncheckedTranscriptValue(value: try await rpc.allProfileSidebarSessions(limit: 100))
+                guard acceptsRead(generation) else { return }
+                let rows = try await Task.detached(priority: .utility) {
+                    let rows = try DockModel.parseAllBotSessions(response.value)
+                    return SidebarAgentGrouping.sortedNewestFirst(rows, tieBreakByID: true)
+                }.value
+                guard acceptsRead(generation) else { return }
+                publishIndex(rows.isEmpty ? .empty : .ready(rows))
+                for row in rows { ConversationWindowStore.shared.retitle(row, gatewayID: id) }
+            }
+        } catch {
+            guard acceptsRead(generation) else { return }
+            authenticated = false
+            let message = model.hermesConnectionIssue ?? DockModel.safeUserDiagnostic(error.localizedDescription)
+            publishIndex(DockModel.failedOrStale(index, safeMessage: message))
+            return
+        }
+        if work.contains(.projects), await waitForConversationOpen(generation) {
+            projectBackstop?.cancel()
+            projectBackstop = nil
+            await refreshProjects(generation: generation)
+        }
+    }
+
+    private func refreshProjects(generation: UInt64) async {
+        let profileID = model.sessionProfileID ?? "default"
+        let scope = projectScopeGeneration
+        do {
+            let payload = try await rpc.projectsTree(profileID: profileID)
+            guard acceptsRead(generation), scope == projectScopeGeneration else { return }
+            guard let rows = payload["projects"] as? [[String: Any]] else {
+                throw HermesGateway.GatewayError.malformedResponse
+            }
+            let profiles = Dictionary(
+                rows.compactMap { row -> (String, String)? in
+                    let preview = (row["previewSessions"] as? [[String: Any]])?.first
+                    guard let id = row["id"] as? String,
+                        let owner = row["profile"] as? String ?? preview?["profile"] as? String
+                    else { return nil }
+                    return (id, owner)
+                }, uniquingKeysWith: { first, _ in first })
+            let next = ControlCenterModel.parseProjects(payload).filter(\.isRenderableProject).map {
+                GatewayProject(summary: $0, profileID: profiles[$0.id] ?? profileID)
+            }
+            let membership = Dictionary(
+                next.map { ($0.id, $0.summary.sessionIDs) }, uniquingKeysWith: { first, _ in first })
+            // A hydration started against old membership must not land in the new tree.
+            for project in projects where membership[project.id] != project.summary.sessionIDs {
+                projectReads.removeValue(forKey: project.id)?.task.cancel()
+                projectSessions[project.id] = nil
+            }
+            if projects != next { projects = next }
+            if projectsIssue != nil { projectsIssue = nil }
+        } catch {
+            guard acceptsRead(generation), scope == projectScopeGeneration else { return }
+            let message = "Remote projects are unavailable. Refresh this gateway to retry."
+            if projectsIssue != message { projectsIssue = message }
+        }
+    }
+
+    func loadSessions(in project: GatewayProject) async {
+        guard canStartChat, projects.contains(where: { $0.id == project.id }), projectReads[project.id] == nil
+        else { return }
+        let previous = projectSessions[project.id]
+        let token = UUID()
+        let generation = connectionGeneration
+        projectSessions[project.id] = .loading
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if generation == connectionGeneration, !Task.isCancelled {
+                    projectReads[project.id] = nil
+                }
+            }
+            do {
+                let payload = try await rpc.projectSessions(projectID: project.summary.id, profileID: project.profileID)
+                guard acceptsRead(generation) else { return }
+                guard let confirmed = payload["project"] as? [String: Any],
+                    confirmed["id"] as? String == project.summary.id
+                else { throw HermesGateway.GatewayError.malformedResponse }
+                let rows = ControlCenterModel.parseProjectSessions(payload).map { session($0, in: project) }
+                projectSessions[project.id] = rows.isEmpty ? .empty : .ready(rows)
+            } catch {
+                guard acceptsRead(generation) else { return }
+                projectSessions[project.id] = DockModel.failedOrStale(
+                    previous ?? .empty, safeMessage: "Could not load project chats.")
+            }
+        }
+        projectReads[project.id] = ProjectRead(token: token, task: task, previous: previous)
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        // If this caller cancelled, don't overwrite a later hydration of this ID.
+        if Task.isCancelled, generation == connectionGeneration, projectSessions[project.id] == .loading,
+            projectReads[project.id]?.token == token
+        {
+            projectReads[project.id] = nil
+            projectSessions[project.id] = previous
+        }
+    }
+
+    func sessions(in project: GatewayProject) -> [HermesSession] {
+        let hydrated: [HermesSession]
+        switch projectSessions[project.id] {
+        case .ready(let rows), .stale(let rows, _): hydrated = rows
+        default: hydrated = []
+        }
+        let indexed = indexedSessions
+        let knownHidden = Set(indexed.lazy.filter(\.isHidden).map(\.scopedID))
+        let recent = indexed.filter {
+            ($0.profileID ?? "default") == project.profileID && project.summary.sessionIDs.contains($0.id)
+        }
+        let preview = (project.summary.previewSessions ?? []).map { session($0, in: project) }
+        var seen = Set<ProfileScopedID>()
+        return SidebarAgentGrouping.sortedNewestFirst(
+            (recent + hydrated + preview).filter {
+                seen.insert($0.scopedID).inserted && !$0.isHidden && !knownHidden.contains($0.scopedID)
+            }, tieBreakByID: true)
+    }
+
+    func project(for session: HermesSession) -> GatewayProject? {
+        projects.first {
+            $0.profileID == (session.profileID ?? "default") && $0.summary.sessionIDs.contains(session.id)
+        }
+    }
+
+    func projectName(for session: HermesSession) -> String? {
+        project(for: session).map { SessionNavSidebarSnapshot.projectDisplayName($0.name) }
+    }
+
+    func matchingSessions(_ query: String) -> [HermesSession] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var seen = Set<ProfileScopedID>()
+        return (sessions + projects.flatMap { sessions(in: $0) }).filter { session in
+            guard seen.insert(session.scopedID).inserted else { return false }
+            return session.displayTitle.localizedCaseInsensitiveContains(query)
+                || session.displayPreview?.localizedCaseInsensitiveContains(query) == true
+                || projectName(for: session)?.localizedCaseInsensitiveContains(query) == true
+                || settings.name.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    private func session(_ summary: SessionSummary, in project: GatewayProject) -> HermesSession {
+        projectConversation(summary, profileID: project.profileID)
+    }
+
+    func projectConversation(_ summary: SessionSummary, profileID: String?) -> HermesSession {
+        let fallback = profileID ?? model.profileScopeID ?? "default"
+        let row = summary.projectConversation(profileID: fallback)
+        return indexedSessions.first { $0.scopedID == row.scopedID } ?? row
+    }
+
+    func open(_ session: HermesSession) {
+        if panes.focusOpenSession(session.id, profileID: session.profileID) { return }
+        panes.focusWorkspaceConversation()
+        if model.navigationSessionID == session.id && model.sessionProfileID == session.profileID,
+            model.sessionTranscriptLoadState.failureMessage == nil
+        {
+            return
+        }
+        model.resumeSession(session)
+    }
+
+    func retryChat() {
+        if panes.focusedProjection != nil, let pane = panes.activePanel {
+            panes.retry(pane.id)
+            return
+        }
+        if canStartChat, let sessionID = model.navigationSessionID,
+            model.sessionTranscriptLoadState.failureMessage != nil
+        {
+            model.resumeSession(
+                HermesSession(
+                    id: sessionID, profileID: model.sessionProfileID, title: model.currentSessionTitle ?? "",
+                    preview: "", startedAt: nil, messageCount: 0, source: ""))
+        } else {
+            refresh()
+        }
+    }
+
+    func newChat(in project: GatewayProject? = nil) {
+        guard canStartChat else { return }
+        let profileID = project?.profileID ?? activeConversation.sessionProfileID
+        panes.focusWorkspaceConversation()
+        model.newChat(projectPath: project?.name, profileID: profileID)
+        model.requestComposerFocus()
+    }
+
+    func indexedChatSession(_ session: HermesSession) -> HermesSession? {
+        let profile = session.profileID ?? model.profileScopeID ?? "default"
+        let matches: (HermesSession) -> Bool = { $0.id == session.id && ($0.profileID ?? "default") == profile }
+        if let row = indexedSessions.first(where: matches) { return row }
+        for projection in projectSessions.values {
+            switch projection {
+            case .ready(let rows), .stale(let rows, _):
+                if let row = rows.first(where: matches) { return row }
+            default: break
+            }
+        }
+        return nil
+    }
+
+    func togglePin(_ session: HermesSession) {
+        guard canStartChat else { return }
+        Task {
+            if await model.toggleSessionPinned(session, isPinned: session.isPinned) { refresh() }
+        }
+    }
+
+    func rename(_ session: HermesSession, title: String) async -> Bool {
+        guard canStartChat else { return false }
+        let changed = await model.renameSession(session, title: title)
+        if changed {
+            if let paneID = SessionPaneDrag(session: session, gatewayID: id).destination.paneID {
+                panes.retitle(paneID, to: title)
+            }
+            refresh()
+        }
+        return changed
+    }
+}

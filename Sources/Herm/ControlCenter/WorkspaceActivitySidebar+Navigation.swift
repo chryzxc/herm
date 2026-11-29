@@ -22,7 +22,8 @@ extension WorkspaceActivitySidebar {
                 officePreviewContent
             } else if selectedMode == .automations {
                 AutomationWorkspaceView(
-                    control: control, bots: botMode.visibleBots, avatarImages: botMode.avatarImages)
+                    control: control, bots: botMode.visibleBots, avatarImages: botMode.avatarImages,
+                    gatewayPicker: pageGatewayPicker, gatewayName: model.sharesMacWorkspace ? nil : gatewayName)
             } else if selectedMode == .usage {
                 activityContent
             } else if selectedMode == .calendar {
@@ -42,15 +43,27 @@ extension WorkspaceActivitySidebar {
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
             } else if selectedMode == .integrations {
-                IntegrationsWorkspaceView(state: integrationsWorkspace)
+                let state = selectedIntegrationsWorkspace
+                IntegrationsWorkspaceView(state: state, gatewayPicker: integrationsGatewayPicker)
+                    .id(ObjectIdentifier(state))
             } else if selectedMode == .bots {
                 DockExpandedPage(
                     title: "Bots", subtitle: ControlTab.bots.pageHeaderSubtitle,
                     showsClose: false, close: {}, trailing: { EmptyView() }
                 ) {
                     BotRosterPage(
-                        model: botMode, dockModel: model, onSelectBot: onOpenBotChat,
-                        onOpenChat: onOpenBotChat, onOpenRecentSession: onOpenRecentBotSession
+                        sources: rosterSources.isEmpty
+                            ? [
+                                BotRosterSource(
+                                    option: .init(
+                                        id: model.gatewaySettings.id, name: model.gatewaySettings.name,
+                                        isLocal: model.sharesMacWorkspace),
+                                    runtime: model)
+                            ] : rosterSources,
+                        activeGatewayID: activeRosterGatewayID,
+                        onOpenChat: onOpenRosterBot ?? { _, bot in onOpenBotChat(bot) },
+                        onOpenRecentSession: onOpenRosterSession ?? { _, bot, chat in onOpenRecentBotSession(bot, chat)
+                        }
                     )
                 }
             } else {
@@ -71,10 +84,7 @@ extension WorkspaceActivitySidebar {
                             case .usage, .calendar, .integrations, .bots: EmptyView()
                             }
                         }
-                        .frame(
-                            maxWidth: readingWidthModes.contains(selectedMode) ? 1280 : .infinity,
-                            alignment: .topLeading
-                        )
+                        .frame(maxWidth: selectedMode == .core ? 1280 : .infinity, alignment: .topLeading)
                         .frame(maxWidth: .infinity, alignment: .top)
                         .dockPadding(.horizontal, 16)
                         .dockPadding(.bottom, 16)
@@ -94,7 +104,7 @@ extension WorkspaceActivitySidebar {
                     title: selectedMode.pageHeaderTitle,
                     subtitle: pageHeaderSubtitle,
                     onRefresh: { applyKanbanFilters() },
-                    isRefreshing: control.isKanbanRefreshPending,
+                    isRefreshing: !combinedKanban && control.isKanbanRefreshPending,
                     trailing: { if titleRow != nil { kanbanToolbarControls } }
                 ))
         } else if selectedMode == .automations {
@@ -129,13 +139,19 @@ extension WorkspaceActivitySidebar {
                     title: selectedMode.pageHeaderTitle,
                     subtitle: pageHeaderSubtitle,
                     // Only the page switch; each tab's own controls sit in its first row.
-                    trailing: { DockTabBar(options: ActivityTab.allCases, selection: $activityTab, title: \.rawValue) }
+                    trailing: {
+                        HStack {
+                            pageGatewayPicker
+                            DockTabBar(options: ActivityTab.allCases, selection: $activityTab, title: \.rawValue)
+                        }
+                    }
                 ))
         } else {
             AnyView(
                 DockPageHeader(
                     title: selectedMode.pageHeaderTitle,
-                    subtitle: pageHeaderSubtitle
+                    subtitle: pageHeaderSubtitle,
+                    trailing: { if selectedMode.usesGatewayScope { pageGatewayPicker } }
                 ))
         }
     }
@@ -296,7 +312,7 @@ extension WorkspaceActivitySidebar {
             case .work:
                 WorkActivityView(
                     control: control,
-                    repoPaths: calendarRepoPaths,
+                    repoPaths: control.usesMacSources ? calendarRepoPaths : [],
                     botsByID: Dictionary(botMode.bots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
                     avatarImages: botMode.avatarImages,
                     onOpenTask: { task in
@@ -307,12 +323,33 @@ extension WorkspaceActivitySidebar {
                 .equatable()
                 .id(ObjectIdentifier(control))
                 .task {
-                    control.refreshWorkCalendar(month: Date(), repoPaths: calendarRepoPaths)
+                    control.refreshWorkCalendar(
+                        month: Date(), repoPaths: control.usesMacSources ? calendarRepoPaths : [])
                     await botMode.refreshNow()
                 }
                 .dockPadding(.horizontal, 16)
             case .spend:
-                UsageWorkspaceHost(control: control)
+                GeometryReader { geometry in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            ForEach(visibleReportSources) { source in
+                                GatewayReportSection(
+                                    control: source.control, title: visibleReportSources.count > 1 ? source.name : nil
+                                ) { owner in
+                                    UsageWorkspaceView(
+                                        control: owner, availableWidth: min(1280, geometry.size.width - 32)
+                                    )
+                                    .equatable()
+                                }
+                            }
+                        }
+                        .frame(maxWidth: 1280, alignment: .topLeading)
+                        .frame(maxWidth: .infinity, alignment: .top)
+                        .dockPadding(.horizontal, 16)
+                        .dockPadding(.bottom, 16)
+                    }
+                    .clipped()
+                }
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -515,6 +552,24 @@ extension WorkspaceActivitySidebar {
     }
 
     var pageHeaderSubtitle: String {
+        if combinedKanban { return "Tasks across active gateways" }
+        if showsGatewayReport {
+            let subtitle = selectedMode.pageHeaderSubtitle
+            if reportSources.count == 1, let source = reportSources.first, !source.control.usesMacSources {
+                return "\(source.name) · \(subtitle)"
+            }
+            return subtitle
+        }
+        let subtitle =
+            selectedMode == .usage && activityTab == .work && !control.usesMacSources
+            ? "Sessions, usage, tasks, and automations" : unscopedPageHeaderSubtitle
+        guard pageGatewayPicker == nil, let gatewayName, selectedMode.usesGatewayScope,
+            !model.sharesMacWorkspace
+        else { return subtitle }
+        return "\(gatewayName) · \(subtitle)"
+    }
+
+    private var unscopedPageHeaderSubtitle: String {
         switch selectedMode {
         case .kanban:
             return projectionHeaderSubtitle(
@@ -614,7 +669,7 @@ extension WorkspaceActivitySidebar {
                     control.visibleSidebarTabs[sidebarVisibilityID] = hostVisible ? selectedMode : nil
                     guard hostVisible else { return }
                     control.bind(to: model)
-                    if selectedMode == .kanban || selectedMode == .quota {
+                    if selectedMode == .kanban {
                         control.refreshSidebarCapabilities()
                     }
                     // The initial tab does not produce an `onChange` event. Load
@@ -622,7 +677,7 @@ extension WorkspaceActivitySidebar {
                     // opened Quota or Kanban tab never misses its first request.
                     switch selectedMode {
                     case .quota:
-                        control.refreshProviderQuota()
+                        break  // Each mounted gateway report refreshes its owner.
                     case .kanban:
                         applyKanbanFilters()
                     case .officePreview:
@@ -663,7 +718,7 @@ extension WorkspaceActivitySidebar {
                 }
                 .onChange(of: model.runtimeConfiguration) { _, _ in
                     guard hostVisible, selectedMode == .quota else { return }
-                    control.refreshProviderQuota()
+                    for source in visibleReportSources { source.control.refreshProviderQuota() }
                 }
                 .onChange(of: model.observedKanbanTaskRevision) { _, _ in
                     guard hostVisible else { return }
@@ -676,18 +731,15 @@ extension WorkspaceActivitySidebar {
                         applyKanbanFilters(trigger: .background)
                     }
                 }
-                .task(id: selectedMode == .quota && hostVisible) {
+                .task(id: selectedMode == .quota && hostVisible ? visibleReportSources.map(\.id) : []) {
                     guard selectedMode == .quota, hostVisible else { return }
                     while !Task.isCancelled {
                         try? await Task.sleep(nanoseconds: 60_000_000_000)
                         guard !Task.isCancelled, selectedMode == .quota else { return }
-                        control.refreshProviderQuota()
+                        for source in visibleReportSources { source.control.refreshProviderQuota() }
                     }
                 }
-                .onChange(of: searchQuery) { _, query in
-                    guard selectedMode == .search else { return }
-                    control.search(query)
-                })
+        )
     }
 
     var modePicker: some View {
@@ -932,7 +984,7 @@ extension WorkspaceActivitySidebar {
 
     func select(_ mode: ControlTab) {
         if selectedMode == .integrations, mode != .integrations {
-            integrationsWorkspace.requestNavigation { applySelection(mode) }
+            selectedIntegrationsWorkspace.requestNavigation { applySelection(mode) }
         } else {
             applySelection(mode)
         }
@@ -950,9 +1002,9 @@ extension WorkspaceActivitySidebar {
         }
         if mode == .projects {
             control.refresh()
-            Task { await refreshRepository() }
+            if control.usesMacSources { Task { await refreshRepository() } }
         }
-        if mode == .search { control.search(searchQuery) }
+
         // Always derive the request from this surface's visible controls. A
         // direct refresh can retain the session filter set by Activity, then
         // make the global board look empty while active cards exist.

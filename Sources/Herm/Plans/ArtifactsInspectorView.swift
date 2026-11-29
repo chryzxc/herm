@@ -434,7 +434,7 @@ struct ArtifactsInspectorView: View {
                     if selectedRecord.kind == .interactive {
                         showsNarrowDetail = true
                     } else {
-                        open(selectedRecord.value)
+                        open(selectedRecord)
                     }
                 }
                 return .handled
@@ -486,7 +486,7 @@ struct ArtifactsInspectorView: View {
         .dockSelectionBackground(shape, active: isSelected, fill: Color.dockAccent.opacity(0.14), allowsInvert: false)
         .overlay(shape.stroke(isSelected ? Color.dockAccent.opacity(0.35) : Color.clear, lineWidth: DockLayout.outline))
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) { open(record.value) }
+        .onTapGesture(count: 2) { open(record) }
         .onTapGesture {
             selectedArtifactID = record.id
             isBrowserFocused = true
@@ -727,7 +727,7 @@ struct ArtifactsInspectorView: View {
                 Button(savedTools.isSaved(record) ? "Unsave" : "Save") { savedTools.toggleResource(record) }
                     .buttonStyle(.dockCompact)
                 Button {
-                    open(record.value)
+                    open(record)
                 } label: {
                     DockIconLabel(record.kind == .link ? "Open link" : "Open", icon: .arrowSquareOut)
                 }
@@ -778,7 +778,7 @@ struct ArtifactsInspectorView: View {
     private func artifactContextActions(_ record: ArtifactRecord) -> some View {
         if record.kind != .interactive {
             Button(savedTools.isSaved(record) ? "Unsave" : "Save") { savedTools.toggleResource(record) }
-            Button("Open") { open(record.value) }
+            Button("Open") { open(record) }
             Button("Copy \(record.kind == .link ? "Link" : "Path")") { copy(record.value) }
         }
         if isLocalFile(record) {
@@ -830,7 +830,9 @@ struct ArtifactsInspectorView: View {
 
     private func loadTextPreview(for record: ArtifactRecord) async {
         guard record.kind == .file, let url = artifactURL(record.value), url.isFileURL else { return }
-        let content = await Task.detached { ArtifactTextPreview.Content.load(url) }.value
+        let content = await ArtifactTextPreview.Content.load(
+            url, gatewayPath: record.value.hasPrefix("file://") ? url.path : record.value,
+            profileID: record.profileID, model: model)
         guard !Task.isCancelled else { return }
         if isMarkdown(record), case .text(let source, _) = content {
             let key = MarkdownMessageView.renderKey(for: source)
@@ -1037,7 +1039,7 @@ struct ArtifactsInspectorView: View {
                     .foregroundStyle(Color.dockMetadataText)
                 Spacer(minLength: 4)
                 artifactCopyAction(record.value)
-                artifactAction("Open") { open(record.value) }
+                artifactAction("Open") { open(record) }
             }
         }
         .dockPadding(10)
@@ -1051,7 +1053,7 @@ struct ArtifactsInspectorView: View {
 
     @ViewBuilder
     private func imagePreview(for record: ArtifactRecord, compact: Bool = false) -> some View {
-        if let url = artifactURL(record.value) {
+        if let url = artifactURL(record.value), model.sharesMacWorkspace || !url.isFileURL {
             ArtifactImagePreview(url: url, maximumPixelSize: compact ? 96 : 1_040) {
                 previewUnavailable(compact: compact)
             }
@@ -1105,7 +1107,7 @@ struct ArtifactsInspectorView: View {
                 .dockFont(.metadata, design: .monospaced)
                 .foregroundStyle(Color.dockMetadataText)
             artifactCopyAction(record.value)
-            artifactAction("Open") { open(record.value) }
+            artifactAction("Open") { open(record) }
         }
         .dockPadding(10)
         .background(
@@ -1191,13 +1193,21 @@ struct ArtifactsInspectorView: View {
         NSPasteboard.general.setString(value, forType: .string)
     }
 
-    private func open(_ value: String) { ArtifactOpener.open(value) }
+    private func open(_ record: ArtifactRecord) {
+        if !model.sharesMacWorkspace, artifactURL(record.value)?.isFileURL == true {
+            selectedArtifactID = record.id
+            showsNarrowDetail = true
+        } else {
+            ArtifactOpener.open(record.value)
+        }
+    }
 
     private func isLocalFile(_ record: ArtifactRecord) -> Bool {
-        ArtifactActionPresentation.make(
-            record: record,
-            hasSourceSession: sourceSession(for: record) != nil
-        ).canRevealInFinder && artifactURL(record.value)?.isFileURL == true
+        model.sharesMacWorkspace
+            && ArtifactActionPresentation.make(
+                record: record,
+                hasSourceSession: sourceSession(for: record) != nil
+            ).canRevealInFinder && artifactURL(record.value)?.isFileURL == true
     }
 
     private func reveal(_ value: String) { ArtifactOpener.reveal(value) }
@@ -1404,6 +1414,16 @@ struct ArtifactTextPreview: Equatable {
         case missing
 
         static let limit = 48_000
+
+        @MainActor
+        static func load(_ url: URL, gatewayPath: String, profileID: String?, model: DockModel) async -> Self {
+            if model.sharesMacWorkspace { return await Task.detached { load(url) }.value }
+            let rpc = HermesControlRPC(client: model.controlRPCClient)
+            guard let text = try? await rpc.gatewayTextFile(path: gatewayPath, profileID: profileID) else {
+                return .missing
+            }
+            return decode(Data(text.utf8))
+        }
 
         static func load(_ url: URL) -> Self {
             guard let handle = try? FileHandle(forReadingFrom: url) else { return .missing }

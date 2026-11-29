@@ -56,7 +56,8 @@ struct DirectBotRoutingTests {
         model.draft = "@ne"
         controller.configure(
             model: model, botMode: BotModeModel(), text: { model.draft },
-            apply: { text, _ in model.draft = text }, onBotSelected: { model.composer.selectBot($0, range: $1) })
+            apply: { text, _ in model.draft = text },
+            onBotSelected: { model.composer.selectBot($0.bot, range: $0.range) })
         controller.update(for: model.draft, caret: model.draft.utf16.count)
         let items = ComposerCompletion.mentionResult(
             from: ["items": [["text": "@Nexus"]]],
@@ -92,7 +93,7 @@ struct DirectBotRoutingTests {
         let controller = ComposerCompletionController()
         controller.configure(
             model: model, botMode: bots, text: { model.draft }, apply: { text, _ in model.draft = text },
-            onBotSelected: { model.composer.selectBot($0, range: $1) })
+            onBotSelected: { model.composer.selectBot($0.bot, range: $0.range) })
         model.draft = "@default"
         controller.update(for: model.draft, caret: model.draft.utf16.count)
 
@@ -111,7 +112,7 @@ struct DirectBotRoutingTests {
         let controller = ComposerCompletionController()
         controller.configure(
             model: model, botMode: BotModeModel(), text: { model.draft }, apply: { text, _ in model.draft = text },
-            onBotSelected: { model.composer.selectBot($0, range: $1) })
+            onBotSelected: { model.composer.selectBot($0.bot, range: $0.range) })
         model.draft = "@default and @ne hey"
         controller.update(for: model.draft, caret: 16)
         controller.accept(ComposerCompletionItem(text: "@default", display: "Nexus", meta: "", group: "", bot: nexus))

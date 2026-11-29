@@ -1,14 +1,24 @@
 import CryptoKit
 import Foundation
 
+@MainActor
+protocol GatewaySSHConnecting: AnyObject {
+    var isRunning: Bool { get }
+    func connect(_ settings: GatewayConnectionSettings) async throws -> (URL, String)
+    func close()
+    func closeAndWait() async throws
+}
+
 /// Runs Desktop's bundled Electron-free lifecycle; secrets travel through private pipes.
 @MainActor
-final class GatewaySSHBridge {
+final class GatewaySSHBridge: GatewaySSHConnecting {
     private var process: Process?
+    private var retiringProcess: Process?
     private var input: FileHandle?
     private var output = Data()
     private var pending: CheckedContinuation<(URL, String), Error>?
     private var timeout: Task<Void, Never>?
+    var isRunning: Bool { process?.isRunning == true }
 
     static func ownershipID(_ id: String) -> String {
         SHA256.hash(data: Data(("herm:" + id).utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
@@ -61,8 +71,9 @@ final class GatewaySSHBridge {
             close()
             throw error
         }
+        let target = settings.sshDestination
         let config: [String: Any] = [
-            "host": settings.sshHost, "user": settings.sshUser, "port": settings.sshPort,
+            "host": target.host, "user": target.user, "port": target.port,
             "keyPath": NSString(string: settings.sshKeyPath).expandingTildeInPath,
             "remoteHermesPath": settings.remoteHermesPath, "remoteProfile": settings.remoteProfile,
             "ownershipId": Self.ownershipID(settings.id),
@@ -141,10 +152,26 @@ final class GatewaySSHBridge {
         input = nil
         guard let process else { return }
         self.process = nil
+        retiringProcess = process
         // EOF asks the helper to verify and stop only its owned remote backend.
         Task {
             try? await Task.sleep(for: .seconds(20))
             if process.isRunning { process.terminate() }
         }
+    }
+
+    func closeAndWait() async throws {
+        close()
+        guard let retiringProcess else { return }
+        // Both helpers would use the same saved ownership ID. Let the old
+        // helper finish cleanup before a replacement can reuse that ID.
+        let deadline = ContinuousClock.now + .seconds(24)
+        while retiringProcess.isRunning, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard !retiringProcess.isRunning else {
+            throw GatewayConnectionError.unavailable("The old SSH tunnel is still closing. Try reconnecting again.")
+        }
+        self.retiringProcess = nil
     }
 }

@@ -156,26 +156,26 @@ struct RemoteProviderAvailabilityTests {
         #expect(control.reportedProviderQuotas == [remote])
     }
 
-    @Test func remoteBackendKeepsIndependentLocalReaders() {
+    @Test func remoteBackendDoesNotReadMacQuotaAccounts() {
         #expect(ProviderBackendAvailability(isLocalBackend: true).allowsLocalAuth)
         #expect(!ProviderBackendAvailability(isLocalBackend: false).allowsLocalAuth)
-        #expect(ControlCenterModel.quotaReaderIDs(isLocalBackend: false, only: nil) == ["claude", "antigravity"])
+        #expect(ControlCenterModel.quotaReaderIDs(isLocalBackend: false, only: nil).isEmpty)
         #expect(
-            ControlCenterModel.quotaReaderIDs(isLocalBackend: false, only: ["codex-hermes", "claude"]) == ["claude"])
+            ControlCenterModel.quotaReaderIDs(isLocalBackend: false, only: ["codex-hermes", "claude"]).isEmpty)
         #expect(
             ControlCenterModel.quotaReaderIDs(isLocalBackend: true, only: ["codex-hermes", "claude"]) == [
                 "codex-hermes", "claude",
             ])
     }
 
-    @Test func remoteLoginDistinguishesLocalClaudeFromHermes() {
-        #expect(ProviderBackendAvailability(isLocalBackend: false).allowsLogin(for: QuotaProviderCatalog.claude))
+    @Test func remoteLoginNeverStartsMacProviderAuthentication() {
+        #expect(!ProviderBackendAvailability(isLocalBackend: false).allowsLogin(for: QuotaProviderCatalog.claude))
         #expect(!ProviderBackendAvailability(isLocalBackend: false).allowsLogin(for: QuotaProviderCatalog.codexHermes))
         #expect(ProviderBackendAvailability(isLocalBackend: true).allowsLogin(for: QuotaProviderCatalog.codexHermes))
     }
 
     @Test(arguments: [false, true])
-    func remoteRefreshRetainsLocalSnapshotsAndClearsHermes(quiet: Bool) {
+    func remoteRefreshClearsMacSnapshots(quiet: Bool) {
         let control = ControlCenterModel()
         let local = ProviderQuotaSnapshot(
             provider: "claude", displayName: "Claude", model: nil, updatedAt: .now, windows: [], safeDetail: nil)
@@ -186,9 +186,9 @@ struct RemoteProviderAvailabilityTests {
         control.providerQuotaFreshness.checkedAt = ["claude": .now, "codex": .now]
         control.hermesActiveCredentialKeys = ["openai-codex/a"]
         control.refreshProviderQuota(only: [], quiet: quiet, isLocalBackend: false)
-        #expect(control.reportedProviderQuotas.map(\.provider) == ["claude"])
-        #expect(control.providerQuotas.map(\.provider) == ["claude"])
-        #expect(control.providerQuotaFreshness.checkedAt["claude"] != nil)
+        #expect(control.reportedProviderQuotas.isEmpty)
+        #expect(control.providerQuotas.isEmpty)
+        #expect(control.providerQuotaFreshness.checkedAt["claude"] == nil)
         #expect(control.providerQuotaFreshness.checkedAt["codex"] == nil)
         #expect(control.hermesActiveCredentialKeys.isEmpty)
     }

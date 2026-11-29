@@ -12,6 +12,7 @@ struct DockMenu<Label: View, Content: View>: View {
     private let content: Content
     private let label: Label
     private let outlined: Bool
+    private let primary: Bool
     private let tile: Bool
     private let anchor: PopoverAttachmentAnchor
     @State private var isOpen = false
@@ -23,10 +24,12 @@ struct DockMenu<Label: View, Content: View>: View {
     /// `anchor` pins where the popover attaches; a label whose width changes should pass a fixed edge so the popover stays put.
     /// `tile` draws a nested menu as a grid cell (no disclosure caret), for pickers laid out in a grid.
     init(
-        outlined: Bool = false, tile: Bool = false, anchor: PopoverAttachmentAnchor = .rect(.bounds),
+        outlined: Bool = false, primary: Bool = false, tile: Bool = false,
+        anchor: PopoverAttachmentAnchor = .rect(.bounds),
         @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label
     ) {
         self.outlined = outlined
+        self.primary = primary
         self.tile = tile
         self.anchor = anchor
         self.content = content()
@@ -69,6 +72,8 @@ struct DockMenu<Label: View, Content: View>: View {
             }
             .buttonStyle(.plain)
             .onHover { isHovered = $0 }
+        } else if primary {
+            actionButton.buttonStyle(.dockPrimary)
         } else if outlined {
             actionButton.buttonStyle(.dockSecondary)
         } else {

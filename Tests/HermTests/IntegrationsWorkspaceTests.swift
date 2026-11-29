@@ -230,6 +230,54 @@ struct IntegrationsWorkspaceTests {
         #expect(WorkflowIntegrationView.isAccountAction("Disconnect"))
         #expect(!WorkflowIntegrationView.isAccountAction("Remove server"))
     }
+    @Test func mainNavigationGuardsTheSelectedRemoteEditor() {
+        let navigation = SessionNavigationState()
+        let launch = navigation.integrations(client: IntegrationsFixture(), store: store())
+        let remote = IntegrationsWorkspaceState(client: IntegrationsFixture(), store: store())
+        navigation.integrationGatewayID = "linux"
+        remote.isDirty = true
+        var left = false
+        let resolve: (String) -> IntegrationsWorkspaceState? = { $0 == "linux" ? remote : nil }
+
+        navigation.requestLeavingIntegrations(resolveGateway: resolve) { left = true }
+        #expect(!left && remote.showsLeaveConfirmation && !launch.showsLeaveConfirmation)
+        remote.keepEditing()
+        #expect(remote.isDirty && !left)
+
+        navigation.requestLeavingIntegrations(resolveGateway: resolve) { left = true }
+        remote.discardAndLeave()
+        #expect(left && !remote.isDirty)
+    }
+
+    @Test func gatewaySwitchGuardsDirtyEditsAndReadsOnlyTheNewOwner() async {
+        let local = IntegrationsFixture()
+        let remote = IntegrationsFixture()
+        let main = IntegrationsWorkspaceState(client: local, store: store())
+        let ssh = IntegrationsWorkspaceState(client: remote, store: store())
+        main.selectCategory(.messaging)
+        await main.useProfile("same")
+        await ssh.useProfile("same")
+        let previousLocalCalls = local.calls
+        let previousRemoteCalls = remote.calls
+
+        var selected = main
+        main.isDirty = true
+        main.requestGatewayChange(to: ssh) { selected = ssh }
+        #expect(selected === main)
+        #expect(main.showsLeaveConfirmation)
+        #expect(local.calls == previousLocalCalls && remote.calls == previousRemoteCalls)
+        main.discardAndLeave()
+        #expect(selected === ssh)
+        #expect(ssh.category == .messaging)
+        #expect(ssh.profileID == "same")
+        await selected.load()
+        #expect(local.calls == previousLocalCalls)
+        #expect(remote.calls.dropFirst(previousRemoteCalls.count) == ["/api/messaging/platforms?profile=same"])
+
+        ssh.currentBrowsing.search = "remote only"
+        #expect(main.currentBrowsing.search.isEmpty)
+    }
+
     @Test func failedReadsRetainStaleInventoryAndFailedSavesRemainRetryable() async throws {
         let client = IntegrationsFixture()
         let state = IntegrationsWorkspaceState(client: client, store: store())
@@ -405,11 +453,31 @@ struct IntegrationsWorkspaceTests {
         }
     }
 
+    @Test func renderGatewayAndProfileControlsTogether() async throws {
+        guard let path = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
+        let client = IntegrationsFixture()
+        client.richInventory = true
+        let remote = IntegrationsWorkspaceState(client: client, store: store())
+        remote.selectCategory(.messaging)
+        await remote.load()
+        let picker = GatewayPagePicker(
+            options: [
+                .init(id: nil, name: "Macbook", isLocal: true),
+                .init(id: "ssh", name: "Home Linux"),
+            ], selection: .constant("ssh"))
+        let directory = URL(fileURLWithPath: path)
+        try await capture(remote, width: 500, directory: directory, name: "integrations-gateway-500", picker: picker)
+        try await capture(
+            remote, width: 1120, directory: directory, name: "integrations-gateway-1120", dark: true, picker: picker)
+    }
+
     private func capture(
-        _ state: IntegrationsWorkspaceState, width: CGFloat, directory: URL, name: String, dark: Bool = false
+        _ state: IntegrationsWorkspaceState, width: CGFloat, directory: URL, name: String, dark: Bool = false,
+        picker: GatewayPagePicker? = nil
     ) async throws {
         let host = NSHostingView(
-            rootView: IntegrationsWorkspaceView(state: state).environment(\.colorScheme, dark ? .dark : .light))
+            rootView: IntegrationsWorkspaceView(state: state, gatewayPicker: picker)
+                .environment(\.colorScheme, dark ? .dark : .light))
         host.frame = CGRect(x: 0, y: 0, width: width, height: 720)
         host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         host.layoutSubtreeIfNeeded()

@@ -1,0 +1,118 @@
+import SwiftUI
+
+/// Changes the read/write owner of a page without switching any connection.
+struct GatewayPagePicker: View {
+    struct Option: Equatable {
+        let id: String?
+        let name: String
+        var isLocal = false
+        var isAll = false
+
+        static var all: Self { .init(id: nil, name: "All", isAll: true) }
+
+        var icon: Ph {
+            if isAll { return .stack }
+            return isLocal ? .desktop : .globe
+        }
+
+        var title: String { isAll ? "All gateways" : name }
+    }
+
+    let options: [Option]
+    @Binding var selection: String?
+
+    private var currentOption: Option? { options.first { $0.id == selection } ?? options.first }
+    private var filterHelp: String {
+        currentOption.map { "Filter by gateway · \($0.title)" } ?? "Filter by gateway"
+    }
+
+    var body: some View {
+        DockMenuPicker(
+            title: currentOption?.title ?? "Gateway", selection: $selection,
+            leading: currentOption.map { AnyView(gatewayIcon($0)) }, maxTitleWidth: 138
+        ) {
+            optionRows
+        }
+        .help(filterHelp)
+        .accessibilityLabel("Filter by gateway")
+        .accessibilityValue(currentOption?.title ?? "")
+    }
+
+    var filterButton: some View {
+        DockMenu {
+            DockMenuChoices(selection: $selection) { optionRows }
+        } label: {
+            DockIconButtonLabel(icon: .funnelSimple, isProminent: selection != nil)
+        }
+        .fixedSize()
+        .help(filterHelp)
+        .accessibilityLabel("Filter by gateway")
+        .accessibilityValue(currentOption?.title ?? "")
+    }
+
+    private var optionRows: some View {
+        ForEach(options, id: \.id) {
+            DockMenuOption($0.title, value: $0.id, leading: AnyView(gatewayIcon($0)))
+        }
+    }
+
+    private func gatewayIcon(_ option: Option) -> some View {
+        DockIcon(option.icon, size: 13, color: .dockSecondaryText)
+    }
+}
+
+extension ControlTab {
+    var usesGatewayScope: Bool {
+        switch self {
+        case .usage, .quota, .automations, .kanban, .projects, .search, .calendar, .bots: true
+        case .changes, .officePreview, .core, .integrations: false
+        }
+    }
+}
+
+/// Each report section owns its data and account actions, even for identical provider names.
+struct GatewayReportSource: Identifiable {
+    let id: String
+    let name: String
+    let control: ControlCenterModel
+
+    @MainActor var option: GatewayPagePicker.Option {
+        .init(id: id, name: name, isLocal: control.usesMacSources)
+    }
+
+    static func visible(_ sources: [Self], selection: String?) -> [Self] {
+        guard let selected = sources.first(where: { $0.id == selection }) else { return sources }
+        return [selected]
+    }
+
+    @MainActor static func macControl(in sources: [Self], fallback: ControlCenterModel) -> ControlCenterModel? {
+        if sources.isEmpty { return fallback.usesMacSources ? fallback : nil }
+        return sources.first(where: { $0.control.usesMacSources })?.control
+    }
+}
+
+struct GatewayReportSection<Content: View>: View {
+    let control: ControlCenterModel
+    let title: String?
+    @ViewBuilder let content: (ControlCenterModel) -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title { DockSectionLabel(title: title) }
+            content(control)
+        }
+    }
+}
+
+struct GatewaySearchResults<Content: View>: View {
+    let control: ControlCenterModel
+    @ViewBuilder let content: ([ControlSearchResult], Bool) -> Content
+    @State private var results: [ControlSearchResult] = []
+    @State private var searching = false
+
+    var body: some View {
+        content(results, searching)
+            .onReceive(control.$searchResults.removeDuplicates()) { results = $0 }
+            .onReceive(control.$isSearching.removeDuplicates()) { searching = $0 }
+    }
+}

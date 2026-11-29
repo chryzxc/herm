@@ -1,0 +1,569 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import Herm
+
+@MainActor
+struct GatewayPageLayoutTests {
+    @Test func allScopeCannotBeConfusedWithAGatewayCalledAll() {
+        let namedAll = GatewayPagePicker.Option(id: nil, name: "All", isLocal: true)
+        #expect(namedAll.title == "All")
+        #expect(namedAll.icon == .desktop)
+        #expect(GatewayPagePicker.Option.all.title == "All gateways")
+        #expect(GatewayPagePicker.Option.all.icon == .stack)
+    }
+
+    @Test func renderTheSharedBotPickerForContextDestinations() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
+        let bot = BotSummary(
+            id: "default", name: "Nexus", title: nil, description: nil, model: nil,
+            isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
+            isHidden: false, hasAvatar: false, isDefault: true)
+        let choices = [
+            BotChatChoice(bot: bot, avatar: nil, gatewayName: "Macbook", isLocal: true),
+            BotChatChoice(bot: bot, avatar: nil, gatewayID: "linux", gatewayName: "Home Linux"),
+        ]
+        let view = VStack {
+            DockMenuPanel(content: BotChatPickerRows(choices: choices) { _ in }.frame(width: 248))
+            Spacer()
+        }.dockPadding(12)
+        try await Self.capture(view, width: 290, file: "context-bot-picker", directory: directory)
+    }
+
+    @Test func identicalTaskAndProviderIDsOnDifferentGatewaysRemainDistinct() {
+        let (sources, runtimes) = Self.sources()
+        defer { for runtime in runtimes { runtime.shutdown() } }
+        let first = sources[0]
+        let second = sources[1]
+        let task = first.control.globalKanbanTasks[0]
+        #expect(
+            GatewayKanbanBoard.scopedID(source: first, task: task)
+                != GatewayKanbanBoard.scopedID(source: second, task: task))
+        let snapshot = first.control.providerQuotas[0]
+        let mac = QuotaGatewayReading(gatewayID: first.id, gatewayName: first.name, snapshot: snapshot)
+        let linux = QuotaGatewayReading(gatewayID: second.id, gatewayName: second.name, snapshot: snapshot)
+        #expect(mac.id != linux.id)
+        #expect(mac.summarySnapshot.displayName == "Codex · Macbook")
+        #expect(linux.summarySnapshot.displayName == "Codex · Home Linux")
+    }
+
+    @Test func quotaLayoutReservesColumnsOnlyForActualAccountsAndWindows() {
+        let compact = QuotaWorkspaceLayout(width: 699)
+        let regular = QuotaWorkspaceLayout(width: 700)
+        let wide = QuotaWorkspaceLayout(width: 1076)
+        #expect(compact.stacksOverview)
+        #expect(!regular.stacksOverview)
+        #expect(QuotaWorkspaceLayout(width: 1075).combinedProviderColumns(count: 4) == 1)
+        #expect(compact.combinedProviderColumns(count: 4) == 1)
+        #expect(regular.combinedProviderColumns(count: 4) == 1)
+        #expect(wide.combinedProviderColumns(count: 1) == 1)
+        #expect(wide.combinedProviderColumns(count: 4) == 2)
+        #expect(wide.windowColumns(count: 1, providerColumns: 2) == 1)
+        #expect(wide.windowColumns(count: 3, providerColumns: 2) == 2)
+        #expect(wide.windowColumns(count: 3, providerColumns: 1) == 3)
+    }
+
+    @Test func managementRosterKeepsDuplicateBotIDsOnTheirOwnGateway() async throws {
+        let names = ["Macbook", "Home Linux"]
+        let sources = names.enumerated().map { index, name in
+            var settings = GatewayConnectionSettings()
+            settings.name = name
+            settings.mode = index == 0 ? .local : .ssh
+            let client = SettingsLayoutGatewayRPC(botNames: ["Nexus", index == 0 ? "Forge" : "Scout"])
+            let runtime = DockModel(loadArchives: false, rpcClient: client, secondaryGatewaySettings: settings)
+            runtime.isHermesConnected = true
+            runtime.botMode.bind(to: client, capabilityAvailable: true)
+            return BotRosterSource(
+                option: .init(id: settings.id, name: name, isLocal: index == 0), runtime: runtime)
+        }
+        defer { for source in sources { source.runtime.shutdown() } }
+        for source in sources { await source.bots.refreshNow(force: true) }
+        let sameName = try sources.map { source in
+            let bot = try #require(source.bots.bots.first { $0.name == "Nexus" })
+            return BotRosterEntry(source: source, bot: bot)
+        }
+        #expect(sameName[0].bot.id == sameName[1].bot.id)
+        #expect(sameName[0].id != sameName[1].id)
+        #expect(sameName.filter { $0.matches("Linux") }.map { $0.source.option.name } == ["Home Linux"])
+        #expect(BotRosterSource.visible(sources, selection: nil).count == 2)
+        #expect(BotRosterSource.visible(sources, selection: sources[1].id).first?.runtime === sources[1].runtime)
+
+        guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
+        let view = DockExpandedPage(
+            title: "Bots", subtitle: "Create, edit, and remove bots", showsClose: false, close: {},
+            trailing: { EmptyView() },
+            content: { BotRosterPage(sources: sources, onOpenChat: { _, _ in }, onOpenRecentSession: { _, _, _ in }) }
+        )
+        for width in [500, 1120] {
+            try await Self.capture(view, width: width, file: "gateway-bot-roster-\(width)", directory: directory)
+        }
+    }
+
+    @Test func renderCombinedGatewayPagesAtDesktopWidths() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
+        let (sources, runtimes) = Self.sources()
+        defer { for runtime in runtimes { runtime.shutdown() } }
+        let picker = GatewayPagePicker(
+            options: [.all] + sources.map(\.option),
+            selection: .constant(nil))
+        for width in [860, 1440] {
+            let kanban = VStack(spacing: 0) {
+                DockPageHeader(title: "Kanban", subtitle: "Tasks across active gateways", trailing: { picker })
+                GatewayKanbanBoard(sources: sources, onOpen: { _, _ in })
+                    .dockPadding(.horizontal, 16)
+                    .dockPadding(.bottom, 12)
+            }
+            try await Self.capture(kanban, width: width, file: "kanban-\(width)", directory: directory)
+        }
+        for width in [460, 860, 1440] {
+            let quota = VStack(spacing: 0) {
+                DockPageHeader(title: "Quota", subtitle: "Provider capacity", trailing: { picker })
+                ScrollView {
+                    QuotaWorkspaceView(control: sources[0].control, combinedSources: sources)
+                        .dockPadding(.horizontal, 16)
+                }
+            }
+            try await Self.capture(
+                quota, width: width, file: "quota-\(width)", directory: directory,
+                settleFor: .milliseconds(650))
+        }
+    }
+
+    @Test func renderBotGatewaySectionsWithEitherGatewayActive() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
+        let suite = "GatewayPageLayoutTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let local = BotModeModel(defaults: defaults, publishesGlobalMentions: false)
+        let remote = BotModeModel(defaults: defaults, publishesGlobalMentions: false)
+        local.bind(to: SettingsLayoutGatewayRPC(botNames: ["Nexus", "Forge"]), capabilityAvailable: true)
+        remote.bind(to: SettingsLayoutGatewayRPC(botNames: ["Scout"]), capabilityAvailable: true)
+        await local.refreshNow(force: true)
+        await remote.refreshNow(force: true)
+        try #require(local.visibleBots.count == 2 && remote.visibleBots.count == 1)
+        let mac = GatewayBotListSource(gatewayID: nil, name: "Macbook", isLocal: true, bots: local)
+        let linux = GatewayBotListSource(gatewayID: "linux", name: "Home Linux", isLocal: false, bots: remote)
+        let picker = GatewayPagePicker(
+            options: [
+                .all, .init(id: "mac", name: mac.name, isLocal: true), .init(id: linux.id, name: linux.name),
+            ], selection: .constant(nil))
+        for (active, peer, width) in [(linux, mac, 320), (mac, linux, 365)] {
+            let list = BotChatsPage(
+                bots: active.bots, groups: active.bots.groupChats, activeBotID: active.bots.visibleBots.first?.id,
+                style: DockThemePalette(theme: .slate), usesWindowChrome: false, openRoomID: .constant(""),
+                isCreatingBot: .constant(false), isCollapsed: .constant(false), onShowSessions: {}, onOpen: { _ in },
+                sessionPanes: SessionPaneStore(), folders: active.bots.folders, gatewayPicker: picker,
+                activeGateway: active, peerGateways: [peer]
+            ).environment(\.dockHostVisible, false)
+            try await Self.capture(list, width: width, file: "bot-gateways-\(width)", directory: directory)
+        }
+    }
+
+    @Test func renderSharedMentionPickerWithDuplicateHandles() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
+        let bot = BotSummary(
+            id: "default", name: "Nexus", title: "Developer", description: "Works on repository tasks",
+            model: nil, isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
+            isHidden: false, hasAvatar: false, isDefault: true)
+        let items =
+            ComposerCompletionController.botRows(
+                [bot], query: "default", gatewayLabel: "Macbook", isLocalGateway: true)
+            + ComposerCompletionController.botRows(
+                [bot], query: "default", gatewayLabel: "Home Linux",
+                peerGateway: .init(id: "linux", name: "Home Linux"))
+        for width in [340, 580] {
+            let view = VStack {
+                ComposerCompletionPopover(
+                    trigger: .mention("@default"), items: items, selectedIndex: 1,
+                    notice: "Only this request is sent to Home Linux. Replies appear in the Bot’s chat.",
+                    onSelect: { _ in })
+                Spacer()
+            }
+            .dockPadding(12)
+            try await Self.capture(view, width: width, file: "mentions-\(width)", directory: directory)
+        }
+    }
+
+    @Test func renderGatewaySettingsWithActiveAndInactiveConnections() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
+        let suite = "GatewayPageLayoutTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let savedStore = GatewayConnectionStore(defaults: defaults, environment: [:])
+        var settings = savedStore.launchSettings
+        settings.name = "Macbook"
+        try await savedStore.save(settings, token: "")
+        let store = GatewayConnectionStore(defaults: defaults, environment: [:])
+        let main = store.launchSettings
+        for (name, host) in [("Home Linux", "home.example"), ("Staging gateway", "staging.example")] {
+            var ssh = GatewayConnectionSettings()
+            ssh.mode = .ssh
+            ssh.name = name
+            ssh.sshHost = host
+            let saved = try await store.saveAlongside(ssh, token: "")
+            if name == "Staging gateway" { _ = try store.setEnabled(saved, enabled: false) }
+        }
+        let rpc = SettingsLayoutGatewayRPC()
+        let runtime = DockModel(loadArchives: false, rpcClient: rpc, secondaryGatewaySettings: main)
+        runtime.isHermesConnected = true
+        let workspaces = GatewayWorkspaces { settings in
+            let workspace = SecondaryGatewayWorkspace(settings: settings, client: rpc)
+            workspace.model.isHermesConnected = true
+            return workspace
+        }
+        workspaces.start(store: store, primaryModel: runtime)
+        defer {
+            workspaces.stop()
+            runtime.shutdown()
+        }
+        for width in [560, 860] {
+            let view = ScrollView {
+                GatewayConnectionSettingsView(store: store, workspaces: workspaces, primaryRuntime: runtime) {}
+                    .dockPadding(16)
+            }
+            try await Self.capture(view, width: width, file: "settings-\(width)", directory: directory)
+            if width == 560 {
+                try await Self.capture(
+                    view, width: width, file: "settings-light-\(width)", directory: directory, light: true)
+            }
+        }
+    }
+
+    @Test func renderMixedGatewayChatWithTheSharedInspector() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
+        let suite = "GatewayPageLayoutTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = GatewayConnectionStore(defaults: defaults, environment: [:])
+        var remote = GatewayConnectionSettings()
+        remote.mode = .ssh
+        remote.name = "Home Linux"
+        remote.sshHost = "home.example"
+        remote = try await settings.saveAlongside(remote, token: "")
+        let primary = DockModel(
+            defaults: defaults, initialSessionID: "fixture", loadArchives: false,
+            rpcClient: SettingsLayoutGatewayRPC())
+        primary.currentSessionTitle = "Mac project notes"
+        primary.isHermesConnected = true
+        let workspaces = GatewayWorkspaces { settings in
+            let workspace = SecondaryGatewayWorkspace(settings: settings, client: SettingsLayoutGatewayRPC())
+            workspace.model.isHermesConnected = true
+            return workspace
+        }
+        workspaces.start(store: settings, primaryModel: primary)
+        let workspace = try #require(workspaces.workspace(remote.id))
+        let panes = SessionPaneStore.shared
+        let previousRuntime = panes.runtime
+        let previousResolver = panes.gatewayRuntime
+        panes.runtime = primary
+        panes.gatewayRuntime = { [weak workspaces] in workspaces?.paneRuntime($0) }
+        defer {
+            panes.closeAll()
+            panes.runtime = previousRuntime
+            panes.gatewayRuntime = previousResolver
+            workspaces.stop()
+            primary.shutdown()
+        }
+
+        let destination = QuickDestination(
+            profileID: "default", sessionID: "fixture", title: "Linux project notes", gatewayID: workspace.id)
+        panes.open(destination, target: .tab(0))
+        let tab = try #require(panes.activePanel)
+        await tab.chat.conversation?.sessionResumeTask?.value
+        let popover = DockPopover(
+            workspaceModel: primary, panelPresentation: DockPanelPresentation(),
+            controlCenter: ControlCenterModel(), botMode: primary.botMode,
+            isWorkspaceManuallyExpanded: true, gatewayWorkspaces: workspaces)
+        for width in [860, 1220] {
+            try await Self.capture(
+                popover.desktopTrailingWorkspace, width: width,
+                file: "mixed-chat-inspector-\(width)", directory: directory)
+        }
+        panes.closeAll()
+        panes.open(destination, target: .newPanel(1))
+        let split = try #require(panes.panels.last)
+        await split.chat.conversation?.sessionResumeTask?.value
+        panes.activate(try #require(destination.paneID), in: split.id)
+        try await Self.capture(
+            popover.desktopTrailingWorkspace, width: 1220, file: "mixed-chat-columns", directory: directory)
+
+        workspace.open(try #require(destination.session))
+        await workspace.model.sessionResumeTask?.value
+        let remotePopover = DockPopover(
+            workspaceModel: primary, panelPresentation: DockPanelPresentation(),
+            controlCenter: ControlCenterModel(), botMode: primary.botMode,
+            gatewayWorkspaces: workspaces, fullscreenSurface: .gatewayChat(workspace.id))
+        try await Self.capture(
+            remotePopover.desktopTrailingWorkspace, width: 860, file: "remote-chat-toolbar",
+            directory: directory, light: true)
+    }
+
+    @Test func renderSessionsWithAllGatewaysAndOneGateway() async throws {
+        let navigation = SessionNavigationState()
+        navigation.selectSession("fixture")
+        guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else {
+            navigation.sidebarGatewayID = "linux"
+            #expect(navigation.selectedSessionID == "fixture")
+            return
+        }
+        let suite = "GatewaySidebarLayout." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = GatewayConnectionStore(defaults: defaults, environment: [:])
+        var remote = GatewayConnectionSettings()
+        remote.mode = .ssh
+        remote.name = "Home Linux"
+        remote.sshHost = "home.example"
+        remote = try await settings.saveAlongside(remote, token: "")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let primary = DockModel(
+            defaults: defaults, loadArchives: false, rpcClient: SettingsLayoutGatewayRPC(),
+            messagePinStore: MessagePinStore(fileURL: root.appendingPathComponent("pins.json")))
+        primary.messagePinStore.save([.init(rowID: 12, uid: nil, role: "user")], profile: nil, sessionID: "fixture")
+        let workspaces = GatewayWorkspaces { config in
+            let gateway = SecondaryGatewayWorkspace(
+                settings: config, client: SettingsLayoutGatewayRPC(hasSavedChat: true, projectPath: "/srv/Agent setup"))
+            gateway.model.isHermesConnected = true
+            return gateway
+        }
+        workspaces.start(store: settings, primaryModel: primary)
+        defer {
+            workspaces.stop()
+            primary.shutdown()
+        }
+        let workspace = try #require(workspaces.workspace(remote.id))
+        let deadline = ContinuousClock.now + .seconds(3)
+        while workspace.isRefreshing && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(workspace.sessions.count == 1)
+        #expect(workspace.projects.map(\.name) == ["/srv/Agent setup"])
+        let themes = DockThemeStore(defaults: defaults)
+        themes.selectedThemeID = .warmLight
+        let store = WorkspaceStore(
+            fileURL: root.appendingPathComponent("workspace.json"), profilePickerDefaults: defaults)
+        let control = ControlCenterModel(presentationDefaults: defaults)
+        let sidebar = SessionNavQueue(
+            model: primary, botMode: primary.botMode, workspaceStore: store, controlCenter: control,
+            agentUpdateService: HermesUpdateService.shared, navigationState: navigation, dockThemeStore: themes,
+            sessionPendingDeletion: .constant(nil), activeSessionID: "fixture", activeGlobalTab: nil,
+            isArtifactsActive: false, isBotsActive: false, isPullRequestsActive: false, isIssuesActive: false,
+            onNewConversation: {}, onSelectSession: { _ in }, gatewayWorkspaces: workspaces,
+            onSelectTask: { _ in }, onOpenGlobal: { _ in }, onOpenArtifacts: {}, onOpenBots: {},
+            onOpenBotChat: { _, _ in }, onOpenPullRequests: {}, onOpenIssues: {},
+            onShowBots: {}, showsFullscreenToggle: false, isFullscreen: false,
+            onFullscreenToggle: {}, onSelectProfile: { _ in }, isDockedWindow: true
+        )
+        .defaultAppStorage(defaults)
+        .environment(\.dockHostVisible, false)
+        try await Self.capture(sidebar, width: 360, file: "sessions-all-gateways", directory: directory, light: true)
+        navigation.sidebarGatewayID = remote.id
+        #expect(navigation.selectedSessionID == "fixture")
+        try await Self.capture(sidebar, width: 340, file: "sessions-home-linux", directory: directory, light: true)
+        navigation.sidebarGatewayID = nil
+        workspace.model.isHermesConnected = false
+        #expect(workspace.issue != nil)
+        try await Self.capture(sidebar, width: 360, file: "sessions-gateway-offline", directory: directory)
+    }
+
+    @Test func renderGatewayAPIServerSetup() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
+        let target = GatewayAPIServerTarget(
+            name: "Macbook", client: SettingsLayoutGatewayRPC(advertisesAPIServer: true), isCurrent: { true })
+        for light in [false, true] {
+            try await Self.capture(
+                GatewayAPIServerSetupSheet(target: target), width: 460,
+                file: "gateway-api-server-\(light ? "light" : "dark")", directory: directory, light: light)
+        }
+    }
+
+    @Test func renderGatewayRecoveryInTheRailPopoverAndChatsSidebar() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
+        var settings = GatewayConnectionSettings()
+        settings.mode = .ssh
+        settings.sshHost = "gateway.example"
+        settings.name = "Home Linux"
+        let down = SecondaryGatewayWorkspace(settings: settings, client: SettingsLayoutGatewayRPC(hasSavedChat: true))
+        down.model.isHermesConnected = true
+        settings.id = UUID().uuidString
+        settings.name = "Build machine"
+        let up = SecondaryGatewayWorkspace(settings: settings, client: SettingsLayoutGatewayRPC())
+        defer {
+            down.stop()
+            up.stop()
+        }
+        down.start()
+        up.start()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while (down.isRefreshing || up.isRefreshing) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(down.reachability == .connected)
+        #expect(down.sessions.count == 1)
+        down.model.isHermesConnected = false
+        #expect(down.reachability == .unavailable)
+        #expect(down.sessions.count == 1)
+        #expect(up.reachability == .connected)
+        let popup = VStack {
+            GatewayConnectionRows(workspaces: [up, down]).dockPadding(16)
+            Spacer()
+        }
+        try await Self.capture(popup, width: 400, file: "connection-popover", directory: directory)
+        for (width, light) in [(300, false), (365, false), (300, true)] {
+            let sidebar = ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    GatewaySidebarRows(
+                        gateway: down, bots: down.bots, contents: .gateway, selection: nil,
+                        style: DockThemePalette(theme: light ? .warmLight : .slate), onOpen: { _, _ in },
+                        onNew: { _, _ in })
+                }
+            }
+            try await Self.capture(
+                sidebar, width: width, file: "connection-banner-\(width)\(light ? "-light" : "")",
+                directory: directory, light: light)
+        }
+    }
+
+    private static func capture<Content: View>(
+        _ view: Content, width: Int, file: String, directory: String, light: Bool = false,
+        settleFor: Duration = .zero
+    ) async throws {
+        let previousTheme = DockThemeRuntime.current
+        DockThemeRuntime.current = light ? .warmLight : .slate
+        defer { DockThemeRuntime.current = previousTheme }
+        let bounds = NSRect(x: 0, y: 0, width: width, height: 680)
+        let content = view.frame(width: CGFloat(width), height: 680)
+            .background(Color.dockCanvas)
+            .dockThemedRoot()
+            .environment(\.colorScheme, light ? .light : .dark)
+        let host = NSHostingView(rootView: content)
+        host.sizingOptions = []
+        host.frame = bounds
+        let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        for _ in 0..<5 {
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        if settleFor > .zero {
+            try await Task.sleep(for: settleFor)
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+        }
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: bounds))
+        host.cacheDisplay(in: bounds, to: bitmap)
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent(file + ".png"))
+    }
+
+    private static func sources() -> ([GatewayReportSource], [DockModel]) {
+        let fixtures = ["Macbook", "Home Linux"].enumerated().map { index, name in
+            var settings = GatewayConnectionSettings()
+            settings.name = name
+            settings.mode = index == 0 ? .local : .ssh
+            let runtime = DockModel(
+                loadArchives: false, rpcClient: SettingsLayoutGatewayRPC(), secondaryGatewaySettings: settings)
+            let control = ControlCenterModel()
+            control.dockModel = runtime
+            control.globalKanbanTasks = [
+                .init(
+                    id: "task-1", title: index == 0 ? "Review gateway settings" : "Check the project inventory",
+                    status: "triage", detail: "Verify the current workspace.", priority: "1", assignee: nil),
+                .init(
+                    id: "task-2", title: index == 0 ? "Verify the desktop layout" : "Refresh quota readings",
+                    status: index == 0 ? "ready" : "blocked", detail: nil, priority: nil, assignee: nil),
+            ]
+            let windows = [
+                ProviderQuotaWindow(
+                    id: "week", label: "Weekly", remainingPercent: index == 0 ? 72 : 18,
+                    remainingDisplay: nil, limitDisplay: nil, resetsAt: .now.addingTimeInterval(7200),
+                    resetsDisplay: nil)
+            ]
+            let sessionWindow = ProviderQuotaWindow(
+                id: "session", label: "Session", remainingPercent: 78, remainingDisplay: nil, limitDisplay: nil,
+                resetsAt: .now.addingTimeInterval(3600), resetsDisplay: nil)
+            control.providerQuotas = [
+                ProviderQuotaSnapshot(
+                    provider: "codex", displayName: "Codex", model: nil, updatedAt: .now,
+                    windows: windows, safeDetail: nil),
+                ProviderQuotaSnapshot(
+                    provider: index == 0 ? "opencode" : "glm",
+                    displayName: index == 0 ? "OpenCode Go" : "GLM Coding Plan", model: nil, updatedAt: .now,
+                    windows: [sessionWindow] + windows, safeDetail: nil),
+            ]
+            return (GatewayReportSource(id: String(index), name: name, control: control), runtime)
+        }
+        return (fixtures.map(\.0), fixtures.map(\.1))
+    }
+}
+
+@MainActor
+private final class SettingsLayoutGatewayRPC: HermesRPCClientProtocol {
+    var onEvent: ((String, [String: Any]) -> Void)?
+    private let hasSavedChat: Bool
+    private let botNames: [String]
+    private let advertisesAPIServer: Bool
+    private let projectPath: String?
+
+    init(
+        hasSavedChat: Bool = false, botNames: [String] = [], advertisesAPIServer: Bool = false,
+        projectPath: String? = nil
+    ) {
+        self.hasSavedChat = hasSavedChat
+        self.botNames = botNames
+        self.advertisesAPIServer = advertisesAPIServer
+        self.projectPath = projectPath
+    }
+    func connect() async throws {}
+    func close() {}
+
+    func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
+        switch method {
+        case "session.resume":
+            let id = params["session_id"] as? String ?? "fixture"
+            return ["session_id": id, "session_key": id, "profile": "default", "messages": []]
+        case "session.list": return ["sessions": [[String: Any]]()]
+        case "projects.tree":
+            let projects = projectPath.map { [["id": "fixture-project", "name": $0, "profile": "default"]] } ?? []
+            return ["projects": projects]
+        case "profiles.list":
+            return [
+                "profiles": botNames.enumerated().map { index, name in
+                    ["id": name.lowercased(), "display_name": name, "is_default": index == 0] as [String: Any]
+                }
+            ]
+        default: return [:]
+        }
+    }
+
+    func fetchHTTP(_ path: String) async throws -> [String: Any] {
+        if path == "/api/messaging/platforms", advertisesAPIServer {
+            return [
+                "platforms": [
+                    [
+                        "id": "api_server", "enabled": false, "configured": false, "state": "disabled",
+                        "env_vars": [["key": "API_SERVER_KEY", "is_password": true, "is_set": false]],
+                    ]
+                ]
+            ]
+        }
+        if path.hasPrefix("/api/profiles/sessions/sidebar") {
+            let sessions: [[String: Any]] =
+                hasSavedChat
+                ? [
+                    [
+                        "id": "sample-session", "profile": "default", "title": "Set up SSH and share project notes",
+                        "preview": "Continue the Linux setup.", "message_count": 1, "source": "desktop",
+                    ]
+                ] : []
+            return ["recents": ["sessions": sessions]]
+        }
+        return [:]
+    }
+}

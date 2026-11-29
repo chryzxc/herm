@@ -76,23 +76,25 @@ struct SessionInspectorConversationMenu<MenuLabel: View>: View {
     let sessions: [HermesSession]
     let sessionBots: [BotSummary]
     let sessionsByBot: [String: [HermesSession]]
+    let gatewayID: String?
+    let panes: SessionPaneStore
     let onOpen: () -> Void
     @ViewBuilder let label: () -> MenuLabel
     @Environment(\.chatContextRouter) private var router
-    @State private var botQuery = ""
 
     var body: some View {
-        let rooms = router?.bots?.groupChats.rooms ?? []
-        if !bots.isEmpty || !sessions.isEmpty || !sessionBots.isEmpty || !rooms.isEmpty {
+        let rooms = gatewayID == nil ? router?.bots?.groupChats.rooms ?? [] : []
+        let hasBots = !bots.isEmpty || router?.botChoices.contains { $0.bot.chat != nil } == true
+        if hasBots || !sessions.isEmpty || !sessionBots.isEmpty || !rooms.isEmpty {
             DockMenu {
-                if !bots.isEmpty {
+                if hasBots {
                     DockMenu("Bot chat", icon: .robot) { botRows }
                 }
                 if !rooms.isEmpty {
                     DockMenu("Group chat", icon: .usersThree) {
                         ForEach(rooms) { room in
                             Button {
-                                SessionPaneStore.shared.open(SessionPaneDrag(room: room))
+                                panes.open(SessionPaneDrag(room: room))
                                 onOpen()
                             } label: {
                                 groupRoomRow(room)
@@ -115,21 +117,14 @@ struct SessionInspectorConversationMenu<MenuLabel: View>: View {
     }
 
     private var botRows: some View {
-        let query = botQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = query.isEmpty ? bots : bots.filter { $0.name.localizedCaseInsensitiveContains(query) }
-        return DockMenuSearchList(placeholder: "Search Bots", query: $botQuery, isEmpty: matches.isEmpty) {
-            ForEach(matches) { bot in
-                if let item = SessionPaneDrag(bot: bot) {
-                    Button {
-                        SessionPaneStore.shared.open(item)
-                        onOpen()
-                    } label: {
-                        HStack(spacing: 8) {
-                            BotAvatarView(bot: bot, imageData: botAvatars[bot.id], size: 18, animated: false)
-                            Text(bot.name)
-                        }
-                    }
-                }
+        let available = router?.botChoices.filter { $0.bot.chat != nil } ?? []
+        let choices =
+            available.isEmpty
+            ? bots.map { BotChatChoice(bot: $0, avatar: botAvatars[$0.id], gatewayID: gatewayID) } : available
+        return BotChatPickerRows(choices: choices) { choice in
+            if let item = SessionPaneDrag(bot: choice.bot, gatewayID: choice.gatewayID) {
+                panes.open(item)
+                onOpen()
             }
         }
     }
@@ -189,8 +184,57 @@ struct SessionInspectorConversationMenu<MenuLabel: View>: View {
     }
 
     private func open(_ session: HermesSession) {
-        SessionPaneStore.shared.open(SessionPaneDrag(session: session))
+        panes.open(SessionPaneDrag(session: session, gatewayID: gatewayID))
         onOpen()
+    }
+}
+
+struct BotChatChoice: Identifiable {
+    struct ID: Hashable {
+        let gateway: String?
+        let profile: String
+    }
+
+    let bot: BotSummary
+    let avatar: Data?
+    var gatewayID: String? = nil
+    var gatewayName: String? = nil
+    var isLocal = false
+    var id: ID { ID(gateway: gatewayID, profile: bot.id) }
+
+    func matches(_ query: String) -> Bool {
+        query.isEmpty || bot.name.localizedCaseInsensitiveContains(query)
+            || bot.id.localizedCaseInsensitiveContains(query)
+            || (gatewayName?.localizedCaseInsensitiveContains(query) == true)
+    }
+}
+
+/// The same searchable avatar rows serve the inspector and context destinations.
+struct BotChatPickerRows: View {
+    let choices: [BotChatChoice]
+    let onPick: (BotChatChoice) -> Void
+    @State private var query = ""
+
+    var body: some View {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = choices.filter { $0.matches(search) }
+        DockMenuSearchList(placeholder: "Search Bots", query: $query, isEmpty: matches.isEmpty) {
+            ForEach(matches) { choice in
+                Button {
+                    onPick(choice)
+                } label: {
+                    HStack(spacing: 8) {
+                        BotAvatarView(bot: choice.bot, imageData: choice.avatar, size: 18, animated: false)
+                        Text(choice.bot.name).lineLimit(1).layoutPriority(1)
+                        if let name = choice.gatewayName {
+                            Spacer(minLength: 4)
+                            GatewaySessionPill(name: name, isLocal: choice.isLocal)
+                        }
+                    }
+                }
+                .accessibilityLabel([choice.bot.name, choice.gatewayName].compactMap(\.self).joined(separator: ", "))
+            }
+        }
     }
 }
 

@@ -13,14 +13,18 @@ enum WorkspaceIdentity {
     }()
 
     static func session(_ model: DockModel) -> String {
-        session(profileID: model.profileScopeID, sessionID: model.navigationSessionID)
+        model.workspaceIdentity(
+            profileID: model.secondaryGatewaySettings == nil
+                ? model.profileScopeID : model.sessionProfileID ?? model.profileScopeID,
+            sessionID: model.navigationSessionID)
     }
 
     static func terminalSession(_ model: DockModel) -> String {
-        session(profileID: model.sessionProfileID ?? model.profileScopeID, sessionID: model.navigationSessionID)
+        model.workspaceIdentity(
+            profileID: model.sessionProfileID ?? model.profileScopeID, sessionID: model.navigationSessionID)
     }
 
-    static func session(profileID: String?, sessionID: String?) -> String {
-        return backend + ":" + (profileID ?? "default") + ":" + (sessionID ?? "new")
+    static func session(profileID: String?, sessionID: String?, gatewayID: String? = nil) -> String {
+        (gatewayID ?? backend) + ":" + (profileID ?? "default") + ":" + (sessionID ?? "new")
     }
 }

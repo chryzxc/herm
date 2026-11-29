@@ -6,6 +6,7 @@ struct ConversationChangesCard: View {
     let files: [ConversationChangeSummary.Row]
     @State private var expanded: Set<String> = []
     @State private var status: [String: String] = [:]
+    @Environment(\.chatSharesMacFiles) private var sharesMacFiles
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
 
     var body: some View {
@@ -52,8 +53,10 @@ struct ConversationChangesCard: View {
                         .accessibilityHint(
                             file.previews.isEmpty ? "" : "Line counts reflect the available diff preview.")
                         if let path = file.delivery, let url = ArtifactOpener.url(path) {
-                            let exists = !url.isFileURL || FileManager.default.fileExists(atPath: url.path)
-                            if url.isFileURL {
+                            let remoteFile = url.isFileURL && !sharesMacFiles
+                            let exists =
+                                !url.isFileURL || remoteFile || FileManager.default.fileExists(atPath: url.path)
+                            if url.isFileURL, sharesMacFiles {
                                 Button {
                                     do {
                                         let saved = try ArtifactOpener.download(path)
@@ -69,16 +72,21 @@ struct ConversationChangesCard: View {
                                 .disabled(!exists)
                             }
                             Button {
-                                if let previewWorkspace, FilePreviewKind(url: url) != nil {
+                                if let previewWorkspace, remoteFile || FilePreviewKind(url: url) != nil {
                                     SessionMessageTabs.shared.open(.file(url), in: previewWorkspace)
-                                } else {
+                                } else if !remoteFile {
                                     ArtifactOpener.open(path)
                                 }
                             } label: {
                                 actionLabel("Open", icon: .arrowSquareOut)
                             }
                             .buttonStyle(.dockSecondary)
-                            .disabled(!exists)
+                            .disabled(
+                                !exists
+                                    || (remoteFile
+                                        && (previewWorkspace == nil
+                                            || !path.hasPrefix("/") && !path.hasPrefix("file:///")))
+                            )
                         }
                     }
                     .dockButtonSize(.inline)
@@ -88,7 +96,7 @@ struct ConversationChangesCard: View {
                     if let path = file.delivery, let message = status[path] {
                         Text(message).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                     }
-                    if let path = file.delivery, let url = ArtifactOpener.url(path), url.isFileURL,
+                    if sharesMacFiles, let path = file.delivery, let url = ArtifactOpener.url(path), url.isFileURL,
                         !FileManager.default.fileExists(atPath: url.path)
                     {
                         Text("File not found").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)

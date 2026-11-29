@@ -27,6 +27,7 @@ struct SessionInspector: View {
     var headerHeight: CGFloat = 44
     var usesWindowChrome = false
     @Binding var tabRequest: TabRequest?
+    var conversationPanes: SessionPaneStore?
     /// Talk, PRs and Issues offered in the new-tab grid, rendered by the host.
     var workspaceSections: [Section] = []
     var workspaceContent: (Section) -> AnyView = { _ in AnyView(EmptyView()) }
@@ -41,10 +42,64 @@ struct SessionInspector: View {
         let section: Section
         var browserTabID: UUID? = nil
         var terminalTabID: UUID? = nil
+
+        func applies(to workspace: String, available: [Section]) -> Bool {
+            session == workspace && available.contains(section)
+        }
     }
+    private struct FolderScope: Equatable {
+        let client: ObjectIdentifier
+        let session: String
+        let profile: String?
+        let path: String
+    }
+
+    @State private var gatewayConnected = false
+    @State private var checkedFolder: (scope: FolderScope, directory: HermesGatewayDirectory)?
+    @State private var checkedTerminal: ObjectIdentifier?
+    @State private var gatewaySelectedSection = Section.files
+    @State private var gatewayClosedSections = Section.allClosed
+    private var usesGatewayTools: Bool { !model.sharesMacWorkspace || model.secondaryGatewaySettings != nil }
+    private var browserKey: SessionBrowserKey? { usesGatewayTools ? nil : model.browserSessionKey }
+    private var terminalPath: String? { usesGatewayTools ? model.sessionWorkspace?.cwd : sessionTerminalPath }
+    private var gateway: HermesGateway? { model.gateway ?? (model.controlRPCClient as? HermesGateway) }
+    private var gatewayProfile: String? { model.sessionProfileID ?? model.profileScopeID }
+    private var folderScope: FolderScope? {
+        guard usesGatewayTools, gatewayConnected, let session = model.navigationSessionID,
+            let path = model.sessionWorkspace?.cwd, !path.isEmpty
+        else { return nil }
+        return FolderScope(
+            client: ObjectIdentifier(model.controlRPCClient), session: session, profile: gatewayProfile, path: path)
+    }
+    private var gatewayDirectory: HermesGatewayDirectory? {
+        guard let checkedFolder, checkedFolder.scope == folderScope else { return nil }
+        return checkedFolder.directory
+    }
+    private var terminalScope: ObjectIdentifier? {
+        guard usesGatewayTools, gatewayConnected, !isSSHTerminal, !model.sharesMacWorkspace, let gateway else {
+            return nil
+        }
+        return ObjectIdentifier(gateway)
+    }
+
     // Persisted so collapsing and reopening the panel keeps the open tab.
-    @AppStorage("sessionInspector.selectedSection") private var selectedSection = Section.timeline
-    @AppStorage("sessionInspector.closedSections") private var closedRaw = "Browser"
+    @AppStorage("sessionInspector.selectedSection") private var localSelectedSection = Section.timeline
+    @AppStorage("sessionInspector.closedSections") private var localClosedSections = "Browser"
+    private var selectedSection: Section {
+        get { usesGatewayTools ? gatewaySelectedSection : localSelectedSection }
+        nonmutating set {
+            if usesGatewayTools { gatewaySelectedSection = newValue } else { localSelectedSection = newValue }
+        }
+    }
+    private var closedRaw: String {
+        get { usesGatewayTools ? gatewayClosedSections : localClosedSections }
+        nonmutating set {
+            if usesGatewayTools { gatewayClosedSections = newValue } else { localClosedSections = newValue }
+        }
+    }
+    private var displayedSection: Section {
+        usesGatewayTools ? selectedSection.gatewayFallback(in: openSections) ?? selectedSection : selectedSection
+    }
     /// Sessions whose Browser tab is open. The browser belongs to the session it was
     /// opened in (by Hermes or a chat link) and stays out of every other session.
     @AppStorage("sessionInspector.browserSessions") private var browserSessionsRaw = ""
@@ -91,8 +146,10 @@ struct SessionInspector: View {
     }
 
     private var sessionFolderUnavailable: Bool {
-        model.sessionWorkspace != nil && sessionRepositoryPath == nil
+        !usesGatewayTools && model.sessionWorkspace != nil && sessionRepositoryPath == nil
     }
+
+    private var isSSHTerminal: Bool { model.gatewaySettings.mode == .ssh }
 
     private var unavailableSessionFolder: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -112,11 +169,11 @@ struct SessionInspector: View {
     }
 
     private var browserWorkspace: SessionBrowserWorkspace? {
-        model.browserSessionKey.map { browsers.workspace(for: $0) }
+        browserKey.map { browsers.workspace(for: $0) }
     }
 
     private var extras: [ExtraTab] {
-        terminalExtras
+        (visibleSections.contains(.terminal) ? terminalExtras : [])
             + (browserWorkspace?.extras.enumerated().map {
                 ExtraTab(id: $0.element.id, kind: .browser, number: $0.offset + 2)
             } ?? [])
@@ -131,7 +188,8 @@ struct SessionInspector: View {
             }
             sessionModePicker
 
-            if selectedSection != .timeline, selectedSection != .github, selectedSection != .artifacts,
+            if !usesGatewayTools, selectedSection != .timeline, selectedSection != .github,
+                selectedSection != .artifacts,
                 !selectedSection.isOnDemand,
                 let workflowError = workflow.error,
                 filePreview.attachmentDiff == nil
@@ -155,11 +213,19 @@ struct SessionInspector: View {
 
             ZStack {
                 Group {
-                    if openSections.contains(selectedSection) {
+                    if openSections.contains(displayedSection) {
                         baseContent
+                    } else if usesGatewayTools, visibleSections.isEmpty {
+                        Text("Open a chat on \(model.gatewaySettings.name) to use its inspector.")
+                            .dockFont(.body)
+                            .foregroundStyle(Color.dockSecondaryText)
+                            .dockPadding(DockSpacing.inspectorInset)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     } else {
                         SessionInspectorEmptyView(
-                            entries: SessionInspectorNewTab.grid(visible: visibleSections, open: openSections),
+                            entries: SessionInspectorNewTab.grid(
+                                visible: visibleSections, open: openSections,
+                                allowsConversation: conversationPanes != nil),
                             onOpen: reopen
                         ) { entry in conversationMenu { SessionInspectorTabCard(entry: entry) } }
                     }
@@ -234,11 +300,36 @@ struct SessionInspector: View {
         content.onReceive(model.inspectorPresentationChanges) { _ in
             modelRevision &+= 1
         }
+        .onReceive(model.$isHermesConnected.removeDuplicates()) { connected in
+            guard usesGatewayTools else { return }
+            gatewayConnected = connected
+            if !connected {
+                checkedFolder = nil
+                checkedTerminal = nil
+            }
+        }
+        .task(id: hostVisible ? folderScope : nil) {
+            guard let scope = folderScope, hostVisible else { return }
+            let directory = try? await HermesControlRPC(client: model.controlRPCClient)
+                .gatewayDirectory(path: scope.path, profileID: scope.profile)
+            guard !Task.isCancelled, scope == folderScope else { return }
+            checkedFolder = directory.map { (scope, $0) }
+        }
+        .task(id: hostVisible ? terminalScope : nil) {
+            guard let scope = terminalScope, hostVisible else { return }
+            let ticket = try? await HermesControlRPC(client: model.controlRPCClient).gatewayHostTerminalTicket()
+            guard !Task.isCancelled, scope == terminalScope else { return }
+            checkedTerminal = ticket == nil ? nil : scope
+        }
+        .onChange(of: visibleSections) { _, _ in
+            if let selectedExtraID, !extras.contains(where: { $0.id == selectedExtraID }) { self.selectedExtraID = nil }
+            if !restoringPresentation { consumeTabRequest() }
+        }
         .onReceive(control.$projectFacts.dropFirst()) { _ in modelRevision &+= 1 }
-        .onReceive(browsers.presentationChanges(for: hostVisible ? model.browserSessionKey : nil)) { _ in
+        .onReceive(browsers.presentationChanges(for: hostVisible ? browserKey : nil)) { _ in
             modelRevision &+= 1
         }
-        .task(id: WorkspaceIdentity.session(model) + ":" + (model.browserSessionKey?.profileDirectory ?? "new")) {
+        .task(id: WorkspaceIdentity.session(model) + ":" + (browserKey?.profileDirectory ?? "new")) {
             let workspace = WorkspaceIdentity.session(model)
             restoringPresentation = true
             restoredBrowserKey = nil
@@ -246,20 +337,21 @@ struct SessionInspector: View {
             closingTerminal = false
             selectedExtraID = nil
             let messageSelection = messageTabs.workspace(WorkspaceIdentity.session(model)).selection
-            if let legacy = UserDefaults.standard.string(forKey: "sessionInspector.selectedSection"),
+            if !usesGatewayTools, let legacy = UserDefaults.standard.string(forKey: "sessionInspector.selectedSection"),
                 legacy == "Activity"
             {
                 selectedSection = .timeline
             }
-            closedRaw = closedRaw.split(separator: "|").map { InspectorPresentation.migratedTab(String($0)) }.joined(
-                separator: "|")
             simulatorSections = []
+            if usesGatewayTools {
+                selectedSection = .files
+                recentClosed = []
+            }
             // Every unsaved chat shares one "new" identity, so never restore tabs into it.
-            if model.navigationSessionID != nil,
-                let saved = WorkspacePresentationStore.shared.load(WorkspaceIdentity.session(model))
-            {
-                simulatorSections = saved.simulatorSections ?? []
-                closedRaw = saved.closed
+            let saved = model.navigationSessionID == nil ? nil : WorkspacePresentationStore.shared.load(workspace)
+            closedRaw = Section.restoredClosedTabs(saved, gateway: usesGatewayTools)
+            if let saved {
+                if !usesGatewayTools { simulatorSections = saved.simulatorSections ?? [] }
                 recentClosed = saved.recentClosed
                 for id in (saved.terminalTabs ?? []).prefix(16) where !terminalExtras.contains(where: { $0.id == id }) {
                     terminalExtras.append(
@@ -270,11 +362,8 @@ struct SessionInspector: View {
                     extras.contains(where: { $0.id == id }) ? id : nil
                 }
                 if let section = Section(rawValue: saved.selected) { selectedSection = section }
-            } else {
-                // New chats start with every tab closed; the + menu reopens them.
-                closedRaw = Section.allCases.map(\.rawValue).joined(separator: "|")
             }
-            if let key = model.browserSessionKey, let saved = WorkspacePresentationStore.shared.loadBrowser(key) {
+            if let key = browserKey, let saved = WorkspacePresentationStore.shared.loadBrowser(key) {
                 browserWorkspace?.restoreExtraTabs(saved.browserTabs ?? [])
                 if let index = saved.selectedBrowser, let workspace = browserWorkspace,
                     workspace.extras.indices.contains(index)
@@ -282,12 +371,12 @@ struct SessionInspector: View {
                     selectedExtraID = workspace.extras[index].id
                 }
             }
-            if gitHub.item(for: WorkspaceIdentity.session(model))?.reference != nil {
+            if !usesGatewayTools, gitHub.item(for: WorkspaceIdentity.session(model))?.reference != nil {
                 reopen(.github)
             } else if selectedSection == .github {
                 selectedSection = .timeline
             }
-            if filePreview.attachmentDiff != nil {
+            if !usesGatewayTools, filePreview.attachmentDiff != nil {
                 reopen(.diff)
             } else if selectedSection == .diff {
                 selectedSection = .changes
@@ -302,12 +391,12 @@ struct SessionInspector: View {
             if selectedSection.isOnDemand, !simulatorSections.contains(selectedSection.rawValue) {
                 selectedSection = .timeline
             }
-            if model.navigationSessionID != nil, !sessionFolderUnavailable {
+            if model.navigationSessionID != nil, !sessionFolderUnavailable, visibleSections.contains(.terminal) {
                 migrateNestedShells()
             }
             messageTabs.select(messageSelection, in: WorkspaceIdentity.session(model))
             restoredWorkspace = workspace
-            restoredBrowserKey = model.browserSessionKey
+            restoredBrowserKey = browserKey
             restoringPresentation = false
             savePresentation()
             consumeTabRequest()
@@ -325,7 +414,7 @@ struct SessionInspector: View {
             if !restoringPresentation { consumeTabRequest() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .hermOpenRichTrace)) { event in
-            guard let scope = event.object as? ProfileScopedID,
+            guard !usesGatewayTools, let scope = event.object as? ProfileScopedID,
                 scope
                     == ProfileScopedID(
                         profileID: model.sessionProfileID ?? model.profileScopeID,
@@ -340,6 +429,7 @@ struct SessionInspector: View {
         .onChange(of: selectedSection) { _, _ in savePresentation() }
         .onChange(of: closedRaw) { _, _ in savePresentation() }
         .onReceive(filePreview.$attachmentDiff) { changes in
+            guard !usesGatewayTools else { return }
             if changes != nil {
                 attachmentDiffID = UUID()
                 reopen(.diff)
@@ -348,14 +438,16 @@ struct SessionInspector: View {
             }
         }
         .onReceive(browsers.$presentation, perform: handleBrowserPresentation)
-        .onChange(of: model.browserSessionKey, initial: true) { _, _ in
+        .onChange(of: browserKey, initial: true) { _, _ in
             if let id = selectedExtraID, !extras.contains(where: { $0.id == id }) { selectedExtraID = nil }
-            if !openSections.contains(selectedSection), let first = openSections.first { selectedSection = first }
+            if !usesGatewayTools, !openSections.contains(selectedSection), let first = openSections.first {
+                selectedSection = first
+            }
         }
     }
 
     private func handleBrowserPresentation(_ key: SessionBrowserKey?) {
-        guard let key, key == model.browserSessionKey else { return }
+        guard let key, key == browserKey else { return }
         reopen(.browser)
         // Published emits before assignment; consume after the request is stored.
         Task { @MainActor in
@@ -365,17 +457,17 @@ struct SessionInspector: View {
 
     @ViewBuilder
     private var baseContent: some View {
-        if selectedSection == .github || selectedSection == .timeline || selectedSection == .terminal
-            || selectedSection == .files || selectedSection == .browser || selectedSection == .diff
-            || selectedSection == .artifacts || selectedSection == .pullRequests || selectedSection == .issues
-            || selectedSection.isOnDemand
+        if displayedSection == .github || displayedSection == .timeline || displayedSection == .terminal
+            || displayedSection == .files || displayedSection == .browser || displayedSection == .diff
+            || displayedSection == .artifacts || displayedSection == .pullRequests || displayedSection == .issues
+            || displayedSection.isOnDemand
         {
             inspectorContent
                 .dockPadding(
                     .horizontal,
-                    selectedSection == .github || selectedSection == .browser || selectedSection == .timeline
-                        || selectedSection == .pullRequests || selectedSection == .issues
-                        || selectedSection == .iosSimulator || selectedSection == .androidEmulator
+                    displayedSection == .github || displayedSection == .browser || displayedSection == .timeline
+                        || displayedSection == .pullRequests || displayedSection == .issues
+                        || displayedSection == .iosSimulator || displayedSection == .androidEmulator
                         ? 0 : DockSpacing.inspectorInset
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -399,17 +491,26 @@ struct SessionInspector: View {
                 SessionBrowserView(model: model, workspace: workspace, browser: browser)
                     .id(browser.id)
             }
-        } else if sessionFolderUnavailable {
+        } else if !model.sharesMacWorkspace && !isSSHTerminal {
+            if active, let path = terminalPath,
+                let gateway
+            {
+                gatewayTerminal(gateway, path: path, key: extraTerminalKey(extra))
+            } else if active {
+                unavailableSessionFolder
+            }
+        } else if sessionFolderUnavailable && !isSSHTerminal {
             unavailableSessionFolder
         } else if active || TerminalWorkspaceStore.shared.existingWorkspace(key: extraTerminalKey(extra)) != nil {
             SessionTerminalView(
-                projectPath: sessionTerminalPath ?? sessionRepositoryPath,
+                projectPath: terminalPath ?? sessionRepositoryPath,
                 recipes: matchingTerminalRecipes,
                 repositoryID: matchingRepositoryID,
                 repositoryFingerprint: matchingRepositoryID == nil ? nil : workflow.repositoryFingerprint,
                 workspaceKey: WorkspaceIdentity.terminalSession(model) + ":extra:" + extra.id.uuidString,
                 workspaceOwner: WorkspaceIdentity.terminalSession(model),
-                discoveryActive: active
+                discoveryActive: active,
+                backend: model.gatewaySettings, conversation: model
             )
         }
     }
@@ -429,19 +530,30 @@ struct SessionInspector: View {
         savePresentation()
     }
 
+    private func gatewayTerminal(_ gateway: HermesGateway, path: String, key: String) -> some View {
+        GatewayTerminalView(
+            terminal: TerminalWorkspaceStore.shared.gatewayTerminal(
+                key: key, owner: WorkspaceIdentity.terminalSession(model), gateway: gateway, cwd: path,
+                profileID: model.sessionProfileID ?? model.profileScopeID)
+        )
+        .id(key)
+    }
+
     private func extraTerminalKey(_ extra: ExtraTab) -> String {
         WorkspaceIdentity.terminalSession(model) + ":extra:" + extra.id.uuidString + ":"
-            + (sessionTerminalPath ?? sessionRepositoryPath ?? "home")
+            + (terminalPath ?? sessionRepositoryPath ?? "home")
     }
     private var baseTerminalKey: String {
-        WorkspaceIdentity.terminalSession(model) + ":" + (sessionTerminalPath ?? sessionRepositoryPath ?? "home")
+        WorkspaceIdentity.terminalSession(model) + ":" + (terminalPath ?? sessionRepositoryPath ?? "home")
     }
     private func migrateNestedShells() {
         let identity = WorkspaceIdentity.terminalSession(model)
-        let path = sessionTerminalPath ?? sessionRepositoryPath ?? "home"
+        let path = terminalPath ?? sessionRepositoryPath ?? "home"
         let keys = [baseTerminalKey] + terminalExtras.map(extraTerminalKey)
         for key in keys {
-            let ids = TerminalWorkspaceStore.shared.separateShells(key: key, owner: identity) {
+            let ids = TerminalWorkspaceStore.shared.separateShells(
+                key: key, owner: identity, backend: model.gatewaySettings
+            ) {
                 identity + ":extra:" + $0.uuidString + ":" + path
             }
             for id in ids {
@@ -491,7 +603,7 @@ struct SessionInspector: View {
             let reference = try? JSONDecoder().decode(ClosedInspectorReference.self, from: data),
             let kind = Section(rawValue: reference.kind)
         {
-            if kind == .terminal, let id = reference.id {
+            if kind == .terminal, visibleSections.contains(.terminal), let id = reference.id {
                 terminalExtras.append(
                     ExtraTab(
                         id: id, kind: .terminal, number: terminalExtras.count + 2))
@@ -511,7 +623,13 @@ struct SessionInspector: View {
 
     // Keep Source Control reachable while its repository snapshot loads or refreshes.
     private var visibleSections: [Section] {
-        Section.allCases.filter { !$0.isWorkspace && $0 != .diff && $0 != .github }
+        if usesGatewayTools {
+            return Section.gatewaySections(
+                hasSession: model.navigationSessionID != nil, files: gatewayDirectory != nil,
+                terminal: isSSHTerminal || model.sharesMacWorkspace
+                    || (folderScope != nil && terminalScope.map { $0 == checkedTerminal } == true))
+        }
+        return Section.allCases.filter { !$0.isWorkspace && $0 != .diff && $0 != .github }
             + workspaceSections
             + (filePreview.attachmentDiff == nil ? [] : [.diff])
             + (gitHub.item(for: WorkspaceIdentity.session(model))?.reference == nil ? [] : [.github])
@@ -527,11 +645,11 @@ struct SessionInspector: View {
     private var browserSessions: [String] { browserSessionsRaw.split(separator: "|").map(String.init) }
 
     private var isBrowserOpenHere: Bool {
-        model.browserSessionKey.map { browserSessions.contains($0.profileDirectory) } ?? false
+        browserKey.map { browserSessions.contains($0.profileDirectory) } ?? false
     }
 
     private func setBrowserOpenHere(_ open: Bool) {
-        guard let id = model.browserSessionKey?.profileDirectory else { return }
+        guard let id = browserKey?.profileDirectory else { return }
         var ids = browserSessions.filter { $0 != id }
         if open { ids.append(id) }
         browserSessionsRaw = ids.suffix(50).joined(separator: "|")  // ponytail: drops the oldest past 50 sessions
@@ -540,7 +658,9 @@ struct SessionInspector: View {
     /// Tabs the user hasn't closed; closed ones come back through the + menu.
     /// Browser follows this session's own open state instead of the shared list.
     private var openSections: [Section] {
-        Section.open(
+        // Switching sessions must not mount the previous gateway chat's tools.
+        if usesGatewayTools, restoredWorkspace != WorkspaceIdentity.session(model) { return [] }
+        return Section.open(
             visible: visibleSections, closed: closedRaw, browserOpen: isBrowserOpenHere,
             simulators: simulatorSections)
     }
@@ -548,12 +668,12 @@ struct SessionInspector: View {
     private func savePresentation() {
         guard !restoringPresentation, restoredWorkspace == WorkspaceIdentity.session(model),
             model.navigationSessionID != nil,
-            WorkspacePresentationStore.browserRestored(restoredBrowserKey, current: model.browserSessionKey)
+            usesGatewayTools || WorkspacePresentationStore.browserRestored(restoredBrowserKey, current: browserKey)
         else { return }
         let browserTabs = browserWorkspace?.extras.compactMap { tab in
             WorkspacePresentationStore.restorableBrowserURL(tab.currentURL ?? tab.address).map { (tab.id, $0) }
         }
-        if let key = model.browserSessionKey, let browserTabs {
+        if let key = browserKey, let browserTabs {
             var browser = WorkspacePresentationStore.shared.loadBrowser(key) ?? InspectorPresentation()
             browser.browserTabs = browserTabs.map { $0.1 }
             browser.selectedBrowser = browserTabs.firstIndex(where: { $0.0 == selectedExtraID })
@@ -613,6 +733,7 @@ struct SessionInspector: View {
     }
 
     private func reopen(_ section: Section) {
+        guard !usesGatewayTools || visibleSections.contains(section) else { return }
         messageTabs.select(nil, in: WorkspaceIdentity.session(model))
         if section.isOnDemand, !simulatorSections.contains(section.rawValue) {
             simulatorSections.append(section.rawValue)
@@ -625,7 +746,8 @@ struct SessionInspector: View {
 
     private func consumeTabRequest() {
         guard let request = tabRequest, request.session == restoredWorkspace,
-            request.session == WorkspaceIdentity.session(model)
+            request.applies(
+                to: WorkspaceIdentity.session(model), available: usesGatewayTools ? visibleSections : Section.allCases)
         else { return }
         tabRequest = nil
         reopen(request.section)
@@ -660,7 +782,8 @@ struct SessionInspector: View {
 
     private var newTabMenu: some View {
         let entries = SessionInspectorNewTab.menu(
-            visible: visibleSections, open: openSections, canReopen: !recentClosed.isEmpty)
+            visible: visibleSections, open: openSections, canReopen: !recentClosed.isEmpty,
+            allowsConversation: conversationPanes != nil)
         return Button {
             isShowingNewTab.toggle()
         } label: {
@@ -691,6 +814,7 @@ struct SessionInspector: View {
             .dockPadding(6)
             .frame(minWidth: 180)
             .task {
+                guard !usesGatewayTools else { return }
                 iosSetupProbe.selectDevice("")
                 androidSetupProbe.selectDevice("")
                 iosSetupProbe.refresh(.ios)
@@ -703,18 +827,28 @@ struct SessionInspector: View {
         }
     }
 
+    @ViewBuilder
     private func conversationMenu<Label: View>(@ViewBuilder label: @escaping () -> Label) -> some View {
-        RecentSessionBots(model: model, roster: botMode.bots) { sessionBots, sessionsByBot in
-            SessionInspectorConversationMenu(
-                bots: botMode.bots.filter { !$0.isHidden && $0.chat != nil && $0.chat?.sessionID != model.sessionID },
-                botAvatars: botMode.avatarImages,
-                sessions: model.sessions.filter { !$0.isHidden && $0.id != model.navigationSessionID },
-                sessionBots: sessionBots, sessionsByBot: sessionsByBot,
-                onOpen: {
-                    isShowingNewTab = false
-                    onToggle?()
-                },
-                label: label)
+        if let conversationPanes {
+            RecentSessionBots(
+                model: conversationPanes.owner(
+                    of: QuickDestination(
+                        gatewayID: model.secondaryGatewaySettings?.id)) ?? model, roster: botMode.bots
+            ) { sessionBots, sessionsByBot in
+                SessionInspectorConversationMenu(
+                    bots: botMode.bots.filter {
+                        !$0.isHidden && $0.chat != nil && $0.chat?.sessionID != model.navigationSessionID
+                    },
+                    botAvatars: botMode.avatarImages,
+                    sessions: model.sessions.filter { !$0.isHidden && $0.id != model.navigationSessionID },
+                    sessionBots: sessionBots, sessionsByBot: sessionsByBot,
+                    gatewayID: model.secondaryGatewaySettings?.id, panes: conversationPanes,
+                    onOpen: {
+                        isShowingNewTab = false
+                        onToggle?()
+                    },
+                    label: label)
+            }
         }
     }
 
@@ -747,7 +881,7 @@ struct SessionInspector: View {
             SessionInspectorTabStrip(
                 tabs: orderedTabs, workspace: WorkspaceIdentity.session(model),
                 reorder: { moveTab($0, to: $1) })
-            newTabMenu
+            if !visibleSections.isEmpty || conversationPanes != nil { newTabMenu }
             if let onToggle {
                 DockSidebarToggle(isCollapsed: false, edge: .trailing, action: onToggle)
                     .dockPadding(.horizontal, 8)
@@ -769,7 +903,7 @@ struct SessionInspector: View {
         let workspace = WorkspaceIdentity.session(model)
         let tabs =
             openSections.map(sectionTab) + extras.map(extraTab)
-            + messageTabs.workspace(workspace).tabs.map(messageTab)
+            + visiblePreviews.map(messageTab)
         return tabOrder.ordered(tabs.map(\.id), in: workspace).compactMap { id in
             tabs.first { $0.id == id }
         }
@@ -786,7 +920,7 @@ struct SessionInspector: View {
         SessionInspectorTabItem(
             id: "section:" + section.rawValue, title: sectionTitle(section),
             icon: section == .browser ? browserWorkspace?.primaryTabIcon ?? section.icon : section.icon,
-            isSelected: selectedSection == section && selectedExtraID == nil && selectedPreview == nil,
+            isSelected: displayedSection == section && selectedExtraID == nil && selectedPreview == nil,
             select: {
                 withAnimation(reduceMotion ? nil : .dockEase(duration: 0.16)) {
                     messageTabs.select(nil, in: WorkspaceIdentity.session(model))
@@ -812,9 +946,21 @@ struct SessionInspector: View {
             }, close: { closeExtra(extra) })
     }
 
+    private var visiblePreviews: [SessionPreviewTab] {
+        let tabs = messageTabs.workspace(WorkspaceIdentity.session(model)).tabs
+        guard usesGatewayTools else { return tabs }
+        return tabs.filter { preview in
+            switch preview.content {
+            case .file: gatewayDirectory != nil
+            case .pullRequest: model.sharesMacWorkspace
+            default: true
+            }
+        }
+    }
+
     private var selectedPreview: SessionPreviewTab? {
-        let workspace = WorkspaceIdentity.session(model)
-        return messageTabs.workspace(workspace).tabs.first { $0.id == messageTabs.workspace(workspace).selection }
+        let workspace = messageTabs.workspace(WorkspaceIdentity.session(model))
+        return visiblePreviews.first { $0.id == workspace.selection }
     }
 
     private func messageTab(_ message: SessionPreviewTab) -> SessionInspectorTabItem {
@@ -865,7 +1011,7 @@ struct SessionInspector: View {
 
     @ViewBuilder
     private var inspectorContent: some View {
-        switch selectedSection {
+        switch displayedSection {
         case .talk, .pullRequests, .issues:
             workspaceContent(selectedSection)
         case .iosSimulator, .androidEmulator:
@@ -899,7 +1045,15 @@ struct SessionInspector: View {
                 .id(WorkspaceIdentity.session(model))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .files:
-            if sessionFolderUnavailable {
+            if usesGatewayTools, let scope = folderScope, let directory = gatewayDirectory {
+                SessionFilesView(
+                    projectPath: scope.path, onRefresh: {},
+                    gateway: .init(
+                        client: model.controlRPCClient, profile: scope.profile,
+                        workspace: WorkspaceIdentity.session(model), directory: directory)
+                )
+                .id(scope.path + WorkspaceIdentity.session(model))
+            } else if sessionFolderUnavailable {
                 unavailableSessionFolder
             } else {
                 SessionFilesView(
@@ -929,17 +1083,24 @@ struct SessionInspector: View {
             }
         case .terminal:
             let active = hostVisible && selectedExtraID == nil && selectedPreview == nil
-            if sessionFolderUnavailable {
+            if !model.sharesMacWorkspace && !isSSHTerminal {
+                if active, let gateway, let path = terminalPath {
+                    gatewayTerminal(gateway, path: path, key: baseTerminalKey)
+                } else if active {
+                    unavailableSessionFolder
+                }
+            } else if sessionFolderUnavailable && !isSSHTerminal {
                 unavailableSessionFolder
             } else if active || TerminalWorkspaceStore.shared.existingWorkspace(key: baseTerminalKey) != nil {
                 SessionTerminalView(
-                    projectPath: sessionTerminalPath ?? sessionRepositoryPath,
+                    projectPath: terminalPath ?? sessionRepositoryPath,
                     recipes: matchingTerminalRecipes,
                     repositoryID: matchingRepositoryID,
                     repositoryFingerprint: matchingRepositoryID == nil ? nil : workflow.repositoryFingerprint,
                     workspaceKey: WorkspaceIdentity.terminalSession(model),
                     workspaceOwner: WorkspaceIdentity.terminalSession(model),
-                    discoveryActive: active
+                    discoveryActive: active,
+                    backend: model.gatewaySettings, conversation: model
                 )
             }
         case .browser:

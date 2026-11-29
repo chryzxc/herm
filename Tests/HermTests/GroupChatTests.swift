@@ -1013,6 +1013,8 @@ private final class RoomClient: HermesRPCClientProtocol {
             if failSendAfterPause { throw HermesGateway.GatewayError.httpRefused(500, "refused") }
             sent = params
             return [:]
+        case "groups.create":
+            return ["room": params]
         case "groups.peer.invite":
             invited = params
             return [
@@ -1022,7 +1024,7 @@ private final class RoomClient: HermesRPCClientProtocol {
             ]
         case "groups.peer.register":
             registered = params
-            return [:]
+            return ["registered": true, "target_install_id": "far"]
         case "groups.log":
             let since = params["since_seq"] as? Int ?? 0
             sinceSeqs.append(since)

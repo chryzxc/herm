@@ -7,14 +7,28 @@ final class TerminalWorkspaceStore {
     static let shared = TerminalWorkspaceStore()
     let verificationChanges = PassthroughSubject<Void, Never>()
     private var workspaces: [String: TerminalTabStore] = [:]
+    private var gatewayTerminals: [String: GatewayTerminalSession] = [:]
     func existingWorkspace(key: String) -> TerminalTabStore? { workspaces[key] }
 
-    func workspace(key: String, owner: String? = nil) -> TerminalTabStore {
+    func workspace(
+        key: String, owner: String? = nil, backend: GatewayConnectionSettings = GatewayConnectionStore.backendSettings
+    )
+        -> TerminalTabStore
+    {
         if let existing = workspaces[key] { return existing }
-        let created = TerminalTabStore(persistenceKey: key, owner: owner)
+        let created = TerminalTabStore(persistenceKey: key, owner: owner, backend: backend)
         workspaces[key] = created
         return created
     }
+    func gatewayTerminal(key: String, owner: String, gateway: HermesGateway, cwd: String, profileID: String?)
+        -> GatewayTerminalSession
+    {
+        if let existing = gatewayTerminals[key] { return existing }
+        let terminal = GatewayTerminalSession(owner: owner, gateway: gateway, cwd: cwd, profileID: profileID)
+        gatewayTerminals[key] = terminal
+        return terminal
+    }
+
     func processIDs(matching identity: String) -> [Int32] {
         workspaces.filter { $0.key.contains(identity) }.values.flatMap { $0.sessions.map(\.shellProcessID) }.filter {
             $0 > 0
@@ -35,26 +49,42 @@ final class TerminalWorkspaceStore {
         }
     }
     func closeWorkspace(key: String) {
+        gatewayTerminals.removeValue(forKey: key)?.close()
         guard let workspace = workspaces.removeValue(forKey: key) else { return }
         workspace.closeAll()
         verificationChanges.send()
     }
 
     func closeWorkspaces(ownedBy owner: String) {
+        for key in gatewayTerminals.compactMap({ $0.value.owner == owner ? $0.key : nil }) {
+            gatewayTerminals.removeValue(forKey: key)?.close()
+        }
         let keys = workspaces.compactMap { $0.value.owner == owner ? $0.key : nil }
         guard !keys.isEmpty else { return }
         for key in keys { workspaces.removeValue(forKey: key)?.closeAll() }
         verificationChanges.send()
     }
 
+    @discardableResult
+    func closeGateway(_ id: String) -> [Task<Void, Never>] {
+        let prefix = id + ":"
+        for key in workspaces.keys.filter({ $0.hasPrefix(prefix) }) { closeWorkspace(key: key) }
+        return gatewayTerminals.keys.filter { $0.hasPrefix(prefix) }.compactMap {
+            gatewayTerminals.removeValue(forKey: $0)?.close()
+        }
+    }
+
     /// Move legacy nested shells into independently owned inspector workspaces without stopping them.
-    func separateShells(key: String, owner: String? = nil, makeKey: (UUID) -> String) -> [UUID] {
+    func separateShells(
+        key: String, owner: String? = nil, backend: GatewayConnectionSettings = GatewayConnectionStore.backendSettings,
+        makeKey: (UUID) -> String
+    ) -> [UUID] {
         let source: TerminalTabStore
         if let existing = existingWorkspace(key: key) {
             source = existing
         } else {
             guard TerminalTabStore.hasNestedLayout(key: key) else { return [] }
-            source = workspace(key: key, owner: owner)
+            source = workspace(key: key, owner: owner, backend: backend)
         }
         let moved = source.takeUnselectedSessions().map { session in
             let id = UUID()
@@ -68,6 +98,8 @@ final class TerminalWorkspaceStore {
     func shutdown() {
         for workspace in workspaces.values { workspace.closeAll() }
         workspaces = [:]
+        for terminal in gatewayTerminals.values { terminal.close() }
+        gatewayTerminals = [:]
     }
 }
 
@@ -80,14 +112,19 @@ final class TerminalTabStore: ObservableObject {
     @Published var splitIDs: [UUID] = [] { didSet { persistLayout() } }
     private let persistenceKey: String?
     let owner: String?
+    private let backend: GatewayConnectionSettings
     private var subscriptions: [AnyCancellable] = []
 
-    init(persistenceKey: String? = nil, owner: String? = nil) {
+    init(
+        persistenceKey: String? = nil, owner: String? = nil,
+        backend: GatewayConnectionSettings = GatewayConnectionSettings()
+    ) {
         self.owner = owner
         self.persistenceKey = persistenceKey.map(Self.layoutKey)
+        self.backend = backend
         let layout = self.persistenceKey.map(Self.loadLayout)
         let count = max(1, min(16, layout?.count ?? 1))
-        let restored = (0..<count).map { _ in LocalTerminalSession() }
+        let restored = (0..<count).map { _ in LocalTerminalSession(backend: backend) }
         sessions = restored
         selectedID = restored[min(max(0, layout?.selected ?? 0), count - 1)].id
         splitIDs = Array((layout?.splits ?? []).prefix(4)).compactMap {
@@ -99,6 +136,7 @@ final class TerminalTabStore: ObservableObject {
     init(session: LocalTerminalSession, persistenceKey: String, owner: String? = nil) {
         self.owner = owner
         self.persistenceKey = Self.layoutKey(persistenceKey)
+        backend = session.backend
         sessions = [session]
         selectedID = session.id
         observe(session)
@@ -155,7 +193,7 @@ final class TerminalTabStore: ObservableObject {
     }
 
     func add(directory: String) {
-        let session = LocalTerminalSession()
+        let session = LocalTerminalSession(backend: backend)
         sessions.append(session)
         observe(session)
         selectedID = session.id
@@ -170,7 +208,7 @@ final class TerminalTabStore: ObservableObject {
         guard unused || sessions.count < 16 else {
             throw QuickDraftError.message("Close a terminal before opening another command (16 shells maximum).")
         }
-        let session = unused ? selected : LocalTerminalSession()
+        let session = unused ? selected : LocalTerminalSession(backend: backend)
         session.start(directory: directory)
         guard session.state == .ready, session.submitCommand(command) else {
             let detail: String

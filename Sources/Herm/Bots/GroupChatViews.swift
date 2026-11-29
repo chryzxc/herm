@@ -119,7 +119,7 @@ struct GroupChatSidebarRow: View {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(room.id, forType: .string)
         }
-        BotFolderMoveMenu(itemID: BotChatsItem.room(room, date).id)
+        BotFolderMoveMenu(itemID: BotChatsItem.room(room, date).id, folders: botMode.folders)
         Divider()
         Button("Disband…", icon: .trash, role: .destructive) { isConfirmingDisband = true }
     }
@@ -139,7 +139,7 @@ struct GroupChatSidebarRow: View {
         return LazyVGrid(columns: Array(repeating: GridItem(.fixed(16), spacing: 2), count: 2), spacing: 2) {
             ForEach(shown, id: \.memberID) { member in
                 Group {
-                    if let bot = botMode.botsByID[member.profile] {
+                    if !member.isRemote, let bot = botMode.botsByID[member.profile] {
                         BotAvatarView(
                             bot: bot, imageData: botMode.avatarImages[bot.id], size: 16,
                             orbits: isWorking && (replying?.contains(member.memberID) ?? true))
@@ -232,32 +232,80 @@ struct GroupMemberPicker: View {
     var extraCount = 0
 
     var body: some View {
+        GroupMemberList {
+            GroupMemberRows(bots: bots, avatarImages: avatarImages, selected: $selected, limitReached: limitReached)
+        }
+    }
+
+    private var limitReached: Bool { selected.count + extraCount >= GroupChatStore.memberLimits.upperBound }
+}
+
+private struct GroupMemberList<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
         Text("Members (\(GroupChatStore.memberLimits.lowerBound)–\(GroupChatStore.memberLimits.upperBound))")
             .dockFont(.body, weight: .semibold)
             .foregroundStyle(Color.dockPrimaryText)
         ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(bots) { bot in
-                    Toggle(
-                        isOn: Binding(
-                            get: { selected.contains(bot.id) },
-                            set: { if $0 { selected.insert(bot.id) } else { selected.remove(bot.id) } }
-                        )
-                    ) {
-                        HStack(spacing: 8) {
-                            BotAvatarView(bot: bot, imageData: avatarImages[bot.id], size: 22, animated: false)
-                            Text(bot.name) + Text("  @\(bot.id)").foregroundColor(Color.dockMetadataText)
-                        }
-                    }
-                    .toggleStyle(.dockCheckbox)
-                    .disabled(
-                        !selected.contains(bot.id)
-                            && selected.count + extraCount >= GroupChatStore.memberLimits.upperBound)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 6, content: content)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxHeight: 220)
+    }
+}
+
+private struct GroupMemberRows: View {
+    let bots: [BotSummary]
+    let avatarImages: [String: Data]
+    @Binding var selected: Set<String>
+    let limitReached: Bool
+
+    var body: some View {
+        ForEach(bots) { bot in
+            Toggle(
+                isOn: Binding(
+                    get: { selected.contains(bot.id) },
+                    set: { if $0 { selected.insert(bot.id) } else { selected.remove(bot.id) } }
+                )
+            ) {
+                HStack(spacing: 8) {
+                    BotAvatarView(bot: bot, imageData: avatarImages[bot.id], size: 22, animated: false)
+                    Text(bot.name) + Text("  @\(bot.id)").foregroundColor(Color.dockMetadataText)
+                }
+            }
+            .toggleStyle(.dockCheckbox)
+            .disabled(!selected.contains(bot.id) && limitReached)
+        }
+    }
+}
+
+private struct GroupPeerMemberRows: View {
+    let gateway: GatewayBotListSource
+    @ObservedObject var bots: BotModeModel
+    @Binding var selected: Set<GroupPeerHosting.Selection.ID>
+    let limitReached: Bool
+
+    private var profileSelection: Binding<Set<String>> {
+        Binding(
+            get: { Set(selected.filter { $0.gateway == gateway.id }.map(\.profile)) },
+            set: { profiles in
+                selected = Set(selected.filter { $0.gateway != gateway.id })
+                selected.formUnion(profiles.map { .init(gateway: gateway.id, profile: $0) })
+            })
+    }
+
+    var body: some View {
+        DockSectionLabel(title: gateway.name)
+        if bots.visibleBots.isEmpty {
+            Text(bots.isRefreshing ? "Loading bots…" : "No bots available")
+                .dockFont(.metadata)
+                .foregroundStyle(Color.dockSecondaryText)
+        } else {
+            GroupMemberRows(
+                bots: bots.visibleBots, avatarImages: bots.avatarImages, selected: profileSelection,
+                limitReached: limitReached)
+        }
     }
 }
 
@@ -306,7 +354,7 @@ struct EditGroupChatSheet: View {
                     .disabled(hasRemoteMembers)
                 if hasRemoteMembers {
                     ModalNote(
-                        text: "This group has bots from another Mac, so its members can't be changed here.",
+                        text: "This group has bots from another gateway. Its members are fixed.",
                         icon: .info)
                 } else if membersChanged {
                     ModalNote(
@@ -347,11 +395,20 @@ struct NewGroupChatSheet: View {
     @ObservedObject var store: GroupChatStore
     @ObservedObject var botMode: BotModeModel
     let bots: [BotSummary]
+    let ownerName: String?
+    let peerGateways: [GatewayBotListSource]
     let onCreated: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var mode = Mode.create
     @State private var name = ""
     @State private var selected: Set<String> = []
+    @State private var selectedPeers: Set<GroupPeerHosting.Selection.ID> = []
+    @State private var checked: Check?
+    @State private var checkError: String?
+    @State private var missingAPIServerGatewayID: String?
+    @State private var apiServerSetup: GatewayAPIServerTarget?
+    @State private var creationError: String?
+    @State private var checkAttempt = 0
     @State private var isCreating = false
     @State private var pendingSetup: GroupRoomSetup?
     /// Fixed when the sheet opens: invites from other machines are scoped to it.
@@ -359,6 +416,12 @@ struct NewGroupChatSheet: View {
     @State private var remote: [RemoteDraft] = []
 
     enum Mode { case create, share }
+
+    private struct Check: Equatable {
+        let local: Set<String>
+        let peers: Set<GroupPeerHosting.Selection.ID>
+        let attempt: Int
+    }
 
     /// A remote seat: the request code goes out, the other machine's invite comes back.
     struct RemoteDraft: Identifiable {
@@ -371,22 +434,44 @@ struct NewGroupChatSheet: View {
     }
 
     private var chosen: [BotSummary] { bots.filter { selected.contains($0.id) } }
-    private var memberCount: Int { chosen.count + remote.count }
+    private var peers: [GroupPeerHosting.Selection] {
+        peerGateways.flatMap { gateway in
+            gateway.bots.visibleBots.map { GroupPeerHosting.Selection(source: gateway, bot: $0) }
+                .filter { selectedPeers.contains($0.id) }
+        }
+    }
+    private var memberCount: Int { chosen.count + selectedPeers.count + remote.count }
+    private var check: Check { Check(local: selected, peers: Set(peers.map(\.id)), attempt: checkAttempt) }
+    private var peerSelectionIssue: String? {
+        guard !selectedPeers.isEmpty else { return nil }
+        if peers.count != selectedPeers.count {
+            return "A selected bot is unavailable. Check its gateway or clear the remote selection."
+        }
+        if chosen.isEmpty {
+            return
+                "Pick a bot from \(ownerName ?? "the room’s gateway"), or switch to another gateway to host the group."
+        }
+        return nil
+    }
+
     private var canCreate: Bool {
         !name.trimmingCharacters(in: .whitespaces).isEmpty && GroupChatStore.memberLimits.contains(memberCount)
-            && remote.allSatisfy { $0.invite != nil } && !isCreating
+            && remote.allSatisfy { $0.invite != nil } && (remote.isEmpty || store.canHostRoomLink)
+            && (selectedPeers.isEmpty || (peerSelectionIssue == nil && checked == check && checkError == nil))
+            && !isCreating
     }
 
     var body: some View {
         DockModal(
             title: mode == .create ? "New Group Chat" : "Share a Bot",
             subtitle: mode == .create
-                ? "Bring several Bots into one conversation." : "Answer another Mac's request with one of your Bots.",
+                ? "Bring several Bots into one conversation."
+                : "Answer a request from another gateway with one of your bots.",
             width: 440
         ) {
             if store.isRoomLinkEnabled {
                 DockSegmentedPicker(
-                    selection: $mode, options: [(Mode.create, "Create a group"), (Mode.share, "Join from another Mac")]
+                    selection: $mode, options: [(Mode.create, "Create a group"), (Mode.share, "Join another gateway")]
                 )
                 .disabled(isCreating || pendingSetup != nil)
             }
@@ -401,7 +486,7 @@ struct NewGroupChatSheet: View {
                         ? setup.note
                         : "The group was created on the previous connection. Setup can’t be retried from this connection.",
                     icon: .warning, tone: .dockDestructive)
-            } else if let message = store.errorMessage {
+            } else if let message = creationError ?? store.errorMessage {
                 ModalNote(text: message, icon: .warning, tone: .dockDestructive)
             }
         } footer: {
@@ -421,20 +506,36 @@ struct NewGroupChatSheet: View {
             }
         }
         .interactiveDismissDisabled(isCreating)
+        .dockSheet(item: $apiServerSetup, onDismiss: { checkAttempt += 1 }) {
+            GatewayAPIServerSetupSheet(target: $0)
+        }
+        .task(id: peerGateways.map(\.id)) {
+            for gateway in peerGateways where !Task.isCancelled {
+                await gateway.bots.refreshNow(probeCapability: true)
+            }
+        }
+        .task(id: check) { await checkSelection() }
     }
 
     private func create() {
         guard !isCreating, pendingSetup.map({ store.canRetryRoomSetup($0) }) ?? canCreate else { return }
         isCreating = true
+        creationError = nil
         Task {
             defer { isCreating = false }
             let outcome: GroupRoomCreationOutcome
             if let pendingSetup {
                 outcome = await store.retryRoomSetup(pendingSetup)
             } else {
-                outcome = await store.create(
-                    name: name.trimmingCharacters(in: .whitespaces), bots: chosen,
-                    remote: remote.compactMap(\.invite), roomID: roomID)
+                do {
+                    outcome = try await GroupPeerHosting.createRoom(
+                        owner: store, ownerName: ownerName ?? "This gateway",
+                        name: name.trimmingCharacters(in: .whitespaces), roomID: roomID, local: chosen,
+                        peers: peers, manual: remote.compactMap(\.invite))
+                } catch {
+                    creationError = HermesDiagnosticsService.safeSummary(error.localizedDescription)
+                    return
+                }
             }
             switch outcome {
             case .notCreated: break
@@ -446,17 +547,82 @@ struct NewGroupChatSheet: View {
         }
     }
 
+    private func checkSelection() async {
+        let requested = check
+        checked = nil
+        checkError = nil
+        missingAPIServerGatewayID = nil
+        guard peerSelectionIssue == nil, !requested.peers.isEmpty else { return }
+        do {
+            _ = try await GroupPeerHosting.check(
+                owner: store, name: ownerName ?? "This gateway", local: chosen, peers: peers)
+        } catch {
+            guard !Task.isCancelled, requested == check else { return }
+            checkError = HermesDiagnosticsService.safeSummary(error.localizedDescription)
+            missingAPIServerGatewayID = (error as? GroupPeerHosting.APIServerRequired)?.gatewayID
+        }
+        guard !Task.isCancelled, requested == check else { return }
+        checked = requested
+    }
+
+    private var apiServerTarget: GatewayAPIServerTarget? {
+        guard let missingAPIServerGatewayID,
+            let source = peers.first(where: { $0.source.id == missingAPIServerGatewayID })?.source,
+            let client = source.bots.integrationClient
+        else { return nil }
+        return GatewayAPIServerTarget(
+            name: source.name, client: client,
+            isCurrent: {
+                guard source.bots.integrationClient === client else { return false }
+                guard let id = source.gatewayID else { return true }
+                return GatewayWorkspaces.shared.workspace(id)?.bots === source.bots
+            })
+    }
+
     private var createForm: some View {
         VStack(alignment: .leading, spacing: 14) {
             labeledField("Name") { DockTextField("Group name", text: $name).textFieldStyle(.dockGlass) }
-            GroupMemberPicker(
-                bots: bots, avatarImages: botMode.avatarImages, selected: $selected, extraCount: remote.count)
-            if store.isRoomLinkEnabled, let installID = store.installID {
+            if peerGateways.isEmpty {
+                GroupMemberPicker(
+                    bots: bots, avatarImages: botMode.avatarImages, selected: $selected, extraCount: remote.count)
+            } else {
+                Text("Bots from other gateways need RoomLink. Herm checks their availability when selected.")
+                    .dockFont(.metadata)
+                    .foregroundStyle(Color.dockSecondaryText)
+                GroupMemberList {
+                    DockSectionLabel(title: "\(ownerName ?? "This gateway") · Room owner")
+                    GroupMemberRows(
+                        bots: bots, avatarImages: botMode.avatarImages, selected: $selected,
+                        limitReached: memberCount >= GroupChatStore.memberLimits.upperBound)
+                    ForEach(peerGateways) { gateway in
+                        GroupPeerMemberRows(
+                            gateway: gateway, bots: gateway.bots, selected: $selectedPeers,
+                            limitReached: memberCount >= GroupChatStore.memberLimits.upperBound)
+                    }
+                }
+                if let peerSelectionIssue {
+                    ModalNote(text: peerSelectionIssue, icon: .info)
+                    Button("Clear remote selection") { selectedPeers = [] }.buttonStyle(.dockSecondary)
+                } else if !selectedPeers.isEmpty, checked != check {
+                    Text("Checking RoomLink…").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                } else if let checkError {
+                    ModalNote(text: checkError, icon: .warning)
+                    DockChipFlow(spacing: DockSpacing.control) {
+                        if let target = apiServerTarget, target.isCurrent() {
+                            Button("Configure API server…") { apiServerSetup = target }
+                                .buttonStyle(.dockSecondary)
+                                .accessibilityLabel("Configure API server on \(target.name)")
+                        }
+                        Button("Retry check") { checkAttempt += 1 }.buttonStyle(.dockSecondary)
+                    }
+                }
+            }
+            if store.canHostRoomLink, let installID = store.installID {
                 ForEach($remote) { $seat in remoteSeat($seat, installID: installID) }
                 Button {
                     remote.append(RemoteDraft())
                 } label: {
-                    DockIconLabel("Add a bot from another Mac", icon: .plugsConnected)
+                    DockIconLabel("Add a bot by invite code", icon: .plugsConnected)
                 }
                 .buttonStyle(.dockCompact)
                 .disabled(memberCount >= GroupChatStore.memberLimits.upperBound)
@@ -515,7 +681,7 @@ private struct ShareBotForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(
-                "Paste the request copied on the Mac that's creating the group, pick a bot to share, then send the invite back."
+                "Paste the request from the gateway that’s creating the group, pick a bot to share, then send the invite back."
             )
             .dockFont(.metadata)
             .foregroundStyle(Color.dockMetadataText)
@@ -672,7 +838,7 @@ struct GroupChatView: View {
     }
 
     private func botInfo(_ member: GroupRoom.Member) -> (BotSummary?, Data?) {
-        let bot = botMode.botsByID[member.profile]
+        let bot = member.isRemote ? nil : botMode.botsByID[member.profile]
         return (bot, bot.flatMap { botMode.avatarImages[$0.id] })
     }
 
@@ -1338,7 +1504,7 @@ struct GroupChatView: View {
 
     @ViewBuilder
     private func avatar(for member: GroupRoom.Member?, size: CGFloat = 32, mood: BotMood? = nil) -> some View {
-        if let member, let bot = botMode.botsByID[member.profile] {
+        if let member, let bot = botInfo(member).0 {
             BotAvatarView(bot: bot, imageData: botMode.avatarImages[bot.id], size: size, mood: mood, orbits: false)
         } else {
             let side = DockWorkspaceScale.points(size, scale: workspaceScale)
@@ -1385,7 +1551,7 @@ struct GroupChatView: View {
                 return ComposerCompletionItem(
                     text: "@\(member.handle)", display: "@\(member.handle)",
                     meta: stateLabel(member.memberID) ?? memberDescription(member), group: "Members",
-                    bot: botMode.botsByID[member.profile], mood: live == .idle ? nil : live.mood)
+                    bot: botInfo(member).0, mood: live == .idle ? nil : live.mood)
             } + [ComposerCompletionItem(text: "@all", display: "@all", meta: "Everyone", group: "Members")]
         guard !query.isEmpty else { return rows }
         let names = Dictionary(
@@ -1398,9 +1564,9 @@ struct GroupChatView: View {
 
     /// The bot's description (what it does), like the main composer; the handle already names it.
     private func memberDescription(_ member: GroupRoom.Member) -> String {
-        let bot = botMode.botsByID[member.profile]
+        let bot = member.isRemote ? nil : botMode.botsByID[member.profile]
         let text = bot?.description?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text?.isEmpty == false ? text! : member.isRemote ? "On another Mac" : bot?.title ?? ""
+        return text?.isEmpty == false ? text! : member.isRemote ? "On another gateway" : bot?.title ?? ""
     }
 
     private func acceptMention(_ item: ComposerCompletionItem) {

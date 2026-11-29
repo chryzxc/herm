@@ -87,7 +87,7 @@ extension DockModel {
             guard !Task.isCancelled, !hasShutDown, profileScopeID == scope, sessionTranscriptCache.hasPreloadCapacity
             else { return }
             guard let profile = Self.normalizedProfileID(profile) else { continue }
-            let key = WorkspaceIdentity.session(profileID: profile, sessionID: session.id)
+            let key = workspaceIdentity(profileID: profile, sessionID: session.id)
             guard seen.insert(key).inserted, session.id != BotService.canonicalBotChatTitle,
                 key != transcriptPresentationID, !sessionTranscriptCache.contains(key),
                 let path = TranscriptHistoryPaging.pagePath(

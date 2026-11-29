@@ -179,6 +179,9 @@ final class ControlCenterModel: ObservableObject {
     @Published var projectionStates: [String: HermesProjectionState<Int>] = [:]
 
     weak var dockModel: DockModel?
+    var usesMacSources: Bool {
+        dockModel?.sharesMacWorkspace ?? GatewayConnectionStore.isLocalBackend
+    }
     /// The visible conversation can differ from the workspace that owns the gateway and indexes.
     weak var focusedConversation: DockModel?
     var conversationModel: DockModel? { focusedConversation ?? dockModel }
@@ -198,7 +201,7 @@ final class ControlCenterModel: ObservableObject {
         service: { [weak self] in
             guard let self, let rpc else { return nil }
             let profile = dockModel?.profileScopeID
-            if !GatewayConnectionStore.isLocalBackend {
+            if !usesMacSources {
                 return HermesPoolRotationService(rpc: rpc, profile: HermesRemoteProviderService.profileName(profile))
             }
             return HermesPoolRotationService(rpc: rpc, profile: profile)

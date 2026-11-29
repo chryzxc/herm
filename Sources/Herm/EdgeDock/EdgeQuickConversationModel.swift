@@ -7,6 +7,7 @@ final class EdgeQuickConversationModel: ObservableObject {
     @Published private(set) var conversation: DockModel?
     @Published private(set) var isLoading = false
     @Published private(set) var loadFailed = false
+    private(set) var gatewayUnavailable = false
     private var destinationKey: String?
     private var generation = UUID()
     private var projection: DisposableChatProjection?
@@ -36,7 +37,9 @@ final class EdgeQuickConversationModel: ObservableObject {
     private func prepare(
         _ destination: QuickDestination, runtime: DockModel, voiceTimers: VoiceTimerBoard? = nil
     ) -> DockModel {
-        if destinationKey == destination.sessionKey, let conversation { return conversation }
+        if projection?.isOwned(by: runtime) == true, destinationKey == destination.sessionKey, let conversation {
+            return conversation
+        }
         shutdown()
         destinationKey = destination.sessionKey
         let projection = DisposableChatProjection(
@@ -74,7 +77,7 @@ final class EdgeQuickConversationModel: ObservableObject {
 
     @discardableResult
     func startLoad(_ destination: QuickDestination, runtime: DockModel) -> Task<Bool, Never>? {
-        guard let session = destination.session else {
+        guard runtime.secondaryGatewaySettings?.id == destination.gatewayID, let session = destination.session else {
             shutdown()
             return nil
         }
@@ -102,7 +105,14 @@ final class EdgeQuickConversationModel: ObservableObject {
 
     func retarget(_ destination: QuickDestination) { destinationKey = destination.sessionKey }
 
+    func markGatewayUnavailable() {
+        shutdown()
+        gatewayUnavailable = true
+        loadFailed = true
+    }
+
     func shutdown() {
+        gatewayUnavailable = false
         generation = UUID()
         statusLink = nil
         identityLink = nil

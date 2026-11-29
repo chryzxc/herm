@@ -6,14 +6,16 @@ import SwiftUI
 final class ConversationPopoutHeader: ObservableObject {
     @Published var title: String
     let profileLabel: String?
+    let gatewayLabel: String?
     /// The native titlebar's height and the traffic lights' trailing edge, measured from the
     /// window so the title sits on the same line as the lights.
     @Published var titleRowHeight: CGFloat = 38
     @Published var titleLeading: CGFloat = 78
 
-    init(title: String, profileLabel: String?) {
+    init(title: String, profileLabel: String?, gatewayLabel: String? = nil) {
         self.title = title
         self.profileLabel = profileLabel
+        self.gatewayLabel = gatewayLabel
     }
 }
 
@@ -116,6 +118,7 @@ struct ConversationPopoutView: View {
                     .dockPill()
                     .fixedSize()
             }
+            if let gateway = header.gatewayLabel { GatewaySessionPill(name: gateway, isLocal: false) }
             Spacer(minLength: 0)
         }
         .frame(maxHeight: .infinity)

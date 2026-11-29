@@ -98,6 +98,17 @@ struct SessionInspectorTabOrderTests {
                 titles: titles, selectedIndex: 2, availableWidth: 20) == Set(titles.indices))
     }
 
+    @Test func builtInGatewayTabsDoNotReserveSpaceForCloseButtons() {
+        let titles = ["Files", "Terminal", "Timeline", "Artifacts"]
+        let unclosable = Set(titles.indices)
+        let width = SessionInspectorTabLayout.fullWidth(titles: titles, unclosableIndices: unclosable)
+        #expect(SessionInspectorTabLayout.fullWidth(titles: titles) - width == 112)
+        #expect(
+            SessionInspectorTabLayout.collapsedIndices(
+                titles: titles, selectedIndex: 0, availableWidth: width, unclosableIndices: unclosable
+            ).isEmpty)
+    }
+
     @Test func overflowingStripKeepsAllTabsWhenTheyFitAndRevealsTheActiveTab() async throws {
         let state = TabStripFixtureState()
         let host = NSHostingView(rootView: TabStripFixture(state: state).dockThemedRoot())

@@ -1,5 +1,21 @@
 import SwiftUI
 
+extension ChatContextRouter {
+    func attachRevisionNotes(
+        _ context: ChatContext, store: RevisionNoteStore, currentSession: HermesSession?, destination: BotChatChoice?
+    ) {
+        let attached = store.notes
+        let clear = {
+            store.notes.removeAll { note in attached.contains { $0.id == note.id && $0.text == note.text } }
+        }
+        if let destination {
+            attach(context, toBot: destination, onAttached: clear)
+        } else {
+            attach(context, to: currentSession, onAttached: clear)
+        }
+    }
+}
+
 /// Shared source identity for the note popover and the notes list.
 struct RevisionNoteLocation: View {
     let note: RevisionNote
@@ -35,7 +51,7 @@ struct RevisionNoteStaleLabel: View {
 struct RevisionNotesButton: View {
     @ObservedObject var store: RevisionNoteStore
     let canSend: Bool
-    let send: () -> Void
+    let send: (BotChatChoice?) -> Void
     @State private var showingList = false
     private var label: String { store.notes.count == 1 ? "1 revision note" : "\(store.notes.count) revision notes" }
     var body: some View {
@@ -56,8 +72,8 @@ struct RevisionNotesButton: View {
             }
             .buttonStyle(.dockHover).fixedSize()
             .dockPopover(isPresented: $showingList, arrowEdge: .bottom) {
-                RevisionNoteList(store: store, canSend: canSend) {
-                    send()
+                RevisionNoteList(store: store, canSend: canSend) { destination in
+                    send(destination)
                     showingList = false
                 }
             }
@@ -68,13 +84,13 @@ struct RevisionNotesButton: View {
 struct RevisionNoteList: View {
     @ObservedObject var store: RevisionNoteStore
     let canSend: Bool
-    let send: () -> Void
+    let send: (BotChatChoice?) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: DockSpacing.control) {
                 Text("Revision notes").dockFont(.body, weight: .semibold)
                 Spacer(minLength: DockSpacing.group)
-                Button("Send to chat", action: send).buttonStyle(.dockPrimary)
+                SendToChatButton(onChoose: send) { Text("Send to chat") }
                     .disabled(!canSend || store.notes.isEmpty)
                     .help(
                         canSend ? "Attach these notes to your chat draft" : "Open this review from a chat to send notes"

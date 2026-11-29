@@ -228,6 +228,27 @@ independent user documents. Existing provider models and action handlers own wri
 
 WebSocket `/api/ws` (authenticated; loopback in local mode, HTTPS/WSS for remote/cloud, or SSH-forwarded loopback) → `HermesControlRPC` → `DockModel`/`ControlCenterModel` projection → SwiftUI views. Mutations flow back only through typed RPCs or capability-gated CLI calls; Hermes responses remain authoritative — Herm never optimistically invents final state.
 
+`GatewayWorkspaces` attaches enabled additional Local, Remote URL, SSH, and
+Hermes Cloud connections alongside the launch gateway. Inactive entries retain
+settings but own no transport. Each running gateway owns a transport, connection lifecycle, session index,
+project reads, and chat model. One chat layout renders all gateways. It resolves
+each tab by gateway, profile, and session, regardless of which gateway opened
+the workspace. Navigation, inspector previews, and detached windows use the
+same ownership. Chat projections reuse the owning transport. Remote reads and the
+optional host terminal use authenticated gateway endpoints, while Mac-only
+workspace tools stay in the main workspace.
+Gateway-scoped pages receive the owning DockModel, Control Center and Bot
+roster, including that gateway's preferences for folders and quota ordering.
+Remote Activity and Quota do not fall back to local sources. SSH terminals
+inherit their gateway's SSH settings and never resolve the remote cwd on the Mac.
+The gateway registry publishes only membership and transport identity. Views
+track the owning gateway's inventory, settings, or connection status separately.
+Session completion and store-change notifications share one background recents
+read per gateway burst. Initial connection, reconnect, and manual refresh still
+verify authenticated session reads. Project changes use their own notification,
+with a coalesced backstop after session activity for project metadata and older
+gateways. Project scope and connection generations reject superseded results.
+
 ## Contracts
 
 - TUI Gateway JSON-RPC: `session.create`, `prompt.submit`, `session.interrupt`, `approval.respond`, `clarify.respond`, streamed message events, `profiles.*`, `projects.tree`, `cron.manage`, `voice.*`, attachment RPCs.

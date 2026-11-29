@@ -8,18 +8,22 @@ struct SessionPaneDrag: Codable, Equatable, Transferable {
     let sessionID: String
     let profileID: String?
     let title: String
+    var gatewayID: String?
     static let pasteboardType = NSPasteboard.PasteboardType("io.github.chryzxc.Herm.session-pane")
 
     static var transferRepresentation: some TransferRepresentation {
         CodableRepresentation(contentType: UTType(exportedAs: pasteboardType.rawValue, conformingTo: .data))
     }
 
-    var destination: QuickDestination { QuickDestination(profileID: profileID, sessionID: sessionID, title: title) }
+    var destination: QuickDestination {
+        QuickDestination(profileID: profileID, sessionID: sessionID, title: title, gatewayID: gatewayID)
+    }
 }
 
 extension SessionPaneDrag {
-    init(session: HermesSession) {
-        self.init(sessionID: session.id, profileID: session.profileID, title: session.displayTitle)
+    init(session: HermesSession, gatewayID: String? = nil) {
+        self.init(
+            sessionID: session.id, profileID: session.profileID, title: session.displayTitle, gatewayID: gatewayID)
     }
 
     /// A group chat room. Rooms are not Hermes sessions; the tab id carries the room id.
@@ -28,9 +32,9 @@ extension SessionPaneDrag {
     }
 
     /// A Bot's canonical chat; nil until Hermes has created it (the roster then only knows its title).
-    init?(bot: BotSummary) {
+    init?(bot: BotSummary, gatewayID: String? = nil) {
         guard let chat = bot.chat else { return nil }
-        self.init(sessionID: chat.sessionID, profileID: chat.profileID, title: bot.name)
+        self.init(sessionID: chat.sessionID, profileID: chat.profileID, title: bot.name, gatewayID: gatewayID)
     }
 }
 
@@ -41,7 +45,7 @@ extension QuickDestination {
     /// The tab (and detached-window) id that stands for a group room.
     static func groupRoomTabID(_ roomID: String) -> String { groupRoomPrefix + roomID }
     var groupRoomID: String? {
-        guard let id = sessionID, id.hasPrefix(Self.groupRoomPrefix) else { return nil }
+        guard gatewayID == nil, let id = sessionID, id.hasPrefix(Self.groupRoomPrefix) else { return nil }
         return String(id.dropFirst(Self.groupRoomPrefix.count))
     }
 }
@@ -57,11 +61,11 @@ extension View {
                 SidebarReorderDragPreview(title: pinnedDrag.session.title, icon: .pushPin)
             }
             .modifier(DockDragCursor(isEnabled: true, isDragging: false))
-        } else if let drag, pinnedDrag == nil {
+        } else if let drag, pinnedDrag == nil, isEnabled {
             draggable(drag) {
                 HStack(spacing: 8) {
                     // A bot always shows its avatar beside its name; a group chat its group mark.
-                    if let (bot, avatar) = BotMentions.mainChatBot(drag.sessionID) {
+                    if drag.gatewayID == nil, let (bot, avatar) = BotMentions.mainChatBot(drag.sessionID) {
                         BotAvatarView(bot: bot, imageData: avatar, size: 22, animated: false, mood: .happy)
                     } else {
                         DockIcon(
@@ -115,7 +119,7 @@ final class SessionPaneStore: ObservableObject {
         var tabs: [QuickDestination]
         var selectedID: String?
         let chat = EdgeQuickConversationModel()
-        var selected: QuickDestination? { tabs.first { $0.sessionID == selectedID } }
+        var selected: QuickDestination? { tabs.first { $0.paneID == selectedID } }
         var usesWorkspaceConversation: Bool { id == SessionPaneStore.baseColumnID }
     }
 
@@ -124,6 +128,19 @@ final class SessionPaneStore: ObservableObject {
     @Published private(set) var activeIndex = 0
     @Published private(set) var focusedProjection: DockModel?
     weak var runtime: DockModel?
+    var gatewayRuntime: (String?) -> DockModel? = { GatewayWorkspaces.shared.paneRuntime($0) }
+
+    func owner(of destination: QuickDestination) -> DockModel? {
+        if let runtime, runtime.secondaryGatewaySettings?.id == destination.gatewayID { return runtime }
+        return gatewayRuntime(destination.gatewayID)
+    }
+
+    func workspaceConversation(for panel: Panel) -> DockModel? {
+        guard panel.usesWorkspaceConversation, let runtime else { return nil }
+        guard let destination = panel.selected else { return runtime }
+        return destination.groupRoomID == nil && destination.gatewayID == runtime.secondaryGatewaySettings?.id
+            ? runtime : nil
+    }
     /// Sidebar status of every open tab; bound by the window shell.
     let tabStatus = SessionPaneTabStatusModel()
     private var showsBotsLayout = false
@@ -137,6 +154,15 @@ final class SessionPaneStore: ObservableObject {
     func focusWorkspaceConversation() {
         if let index = workspacePanelIndex {
             if activeIndex != index { activeIndex = index }
+            if let destination = panels[index].selected, destination.groupRoomID == nil,
+                workspaceConversation(for: panels[index]) == nil
+            {
+                panels[index].chat.shutdown()
+                panels[index].selectedID = runtime?.navigationSessionID.flatMap { id in
+                    let paneID = primaryDestination(id).paneID
+                    return panels[index].tabs.contains { $0.paneID == paneID } ? paneID : nil
+                }
+            }
         } else if panels.indices.contains(activeIndex) {
             let base = Panel(id: Self.baseColumnID, tabs: [], selectedID: nil)
             if panels.count < Self.maxColumns {
@@ -155,7 +181,9 @@ final class SessionPaneStore: ObservableObject {
         guard let index = panelIndex(for: sessionID, profileID: profileID, includeWorkspace: includeWorkspace) else {
             return false
         }
-        activate(sessionID, at: index)
+        let key = QuickDestination(
+            profileID: profileID, sessionID: sessionID, gatewayID: runtime?.secondaryGatewaySettings?.id)
+        if let id = key.paneID { activate(id, at: index) }
         return true
     }
 
@@ -168,7 +196,7 @@ final class SessionPaneStore: ObservableObject {
         return panels.firstIndex { panel in
             (includeWorkspace || !panel.usesWorkspaceConversation)
                 && panel.tabs.contains {
-                    $0.sessionID == sessionID
+                    $0.gatewayID == runtime?.secondaryGatewaySettings?.id && $0.sessionID == sessionID
                         && ProfileScopedID(profileID: $0.profileID, resourceID: sessionID)
                             == identity
                 }
@@ -258,7 +286,7 @@ final class SessionPaneStore: ObservableObject {
 
     /// A new tab opens beside the tab it came from (the selected one), not at the far end.
     nonisolated static func tabInsertionIndex(tabs: [QuickDestination], selectedID: String?) -> Int {
-        tabs.firstIndex { $0.sessionID == selectedID }.map { $0 + 1 } ?? tabs.count
+        tabs.firstIndex { $0.paneID == selectedID }.map { $0 + 1 } ?? tabs.count
     }
 
     /// The menu action opens beside the active column, not at the far right.
@@ -272,16 +300,17 @@ final class SessionPaneStore: ObservableObject {
     }
 
     func open(_ destination: QuickDestination, target: SessionPaneTarget) {
+        guard let runtime, owner(of: destination) != nil else { return }
         // A detached conversation lives in its own window; bring that forward instead.
-        if let id = destination.sessionID, ConversationWindowStore.shared.focus(sessionID: id) { return }
-        guard let runtime, let id = destination.sessionID,
+        if ConversationWindowStore.shared.focus(destination) { return }
+        guard let id = destination.paneID,
             let resolution = Self.resolve(
-                sessionID: id, primaryID: runtime.navigationSessionID,
-                panelTabs: panels.map { $0.tabs.compactMap(\.sessionID) }, target: target)
+                sessionID: id, primaryID: runtime.navigationSessionID.flatMap { primaryDestination($0).paneID },
+                panelTabs: panels.map { $0.tabs.compactMap(\.paneID) }, target: target)
         else { return }
         if panels.isEmpty {
             let primary = runtime.navigationSessionID.map { primaryDestination($0) }
-            panels = [Panel(id: Self.baseColumnID, tabs: primary.map { [$0] } ?? [], selectedID: primary?.sessionID)]
+            panels = [Panel(id: Self.baseColumnID, tabs: primary.map { [$0] } ?? [], selectedID: primary?.paneID)]
             activeIndex = 0
         }
         switch resolution {
@@ -311,7 +340,7 @@ final class SessionPaneStore: ObservableObject {
     /// main column's tabs drive the main conversation; other columns load theirs.
     private func select(_ sessionID: String, at index: Int) {
         guard index != activeIndex else { return activate(sessionID, at: index) }
-        guard panels[index].tabs.contains(where: { $0.sessionID == sessionID }) else { return }
+        guard panels[index].tabs.contains(where: { $0.paneID == sessionID }) else { return }
         guard panels[index].selectedID != sessionID else { return }
         panels[index].selectedID = sessionID
         load(index)
@@ -320,7 +349,7 @@ final class SessionPaneStore: ObservableObject {
     /// Keeps a tab's title in step after a rename from its column's menu.
     func retitle(_ sessionID: String, to title: String) {
         for index in panels.indices {
-            for tab in panels[index].tabs.indices where panels[index].tabs[tab].sessionID == sessionID {
+            for tab in panels[index].tabs.indices where panels[index].tabs[tab].paneID == sessionID {
                 panels[index].tabs[tab].title = title
             }
         }
@@ -328,12 +357,12 @@ final class SessionPaneStore: ObservableObject {
 
     /// Moves the header, inspector and modes to this column.
     private func activate(_ sessionID: String, at index: Int) {
-        guard let tab = panels[index].tabs.first(where: { $0.sessionID == sessionID }) else { return }
+        guard let tab = panels[index].tabs.first(where: { $0.paneID == sessionID }) else { return }
         refreshWorkspaceTitle()
         let changedTab = panels[index].selectedID != sessionID
         if activeIndex != index { activeIndex = index }
         if changedTab { panels[index].selectedID = sessionID }
-        if panels[index].usesWorkspaceConversation || changedTab
+        if workspaceConversation(for: panels[index]) != nil || changedTab
             || (panels[index].chat.conversation == nil && tab.groupRoomID == nil)
         {
             load(index)
@@ -343,22 +372,23 @@ final class SessionPaneStore: ObservableObject {
     }
 
     /// Every session with a tab in any column, selected or not.
-    var projectedSessionIDs: Set<String> { Set(panels.flatMap { $0.tabs.compactMap(\.sessionID) }) }
+    var projectedSessionIDs: Set<String> { Set(panels.flatMap { $0.tabs.compactMap(\.paneID) }) }
 
     /// Closes a session's tab wherever it is; used when it detaches into its own window.
     func closeSession(_ sessionID: String) {
-        guard let panel = panels.first(where: { $0.tabs.contains { $0.sessionID == sessionID } }) else { return }
+        guard let panel = panels.first(where: { $0.tabs.contains { $0.paneID == sessionID } }) else { return }
         closeTab(sessionID, in: panel.id)
     }
 
     func closeTab(_ sessionID: String, in panelID: String) {
         guard let index = panels.firstIndex(where: { $0.id == panelID }),
-            let tab = panels[index].tabs.firstIndex(where: { $0.sessionID == sessionID })
+            let tab = panels[index].tabs.firstIndex(where: { $0.paneID == sessionID })
         else { return }
+        let ownedByWorkspace = workspaceConversation(for: panels[index]) != nil
         let wasSelected = panels[index].selectedID == sessionID
         panels[index].tabs.remove(at: tab)
         if !panels[index].tabs.isEmpty {
-            if wasSelected, let next = panels[index].tabs[min(tab, panels[index].tabs.count - 1)].sessionID {
+            if wasSelected, let next = panels[index].tabs[min(tab, panels[index].tabs.count - 1)].paneID {
                 if index == activeIndex {
                     activate(next, at: index)
                 } else {
@@ -371,7 +401,7 @@ final class SessionPaneStore: ObservableObject {
             removed.chat.shutdown()
             if index < activeIndex { activeIndex -= 1 }
             activeIndex = min(activeIndex, max(0, panels.count - 1))
-            if removed.usesWorkspaceConversation { runtime?.newChat() }
+            if ownedByWorkspace { runtime?.newChat() }
         }
         updateFocusedProjection()
         collapseIfUnsplit()
@@ -379,25 +409,29 @@ final class SessionPaneStore: ObservableObject {
 
     /// Workspace navigation changes the workspace column's tab.
     func syncPrimary(_ sessionID: String?) {
-        guard let runtime, !panels.isEmpty else { return }
+        guard runtime != nil, !panels.isEmpty else { return }
         if workspacePanelIndex == nil, sessionID != nil { focusWorkspaceConversation() }
         guard let index = workspacePanelIndex else { return }
+        if let destination = panels[index].selected, destination.groupRoomID == nil,
+            workspaceConversation(for: panels[index]) == nil
+        {
+            return
+        }
         guard let sessionID else {
             if let selected = panels[index].selected, selected.groupRoomID == nil { panels[index].selectedID = nil }
             return
         }
-        if !panels[index].tabs.contains(where: { $0.sessionID == sessionID }) {
-            let destination = QuickDestination(
-                profileID: runtime.sessionProfileID, sessionID: sessionID,
-                title: runtime.currentSessionTitle ?? "Session")
-            if let selected = panels[index].tabs.firstIndex(where: { $0.sessionID == panels[index].selectedID }) {
+        let destination = primaryDestination(sessionID)
+        guard let paneID = destination.paneID else { return }
+        if !panels[index].tabs.contains(where: { $0.paneID == paneID }) {
+            if let selected = panels[index].tabs.firstIndex(where: { $0.paneID == panels[index].selectedID }) {
                 panels[index].tabs[selected] = destination
             } else {
                 panels[index].tabs.append(destination)
             }
         }
-        if panels[index].selectedID != sessionID {
-            panels[index].selectedID = sessionID
+        if panels[index].selectedID != paneID {
+            panels[index].selectedID = paneID
             activeIndex = index
             updateFocusedProjection()
         }
@@ -435,16 +469,33 @@ final class SessionPaneStore: ObservableObject {
         if let index = panels.firstIndex(where: { $0.id == panelID }) { load(index) }
     }
 
+    /// Dropped tabs in another layout cannot keep borrowing a retired transport.
+    func gatewayWasRemoved(_ id: String) {
+        for panel in panels where panel.selected?.gatewayID == id {
+            panel.chat.markGatewayUnavailable()
+        }
+        updateFocusedProjection()
+    }
+
+    func closeAll() {
+        layoutRestoreTask?.cancel()
+        for panel in panels { panel.chat.shutdown() }
+        panels = []
+        activeIndex = 0
+        updateFocusedProjection()
+    }
+
     private func primaryDestination(_ sessionID: String) -> QuickDestination {
         QuickDestination(
             profileID: runtime?.sessionProfileID, sessionID: sessionID,
-            title: runtime?.currentSessionTitle ?? "Session")
+            title: runtime?.currentSessionTitle ?? "Session", gatewayID: runtime?.secondaryGatewaySettings?.id)
     }
 
     private func refreshWorkspaceTitle() {
         guard let title = runtime?.currentSessionTitle, let index = workspacePanelIndex,
-            runtime?.navigationSessionID == panels[index].selectedID,
-            let tab = panels[index].tabs.firstIndex(where: { $0.sessionID == panels[index].selectedID }),
+            let sessionID = runtime?.navigationSessionID,
+            primaryDestination(sessionID).paneID == panels[index].selectedID,
+            let tab = panels[index].tabs.firstIndex(where: { $0.paneID == panels[index].selectedID }),
             panels[index].tabs[tab].title != title
         else { return }
         panels[index].tabs[tab].title = title
@@ -452,8 +503,9 @@ final class SessionPaneStore: ObservableObject {
 
     private func collapseIfUnsplit() {
         // A lone room tab stays: unsplit, the workspace shows only the main conversation.
+        let usesWorkspace = panels.first.map { workspaceConversation(for: $0) != nil } ?? true
         guard panels.count <= 1, (panels.first?.tabs.count ?? 0) <= 1, panels.first?.selected?.groupRoomID == nil,
-            panels.first?.usesWorkspaceConversation != false
+            usesWorkspace
         else { return }
         panels.first?.chat.shutdown()
         panels = []
@@ -463,19 +515,25 @@ final class SessionPaneStore: ObservableObject {
 
     @discardableResult
     private func load(_ index: Int) -> Task<Bool, Never>? {
-        guard let runtime, let destination = panels[index].selected else { return nil }
-        if panels[index].usesWorkspaceConversation {
-            if destination.groupRoomID == nil, let session = destination.session,
-                runtime.navigationSessionID != session.id
+        guard let destination = panels[index].selected else { return nil }
+        let chat = panels[index].chat
+        if let runtime = workspaceConversation(for: panels[index]) {
+            chat.shutdown()
+            if let session = destination.session,
+                runtime.navigationSessionID.flatMap({ primaryDestination($0).paneID }) != destination.paneID
             {
                 runtime.resumeSession(session, profileID: session.profileID)
                 return runtime.sessionResumeTask
             }
             return nil
         }
-        let chat = panels[index].chat
-        if destination.groupRoomID != nil {
+        guard destination.groupRoomID == nil else {
             chat.shutdown()
+            updateFocusedProjection()
+            return nil
+        }
+        guard let runtime = owner(of: destination) else {
+            chat.markGatewayUnavailable()
             updateFocusedProjection()
             return nil
         }
@@ -490,18 +548,21 @@ final class SessionPaneStore: ObservableObject {
 
     private func synchronizeProjection(_ model: DockModel, at index: Int) {
         let selected = panels[index].selectedID
-        guard selected != model.navigationSessionID else { return }
         if let id = model.navigationSessionID {
             let destination = QuickDestination(
-                profileID: model.sessionProfileID, sessionID: id, title: model.currentSessionTitle ?? "Session")
-            if let tab = panels[index].tabs.firstIndex(where: { $0.sessionID == selected }) {
+                profileID: model.sessionProfileID, sessionID: id, title: model.currentSessionTitle ?? "Session",
+                gatewayID: model.secondaryGatewaySettings?.id)
+            guard selected != destination.paneID else { return }
+            if let tab = panels[index].tabs.firstIndex(where: { $0.paneID == selected }) {
                 panels[index].tabs[tab] = destination
-            } else if !panels[index].tabs.contains(where: { $0.sessionID == id }) {
+            } else if !panels[index].tabs.contains(where: { $0.paneID == destination.paneID }) {
                 panels[index].tabs.append(destination)
             }
             panels[index].chat.retarget(destination)
+            panels[index].selectedID = destination.paneID
+        } else {
+            panels[index].selectedID = nil
         }
-        panels[index].selectedID = model.navigationSessionID
     }
 }
 
@@ -512,6 +573,7 @@ struct SessionPaneDropDelegate: DropDelegate {
     /// The inspector's span beside the active column; drops map past it onto the columns.
     var inspectorStart: CGFloat = 0
     var inspectorWidth: CGFloat = 0
+    var fixedTarget: SessionPaneTarget?
     let reduceMotion: Bool
     @Binding var target: SessionPaneTarget?
     /// Runs just before the dropped session opens, e.g. to seat a view that has no column yet.
@@ -538,9 +600,11 @@ struct SessionPaneDropDelegate: DropDelegate {
         }
         NSCursor.closedHand.set()
         let x = info.location.x
-        let next = SessionPaneStore.dropTarget(
-            x: x > inspectorStart ? max(inspectorStart, x - inspectorWidth) : x,
-            width: width - inspectorWidth, columnCount: store.panels.count, fractions: fractions)
+        let next =
+            fixedTarget
+            ?? SessionPaneStore.dropTarget(
+                x: x > inspectorStart ? max(inspectorStart, x - inspectorWidth) : x,
+                width: width - inspectorWidth, columnCount: store.panels.count, fractions: fractions)
         if next != target { withAnimation(animation) { target = next } }
         return DropProposal(operation: .copy)
     }
@@ -554,7 +618,7 @@ struct SessionPaneDropDelegate: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        guard let dropped = target,
+        guard let dropped = target ?? fixedTarget,
             let provider = info.itemProviders(for: [SessionPaneDrag.pasteboardType.rawValue]).first
         else { return false }
         store.dropPerformed = true
@@ -565,6 +629,7 @@ struct SessionPaneDropDelegate: DropDelegate {
             guard case .success(let payload) = result else { return }
             Task { @MainActor in
                 withAnimation(animation) {
+                    guard store.owner(of: payload.destination) != nil else { return }
                     prepare?()
                     store.open(payload.destination, target: dropped)
                 }
@@ -611,7 +676,7 @@ final class SessionPaneTabStatusModel: ObservableObject {
     private static func project(
         _ snapshot: SessionNavSidebarSnapshot, panes: SessionPaneStore, seenStore: SidebarSessionSeenStore
     ) -> [String: Entry] {
-        let open = Set(panes.panels.flatMap { $0.tabs.compactMap(\.sessionID) })
+        let open = Set(panes.panels.flatMap { $0.tabs.filter { $0.gatewayID == nil }.compactMap(\.sessionID) })
         guard !open.isEmpty else { return [:] }
         let sessions = (snapshot.conversations + snapshot.inputs.pinnedSessions + snapshot.allBotConversations)
             .filter { open.contains($0.id) }

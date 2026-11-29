@@ -39,6 +39,7 @@ enum ConversationMessageActionKind: String, CaseIterable, Identifiable {
 /// when nothing about the message or its bot attribution changed, SwiftUI
 /// skips this body entirely and never touches the Markdown render cache.
 struct ConversationMessageRow: View, Equatable {
+    @Environment(\.chatSharesMacFiles) private var sharesMacFiles
     let message: ChatMessage
     let changes: [ConversationChangeSummary.File]
     let isStreamingMessage: Bool
@@ -245,7 +246,8 @@ struct ConversationMessageRow: View, Equatable {
                                     let pendingURL =
                                         file.isPendingLabel && pendingIndex < message.attachmentURLs.count
                                         ? message.attachmentURLs[pendingIndex] : nil
-                                    UserMessageAttachmentRow(name: file.name, url: file.url ?? pendingURL)
+                                    UserMessageAttachmentRow(
+                                        name: file.name, url: sharesMacFiles ? file.url ?? pendingURL : pendingURL)
                                 }
                             }
                             if let quote = replySplit?.quote { ReplyQuoteChip(quote: quote, showsAuthor: false) }

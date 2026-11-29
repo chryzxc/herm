@@ -5,7 +5,22 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension WorkspaceActivitySidebar {
+    @ViewBuilder
     var kanbanContent: some View {
+        if combinedKanban {
+            VStack(spacing: 0) {
+                pageHeader
+                if titleRow == nil { kanbanToolbar }
+                GatewayKanbanBoard(sources: reportSources, onOpen: onOpenGatewayTask)
+                    .dockPadding(.horizontal, 16)
+                    .dockPadding(.bottom, 12)
+            }
+        } else {
+            singleGatewayKanbanContent
+        }
+    }
+
+    private var singleGatewayKanbanContent: some View {
         VStack(spacing: 0) {
             pageHeader
             AdaptiveSplit(breakpoint: 940, primaryMinWidth: 560, showsSecondary: selectedKanbanTask != nil, onBack: nil)
@@ -220,8 +235,18 @@ extension WorkspaceActivitySidebar {
             .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
     }
 
+    @ViewBuilder
     var kanbanToolbarControls: some View {
+        if combinedKanban {
+            gatewayPicker
+        } else {
+            singleGatewayKanbanToolbar
+        }
+    }
+
+    private var singleGatewayKanbanToolbar: some View {
         HStack(spacing: 8) {
+            gatewayPicker
             DockMenu {
                 if control.kanbanBoards.isEmpty {
                     Text(
@@ -560,6 +585,10 @@ extension WorkspaceActivitySidebar {
     func applyKanbanFilters(
         trigger: ControlCenterModel.KanbanRefreshTrigger = .user
     ) {
+        if combinedKanban {
+            for source in reportSources { source.control.refreshGlobalKanban(trigger: trigger) }
+            return
+        }
         control.refreshVisibleKanban(
             filter: KanbanListFilter(
                 status: kanbanStatusFilter == "All" ? nil : kanbanStatusFilter.lowercased(),

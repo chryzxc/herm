@@ -22,9 +22,11 @@ extension WorkspaceActivitySidebar {
                 powerPreferencesSection
             }
             if selectedSettingsCategory == .gateway {
-                GatewayConnectionSettingsView(onRestart: onRestartDock)
-                SettingsSection(title: "Messaging gateway", subtitle: "Service on this Mac", tint: .dockAccent) {
-                    HermesGatewaySettingsView(service: control.gatewayService)
+                GatewayConnectionSettingsView(primaryRuntime: model, onRestart: onRestartDock)
+                if let local = GatewayReportSource.macControl(in: reportSources, fallback: control) {
+                    SettingsSection(title: "Messaging gateway", subtitle: "Service on this Mac", tint: .dockAccent) {
+                        HermesGatewaySettingsView(service: local.gatewayService)
+                    }
                 }
             }
             if selectedSettingsCategory == .notifications {
@@ -1379,7 +1381,19 @@ extension WorkspaceActivitySidebar {
     }
 
     var quotaContent: some View {
-        QuotaWorkspaceView(control: control)
+        let sources = visibleReportSources
+        let owner = sources.count == 1 ? sources[0].control : control
+        return QuotaWorkspaceView(
+            control: owner, combinedSources: sources.count > 1 ? sources : [],
+            onSelectGateway: { reportGatewayID = $0 }
+        )
+        .id(sources.map(\.id))
+        .task(id: sources.map(\.id)) {
+            for source in sources {
+                source.control.refreshSidebarCapabilities()
+                source.control.refreshProviderQuota()
+            }
+        }
     }
 
     func sectionLabel(_ title: String) -> some View {

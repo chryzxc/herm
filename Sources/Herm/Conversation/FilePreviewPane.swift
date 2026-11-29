@@ -33,6 +33,7 @@ enum FilePreviewKind {
 struct FilePreviewPane: View {
     let url: URL
     @ObservedObject var model: DockModel
+    @Environment(\.chatContextRouter) private var contextRouter
 
     @ObservedObject private var center = FilePreviewCenter.shared
     @State private var content: ArtifactTextPreview.Content?
@@ -355,13 +356,17 @@ struct FilePreviewPane: View {
         return nil
     }
 
-    private func send(_ nodes: [SpecMapNode]) {
+    private func send(_ nodes: [SpecMapNode], destination: BotChatChoice?) {
         guard let first = nodes.first else { return }
         let title = nodes.count == 1 ? "Spec node · \(first.title)" : "Spec nodes · \(nodes.count) steps"
         let body = ([path] + nodes.map { "## \($0.title)\n\n\($0.detail)" }).joined(separator: "\n\n")
-        model.attachChatContext(
-            ChatContext(
-                id: "spec:\(path):\(nodes.map { String($0.line) }.joined(separator: ","))", title: title, body: body))
+        let context = ChatContext(
+            id: "spec:\(path):\(nodes.map { String($0.line) }.joined(separator: ","))", title: title, body: body)
+        if let destination {
+            contextRouter?.attach(context, toBot: destination)
+        } else {
+            model.attachChatContext(context)
+        }
     }
 
     /// ponytail: 1s revision poll (Hermes writes atomically, which breaks fd

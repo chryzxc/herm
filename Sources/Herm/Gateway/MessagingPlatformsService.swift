@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct MessagingEnvVar: Identifiable, Equatable {
@@ -153,6 +154,59 @@ final class MessagingPlatformsModel: ObservableObject {
         } catch {
             guard !Task.isCancelled, generation == loadGeneration else { return }
             isStale = true
+            self.error = HermesDiagnosticsService.safeSummary(error.localizedDescription)
+        }
+    }
+
+    var gatewayAPIServer: MessagingPlatform? {
+        guard hasLoaded, !isStale, loadedProfileID == nil else { return nil }
+        return platforms.first {
+            $0.id == "api_server"
+                && $0.envVars.contains { field in
+                    field.key == "API_SERVER_KEY" && field.isPassword
+                }
+        }
+    }
+
+    func enableGatewayAPIServer(replacementKey: String = "", isCurrent: () -> Bool) async {
+        guard !busy, !loading, let server = gatewayAPIServer, !server.enabled || !server.configured else { return }
+        guard isCurrent() else {
+            error = "This gateway connection changed. Reopen API server settings and try again."
+            return
+        }
+        let key: String?
+        if server.configured {
+            // The backend already has a usable key, including one from a secret provider.
+            key = nil
+        } else if server.envVars.contains(where: { $0.key == "API_SERVER_KEY" && $0.isSet }) {
+            let replacement = replacementKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard replacement.count >= 16 else {
+                error = "Enter a replacement key of at least 16 characters."
+                return
+            }
+            key = replacement
+        } else {
+            key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).base64EncodedString() }
+        }
+
+        busy = true
+        error = nil
+        notice = nil
+        defer { busy = false }
+        do {
+            try await HermesControlRPC(client: client).enableGatewayAPIServer(authenticationKey: key)
+            guard isCurrent() else {
+                invalidate()
+                error = "This gateway connection changed after saving. Reopen settings to check its status."
+                return
+            }
+            await load(profileID: nil)
+            if gatewayAPIServer?.enabled == true, gatewayAPIServer?.configured == true {
+                notice = "API server settings saved."
+            } else if error == nil {
+                error = "Hermes did not confirm an enabled API server with a usable key."
+            }
+        } catch {
             self.error = HermesDiagnosticsService.safeSummary(error.localizedDescription)
         }
     }

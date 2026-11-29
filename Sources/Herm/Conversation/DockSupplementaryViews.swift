@@ -739,13 +739,21 @@ struct RepositoryFleetRow: View {
 struct DockActionPalette: View {
     let repositoryAvailable: Bool
     let isWorking: Bool
+    var isSecondaryGateway = false
     let select: (DockAction) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @StateObject private var preferences = CommandCenterPreferencesStore()
 
     private var commands: [DockActionDescriptor] {
-        let descriptors = DockActionRegistry.make(repositoryAvailable: repositoryAvailable, isWorking: isWorking)
+        let descriptors = DockActionRegistry.make(repositoryAvailable: repositoryAvailable, isWorking: isWorking).filter
+        {
+            guard isSecondaryGateway else { return true }
+            switch $0.action {
+            case .voice, .workflow, .captureWindow: return false
+            default: return true
+            }
+        }
         return DockActionRegistry.search(query, descriptors: descriptors, recentIDs: preferences.recentActionIDs)
     }
 

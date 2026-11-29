@@ -1030,7 +1030,7 @@ extension ControlCenterModel {
             if let sessionID = conversationModel?.kanbanSessionID, !sessionID.isEmpty,
                 (boardSlug ?? "").isEmpty,
                 // The attribution script lives in this Mac's Hermes home; a remote backend has none.
-                GatewayConnectionStore.isLocalBackend,
+                usesMacSources,
                 let taskID = Self.kanbanTaskID(fromCreateOutput: result.stdout)
             {
                 try? await cli.kanbanAttributeSession(taskID: taskID, sessionID: sessionID)

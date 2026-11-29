@@ -35,7 +35,7 @@ extension DockModel {
             // mounted instead of waiting for the asynchronous root probe.
             let target = URL(fileURLWithPath: path).standardizedFileURL.path
             if var workspace = sessionWorkspace, workspace.cwd == target, workspace.repositoryPath == nil,
-                GatewayConnectionStore.isLocalBackend,
+                sharesMacWorkspace,
                 workspace.terminalBackend == nil || workspace.terminalBackend == "local"
             {
                 workspace.repositoryPath = target
@@ -142,20 +142,22 @@ extension DockModel {
             workspace.branch = branch ?? workspace.branch
             workspace.terminalBackend = backend ?? workspace.terminalBackend
             if workspace != sessionWorkspace { sessionWorkspace = workspace }
-            if workspace.repositoryPath != nil || !GatewayConnectionStore.isLocalBackend
+            if workspace.repositoryPath != nil || !sharesMacWorkspace
                 || (workspace.terminalBackend != nil && workspace.terminalBackend != "local")
             {
                 return
             }
         }
-        if let previous = sessionWorkspace, previous.cwd != cwd, let id = navigationSessionID {
+        if secondaryGatewaySettings == nil, sharesMacWorkspace, let previous = sessionWorkspace, previous.cwd != cwd,
+            let id = navigationSessionID
+        {
             let origin = QuickDestination(profileID: sessionProfileID, sessionID: id)
             DeveloperWorkflowModel.shared.turnBaselines.removeValue(forKey: origin.sessionKey)
             ObservedRequestChanges.shared.discard(origin)
         }
         sessionWorkspace = HermesSessionWorkspace(
             cwd: cwd, repositoryPath: nil, branch: branch, terminalBackend: backend)
-        guard GatewayConnectionStore.isLocalBackend, backend == nil || backend == "local" else { return }
+        guard sharesMacWorkspace, backend == nil || backend == "local" else { return }
         let generation = sessionResumeGeneration
         Task { [weak self] in
             var isDirectory: ObjCBool = false
@@ -166,7 +168,7 @@ extension DockModel {
             guard let self, self.sessionID == owner, self.sessionResumeGeneration == generation,
                 var workspace = self.sessionWorkspace, workspace.cwd == cwd,
                 workspace.terminalBackend == nil || workspace.terminalBackend == "local",
-                GatewayConnectionStore.isLocalBackend
+                self.sharesMacWorkspace
             else { return }
             workspace.repositoryPath = root
             self.sessionWorkspace = workspace

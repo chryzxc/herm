@@ -301,20 +301,32 @@ extension DockModel {
 
     /// Switches to `session` (or a new chat when nil), then attaches the
     /// context chip. Awaits the switch so its composer reset can't drop it.
-    func attachContext(_ context: ChatContext, to session: HermesSession?) async {
+    @discardableResult
+    func attachContext(
+        _ context: ChatContext, to session: HermesSession?, botProfileID: String? = nil,
+        isCurrentTarget: () -> Bool = { true }
+    ) async -> Bool {
+        guard isCurrentTarget() else { return false }
         if let session {
-            if session.id != sessionID, session.id != sessionStorageID {
-                _ = await resumeSession(session, reportFailure: true)
+            let profile = Self.normalizedProfileID(botProfileID ?? session.profileID ?? profileScopeID)
+            let matches =
+                (session.id == sessionID || session.id == sessionStorageID)
+                && profile == Self.normalizedProfileID(sessionProfileID)
+            if !matches || !sessionActionsReady {
+                guard await resumeSession(session, reportFailure: true, profileID: botProfileID) else { return false }
             }
         } else if let path = context.projectPath {
             await startNewChat(in: path)
         } else {
             newChat()
         }
-        if !attachedContexts.contains(where: { $0.id == context.id }) {
-            attachedContexts.append(context)
-        }
+        guard !Task.isCancelled, isCurrentTarget() else { return false }
+        var staged = context
+        staged.inlineToken = nil
+        attachedContexts.removeAll { $0.id == staged.id }
+        attachedContexts.append(staged)
         requestComposerFocus()
+        return true
     }
 
     func removeAttachedContext(_ context: ChatContext) {

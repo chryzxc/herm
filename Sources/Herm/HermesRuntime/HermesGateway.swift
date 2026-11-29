@@ -3,6 +3,7 @@ import Foundation
 @MainActor
 final class HermesConnectionGate {
     private var inFlight: Task<Void, Error>?
+    private var generation: UInt64 = 0
 
     func perform(_ operation: @escaping @MainActor () async throws -> Void) async throws {
         if let inFlight {
@@ -13,17 +14,16 @@ final class HermesConnectionGate {
         let task = Task { @MainActor in
             try await operation()
         }
+        let current = generation
         inFlight = task
-        do {
-            try await task.value
-            inFlight = nil
-        } catch {
-            inFlight = nil
-            throw error
+        defer {
+            if current == generation { inFlight = nil }
         }
+        try await task.value
     }
 
     func cancel() {
+        generation &+= 1
         inFlight?.cancel()
         inFlight = nil
     }
@@ -57,7 +57,7 @@ final class HermesGateway: NSObject {
     private let connectionSettings: GatewayConnectionSettings
     private let connectionSettingsError: String?
     private var baseURL: URL?
-    private var sshBridge: GatewaySSHBridge?
+    private var sshBridge: (any GatewaySSHConnecting)?
     private var backend: Process?
     private var urlSession: URLSession?
     private var socket: URLSessionWebSocketTask? {
@@ -79,6 +79,7 @@ final class HermesGateway: NSObject {
     private var liveSocket: URLSessionWebSocketTask?
     private var backendOutput = ""
     private var backendStartWaiters: [CheckedContinuation<Void, Error>] = []
+    private var hasShutDown = false
     private let connectionGate = HermesConnectionGate()
     private static let maximumBackendOutputLength = 32_768
     /// `URLSessionWebSocketTask` rejects frames over 1 MiB by default and
@@ -109,6 +110,7 @@ final class HermesGateway: NSObject {
     }
 
     func connect() async throws {
+        guard !hasShutDown else { throw GatewayError.disconnected }
         if socket != nil {
             DebugLog.write("connect: socket already exists")
             return
@@ -160,6 +162,8 @@ final class HermesGateway: NSObject {
         } else {
             request = try Self.webSocketRequest(baseURL: baseURL, credential: token)
         }
+        try Task.checkCancellation()
+        guard !hasShutDown else { throw GatewayError.disconnected }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         let session = URLSession(configuration: configuration, delegate: GatewaySessionDelegate(), delegateQueue: nil)
@@ -323,6 +327,13 @@ final class HermesGateway: NSObject {
         onConnectionChange?(false)
     }
 
+    func clearStoredSessionToken() { token = "" }
+
+    func shutdown() {
+        hasShutDown = true
+        close()
+    }
+
     func fetchHTTP(_ path: String) async throws -> [String: Any] {
         try await fetchHTTP(path, timeout: 15)
     }
@@ -375,9 +386,36 @@ final class HermesGateway: NSObject {
             || (connectionSettings.mode == .remote && connectionSettings.authentication == .signIn)
     }
 
-    private func prepareEndpoint() async throws {
+    func hostTerminal(cwd: String, profileID: String?, closing: String? = nil) async throws -> URLSessionWebSocketTask {
+        try await connect()
+        guard let baseURL, let session = urlSession else { throw GatewayError.disconnected }
+        let ticket = try await HermesControlRPC(client: self).gatewayHostTerminalTicket()
+        try Task.checkCancellation()
+        guard session === urlSession else {
+            throw GatewayError.disconnected
+        }
+        let request = try HermesHostTerminal.request(
+            baseURL: baseURL, ticket: ticket, cwd: cwd, profileID: profileID, closing: closing)
+        let socket = session.webSocketTask(with: request)
+        socket.maximumMessageSize = 1024 * 1024
+        socket.resume()
+        return socket
+    }
+
+    func prepareEndpoint(
+        makeSSHBridge: () -> any GatewaySSHConnecting = { GatewaySSHBridge() },
+        probeSSH: (URL, String) async throws -> Bool = HermesGateway.probeSSHEndpoint
+    ) async throws {
+        guard !hasShutDown else { throw GatewayError.disconnected }
         if let connectionSettingsError { throw GatewayConnectionError.unavailable(connectionSettingsError) }
-        if baseURL != nil { return }
+        if let baseURL {
+            if connectionSettings.mode != .ssh { return }
+            // A saved loopback port is not a live tunnel. Probe it before
+            // reopening the socket so a remote reboot can rebuild SSH.
+            let reusable = sshBridge?.isRunning == true ? (try? await probeSSH(baseURL, token)) == true : false
+            try Task.checkCancellation()
+            if reusable { return }
+        }
         switch connectionSettings.mode {
         case .local:
             try await startBackendIfNeeded()
@@ -386,16 +424,29 @@ final class HermesGateway: NSObject {
         case .remote, .cloud:
             let url = try GatewayConnectionSettings.normalizedURL(connectionSettings.remoteURL)
             if !usesBrowserSignIn, token.isEmpty {
-                token = try await GatewayConnectionStore.shared.token(for: connectionSettings)
+                let resolved = try await GatewayConnectionStore.shared.token(for: connectionSettings)
+                try Task.checkCancellation()
+                token = resolved
             }
             baseURL = url
         case .ssh:
-            let bridge = GatewaySSHBridge()
+            try await sshBridge?.closeAndWait()
+            try Task.checkCancellation()
+            baseURL = nil
+            token = ""
+            let bridge = makeSSHBridge()
             sshBridge = bridge
             let endpoint = try await bridge.connect(connectionSettings)
+            try Task.checkCancellation()
             baseURL = endpoint.0
             token = endpoint.1
         }
+    }
+
+    private static func probeSSHEndpoint(_ url: URL, token: String) async throws -> Bool {
+        let (status, _) = try await GatewayHTTP.request(
+            GatewayConnectionSettings.endpoint(url, "/api/status"), token: token, timeout: 3)
+        return (200..<300).contains(status)
     }
 
     func testConnection() async throws {
@@ -571,6 +622,7 @@ final class HermesGateway: NSObject {
     /// keeps working. Reconnecting fires `onConnectionChange(true)`, which
     /// replays the missed events.
     private func scheduleReconnect() {
+        guard !hasShutDown else { return }
         reconnectTask?.cancel()
         reconnectTask = Task { @MainActor [weak self] in
             var delay = 1.0

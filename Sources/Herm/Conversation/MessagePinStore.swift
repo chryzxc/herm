@@ -5,6 +5,7 @@ import Foundation
 /// message text always comes from Hermes history.
 @MainActor
 struct MessagePinStore {
+    static let didChange = Notification.Name("herm.messagePins.didChange")
     let fileURL: URL
 
     init(fileURL: URL? = nil) {
@@ -22,6 +23,15 @@ struct MessagePinStore {
         all()[scope(profile, sessionID)] ?? []
     }
 
+    /// Reads existing references without loading or retaining any message text.
+    func bookmarkedSessions() -> [ProfileScopedID: [MessagePinRecord]] {
+        all().reduce(into: [:]) { result, entry in
+            let key = entry.key.split(separator: "|", maxSplits: 1)
+            guard key.count == 2, !entry.value.isEmpty else { return }
+            result[ProfileScopedID(profileID: String(key[0]), resourceID: String(key[1]))] = entry.value
+        }
+    }
+
     func save(_ pins: [MessagePinRecord], profile: String?, sessionID: String) {
         var stored = all()
         stored[scope(profile, sessionID)] = pins.isEmpty ? nil : pins
@@ -29,6 +39,7 @@ struct MessagePinStore {
             try FileManager.default.createDirectory(
                 at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(stored).write(to: fileURL, options: .atomic)
+            NotificationCenter.default.post(name: Self.didChange, object: fileURL)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
         } catch {
             DebugLog.write("message pins: persistence failed")

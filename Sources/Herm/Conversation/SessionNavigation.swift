@@ -119,13 +119,26 @@ final class SessionSidebarDisclosureState: ObservableObject {
 /// sections and local selection while the user moves between pages.
 @MainActor
 final class SessionNavigationState: ObservableObject {
+    @Published var integrationGatewayID: String?
     private(set) var integrationsWorkspace: IntegrationsWorkspaceState?
+    /// A browsing preference only. Selecting a gateway here never selects a conversation.
+    @Published var sidebarGatewayID: String?
 
     func integrations(client: HermesRPCClientProtocol, store: WorkspaceStore) -> IntegrationsWorkspaceState {
         if let integrationsWorkspace { return integrationsWorkspace }
         let state = IntegrationsWorkspaceState(client: client, store: store)
         integrationsWorkspace = state
         return state
+    }
+
+    func requestLeavingIntegrations(
+        resolveGateway: (String) -> IntegrationsWorkspaceState?, _ action: @escaping () -> Void
+    ) {
+        if let state = integrationGatewayID.flatMap(resolveGateway) ?? integrationsWorkspace {
+            state.requestNavigation(action)
+        } else {
+            action()
+        }
     }
 
     let selection = SessionNavigationSelectionState()

@@ -8,24 +8,31 @@ struct SessionTerminalView: View {
     let recipes: [VerificationRecipe]
     let repositoryID: String?
     let repositoryFingerprint: String?
+    let backend: GatewayConnectionSettings
+    let conversation: DockModel?
     @ObservedObject private var terminalTabs: TerminalTabStore
     @Environment(\.chatContextRouter) private var contextRouter
     @Environment(\.dockHostVisible) private var hostVisible
 
     init(
         projectPath: String?, recipes: [VerificationRecipe], repositoryID: String?, repositoryFingerprint: String?,
-        workspaceKey: String = "local", workspaceOwner: String? = nil, discoveryActive: Bool = true
+        workspaceKey: String = "local", workspaceOwner: String? = nil, discoveryActive: Bool = true,
+        backend: GatewayConnectionSettings = GatewayConnectionStore.backendSettings, conversation: DockModel? = nil
     ) {
         self.discoveryActive = discoveryActive
         self.projectPath = projectPath
         self.recipes = recipes
         self.repositoryID = repositoryID
         self.repositoryFingerprint = repositoryFingerprint
+        self.backend = backend
+        self.conversation = conversation
         self.terminalTabs = TerminalWorkspaceStore.shared.workspace(
-            key: workspaceKey + ":" + (projectPath ?? "home"), owner: workspaceOwner)
+            key: workspaceKey + ":" + (projectPath ?? "home"), owner: workspaceOwner, backend: backend)
     }
 
-    private var directory: String { projectPath ?? FileManager.default.homeDirectoryForCurrentUser.path }
+    private var directory: String {
+        projectPath ?? (backend.mode == .ssh ? "" : FileManager.default.homeDirectoryForCurrentUser.path)
+    }
 
     private var terminal: LocalTerminalSession { terminalTabs.selected }
 
@@ -58,7 +65,7 @@ struct SessionTerminalView: View {
             let bytes = Array(excerpt.utf8.prefix(32 * 1024))
             let content = String(decoding: bytes, as: UTF8.self)
             let label = "Terminal lines \(start)–\(end)"
-            contextRouter?.model?.attachedContexts.append(
+            (conversation ?? contextRouter?.model)?.attachedContexts.append(
                 ChatContext(
                     id: UUID().uuidString, title: label,
                     body:
@@ -69,7 +76,7 @@ struct SessionTerminalView: View {
 
     private var terminalControls: some View {
         HStack(alignment: .center, spacing: 10) {
-            Text(URL(fileURLWithPath: directory).lastPathComponent)
+            Text(directory.isEmpty ? "Remote home" : URL(fileURLWithPath: directory).lastPathComponent)
                 .dockFont(.body)
                 .foregroundStyle(Color.dockMetadataText)
                 .lineLimit(1)
@@ -109,7 +116,9 @@ struct SessionTerminalView: View {
             }
 
             HStack(spacing: 4) {
-                LocalServersMenu(processIDs: terminalTabs.sessions.map(\.shellProcessID), active: discoveryActive)
+                if backend.mode == .local {
+                    LocalServersMenu(processIDs: terminalTabs.sessions.map(\.shellProcessID), active: discoveryActive)
+                }
                 DockMenu {
                     Button("Clear output") { terminal.clear() }
                     Button("Interrupt", action: terminal.interrupt).disabled(!canInterrupt)

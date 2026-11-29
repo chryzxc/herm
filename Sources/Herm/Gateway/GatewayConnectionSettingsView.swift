@@ -3,19 +3,35 @@ import SwiftUI
 struct GatewayConnectionSettingsView: View {
     @StateObject private var model: GatewayConnectionModel
     @ObservedObject private var store: GatewayConnectionStore
+    @ObservedObject private var workspaces: GatewayWorkspaces
+    private let primaryRuntime: DockModel?
     @State private var confirmsRestart = false
+    @State private var confirmsLocalAlongside = false
     @State private var confirmsRemoval = false
+    @State private var confirmsDisable = false
+    @State private var confirmsMakeMain = false
+    @State private var apiServerSetup: GatewayAPIServerTarget?
     let onRestart: () -> Void
 
-    init(store: GatewayConnectionStore = .shared, onRestart: @escaping () -> Void) {
+    init(
+        store: GatewayConnectionStore = .shared, workspaces: GatewayWorkspaces = .shared,
+        primaryRuntime: DockModel? = nil, onRestart: @escaping () -> Void
+    ) {
         self.store = store
+        self.workspaces = workspaces
+        self.primaryRuntime = primaryRuntime
         _model = StateObject(wrappedValue: GatewayConnectionModel(store: store))
         self.onRestart = onRestart
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
-            SettingsSection(title: "Gateway connection", subtitle: "This Mac", tint: .dockAccent) {
+            if !store.environmentOverride {
+                connectionList.disabled(model.isBusy)
+            }
+            SettingsSection(
+                title: editorTitle, subtitle: editorSubtitle, tint: .dockAccent
+            ) {
                 VStack(alignment: .leading, spacing: 12) {
                     if store.environmentOverride {
                         Text(
@@ -23,10 +39,6 @@ struct GatewayConnectionSettingsView: View {
                         )
                         .dockFont(.body).foregroundStyle(Color.dockWarning)
                     }
-                    Text(
-                        "Choose the Hermes backend Herm uses for chat, profiles, and agent settings. Connection changes apply after restarting Herm."
-                    )
-                    .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
                     SettingsPreferenceRow(title: "Connection mode", detail: "") {
                         DockMenuPicker(
                             title: modeTitle(model.draft.mode),
@@ -34,11 +46,14 @@ struct GatewayConnectionSettingsView: View {
                                 get: { model.draft.mode },
                                 set: { mode in
                                     if mode == .cloud && model.draft.mode != .cloud { model.draft.remoteURL = "" }
+                                    if model.draft.name == modeDefaultName(model.draft.mode) {
+                                        model.draft.name = modeDefaultName(mode)
+                                    }
                                     model.draft.mode = mode
                                 }
                             )
                         ) {
-                            ForEach(GatewayConnectionSettings.Mode.allCases, id: \.self) { mode in
+                            ForEach(availableModes, id: \.self) { mode in
                                 DockMenuOption(modeTitle(mode), value: mode)
                             }
                         }
@@ -55,12 +70,6 @@ struct GatewayConnectionSettingsView: View {
                     case .ssh: sshFields
                     case .cloud: cloudFields
                     }
-                    if model.draft.mode != .local {
-                        Text(
-                            "Repository tools, local terminals, agent updates, and General's messaging gateway controls still operate on this Mac."
-                        )
-                        .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
-                    }
                     Divider().overlay(Color.dockBorderLight)
                     actions
                     Text(model.message.isEmpty ? " " : model.message)
@@ -71,50 +80,43 @@ struct GatewayConnectionSettingsView: View {
                 }
                 .disabled(model.isBusy)
             }
-            if !store.connections.isEmpty && !store.environmentOverride {
-                SettingsSection(title: "Saved connections", subtitle: "", tint: .dockAccent) {
-                    VStack(spacing: 4) {
-                        ForEach(store.connections) { connection in
-                            Button {
-                                model.select(connection)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(connection.name).dockFont(.body, weight: .semibold).foregroundStyle(
-                                            Color.dockPrimaryText)
-                                        Text(modeTitle(connection.mode)).dockFont(.body).foregroundStyle(
-                                            Color.dockSecondaryText)
-                                    }
-                                    Spacer()
-                                    if connection.id == model.draft.id {
-                                        DockIcon(.check, size: 12, color: .dockAccent)
-                                    }
-                                }.dockPadding(.vertical, 6).dockListRow(isHighlighted: connection.id == model.draft.id)
-                            }.buttonStyle(.dockHover)
-                        }
+            if let target = apiServerTarget {
+                SettingsSection(title: "API server", subtitle: target.name, tint: .dockAccent) {
+                    SettingsPreferenceRow(
+                        title: "Hermes API server", detail: "Required for this gateway’s bots to join RoomLink groups."
+                    ) {
+                        Button("Configure…") { apiServerSetup = target }
+                            .buttonStyle(.dockSecondary)
+                            .accessibilityLabel("Configure API server on \(target.name)")
                     }
-                    HStack {
-                        Button("New connection") { model.select(GatewayConnectionSettings()) }
-                        Spacer()
-                        if store.connections.contains(where: { $0.id == model.draft.id }) {
-                            Button("Remove saved connection", role: .destructive) { confirmsRemoval = true }
-                        }
-                    }.buttonStyle(.dockSecondary).dockFont(.body, weight: .medium)
-                }.disabled(model.isBusy)
+                }
             }
         }
+        .dockSheet(item: $apiServerSetup) { GatewayAPIServerSetupSheet(target: $0) }
         .task {
             await model.refreshAuthentication()
             if model.draft.mode == .cloud && model.portalSignedIn { await model.refreshCloud() }
         }
         .onChange(of: model.draft.remoteURL) { _, _ in Task { await model.refreshAuthentication() } }
         .onChange(of: model.draft.mode) { _, _ in Task { await model.refreshAuthentication() } }
-        .confirmationDialog("Save connection and restart Herm?", isPresented: $confirmsRestart) {
-            Button("Save and restart Herm", role: .destructive) { Task { if await model.save() { onRestart() } } }
+        .confirmationDialog("Save main gateway and restart Herm?", isPresented: $confirmsRestart) {
+            Button("Save main gateway and restart", role: .destructive) {
+                Task { if await model.save() { onRestart() } }
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
-                "Herm will close its current backend connection and reopen using these settings. Unsaved draft text and the current session view will be cleared."
+                "Herm will reopen with these settings as its main gateway. Enabled gateways will reconnect. Unsaved chat drafts will be cleared."
+            )
+        }
+        .confirmationDialog("Use Local and keep this gateway?", isPresented: $confirmsLocalAlongside) {
+            Button("Use Local and restart Herm") {
+                Task { if await model.save(target: .localAndAlongside) { onRestart() } }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "Herm will restart with Local as the main gateway and keep your saved remote connection. Both will connect whenever Herm opens. Unsaved draft text will be cleared."
             )
         }
         .confirmationDialog("Remove this saved connection?", isPresented: $confirmsRemoval) {
@@ -123,9 +125,112 @@ struct GatewayConnectionSettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The active connection and its sign-in are kept. This removes the shortcut from the saved list.")
+            if model.draft.connectsAlongside == true {
+                Text("Herm will disconnect this gateway and forget its settings. Its chats stay on the gateway.")
+            } else {
+                Text("Herm will forget this gateway’s settings. Its chats stay on the gateway.")
+            }
+        }
+        .confirmationDialog("Disable this gateway?", isPresented: $confirmsDisable) {
+            Button("Disable gateway", role: .destructive) { model.setEnabled(false) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This can interrupt running chats. The gateway's settings and saved chats are kept.")
+        }
+        .confirmationDialog("Make this the main gateway?", isPresented: $confirmsMakeMain) {
+            Button("Make main and restart Herm") { if model.makeMain() { onRestart() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "Herm will restart. Both the previous main gateway and your other enabled gateways will reconnect. Unsaved drafts will be cleared."
+            )
         }
         .accessibilityIdentifier("gateway-connection-settings")
+    }
+
+    private var apiServerTarget: GatewayAPIServerTarget? {
+        let running =
+            model.draft.id == store.launchSettings.id
+            ? primaryRuntime : workspaces.workspace(model.draft.id)?.model
+        guard let running, !running.hasShutDown else { return nil }
+        return GatewayAPIServerTarget(
+            name: running.gatewaySettings.name, client: running.controlRPCClient,
+            isCurrent: { [weak running] in running?.hasShutDown == false })
+    }
+
+    private var listedConnections: [GatewayConnectionSettings] {
+        let main =
+            store.launchSettings.id == store.selected.id
+            ? [store.selected] : [store.launchSettings, store.selected]
+        let mainIDs = Set(main.map(\.id))
+        return main + store.connections.filter { !mainIDs.contains($0.id) }
+    }
+
+    private var connectionList: some View {
+        SettingsSection(title: "Connections", subtitle: "", tint: .dockAccent) {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(spacing: 4) {
+                    ForEach(listedConnections) { connection in
+                        let selected = model.draft.id == connection.id
+                        Button {
+                            model.select(connection)
+                        } label: {
+                            HStack(spacing: 10) {
+                                DockIcon(
+                                    connection.mode == .local ? .desktop : .globe, size: 16, color: .dockSecondaryText)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(connection.name).dockFont(.body, weight: .semibold).lineLimit(1)
+                                    Text(connectionDetail(connection)).dockFont(.metadata)
+                                        .foregroundStyle(Color.dockSecondaryText).lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                connectionStatus(connection)
+                                DockIcon(.check, size: 12, color: .dockAccent).opacity(selected ? 1 : 0)
+                            }
+                            .dockPadding(.vertical, 6).dockListRow(isHighlighted: selected)
+                        }
+                        .buttonStyle(.dockHover)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                Button("Add gateway", icon: .plus, action: newConnection).buttonStyle(.dockSecondary)
+            }
+        }
+    }
+
+    private func connectionDetail(_ connection: GatewayConnectionSettings) -> String {
+        let role: String
+        if connection.id == store.launchSettings.id {
+            role = connection == store.launchSettings ? "Main gateway" : "Main settings saved for restart"
+        } else if connection.id == store.selected.id {
+            role = "Main gateway after restart"
+        } else {
+            role = "Additional"
+        }
+        return "\(role) · \(modeTitle(connection.mode))"
+    }
+
+    @ViewBuilder private func connectionStatus(_ connection: GatewayConnectionSettings) -> some View {
+        if connection.id == store.launchSettings.id, let primaryRuntime {
+            GatewayConnectionStatus(runtime: primaryRuntime)
+        } else if connection.id == store.selected.id, connection.id != store.launchSettings.id {
+            GatewayConnectionStatusLabel(title: "Restart required")
+        } else if let gateway = workspaces.workspace(connection.id) {
+            GatewayWorkspaceStatus(workspace: gateway)
+        } else if connection.connectsAlongside != true, connection.id != store.launchSettings.id {
+            GatewayConnectionStatusLabel(title: "Inactive")
+        }
+    }
+
+    private var savedDraft: GatewayConnectionSettings? { listedConnections.first { $0.id == model.draft.id } }
+    private var hasEdits: Bool { savedDraft != model.draft || !model.tokenDraft.isEmpty }
+    private var hasPendingMain: Bool { store.launchSettings != store.selected && model.draft == store.selected }
+    private var editorTitle: String { savedDraft?.name ?? "New gateway" }
+    private var editorSubtitle: String {
+        if store.environmentOverride { return "" }
+        if !isEditingAdditional { return "Main gateway · Changes take effect after restart" }
+        if savedDraft == nil { return "Add a connection without replacing the main gateway" }
+        return savedDraft?.connectsAlongside == true ? "Additional gateway" : "Inactive gateway"
     }
 
     private var remoteFields: some View {
@@ -165,7 +270,7 @@ struct GatewayConnectionSettingsView: View {
     private var sshFields: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(
-                "Herm launches Hermes on the remote host and opens an SSH tunnel. Use a Host alias from ~/.ssh/config or user@host with key-based authentication. The first host key is pinned; changed keys are refused."
+                "Herm launches Hermes on the remote host over SSH. Use a Tailscale hostname, a host alias from ~/.ssh/config, or user@host with key-based authentication."
             )
             .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
             field("Host", text: $model.draft.sshHost, prompt: "user@host or SSH alias")
@@ -245,6 +350,21 @@ struct GatewayConnectionSettingsView: View {
         }
     }
 
+    private var isEditingAdditional: Bool {
+        model.draft.id != store.selected.id && model.draft.id != store.launchSettings.id
+            && (model.draft.connectsAlongside != nil || store.connections.contains(where: { $0.id == model.draft.id }))
+    }
+
+    @ViewBuilder private var managementButtons: some View {
+        if model.draft.connectsAlongside == true {
+            Button("Disable gateway…") { confirmsDisable = true }
+        } else {
+            Button("Enable gateway") { model.setEnabled(true) }
+        }
+        Button("Make main…") { confirmsMakeMain = true }
+        Button("Remove…", role: .destructive) { confirmsRemoval = true }
+    }
+
     @ViewBuilder private var actionButtons: some View {
         Button {
             Task { await model.test() }
@@ -252,9 +372,68 @@ struct GatewayConnectionSettingsView: View {
             DockActionLabel(title: "Test connection", pendingTitle: "Connecting…", isPending: model.isBusy)
         }.buttonStyle(.dockSecondary)
         if !store.environmentOverride {
-            Button("Save for next restart") { Task { await model.save() } }.buttonStyle(.dockSecondary)
-            Button("Save and restart Herm") { confirmsRestart = true }.buttonStyle(.dockPrimary)
+            if isEditingAdditional {
+                if savedDraft != nil {
+                    DockMenu(outlined: true) {
+                        managementButtons
+                    } label: {
+                        optionsLabel("Manage gateway")
+                    }
+                    .disabled(hasEdits)
+                    .help(hasEdits ? "Save changes before managing this gateway." : "Enable, disable, or make main")
+                }
+                Button(savedDraft == nil ? "Save and connect" : "Save changes") {
+                    Task { await model.save(target: .alongside) }
+                }
+                .buttonStyle(.dockPrimary)
+                .disabled(!hasEdits)
+            } else {
+                if model.draft == store.selected, store.selected.mode.supportsAlongside {
+                    Button("Use Local and keep this gateway") { confirmsLocalAlongside = true }
+                        .buttonStyle(.dockPrimary)
+                } else if model.draft.mode.supportsAlongside,
+                    model.draft.endpoint != store.launchSettings.endpoint,
+                    model.draft.endpoint != store.selected.endpoint
+                {
+                    Button("Connect alongside") { Task { await model.save(target: .alongside) } }
+                        .buttonStyle(.dockPrimary)
+                }
+                DockMenu(outlined: true) {
+                    Button("Save for next restart") { Task { await model.save() } }.disabled(!hasEdits)
+                    Button(hasEdits ? "Save and restart…" : "Restart Herm…") { confirmsRestart = true }
+                } label: {
+                    optionsLabel("Main gateway options")
+                }
+                .disabled(!hasEdits && !hasPendingMain)
+            }
         }
+    }
+
+    private func optionsLabel(_ title: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+            DockIcon(.caretDown, size: 11, color: .dockSecondaryText)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func newConnection() {
+        var draft = GatewayConnectionSettings()
+        draft.mode = .remote
+        draft.name = "Remote"
+        draft.connectsAlongside = true
+        model.select(draft)
+    }
+
+    private var availableModes: [GatewayConnectionSettings.Mode] {
+        if isEditingAdditional && model.draft.mode == .local { return [.local] }
+        return GatewayConnectionSettings.Mode.allCases.filter {
+            !isEditingAdditional || $0.supportsAlongside
+        }
+    }
+
+    private func modeDefaultName(_ mode: GatewayConnectionSettings.Mode) -> String {
+        mode == .ssh ? "SSH" : mode.rawValue.capitalized
     }
 
     private func field(_ title: String, text: Binding<String>, prompt: String) -> some View {
@@ -272,5 +451,48 @@ struct GatewayConnectionSettingsView: View {
         case .ssh: "Connect via SSH"
         case .cloud: "Hermes Cloud"
         }
+    }
+}
+
+private struct GatewayWorkspaceStatus: View {
+    let workspace: SecondaryGatewayWorkspace
+
+    var body: some View {
+        let state = workspace.reachability
+        GatewayConnectionStatusLabel(
+            title: state.title, issue: state == .unavailable ? workspace.issue : nil, connected: state == .connected)
+    }
+}
+
+private struct GatewayConnectionStatus: View {
+    let runtime: DockModel
+    @State private var connected = false
+    @State private var issue: String?
+
+    var body: some View {
+        GatewayConnectionStatusLabel(
+            title: connected ? "Connected" : issue == nil ? "Connecting…" : "Unavailable",
+            issue: issue, connected: connected
+        )
+        .onReceive(runtime.$isHermesConnected.removeDuplicates()) { connected = $0 }
+        .onReceive(runtime.$hermesConnectionIssue.removeDuplicates()) { issue = $0 }
+    }
+}
+
+private struct GatewayConnectionStatusLabel: View {
+    let title: String
+    var issue: String? = nil
+    var connected = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if connected || issue != nil {
+                DockIcon(connected ? .checkCircle : .warningCircle, size: 12)
+            }
+            Text(title).lineLimit(1)
+        }
+        .dockFont(.metadata)
+        .foregroundStyle(issue == nil ? Color.dockSecondaryText : Color.dockWarning)
+        .help(issue ?? title)
     }
 }

@@ -174,6 +174,7 @@ struct ChatMediaAttachmentCard: View {
     var grouped = false
     @State private var status: String?
     @State private var changes: RepositoryAttachmentChanges?
+    @Environment(\.chatSharesMacFiles) private var sharesMacFiles
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
 
     private var url: URL? { ArtifactOpener.url(path) }
@@ -184,6 +185,19 @@ struct ChatMediaAttachmentCard: View {
     private var isImage: Bool { ArtifactService.kind(for: path) == .image }
 
     var body: some View {
+        if !sharesMacFiles, isLocal {
+            if let url, let previewWorkspace, path.hasPrefix("/") || path.hasPrefix("file:///") {
+                Button(name) { SessionMessageTabs.shared.open(.file(url), in: previewWorkspace) }
+                    .buttonStyle(.dockLink)
+            } else {
+                Text(path).textSelection(.enabled)
+            }
+        } else {
+            attachment
+        }
+    }
+
+    private var attachment: some View {
         VStack(alignment: .leading, spacing: 8) {
             if isImage, exists, let url {
                 imagePreview(url)

@@ -224,7 +224,7 @@ struct ProviderConnectSheet: View {
                     }
                     .buttonStyle(.dockSecondary)
                 }
-                Button(GatewayConnectionStore.isLocalBackend ? "Save & Test" : "Save Key") { saveAPIKey() }
+                Button(control.usesMacSources ? "Save & Test" : "Save Key") { saveAPIKey() }
                     .buttonStyle(.dockPrimary)
                     .keyboardShortcut(.defaultAction)
                     .disabled(apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -262,7 +262,7 @@ struct ProviderConnectSheet: View {
     }
 
     private var allowsLogin: Bool {
-        ProviderBackendAvailability(isLocalBackend: GatewayConnectionStore.isLocalBackend).allowsLogin(for: descriptor)
+        ProviderBackendAvailability(isLocalBackend: control.usesMacSources).allowsLogin(for: descriptor)
     }
 
     private func startLogin(_ command: String) {
@@ -273,7 +273,7 @@ struct ProviderConnectSheet: View {
     private func saveAPIKey() {
         let key = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return }
-        testStartedAt = GatewayConnectionStore.isLocalBackend ? .now : nil
+        testStartedAt = control.usesMacSources ? .now : nil
         remoteKeySaved = false
         apiKeyInput = ""
         saveError = nil
@@ -300,7 +300,7 @@ struct ProviderConnectSheet: View {
             }
             do {
                 try await control.saveHermesProviderKey(key, row: row)
-                remoteKeySaved = !GatewayConnectionStore.isLocalBackend
+                remoteKeySaved = !control.usesMacSources
                 refreshStoredKeyState()
             } catch {
                 testStartedAt = nil

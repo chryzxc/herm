@@ -70,6 +70,43 @@ struct ConversationWindowStoreTests {
 
     // MARK: bookkeeping
 
+    @Test func aGatewayWindowCannotClaimAnIdenticalPrimarySession() {
+        let (store, primaryWindows) = makeStore()
+        var settings = GatewayConnectionSettings()
+        settings.mode = .remote
+        settings.remoteURL = "https://gateway.example"
+        let gateway = SecondaryGatewayWorkspace(settings: settings)
+        let remoteWindow = FakeConversationWindow()
+        store.gatewayWorkspace = { $0 == gateway.id ? gateway : nil }
+        store.makeGatewayWindow = { _, _ in remoteWindow }
+        let primary = destination("s1")
+        var remote = primary
+        remote.gatewayID = gateway.id
+        store.open(primary)
+        store.open(remote)
+        store.open(remote)
+        #expect(store.windowCount == 2)
+        #expect(primaryWindows().first?.focusCount == 1)
+        #expect(remoteWindow.focusCount == 2)
+        store.closeGatewayWindows(gatewayID: gateway.id)
+        #expect(remoteWindow.closeCount == 1)
+        #expect(primaryWindows().first?.closeCount == 0)
+        #expect(store.detachedSessionIDs == ["s1"])
+    }
+
+    @Test func aPrimaryBookmarkOnlyFindsItsOwnProfile() throws {
+        let (store, made) = makeStore()
+        store.open(destination("same-id", profile: " research "))
+        let opened = try #require(made().first)
+        #expect(store.window(for: destination("same-id", profile: "research")) === opened)
+        #expect(!store.focus(destination("same-id", profile: "default")))
+        #expect(!store.focus(destination("same-id", profile: nil)))
+        #expect(opened.focusCount == 1)
+
+        store.open(destination("default-id", profile: nil))
+        #expect(store.window(for: destination("default-id", profile: "default")) === made().last)
+    }
+
     @Test func openTwiceCreatesOneWindowAndFocuses() {
         let (store, made) = makeStore()
         store.open(destination("s1"))

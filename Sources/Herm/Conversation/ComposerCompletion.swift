@@ -13,8 +13,14 @@ struct ComposerCompletionItem: Identifiable, Equatable {
     var bot: BotSummary? = nil
     /// A live face for the row's bot, e.g. a group member that is replying.
     var mood: BotMood? = nil
+    var peerGateway: ComposerBotGateway? = nil
+    var gatewayLabel: String? = nil
+    var isLocalGateway = false
+    var peerAvatar: Data? = nil
 
-    var id: String { "\(group)|\(text)" }
+    var id: String { "\(peerGateway?.id ?? "")|\(group)|\(text)" }
+
+    var mentionKey: String { "\(peerGateway?.id ?? "")|\(text.lowercased())" }
 }
 
 enum ComposerCompletionTrigger: Hashable {
@@ -103,15 +109,15 @@ enum ComposerCompletion {
         return Result(items: sorted, replaceFrom: replaceFrom)
     }
 
-    /// `complete.path` rows with roster Bots ahead, deduplicated by handle
-    /// (Hermes lists profiles as `@name` too).
+    /// Hermes' `complete.path` aliases can only refer to this gateway.
     static func mentionResult(from payload: [String: Any], bots: [ComposerCompletionItem]) -> Result {
+        let localBots = bots.filter { $0.peerGateway == nil }
         let rows = (payload["items"] as? [[String: Any]] ?? []).compactMap { row -> ComposerCompletionItem? in
             guard let text = row["text"] as? String, !text.isEmpty else { return nil }
-            if let canonical = bots.first(where: { $0.text.caseInsensitiveCompare(text) == .orderedSame }) {
+            if let canonical = localBots.first(where: { $0.text.caseInsensitiveCompare(text) == .orderedSame }) {
                 return canonical
             }
-            let namedBots = bots.filter { item in
+            let namedBots = localBots.filter { item in
                 item.bot.map { "@\($0.name)".caseInsensitiveCompare(text) == .orderedSame } == true
             }
             if namedBots.count == 1 { return namedBots[0] }
@@ -119,7 +125,7 @@ enum ComposerCompletion {
                 text: text, display: row["display"] as? String ?? text, meta: row["meta"] as? String ?? "", group: "")
         }
         var seen = Set<String>()
-        let items = (bots + rows).filter { seen.insert($0.text.lowercased()).inserted }
+        let items = (bots + rows).filter { seen.insert($0.mentionKey).inserted }
         return Result(items: items)
     }
 
@@ -240,7 +246,9 @@ struct ComposerCompletionPopover: View {
         } label: {
             HStack(spacing: 10) {
                 if let bot = item.bot {
-                    BotAvatarView(bot: bot, imageData: avatarImages[bot.id], size: 18, mood: item.mood, orbits: false)
+                    BotAvatarView(
+                        bot: bot, imageData: item.peerGateway == nil ? avatarImages[bot.id] : item.peerAvatar,
+                        size: 18, mood: item.mood, orbits: false)
                 }
                 // Bot rows read "Name [Role]: Description".
                 HStack(spacing: 6) {
@@ -248,6 +256,7 @@ struct ComposerCompletionPopover: View {
                         .dockFont(.body, weight: .medium, design: .monospaced)
                         .foregroundStyle(Color.dockPrimaryText)
                         .lineLimit(1)
+                        .layoutPriority(item.gatewayLabel == nil ? 0 : 1)
                     if let role = item.bot?.title?.trimmingCharacters(in: .whitespacesAndNewlines), !role.isEmpty {
                         Text(role)
                             .dockFont(.compactStatus, weight: .semibold)
@@ -255,13 +264,18 @@ struct ComposerCompletionPopover: View {
                             .lineLimit(1)
                             .dockPill(compact: true)
                     }
-                    if item.bot != nil, !item.meta.isEmpty {
+                    if item.bot != nil, item.gatewayLabel == nil, !item.meta.isEmpty {
                         Text(":")
                             .dockFont(.body, weight: .medium, design: .monospaced)
                             .foregroundStyle(Color.dockPrimaryText)
                     }
                 }
-                .fixedSize()
+                .fixedSize(horizontal: item.gatewayLabel == nil, vertical: true)
+                .layoutPriority(item.gatewayLabel == nil ? 0 : 1)
+                if let gateway = item.gatewayLabel {
+                    GatewaySessionPill(name: gateway, isLocal: item.isLocalGateway)
+                        .layoutPriority(1)
+                }
                 if !item.meta.isEmpty {
                     Text(item.meta)
                         .dockFont(.metadata)

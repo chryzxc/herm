@@ -145,10 +145,14 @@ final class WorkspaceStore: ObservableObject {
         let url = defaultURL
         let state = await Task.detached(priority: .userInitiated) { WorkspaceStatePersistence.load(url) }.value
         guard launchedStore == nil, !Task.isCancelled else { return }
-        launchedStore = WorkspaceStore(url: url, defaults: .standard, state: state)
+        launchedStore = WorkspaceStore(
+            url: url, defaults: GatewayConnectionStore.backendSettings.presentationDefaults, state: state)
     }
 
-    convenience init(fileURL: URL? = nil, profilePickerDefaults: UserDefaults = .standard) {
+    convenience init(
+        fileURL: URL? = nil,
+        profilePickerDefaults: UserDefaults = GatewayConnectionStore.backendSettings.presentationDefaults
+    ) {
         let url = fileURL ?? Self.defaultURL
         self.init(url: url, defaults: profilePickerDefaults, state: WorkspaceStatePersistence.load(url))
     }
@@ -161,7 +165,13 @@ final class WorkspaceStore: ObservableObject {
         if case .loaded(let snapshot) = state { apply(snapshot) }
     }
 
-    private static var defaultURL: URL {
+    convenience init(gateway: GatewayConnectionSettings) {
+        self.init(fileURL: gateway.scopedFile(Self.legacyURL), profilePickerDefaults: gateway.presentationDefaults)
+    }
+
+    private static var defaultURL: URL { GatewayConnectionStore.backendSettings.scopedFile(legacyURL) }
+
+    private static var legacyURL: URL {
         let supportRoot =
             FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(

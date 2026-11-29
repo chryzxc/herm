@@ -1,41 +1,121 @@
 import AppKit
+import Combine
 import SwiftUI
 
-/// Bot profiles in an adaptive card grid.
+/// Runtime ownership is part of a roster card's identity, even for equal profile IDs.
+struct BotRosterSource: Identifiable {
+    let option: GatewayPagePicker.Option
+    let runtime: DockModel
+
+    var id: String { option.id ?? "" }
+    @MainActor var bots: BotModeModel { runtime.botMode }
+
+    static func visible(_ sources: [Self], selection: String?) -> [Self] {
+        sources.first(where: { $0.id == selection }).map { [$0] } ?? sources
+    }
+}
+
+struct BotRosterEntry: Identifiable {
+    let source: BotRosterSource
+    let bot: BotSummary
+
+    struct ID: Hashable {
+        let runtime: ObjectIdentifier
+        let profile: String
+    }
+
+    var id: ID { ID(runtime: ObjectIdentifier(source.runtime), profile: bot.id) }
+
+    func matches(_ query: String) -> Bool {
+        query.isEmpty
+            || [bot.name, bot.id, bot.title, bot.description, source.option.name].compactMap { $0 }
+                .contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+}
+
+/// Bot profiles in one adaptive card grid.
 struct BotRosterPage: View {
     @Environment(\.dockHostVisible) private var hostVisible
-    @ObservedObject var model: BotModeModel
-    @ObservedObject var dockModel: DockModel
-    let onSelectBot: (BotSummary) -> Void
-    let onOpenChat: (BotSummary) -> Void
-    let onOpenRecentSession: (BotSummary, BotChatReference) -> Void
-    @State private var isShowingCreateSheet = false
+    let sources: [BotRosterSource]
+    var activeGatewayID: String?
+    let onOpenChat: (BotRosterSource, BotSummary) -> Void
+    let onOpenRecentSession: (BotRosterSource, BotSummary, BotChatReference) -> Void
+    @State private var gatewayID: String?
+    @State private var search = ""
+    @State private var revision = 0
+    @State private var creatingOn: BotRosterSource?
+    @State private var avatarOwner: BotRosterSource?
     @State private var isPopulatingAvatars = false
     @State private var avatarResult: String?
     @State private var showsAvatarTip = false
     @State private var confirmsRegenerateAll = false
-    @State private var editingBot: BotSummary?
-    @State private var duplicatingBot: BotSummary?
+    @State private var editingBot: BotRosterEntry?
+    @State private var duplicatingBot: BotRosterEntry?
     @State private var showsHiddenBots = false
-    @State private var activityBot: BotSummary?
+    @State private var activityBot: BotRosterEntry?
     @State private var activityFilter: BotRosterActivityFilter = .all
-    @State private var pendingBotDeletion: BotSummary?
+    @State private var pendingBotDeletion: BotRosterEntry?
+
+    private var visibleSources: [BotRosterSource] { BotRosterSource.visible(sources, selection: gatewayID) }
+    private var showsGatewayBadges: Bool { sources.count > 1 && visibleSources.count > 1 }
+    private var singleSource: BotRosterSource? { visibleSources.count == 1 ? visibleSources.first : nil }
+    private var unavailableSources: [BotRosterSource] {
+        visibleSources.filter { !$0.runtime.isHermesConnected || $0.bots.inventory.availability != .ready }
+    }
+    private var hasAnyRoster: Bool {
+        visibleSources.contains { $0.bots.inventory.availability == .ready || !$0.bots.bots.isEmpty }
+    }
+    private var connectedSourceIDs: [ObjectIdentifier] {
+        visibleSources.filter { $0.runtime.isHermesConnected }.map { ObjectIdentifier($0.runtime) }
+    }
+    private func owns(_ source: BotRosterSource) -> Bool {
+        sources.contains { $0.runtime === source.runtime }
+    }
+
+    private var rosterChanges: AnyPublisher<Void, Never> {
+        Publishers.MergeMany(
+            sources.flatMap { source in
+                [
+                    source.bots.objectWillChange.eraseToAnyPublisher(),
+                    source.runtime.$isHermesConnected.removeDuplicates().dropFirst().map { _ in () }
+                        .eraseToAnyPublisher(),
+                ]
+            }
+        ).receive(on: DispatchQueue.main).eraseToAnyPublisher()
+    }
 
     private func generateAvatars(all: Bool) {
         showsAvatarTip = false
+        guard let source = avatarOwner, owns(source), source.runtime.isHermesConnected else { return }
         Task {
             isPopulatingAvatars = true
-            avatarResult = await model.populateAvatars(all: all)
+            let result = await source.bots.populateAvatars(all: all)
+            avatarResult = "\(source.option.name) · \(result)"
             isPopulatingAvatars = false
         }
     }
 
     var body: some View {
+        let _ = revision
         VStack(alignment: .leading, spacing: 0) {
-            content
+            readyContent
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color.dockCanvas)
+        .onReceive(rosterChanges) { _ in revision &+= 1 }
+        .onChange(of: sources.map { ObjectIdentifier($0.runtime) }) { _, _ in
+            if let gatewayID, !sources.contains(where: { $0.id == gatewayID }) { self.gatewayID = nil }
+            if let creatingOn, !owns(creatingOn) { self.creatingOn = nil }
+            if let editingBot, !owns(editingBot.source) { self.editingBot = nil }
+            if let duplicatingBot, !owns(duplicatingBot.source) { self.duplicatingBot = nil }
+            if let pendingBotDeletion, !owns(pendingBotDeletion.source) { self.pendingBotDeletion = nil }
+            if let activityBot, !owns(activityBot.source) { self.activityBot = nil }
+            if let avatarOwner, !owns(avatarOwner) {
+                self.avatarOwner = nil
+                self.showsAvatarTip = false
+                self.confirmsRegenerateAll = false
+            }
+        }
         .alert(
             "Generate Avatars",
             isPresented: Binding(get: { avatarResult != nil }, set: { if !$0 { avatarResult = nil } })
@@ -44,28 +124,28 @@ struct BotRosterPage: View {
         } message: {
             Text(avatarResult ?? "")
         }
-        .dockSheet(isPresented: $isShowingCreateSheet) {
-            BotCreationSheet(model: model, roster: model.bots)
+        .dockSheet(item: $creatingOn) { source in
+            BotCreationSheet(model: source.bots, roster: source.bots.bots)
         }
-        .dockSheet(item: $editingBot) { bot in
-            BotProfileEditorSheet(model: model, bot: bot) {
+        .dockSheet(item: $editingBot) { entry in
+            BotProfileEditorSheet(model: entry.source.bots, bot: entry.bot) {
                 Task {
-                    await model.refreshNow(force: true)
-                    await model.loadAvatars()
-                    await model.loadRuntimeConfigs(force: true)
+                    await entry.source.bots.refreshNow(force: true)
+                    await entry.source.bots.loadAvatars()
+                    await entry.source.bots.loadRuntimeConfigs(force: true)
                 }
             }
         }
-        .dockSheet(item: $duplicatingBot) { bot in
-            BotDuplicateSheet(model: model, bot: bot)
+        .dockSheet(item: $duplicatingBot) { entry in
+            BotDuplicateSheet(model: entry.source.bots, bot: entry.bot)
         }
-        .dockSheet(item: $activityBot) { bot in
+        .dockSheet(item: $activityBot) { entry in
             BotActivityHistorySheet(
-                bot: bot,
-                records: activityRecords(for: bot),
+                bot: entry.bot,
+                runtime: entry.source.runtime,
                 onOpenChat: {
                     activityBot = nil
-                    onSelectBot(bot)
+                    onOpenChat(entry.source, entry.bot)
                 }
             )
         }
@@ -73,134 +153,153 @@ struct BotRosterPage: View {
             "Delete Bot?",
             isPresented: Binding(get: { pendingBotDeletion != nil }, set: { if !$0 { pendingBotDeletion = nil } }),
             presenting: pendingBotDeletion
-        ) { bot in
-            Button("Delete \(bot.name)", role: .destructive) {
+        ) { entry in
+            Button("Delete \(entry.bot.name)", role: .destructive) {
                 pendingBotDeletion = nil
-                Task { await model.deleteBot(bot) }
+                Task {
+                    guard owns(entry.source), entry.source.runtime.isHermesConnected else { return }
+                    await entry.source.bots.deleteBot(entry.bot)
+                }
             }
             Button("Cancel", role: .cancel) { pendingBotDeletion = nil }
-        } message: { bot in
+        } message: { entry in
             Text(
-                "Permanently delete \(bot.name) (@\(bot.id)) and all its settings, credentials, memories, sessions, skills, and routines? This also stops its running gateway and affects any active sessions for this Bot. This cannot be undone."
+                "Permanently delete \(entry.bot.name) (@\(entry.bot.id)) on \(entry.source.option.name)"
+                    + " and all its settings, credentials, memories, sessions, skills, and routines?"
+                    + " This also stops its running gateway and affects any active sessions for this Bot."
+                    + " This cannot be undone."
             )
         }
         .alert(
             "Bot Deletion Needs Attention",
             isPresented: Binding(
-                get: { model.botDeletionError != nil },
-                set: { if !$0 { model.botDeletionError = nil } }
+                get: { sources.contains { $0.bots.botDeletionError != nil } },
+                set: { if !$0 { for source in sources { source.bots.botDeletionError = nil } } }
             )
         ) {
-            Button("OK", role: .cancel) { model.botDeletionError = nil }
+            Button("OK", role: .cancel) {}
         } message: {
-            Text(model.botDeletionError ?? "The Bot could not be deleted.")
+            Text(sources.compactMap { $0.bots.botDeletionError }.first ?? "The Bot could not be deleted.")
         }
-        .task { await model.loadBotDeletionCapability() }
-        .task {
-            // A failed roster from a transient launch race or a starved
-            // capability probe self-heals here: the page verifies the
-            // profiles contract directly, like Hermes' own Bot Mode.
-            if model.inventory.availability != .ready { await model.refreshNow(force: true) }
-            await model.loadAvatars()
-            await model.loadRuntimeConfigs()
+        .task(id: connectedSourceIDs) {
+            await refresh(visibleSources, force: false)
         }
-        .task(id: hostVisible) {
-            // Presence is a live projection, not a value that should remain
-            // frozen after the page was opened. Keep the refresh bounded to
-            // this visible surface so the roster's blue activity state stays
-            // truthful without creating a background poller for hidden pages.
+        .task(id: hostVisible ? visibleSources.map { ObjectIdentifier($0.runtime) } : nil) {
             guard hostVisible else { return }
-            await model.refreshNow(probeCapability: true, minimumInterval: 5)
+            let visible = visibleSources
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
-                guard !Task.isCancelled else { return }
-                await model.refreshNow(probeCapability: true, minimumInterval: 5)
+                for source in visible where source.runtime.isHermesConnected {
+                    guard !Task.isCancelled else { return }
+                    await source.bots.refreshNow(probeCapability: true, minimumInterval: 5)
+                }
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }
+    }
+
+    private func refresh(_ sources: [BotRosterSource], force: Bool) async {
+        await withTaskGroup(of: Void.self) { group in
+            for source in sources {
+                let runtime = source.runtime
+                group.addTask { await Self.refreshRuntime(runtime, force: force) }
+            }
+        }
+    }
+
+    private static func refreshRuntime(_ runtime: DockModel, force: Bool) async {
+        guard runtime.isHermesConnected, !Task.isCancelled else { return }
+        let bots = runtime.botMode
+        if force || bots.inventory.availability != .ready {
+            await bots.refreshNow(force: true)
+        }
+        guard !Task.isCancelled else { return }
+        await bots.loadAvatars()
+        await bots.loadRuntimeConfigs()
+        await bots.loadBotDeletionCapability()
     }
 
     private var rosterActions: some View {
         HStack(spacing: 10) {
-            Button {
-                isShowingCreateSheet = true
-            } label: {
-                DockIconLabel("New Bot", icon: .plus)
+            ownerAction("New Bot", icon: .plus, primary: true, canUse: { $0.bots.canCreateBots }) { creatingOn = $0 }
+                .help("Create a Bot on a gateway")
+            ownerAction(isPopulatingAvatars ? "Generating…" : "Generate Avatars", icon: nil) {
+                avatarOwner = $0
+                showsAvatarTip = true
             }
-            .buttonStyle(.dockPrimary)
-            .disabled(!model.canCreateBots)
-            .help(
-                model.canCreateBots
-                    ? "Create a new Hermes Bot profile"
-                    : "Bot creation requires a Hermes runtime with profile support")
-            Button {
-                showsAvatarTip.toggle()
-            } label: {
-                DockActionLabel(
-                    title: "Generate Avatars", pendingTitle: "Generating…", isPending: isPopulatingAvatars)
-            }
-            .buttonStyle(.dockSecondary)
             .disabled(isPopulatingAvatars)
             .dockPopover(isPresented: $showsAvatarTip, arrowEdge: .bottom) {
-                BotAvatarGeneratorTip(
-                    pending: model.bots.filter { !$0.hasCustomAvatar && !$0.hasAvatar },
-                    onFillMissing: { generateAvatars(all: false) },
-                    onRegenerateAll: {
-                        showsAvatarTip = false
-                        confirmsRegenerateAll = true
+                if let source = avatarOwner {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if sources.count > 1 { DockSectionLabel(title: source.option.name) }
+                        BotAvatarGeneratorTip(
+                            pending: source.bots.bots.filter { !$0.hasCustomAvatar && !$0.hasAvatar },
+                            onFillMissing: { generateAvatars(all: false) },
+                            onRegenerateAll: {
+                                showsAvatarTip = false
+                                confirmsRegenerateAll = true
+                            }
+                        )
                     }
-                )
+                }
             }
             .confirmationDialog("Regenerate all avatars?", isPresented: $confirmsRegenerateAll) {
                 Button("Regenerate All") { generateAvatars(all: true) }
             } message: {
-                Text("Every Bot gets its Herm face, replacing uploaded and generated images.")
+                Text(
+                    "Every Bot on \(avatarOwner?.option.name ?? "the selected gateway") gets its Herm face,"
+                        + " replacing uploaded and generated images."
+                )
             }
             DockIconButton(
-                icon: .arrowsClockwise, label: "Refresh", isBusy: model.isRefreshing, hasBackground: false,
-                style: DockThemePalette(theme: DockThemeRuntime.current)
+                icon: .arrowsClockwise, label: "Refresh Bots", isBusy: visibleSources.contains { $0.bots.isRefreshing },
+                hasBackground: false, style: DockThemePalette(theme: DockThemeRuntime.current)
             ) {
-                Task {
-                    await model.refreshNow(force: true)
-                    await model.loadBotDeletionCapability()
-                }
+                Task { await refresh(visibleSources, force: true) }
             }
-        }.dockButtonSize(.compact)
+            if hasAnyRoster, !unavailableSources.isEmpty {
+                let status = unavailableSources.map {
+                    "\($0.option.name) · \(rosterStatusMessage($0))"
+                }.joined(separator: "  ·  ")
+                Text(status)
+                    .dockFont(.metadata)
+                    .foregroundStyle(Color.dockSecondaryText)
+                    .lineLimit(1)
+                    .help(status)
+            }
+        }
+        .dockButtonSize(.compact)
     }
 
     @ViewBuilder
-    private var content: some View {
-        // The inventory starts `.unavailable`; don't flash that error during the first fetch.
-        if model.isRefreshing && model.inventory.availability != .ready && model.bots.isEmpty {
-            DockLoadingState(title: "Loading Bots…", detail: "Reading the Hermes profile roster.")
+    private func ownerAction(
+        _ title: String, icon: Ph?, primary: Bool = false, canUse: (BotRosterSource) -> Bool = { _ in true },
+        action: @escaping (BotRosterSource) -> Void
+    ) -> some View {
+        let available = Set(visibleSources.filter { $0.runtime.isHermesConnected && canUse($0) }.map(\.id))
+        if let source = singleSource {
+            let button = Button {
+                action(source)
+            } label: {
+                ownerActionLabel(title, icon: icon)
+            }
+            .disabled(!available.contains(source.id))
+            if primary { button.buttonStyle(.dockPrimary) } else { button.buttonStyle(.dockSecondary) }
         } else {
-            availabilityContent
+            DockMenu(outlined: !primary, primary: primary) {
+                ForEach(visibleSources) { source in
+                    Button(source.option.name, icon: source.option.icon) { action(source) }
+                        .disabled(!available.contains(source.id))
+                }
+            } label: {
+                ownerActionLabel(title, icon: icon)
+            }
+            .disabled(available.isEmpty)
         }
     }
 
     @ViewBuilder
-    private var availabilityContent: some View {
-        switch model.inventory.availability {
-        case .ready:
-            readyContent
-        case .unsupported:
-            unavailableContent(
-                title: "Bots unavailable",
-                detail: "This Hermes runtime does not advertise profile support yet.",
-                showsRetry: false
-            )
-        case .unavailable, .stale:
-            unavailableContent(
-                title: "Bot roster is unavailable",
-                detail: "Hermes did not answer the profile roster request.",
-                showsRetry: true
-            )
-        case .malformed:
-            unavailableContent(
-                title: "Bot roster is malformed",
-                detail: "Hermes returned Bot data Herm cannot safely read.",
-                showsRetry: true
-            )
-        }
+    private func ownerActionLabel(_ title: String, icon: Ph?) -> some View {
+        if let icon { DockIconLabel(title, icon: icon) } else { Text(title) }
     }
 
     private var readyContent: some View {
@@ -230,12 +329,15 @@ struct BotRosterPage: View {
     }
 
     private var botSearch: some View {
-        DockSearchField(placeholder: "Search Bots", text: $model.searchText)
+        DockSearchField(placeholder: "Search Bots", text: $search)
             .frame(minWidth: 140, maxWidth: .infinity)
     }
 
     private var botFilterActions: some View {
         HStack(spacing: DockSpacing.control) {
+            if sources.count > 1 {
+                GatewayPagePicker(options: [.all] + sources.map(\.option), selection: $gatewayID).filterButton
+            }
 
             DockMenu {
                 ForEach(BotRosterActivityFilter.allCases) { filter in
@@ -250,7 +352,7 @@ struct BotRosterPage: View {
                     }
                 }
             } label: {
-                Label(activityFilter.title, icon: .funnelSimple)
+                Label(activityFilter == .all ? "All activity" : activityFilter.title, icon: .pulse)
             }
             .buttonStyle(.dockSecondary)
             .help("Filter Bots by activity")
@@ -270,7 +372,7 @@ struct BotRosterPage: View {
                 Label(showsHiddenBots ? "All Bots" : "Visible", icon: .eye)
             }
             .buttonStyle(.dockSecondary)
-            .disabled(model.hiddenBots.isEmpty)
+            .disabled(!visibleSources.contains { !$0.bots.hiddenBots.isEmpty })
             .help("Choose whether hidden Bots are included")
 
             if showsHiddenBots || activityFilter != .all {
@@ -289,15 +391,27 @@ struct BotRosterPage: View {
     private var botsContent: some View {
         GeometryReader { proxy in
             let gridWidth = max(0, proxy.size.width - DockLayout.contentInset * 2)
+            let entries = shownBots
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if shownBots.isEmpty {
-                        emptyRoster(isSearching: isSearching || activityFilter != .all)
-                    } else if model.visibleBots.isEmpty && !showsHiddenBots && !isSearching && activityFilter == .all {
-                        hiddenOnlyRoster
+                    if !hasAnyRoster {
+                        ForEach(unavailableSources) { source in
+                            rosterStatus(source)
+                        }
+                    }
+                    if entries.isEmpty {
+                        if hasAnyRoster {
+                            if !showsHiddenBots && query.isEmpty && activityFilter == .all
+                                && visibleSources.contains(where: { !$0.bots.hiddenBots.isEmpty })
+                            {
+                                hiddenOnlyRoster
+                            } else {
+                                emptyRoster(isSearching: !query.isEmpty || activityFilter != .all)
+                            }
+                        }
                     } else {
                         LazyVGrid(columns: BotRosterGrid.columns(for: gridWidth), alignment: .leading, spacing: 12) {
-                            ForEach(shownBots) { bot in botCard(bot) }
+                            ForEach(entries) { entry in botCard(entry) }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -309,48 +423,55 @@ struct BotRosterPage: View {
         }
     }
 
-    private func botCard(_ bot: BotSummary) -> some View {
-        SessionNavBotRow(
+    private func botCard(_ entry: BotRosterEntry) -> some View {
+        let source = entry.source
+        let bot = entry.bot
+        let model = source.bots
+        return SessionNavBotRow(
             bot: bot,
             avatarData: model.avatarImages[bot.id],
             runtime: model.runtimeConfigs[bot.id],
             counts: model.capabilityCounts[bot.id],
-            isSelected: model.selectedProfileID == bot.id,
-            onSelect: { onSelectBot(bot) },
-            onOpenChat: { onOpenChat(bot) },
-            onOpenRecentSession: {
-                if let session = bot.liveWorkerChat ?? bot.recentSession { onOpenRecentSession(bot, session) }
-            },
-            onEdit: { editingBot = bot },
-            onShowActivity: { activityBot = bot },
-            onDuplicate: { duplicatingBot = bot },
+            isSelected: (activeGatewayID ?? sources.first?.id) == source.id && model.selectedProfileID == bot.id,
+            gateway: showsGatewayBadges ? source.option : nil,
+            onSelect: { onOpenChat(source, bot) },
+            onOpenChat: { onOpenChat(source, bot) },
+            onOpenRecentSession: bot.liveWorkerChat != nil || bot.recentSession != nil
+                ? {
+                    if let session = bot.liveWorkerChat ?? bot.recentSession {
+                        onOpenRecentSession(source, bot, session)
+                    }
+                } : nil,
+            onEdit: { editingBot = entry },
+            onShowActivity: { activityBot = entry },
+            onDuplicate: { duplicatingBot = entry },
             onToggleHidden: {
                 Task { await model.setHidden(!bot.isHidden, for: bot) }
             },
-            onDelete: { pendingBotDeletion = bot },
+            onDelete: { pendingBotDeletion = entry },
             canDelete: model.canDeleteBot(bot),
             isDeleting: model.deletingBotID == bot.id
         )
         .equatable()
+        .environment(\.botActivityPresentation, model.activityPresentation)
+        .disabled(!source.runtime.isHermesConnected)
     }
 
-    private func activityRecords(for bot: BotSummary) -> [BotActivityRecord] {
-        dockModel.botActivityBySessionID.values
-            .flatMap { $0 }
-            .filter { $0.botID == bot.id && !$0.isKanbanReference }
-            .sorted {
-                if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
-                return $0.id > $1.id
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var shownBots: [BotRosterEntry] {
+        visibleSources.flatMap { source -> [BotRosterEntry] in
+            source.bots.bots.compactMap { bot -> BotRosterEntry? in
+                let entry = BotRosterEntry(source: source, bot: bot)
+                guard
+                    (showsHiddenBots || !bot.isHidden) && entry.matches(query)
+                        && (activityFilter == .all || activityFilter.includes(bot, board: source.bots.activity))
+                else { return nil }
+                return entry
             }
-    }
-
-    private var isSearching: Bool {
-        !model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var shownBots: [BotSummary] {
-        model.filteredBots.filter { bot in
-            (showsHiddenBots || !bot.isHidden) && activityFilter.includes(bot, board: model.activity)
+        }.sorted {
+            let order = $0.bot.name.localizedStandardCompare($1.bot.name)
+            return order == .orderedSame ? $0.source.id < $1.source.id : order == .orderedAscending
         }
     }
 
@@ -361,21 +482,11 @@ struct BotRosterPage: View {
                 .foregroundStyle(Color.dockPrimaryText)
             Text(
                 isSearching
-                    ? "Try a different name, role, or description."
-                    : "A Bot is a Hermes profile with its own model, memory, skills, and forever-chat. Create one to give it a role."
+                    ? "Try a different name, role, description, or gateway."
+                    : "Create a Bot to give it its own model, memory, skills, and chat."
             )
             .dockFont(.body)
             .foregroundStyle(Color.dockSecondaryText)
-            if !isSearching {
-                Button {
-                    isShowingCreateSheet = true
-                } label: {
-                    DockIconLabel("New Bot", icon: .plus)
-                }
-                .controlSize(.regular)
-                .disabled(!model.canCreateBots)
-                .dockPadding(.top, 2)
-            }
         }
         .dockPadding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -393,42 +504,19 @@ struct BotRosterPage: View {
         .dockPadding(.vertical, 12)
     }
 
-    private func unavailableContent(title: String, detail: String, showsRetry: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DockIconLabel(title, icon: .users)
-                .dockFont(.navigation, weight: .semibold)
-                .foregroundStyle(Color.dockPrimaryText)
-            Text(detail)
-                .dockFont(.body)
-                .foregroundStyle(Color.dockSecondaryText)
-            if !model.inventory.diagnostic.isEmpty {
-                Text(model.inventory.diagnostic)
-                    .dockFont(.metadata)
-                    .foregroundStyle(Color.dockMetadataText)
-            }
-            HStack {
-                if showsRetry {
-                    Button {
-                        Task { await model.refreshNow(force: true) }
-                    } label: {
-                        DockIconLabel("Retry", icon: .arrowsClockwise)
-                    }
-                    .controlSize(.regular)
-                }
-                if model.canCreateBots {
-                    Button {
-                        isShowingCreateSheet = true
-                    } label: {
-                        DockIconLabel("New Bot", icon: .plus)
-                    }
-                    .controlSize(.regular)
-                }
-            }
-            .dockPadding(.top, 2)
-        }
-        .dockPadding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    private func rosterStatus(_ source: BotRosterSource) -> some View {
+        DockIconLabel("\(source.option.name) · \(rosterStatusMessage(source))", icon: source.option.icon)
+            .dockFont(.body)
+            .foregroundStyle(Color.dockSecondaryText)
     }
+
+    private func rosterStatusMessage(_ source: BotRosterSource) -> String {
+        if !source.runtime.isHermesConnected { return "Gateway is unavailable" }
+        if source.bots.isRefreshing { return "Loading Bots…" }
+        if source.bots.inventory.availability == .unsupported { return "This gateway does not support Bots" }
+        return "Could not load Bots"
+    }
+
 }
 
 /// One New Bot form for Settings' modal and the Bots page: the Hermes
@@ -697,8 +785,9 @@ struct BotCreationPage: View {
 /// deliberately does not present chat previews as a complete audit trail.
 private struct BotActivityHistorySheet: View {
     let bot: BotSummary
-    let records: [BotActivityRecord]
+    let runtime: DockModel
     let onOpenChat: () -> Void
+    @State private var records: [BotActivityRecord] = []
 
     var body: some View {
         DockModal(
@@ -735,6 +824,13 @@ private struct BotActivityHistorySheet: View {
                 .buttonStyle(.dockPrimary)
         }
         .frame(minWidth: 500, minHeight: 360)
+        .onReceive(runtime.$botActivityBySessionID) { bySession in
+            records = bySession.values.flatMap { $0 }
+                .filter { $0.botID == bot.id && !$0.isKanbanReference }
+                .sorted {
+                    $0.updatedAt == $1.updatedAt ? $0.id > $1.id : $0.updatedAt > $1.updatedAt
+                }
+        }
     }
 
     private func activityRow(_ record: BotActivityRecord) -> some View {
@@ -837,6 +933,7 @@ struct SessionNavBotRow: View, Equatable {
     var counts: BotCapabilityCounts?
     var isSelected = false
     let onSelect: () -> Void
+    let gateway: GatewayPagePicker.Option?
     var onOpenChat: (() -> Void)?
     var onOpenRecentSession: (() -> Void)?
     var onEdit: (() -> Void)?
@@ -853,7 +950,8 @@ struct SessionNavBotRow: View, Equatable {
 
     init(
         bot: BotSummary, avatarData: Data? = nil, runtime: BotRuntimeConfig? = nil, counts: BotCapabilityCounts? = nil,
-        isSelected: Bool = false, onSelect: @escaping () -> Void, onOpenChat: (() -> Void)? = nil,
+        isSelected: Bool = false, gateway: GatewayPagePicker.Option? = nil, onSelect: @escaping () -> Void,
+        onOpenChat: (() -> Void)? = nil,
         onOpenRecentSession: (() -> Void)? = nil, onEdit: (() -> Void)? = nil, onShowActivity: (() -> Void)? = nil,
         onDuplicate: (() -> Void)? = nil, onToggleHidden: (() -> Void)? = nil, onDelete: (() -> Void)? = nil,
         canDelete: Bool = false, isDeleting: Bool = false
@@ -863,6 +961,7 @@ struct SessionNavBotRow: View, Equatable {
         self.runtime = runtime
         self.counts = counts
         self.isSelected = isSelected
+        self.gateway = gateway
         self.onSelect = onSelect
         self.onOpenChat = onOpenChat
         self.onOpenRecentSession = onOpenRecentSession
@@ -877,7 +976,8 @@ struct SessionNavBotRow: View, Equatable {
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.bot == rhs.bot && lhs.avatarData == rhs.avatarData && lhs.runtime == rhs.runtime && lhs.counts == rhs.counts
-            && lhs.isSelected == rhs.isSelected && lhs.canDelete == rhs.canDelete && lhs.isDeleting == rhs.isDeleting
+            && lhs.gateway == rhs.gateway && lhs.isSelected == rhs.isSelected && lhs.canDelete == rhs.canDelete
+            && lhs.isDeleting == rhs.isDeleting
     }
 
     var body: some View {
@@ -927,7 +1027,7 @@ struct SessionNavBotRow: View, Equatable {
             deleteAction
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(bot.name) Bot")
+        .accessibilityLabel(gateway.map { "\(bot.name) Bot on \($0.name)" } ?? "\(bot.name) Bot")
     }
 
     private var identity: some View {
@@ -941,10 +1041,15 @@ struct SessionNavBotRow: View, Equatable {
                 if bot.isDefault { chip("Default", color: Color.dockMetadataText) }
                 if bot.isHidden { chip("Hidden", color: Color.dockMetadataText) }
             }
-            Text(BotRosterPresentation.role(for: bot))
-                .dockFont(.body)
-                .foregroundStyle(Color.dockSecondaryText)
-                .lineLimit(1)
+            HStack(spacing: 6) {
+                Text(BotRosterPresentation.role(for: bot))
+                    .dockFont(.body)
+                    .foregroundStyle(Color.dockSecondaryText)
+                    .lineLimit(1)
+                if let gateway {
+                    GatewaySessionPill(name: gateway.name, isLocal: gateway.isLocal)
+                }
+            }
         }
     }
 

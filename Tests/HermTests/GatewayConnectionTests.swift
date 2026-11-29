@@ -7,6 +7,31 @@ import Testing
 @testable import Herm
 
 @MainActor
+private final class SSHBridgeFixture: GatewaySSHConnecting {
+    private let port: Int
+    private let report: (String) -> Void
+    private(set) var isRunning = false
+
+    init(port: Int, report: @escaping (String) -> Void) {
+        self.port = port
+        self.report = report
+    }
+
+    func connect(_: GatewayConnectionSettings) async throws -> (URL, String) {
+        isRunning = true
+        report("open \(port)")
+        return (URL(string: "http://127.0.0.1:\(port)")!, "fixture")
+    }
+
+    func close() {
+        isRunning = false
+        report("close \(port)")
+    }
+
+    func closeAndWait() async throws { close() }
+}
+
+@MainActor
 struct GatewayConnectionTests {
     private func defaults() -> UserDefaults {
         UserDefaults(suiteName: "GatewayConnectionTests.\(UUID().uuidString)")!
@@ -115,6 +140,26 @@ struct GatewayConnectionTests {
         await #expect(throws: (any Error).self) { try await overridden.save(GatewayConnectionSettings(), token: "") }
     }
 
+    @Test func pastedSSHDestinationsMatchSeparateFieldsAcrossTransports() throws {
+        var pasted = GatewayConnectionSettings()
+        pasted.mode = .ssh
+        pasted.sshHost = "agent@node:2222"
+        var fields = pasted
+        fields.sshHost = "node"
+        fields.sshPort = 2222
+        fields.sshUser = "agent"
+        #expect(try pasted.validated().endpoint == fields.endpoint)
+        #expect(pasted.sshOptions == fields.sshOptions)
+        #expect(pasted.sshOptions.suffix(4) == ["-p", "2222", "--", "agent@node"])
+        pasted.sshHost = "agent@[fd00::1]:2022"
+        #expect(pasted.sshOptions.suffix(4) == ["-p", "2022", "--", "agent@fd00::1"])
+        pasted.sshPort = 2200
+        pasted.sshUser = "alternate"
+        #expect(pasted.sshOptions.suffix(4) == ["-p", "2200", "--", "alternate@fd00::1"])
+        pasted.sshHost = "fd00::2"
+        #expect(pasted.sshOptions.last == "alternate@fd00::2")
+    }
+
     @Test func validatesSSHSettingsBeforeSpawningAndUsesSeparateOwnership() throws {
         var ssh = GatewayConnectionSettings()
         ssh.mode = .ssh
@@ -130,6 +175,42 @@ struct GatewayConnectionTests {
         #expect(GatewaySSHBridge.ownershipID("saved") != GatewaySSHBridge.ownershipID("probe"))
         #expect(GatewaySSHBridge.ownershipID("saved").count == 32)
         #expect(Bundle.module.url(forResource: "HermesSSHBridge", withExtension: "mjs") != nil)
+    }
+
+    @Test func reusingAnSSHEndpointAfterRebootProbesAndRebuildsOnlyTheDeadTunnel() async throws {
+        var settings = GatewayConnectionSettings()
+        settings.mode = .ssh
+        settings.sshHost = "gateway.example"
+        let gateway = HermesGateway(connectionSettings: settings)
+        defer { gateway.shutdown() }
+        var lifecycle = [String]()
+        let first = SSHBridgeFixture(port: 41001) { lifecycle.append($0) }
+        let second = SSHBridgeFixture(port: 41002) { lifecycle.append($0) }
+        var attempts = 0
+        let make = {
+            attempts += 1
+            return attempts == 1 ? first : second
+        }
+        try await gateway.prepareEndpoint(makeSSHBridge: make) { _, _ in
+            Issue.record("There is no tunnel to probe on first connect.")
+            return false
+        }
+        try await gateway.prepareEndpoint(makeSSHBridge: make) { url, _ in
+            #expect(url.port == 41001)
+            return true
+        }
+        #expect(lifecycle == ["open 41001"])
+
+        try await gateway.prepareEndpoint(makeSSHBridge: make) { url, _ in
+            #expect(url.port == 41001)
+            throw URLError(.cannotConnectToHost)
+        }
+        #expect(lifecycle == ["open 41001", "close 41001", "open 41002"])
+        try await gateway.prepareEndpoint(makeSSHBridge: make) { url, _ in
+            #expect(url.port == 41002)
+            return true
+        }
+        #expect(attempts == 2)
     }
 
     @Test func scopesBrowserCookiesToHostPathAndTransport() throws {

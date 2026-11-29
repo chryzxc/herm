@@ -10,6 +10,7 @@ struct CalendarWorkspaceView: View, Equatable {
     var onOpenTask: (KanbanTaskSummary) -> Void = { _ in }
     var onOpenAutomations: () -> Void = {}
     private let themeRevision = DockThemeRuntime.revision
+    @StateObject private var system: SystemCalendarService
 
     init(
         control: ControlCenterModel, onOpenTask: @escaping (KanbanTaskSummary) -> Void = { _ in },
@@ -19,12 +20,12 @@ struct CalendarWorkspaceView: View, Equatable {
         self.inputs = Inputs(control: control)
         self.onOpenTask = onOpenTask
         self.onOpenAutomations = onOpenAutomations
+        _system = StateObject(wrappedValue: SystemCalendarService(observesSystem: control.usesMacSources))
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.control === rhs.control && lhs.inputs == rhs.inputs && lhs.themeRevision == rhs.themeRevision
     }
-    @StateObject private var system = SystemCalendarService()
     @State private var selected = Calendar.current.startOfDay(for: Date())
     @State private var selectedItemID: String?
     @State private var prepItem: CalendarItem?
@@ -66,7 +67,7 @@ struct CalendarWorkspaceView: View, Equatable {
         let range = range
         let request = CalendarAgenda.Request(
             inputs: CalendarAgenda.Inputs(
-                events: useSystem ? system.items : [], jobs: inputs.jobs, tasks: inputs.tasks,
+                events: control.usesMacSources && useSystem ? system.items : [], jobs: inputs.jobs, tasks: inputs.tasks,
                 hiddenSources: hiddenRaw, today: today, range: range, calendar: calendar),
             query: query.trimmingCharacters(in: .whitespacesAndNewlines), filter: itemFilter)
         let displayed = projection.flatMap { previous in
@@ -111,14 +112,15 @@ struct CalendarWorkspaceView: View, Equatable {
         .frame(maxWidth: 1600, maxHeight: .infinity, alignment: .topLeading)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task(id: range) {
+            guard control.usesMacSources else { return }
             system.setEnabled(useSystem)
             system.load(range)
         }
         .task(id: request) { await loadAgenda(request) }
-        .onChange(of: useSystem) { _, enabled in system.setEnabled(enabled) }
+        .onChange(of: useSystem) { _, enabled in if control.usesMacSources { system.setEnabled(enabled) } }
         // Access granted in System Settings shows up when Herm comes back.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            system.refresh()
+            if control.usesMacSources { system.refresh() }
         }
         .onChange(of: selected) { _, _ in
             if !(agenda[selected] ?? []).contains(where: { $0.id == selectedItemID }) {
@@ -194,35 +196,37 @@ struct CalendarWorkspaceView: View, Equatable {
         let style = DockThemePalette(theme: DockThemeRuntime.current)
         return HStack(spacing: 10) {
             DockTabBar(options: CalendarViewScope.allCases, selection: scopeBinding, title: \.rawValue)
-            DockMenu {
-                DockMenuSection("Mac") {
-                    Toggle("Show Calendar & Reminders", isOn: useSystemBinding)
+            if control.usesMacSources {
+                DockMenu {
+                    DockMenuSection("Mac") {
+                        Toggle("Show Calendar & Reminders", isOn: useSystemBinding)
+                    }
+                    if !eventSources.isEmpty {
+                        DockMenuSection("Calendars") { ForEach(eventSources) { sourceToggle($0) } }
+                    }
+                    if !reminderSources.isEmpty {
+                        DockMenuSection("Reminders") { ForEach(reminderSources) { sourceToggle($0) } }
+                    }
+                } label: {
+                    // Same pill as `AttachToChatMenu`, so the menu reads as clickable at rest.
+                    HStack(spacing: 5) {
+                        DockIcon(.funnel, size: 12, color: Color.dockSecondaryText)
+                        Text("Calendars")
+                        DockIcon(.caretDown, size: 10, color: Color.dockMetadataText)
+                    }
+                    .dockFont(.body, weight: .medium)
+                    .foregroundStyle(Color.dockSecondaryText)
+                    .dockPadding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: DockLayout.controlRadius - 1, style: .continuous)
+                            .dockSurfaceFill(Color.dockControlSurface.opacity(0.6))
+                    )
                 }
-                if !eventSources.isEmpty {
-                    DockMenuSection("Calendars") { ForEach(eventSources) { sourceToggle($0) } }
-                }
-                if !reminderSources.isEmpty {
-                    DockMenuSection("Reminders") { ForEach(reminderSources) { sourceToggle($0) } }
-                }
-            } label: {
-                // Same pill as `AttachToChatMenu`, so the menu reads as clickable at rest.
-                HStack(spacing: 5) {
-                    DockIcon(.funnel, size: 12, color: Color.dockSecondaryText)
-                    Text("Calendars")
-                    DockIcon(.caretDown, size: 10, color: Color.dockMetadataText)
-                }
-                .dockFont(.body, weight: .medium)
-                .foregroundStyle(Color.dockSecondaryText)
-                .dockPadding(.horizontal, 10)
-                .frame(height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: DockLayout.controlRadius - 1, style: .continuous)
-                        .dockSurfaceFill(Color.dockControlSurface.opacity(0.6))
-                )
+                .fixedSize()
             }
-            .fixedSize()
             DockIconButton(icon: .arrowsClockwise, label: "Refresh calendar", style: style) {
-                system.refresh()
+                if control.usesMacSources { system.refresh() }
                 control.refresh()
                 control.refreshGlobalKanban()
             }

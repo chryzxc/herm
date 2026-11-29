@@ -177,6 +177,14 @@ final class IntegrationsWorkspaceState: ObservableObject {
         workflow.resetProfile(value)
         await load()
     }
+    func requestGatewayChange(to destination: IntegrationsWorkspaceState, _ select: @escaping () -> Void) {
+        guard destination !== self else { return }
+        let category = category
+        requestNavigation {
+            destination.selectCategory(category)
+            select()
+        }
+    }
     func requestNavigation(_ action: @escaping () -> Void) {
         guard !busy else { return }
         guard isDirty else {
@@ -202,6 +210,7 @@ final class IntegrationsWorkspaceState: ObservableObject {
         isDirty = false
     }
     func close() {
+        if showsLeaveConfirmation { keepEditing() }
         messaging.invalidateReads()
         messaging.cancelQR()
         workflow.cancelActiveReads()

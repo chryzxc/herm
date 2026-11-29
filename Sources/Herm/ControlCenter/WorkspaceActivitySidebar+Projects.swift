@@ -59,7 +59,7 @@ extension WorkspaceActivitySidebar {
                             .dockFont(.body, weight: .semibold)
                             .foregroundStyle(Color.dockAccent)
                     }
-                    ForEach(control.projectSessions) { session in
+                    ForEach(control.projectSessions, id: \.projectConversationID) { session in
                         let lifecycle = SessionLifecyclePresentation.status(
                             for: session, refresh: control.refreshState(for: projectSessionsProjectionKey))
                         Button {
@@ -99,7 +99,7 @@ extension WorkspaceActivitySidebar {
                     }
                 }
                 if selectedProjectSessionID != nil {
-                    projectChangesContent
+                    if control.usesMacSources { projectChangesContent }
                 }
             } else if control.projects.isEmpty {
                 HStack {
@@ -190,8 +190,8 @@ extension WorkspaceActivitySidebar {
 
     var projectDirectoryActions: some View {
         HStack(spacing: 10) {
-            addProjectDirectoryButton
-            if control.projectMutationsAvailable {
+            if control.usesMacSources { addProjectDirectoryButton }
+            if control.usesMacSources && control.projectMutationsAvailable {
                 Button("CREATE PROJECT") { chooseProjectForCreation() }
                     .buttonStyle(.dockCompact)
                     .dockFont(.compactStatus, weight: .semibold, design: .monospaced)
@@ -220,6 +220,7 @@ extension WorkspaceActivitySidebar {
     }
 
     func chooseProjectDirectory() {
+        guard control.usesMacSources else { return }
         let panel = NSOpenPanel()
         panel.title = "Choose a project directory"
         panel.message = "Select the folder to use as the working directory for a new Herm chat."
@@ -240,6 +241,7 @@ extension WorkspaceActivitySidebar {
     }
 
     func chooseProjectForCreation() {
+        guard control.usesMacSources else { return }
         let panel = NSOpenPanel()
         panel.title = "Choose a project directory"
         panel.message = "Select the folder to add as a Hermes project."
@@ -321,7 +323,7 @@ extension WorkspaceActivitySidebar {
     }
 
     var selectedProjectFolderPath: String? {
-        guard let project = control.selectedProject,
+        guard control.usesMacSources, let project = control.selectedProject,
             project.name != "__no_project__",
             project.name.hasPrefix("/"),
             FileManager.default.fileExists(atPath: project.name)
@@ -331,7 +333,7 @@ extension WorkspaceActivitySidebar {
 
     func openProject(_ project: ProjectSummary) {
         control.openProject(project)
-        guard project.name != "__no_project__",
+        guard control.usesMacSources, project.name != "__no_project__",
             project.name.hasPrefix("/"),
             FileManager.default.fileExists(atPath: project.name)
         else { return }
@@ -340,10 +342,13 @@ extension WorkspaceActivitySidebar {
 
     func openProjectSession(_ session: SessionSummary) {
         if let path = selectedProjectFolderPath {
-            store.attachProject(at: path, toSessionID: session.id)
+            store.attachProject(at: path, toSessionID: session.storedSessionID ?? session.id)
         }
-        control.openProjectSession(session)
-        onSessionOpened(session.id)
+        if let onOpenProjectConversation {
+            onOpenProjectConversation(session)
+        } else {
+            control.openProjectSession(session)
+        }
     }
 
     var projectChangesContent: some View {

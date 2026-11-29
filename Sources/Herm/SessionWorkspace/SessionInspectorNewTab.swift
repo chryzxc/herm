@@ -21,6 +21,19 @@ extension SessionInspector {
         /// Session surfaces the host renders (Talk, PRs, Issues).
         var isWorkspace: Bool { self == .talk || self == .pullRequests || self == .issues }
 
+        static let allClosed = allCases.map(\.rawValue).joined(separator: "|")
+
+        static func restoredClosedTabs(_ saved: InspectorPresentation?, gateway: Bool) -> String {
+            guard let saved else { return allClosed }
+            // Older gateway inspectors saved the implicit all-open layout as soon as they mounted.
+            if gateway, saved.selected == Self.files.rawValue, saved.closed.isEmpty, saved.recentClosed.isEmpty,
+                saved.terminalTabs?.isEmpty != false, saved.selectedExtra == nil
+            {
+                return allClosed
+            }
+            return saved.closed
+        }
+
         static func open(
             visible: [Self], closed: String, browserOpen: Bool, simulators: [String]
         ) -> [Self] {
@@ -29,6 +42,21 @@ extension SessionInspector {
                 if $0.isOnDemand { return simulators.contains($0.rawValue) }
                 return $0 == .browser ? browserOpen : !closed.contains($0.rawValue)
             }
+        }
+
+        static func gatewaySections(hasSession: Bool, files: Bool, terminal: Bool) -> [Self] {
+            [.files, .terminal, .timeline, .artifacts].filter {
+                switch $0 {
+                case .files: hasSession && files
+                case .terminal: terminal
+                default: hasSession
+                }
+            }
+        }
+
+        func gatewayFallback(in open: [Self]) -> Self? {
+            if open.contains(self) { return self }
+            return open.contains(.timeline) ? .timeline : open.first { $0 != .terminal }
         }
 
         /// A tab Hermes asked to show: the `herm_inspector` receipt's tab, or a `pane.reveal` pane.
@@ -134,17 +162,17 @@ enum SessionInspectorNewTab: Hashable, Identifiable {
 
     var opensAdditionalInstance: Bool { self == .section(.terminal) || self == .section(.browser) }
 
-    static func menu(visible: [Section], open: [Section], canReopen: Bool) -> [Self] {
+    static func menu(visible: [Section], open: [Section], canReopen: Bool, allowsConversation: Bool = true) -> [Self] {
         let entries = visible.map(Self.section)
         let open = Set(open.map(Self.section))
-        let anchor: [Self] = canReopen ? [.reopenClosed, .conversation] : [.conversation]
+        let anchor: [Self] = (canReopen ? [.reopenClosed] : []) + (allowsConversation ? [.conversation] : [])
         return anchor + entries.filter(\.opensAdditionalInstance)
             + entries.filter { !$0.opensAdditionalInstance && !open.contains($0) }
     }
 
-    static func grid(visible: [Section], open: [Section]) -> [Self] {
+    static func grid(visible: [Section], open: [Section], allowsConversation: Bool = true) -> [Self] {
         let open = Set(open)
         let closed = Set(visible.filter { !open.contains($0) }.map(Self.section))
-        return cards.map(\.entry).filter { $0 == .conversation || closed.contains($0) }
+        return cards.map(\.entry).filter { ($0 == .conversation && allowsConversation) || closed.contains($0) }
     }
 }

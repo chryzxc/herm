@@ -11,6 +11,7 @@ struct NavigationDestination: Equatable {
     var gitHubSection: GitHubWorkspaceSection? = nil
     /// The pull request, issue, or repository selected inside `gitHubSection`.
     var gitHubItemID: String? = nil
+    var gatewaySession: GatewaySessionReference? = nil
 }
 
 /// Back/forward stack of visited destinations, like a browser's.

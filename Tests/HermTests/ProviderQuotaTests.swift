@@ -51,6 +51,10 @@ struct ProviderQuotaTests {
         #expect(
             QuotaWorkspacePresentation.overviewSentence(providerCount: 2, connectedCount: 1, attentionCount: 1)
                 == "1 connected · 1 needs attention · 1 available to connect")
+        #expect(
+            QuotaWorkspacePresentation.overviewSentence(
+                providerCount: 2, connectedCount: 2, attentionCount: 1, showsAvailability: false)
+                == "2 connected · 1 needs attention")
     }
 
     @MainActor
