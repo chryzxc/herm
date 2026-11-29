@@ -303,6 +303,10 @@ struct WorkspaceActivitySidebar: View {
 
     var body: some View {
         let _ = activityRevision
+        return workspaceDialogs(sessionDialogs(schedulerAndBoardDialogs(sidebarPresentation)))
+    }
+
+    private var sidebarPresentation: some View {
         observedSidebar
             .onChange(of: integrationGateways.map(\.option.id)) { _, ids in
                 if let integrationGatewayID, !ids.contains(integrationGatewayID) { self.integrationGatewayID = nil }
@@ -349,6 +353,10 @@ struct WorkspaceActivitySidebar: View {
             .dockSheet(isPresented: $isShowingAutomationComposer) {
                 automationComposer
             }
+    }
+
+    private func schedulerAndBoardDialogs(_ content: some View) -> some View {
+        content
             .confirmationDialog("Remove Scheduled Job?", isPresented: $isShowingCronRemovalConfirmation) {
                 if let job = cronRemovalRequest {
                     Button("Remove Job", role: .destructive) { control.removeCron(job) }
@@ -427,6 +435,10 @@ struct WorkspaceActivitySidebar: View {
                     Text(verbatim: "Hermes will " + action + " ‘" + title + "’ on the authoritative Kanban board.")
                 }
             }
+    }
+
+    private func sessionDialogs(_ content: some View) -> some View {
+        content
             .confirmationDialog("Undo Last Turn?", isPresented: $isShowingUndoConfirmation) {
                 Button("Undo Last Turn", role: .destructive) {
                     confirmedAction.perform { _ = await control.undoActiveSession() }
@@ -525,6 +537,10 @@ struct WorkspaceActivitySidebar: View {
                     )
                 }
             }
+    }
+
+    private func workspaceDialogs(_ content: some View) -> some View {
+        content
             .confirmationDialog("Change Project?", isPresented: $isShowingProjectMutationConfirmation) {
                 if let mutation = pendingProjectMutation, let project = control.selectedProject {
                     switch mutation {
@@ -563,7 +579,7 @@ struct WorkspaceActivitySidebar: View {
             }
             .confirmationDialog(
                 "Stop Hermes Process?",
-                isPresented: Binding(get: { pendingProcess != nil }, set: { if !$0 { pendingProcess = nil } })
+                isPresented: Binding<Bool>(get: { pendingProcess != nil }, set: { if !$0 { pendingProcess = nil } })
             ) {
                 if let confirmation = pendingProcess {
                     Button("Stop \(confirmation.process.name)", role: .destructive) {
@@ -579,7 +595,7 @@ struct WorkspaceActivitySidebar: View {
             }
             .confirmationDialog(
                 "Interrupt Hermes Agent?",
-                isPresented: Binding(get: { pendingAgentID != nil }, set: { if !$0 { pendingAgentID = nil } })
+                isPresented: Binding<Bool>(get: { pendingAgentID != nil }, set: { if !$0 { pendingAgentID = nil } })
             ) {
                 if let agentID = pendingAgentID {
                     Button("Interrupt Agent", role: .destructive) {
