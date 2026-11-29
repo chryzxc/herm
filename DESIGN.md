@@ -3752,9 +3752,9 @@ content or session details change.
 A first visit that needs an unread check keeps the loading state until the opening
 row is known. Refreshing the unread divider preserves the current reading position.
 History pages prepare up to eight messages in either direction, starting at twice
-the reveal distance. A request wakes paused preparation immediately. During scrolling,
-pages mount in batches of up to four, and ready rows can appear near the edge while
-the rest prepare. The initial window stays at 12 messages and the normal mounting
+the reveal distance. A request wakes paused preparation immediately. A complete
+page mounts together, and up to four ready rows from an incomplete page can appear
+near the edge while the rest prepare. The initial window stays at 12 messages and the normal mounting
 backstop stays at 36. A larger visible span is protected from eviction.
 There are no show-more buttons, and the reader's position is held while a page
 mounts. The reading anchor also holds through later Markdown measurements until the reader
