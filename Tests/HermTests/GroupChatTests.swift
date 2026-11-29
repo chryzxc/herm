@@ -548,16 +548,65 @@ struct GroupChatTests {
         let image = GroupRoomAttachment(id: "img", kind: "image", name: "shot.png", mime: "image/png", size: 70)
         await store.loadImage(image, event: "e-1", in: "r")
         await store.loadImage(image, event: "e-1", in: "r")
-        #expect(store.attachmentImages["img"] != nil)
+        #expect(store.attachmentImages["r"]?["img"] != nil)
         #expect(client.downloads == 1)
         let refused = GroupRoomAttachment(id: "gone", kind: "image", name: "x.png", mime: "image/png", size: 1)
         await store.loadImage(refused, event: "other", in: "r")
         await store.loadImage(refused, event: "other", in: "r")
-        #expect(store.attachmentImages["gone"] == nil)
+        #expect(store.attachmentImages["r"]?["gone"] == nil)
         #expect(client.downloads == 2)
         let file = GroupRoomAttachment(id: "doc", kind: "file", name: "a.txt", mime: "text/plain", size: 1)
         await store.loadImage(file, event: "e-1", in: "r")
         #expect(client.downloads == 2)
+    }
+
+    @Test func roomHistoryAndImagesReleaseAfterItsLastVisibleReaderCloses() async {
+        let client = RoomClient()
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        store.setViewing("r", true)
+        store.setViewing("r", true)
+        await store.poll("r")
+        let image = GroupRoomAttachment(id: "img", kind: "image", name: "shot.png", mime: "image/png", size: 70)
+        await store.loadImage(image, event: "e-1", in: "r")
+        await store.loadImage(image, event: "e-1", in: "other")
+        store.setViewing("r", false)
+        #expect(store.events["r"]?.isEmpty == false)
+        #expect(store.attachmentImages["r"]?["img"] != nil)
+        store.setViewing("r", false)
+        #expect(store.events["r"] == nil)
+        #expect(store.attachmentImages["r"] == nil)
+        #expect(store.attachmentImages["other"]?["img"] != nil)
+        store.setViewing("r", true)
+        await store.poll("r")
+        await store.loadImage(image, event: "e-1", in: "r")
+        #expect(store.events["r"]?.isEmpty == false)
+        #expect(store.attachmentImages["r"]?["img"] != nil)
+        #expect(client.downloads == 3)
+    }
+
+    @Test func sendFinishingAfterLastReaderLeavesRefreshesStatusWithoutRestoringHistory() async {
+        let client = RoomClient()
+        let (pause, release) = AsyncStream<Void>.makeStream()
+        let (started, didStart) = AsyncStream<Void>.makeStream()
+        client.sendPause = pause
+        client.sendStarted = didStart
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        store.setViewing("r", true)
+        await store.poll("r")
+        #expect(store.events["r"]?.isEmpty == false)
+
+        let send = Task { await store.send("hello", to: "r") }
+        for await _ in started { break }
+        store.setViewing("r", false)
+        client.latest = 3
+        release.yield(())
+        #expect(await send.value)
+        #expect(store.events["r"] == nil)
+        #expect(store.earliestLoadedSeq["r"] == nil)
+        #expect(store.lastMessages["r"]?.text == "You: m3")
+        #expect(store.workingRooms.contains("r"))
     }
 
     @Test func stopRemainsAvailableWhileSendIsPending() async {

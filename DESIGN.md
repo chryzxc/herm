@@ -3279,8 +3279,10 @@ closing the sheet leaves the room and confirmed registrations intact.
 
 The Bots destination is a Messenger-style page: the icon rail, a 360pt bot
 list, and the open chat: a bot's main chat (its canonical Bot Chat) with bot
-mode on, or a group room. It has no session sections and no inspector. The
-header shows only the title; a search field above the list filters bots and
+mode on, or a group room. It has no session sections and no inspector. The list
+mounts rows on demand and observes room list and preview changes. A group room
+releases loaded history and image previews when its last visible reader leaves.
+The header shows only the title; a search field above the list filters bots and
 rooms by name without changing the open chat. A + menu beside the search
 offers New Bot (when Hermes can create profiles), New Group Chat (when Hermes
 exposes its room driver; it stays a modal) and New Folder. New Bot replaces the
