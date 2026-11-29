@@ -178,6 +178,8 @@ struct SessionTraceCanvas: View {
     @State private var scroll = SessionTraceScroll()
     @State private var rowViewport = SessionTraceRowViewport()
     @State private var preparation = SessionTracePreparationCache()
+    @State private var searched:
+        (input: SessionTracePreparationCache.Search, rows: [(row: SessionTraceRow, depth: Int)])?
     @State private var replay: SessionTraceReplay?
     @State private var speed: Double = 1
     @FocusState private var searchFocused: Bool
@@ -189,7 +191,7 @@ struct SessionTraceCanvas: View {
     /// Resolve once per render: All mode rebuilds the combined timeline.
     private var currentTurn: SessionTraceTurn? {
         showsAll
-            ? SessionTraceProjection.combined(turns)
+            ? preparation.combined(turns)
             : turns.first { $0.id == selectedTurnID } ?? turns.last
     }
     private var animates: Bool { !reduceMotion && DockThemeStyle.current.animates }
@@ -440,7 +442,17 @@ struct SessionTraceCanvas: View {
                 let actorIDs = lane.actorIDs
                 return SessionActivityLanes.scoped(turn.rows) { actorIDs.contains(crew.ownerByRow[$0.id] ?? $0.id) }
             } ?? turn.rows
-        let visible = SessionTraceProjection.visible(steps, collapsed: collapsed, query: query)
+        let searchInput =
+            isVisible && showsSteps && !query.isEmpty
+            ? SessionTracePreparationCache.Search(turnID: turn.id, laneID: filterLane?.id, rows: steps, query: query)
+            : nil
+        let visible =
+            query.isEmpty
+            ? preparation.visible(steps, collapsed: collapsed)
+            : (searched.flatMap {
+                $0.input.turnID == turn.id && $0.input.laneID == filterLane?.id && $0.input.query == query
+                    ? $0.rows : nil
+            } ?? [])
         let bounds = prepared.bounds
         let live = connected && turn.rows.contains(where: \.active)
         let plotWidth = max(100, size.width - 16 - labelWidth)
@@ -551,6 +563,17 @@ struct SessionTraceCanvas: View {
                     .dockPadding(12)
                     .dockPadding(.bottom, 38)  // clears the replay footer
             }
+        }
+        .task(id: searchInput) {
+            guard let searchInput, searched?.input != searchInput else { return }
+            let worker = Task.detached(priority: .userInitiated) { searchInput.matches() }
+            let result = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            searched = (searchInput, result)
         }
     }
 

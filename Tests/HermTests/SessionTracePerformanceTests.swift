@@ -6,6 +6,22 @@ import Testing
 @testable import Herm
 
 @MainActor
+@Test func timelineDisclosedRowsReuseTheProjectionAndSearchFindsAncestors() {
+    let rows = [
+        SessionTraceRow(id: "parent", kind: .agent, title: "Parent", timing: .unavailable),
+        SessionTraceRow(id: "child", parentID: "parent", kind: .tool, title: "Read fixture", timing: .unavailable),
+    ]
+    let cache = SessionTracePreparationCache()
+    #expect(cache.visible(rows, collapsed: ["parent"]).map(\.row.id) == ["parent"])
+    #expect(cache.visible(rows, collapsed: ["parent"]).map(\.row.id) == ["parent"])
+    #expect(cache.disclosureBuildCount == 1)
+    #expect(cache.visible(rows, collapsed: []).map(\.row.id) == ["parent", "child"])
+    #expect(cache.disclosureBuildCount == 2)
+    let search = SessionTracePreparationCache.Search(turnID: "turn", laneID: nil, rows: rows, query: "fixture")
+    #expect(search.matches().map(\.row.id) == ["parent", "child"])
+}
+
+@MainActor
 struct SessionTracePerformanceTests {
     @Test func pixelMovementPublishesOnlyWhenBufferedRowsChange() {
         let viewport = SessionTraceRowViewport()

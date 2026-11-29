@@ -4,8 +4,8 @@ import Foundation
 /// Optional metadata keeps older tool archives decodable without inventing timing.
 enum SessionTraceTiming: String, Codable, Sendable { case runtime, observed, unavailable }
 
-struct SessionTraceRow: Identifiable, Equatable {
-    enum Kind: Equatable { case turn, agent, model, tool, thinking, compaction, marker }
+struct SessionTraceRow: Identifiable, Equatable, Sendable {
+    enum Kind: Equatable, Sendable { case turn, agent, model, tool, thinking, compaction, marker }
     let id: String
     var parentID: String?
     let kind: Kind
@@ -611,15 +611,13 @@ enum SessionTraceProjection {
         row: SessionTraceRow, depth: Int
     )] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var included = Set<String>()
         if !query.isEmpty {
-            for row in rows
-            where [row.title, row.model, row.input, row.parentID.flatMap { byID[$0]?.title }]
-                .compactMap({ $0 }).contains(where: {
-                    $0.localizedStandardContains(query)
-                })
-            {
+            let byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            for row in rows {
+                guard !Task.isCancelled else { return [] }
+                let fields = [row.title, row.model, row.input, row.parentID.flatMap { byID[$0]?.title }]
+                guard fields.contains(where: { $0?.localizedStandardContains(query) == true }) else { continue }
                 var cursor: String? = row.id
                 while let id = cursor, included.insert(id).inserted { cursor = byID[id]?.parentID }
             }

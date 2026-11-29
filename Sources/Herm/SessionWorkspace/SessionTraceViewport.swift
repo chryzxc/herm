@@ -49,6 +49,17 @@ struct SessionTraceTimeBounds {
 /// Reuses the expensive ownership and time indexes until the trace changes.
 @MainActor
 final class SessionTracePreparationCache {
+    struct Search: Equatable, Sendable {
+        let turnID: String
+        let laneID: String?
+        let rows: [SessionTraceRow]
+        let query: String
+
+        func matches() -> [(row: SessionTraceRow, depth: Int)] {
+            SessionTraceProjection.visible(rows, collapsed: [], query: query)
+        }
+    }
+
     struct Prepared {
         let crew: SessionCrewProjection
         let lanes: SessionActivityLanes
@@ -58,7 +69,31 @@ final class SessionTracePreparationCache {
 
     private var previous: SessionTraceTurn?
     private var cached: Prepared?
+    private var history: (turns: [SessionTraceTurn], combined: SessionTraceTurn?)?
+    private var disclosure:
+        (rows: [SessionTraceRow], collapsed: Set<String>, visible: [(row: SessionTraceRow, depth: Int)])?
     private(set) var buildCount = 0
+    private(set) var disclosureBuildCount = 0
+
+    func combined(_ turns: [SessionTraceTurn]) -> SessionTraceTurn? {
+        if let history, history.turns == turns { return history.combined }
+        let combined = SessionTraceProjection.combined(turns)
+        // An earlier live turn can move later rows as wall-clock time advances.
+        let dependsOnClock = turns.contains { turn in
+            turn.rows.contains { $0.active && $0.start != nil }
+                && turns.contains { $0.id != turn.id && $0.start >= turn.start }
+        }
+        history = dependsOnClock ? nil : (turns, combined)
+        return combined
+    }
+
+    func visible(_ rows: [SessionTraceRow], collapsed: Set<String>) -> [(row: SessionTraceRow, depth: Int)] {
+        if let disclosure, disclosure.rows == rows, disclosure.collapsed == collapsed { return disclosure.visible }
+        let visible = SessionTraceProjection.visible(rows, collapsed: collapsed, query: "")
+        disclosure = (rows, collapsed, visible)
+        disclosureBuildCount += 1
+        return visible
+    }
 
     func prepare(_ turn: SessionTraceTurn) -> Prepared {
         if previous == turn, let cached { return cached }
