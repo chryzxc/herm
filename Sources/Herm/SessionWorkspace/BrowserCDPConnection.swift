@@ -9,16 +9,51 @@ final class CDPConnection {
     struct Frame: Sendable { let image: CGImage }
 
     typealias ReceiveCompletion = @Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void
-    typealias Receive = (@escaping ReceiveCompletion) -> Void
+    typealias Receive = @Sendable (@escaping ReceiveCompletion) -> Void
 
     private let receive: Receive
     private let cancel: () -> Void
-    private let onReceiveProcessed: () -> Void
+    private let onReceiveProcessed: ((Int) -> Void)?
     private let writer: Writer
-    private var isClosed = false
     private let frameSession = OSAllocatedUnfairLock<String?>(initialState: nil)
-    /// CDP results are plain JSON values, only touched on the main actor.
+    private let inbox = OSAllocatedUnfairLock(initialState: Inbox())
+    /// JSON and immutable decoded images move from the socket callback to the main actor.
     private struct Reply: @unchecked Sendable { let value: [String: Any] }
+    private enum Incoming: Sendable {
+        case object(Reply)
+        case frame(Reply, FrameGeometry)
+        case disconnected
+    }
+
+    private struct FrameGeometry: Equatable, Sendable {
+        let session: String?
+        let cssSize: CGSize?
+        let pixelSize: CGSize
+    }
+
+    private struct Inbox: Sendable {
+        var closed = false
+        var batch: Batch?
+    }
+
+    private struct Batch: Sendable {
+        var messages: [Incoming] = []
+        var frame: (position: Int, geometry: FrameGeometry, message: Incoming)?
+        var fallbackFrame: (position: Int, message: Incoming)?
+        var received = 0
+
+        mutating func append(_ message: Incoming) {
+            guard case .frame(_, let geometry) = message else {
+                messages.append(message)
+                return
+            }
+            // A stale resize raster must not displace the only usable image. Keep one fallback geometry.
+            if let frame, frame.geometry != geometry {
+                fallbackFrame = (frame.position, frame.message)
+            }
+            frame = (messages.count, geometry, message)
+        }
+    }
     private var pending: [Int: CheckedContinuation<Reply, Error>] = [:]
     var onEvent: ((String, [String: Any], String?) -> Void)?
     var onClose: (() -> Void)?
@@ -38,7 +73,7 @@ final class CDPConnection {
 
     init(
         receive: @escaping Receive, writer: Writer, cancel: @escaping () -> Void,
-        onReceiveProcessed: @escaping () -> Void = {}
+        onReceiveProcessed: ((Int) -> Void)? = nil
     ) {
         self.receive = receive
         self.writer = writer
@@ -58,8 +93,13 @@ final class CDPConnection {
     }
 
     func close() {
-        guard !isClosed else { return }
-        isClosed = true
+        let wasOpen = inbox.withLock { inbox in
+            guard !inbox.closed else { return false }
+            inbox.closed = true
+            inbox.batch = nil
+            return true
+        }
+        guard wasOpen else { return }
         frameSession.withLock { $0 = nil }
         onEvent = nil
         onClose = nil
@@ -80,24 +120,70 @@ final class CDPConnection {
         }
     }
 
-    private func receiveNext() {
-        receive { [weak self, frameSession, writer] result in
-            switch result {
-            case .failure:
-                Task { @MainActor [weak self] in
-                    defer { self?.onReceiveProcessed() }
-                    guard let self, !self.isClosed else { return }
-                    self.failPending(URLError(.networkConnectionLost))
-                    self.onClose?()
-                }
-            case .success(let message):
-                let object = Self.decode(message, writer: writer) { session in frameSession.withLock { $0 == session } }
-                Task { @MainActor [weak self] in
-                    defer { self?.onReceiveProcessed() }
-                    guard let self, !self.isClosed else { return }
-                    self.receiveNext()
-                    if let object { self.dispatch(object) }
-                }
+    nonisolated private func receiveNext() {
+        guard !inbox.withLock({ $0.closed }) else { return }
+        receive { [weak self] result in self?.received(result) }
+    }
+
+    nonisolated private func received(_ result: Result<URLSessionWebSocketTask.Message, Error>) {
+        guard !inbox.withLock({ $0.closed }) else { return }
+        let incoming: Incoming?
+        switch result {
+        case .failure:
+            incoming = .disconnected
+        case .success(let message):
+            let object = Self.decode(message, writer: writer) { session in frameSession.withLock { $0 == session } }
+            incoming = object.flatMap(Self.incoming)
+        }
+        let schedule = inbox.withLock { inbox in
+            guard !inbox.closed else { return false }
+            let isNewBatch = inbox.batch == nil
+            if isNewBatch { inbox.batch = Batch() }
+            inbox.batch?.received += 1
+            if let incoming { inbox.batch?.append(incoming) }
+            return isNewBatch
+        }
+        // Reading and acknowledging never waits for the UI thread to install a frame.
+        if case .success = result { receiveNext() }
+        if schedule { Task { @MainActor [weak self] in self?.deliverBatch() } }
+    }
+
+    nonisolated private static func incoming(_ object: [String: Any]) -> Incoming? {
+        let reply = Reply(value: object)
+        guard object["method"] as? String == "Page.screencastFrame" else { return .object(reply) }
+        guard let params = object["params"] as? [String: Any], let frame = params["decodedFrame"] as? Frame
+        else { return nil }
+        let metadata = params["metadata"] as? [String: Any]
+        let cssSize: CGSize? =
+            if let width = metadata?["deviceWidth"] as? Double, let height = metadata?["deviceHeight"] as? Double {
+                CGSize(width: width, height: height)
+            } else {
+                nil
+            }
+        return .frame(
+            reply,
+            FrameGeometry(
+                session: object["sessionId"] as? String, cssSize: cssSize,
+                pixelSize: CGSize(width: frame.image.width, height: frame.image.height)))
+    }
+
+    private func deliverBatch() {
+        guard
+            var batch = inbox.withLock({ inbox -> Batch? in
+                defer { inbox.batch = nil }
+                return inbox.batch
+            })
+        else { return }
+        if let frame = batch.frame { batch.messages.insert(frame.message, at: frame.position) }
+        if let fallback = batch.fallbackFrame { batch.messages.insert(fallback.message, at: fallback.position) }
+        defer { onReceiveProcessed?(batch.received) }
+        for message in batch.messages {
+            guard !inbox.withLock({ $0.closed }) else { return }
+            switch message {
+            case .object(let reply), .frame(let reply, _): dispatch(reply.value)
+            case .disconnected:
+                failPending(URLError(.networkConnectionLost))
+                onClose?()
             }
         }
     }

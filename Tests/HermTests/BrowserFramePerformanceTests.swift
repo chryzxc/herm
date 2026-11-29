@@ -203,15 +203,42 @@ struct BrowserFramePerformanceTests {
                     }
                     #expect(successorAck)
                     #expect(delivered == [12])
-                    #expect(pump.registrations == 2)
+                    #expect(pump.registrations == 3)
                     if closeDuringDelivery { connection.close() }
                 }
             }
             pump.complete(.success(first))
-            try await waitUntil { pump.processed == 2 }
+            try await waitUntil { pump.processed == (closeDuringDelivery ? 1 : 2) }
             #expect(delivered == (closeDuringDelivery ? [12] : [12, 13]))
-            #expect(pump.registrations == (closeDuringDelivery ? 2 : 3))
+            #expect(pump.registrations == 3)
         }
+    }
+
+    @Test func aBusyUIAcknowledgesFramesAndDeliversOnlyTheNewestInWireOrder() async throws {
+        let pump = ReceiveFixture()
+        let connection = pump.connection()
+        defer { connection.close() }
+        connection.fire("Page.startScreencast", session: "visible")
+        let payload = try losslessFramePayload()
+        var delivered: [String] = []
+        connection.onEvent = { method, params, _ in
+            delivered.append((params["sessionId"] as? Int).map(String.init) ?? method)
+        }
+        // Complete the reads from the socket queue before letting the main actor deliver anything.
+        pump.completeInBackgroundAndWait(.success(try frameMessage(session: "visible", frame: 1, payload: payload)))
+        pump.completeInBackgroundAndWait(.success(.string("{\"method\":\"before.frame\"}")))
+        pump.completeInBackgroundAndWait(.success(try frameMessage(session: "visible", frame: 2, payload: payload)))
+        pump.completeInBackgroundAndWait(.success(.string("{\"method\":\"after.frame\"}")))
+        pump.completeInBackgroundAndWait(.success(try frameMessage(session: "stale", frame: 3, payload: payload)))
+        #expect(delivered.isEmpty)
+        #expect(pump.registrations == 6)
+        #expect(
+            pump.commands().filter { $0.method == "Page.screencastFrameAck" }.compactMap { $0.params["sessionId"] } == [
+                1, 2, 3,
+            ])
+
+        try await waitUntil { pump.processed == 5 }
+        #expect(delivered == ["before.frame", "2", "after.frame"])
     }
 
     @Test func receivePumpPreservesReplyAndCloseContracts() async throws {
@@ -292,7 +319,7 @@ struct BrowserFramePerformanceTests {
         closedConnection.close()
         closedConnection.close()
         stopped.complete(.success(.string("{\"method\":\"late\"}")))
-        try await waitUntil { cancelledReply != nil && stopped.processed == 1 }
+        try await waitUntil { cancelledReply != nil }
         do {
             try cancelledReply?.get()
             Issue.record("Expected cancellation")
@@ -304,6 +331,39 @@ struct BrowserFramePerformanceTests {
         #expect(stopped.registrations == 1)
         #expect(lateEvents == 0)
         #expect(lateClose == 0)
+    }
+
+    @Test(arguments: [false, true])
+    func aStaleResizeFrameCannotReplaceTheOnlyUsableFrame(staleMetadata: Bool) async throws {
+        let pump = ReceiveFixture()
+        let connection = pump.connection()
+        defer { connection.close() }
+        connection.fire("Page.startScreencast", session: "visible")
+        let css = CGSize(width: 32, height: 16)
+        let viewport = BrowserScreencast.Viewport(cssSize: css, pixelSize: css, backingScale: 1, isMobile: false)
+        var stream = BrowserScreencast(sessionID: "visible", viewport: viewport)
+        var displayed: [Int] = []
+        connection.onEvent = { _, params, _ in
+            guard let frame = params["decodedFrame"] as? CDPConnection.Frame,
+                let metadata = params["metadata"] as? [String: Double],
+                let width = metadata["deviceWidth"], let height = metadata["deviceHeight"],
+                let id = params["sessionId"] as? Int
+            else { return }
+            let pixels = CGSize(width: frame.image.width, height: frame.image.height)
+            if stream.receive(cssSize: CGSize(width: width, height: height), pixelSize: pixels) == .display {
+                displayed.append(id)
+            }
+        }
+        let payload = try losslessFramePayload()
+        let valid = try frameMessage(session: "visible", frame: 1, payload: payload, cssSize: css)
+        let stale = try frameMessage(
+            session: "visible", frame: 2, payload: staleMetadata ? payload : losslessFramePayload(width: 16),
+            cssSize: staleMetadata ? CGSize(width: 16, height: 16) : css)
+        pump.completeInBackgroundAndWait(.success(valid))
+        pump.completeInBackgroundAndWait(.success(stale))
+
+        try await waitUntil { pump.processed == 2 }
+        #expect(displayed == [1])
     }
 
     private enum PumpTimeout: Error { case expired }
@@ -318,8 +378,12 @@ struct BrowserFramePerformanceTests {
 
     @MainActor
     private final class ReceiveFixture {
-        var completion: CDPConnection.ReceiveCompletion?
-        var registrations = 0
+        struct Reads: Sendable {
+            var completion: CDPConnection.ReceiveCompletion?
+            var registrations = 0
+        }
+        let reads = OSAllocatedUnfairLock(initialState: Reads())
+        var registrations: Int { reads.withLock { $0.registrations } }
         var cancellations = 0
         var processed = 0
         let enqueued = OSAllocatedUnfairLock(initialState: [String]())
@@ -331,24 +395,31 @@ struct BrowserFramePerformanceTests {
                 writeCompletions.withLock { $0.append(completion) }
             }
             return CDPConnection(
-                receive: { completion in
-                    #expect(self.completion == nil, "Receive registration overwritten")
-                    self.registrations += 1
-                    self.completion = completion
+                receive: { [reads] completion in
+                    reads.withLock {
+                        #expect($0.completion == nil, "Receive registration overwritten")
+                        $0.registrations += 1
+                        $0.completion = completion
+                    }
                 }, writer: writer, cancel: { self.cancellations += 1 },
-                onReceiveProcessed: { self.processed += 1 })
+                onReceiveProcessed: { self.processed += $0 })
+        }
+
+        private func takeRead() -> CDPConnection.ReceiveCompletion? {
+            reads.withLock {
+                defer { $0.completion = nil }
+                return $0.completion
+            }
         }
 
         func complete(_ result: Result<URLSessionWebSocketTask.Message, Error>) {
-            let callback = completion
-            completion = nil
+            let callback = takeRead()
             #expect(callback != nil, "No receive registered")
             callback?(result)
         }
 
         func completeInBackgroundAndWait(_ result: Result<URLSessionWebSocketTask.Message, Error>) {
-            let callback = completion
-            completion = nil
+            let callback = takeRead()
             #expect(callback != nil, "No successor receive registered")
             let finished = DispatchSemaphore(value: 0)
             DispatchQueue.global().async {
@@ -379,24 +450,29 @@ struct BrowserFramePerformanceTests {
         let params: [String: Int]
     }
 
-    private func frameMessage(session: Any?, frame: Any?, payload: String) throws -> URLSessionWebSocketTask.Message {
+    private func frameMessage(session: Any?, frame: Any?, payload: String, cssSize: CGSize? = nil) throws
+        -> URLSessionWebSocketTask.Message
+    {
         var params: [String: Any] = ["data": payload]
         params["sessionId"] = frame
+        if let cssSize {
+            params["metadata"] = ["deviceWidth": Double(cssSize.width), "deviceHeight": Double(cssSize.height)]
+        }
         var event: [String: Any] = ["method": "Page.screencastFrame", "params": params]
         event["sessionId"] = session
         return .data(try JSONSerialization.data(withJSONObject: event))
     }
 
-    private func losslessFramePayload() throws -> String {
+    private func losslessFramePayload(width: Int = 32) throws -> String {
         let bitmap = try #require(
             NSBitmapImageRep(
-                bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 16, bitsPerSample: 8,
+                bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: 16, bitsPerSample: 8,
                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                 bytesPerRow: 0, bitsPerPixel: 0))
         // Avoid AppKit color conversion: it can yield transparent pixels without an app color space.
         let pixels = try #require(bitmap.bitmapData)
         for y in 0..<16 {
-            for x in 0..<32 {
+            for x in 0..<width {
                 let offset = y * bitmap.bytesPerRow + x * 4
                 pixels[offset] = 255
                 pixels[offset + 1] = 0
