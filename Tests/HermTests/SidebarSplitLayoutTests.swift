@@ -1,10 +1,145 @@
 import AppKit
+import Observation
+import SwiftUI
 import Testing
 
 @testable import Herm
 
 @MainActor
 struct SidebarSplitLayoutTests {
+    @Test func workspaceProductionWiringKeepsWidthObservationInSplits() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("Sources/Herm/Conversation/DockPopover+Layout.swift"),
+            encoding: .utf8)
+        let widthHandler = try #require(
+            source.range(of: "Color.clear.onChange(of: geometry.size.width, initial: true)"))
+        let widthHandlerEnd = try #require(
+            source.range(of: ".animation(.dockEase", range: widthHandler.upperBound..<source.endIndex))
+        let handler = source[widthHandler.lowerBound..<widthHandlerEnd.lowerBound]
+        let expectedHandler = """
+            Color.clear.onChange(of: geometry.size.width, initial: true) { _, width in
+                if workspaceGeometry.updateWidth(width, hidesChatList: { hidesChatList }) {
+                    workspaceLayoutRevision &+= 1
+                }
+            }
+            """
+        #expect(handler.filter { !$0.isWhitespace }.contains(expectedHandler.filter { !$0.isWhitespace }))
+        let innerStart = try #require(source.range(of: "var desktopTrailingWorkspace: AnyView"))
+        let innerEnd = try #require(
+            source.range(of: "var isGlobalSurfaceActive: Bool", range: innerStart.upperBound..<source.endIndex))
+        let inner = source[innerStart.lowerBound..<innerEnd.lowerBound]
+        #expect(inner.contains("liveMinimumLeadingWidth: adaptiveConversationMinimum"))
+        #expect(source.contains("liveMinimumTrailingWidth: adaptiveConversationMinimum.map"))
+    }
+
+    @Test func workspaceWidthChangesOnlyInvalidateDisclosureAtThresholds() {
+        let geometry = WorkspaceGeometry()
+        final class Flag: @unchecked Sendable { var isSet = false }
+        for fullscreen in [false, true] {
+            for inspector in [false, true] {
+                for manualHide in [false, true] {
+                    func hidden() -> Bool {
+                        manualHide
+                            || DesktopWorkspaceFractions.listCannotFit(width: geometry.width, isFullscreen: fullscreen)
+                            || (inspector
+                                && DesktopWorkspaceFractions.shouldCollapseQueue(
+                                    width: geometry.width, isFullscreen: fullscreen))
+                    }
+                    let threshold: CGFloat =
+                        fullscreen ? (inspector ? 1235 : 873) : (inspector ? 1075 : 713)
+                    _ = geometry.updateWidth(threshold + 1, hidesChatList: hidden)
+                    for (width, flips): (CGFloat, Bool) in [
+                        (threshold, false), (threshold - 1, true), (threshold, true), (threshold + 1, false),
+                    ] {
+                        let before = hidden()
+                        let changed = geometry.updateWidth(width, hidesChatList: hidden)
+                        #expect(changed == (before != hidden()))
+                        #expect(changed == (flips && !manualHide))
+                    }
+                }
+            }
+        }
+        _ = geometry.updateWidth(774, hidesChatList: { true })
+        let raw = Flag()
+        withObservationTracking {
+            _ = geometry.width
+        } onChange: {
+            raw.isSet = true
+        }
+        let minimum = Flag()
+        withObservationTracking {
+            _ = geometry.expandedConversationMinimum
+        } onChange: {
+            minimum.isSet = true
+        }
+        #expect(!geometry.updateWidth(773, hidesChatList: { true }))
+        #expect(!minimum.isSet)
+        #expect(!geometry.updateWidth(775, hidesChatList: { true }))
+        #expect(minimum.isSet)
+        #expect(!raw.isSet)
+        for (width, expected): (CGFloat, CGFloat) in [
+            (773, 360), (774, 360), (775, 361), (900, 486), (933, 519), (934, 520), (935, 520),
+        ] {
+            #expect(!geometry.updateWidth(width, hidesChatList: { true }))
+            #expect(geometry.expandedConversationMinimum == expected)
+        }
+        for width in Array(774...934) + Array((774...934).reversed()) {
+            #expect(!geometry.updateWidth(CGFloat(width), hidesChatList: { true }))
+        }
+        #expect(geometry.width == 774)
+    }
+
+    @Test func workspaceSplitUsesLiveMinimumAtUnchangedHostWidth() async throws {
+        _ = NSApplication.shared
+        let geometry = WorkspaceGeometry()
+        _ = geometry.updateWidth(934, hidesChatList: { true })
+        let sizes = SplitSizeProbe()
+        let host = NSHostingView(
+            rootView: DockWorkspaceSplit(
+                leading: splitProbe { sizes.leading = $0 },
+                trailing: splitProbe { sizes.trailing = $0 },
+                leadingFraction: DesktopWorkspaceFractions.conversationOfRemainder,
+                minimumLeadingWidth: 520,
+                minimumTrailingWidth: 360,
+                liveMinimumLeadingWidth: { geometry.expandedConversationMinimum }
+            ).frame(width: 847, height: 200))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 847, height: 200),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        try await waitForSplitLayout(host) { abs(sizes.leading - 520) < 1 }
+        #expect(abs(sizes.leading - 520) < 1)
+        _ = geometry.updateWidth(900, hidesChatList: { true })
+        try await waitForSplitLayout(host) { abs(sizes.leading - 486) < 1 && sizes.trailing >= 359 }
+        #expect(abs(sizes.leading - 486) < 1)
+        #expect(sizes.trailing >= 359)
+    }
+
+    private func waitForSplitLayout(_ host: NSView, until condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            host.layoutSubtreeIfNeeded()
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("Timed out waiting for workspace split layout")
+    }
+
+    private func splitProbe(_ update: @escaping (CGFloat) -> Void) -> some View {
+        GeometryReader { geometry in
+            Color.clear.onChange(of: geometry.size.width, initial: true) { _, width in update(width) }
+        }
+    }
+
+    private final class SplitSizeProbe {
+        var leading: CGFloat = 0
+        var trailing: CGFloat = 0
+    }
+
     @Test func changingPaneMinimumsRelayoutsWithoutAnotherWindowResize() {
         let split = makeSplit(width: 847)
         split.minimumLeadingWidth = 520

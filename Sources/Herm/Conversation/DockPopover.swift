@@ -57,11 +57,6 @@ struct ConversationScrollAnchor: Equatable {
     }
 }
 
-@MainActor
-final class WorkspaceGeometry {
-    var width: CGFloat = 1200
-}
-
 struct DockPopover: View {
     @AppStorage(DockWorkspaceScale.preferenceKey) private var textSize = DockWorkspaceScale.defaultTextSize
     @StateObject var expandedReviewRouter = ExpandedReviewRouter()
