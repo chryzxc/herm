@@ -24,7 +24,7 @@ struct ChatComposerView: View {
     /// The session's folder and branch, shown in the tray under the input.
     var worktreeBar: WorktreePicker? = nil
     var returnApprovalID: UUID? = nil
-    var generateFollowUp: (String) async -> String? = OnDeviceAssist.suggestFollowUp
+    var generateFollowUp: (ComposerFollowUp.Exchange) async -> String? = OnDeviceAssist.suggestFollowUp
 
     @State private var composerHeight: CGFloat = ComposerLayout.minHeight
     @State private var presentationRevision = 0
@@ -58,7 +58,7 @@ struct ChatComposerView: View {
             .onReceive(model.$messages) { messages in
                 // @Published emits before the model stores the new transcript.
                 if canSuggestFollowUp,
-                    ComposerFollowUp.prompt(in: messages) != ComposerFollowUp.prompt(in: model.messages)
+                    ComposerFollowUp.exchange(in: messages) != ComposerFollowUp.exchange(in: model.messages)
                 {
                     presentationRevision &+= 1
                 }
@@ -67,7 +67,7 @@ struct ChatComposerView: View {
                 guard let request, followUp?.request != request else { return }
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled, followUpRequest == request,
-                    let text = await generateFollowUp(request.prompt), !Task.isCancelled, followUpRequest == request
+                    let text = await generateFollowUp(request.exchange), !Task.isCancelled, followUpRequest == request
                 else { return }
                 followUp = ComposerFollowUp(request: request, text: text)
             }
@@ -224,8 +224,8 @@ struct ChatComposerView: View {
     }
 
     private var followUpRequest: ComposerFollowUp.Request? {
-        guard canSuggestFollowUp, let prompt = ComposerFollowUp.prompt(in: model.messages) else { return nil }
-        return .init(owner: model.composerDraftKey, prompt: prompt)
+        guard canSuggestFollowUp, let exchange = ComposerFollowUp.exchange(in: model.messages) else { return nil }
+        return .init(owner: model.composerDraftKey, exchange: exchange)
     }
 
     private func composerContent(suggestion: ComposerFollowUp?) -> some View {
@@ -870,13 +870,15 @@ struct ChatComposerView: View {
     }
 
     private func composerPlaceholder(suggestion: String?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: DockSpacing.tight) {
             Text(suggestion ?? placeholderText)
                 .dockFont(.conversation, weight: .regular, design: DockThemeStyle.current.fontDesign)
                 .lineLimit(suggestion == nil ? nil : 1)
             if suggestion != nil {
-                Text("Tab to insert")
-                    .dockFont(.control)
+                Text("Tab")
+                    .dockFont(.metadata, weight: .semibold)
+                    .foregroundStyle(Color.dockPrimaryText)
+                    .dockPill(compact: true)
                     .fixedSize()
             }
         }

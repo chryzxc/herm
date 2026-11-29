@@ -3914,12 +3914,14 @@ Settings → Chat → Typing. Changes apply to open composers without replacing
 the draft or moving its selection. This setting does not require Apple Intelligence.
 
 After a completed exchange, Apple Intelligence can suggest one short follow-up
-in the focused, empty shared composer. It replaces the placeholder on the same
-baseline in secondary text, with a trailing “Tab to insert” hint and no change to
-editor height. Tab inserts ordinary editable text without sending. Typing, attaching
-context, switching conversations, or starting another turn hides the suggestion.
-While loading or when unavailable, the original placeholder stays in place.
-Only bounded excerpts from the current conversation go to the on-device model.
+in the focused, empty shared composer. The model uses bounded excerpts from the
+latest request and reply, with more room for the reply’s conclusion. It can leave
+the placeholder in place when there is no specific next step for the assistant.
+The suggestion uses the placeholder’s baseline and secondary text. A compact
+neutral “Tab” pill stays visible beside it when the suggestion truncates, with
+no change to editor height. Tab inserts ordinary editable text without sending.
+Typing, attaching context, switching conversations, or starting another turn hides
+the suggestion. While loading or when unavailable, the original placeholder stays in place.
 Suggest follow-ups with Apple Intelligence is on by default under Settings → Chat → Typing.
 Attach, model, and reasoning are 28pt control-surface chips inside 44pt
 targets. It is aligned to the reading column, stays at a compact two-row idle height,

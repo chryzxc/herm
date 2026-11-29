@@ -6,8 +6,9 @@ import Testing
 
 @MainActor
 struct ComposerFollowUpTests {
-    @Test func contextUsesOnlyRecentConversationText() throws {
-        let longReply = "The first detail. " + String(repeating: "x", count: 700) + " The final detail."
+    @Test func contextUsesOnlyTheLatestExchangeAndKeepsTheConclusion() throws {
+        let conclusion = " The receiving team must tell us who owns the handoff."
+        let longReply = "The first detail. " + String(repeating: "x", count: 1_200) + conclusion
         let messages: [ChatMessage] = [
             .init(role: .user, text: "Old question"),
             .init(role: .hermes, text: "Old answer"),
@@ -17,22 +18,42 @@ struct ComposerFollowUpTests {
             .init(role: .hermes, text: longReply),
             .init(role: .hermes, text: "Internal detail", systemEvent: .init(label: "Model switch")),
         ]
-        let prompt = try #require(ComposerFollowUp.prompt(in: messages))
-        #expect(prompt.hasPrefix("User: Earlier question"))
-        #expect(prompt.contains("User: What changed?\n\nAssistant: The first detail."))
-        #expect(prompt.hasSuffix("The final detail."))
-        #expect(!prompt.contains("Old question"))
-        #expect(!prompt.contains("Internal detail"))
-        #expect(prompt.count < 720)
-        #expect(ComposerFollowUp.prompt(in: [.init(role: .hermes, text: "Welcome")]) == nil)
-        #expect(ComposerFollowUp.prompt(in: messages + [.init(role: .user, text: "Still waiting")]) == nil)
-        #expect(ComposerFollowUp.prompt(in: messages + [.init(role: .hermes, text: "Error", isError: true)]) == nil)
+        let exchange = try #require(ComposerFollowUp.exchange(in: messages))
+        #expect(exchange.userRequest == "What changed?")
+        #expect(exchange.assistantReply.hasPrefix("The first detail."))
+        #expect(exchange.assistantReply.hasSuffix(conclusion))
+        #expect(exchange.assistantReply.contains("\n…\n"))
+        #expect(!exchange.assistantReply.contains("Internal detail"))
+        #expect(exchange.assistantReply.count == 1_203)
+        #expect(ComposerFollowUp.exchange(in: [.init(role: .hermes, text: "Welcome")]) == nil)
+        #expect(ComposerFollowUp.exchange(in: messages + [.init(role: .user, text: "Still waiting")]) == nil)
+        #expect(ComposerFollowUp.exchange(in: messages + [.init(role: .hermes, text: "Error", isError: true)]) == nil)
+        let handoff = ChatMessage(role: .hermes, text: "Bot status", isBotHandoffReply: true)
+        #expect(ComposerFollowUp.exchange(in: messages + [handoff]) == nil)
     }
 
-    @Test func outputMustBeAShortPlainDraft() {
-        #expect(OnDeviceAssist.cleanFollowUp("\nCould you show what changed? ") == "Could you show what changed?")
-        for invalid in ["", "NO_SUGGESTION", "One\nTwo", "/help", "@bot", String(repeating: "x", count: 141)] {
-            #expect(OnDeviceAssist.cleanFollowUp(invalid) == nil)
+    @Test func attachmentOnlyRequestDoesNotReuseAnOlderRequest() {
+        let messages: [ChatMessage] = [
+            .init(role: .user, text: "Check the layout."),
+            .init(role: .hermes, text: "The layout is fine."),
+            .init(role: .user, text: "", attachmentURLs: [URL(fileURLWithPath: "/tmp/draft.pdf")]),
+            .init(role: .hermes, text: "Please tell me what to check in the PDF."),
+        ]
+        #expect(ComposerFollowUp.exchange(in: messages) == nil)
+    }
+
+    @Test func outputMustBeAShortPlainDraftWithEvidenceFromTheReply() {
+        let reply = "The gutter moved. I can show the old and new positions."
+        let evidence = "show the old and new positions"
+        let draft = "Show the old and new gutter positions."
+        #expect(OnDeviceAssist.cleanFollowUp("\n\(draft) ", evidence: evidence, in: reply) == draft)
+        #expect(OnDeviceAssist.cleanFollowUp(draft, evidence: "", in: reply) == nil)
+        #expect(OnDeviceAssist.cleanFollowUp(draft, evidence: "explain the entire layout", in: reply) == nil)
+        for invalid in [
+            "", "NO_SUGGESTION", "no_suggestion.", "One\nTwo", "/help", "@bot", "User: Show the gutter.",
+            "\"Show the gutter.\"", "- Show the gutter.", String(repeating: "x", count: 121),
+        ] {
+            #expect(OnDeviceAssist.cleanFollowUp(invalid, evidence: evidence, in: reply) == nil)
         }
     }
 
