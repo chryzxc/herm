@@ -170,16 +170,23 @@ struct SessionNavSidebarSnapshotTests {
     }
 
     @Test func moveTargetsExcludeTheProjectsThatListTheSession() {
-        let snapshot = SessionNavSidebarSnapshot(
-            inputs: inputs(
-                sessions: [session("s1")],
-                projects: [
-                    project("a", name: "/repos/Alpha", sessionIDs: ["s1"], sessionCount: 1),
-                    project("b", name: "/repos/Beta"),
-                ]))
+        var input = inputs(
+            sessions: [session("s1")],
+            projects: [
+                project("a", name: "/repos/Alpha", sessionIDs: ["s1"], sessionCount: 1),
+                project("b", name: "/repos/Beta"),
+                project("c", name: "/repos/Gamma"),
+            ], localProjectPathBySessionID: ["s1": "/repos/Beta"])
+        let snapshot = SessionNavSidebarSnapshot(inputs: input)
+        #expect(snapshot.projectTargets(forSessionID: "s1").map(\.path) == ["/repos/Gamma"])
+        #expect(
+            snapshot.projectTargets(forSessionID: "other").map(\.path).sorted() == [
+                "/repos/Alpha", "/repos/Beta", "/repos/Gamma",
+            ])
 
-        #expect(snapshot.projectTargets(forSessionID: "s1").map(\.path) == ["/repos/Beta"])
-        #expect(snapshot.projectTargets(forSessionID: "other").map(\.path).sorted() == ["/repos/Alpha", "/repos/Beta"])
+        input.localProjectPathBySessionID["s1"] = "/repos/Gamma"
+        let moved = SessionNavSidebarSnapshot(inputs: input, reusing: snapshot)
+        #expect(moved.projectTargets(forSessionID: "s1").map(\.path) == ["/repos/Beta"])
     }
 
     @Test func movedSessionShowsOnlyInTheDestinationGroup() {

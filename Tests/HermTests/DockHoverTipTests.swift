@@ -153,6 +153,37 @@ struct DockHoverTipTests {
         }
     }
 
+    @Test func changingHelpAndMovingBetweenWindowsReusesThePanel() throws {
+        let first = makeWindow()
+        let second = makeWindow()
+        let presenter = DockHoverTipPresenter()
+        defer {
+            presenter.dismiss()
+            first.orderOut(nil)
+            second.orderOut(nil)
+        }
+        let anchor = DockHoverTipAnchorView(frame: CGRect(x: 10, y: 8, width: 28, height: 28))
+        anchor.text = "Open"
+        first.contentView?.addSubview(anchor)
+        presenter.show(anchor)
+        let panel = try #require(presenter.panel)
+        let initialWidth = panel.frame.width
+        anchor.text = "Open this selected conversation in a new window"
+        presenter.show(anchor)
+        #expect(presenter.panel === panel)
+        #expect(panel.parent === first && panel.frame.width > initialWidth)
+
+        presenter.dismiss()
+        #expect(panel.parent == nil && !panel.isVisible)
+        second.contentView?.addSubview(anchor)
+        presenter.show(anchor)
+        #expect(presenter.panel === panel && panel.parent === second)
+        NotificationCenter.default.post(name: NSWindow.didResizeNotification, object: first)
+        #expect(presenter.panel === panel)
+        NotificationCenter.default.post(name: NSWindow.didResizeNotification, object: second)
+        #expect(presenter.panel == nil)
+    }
+
     @Test func placementUsesAnotherSideWhenFlippingWouldCoverTheControl() {
         let cases: [(CGRect, CGRect, CGSize, Edge)] = [
             (
