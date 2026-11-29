@@ -65,7 +65,7 @@ final class ConversationWorktreeState: ObservableObject {
     }
 
     private func resolvedPath() -> String? {
-        guard let model else { return nil }
+        guard let model, model.sharesMacWorkspace else { return nil }
         // The same lookup as the main chat: Hermes' folder first, then the sidebar's project.
         return
             model.sessionWorkspace?.repositoryPath

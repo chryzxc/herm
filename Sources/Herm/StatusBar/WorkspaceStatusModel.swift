@@ -262,7 +262,7 @@ final class WorkspaceStatusModel: ObservableObject {
 
     private func rebuild() {
         guard preferences.isEnabled else { return }
-        input.mode = GatewayConnectionStore.shared.selected.mode
+        input.mode = GatewayConnectionStore.shared.launchSettings.mode
         input.now = now()
         input.nextMeeting = nextMeeting(after: input.now)
         let next = StatusBarLayout.make(input)
@@ -318,7 +318,7 @@ final class WorkspaceStatusModel: ObservableObject {
     }
 
     private var showsMacCalendar: Bool {
-        preferences.isEnabled && preferences.isOn(.nextMeeting)
+        GatewayConnectionStore.isLocalBackend && preferences.isEnabled && preferences.isOn(.nextMeeting)
             && (UserDefaults.standard.object(forKey: SystemCalendarService.enabledKey) as? Bool ?? true)
     }
 

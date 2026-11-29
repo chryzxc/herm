@@ -10,7 +10,7 @@ extension ControlCenterModel {
     }
 
     static func quotaReaderIDs(isLocalBackend: Bool, only: Set<String>?) -> Set<String> {
-        let available = isLocalBackend ? Set(quotaReaders.map(\.id)) : Set(["claude", "antigravity"])
+        let available = isLocalBackend ? Set(quotaReaders.map(\.id)) : []
         return available.intersection(only ?? available)
     }
 
@@ -24,8 +24,9 @@ extension ControlCenterModel {
     /// every view observing this model (a scroll hitch every 30s otherwise).
     func refreshProviderQuota(
         only readerIDs: Set<String>? = nil, quiet: Bool = false,
-        isLocalBackend: Bool = GatewayConnectionStore.isLocalBackend
+        isLocalBackend override: Bool? = nil
     ) {
+        let isLocalBackend = override ?? usesMacSources
         if !isLocalBackend {
             let localIDs = Self.quotaReaderIDs(isLocalBackend: false, only: nil)
             let removed = Set(
@@ -253,7 +254,7 @@ extension ControlCenterModel {
         let binding = clientBindingGeneration
         let identity = dockModel.map { ObjectIdentifier($0.controlRPCClient) }
         var params: [String: Any] = ["include_unconfigured": true]
-        if !GatewayConnectionStore.isLocalBackend {
+        if !usesMacSources {
             params["profile"] = HermesRemoteProviderService.profileName(profile)
         } else if let profile {
             params["profile"] = profile
@@ -300,7 +301,8 @@ extension ControlCenterModel {
 
     /// Quota catalog entries whose Hermes provider is listed in Settings.
     func isRegisteredInSettings(_ descriptor: QuotaProviderDescriptor) -> Bool {
-        hermesProviderRows == nil || hermesRow(for: descriptor) != nil
+        if !usesMacSources { return hermesRow(for: descriptor) != nil }
+        return hermesProviderRows == nil || hermesRow(for: descriptor) != nil
             || (descriptor.id != "codex-hermes" && descriptor.storageKey == nil)
     }
 
@@ -325,7 +327,7 @@ extension ControlCenterModel {
     /// Saves (nil removes) a provider key through Hermes, exactly as Settings →
     /// Providers does, then re-reads the catalog and quota.
     func saveHermesProviderKey(_ key: String?, row: HermesProviderRow) async throws {
-        if key == nil, GatewayConnectionStore.isLocalBackend { clearHermesStoredKey(slug: row.slug) }
+        if key == nil, usesMacSources { clearHermesStoredKey(slug: row.slug) }
         guard let client = dockModel?.quickWorkflowClient else {
             throw NSError(
                 domain: "HermesControl", code: 503,
@@ -335,7 +337,7 @@ extension ControlCenterModel {
         let binding = clientBindingGeneration
         let identity = dockModel.map { ObjectIdentifier($0.controlRPCClient) }
         var params: [String: Any] = key.map { ["slug": row.slug, "api_key": $0] } ?? ["slug": row.slug]
-        if !GatewayConnectionStore.isLocalBackend {
+        if !usesMacSources {
             params["profile"] = HermesRemoteProviderService.profileName(profile)
         } else if let profile {
             params["profile"] = profile

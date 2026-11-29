@@ -5,6 +5,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
 
+struct PeerBotDelivery: Equatable {
+    let owner: SessionComposerDraft.Key
+    let gateway: ComposerBotGateway
+    let botName: String
+    var destination: QuickDestination?
+}
+
 extension DockModel {
     func resumeBotChat(_ bot: BotSummary) {
         let target = botChatSession(bot)
@@ -18,7 +25,8 @@ extension DockModel {
         let chat = bot.chat ?? BotChatReference(sessionID: BotService.canonicalBotChatTitle, profileID: bot.id)
         return (
             HermesSession(
-                id: chat.sessionID, title: bot.name, preview: chat.preview ?? "", startedAt: chat.lastActive,
+                id: chat.sessionID, profileID: chat.profileID, title: bot.name, preview: chat.preview ?? "",
+                startedAt: chat.lastActive,
                 messageCount: 0, source: "hermes-bot"), chat.profileID
         )
     }
@@ -148,6 +156,10 @@ extension DockModel {
 
     func submitComposerInput(bots: [BotSummary]) {
         guard interruptState != .requesting else { return }
+        if composer.peerBotMention != nil {
+            submitPeerBotMessage()
+            return
+        }
         let selected = composer.selectedBots
         let roster = selected + bots.filter { bot in !selected.contains(where: { $0.id == bot.id }) }
         let recipients = selected.isEmpty ? roster : selected
@@ -183,6 +195,62 @@ extension DockModel {
             return
         }
         submitComposerInput(mentionProfiles: roster.map(\.id))
+    }
+
+    var isSubmittingPeerBot: Bool {
+        guard let peerBotDelivery = composer.peerBotDelivery else { return false }
+        return peerBotDelivery.destination == nil
+    }
+
+    private var peerBotHasContext: Bool {
+        !attachedContexts.isEmpty || !pendingImages.isEmpty || !pendingPDFURLs.isEmpty || replyQuote != nil
+    }
+
+    @discardableResult
+    func submitPeerBotMessage(workspaces: GatewayWorkspaces = .shared) -> Task<Void, Never>? {
+        guard !isSubmittingPeerBot, sessionActionsReady, !isRestoringSession, interruptState != .requesting,
+            let mention = composer.peerBotMention, let gateway = mention.peerGateway
+        else { return nil }
+        guard !peerBotHasContext else {
+            reportAttachmentError("Remove attachments, context, and quotes before messaging a Bot on another gateway.")
+            return nil
+        }
+        let original = draft
+        let mentions = composer.botMentions
+        guard mentions.count == 1,
+            let request = ComposerMentionPresentation.botRelayRequest(in: original, profileIDs: [mention.bot.id])
+        else {
+            reportAttachmentError("Select one Bot per message and include a request. Your draft is kept.")
+            return nil
+        }
+        let owner = composerDraftKey
+        let generation = sessionResumeGeneration
+        let delivery = PeerBotDelivery(owner: owner, gateway: gateway, botName: mention.bot.name)
+        composer.peerBotDelivery = delivery
+        clearAttachmentErrors()
+        return Task {
+            do {
+                let destination = try await workspaces.sendBotMessage(to: gateway, bot: mention.bot, text: request.text)
+                {
+                    guard self.composerDraftKey == owner, self.sessionResumeGeneration == generation,
+                        self.draft == original, self.composer.botMentions == mentions, !self.peerBotHasContext
+                    else { throw CancellationError() }
+                }
+                composer.peerBotDelivery?.destination = destination
+                if composerDraftKey == owner, draft == original, composer.botMentions == mentions, !peerBotHasContext {
+                    draft = ""
+                } else if let saved = composerDrafts[owner], saved.text == original, saved.botMentions == mentions,
+                    saved.images.isEmpty, saved.pdfURLs.isEmpty, saved.contexts.isEmpty, saved.replyQuote == nil
+                {
+                    composerDrafts.removeValue(forKey: owner)
+                }
+            } catch {
+                composer.peerBotDelivery = nil
+                if !(error is CancellationError), composerDraftKey == owner {
+                    reportAttachmentError(Self.safeUserDiagnostic(error.localizedDescription))
+                }
+            }
+        }
     }
 
     func projectBotMessagesIntoActivity() {

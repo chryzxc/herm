@@ -5,6 +5,103 @@ import Testing
 
 @MainActor
 struct GroupChatCreationTests {
+    @Test func mixedRoomInvitesEachProfileOnItsOwnGatewayAndRegistersOnlyOnOwner() async throws {
+        let owner = GroupCreationClient()
+        owner.failures = []
+        owner.capabilityResponse = [
+            "driver": true, "persistent_process": true, "authority_gateway_id": "home",
+            "methods": ["groups.peer.register"], "seatable_profiles": ["default"], "room_link": ["enabled": false],
+        ]
+        let store = GroupChatStore(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        store.bind(to: owner)
+        let lender = GroupCreationClient()
+        let remote = BotModeModel(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        remote.bind(to: lender, capabilityAvailable: true)
+        let source = GatewayBotListSource(gatewayID: "linux", name: "Home Linux", isLocal: false, bots: remote)
+        let local = Self.bot("default", name: "Mac Bot")
+        let peer = GroupPeerHosting.Selection(source: source, bot: Self.bot("default", name: "Linux Bot"))
+
+        for falseReceipt in [true, false] {
+            owner.confirmRegistration = !falseReceipt
+            let outcome = try await GroupPeerHosting.createRoom(
+                owner: store, ownerName: "Mac", name: "Mixed", roomID: "mixed",
+                local: [local], peers: [peer], manual: [])
+            if falseReceipt {
+                guard case .partial(let setup) = outcome else {
+                    Issue.record("Unconfirmed seat should remain pending")
+                    return
+                }
+                #expect(setup.remaining.map(\.handle) == ["hermes-2"])
+            } else if case .complete(let id) = outcome {
+                #expect(id == "mixed")
+            } else {
+                Issue.record("Expected a completed room")
+            }
+        }
+        #expect(owner.invitation == nil)
+        #expect(lender.createCount == 0 && lender.attemptedMembers.isEmpty)
+        #expect(lender.checkedProfiles == ["default", "default"])
+        #expect(lender.invitation?["home_install_id"] as? String == "home")
+        #expect(lender.invitation?["profile"] as? String == "default")
+        #expect(lender.invitation?["status_ttl_seconds"] as? Int == 30 * 86_400)
+        #expect(
+            owner.attemptedMembers == [owner.attemptedMembers.first, owner.attemptedMembers.first].compactMap { $0 })
+        #expect(store.rooms.first?.members.map(\.handle) == ["hermes", "hermes-2"])
+        #expect(store.rooms.first?.members.last?.isRemote == true)
+    }
+
+    @Test func missingEndpointOrChangedCatalogLeavesTheRoomUncreated() async throws {
+        let owner = GroupCreationClient()
+        owner.capabilityResponse = [
+            "driver": true, "persistent_process": true, "authority_gateway_id": "home",
+            "methods": ["groups.peer.register"],
+        ]
+        let store = GroupChatStore(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        store.bind(to: owner)
+        let lender = GroupCreationClient()
+        let remote = BotModeModel(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        remote.bind(to: lender, capabilityAvailable: true)
+        let source = GatewayBotListSource(gatewayID: "linux", name: "Home Linux", isLocal: false, bots: remote)
+        let peer = GroupPeerHosting.Selection(source: source, bot: Self.bot("default", name: "Linux Bot"))
+        let locals = [Self.bot("default", name: "Mac Bot")]
+        lender.roomLinkRefusal = "api_server_required"
+        do {
+            _ = try await GroupPeerHosting.createRoom(
+                owner: store, ownerName: "Mac", name: "Mixed", roomID: "mixed",
+                local: locals, peers: [peer], manual: [])
+            Issue.record("Expected the lender’s API-server refusal")
+        } catch {
+            #expect(error.localizedDescription.contains("Linux Bot on Home Linux"))
+            #expect(error.localizedDescription.contains("Enable the Hermes API server"))
+            #expect((error as? GroupPeerHosting.APIServerRequired)?.gatewayID == source.id)
+        }
+        #expect(lender.invitation == nil && owner.createCount == 0)
+        lender.roomLinkRefusal = nil
+        lender.endpointAvailable = false
+        await #expect(throws: GatewayConnectionError.self) {
+            try await GroupPeerHosting.createRoom(
+                owner: store, ownerName: "Mac", name: "Mixed", roomID: "mixed",
+                local: locals, peers: [peer], manual: [])
+        }
+        #expect(lender.invitation == nil)
+        lender.endpointAvailable = true
+        lender.invitationDigest = "changed"
+        await #expect(throws: GatewayConnectionError.self) {
+            try await GroupPeerHosting.createRoom(
+                owner: store, ownerName: "Mac", name: "Mixed", roomID: "mixed",
+                local: locals, peers: [peer], manual: [])
+        }
+        #expect(lender.invitation != nil)
+        #expect(owner.createCount == 0 && owner.attemptedMembers.isEmpty)
+    }
+
+    private static func bot(_ id: String, name: String) -> BotSummary {
+        BotSummary(
+            id: id, name: name, title: nil, description: nil, model: nil, isActive: false, chat: nil,
+            avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: id == "default"
+        )
+    }
+
     @Test func secondRemoteRegistrationFailureReportsExistingRoom() async throws {
         let client = GroupCreationClient()
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
@@ -52,7 +149,8 @@ struct GroupChatCreationTests {
         let invites = ["one", "two", "three"].map {
             RemoteMemberInvite(
                 memberID: "peer-\($0)", handle: $0, targetProfile: $0, displayName: $0,
-                grant: "fixture", endpointURL: "https://far.example/roomlink", catalogJSON: "{}")
+                grant: "fixture", endpointURL: "https://far.example/roomlink",
+                catalogJSON: "{\"installation_id\":\"far\"}")
         }
         guard case .partial(let first) = await store.create(name: "Room", bots: [], remote: invites, roomID: "r"),
             case .partial(let second) = await store.retryRoomSetup(first)
@@ -79,7 +177,8 @@ struct GroupChatCreationTests {
         let invites = ["one", "two"].map {
             RemoteMemberInvite(
                 memberID: $0, handle: $0, targetProfile: $0, displayName: $0,
-                grant: "fixture", endpointURL: "https://far.example/roomlink", catalogJSON: "{}")
+                grant: "fixture", endpointURL: "https://far.example/roomlink",
+                catalogJSON: "{\"installation_id\":\"far\"}")
         }
         guard case .notCreated = await store.create(name: "Room", bots: [], remote: invites) else {
             Issue.record("Expected create refusal")
@@ -96,7 +195,8 @@ struct GroupChatCreationTests {
         let invites = ["one", "two"].map {
             RemoteMemberInvite(
                 memberID: $0, handle: $0, targetProfile: $0, displayName: $0,
-                grant: "fixture", endpointURL: "https://far.example/roomlink", catalogJSON: "{}")
+                grant: "fixture", endpointURL: "https://far.example/roomlink",
+                catalogJSON: "{\"installation_id\":\"far\"}")
         }
         guard case .partial(let setup) = await store.create(name: "Room", bots: [], remote: invites, roomID: "r") else {
             Issue.record("Expected partial setup")
@@ -123,7 +223,8 @@ struct GroupChatCreationTests {
             let invites = ["one", "two", "three"].map {
                 RemoteMemberInvite(
                     memberID: $0, handle: $0, targetProfile: $0, displayName: $0,
-                    grant: "fixture", endpointURL: "https://far.example/roomlink", catalogJSON: "{}")
+                    grant: "fixture", endpointURL: "https://far.example/roomlink",
+                    catalogJSON: "{\"installation_id\":\"far\"}")
             }
             let operation = Task { await store.create(name: "Room", bots: [], remote: invites, roomID: "r") }
             await client.waitUntilHeld()
@@ -151,6 +252,22 @@ private final class GroupCreationClient: HermesRPCClientProtocol {
     private(set) var attemptedMembers: [String] = []
     private(set) var registeredMembers: [String] = []
     var failures: Set<Int> = [2]
+    var capabilityResponse: [String: Any] = ["driver": true]
+    var invitation: [String: Any]?
+    var checkedProfiles: [String] = []
+    var endpointAvailable = true
+    var roomLinkRefusal: String?
+    var invitationDigest = "abc"
+    var confirmRegistration = true
+
+    private func catalog(profile: String, digest: String) -> [String: Any] {
+        [
+            "installation_id": "far", "catalog_digest": digest, "protocol_versions": [2], "link_modes": ["direct"],
+            "persistent_process": true, "text": true, "attachments": false,
+            "execution_policy": ["target_profile": profile],
+            "endpoint": ["available": endpointAvailable, "url": "https://far.example/roomlink"],
+        ]
+    }
     var refuseCreate = false
     var holdAttempt: Int?
     var refuseHeldReply = false
@@ -172,7 +289,23 @@ private final class GroupCreationClient: HermesRPCClientProtocol {
 
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
         switch method {
-        case "groups.capabilities": return ["driver": true]
+        case "groups.capabilities":
+            guard let profile = params["profile"] as? String else { return capabilityResponse }
+            checkedProfiles.append(profile)
+            if let roomLinkRefusal {
+                return ["methods": ["groups.peer.invite"], "room_link": ["enabled": false, "reason": roomLinkRefusal]]
+            }
+            return [
+                "authority_gateway_id": "far", "methods": ["groups.peer.invite"], "features": ["peer_renewal_horizon"],
+                "room_link": ["enabled": true, "catalog": catalog(profile: profile, digest: "abc")],
+            ]
+        case "groups.peer.invite":
+            invitation = params
+            let profile = params["profile"] as? String ?? ""
+            let catalog = catalog(profile: profile, digest: invitationDigest)
+            return [
+                "grant": "fixture", "target_profile": profile, "catalog": catalog, "endpoint": catalog["endpoint"]!,
+            ]
         case "groups.list": return ["rooms": room.map { [$0] } ?? []]
         case "groups.create":
             createCount += 1
@@ -196,7 +329,7 @@ private final class GroupCreationClient: HermesRPCClientProtocol {
                 throw HermesGateway.GatewayError.httpRefused(503, "refused")
             }
             registeredMembers.append(member)
-            return [:]
+            return ["registered": confirmRegistration, "target_install_id": "far"]
         default: return [:]
         }
     }

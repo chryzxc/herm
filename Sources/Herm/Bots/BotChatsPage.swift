@@ -63,9 +63,16 @@ struct BotChatsPage: View, Equatable {
     @Binding var isCollapsed: Bool
     let onShowSessions: () -> Void
     let onOpen: (BotSummary) -> Void
-    @ObservedObject private var sessionPanes = SessionPaneStore.shared
-    @ObservedObject private var folders = BotFolderStore.shared
+    @ObservedObject var sessionPanes: SessionPaneStore
+    @ObservedObject var folders: BotFolderStore
+    var gatewayPicker: GatewayPagePicker?
+    var activeGateway: GatewayBotListSource?
+    private var gatewayID: String? { activeGateway?.gatewayID }
+    var peerGateways: [GatewayBotListSource] = []
+    var groupPeerGateways: [GatewayBotListSource] = []
+    var onOpenPeer: (GatewayBotListSource, BotSummary) -> Void = { _, _ in }
     @State private var query = ""
+    @State private var collapsedGatewayIDs: Set<String> = []
     @State private var isShowingNewGroupChat = false
     @State private var hoveredBotID: String?
     @State private var hoveredFolderID: String?
@@ -90,7 +97,10 @@ struct BotChatsPage: View, Equatable {
     /// observed bot, group and folder stores still drive this page's own updates.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         MainActor.assumeIsolated {
-            lhs.activeBotID == rhs.activeBotID && lhs.style.theme == rhs.style.theme
+            lhs.bots === rhs.bots && lhs.gatewayPicker?.options == rhs.gatewayPicker?.options
+                && lhs.activeGateway == rhs.activeGateway && lhs.peerGateways == rhs.peerGateways
+                && lhs.groupPeerGateways == rhs.groupPeerGateways
+                && lhs.activeBotID == rhs.activeBotID && lhs.style.theme == rhs.style.theme
                 && lhs.usesWindowChrome == rhs.usesWindowChrome && lhs.openRoomID == rhs.openRoomID
                 && lhs.isCollapsed == rhs.isCollapsed && lhs.isCreatingBot == rhs.isCreatingBot
         }
@@ -134,6 +144,7 @@ struct BotChatsPage: View, Equatable {
                 .dockPadding(.top, 8)
             HStack(spacing: 6) {
                 searchField
+                gatewayPicker?.filterButton
                 addMenu
             }
             .dockPadding(.horizontal, 12)
@@ -144,7 +155,11 @@ struct BotChatsPage: View, Equatable {
         .dockShellPane()
         .onReceive(groups.sidebarInventoryChanges) { _ in roomInventoryRevision &+= 1 }
         .dockSheet(isPresented: $isShowingNewGroupChat) {
-            NewGroupChatSheet(store: groups, botMode: bots, bots: visibleBots, onCreated: openRoom)
+            NewGroupChatSheet(
+                store: groups, botMode: bots, bots: visibleBots, ownerName: activeGateway?.name,
+                peerGateways: groupPeerGateways, onCreated: openRoom
+            )
+            .id(ObjectIdentifier(groups))
         }
         .task(id: hostVisible) {
             // ponytail: 15s room-list poll for unread dots and previews; Hermes has no room push events.
@@ -159,7 +174,7 @@ struct BotChatsPage: View, Equatable {
             if !isCreatingBot,
                 let bot = BotChatsOrdering.initialBot(
                     visibleBots, activeID: activeBotID,
-                    lastID: UserDefaults.standard.string(forKey: BotChatsOrdering.lastBotKey))
+                    lastID: bots.defaults.string(forKey: BotChatsOrdering.lastBotKey))
             {
                 open(bot)
             }
@@ -206,7 +221,7 @@ struct BotChatsPage: View, Equatable {
 
     @ViewBuilder
     private var botList: some View {
-        if visibleBots.isEmpty && groups.rooms.isEmpty {
+        if visibleBots.isEmpty && groups.rooms.isEmpty && peerGateways.isEmpty {
             if bots.isRefreshing {
                 DockLoadingState(title: "Loading Bots…")
             } else {
@@ -227,7 +242,7 @@ struct BotChatsPage: View, Equatable {
 
     @ViewBuilder
     private func itemList(_ items: [BotChatsItem], selectedRoomID: String?) -> some View {
-        if items.isEmpty {
+        if items.isEmpty && peerGateways.isEmpty {
             Text("No matching chats")
                 .dockFont(.body)
                 .foregroundStyle(style.metadataText)
@@ -240,40 +255,28 @@ struct BotChatsPage: View, Equatable {
             HoverPausingScrollView {
                 // Sections sit apart so a folder's last row never reads as part of the next group.
                 LazyVStack(spacing: 12) {
-                    ForEach(sections.folders) { section in
-                        folderSection(section, selectedRoomID: selectedRoomID)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-                    LazyVStack(spacing: DockSidebarListMetrics.rowSpacing) {
-                        if endGap {
-                            RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
-                                .fill(style.selectedFill)
-                                .overlay { Ph.folderSimple.image(size: 14, color: NSColor(Color.dockMetadataText)) }
-                                .frame(height: 28)
-                                .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .top)))
+                    let headerGateway = peerGateways.isEmpty ? nil : activeGateway
+                    VStack(spacing: DockSidebarListMetrics.rowSpacing) {
+                        if let headerGateway {
+                            headerGateway.header(
+                                count: items.count,
+                                isExpanded: isSearching ? nil : gatewayExpansion(headerGateway.id), style: style)
                         }
-                        // Unfiled rows get their own header once folders exist.
-                        if !sections.folders.isEmpty, !sections.loose.isEmpty {
-                            sectionHeader("Other")
+                        if isSearching || (headerGateway.map { !collapsedGatewayIDs.contains($0.id) } ?? true) {
+                            if headerGateway != nil, items.isEmpty {
+                                Text(bots.isRefreshing ? "Loading Bots…" : "No bots or group chats to show")
+                                    .dockFont(.body).foregroundStyle(style.metadataText)
+                                    .frame(maxWidth: .infinity, alignment: .leading).dockPadding(.horizontal, 12)
+                            }
+                            activeRoster(sections, selectedRoomID: selectedRoomID)
                         }
-                        ForEach(sections.loose) { item in
-                            itemCell(item, selectedRoomID: selectedRoomID)
-                                .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
-                        // Room to drop below the last row: back to the top level, or a folder to the end.
-                        Color.clear.frame(height: folders.folders.isEmpty ? 0 : 44)
                     }
-                    .background {
-                        RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
-                            .fill(dropTarget == "loose" && !endGap ? style.selectedFill.opacity(0.4) : .clear)
+                    ForEach(peerGateways) { gateway in
+                        GatewayBotSection(
+                            source: gateway, bots: gateway.bots, folders: gateway.bots.folders,
+                            query: query, style: style, onOpen: { onOpenPeer(gateway, $0) },
+                            isExpanded: gatewayExpansion(gateway.id))
                     }
-                    .onDrop(
-                        of: [SessionPaneDrag.pasteboardType.rawValue, BotFolderDrag.pasteboardType.rawValue],
-                        delegate: SidebarListDropDelegate(
-                            isTargeted: dropBinding("loose"),
-                            onItem: { item, _ in moveItem(item, to: nil) },
-                            onFolder: { folders.moveFolder($0.folderID, before: nil) },
-                            onFolderHover: { endGap = $0 }))
                 }
                 .animation(BotFolderMotion.spring, value: folders.folders)
                 .dockPadding(.horizontal, DockSidebarListMetrics.listInset)
@@ -291,6 +294,53 @@ struct BotChatsPage: View, Equatable {
                     return event
                 }
             }
+        }
+    }
+
+    private func gatewayExpansion(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { !collapsedGatewayIDs.contains(id) },
+            set: { if $0 { collapsedGatewayIDs.remove(id) } else { collapsedGatewayIDs.insert(id) } })
+    }
+
+    private func activeRoster(
+        _ sections: (folders: [BotFolderSection], loose: [BotChatsItem]), selectedRoomID: String?
+    ) -> some View {
+        LazyVStack(spacing: 12) {
+            ForEach(sections.folders) { section in
+                folderSection(section, selectedRoomID: selectedRoomID)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            LazyVStack(spacing: DockSidebarListMetrics.rowSpacing) {
+                if endGap {
+                    RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
+                        .fill(style.selectedFill)
+                        .overlay { Ph.folderSimple.image(size: 14, color: NSColor(Color.dockMetadataText)) }
+                        .frame(height: 28)
+                        .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .top)))
+                }
+                // Unfiled rows get their own header once folders exist.
+                if !sections.folders.isEmpty, !sections.loose.isEmpty {
+                    sectionHeader("Other")
+                }
+                ForEach(sections.loose) { item in
+                    itemCell(item, selectedRoomID: selectedRoomID)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+                // Room to drop below the last row: back to the top level, or a folder to the end.
+                Color.clear.frame(height: folders.folders.isEmpty ? 0 : 44)
+            }
+            .background {
+                RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
+                    .fill(dropTarget == "loose" && !endGap ? style.selectedFill.opacity(0.4) : .clear)
+            }
+            .onDrop(
+                of: [SessionPaneDrag.pasteboardType.rawValue, BotFolderDrag.pasteboardType.rawValue],
+                delegate: SidebarListDropDelegate(
+                    isTargeted: dropBinding("loose"),
+                    onItem: { item, _ in moveItem(item, to: nil) },
+                    onFolder: { folders.moveFolder($0.folderID, before: nil) },
+                    onFolderHover: { endGap = $0 }))
         }
     }
 
@@ -321,10 +371,11 @@ struct BotChatsPage: View, Equatable {
                     || sessionPanes.shownSessionIDs.contains(QuickDestination.groupRoomTabID(room.id)),
                 date: date,
                 onOpen: { openRoom(room.id) }, onOpenRoom: openRoom,
-                onSplit: { sessionPanes.open(SessionPaneDrag(room: room)) },
-                onPopOut: { ConversationWindowStore.shared.open(SessionPaneDrag(room: room).destination) }
+                onSplit: gatewayID == nil ? { sessionPanes.open(SessionPaneDrag(room: room)) } : nil,
+                onPopOut: gatewayID == nil
+                    ? { ConversationWindowStore.shared.open(SessionPaneDrag(room: room).destination) } : nil
             )
-            .sessionPaneDraggable(SessionPaneDrag(room: room))
+            .sessionPaneDraggable(SessionPaneDrag(room: room), isEnabled: gatewayID == nil)
         }
     }
 
@@ -498,7 +549,7 @@ struct BotChatsPage: View, Equatable {
     }
 
     private func moveItem(_ drag: SessionPaneDrag, to folderID: String?) {
-        guard let id = BotChatsOrdering.itemID(for: drag, bots: visibleBots),
+        guard drag.gatewayID == gatewayID, let id = BotChatsOrdering.itemID(for: drag, bots: visibleBots),
             folders.folderID(containing: id) != folderID
         else { return }
         folders.move(id, to: folderID)
@@ -548,7 +599,7 @@ struct BotChatsPage: View, Equatable {
     private func open(_ bot: BotSummary) {
         closeRoom()
         isCreatingBot = false
-        UserDefaults.standard.set(bot.id, forKey: BotChatsOrdering.lastBotKey)
+        bots.defaults.set(bot.id, forKey: BotChatsOrdering.lastBotKey)
         onOpen(bot)
     }
 
@@ -563,79 +614,90 @@ struct BotChatsPage: View, Equatable {
 
     /// A tap gesture, not a Button: a Button's mouse tracking swallows the split-view drag.
     private func row(_ bot: BotSummary, isSelected: Bool) -> some View {
-        Group {
-            HStack(spacing: 8) {
-                // The face animates while the bot works; the row draws no spinner.
-                BotAvatarView(bot: bot, imageData: bots.avatarImages[bot.id], size: 38)
-                    .overlay(alignment: .bottomTrailing) {
-                        if !isSelected, let session = bot.chat?.unreadSession(title: bot.name) {
-                            SessionUnreadReplyBadge(session: session, showUnavailable: false)
-                                .offset(x: 5, y: 4)
-                        }
-                    }
-                VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
-                    HStack(spacing: 6) {
-                        Text(bot.name)
-                            .dockFont(.navigation)
-                            .foregroundStyle(style.primaryText)
-                            .lineLimit(1)
-                            .layoutPriority(1)
-                        if let role = bot.title?.trimmingCharacters(in: .whitespacesAndNewlines), !role.isEmpty {
-                            Text(role)
-                                .dockFont(size: 10, weight: .medium)
-                                .foregroundStyle(style.secondaryText)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .dockPill(compact: true)
-                        }
-                        Spacer(minLength: 4)
-                        if let date = bot.chat?.lastActive {
-                            Text(SidebarSessionTime.short(date))
-                                .dockFont(.metadata).monospacedDigit()
-                                .foregroundStyle(style.metadataText)
-                                .fixedSize()
-                        }
-                    }
-                    Text(bot.chat?.preview ?? "No messages yet")
-                        .dockFont(.body)
-                        .foregroundStyle(style.metadataText)
-                        .lineLimit(1)
-                }
-            }
-            .dockPadding(.leading, DockSidebarListMetrics.rowLeadingWithAvatar)
-            .dockPadding(.trailing, DockSidebarListMetrics.rowTrailing)
-            .dockPadding(.vertical, DockSidebarListMetrics.rowVertical)
+        BotChatSidebarRowLabel(bot: bot, avatar: bots.avatarImages[bot.id], style: style, showsUnread: !isSelected)
             .background(
                 RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
                     .fill(
                         isSelected
                             ? style.selectedFill : hoveredBotID == bot.id ? style.selectedFill.opacity(0.4) : .clear)
             )
-            .contentShape(Rectangle())
-        }
-        .onHover { hoveredBotID = $0 ? bot.id : (hoveredBotID == bot.id ? nil : hoveredBotID) }
-        .dockTapAction { open(bot) }
-        .sessionPaneDraggable(SessionPaneDrag(bot: bot))
-        .dockContextMenu {
-            Button("Open in Split View", icon: .columnsPlusRight) {
-                if let drag = SessionPaneDrag(bot: bot) { sessionPanes.open(drag) }
+            .onHover { hoveredBotID = $0 ? bot.id : (hoveredBotID == bot.id ? nil : hoveredBotID) }
+            .dockTapAction { open(bot) }
+            .sessionPaneDraggable(SessionPaneDrag(bot: bot, gatewayID: gatewayID))
+            .dockContextMenu {
+                Button("Open in Split View", icon: .columnsPlusRight) {
+                    if let drag = SessionPaneDrag(bot: bot, gatewayID: gatewayID) { sessionPanes.open(drag) }
+                }
+                .disabled(isSelected || bot.chat == nil)
+                Button("Pop Out Conversation", icon: .arrowSquareOut) {
+                    if let drag = SessionPaneDrag(bot: bot, gatewayID: gatewayID) {
+                        ConversationWindowStore.shared.open(drag.destination)
+                    }
+                }
+                .disabled(bot.chat == nil)
+                BotFolderMoveMenu(itemID: BotChatsItem.bot(bot).id, folders: folders) {
+                    startRename(id: $0, name: "New Folder")
+                }
             }
-            .disabled(isSelected || bot.chat == nil)
-            Button("Pop Out Conversation", icon: .arrowSquareOut) {
-                if let drag = SessionPaneDrag(bot: bot) { ConversationWindowStore.shared.open(drag.destination) }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { open(bot) }
+            .accessibilityLabel(
+                [bot.name, bot.title?.trimmingCharacters(in: .whitespacesAndNewlines)]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+            )
+            .accessibilityHint("Open the main chat")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+struct BotChatSidebarRowLabel: View {
+    let bot: BotSummary
+    let avatar: Data?
+    let style: DockThemePalette
+    var showsUnread = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            BotAvatarView(bot: bot, imageData: avatar, size: 38)
+                .overlay(alignment: .bottomTrailing) {
+                    if showsUnread, let session = bot.chat?.unreadSession(title: bot.name) {
+                        SessionUnreadReplyBadge(session: session, showUnavailable: false)
+                            .offset(x: 5, y: 4)
+                    }
+                }
+            VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
+                HStack(spacing: 6) {
+                    Text(bot.name)
+                        .dockFont(.navigation)
+                        .foregroundStyle(style.primaryText)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    if let role = bot.title?.trimmingCharacters(in: .whitespacesAndNewlines), !role.isEmpty {
+                        Text(role)
+                            .dockFont(size: 10, weight: .medium)
+                            .foregroundStyle(style.secondaryText)
+                            .lineLimit(1)
+                            .dockPill(compact: true)
+                    }
+                    Spacer(minLength: 4)
+                    if let date = bot.chat?.lastActive {
+                        Text(SidebarSessionTime.short(date))
+                            .dockFont(.metadata).monospacedDigit()
+                            .foregroundStyle(style.metadataText)
+                            .fixedSize()
+                    }
+                }
+                Text(bot.chat?.preview ?? "No messages yet")
+                    .dockFont(.body)
+                    .foregroundStyle(style.metadataText)
+                    .lineLimit(1)
             }
-            .disabled(bot.chat == nil)
-            BotFolderMoveMenu(itemID: BotChatsItem.bot(bot).id) { startRename(id: $0, name: "New Folder") }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { open(bot) }
-        .accessibilityLabel(
-            [bot.name, bot.title?.trimmingCharacters(in: .whitespacesAndNewlines)]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-        )
-        .accessibilityHint("Open the main chat")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .dockPadding(.leading, DockSidebarListMetrics.rowLeadingWithAvatar)
+        .dockPadding(.trailing, DockSidebarListMetrics.rowTrailing)
+        .dockPadding(.vertical, DockSidebarListMetrics.rowVertical)
+        .contentShape(Rectangle())
     }
 }
 

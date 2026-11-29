@@ -255,7 +255,8 @@ extension DockModel {
                 interruptionCoordinator?.recordCompletion(interruptionNotice(.completion, owner: owner))
             }
         }
-        if let owner = params["session_id"] as? String, type == "message.start" || type == "message.complete" || failed
+        if secondaryGatewaySettings == nil, sharesMacWorkspace, let owner = params["session_id"] as? String,
+            type == "message.start" || type == "message.complete" || failed
         {
             let origin = interruptionNotice(.information, owner: owner)
             let receipt = params["persisted_turn"] as? [String: Any]
@@ -890,7 +891,7 @@ extension DockModel {
         guard isPopoverVisible else { return }
         let rowID = rowSessionID(sessionID)
         let profileID = sessions.first { $0.id == rowID }?.profileID ?? sessionProfileID ?? profileScopeID
-        SidebarSessionSeenStore.shared.markSeen(profileID: profileID, sessionID: rowID)
+        sidebarSessionSeenStore.markSeen(profileID: profileID, sessionID: rowID)
     }
 
     func publishPendingAttachedEvents() {
@@ -1593,7 +1594,8 @@ extension DockModel {
             if Self.isVisionUnsupportedError(result) {
                 activeToolCalls.removeAll { $0.name.lowercased().contains("vision") }
             } else if let index = activeToolCalls.firstIndex(where: { $0.id == id }) {
-                if HermesSimulatorPreference.isEnabled(), !activeToolCalls[index].isComplete,
+                if secondaryGatewaySettings == nil, sharesMacWorkspace, HermesSimulatorPreference.isEnabled(),
+                    !activeToolCalls[index].isComplete,
                     params["herm_trace_replayed"] as? Bool != true, eventSessionID == currentSessionID,
                     let receipt = SessionSimulatorLaunch.receipt(
                         tool: activeToolCalls[index].name, result: result,
@@ -1602,7 +1604,8 @@ extension DockModel {
                     SessionSimulatorLaunchStore.shared.present(
                         receipt, session: WorkspaceIdentity.session(self), callID: id)
                 }
-                if activeToolCalls[index].name == "herm_inspector", !activeToolCalls[index].isComplete,
+                if secondaryGatewaySettings == nil, activeToolCalls[index].name == "herm_inspector",
+                    !activeToolCalls[index].isComplete,
                     params["herm_trace_replayed"] as? Bool != true, eventSessionID == currentSessionID,
                     payload["is_error"] as? Bool != true, let section = SessionInspector.Section.receipt(result)
                 {

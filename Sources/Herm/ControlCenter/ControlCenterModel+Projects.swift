@@ -489,16 +489,9 @@ extension ControlCenterModel {
 
     func openProjectSession(_ session: SessionSummary) {
         guard let dockModel else { return }
-        dockModel.resumeSession(
-            HermesSession(
-                id: session.id,
-                title: session.title,
-                preview: session.displayPreview ?? "",
-                startedAt: nil,
-                messageCount: 0,
-                source: "project"
-            ))
-        focus(sessionID: session.id)
+        let conversation = session.projectConversation(profileID: projectProfileID ?? dockModel.profileScopeID)
+        dockModel.resumeSession(conversation)
+        focus(sessionID: conversation.id)
         dockModel.requestComposerFocus()
     }
 

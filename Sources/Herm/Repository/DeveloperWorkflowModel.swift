@@ -201,6 +201,7 @@ final class DeveloperWorkflowModel: ObservableObject {
         async
     {
         interruptionCoordinator = control.interruptionCoordinator
+        guard control.usesMacSources else { return }
         preferencesStore = preferences
         DebugLog.writeDiagnostic(
             "repository.workflow set path=\(path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "nil") active=\(activePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "nil") snapshot=\(repository.path.isEmpty ? "empty" : URL(fileURLWithPath: repository.path).lastPathComponent) git=\(repository.isGitRepository)"
@@ -270,7 +271,7 @@ final class DeveloperWorkflowModel: ObservableObject {
     func refreshRegistration(
         path: String, preferences: CommandCenterPreferencesStore, control: ControlCenterModel
     ) async {
-        guard activePath == path else { return }
+        guard control.usesMacSources, activePath == path else { return }
         let token = generation
         let registration = await RepositoryService.worktreeRegistration(path: path)
         guard !Task.isCancelled, token == generation, activePath == path else { return }
@@ -284,6 +285,7 @@ final class DeveloperWorkflowModel: ObservableObject {
     }
 
     func refresh(preferences: CommandCenterPreferencesStore, control: ControlCenterModel, fresh: Bool = true) async {
+        guard control.usesMacSources else { return }
         preferencesStore = preferences
         guard let path = activePath else { return }
         let token = UUID()

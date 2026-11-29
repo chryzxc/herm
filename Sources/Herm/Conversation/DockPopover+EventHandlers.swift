@@ -240,6 +240,8 @@ extension DockPopover {
         sessionNavNavigation.synchronizeActiveSession(model.navigationSessionID)
         chatContextRouter.selectConversation = { [weak sessionPanes, weak workspaceModel] session in
             guard let sessionPanes, let workspaceModel else { return nil }
+            // The destination is revealed in Chats, not in the parked Bots layout.
+            sessionPanes.showLayout(bots: false)
             if let session,
                 sessionPanes.focusOpenSession(
                     session.id, profileID: session.profileID ?? workspaceModel.profileScopeID)

@@ -46,8 +46,9 @@ struct SessionPaneRow<Primary: View>: View {
     }
 
     private var slots: [Slot] {
-        let base = Slot.primary(id: SessionPaneStore.baseColumnID)
-        guard isEnabled, !store.panels.isEmpty else { return [base] }
+        guard isEnabled, !store.panels.isEmpty else {
+            return [.primary(id: store.activePanel?.id ?? SessionPaneStore.baseColumnID)]
+        }
         return store.panels.enumerated().map {
             $0.offset == store.activeIndex ? .primary(id: $0.element.id) : .panel($0.element)
         }
@@ -74,7 +75,7 @@ struct SessionPaneRow<Primary: View>: View {
             let inspectorStart = widths.prefix(activeSlot + 1).reduce(0, +) + CGFloat(activeSlot) * DockLayout.hairline
             // Columns keep their widths while a drag hovers: only the hints change, so the
             // transcripts never re-lay out mid-drag. The new column appears on drop.
-            let zone = SessionPaneStore.newColumnZone(columnCount: store.panels.count)
+            let zone = isEnabled ? SessionPaneStore.newColumnZone(columnCount: store.panels.count) : 0
             let isLast = { (index: Int) in index == slots.count - 1 }
             HStack(spacing: 0) {
                 ForEach(Array(slots.enumerated()), id: \.element.id) { index, slot in
@@ -154,11 +155,12 @@ struct SessionPaneRow<Primary: View>: View {
                 if !active { resizeStart = nil }
             }
             .onDrop(
-                of: isEnabled ? [SessionPaneDrag.pasteboardType.rawValue] : [],
+                of: [SessionPaneDrag.pasteboardType.rawValue],
                 delegate: SessionPaneDropDelegate(
                     store: store, width: geometry.size.width,
                     fractions: fractions, inspectorStart: inspectorStart, inspectorWidth: inspectorWidth,
-                    reduceMotion: reduceMotion, target: $target))
+                    fixedTarget: isEnabled ? nil : .tab(store.activeIndex), reduceMotion: reduceMotion, target: $target)
+            )
         }
     }
 
@@ -209,7 +211,7 @@ struct SessionPaneRow<Primary: View>: View {
         case .panel(let panel):
             SessionPanelView(
                 panel: panel, store: store, control: control, bots: bots, metrics: metrics,
-                workspaceConversation: panel.usesWorkspaceConversation ? store.runtime : nil,
+                workspaceConversation: store.workspaceConversation(for: panel),
                 onOpenMarkdown: onOpenMarkdown
             ) {
                 header($0, panel: panel, isLeading: isLeading, width: width)
@@ -239,8 +241,7 @@ struct SessionPaneRow<Primary: View>: View {
             if showsLeading, let leadingControls { leadingControls }
             content
             // A room column has no session to activate; its actions sit in the room's own bar.
-            if let destination = panel.selected, let selectedID = destination.sessionID, destination.groupRoomID == nil
-            {
+            if let destination = panel.selected, let selectedID = destination.paneID, destination.groupRoomID == nil {
                 let activate = { store.activate(selectedID, in: panel.id) }
                 Spacer(minLength: 8)
                 columnControls?(destination, activate)
@@ -286,7 +287,9 @@ struct SessionPaneActiveTabs<Fallback: View>: View {
 
     var body: some View {
         // While split, the active column keeps its tab strip too, so its close button is always reachable.
-        if let panel = store.activePanel, !panel.tabs.isEmpty, panel.tabs.count > 1 || store.panels.count > 1 {
+        if let panel = store.activePanel, !panel.tabs.isEmpty,
+            panel.tabs.count > 1 || store.panels.count > 1 || store.workspaceConversation(for: panel) == nil
+        {
             SessionPaneTabStrip(
                 tabs: SessionPaneTabStrip.items(panel: panel, store: store, liveTitle: liveTitle))
         } else {
@@ -304,19 +307,21 @@ struct SessionPaneTabStrip: View {
         -> [SessionInspectorTabItem]
     {
         panel.tabs.compactMap { tab in
-            guard let id = tab.sessionID else { return nil }
+            guard let id = tab.paneID else { return nil }
             let isSelected = id == panel.selectedID
             return SessionInspectorTabItem(
                 id: id, title: isSelected ? liveTitle ?? tab.title : tab.title,
                 icon: tab.groupRoomID == nil ? .chatCircle : .usersThree,
                 isSelected: isSelected,
                 select: { store.select(id, in: panel.id) }, close: { store.closeTab(id, in: panel.id) },
-                groupRoomID: tab.groupRoomID, profileID: tab.profileID)
+                groupRoomID: tab.groupRoomID, profileID: tab.profileID, gatewayID: tab.gatewayID,
+                sessionID: tab.sessionID)
         }
     }
 
     @Environment(\.chatContextRouter) private var router
     @ObservedObject private var status = SessionPaneStore.shared.tabStatus
+    @ObservedObject private var gateways = GatewayWorkspaces.shared
 
     var body: some View {
         // Tabs keep readable titles (up to 220pt each); a narrow column scrolls the strip
@@ -326,12 +331,16 @@ struct SessionPaneTabStrip: View {
                 HStack(spacing: 2) {
                     ForEach(tabs) { tab in
                         // A Bot's main chat shows the Bot's avatar and name instead of the chat glyph.
-                        let mainChatBot = router?.bots?.bots.first { $0.chat?.sessionID == tab.id }
+                        let gateway = tab.gatewayID.flatMap(gateways.workspace)
+                        let roster = tab.gatewayID == nil ? router?.primaryBots : gateway?.bots
+                        let mainChatBot = roster?.bots.first {
+                            $0.chat?.sessionID == tab.sessionID && $0.chat != nil
+                        }
                         // Any other session shows the avatar of the Bot it came from.
                         let bot =
                             mainChatBot
                             ?? (tab.groupRoomID == nil
-                                ? router?.bots.flatMap {
+                                ? roster.flatMap {
                                     SidebarAgentGrouping.ownerBot(
                                         profileID: tab.profileID, scopeProfileID: $0.selectedProfileID,
                                         bots: $0.bots.filter { !$0.isHidden })
@@ -339,15 +348,16 @@ struct SessionPaneTabStrip: View {
                         // A group chat shows its members' avatars instead of the group glyph.
                         let members: [BotSummary] =
                             tab.groupRoomID.flatMap { roomID in
-                                router?.bots?.groupChats.rooms.first { $0.id == roomID }?.members.compactMap {
-                                    router?.bots?.botsByID[$0.profile]
+                                roster?.groupChats.rooms.first { $0.id == roomID }?.members.compactMap {
+                                    roster?.botsByID[$0.profile]
                                 }
                             } ?? []
                         SessionPaneTab(
                             tab: tab, bot: bot, isMainChat: mainChatBot != nil,
-                            avatar: bot.flatMap { router?.bots?.avatarImages[$0.id] },
-                            members: members, avatarImages: router?.bots?.avatarImages ?? [:],
-                            status: status.entries[tab.id]
+                            avatar: bot.flatMap { roster?.avatarImages[$0.id] },
+                            members: members, avatarImages: roster?.avatarImages ?? [:],
+                            status: tab.gatewayID == nil ? status.entries[tab.id] : nil,
+                            gatewayName: gateway?.settings.name
                         )
                         .id(tab.id)
                     }
@@ -391,6 +401,7 @@ private struct SessionPaneTab: View {
     var members: [BotSummary] = []
     var avatarImages: [String: Data] = [:]
     let status: SessionPaneTabStatusModel.Entry?
+    let gatewayName: String?
     @State private var hovered = false
 
     /// A Bot's main chat carries Hermes' canonical "Bot Chat" title; the Bot's name identifies it.
@@ -418,6 +429,9 @@ private struct SessionPaneTab: View {
                                 color: tab.isSelected ? .dockPrimaryText : .dockSecondaryText)
                         }
                         Text(title).lineLimit(1).truncationMode(.tail)
+                        if gatewayName != nil {
+                            DockIcon(.globe, size: 10, color: .dockSecondaryText)
+                        }
                         if let status {
                             SidebarSessionStatusIndicator(session: status.session, status: status.status)
                         }
@@ -428,15 +442,18 @@ private struct SessionPaneTab: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.dockHover)
-                .help(title)
+                .help(gatewayName.map { "\(title) on \($0)" } ?? title)
+                .accessibilityLabel(gatewayName.map { "\(title) on \($0)" } ?? title)
                 .accessibilityAddTraits(tab.isSelected ? .isSelected : [])
-                Button(action: tab.close) {
-                    DockIcon(.x, size: 10, color: tab.isSelected ? .dockPrimaryText : .dockSecondaryText)
-                        .frame(width: 22, height: 26)
-                        .contentShape(Rectangle())
+                if let close = tab.close {
+                    Button(action: close) {
+                        DockIcon(.x, size: 10, color: tab.isSelected ? .dockPrimaryText : .dockSecondaryText)
+                            .frame(width: 22, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.dockHover)
+                    .accessibilityLabel("Close \(title)")
                 }
-                .buttonStyle(.dockHover)
-                .accessibilityLabel("Close \(title)")
             }
         }
         .dockFont(.control, weight: .medium)
@@ -448,7 +465,9 @@ private struct SessionPaneTab: View {
         .background(!tab.isSelected && hovered ? Color.dockSurface2 : Color.clear)
         .clipShape(DockThemeShape(cornerRadius: DockLayout.controlRadius - 1))
         .onHover { hovered = $0 }
-        .contextMenu { Button("Close tab", action: tab.close) }
+        .contextMenu {
+            if let close = tab.close { Button("Close tab", action: close) }
+        }
     }
 }
 
@@ -494,10 +513,38 @@ struct SessionPaneRoomDrop: ViewModifier {
 }
 
 extension View {
+    @ViewBuilder
     func sessionPaneRoomDrop(
-        store: SessionPaneStore, room: GroupRoom, headerHeight: CGFloat, onAdopted: @escaping () -> Void
+        store: SessionPaneStore, room: GroupRoom, headerHeight: CGFloat, isEnabled: Bool = true,
+        onAdopted: @escaping () -> Void
     ) -> some View {
-        modifier(SessionPaneRoomDrop(store: store, room: room, headerHeight: headerHeight, onAdopted: onAdopted))
+        if isEnabled {
+            modifier(SessionPaneRoomDrop(store: store, room: room, headerHeight: headerHeight, onAdopted: onAdopted))
+        } else {
+            self
+        }
+    }
+}
+
+/// Inspector tools aren't chat tabs. Dropping a conversation here adds it to
+/// the active chat column without replacing a terminal, file, or tool tab.
+struct SessionPaneInspectorDrop: ViewModifier {
+    let store: SessionPaneStore
+    @State private var target: SessionPaneTarget?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if target != nil {
+                    SessionPaneDropHint(title: "Add as chat tab", icon: .plus, isActive: true)
+                }
+            }
+            .onDrop(
+                of: [SessionPaneDrag.pasteboardType.rawValue],
+                delegate: SessionPaneDropDelegate(
+                    store: store, width: 0, fractions: [], fixedTarget: .tab(store.activeIndex),
+                    reduceMotion: reduceMotion, target: $target))
     }
 }
 
@@ -611,16 +658,18 @@ private struct SessionPanelView<Header: View>: View {
                         DockLoadingState(title: "Loading group chat…")
                     } else {
                         sessionContent
+                            .environment(\.richHostActionRouter, gateway == nil ? hostRouter : nil)
+                            .environment(\.botActivityPresentation, (gateway?.bots ?? bots).activityPresentation)
                             .environment(
                                 \.markdownOpenURL,
                                 OpenURLAction { url in
                                     guard let onOpenMarkdown,
                                         let conversation = workspaceConversation ?? chat.conversation
                                     else { return .systemAction }
-                                    if panel.usesWorkspaceConversation {
-                                        store.focusWorkspaceConversation()
-                                    } else if let id = panel.selectedID {
+                                    if let id = panel.selectedID {
                                         store.activate(id, in: panel.id)
+                                    } else {
+                                        store.focusWorkspaceConversation()
                                     }
                                     return onOpenMarkdown(url, conversation)
                                 })
@@ -632,16 +681,37 @@ private struct SessionPanelView<Header: View>: View {
     }
 
     @Environment(\.chatContextRouter) private var router
+    @Environment(\.richHostActionRouter) private var hostRouter
+
+    private var gateway: SecondaryGatewayWorkspace? {
+        panel.selected?.gatewayID.flatMap(GatewayWorkspaces.shared.workspace)
+            ?? (panel.selected == nil
+                ? store.runtime?.secondaryGatewaySettings.flatMap {
+                    GatewayWorkspaces.shared.workspace($0.id)
+                } : nil)
+    }
+
+    private func context(for conversation: DockModel?) -> ChatContextRouter? {
+        guard let conversation else { return nil }
+        if let gateway { return router?.scope(to: gateway, model: conversation) }
+        return router?.scopeToPrimary(model: conversation)
+    }
 
     @ViewBuilder private var sessionContent: some View {
         if let workspaceConversation {
-            SessionPaneChat(model: workspaceConversation, control: control, bots: bots, metrics: metrics)
+            SessionPaneChat(
+                model: workspaceConversation, control: gateway?.control ?? control,
+                bots: gateway?.bots ?? bots, metrics: metrics
+            )
+            .environment(\.chatContextRouter, context(for: workspaceConversation))
         } else {
             SessionPaneChatContent(
-                chat: chat, control: control, bots: bots, metrics: metrics, contentID: panel.selectedID
+                chat: chat, control: gateway?.control ?? control, bots: gateway?.bots ?? bots,
+                metrics: metrics, contentID: panel.selectedID
             ) {
                 store.retry(panel.id)
             }
+            .environment(\.chatContextRouter, context(for: chat.conversation))
         }
     }
 }
@@ -675,7 +745,10 @@ struct SessionPaneChatContent: View {
             VStack(spacing: 6) {
                 Text("Conversation unavailable").dockFont(.body, weight: .semibold)
                 Text(
-                    chat.conversation?.sessionTranscriptLoadState.failureMessage ?? "Hermes couldn't load this session."
+                    chat.gatewayUnavailable
+                        ? "The gateway is not connected to this workspace."
+                        : chat.conversation?.sessionTranscriptLoadState.failureMessage
+                            ?? "Hermes couldn't load this session."
                 )
                 .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
                 retryButton
@@ -700,6 +773,11 @@ struct SessionPaneChatAccessories {
     /// A window of its own takes ⌘F, the quota banner and session-scoped previews; split
     /// columns leave those to the main conversation beside them.
     var isStandalone = false
+    var supportsKeyboardSearch = false
+    var centersWelcome = false
+    var messageSearch: Binding<Bool>?
+    var pinnedJump: Binding<UUID?>?
+    var latestJumpRequest = 0
 }
 
 /// Transcript and composer for an inactive column, mirroring the PR floating chat.
@@ -715,6 +793,7 @@ struct SessionPaneChat: View {
     @State private var image: ChatImagePreview?
     @State private var presentationRevision = 0
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
+    @Environment(\.markdownOpenURL) private var markdownOpenURL
     let metrics: ConversationWorkspaceMetrics
     let accessories: SessionPaneChatAccessories
 
@@ -731,29 +810,51 @@ struct SessionPaneChat: View {
 
     var body: some View {
         let _ = presentationRevision
-        return VStack(spacing: 0) {
+        let showsWelcome =
+            accessories.centersWelcome && model.displayedTranscriptMessages.isEmpty
+            && model.currentConversationApproval?.resolved != false
+            && !model.isRestoringSession && (model.sessionTranscriptPreview != nil || model.status != .working)
+        return ConversationComposerLayout(showsWelcome: showsWelcome, hermFaceID: nil) {
             ConversationTranscriptView(
                 model: model, controlCenter: control, botMode: bots, messageActionState: actions,
                 voiceOutput: voice, conversationMetrics: metrics, conversationHermFaceID: nil,
-                isShowingMessageSearch: $searching, pinnedMessageJumpID: $jumpID, selectedChatImage: $image
+                isShowingMessageSearch: accessories.messageSearch ?? $searching,
+                pinnedMessageJumpID: accessories.pinnedJump ?? $jumpID, selectedChatImage: $image,
+                latestJumpRequest: accessories.latestJumpRequest, animatesEmptyState: !accessories.centersWelcome
             )
             .equatable()
             .environment(
                 \.sessionPreviewWorkspace,
-                accessories.isStandalone ? WorkspaceIdentity.session(model) : previewWorkspace
+                accessories.isStandalone || model.secondaryGatewaySettings != nil
+                    ? WorkspaceIdentity.session(model) : previewWorkspace
+            )
+            .environment(
+                \.markdownOpenURL,
+                model.sharesMacWorkspace
+                    ? markdownOpenURL
+                    : OpenURLAction { url in
+                        if url.isFileURL {
+                            SessionMessageTabs.shared.open(.file(url), in: WorkspaceIdentity.session(model))
+                            return .handled
+                        }
+                        return ["https", "http"].contains(url.scheme?.lowercased()) ? .systemAction : .discarded
+                    }
             )
             .frame(maxHeight: .infinity)
+        } composer: { visibleApprovalID in
             ChatComposerView(
                 model: model, composer: model.composer, speechInput: speech, botMode: bots,
                 onStop: { model.stop() }, metrics: metrics, controlCenter: control,
                 openQuota: accessories.openQuota ?? ConversationWindowStore.shared.showQuota,
-                worktreeBar: accessories.worktreeBar(model))
+                worktreeBar: accessories.worktreeBar(model), returnApprovalID: visibleApprovalID)
         }
         .overlay(alignment: .top) {
-            if accessories.isStandalone { ChatQuotaBanner(control: control, metrics: metrics) }
+            if accessories.isStandalone || accessories.supportsKeyboardSearch {
+                ChatQuotaBanner(control: control, metrics: metrics)
+            }
         }
         .background {
-            if accessories.isStandalone {
+            if accessories.messageSearch == nil, accessories.isStandalone || accessories.supportsKeyboardSearch {
                 // As in the main chat, search has no visible button; this keeps ⌘F working.
                 Button("") { searching.toggle() }
                     .keyboardShortcut("f", modifiers: .command)
@@ -768,7 +869,7 @@ struct SessionPaneChat: View {
                 DockModel.change(model.$profileScopeID), DockModel.change(model.$status),
                 DockModel.change(model.$isSending))
         ) { _ in
-            if accessories.isStandalone { presentationRevision &+= 1 }
+            if accessories.isStandalone || accessories.supportsKeyboardSearch { presentationRevision &+= 1 }
         }
     }
 }

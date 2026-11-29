@@ -9,9 +9,22 @@ struct QuickDestination: Codable, Equatable, Sendable {
     var runtimeID: String?
     var title = "New session"
     var projectPath: String?
+    var gatewayID: String?
 
-    var key: String { "\(profileID ?? "")/\(sessionID ?? "new")/\(projectPath ?? "")" }
-    var sessionKey: String { "\(profileID ?? "")/\(sessionID ?? "new")" }
+    var key: String { "\(sessionKey)/\(projectPath ?? "")" }
+    var sessionKey: String {
+        let session = "\(profileID ?? "")/\(sessionID ?? "new")"
+        return gatewayID.map { "\($0)/\(session)" } ?? session
+    }
+    var gatewaySession: GatewaySessionReference? {
+        guard let gatewayID, let sessionID else { return nil }
+        return GatewaySessionReference(
+            gatewayID: gatewayID, session: ProfileScopedID(profileID: profileID, resourceID: sessionID))
+    }
+    var paneID: String? {
+        guard let reference = gatewaySession else { return sessionID }
+        return "\(reference.gatewayID)/\(reference.session.profileID ?? "default")/\(reference.session.resourceID)"
+    }
     var session: HermesSession? {
         sessionID.map {
             HermesSession(

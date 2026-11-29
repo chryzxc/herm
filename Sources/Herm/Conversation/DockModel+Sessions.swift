@@ -176,7 +176,7 @@ extension DockModel {
                 guard let rawSessions = result["sessions"] as? [[String: Any]] else {
                     throw HermesGateway.GatewayError.malformedResponse
                 }
-                await migrateLegacyLocalPins()
+                if secondaryGatewaySettings == nil, sharesMacWorkspace { await migrateLegacyLocalPins() }
                 guard !Task.isCancelled, !hasShutDown, sessionLoadGeneration == generation, profileScopeID == scope
                 else { return }
                 let reuseStoredHistory = Self.canReuseSessionHistory(
@@ -303,7 +303,7 @@ extension DockModel {
             if let profile { params["profile"] = profile }
             _ = try await sessionRPCClient.request(HermesFeatureIDs.ID.sessionDelete.rawValue, params: params)
             invalidateArchivedSidebar()
-            let previewWorkspace = WorkspaceIdentity.session(profileID: profile, sessionID: session.id)
+            let previewWorkspace = workspaceIdentity(profileID: profile, sessionID: session.id)
             sessionTranscriptCache.remove(previewWorkspace)
             SessionMessageTabs.shared.forget(previewWorkspace)
             TerminalWorkspaceStore.shared.closeWorkspaces(ownedBy: previewWorkspace)
@@ -317,7 +317,9 @@ extension DockModel {
             }
             pendingSessionSends.removeAll { $0.owner == owner }
             sessionStopAttempts[owner] = nil
-            SessionBrowserStore.shared.delete(SessionBrowserKey(profileID: profile, sessionID: session.id))
+            if secondaryGatewaySettings == nil, sharesMacWorkspace {
+                SessionBrowserStore.shared.delete(SessionBrowserKey(profileID: profile, sessionID: session.id))
+            }
             sessions.removeAll { row in
                 row.id == session.id && Self.normalizedProfileID(row.profileID ?? profileScopeID) == profile
             }
@@ -910,7 +912,7 @@ extension DockModel {
             (session.id == sessionID || session.id == sessionStorageID)
             && owningProfileID == Self.normalizedProfileID(sessionProfileID)
         let keepsStoredTranscript = isRefreshingActiveSession && isShowingReadOnlyStoredTranscript
-        let seenStore = SidebarSessionSeenStore.shared
+        let seenStore = sidebarSessionSeenStore
         let seenAt = seenStore.seenAt(profileID: owningProfileID, sessionID: session.id)
         let reviewCutoff = Date()
         let needsUnreadReview =
@@ -964,7 +966,7 @@ extension DockModel {
         sessionSwitchCachedLayoutRecorded = false
         sessionSwitchFreshLayoutRecorded = false
         let requestedStorageID = isRefreshingActiveSession ? (sessionStorageID ?? session.id) : session.id
-        let previewKey = WorkspaceIdentity.session(profileID: owningProfileID, sessionID: requestedStorageID)
+        let previewKey = workspaceIdentity(profileID: owningProfileID, sessionID: requestedStorageID)
         let isUnprovenAlias =
             session.id == BotService.canonicalBotChatTitle
             || storageIDsByRuntimeID[requestedStorageID].map { $0 != requestedStorageID } == true
@@ -1025,7 +1027,7 @@ extension DockModel {
             sessionModelValue = session.modelName
         }
         sessionStorageID = requestedStorageID
-        let workspaceKey = WorkspaceIdentity.session(profileID: owningProfileID, sessionID: session.id)
+        let workspaceKey = workspaceIdentity(profileID: owningProfileID, sessionID: session.id)
         pendingWorktreeDirectory = pendingWorktreeDirectories[workspaceKey]
         if !isRefreshingActiveSession { restorePendingSendIfPossible(for: composerDraftKey) }
         _ = restoreAgentState(for: session.id)
@@ -1148,12 +1150,18 @@ extension DockModel {
             let reportedSessionID = (result["session_id"] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedSessionID = (reportedSessionID?.isEmpty == false) ? reportedSessionID! : session.id
+            let info = result["info"] as? [String: Any] ?? result
+            let reportedProfileID = Self.normalizedProfileID(
+                result["profile"] as? String ?? info["profile_name"] as? String ?? info["profile"] as? String)
+            let profileMatches =
+                profileID == nil || reportedProfileID == nil || owningProfileID == reportedProfileID
             // The response must prove it belongs to the conversation the user
             // opened. While another session is responding, the gateway can
             // resolve `session.resume` to that active session; adopting its
             // identity and transcript here would project one session's
             // conversation into another, so fail closed instead.
             guard
+                profileMatches,
                 Self.resumeResponseProvesSessionOwnership(
                     requestedSessionID: session.id,
                     resolvedSessionID: resolvedSessionID,
@@ -1161,7 +1169,10 @@ extension DockModel {
                 )
             else {
                 guard resumeGeneration == sessionResumeGeneration, sessionID == session.id else { return false }
-                let safeMessage = "Hermes returned a different session than the one requested. Try opening it again."
+                let safeMessage =
+                    profileMatches
+                    ? "Hermes returned a different session than the one requested. Try opening it again."
+                    : "Hermes returned a different bot profile than the one requested."
                 sessionTranscriptLoadState = .failed(safeMessage)
                 if reportFailure { status = .offline }
                 if reportFailure, !isRefreshingActiveSession, !hasReadableStoredTranscript {
@@ -1210,7 +1221,6 @@ extension DockModel {
             // Apply the prompt snapshot before awaiting history. A live cancellation
             // during that read must win over the earlier resume response.
             restoreOpenConversationPrompts(from: result, for: resolvedSessionID)
-            let info = result["info"] as? [String: Any] ?? result
             if reasoningRevision == sessionReasoningRevision, !applyReportedSessionReasoning(info) {
                 refreshSessionReasoningVariant(afterConfirmedResume: true)
             }
@@ -1263,7 +1273,7 @@ extension DockModel {
             replaceTranscriptRowIDs(restored.rowIDs)
             storedMessageReferences = Dictionary(
                 references.map { (renamed[$0.key] ?? $0.key, $0.value) }, uniquingKeysWith: { first, _ in first })
-            let resolvedKey = WorkspaceIdentity.session(profileID: owningProfileID, sessionID: sessionStorageID)
+            let resolvedKey = workspaceIdentity(profileID: owningProfileID, sessionID: sessionStorageID)
             if sessionStorageID != BotService.canonicalBotChatTitle {
                 sessionTranscriptCache.store(restored, references: storedMessageReferences, for: resolvedKey)
             }
@@ -1323,7 +1333,7 @@ extension DockModel {
                 messages.insert(contentsOf: Self.missingUserMessages(recoverableMessages, from: messages), at: index)
             }
             if let reviewCutoff = context.reviewCutoff {
-                let seenStore = SidebarSessionSeenStore.shared
+                let seenStore = sidebarSessionSeenStore
                 let seenAt = context.seenAt
                 let reviewStartedAt = DispatchTime.now().uptimeNanoseconds
                 let seenBoundary = seenAt ?? .distantPast
@@ -1543,10 +1553,10 @@ extension DockModel {
         sessionTranscriptCache.refresh(
             RestoredTranscript(messages: tail, rowIDs: transcriptRowIDs(for: tail)),
             references: storedMessageReferences,
-            for: WorkspaceIdentity.session(profileID: sessionProfileID, sessionID: id))
+            for: workspaceIdentity(profileID: sessionProfileID, sessionID: id))
     }
 
-    func newChat(projectPath: String? = nil) {
+    func newChat(projectPath: String? = nil, profileID: String? = nil) {
         externalTurnWatchTask?.cancel()
         cancelLiveTranscriptRetention()
         commitStreamingMessage()
@@ -1584,7 +1594,7 @@ extension DockModel {
         unreadDividerMessageID = nil
         activeBotProfileID = nil
         activeBotDisplayName = nil
-        sessionProfileID = profileScopeID
+        sessionProfileID = profileID ?? profileScopeID
         sessionStorageID = nil
         kanbanAttributionSessionID = nil
         replaceTranscriptRowIDs([:])

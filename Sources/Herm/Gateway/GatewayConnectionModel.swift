@@ -52,9 +52,13 @@ final class GatewayConnectionModel: ObservableObject {
 
     func refreshAuthentication() async {
         let settings = draft
-        let portal = await GatewayWebAuthentication.shared.hasSession(GatewayWebAuthentication.portalURL, portal: true)
+        let portal =
+            settings.mode == .cloud
+            ? await GatewayWebAuthentication.shared.hasSession(GatewayWebAuthentication.portalURL, portal: true) : false
         let remote: Bool
-        if let url = try? GatewayConnectionSettings.normalizedURL(settings.remoteURL) {
+        if settings.mode == .remote || settings.mode == .cloud,
+            let url = try? GatewayConnectionSettings.normalizedURL(settings.remoteURL)
+        {
             let browserSession = await GatewayWebAuthentication.shared.hasSession(url)
             remote = (try? await GatewayNativeAuthentication.shared.hasSession(url)) == true || browserSession
         } else {
@@ -209,7 +213,7 @@ final class GatewayConnectionModel: ObservableObject {
             defer { gateway.close() }
             try await gateway.testConnection()
             draft = selected
-            return "Cloud agent selected. Save to use it after restarting Herm."
+            return "Cloud agent selected. Save the connection to use it."
         }
     }
 
@@ -232,15 +236,27 @@ final class GatewayConnectionModel: ObservableObject {
     }
 
     @discardableResult
-    func save() async -> Bool {
+    func save(target: GatewayConnectionStore.SaveTarget = .main) async -> Bool {
         guard !isBusy else { return false }
         isBusy = true
         defer { isBusy = false }
         do {
-            try await store.save(draft, token: tokenDraft)
-            draft = store.selected
+            switch target {
+            case .main:
+                try await store.save(draft, token: tokenDraft)
+                draft = store.selected
+                message = "Main gateway saved for the next Herm restart."
+            case .alongside:
+                draft = try await store.saveAlongside(draft, token: tokenDraft)
+                message =
+                    draft.connectsAlongside == false
+                    ? "Changes saved. This gateway is still inactive." : "Gateway saved. Herm connects automatically."
+            case .localAndAlongside:
+                try await store.useLocalKeepingMain()
+                draft = store.selected
+                message = "Local and your saved gateway will open together after restart."
+            }
             tokenDraft = ""
-            message = "Saved for the next Herm restart."
             isError = false
             return true
         } catch {
@@ -253,11 +269,40 @@ final class GatewayConnectionModel: ObservableObject {
     func removeSavedConnection() {
         do {
             try store.remove(draft)
+            draft = store.selected
+            tokenDraft = ""
             message = "Saved connection removed."
             isError = false
         } catch {
             message = error.localizedDescription
             isError = true
+        }
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        do {
+            draft = try store.setEnabled(draft, enabled: enabled)
+            message =
+                enabled
+                ? "Gateway enabled. Check its connection in Chats." : "Gateway disconnected. Its settings are saved."
+            isError = false
+        } catch {
+            message = DockModel.safeUserDiagnostic(error.localizedDescription)
+            isError = true
+        }
+    }
+
+    func makeMain() -> Bool {
+        do {
+            try store.makeMain(draft)
+            draft = store.selected
+            message = "Main gateway saved. Your other enabled gateways will reconnect."
+            isError = false
+            return true
+        } catch {
+            message = DockModel.safeUserDiagnostic(error.localizedDescription)
+            isError = true
+            return false
         }
     }
 }

@@ -9,7 +9,7 @@ extension DockModel {
     /// The app delegate owns terminal cleanup. Relying on `HermesGateway`'s
     /// deinitializer leaves its child `hermes serve` process running when
     /// AppKit tears down the application without releasing the model first.
-    func shutdown() {
+    func shutdown(closingTerminals: [Task<Void, Never>] = []) {
         guard !hasShutDown else { return }
         hasShutDown = true
         cancelLiveTranscriptRetention()
@@ -41,7 +41,22 @@ extension DockModel {
         for pending in pendingSessionSends { cleanupImageAttachments(pending.snapshot.images) }
         pendingSessionSends.removeAll()
         sessionStopAttempts.removeAll()
-        gateway?.close()
+        if closingTerminals.isEmpty {
+            gateway?.shutdown()
+        } else {
+            // Keep the authenticated transport alive briefly to close SSH-independent host terminals.
+            let deadline = Task { [gateway] in
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                for closing in closingTerminals { closing.cancel() }
+                gateway?.shutdown()
+            }
+            Task { [gateway] in
+                for closing in closingTerminals { await closing.value }
+                guard !deadline.isCancelled else { return }
+                deadline.cancel()
+                gateway?.shutdown()
+            }
+        }
         detachInFlightBotActivities(as: .canceled)
         botActivityWriter.flush()
         if let trailing = agentStateCacheTrailingTask {

@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension DockPopover {
-    func chatScroll(trailingContentInset: CGFloat) -> some View {
+    func chatScroll(trailingContentInset: CGFloat, centersWelcome: Bool) -> some View {
         let conversation = model
         return ConversationTranscriptView(
             model: conversation, controlCenter: controlCenter, botMode: botMode,
@@ -15,7 +15,7 @@ extension DockPopover {
             selectedChatImage: $selectedChatImage, trailingContentInset: trailingContentInset,
             latestJumpRequest: sessionRailReplyRequest,
             // The welcome layer in ConversationComposerLayout animates the empty-chat orb.
-            animatesEmptyState: false
+            animatesEmptyState: !centersWelcome
         ).equatable()
             .environment(\.sessionPreviewWorkspace, WorkspaceIdentity.session(conversation))
             .environment(

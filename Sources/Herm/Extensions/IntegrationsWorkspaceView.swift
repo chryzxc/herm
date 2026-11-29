@@ -2,6 +2,7 @@ import SwiftUI
 
 struct IntegrationsWorkspaceView: View {
     @ObservedObject var state: IntegrationsWorkspaceState
+    var gatewayPicker: GatewayPagePicker?
 
     var body: some View {
         DockExpandedPage(
@@ -19,7 +20,11 @@ struct IntegrationsWorkspaceView: View {
         }
         .dockFont(.body)
         .task(id: state.category) { await state.load() }
-        .task { state.profiles = await BotService(client: state.workflow.client).rosterList().bots }
+        .task {
+            let profiles = await BotService(client: state.workflow.client).rosterList().bots
+            guard !Task.isCancelled else { return }
+            state.profiles = profiles
+        }
         .onDisappear { state.close() }
         .confirmationDialog("Discard unsaved integration changes?", isPresented: $state.showsLeaveConfirmation) {
             Button("Keep editing", role: .cancel) { state.keepEditing() }
@@ -31,6 +36,7 @@ struct IntegrationsWorkspaceView: View {
 
     private var headerActions: some View {
         HStack(spacing: 8) {
+            if let gatewayPicker { gatewayPicker.disabled(state.busy) }
             if state.category == .connectors {
                 Text("Account connections").dockFont(.body).foregroundStyle(Color.dockSecondaryText)
             } else {

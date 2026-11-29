@@ -25,12 +25,7 @@ struct GroupRoomSetup {
         var setup = self
         while let invite = setup.remaining.first, isCurrent() {
             do {
-                _ = try await client.request(
-                    HermesFeatureIDs.ID.groupsPeerRegister.rawValue,
-                    params: [
-                        "room_id": roomID, "member_id": invite.memberID, "target_url": invite.endpointURL,
-                        "target_profile": invite.targetProfile, "grant": invite.grant, "catalog": invite.catalog,
-                    ])
+                try await HermesControlRPC(client: client).registerGroupPeer(invite, roomID: roomID)
                 guard isCurrent() else { return setup }
                 setup.remaining.removeFirst()
             } catch {

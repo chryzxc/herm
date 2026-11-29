@@ -1,6 +1,37 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
+
+struct QuotaWorkspaceLayout: Equatable, Sendable {
+    static let cardInset: CGFloat = 14
+    static let windowGap: CGFloat = 24
+    private static let minimumWindowWidth: CGFloat = 240
+
+    let stacksOverview: Bool
+    private let singleCardCapacity: Int
+    private let pairedCardCapacity: Int
+
+    init(width: CGFloat) {
+        stacksOverview = width < 700
+        singleCardCapacity = Self.windowCapacity(cardWidth: width)
+        pairedCardCapacity = Self.windowCapacity(cardWidth: (width - DockSpacing.group) / 2)
+    }
+
+    func combinedProviderColumns(count: Int) -> Int {
+        // Pair cards only when each can still fit two of its own windows.
+        pairedCardCapacity >= 2 && count > 1 ? 2 : 1
+    }
+
+    func windowColumns(count: Int, providerColumns: Int) -> Int {
+        min(count, providerColumns == 2 ? pairedCardCapacity : singleCardCapacity)
+    }
+
+    private static func windowCapacity(cardWidth: CGFloat) -> Int {
+        let contentWidth = cardWidth - 2 * cardInset
+        return max(1, Int((contentWidth + windowGap) / (minimumWindowWidth + windowGap)))
+    }
+}
 
 /// The fullscreen Quota destination: an overview of the whole provider pool,
 /// then one signage card per connected provider, then providers that can be
@@ -8,6 +39,35 @@ import UniformTypeIdentifiers
 /// except the forecasts that `QuotaForecasting` labels as such.
 struct QuotaWorkspaceView: View {
     @ObservedObject var control: ControlCenterModel
+    var combinedSources: [GatewayReportSource] = []
+    var onSelectGateway: (String) -> Void = { _ in }
+    @State private var layout = QuotaWorkspaceLayout(width: 0)
+    @State private var quotaByGateway: [String: [ProviderQuotaSnapshot]] = [:]
+    @State private var refreshByGateway: [String: ProjectionRefreshState] = [:]
+
+    private var combined: Bool { combinedSources.count > 1 }
+    private var rows: [QuotaGatewayReading] {
+        combinedSources.flatMap { source in
+            (quotaByGateway[source.id] ?? source.control.providerQuotas).map {
+                QuotaGatewayReading(
+                    gatewayID: source.id, gatewayName: source.name, snapshot: $0, isLocalGateway: source.option.isLocal)
+            }
+        }
+    }
+    private var combinedRefreshStates: [ProjectionRefreshState] {
+        combinedSources.compactMap { refreshByGateway[$0.id] ?? $0.control.refreshState(for: "provider.quota") }
+    }
+    private var isRefreshing: Bool {
+        combined ? combinedRefreshStates.contains(where: \.isRefreshing) : refreshState?.isRefreshing == true
+    }
+
+    private func refreshQuotas() {
+        if combined {
+            for source in combinedSources { source.control.refreshProviderQuota() }
+        } else {
+            control.refreshProviderQuota()
+        }
+    }
     @AppStorage("dock.quota.autoRefreshMinutes") private var autoRefreshMinutes = 0
     @AppStorage(QuotaRailRing.preferenceKey) private var showsQuotaRings = QuotaRailRing.defaultShown
     @AppStorage(ChatQuotaSettingsKey.chip) private var showsQuotaChip = true
@@ -15,6 +75,7 @@ struct QuotaWorkspaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var connectTarget: QuotaProviderDescriptor?
     @State private var addingPoolAccount = false
+    @State private var gatewayForNewAccount: GatewayReportSource?
     @State private var showsPoolRotation = false
     @State private var signInSlug: String?
     @State private var renamingProviderID: String?
@@ -33,9 +94,12 @@ struct QuotaWorkspaceView: View {
     private var refreshState: ProjectionRefreshState? { control.refreshState(for: "provider.quota") }
 
     /// The user's drag-and-drop order, shared with the notch Quota tab.
-    private var connectedSnapshots: [ProviderQuotaSnapshot] { control.providerQuotas }
+    private var connectedSnapshots: [ProviderQuotaSnapshot] {
+        combined ? rows.map(\.summarySnapshot) : control.providerQuotas
+    }
 
     private var availableDescriptors: [QuotaProviderDescriptor] {
+        guard !combined else { return [] }
         let connectedIDs = control.providerQuotas.map(\.provider)
         return QuotaProviderCatalog.all.filter { descriptor in
             control.isRegisteredInSettings(descriptor)
@@ -43,7 +107,7 @@ struct QuotaWorkspaceView: View {
         }
     }
 
-    private var canReorder: Bool { control.providerQuotas.count > 1 }
+    private var canReorder: Bool { !combined && control.providerQuotas.count > 1 }
 
     var body: some View {
         let connected = connectedSnapshots
@@ -52,7 +116,7 @@ struct QuotaWorkspaceView: View {
         VStack(alignment: .leading, spacing: 16) {
             toolbar
 
-            if refreshState?.isRefreshing == true && control.providerQuotas.isEmpty {
+            if isRefreshing && connected.isEmpty {
                 compactMessage(
                     title: "Reading provider quota…",
                     detail: "Each connected provider is asked for its current windows.")
@@ -62,7 +126,9 @@ struct QuotaWorkspaceView: View {
                         if connected.isEmpty {
                             compactMessage(
                                 title: "No provider quota yet",
-                                detail: "Connect a provider below to see its remaining capacity and reset windows."
+                                detail: combined
+                                    ? "Add an account to a gateway to see its remaining capacity and reset windows."
+                                    : "Connect a provider below to see its remaining capacity and reset windows."
                             )
                         } else {
                             overview(connected, now: context.date)
@@ -76,7 +142,16 @@ struct QuotaWorkspaceView: View {
                 }
             }
 
-            if let state = refreshState, let error = state.error {
+            if combined {
+                ForEach(combinedSources) { source in
+                    if let state = refreshByGateway[source.id], let error = state.error {
+                        Text("\(source.name) · \(state.isStale ? "Showing last successful data. " : "")\(error)")
+                            .dockFont(.metadata)
+                            .foregroundStyle(Color.dockWarning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } else if let state = refreshState, let error = state.error {
                 Text(state.isStale ? "Showing last successful data. \(error)" : error)
                     .dockFont(.metadata)
                     .foregroundStyle(Color.dockWarning)
@@ -85,10 +160,18 @@ struct QuotaWorkspaceView: View {
         }
         .dockPadding(.top, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: QuotaWorkspaceLayout.self) {
+            QuotaWorkspaceLayout(width: $0.size.width)
+        } action: {
+            layout = $0
+        }
         .dockSheet(item: $connectTarget) { descriptor in
             ProviderConnectSheet(descriptor: descriptor, control: control)
         }
         .dockSheet(isPresented: $addingPoolAccount) { AddPoolAccountSheet(control: control) }
+        .dockSheet(item: $gatewayForNewAccount) { source in
+            AddPoolAccountSheet(control: source.control)
+        }
         .dockSheet(isPresented: $showsPoolRotation) {
             DockModal(
                 title: "Account rotation",
@@ -117,8 +200,24 @@ struct QuotaWorkspaceView: View {
                 })
         }
         .task(id: autoRefreshMinutes) { await runAutoRefresh() }
-        .task { try? await control.loadHermesProviderRows() }
-        .task { await control.configEditor.load() }  // rotation strategy for the credential menu
+        .onReceive(
+            Publishers.MergeMany(
+                combinedSources.map { source in
+                    source.control.$providerQuotas.map { (source.id, $0) }
+                })
+        ) { id, readings in
+            if quotaByGateway[id] != readings { quotaByGateway[id] = readings }
+        }
+        .onReceive(
+            Publishers.MergeMany(
+                combinedSources.map { source in
+                    source.control.$projectionRefreshStates.map { (source.id, $0["provider.quota"]) }
+                })
+        ) { id, state in
+            if refreshByGateway[id] != state { refreshByGateway[id] = state }
+        }
+        .task { if !combined { try? await control.loadHermesProviderRows() } }
+        .task { if !combined { await control.configEditor.load() } }  // rotation strategy for the credential menu
         .confirmationDialog(
             "Disconnect \(disconnectCandidate?.displayName ?? "provider")?",
             isPresented: Binding(get: { disconnectCandidate != nil }, set: { if !$0 { disconnectCandidate = nil } }),
@@ -161,7 +260,7 @@ struct QuotaWorkspaceView: View {
     private func disconnect(_ descriptor: QuotaProviderDescriptor) {
         // Herm's own stored key outranks Hermes' .env, so clear it too or the
         // provider keeps reporting after a Hermes disconnect.
-        if GatewayConnectionStore.isLocalBackend, let storageKey = descriptor.storageKey {
+        if control.usesMacSources, let storageKey = descriptor.storageKey {
             ProviderKeyStore().save(nil, storageKey: storageKey)
         }
         control.forgetQuota(for: descriptor.id)
@@ -197,6 +296,7 @@ struct QuotaWorkspaceView: View {
                 toolbarActions
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .dockPadding(.bottom, DockSpacing.group)
         .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
     }
@@ -205,9 +305,10 @@ struct QuotaWorkspaceView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(
                 QuotaWorkspacePresentation.overviewSentence(
-                    providerCount: control.providerQuotas.count + availableDescriptors.count,
-                    connectedCount: control.providerQuotas.count,
-                    attentionCount: control.providerQuotas.filter(QuotaWorkspacePresentation.needsAttention).count
+                    providerCount: connectedSnapshots.count + availableDescriptors.count,
+                    connectedCount: connectedSnapshots.count,
+                    attentionCount: connectedSnapshots.filter(QuotaWorkspacePresentation.needsAttention).count,
+                    showsAvailability: !combined
                 )
             )
             .dockFont(.control, weight: .medium)
@@ -229,13 +330,18 @@ struct QuotaWorkspaceView: View {
             } else if let peakSyncError {
                 Text(peakSyncError).foregroundStyle(Color.dockWarning).help(peakSyncError)
             } else {
+                let lastSuccess =
+                    combined ? combinedRefreshStates.compactMap(\.lastSuccess).min() : refreshState?.lastSuccess
                 let updated =
-                    refreshState?.lastSuccess.map { "Updated \($0.formatted(.dateTime.hour().minute()))" }
+                    lastSuccess.map { "Updated \($0.formatted(.dateTime.hour().minute()))" }
                     ?? "Not updated yet"
                 let cadence =
                     autoRefreshMinutes == 0 ? "" : " · refreshes every \(Self.autoRefreshShort(autoRefreshMinutes))"
                 Text(updated + cadence)
-                    .foregroundStyle(refreshState?.isStale == true ? Color.dockWarning : Color.dockMetadataText)
+                    .foregroundStyle(
+                        (combined ? combinedRefreshStates.contains(where: \.isStale) : refreshState?.isStale == true)
+                            ? Color.dockWarning : Color.dockMetadataText
+                    )
                     .help(
                         refreshState?.isStale == true
                             ? "The last refresh failed; figures are from this time." : "Last successful provider read")
@@ -252,17 +358,31 @@ struct QuotaWorkspaceView: View {
         HStack(spacing: DockSpacing.tight) {
             DockIconButton(
                 icon: .arrowsClockwise,
-                label: refreshState?.isRefreshing == true ? "Refreshing provider quota" : "Refresh provider quota",
-                isBusy: refreshState?.isRefreshing == true,
+                label: isRefreshing ? "Refreshing provider quota" : "Refresh provider quota",
+                isBusy: isRefreshing,
                 style: DockThemePalette(theme: DockThemeRuntime.current)
-            ) { control.refreshProviderQuota() }
+            ) { refreshQuotas() }
 
             quotaOptionsMenu
 
-            syncPeakButton
-                .dockPadding(.leading, DockSpacing.tight)
+            if !combined && control.usesMacSources {
+                syncPeakButton.dockPadding(.leading, DockSpacing.tight)
+            }
 
-            addAccountButton
+            if combined {
+                DockMenu {
+                    ForEach(combinedSources) { source in
+                        Button(source.name) { gatewayForNewAccount = source }
+                    }
+                } label: {
+                    DockIconLabel("Add account", icon: .plus)
+                }
+                .buttonStyle(.dockPrimary)
+                .fixedSize()
+                .accessibilityLabel("Add account")
+            } else {
+                addAccountButton
+            }
         }
         .fixedSize()
     }
@@ -306,9 +426,11 @@ struct QuotaWorkspaceView: View {
                     }
                 }
             }
-            Divider()
-            Button("Account rotation…", icon: .gear) { showsPoolRotation = true }
-                .help("Choose a rotation strategy for each Hermes credential pool.")
+            if !combined {
+                Divider()
+                Button("Account rotation…", icon: .gear) { showsPoolRotation = true }
+                    .help("Choose a rotation strategy for each Hermes credential pool.")
+            }
         } label: {
             DockIconButtonLabel(icon: .slidersHorizontal)
         }
@@ -348,9 +470,7 @@ struct QuotaWorkspaceView: View {
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(autoRefreshMinutes * 60))
             guard !Task.isCancelled else { return }
-            if refreshState?.isRefreshing != true {
-                control.refreshProviderQuota()
-            }
+            if !isRefreshing { refreshQuotas() }
         }
     }
 
@@ -386,7 +506,7 @@ struct QuotaWorkspaceView: View {
                 Text("Every connected provider has headroom")
             } else {
                 DockChipFlow(spacing: 8, hugsContent: true) {
-                    ForEach(attention, id: \.provider) { overviewProvider($0) }
+                    ForEach(Array(attention.enumerated()), id: \.offset) { _, snapshot in overviewProvider(snapshot) }
                 }
             }
         }
@@ -409,31 +529,25 @@ struct QuotaWorkspaceView: View {
             }
         }
 
-        // Three columns when there is room, stacked rows on narrow windows.
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 0) {
-                headroom
-                overviewDivider
-                needsAttention
-                overviewDivider
-                nextReset
-            }
-            .frame(minWidth: 620)
-            VStack(alignment: .leading, spacing: 0) {
-                headroom
-                Color.dockBorderLight.frame(height: DockLayout.hairline).dockPadding(.horizontal, 12)
-                needsAttention
-                Color.dockBorderLight.frame(height: DockLayout.hairline).dockPadding(.horizontal, 12)
-                nextReset
-            }
+        let stacked = layout.stacksOverview
+        let flow =
+            stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 0))
+        return flow {
+            headroom
+            overviewDivider(stacked: stacked)
+            needsAttention
+            overviewDivider(stacked: stacked)
+            nextReset
         }
         .dockCard(padding: 0)
     }
 
-    private var overviewDivider: some View {
+    private func overviewDivider(stacked: Bool) -> some View {
         Color.dockBorderLight
-            .frame(width: DockLayout.hairline)
-            .dockPadding(.vertical, 12)
+            .frame(width: stacked ? nil : DockLayout.hairline, height: stacked ? DockLayout.hairline : nil)
+            .dockPadding(stacked ? .horizontal : .vertical, DockSpacing.group)
     }
 
     private func overviewProvider(_ snapshot: ProviderQuotaSnapshot, details: [String] = []) -> some View {
@@ -453,7 +567,7 @@ struct QuotaWorkspaceView: View {
             detail()
                 .dockFont(.metadata)
                 .foregroundStyle(Color.dockMetadataText)
-                .lineLimit(1)
+                .lineLimit(2)
                 .truncationMode(.tail)
         }
         .dockPadding(14)
@@ -468,29 +582,43 @@ struct QuotaWorkspaceView: View {
         VStack(alignment: .leading, spacing: 10) {
             DockSectionLabel(title: "Connected", count: snapshots.count)
                 .dockPadding(.top, 4)
-            ForEach(snapshots, id: \.provider) { snapshot in
-                providerCard(snapshot, now: now)
-                    .onDrop(
-                        of: [UTType.text],
-                        delegate: QuotaReorderDropDelegate(
-                            targetID: snapshot.provider,
-                            isEnabled: canReorder,
-                            draggingID: $draggingProviderID,
-                            move: { control.moveProviderQuota($0, to: $1) }
+            if combined {
+                let columns = layout.combinedProviderColumns(count: snapshots.count)
+                LazyVGrid(
+                    columns: Array(
+                        repeating: GridItem(.flexible(), spacing: DockSpacing.group, alignment: .top), count: columns),
+                    spacing: DockSpacing.group
+                ) {
+                    ForEach(rows) { row in
+                        providerCard(row.snapshot, now: now, gateway: row, providerColumns: columns)
+                    }
+                }
+            } else {
+                ForEach(snapshots, id: \.provider) { snapshot in
+                    providerCard(snapshot, now: now)
+                        .onDrop(
+                            of: [UTType.text],
+                            delegate: QuotaReorderDropDelegate(
+                                targetID: snapshot.provider,
+                                isEnabled: canReorder,
+                                draggingID: $draggingProviderID,
+                                move: { control.moveProviderQuota($0, to: $1) }
+                            )
                         )
-                    )
+                }
             }
         }
         .animation(reduceMotion ? nil : .dockEase(duration: 0.2), value: snapshots.map(\.provider))
     }
 
-    private func providerCard(_ snapshot: ProviderQuotaSnapshot, now: Date) -> some View {
+    private func providerCard(
+        _ snapshot: ProviderQuotaSnapshot, now: Date, gateway: QuotaGatewayReading? = nil, providerColumns: Int = 1
+    ) -> some View {
         let health = QuotaWorkspacePresentation.worstThreshold(snapshot)
 
         return VStack(alignment: .leading, spacing: 14) {
-            providerHeader(snapshot, health: health)
-
-            peakStatusLine(snapshot.provider, now: now)
+            providerHeader(snapshot, health: health, gateway: gateway)
+            if gateway == nil { peakStatusLine(snapshot.provider, now: now) }
 
             if snapshot.windows.isEmpty {
                 Text(
@@ -502,7 +630,9 @@ struct QuotaWorkspaceView: View {
                 .foregroundStyle(Color.dockSecondaryText)
             } else {
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 240), spacing: 24, alignment: .top)],
+                    columns: Array(
+                        repeating: GridItem(.flexible(), spacing: QuotaWorkspaceLayout.windowGap, alignment: .top),
+                        count: layout.windowColumns(count: snapshot.windows.count, providerColumns: providerColumns)),
                     alignment: .leading,
                     spacing: 16
                 ) {
@@ -512,11 +642,13 @@ struct QuotaWorkspaceView: View {
                 }
             }
         }
-        .dockCard(padding: 14)
-        .contextMenu { providerActions(snapshot) }
+        .dockCard(padding: QuotaWorkspaceLayout.cardInset)
+        .contextMenu { if gateway == nil { providerActions(snapshot) } }
     }
 
-    private func providerHeader(_ snapshot: ProviderQuotaSnapshot, health: ProviderQuotaThreshold) -> some View {
+    private func providerHeader(
+        _ snapshot: ProviderQuotaSnapshot, health: ProviderQuotaThreshold, gateway: QuotaGatewayReading?
+    ) -> some View {
         HStack(spacing: 10) {
             if canReorder {
                 dragHandle(snapshot)
@@ -525,7 +657,13 @@ struct QuotaWorkspaceView: View {
             ProviderMarkBadge(mark: Self.mark(for: snapshot), size: 26)
 
             VStack(alignment: .leading, spacing: 2) {
-                if renamingProviderID == snapshot.provider {
+                if let gateway {
+                    Text(snapshot.displayName)
+                        .dockFont(.navigation, weight: .semibold)
+                        .foregroundStyle(Color.dockPrimaryText)
+                        .lineLimit(1)
+                    GatewaySessionPill(name: gateway.gatewayName, isLocal: gateway.isLocalGateway)
+                } else if renamingProviderID == snapshot.provider {
                     renameField(snapshot)
                 } else {
                     Text(snapshot.displayName)
@@ -535,14 +673,14 @@ struct QuotaWorkspaceView: View {
                         .onTapGesture(count: 2) { beginRename(snapshot) }
                         .help("Double-click to rename")
                 }
-                if let error = control.providerQuotaActionErrors[snapshot.provider] {
+                if gateway == nil, let error = control.providerQuotaActionErrors[snapshot.provider] {
                     Text(error)
                         .dockFont(.metadata)
                         .foregroundStyle(Color.dockWarning)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .help(error)
-                } else if let metadata = metadataLine(snapshot) {
+                } else if gateway == nil, let metadata = metadataLine(snapshot) {
                     Text(metadata)
                         .dockFont(.metadata)
                         .foregroundStyle(Color.dockMetadataText)
@@ -553,12 +691,13 @@ struct QuotaWorkspaceView: View {
 
             Spacer(minLength: 8)
 
-            if let credential = snapshot.hermesCredential, control.isHermesActiveCredential(credential) {
+            if gateway == nil, let credential = snapshot.hermesCredential, control.isHermesActiveCredential(credential)
+            {
                 QuotaHealthPill(text: "Active", color: .dockAccent)
                     .help("Hermes picks this account for the next request (hermes auth list marks it ←).")
             }
 
-            if control.isQuotaOnly(snapshot) {
+            if gateway == nil && control.isQuotaOnly(snapshot) {
                 QuotaHealthPill(text: "Quota only", color: .dockMetadataText)
                     .help("Not a Hermes provider. Herm only reads its quota; it isn't in Settings → Providers.")
             }
@@ -567,7 +706,11 @@ struct QuotaWorkspaceView: View {
                 QuotaHealthPill(text: label, color: Self.color(for: health))
             }
 
-            if control.isActionPending(ControlCenterModel.hermesCredentialRemovalActionID(snapshot.provider))
+            if let gateway {
+                Button("Manage") { onSelectGateway(gateway.gatewayID) }
+                    .buttonStyle(.dockSecondary)
+                    .accessibilityLabel("Manage \(snapshot.displayName) on \(gateway.gatewayName)")
+            } else if control.isActionPending(ControlCenterModel.hermesCredentialRemovalActionID(snapshot.provider))
                 || control.isActionPending(ControlCenterModel.hermesCredentialPrimaryActionID(snapshot.provider))
             {
                 DockLoadingIndicator()
@@ -1093,12 +1236,16 @@ struct QuotaWorkspacePresentation {
         return restHours == 0 ? "\(days)d" : "\(days)d \(restHours)h"
     }
 
-    static func overviewSentence(providerCount: Int, connectedCount: Int, attentionCount: Int) -> String {
-        let availableCount = max(0, providerCount - connectedCount)
+    static func overviewSentence(
+        providerCount: Int, connectedCount: Int, attentionCount: Int, showsAvailability: Bool = true
+    ) -> String {
         let connected = connectedCount == 1 ? "1 connected" : "\(connectedCount) connected"
         let attention = attentionCount == 1 ? "1 needs attention" : "\(attentionCount) need attention"
+        let summary = "\(connected) · \(attention)"
+        guard showsAvailability else { return summary }
+        let availableCount = max(0, providerCount - connectedCount)
         let available = availableCount == 1 ? "1 available to connect" : "\(availableCount) available to connect"
-        return "\(connected) · \(attention) · \(available)"
+        return "\(summary) · \(available)"
     }
 }
 
@@ -1219,5 +1366,25 @@ struct QuotaWindowCell: View {
                 .foregroundStyle(color)
                 .lineLimit(1)
         }
+    }
+}
+
+struct QuotaGatewayReading: Identifiable {
+    struct ID: Hashable {
+        let gateway: String
+        let provider: String
+    }
+
+    let gatewayID: String
+    let gatewayName: String
+    let snapshot: ProviderQuotaSnapshot
+    var isLocalGateway = false
+
+    var id: ID { ID(gateway: gatewayID, provider: snapshot.provider) }
+    var summarySnapshot: ProviderQuotaSnapshot {
+        ProviderQuotaSnapshot(
+            provider: snapshot.provider, displayName: snapshot.displayName + " · " + gatewayName,
+            model: snapshot.model, updatedAt: snapshot.updatedAt, windows: snapshot.windows,
+            safeDetail: snapshot.safeDetail, hermesCredential: snapshot.hermesCredential)
     }
 }

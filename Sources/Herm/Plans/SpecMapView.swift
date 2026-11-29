@@ -43,7 +43,7 @@ struct SpecMapOverlay: Equatable {
 struct SpecMapActions {
     var reveal: (SpecMapNode) -> Void = { _ in }
     var comment: (SpecMapNode) -> Void = { _ in }
-    var send: ([SpecMapNode]) -> Void = { _ in }
+    var send: ([SpecMapNode], BotChatChoice?) -> Void = { _, _ in }
     var openNote: (UUID) -> Void = { _ in }
     var seen: (SpecMapNode) -> Void = { _ in }
     var openFile: (URL) -> Void = { _ in }
@@ -227,9 +227,9 @@ struct SpecMapView: View, Equatable {
             close()
             actions.comment($0)
         }
-        result.send = {
+        result.send = { nodes, destination in
             close()
-            actions.send($0)
+            actions.send(nodes, destination)
         }
         result.openNote = {
             close()
@@ -499,13 +499,12 @@ struct SpecMapView: View, Equatable {
             Button("Clear") { picked = [] }
                 .buttonStyle(.dockSecondary)
                 .help("Clear the multi-selection. ⌘-click steps to pick them again.")
-            Button {
-                actions.send(orderedNodes.filter { picked.contains($0.id) })
+            SendToChatButton { destination in
+                actions.send(orderedNodes.filter { picked.contains($0.id) }, destination)
                 picked = []
             } label: {
                 DockIconLabel("Send \(picked.count) to chat", icon: .paperPlaneTilt)
             }
-            .buttonStyle(.dockPrimary)
             .help(
                 "Add the selected steps to the chat composer as one context chip, so you can ask Hermes about them together. Nothing is sent until you send."
             )
@@ -1239,8 +1238,8 @@ struct SpecMapView: View, Equatable {
                     help:
                         "Switch to Document and open a note on this step’s title. Notes collect as a review you send to Hermes."
                 ) { actions.comment(node) }
-                Button {
-                    actions.send([node])
+                SendToChatButton { destination in
+                    actions.send([node], destination)
                 } label: {
                     // 13pt to match the outlined icon actions beside it.
                     HStack(spacing: 5) {
@@ -1248,7 +1247,6 @@ struct SpecMapView: View, Equatable {
                         Text("Send to chat")
                     }
                 }
-                .buttonStyle(.dockPrimary)
                 .fixedSize()
                 .help(
                     "Add this step and its notes to the chat composer as a context chip, so you can ask Hermes to work on it. Nothing is sent until you send."

@@ -101,6 +101,8 @@ final class DockModel: ObservableObject {
     var pinnedMessageUIDs: Set<String> = []
     var pinnedMessageRowIDs: Set<Int> = []
     @Published var messagePinsSupported = false
+    /// A bookmark can open a detached or split conversation before its transcript mounts.
+    let sidebarMessageJump = CurrentValueSubject<UUID?, Never>(nil)
     let messagePinStore: MessagePinStore
     @Published var isLoadingMessagePins = false
     @Published var updatingMessagePinRowID: Int?
@@ -538,6 +540,17 @@ final class DockModel: ObservableObject {
     @Published var defaultBotName: String?
 
     let gateway: HermesGateway?
+    let secondaryGatewaySettings: GatewayConnectionSettings?
+    let sidebarSessionSeenStore: SidebarSessionSeenStore
+    var gatewaySettings: GatewayConnectionSettings {
+        secondaryGatewaySettings ?? GatewayConnectionStore.backendSettings
+    }
+    var sharesMacWorkspace: Bool { gatewaySettings.mode == .local }
+
+    func workspaceIdentity(profileID: String?, sessionID: String?) -> String {
+        WorkspaceIdentity.session(
+            profileID: profileID, sessionID: sessionID, gatewayID: secondaryGatewaySettings?.id)
+    }
     var focusProjectedSession: ((HermesSession, String?) -> Bool)?
     var richGenerationContextProvider: ((QuickDestination) -> RichGenerationContext)?
     let sessionRPCClient: HermesRPCClientProtocol
@@ -708,7 +721,7 @@ final class DockModel: ObservableObject {
         {
             return cached.value
         }
-        let value = WorkspaceIdentity.session(profileID: sessionProfileID, sessionID: owner)
+        let value = workspaceIdentity(profileID: sessionProfileID, sessionID: owner)
         cachedTranscriptPresentationID = (sessionProfileID, owner, value)
         return value
     }
@@ -891,12 +904,17 @@ final class DockModel: ObservableObject {
         refreshesSessionIndexFromEvents: Bool = true,
         sessionTranscriptCache: SessionTranscriptCache? = nil,
         voiceTimers: VoiceTimerBoard? = nil,
-        voiceCapture: VoiceCaptureCoordinator? = nil
+        voiceCapture: VoiceCaptureCoordinator? = nil,
+        secondaryGatewaySettings: GatewayConnectionSettings? = nil,
+        sidebarSessionSeenStore: SidebarSessionSeenStore? = nil,
+        messagePinStore: MessagePinStore? = nil
     ) {
         let agentStateStore = SessionAgentStateStore(fileURL: sessionAgentStateFileURL)
-        self.messagePinStore = MessagePinStore(
-            fileURL: sessionAgentStateFileURL?.deletingLastPathComponent()
-                .appendingPathComponent("message-pins-v1.json"))
+        self.messagePinStore =
+            messagePinStore
+            ?? MessagePinStore(
+                fileURL: sessionAgentStateFileURL?.deletingLastPathComponent()
+                    .appendingPathComponent("message-pins-v1.json"))
         self.agentStateStore = agentStateStore
         self.agentStateWriter = SessionAgentStateWriter(store: agentStateStore)
         self.agentStateBySessionID = loadArchives ? agentStateStore.load() : [:]
@@ -907,6 +925,10 @@ final class DockModel: ObservableObject {
         self.defaults = defaults
         self.voiceTimers = voiceTimers ?? VoiceTimerBoard()
         self.voiceCapture = voiceCapture ?? VoiceCaptureCoordinator()
+        self.secondaryGatewaySettings = secondaryGatewaySettings
+        self.sidebarSessionSeenStore =
+            sidebarSessionSeenStore
+            ?? (secondaryGatewaySettings == nil ? .shared : SidebarSessionSeenStore(defaults: defaults))
         self.refreshesSessionIndexFromEvents = refreshesSessionIndexFromEvents
         self.sessionTranscriptCache = sessionTranscriptCache ?? SessionTranscriptCache()
         self.ownsSessionTranscriptCache = sessionTranscriptCache == nil
@@ -923,13 +945,13 @@ final class DockModel: ObservableObject {
             self.gateway = nil
             client = rpcClient
         } else {
-            let gateway = HermesGateway()
+            let gateway = HermesGateway(connectionSettings: secondaryGatewaySettings)
             self.gateway = gateway
             client = gateway
         }
         self.interruptRPC = HermesControlRPC(client: client)
         self.sessionRPCClient = client
-        if !GatewayConnectionStore.isLocalBackend {
+        if secondaryGatewaySettings != nil || !GatewayConnectionStore.isLocalBackend {
             runtimeConfigurationRefresh = HermesRuntimeConfigurationRefresh(reader: { _ in
                 await HermesRuntimeInspector.inspectRemote(fetch: client.fetchHTTP)
             })
@@ -958,7 +980,7 @@ final class DockModel: ObservableObject {
                 if gateway.isLocal { HermesBundledPlugins.ensure(client: gateway) }
             } else if !connected, wasConnected {
                 gatewayReplayTask?.cancel()
-                DeveloperWorkflowModel.shared.turnBaselines.removeAll()
+                if secondaryGatewaySettings == nil { DeveloperWorkflowModel.shared.turnBaselines.removeAll() }
             }
         }
     }
@@ -968,8 +990,10 @@ final class DockModel: ObservableObject {
             .sink { [weak self] notification in
                 let changedURL = notification.object as? URL
                 MainActor.assumeIsolated {
-                    let settings = GatewayConnectionStore.shared.launchSettings
-                    guard let self, settings.authentication == .signIn, let changedURL,
+                    guard let self, let changedURL else { return }
+                    let settings = self.secondaryGatewaySettings ?? GatewayConnectionStore.shared.launchSettings
+                    guard settings.mode == .remote || settings.mode == .cloud,
+                        settings.authentication == .signIn || self.secondaryGatewaySettings != nil,
                         (try? GatewayConnectionSettings.normalizedURL(settings.remoteURL)) == changedURL
                             || (settings.mode == .cloud && changedURL == GatewayWebAuthentication.portalURL)
                     else {
@@ -979,6 +1003,7 @@ final class DockModel: ObservableObject {
                     // The connection owner reopens the socket for all its projections.
                     if let gateway = self.gateway {
                         gateway.close()
+                        if self.secondaryGatewaySettings != nil { gateway.clearStoredSessionToken() }
                         Task { try? await gateway.connect() }
                     }
                 }

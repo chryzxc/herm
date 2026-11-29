@@ -4,6 +4,14 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The selected tab, not the gateway currently hosting the window.
+struct ScopedChatToolbar {
+    let conversation: DockModel?
+    let destination: QuickDestination?
+    let gateway: SecondaryGatewayWorkspace?
+    let panes: SessionPaneStore
+}
+
 extension DockPopover {
     func sessionIdentity(style: DockThemePalette) -> some View {
         let status = model.sessionTranscriptLoadState.statusText ?? model.status.title
@@ -182,7 +190,7 @@ extension DockPopover {
     }
 
     func sessionViewMenu(includesInspector: Bool, style: DockThemePalette) -> some View {
-        DockMenu {
+        conversationActionsMenu(style: style, isPending: sessionActionPending) {
             if case .failed = model.sessionTranscriptLoadState {
                 Button("Retry loading conversation", icon: .arrowClockwise) {
                     if let panel = sessionPanes.activePanel, !panel.usesWorkspaceConversation {
@@ -209,62 +217,31 @@ extension DockPopover {
             }
             // Bots shows each Bot's main chat, which can't be pinned, renamed or hidden.
             if fullscreenSurface != .bots, let session = currentSession {
-                Button("Pop out conversation", icon: .arrowSquareOut) {
-                    ConversationWindowStore.shared.open(SessionPaneDrag(session: session).destination)
-                }
                 let pinned = isWorkspaceSessionPinned(session)
-                Button(pinned ? "Unpin conversation" : "Pin conversation", icon: pinned ? .pushPinSlash : .pushPin) {
-                    Task { await workspaceModel.toggleSessionPinned(session, isPinned: pinned) }
-                }
-                .disabled(!model.sessionActionsReady)
-                Button("Rename…", icon: .pencilSimple) {
-                    renameDraft = session.displayTitle
-                    isRenamingSession = true
-                }
-                .disabled(!model.sessionActionsReady)
-                Button(session.isHidden ? "Show in list" : "Hide from list", icon: session.isHidden ? .eye : .eyeSlash)
-                {
-                    Task { @MainActor in
-                        if await workspaceModel.setSessionHidden(session, hidden: !session.isHidden) {
-                            controlCenter.refreshProjectNavigation()
+                sessionManagementRows(
+                    pinned: pinned, hidden: session.isHidden, isReady: model.sessionActionsReady,
+                    popOut: { ConversationWindowStore.shared.open(SessionPaneDrag(session: session).destination) },
+                    pin: { Task { await workspaceModel.toggleSessionPinned(session, isPinned: pinned) } },
+                    rename: {
+                        renameDraft = session.displayTitle
+                        isRenamingSession = true
+                    },
+                    toggleVisibility: {
+                        Task { @MainActor in
+                            if await workspaceModel.setSessionHidden(session, hidden: !session.isHidden) {
+                                controlCenter.refreshProjectNavigation()
+                            }
                         }
-                    }
-                }
-                .disabled(!model.sessionActionsReady)
+                    })
                 moveToProjectMenu(session)
                 // No trailing rule when nothing follows (voice mode, inspector shown).
                 if sessionWorkspaceMode == .chat || includesInspector { Divider() }
             }
             if sessionWorkspaceMode == .chat {
-                Button(isShowingMessageSearch ? "Close message search" : "Find in conversation", icon: .magnifyingGlass)
-                {
-                    isShowingMessageSearch.toggle()
-                }
-                if model.hasNavigatorMessages {
-                    Button("Pinned messages", icon: .pushPin) { isShowingMessagePins.toggle() }
-                }
+                transcriptMenuActions(model)
             }
-            if includesInspector {
-                if sessionWorkspaceMode == .chat { Divider() }
-                Button(inspectorPanelIsVisible ? "Hide workspace" : "Show workspace", action: toggleInspectorPanel)
-            }
-        } label: {
-            DockIcon(
-                .dotsThree, size: DockLayout.toolbarIconSize,
-                color: isSessionMenuHovering ? style.primaryText : style.secondaryText
-            )
-            .opacity(sessionActionPending ? 0 : 1)
-            .overlay { if sessionActionPending { DockLoadingIndicator().controlSize(.mini) } }
-            .frame(width: 28, height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: DockLayout.controlRadius - 1, style: .continuous)
-                    .fill(isSessionMenuHovering ? style.surface4.opacity(0.7) : .clear)
-            )
-            .contentShape(Rectangle())
+            workspaceMenuAction(included: includesInspector)
         }
-        .onHover { isSessionMenuHovering = $0 }
-        .help("Conversation actions")
-        .accessibilityLabel("Conversation actions")
         .alert("Rename conversation", isPresented: $isRenamingSession) {
             TextField("Title", text: $renameDraft)
             Button("Rename") {
@@ -282,6 +259,192 @@ extension DockPopover {
             }
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    func scopedSessionViewMenu(_ scope: ScopedChatToolbar, includesInspector: Bool, style: DockThemePalette)
+        -> some View
+    {
+        let conversation = scope.conversation
+        let destination =
+            scope.destination
+            ?? conversation.flatMap { chat in
+                chat.navigationSessionID.map {
+                    QuickDestination(
+                        profileID: chat.sessionProfileID ?? chat.profileScopeID, sessionID: $0,
+                        title: chat.currentSessionTitle ?? "Session", gatewayID: chat.secondaryGatewaySettings?.id)
+                }
+            }
+        func indexedRow() -> HermesSession? {
+            destination?.session.flatMap { session in
+                if let gateway = scope.gateway { return gateway.indexedChatSession(session) }
+                return destination?.gatewayID == nil ? indexedSession(session) : nil
+            }
+        }
+        let isReady = conversation?.sessionActionsReady == true
+        let isEditable = fullscreenSurface != .bots && isReady
+        return conversationActionsMenu(
+            style: style,
+            isPending: conversation?.renamingSessionID != nil
+                || scope.gateway?.model.pinningSessionID != nil
+                || scope.gateway?.model.updatingSessionVisibilityID != nil
+        ) {
+            ScopedSessionMenuContent {
+                if let destination, let owner = scope.panes.owner(of: destination) {
+                    let row = indexedRow()
+                    let editsSession = fullscreenSurface != .bots
+                    sessionManagementRows(
+                        pinned: editsSession ? row?.isPinned : nil,
+                        hidden: editsSession ? row?.isHidden : nil, isReady: isEditable,
+                        popOut: { popOut(destination, from: scope.panes) },
+                        pin: {
+                            guard let row else { return }
+                            Task {
+                                if await owner.toggleSessionPinned(row, isPinned: row.isPinned) {
+                                    scope.gateway?.refresh()
+                                }
+                            }
+                        },
+                        rename: editsSession
+                            ? {
+                                guard let conversation, let session = row ?? destination.session else { return }
+                                renameSessionScope = WorkspaceIdentity.session(conversation)
+                                renameDraft = conversation.currentSessionTitle ?? session.displayTitle
+                                isRenamingSession = true
+                            } : nil,
+                        toggleVisibility: {
+                            guard let row else { return }
+                            Task {
+                                guard await owner.setSessionHidden(row, hidden: !row.isHidden) else { return }
+                                if let gateway = scope.gateway {
+                                    gateway.refresh()
+                                } else {
+                                    controlCenter.refreshProjectNavigation()
+                                }
+                            }
+                        })
+                    if editsSession, let conversation, let gateway = scope.gateway,
+                        let session = row ?? destination.session
+                    {
+                        gatewayProjectMenu(session, conversation: conversation, gateway: gateway)
+                    }
+                    if conversation != nil || includesInspector { Divider() }
+                }
+            }
+            if let conversation { transcriptMenuActions(conversation) }
+            workspaceMenuAction(included: includesInspector)
+        }
+        .alert("Rename conversation", isPresented: $isRenamingSession) {
+            TextField("Title", text: $renameDraft)
+            Button("Rename") {
+                let title = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let conversation, let destination, let session = indexedRow() ?? destination.session,
+                    renameSessionScope == WorkspaceIdentity.session(conversation),
+                    session.id == conversation.navigationSessionID, !title.isEmpty, title != session.title
+                else { return }
+                Task { @MainActor in
+                    guard await conversation.renameSession(session, title: title) else { return }
+                    if let id = destination.paneID {
+                        scope.panes.retitle(id, to: title)
+                        scope.gateway?.panes.retitle(id, to: title)
+                    }
+                    if let gateway = scope.gateway {
+                        gateway.refresh()
+                    } else {
+                        controlCenter.refreshProjectNavigation()
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder
+    private func gatewayProjectMenu(
+        _ session: HermesSession, conversation: DockModel, gateway: SecondaryGatewayWorkspace
+    ) -> some View {
+        let currentPath = conversation.sessionWorkspace?.cwd
+        let currentProject = gateway.project(for: session)
+        let profile = session.profileID ?? conversation.sessionProfileID ?? "default"
+        let projects = gateway.projects.filter {
+            $0.profileID == profile && $0.name.hasPrefix("/") && $0.name != currentPath
+                && $0.id != currentProject?.id
+        }
+        if !projects.isEmpty {
+            DockMenu(currentProject == nil ? "Add to project" : "Move to project", icon: .folderPlus) {
+                ForEach(projects) { project in
+                    Button(SessionNavSidebarSnapshot.projectDisplayName(project.name)) {
+                        Task {
+                            if await conversation.moveSessionToProject(session, path: project.name) {
+                                gateway.refresh()
+                            }
+                        }
+                    }
+                }
+            }
+            .disabled(!conversation.sessionActionsReady || !conversation.canMoveSessionWorkspace || session.isWorking)
+        }
+    }
+
+    @ViewBuilder
+    private func sessionManagementRows(
+        pinned: Bool?, hidden: Bool?, isReady: Bool, popOut: @escaping () -> Void,
+        pin: @escaping () -> Void, rename: (() -> Void)?, toggleVisibility: @escaping () -> Void
+    ) -> some View {
+        Button("Pop out conversation", icon: .arrowSquareOut, action: popOut)
+        if let pinned {
+            Button(
+                pinned ? "Unpin conversation" : "Pin conversation", icon: pinned ? .pushPinSlash : .pushPin,
+                action: pin
+            )
+            .disabled(!isReady)
+        }
+        if let rename { Button("Rename…", icon: .pencilSimple, action: rename).disabled(!isReady) }
+        if let hidden {
+            Button(
+                hidden ? "Show in list" : "Hide from list", icon: hidden ? .eye : .eyeSlash,
+                action: toggleVisibility
+            )
+            .disabled(!isReady)
+        }
+    }
+
+    @ViewBuilder
+    private func transcriptMenuActions(_ conversation: DockModel) -> some View {
+        Button(isShowingMessageSearch ? "Close message search" : "Find in conversation", icon: .magnifyingGlass) {
+            isShowingMessageSearch.toggle()
+        }
+        if conversation.hasNavigatorMessages {
+            Button("Pinned messages", icon: .pushPin) { isShowingMessagePins.toggle() }
+        }
+    }
+
+    @ViewBuilder
+    private func workspaceMenuAction(included: Bool) -> some View {
+        if included {
+            Button(inspectorPanelIsVisible ? "Hide workspace" : "Show workspace", action: toggleInspectorPanel)
+        }
+    }
+
+    private func conversationActionsMenu<Content: View>(
+        style: DockThemePalette, isPending: Bool, @ViewBuilder content: () -> Content
+    ) -> some View {
+        DockMenu(content: content) {
+            DockIcon(
+                .dotsThree, size: DockLayout.toolbarIconSize,
+                color: isSessionMenuHovering ? style.primaryText : style.secondaryText
+            )
+            .opacity(isPending ? 0 : 1)
+            .overlay { if isPending { DockLoadingIndicator().controlSize(.mini) } }
+            .frame(width: 28, height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: DockLayout.controlRadius - 1, style: .continuous)
+                    .fill(isSessionMenuHovering ? style.surface4.opacity(0.7) : .clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .onHover { isSessionMenuHovering = $0 }
+        .help("Conversation actions")
+        .accessibilityLabel("Conversation actions")
     }
 
     private var sessionActionPending: Bool {
@@ -383,7 +546,7 @@ extension DockPopover {
     /// The session inspector's tab strip carries its own collapse toggle.
     var inspectorHasOwnToggle: Bool {
         inspectorPanelIsVisible && !isNarrowLayout
-            && !sessionWorkspaceMode.usesContextPreview && inspectorScope == .session
+            && (gatewayChatWorkspace != nil || (!sessionWorkspaceMode.usesContextPreview && inspectorScope == .session))
     }
 
     var inspectorPanelIsVisible: Bool {
@@ -784,11 +947,11 @@ extension DockPopover {
     }
 
     @ViewBuilder
-    func conversation(trailingContentInset: CGFloat) -> some View {
+    func conversation(trailingContentInset: CGFloat, centersWelcome: Bool) -> some View {
         if speechInput.isRecording {
             voiceMode.padding(.trailing, trailingContentInset)
         } else {
-            chatScroll(trailingContentInset: trailingContentInset)
+            chatScroll(trailingContentInset: trailingContentInset, centersWelcome: centersWelcome)
         }
     }
 }
@@ -798,4 +961,10 @@ private struct SessionPickerSnapshotReader<Content: View>: View {
     @ViewBuilder let content: (SessionNavSidebarSnapshot) -> Content
 
     var body: some View { content(sidebar.snapshot) }
+}
+
+/// The gateway inventory is only read when the conversation menu is mounted.
+private struct ScopedSessionMenuContent<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
 }

@@ -247,6 +247,68 @@ final class HermesControlRPC {
         try await client.request(
             HermesFeatureIDs.ID.sessionActiveList.rawValue, params: Self.profileParams([:], profileID: profileID))
     }
+
+    /// The API listener belongs to the launch gateway, not the bot profile using it.
+    func enableGatewayAPIServer(authenticationKey: String?) async throws {
+        var body: [String: Any] = ["enabled": true]
+        if let authenticationKey { body["env"] = ["API_SERVER_KEY": authenticationKey] }
+        let result = try await client.sendHTTP("PUT", path: "/api/messaging/platforms/api_server", body: body)
+        guard result["ok"] as? Bool == true, result["platform"] as? String == "api_server" else {
+            throw HermesGateway.GatewayError.malformedResponse
+        }
+    }
+
+    func groupCapabilities(profileID: String? = nil) async throws -> [String: Any] {
+        try await client.request(
+            HermesFeatureIDs.ID.groupsCapabilities.rawValue, params: Self.profileParams([:], profileID: profileID))
+    }
+
+    func groupPeerInvite(_ slot: RemoteMemberRequest, profileID: String, supportsRenewal: Bool) async throws
+        -> [String: Any]
+    {
+        var params: [String: Any] = [
+            "profile": profileID, "room_id": slot.roomID, "home_install_id": slot.homeInstallID,
+            "authority_gateway_id": slot.homeInstallID, "authority_epoch": 1,
+            "member_id": slot.memberID, "ttl_seconds": 86_400,
+        ]
+        if supportsRenewal { params["status_ttl_seconds"] = 30 * 86_400 }
+        return try await client.request(HermesFeatureIDs.ID.groupsPeerInvite.rawValue, params: params)
+    }
+
+    func registerGroupPeer(_ invite: RemoteMemberInvite, roomID: String) async throws {
+        let catalog = invite.catalog
+        let receipt = try await client.request(
+            HermesFeatureIDs.ID.groupsPeerRegister.rawValue,
+            params: [
+                "room_id": roomID, "member_id": invite.memberID, "target_url": invite.endpointURL,
+                "target_profile": invite.targetProfile, "grant": invite.grant, "catalog": catalog,
+            ])
+        guard receipt["registered"] as? Bool == true,
+            let installation = catalog["installation_id"] as? String, !installation.isEmpty,
+            receipt["target_install_id"] as? String == installation
+        else { throw GatewayConnectionError.unavailable("Hermes could not confirm the remote bot joined.") }
+    }
+
+    func gatewayDirectory(path: String, profileID: String?) async throws -> HermesGatewayDirectory {
+        let route = try HermesGatewayFileRoutes.filePath("/api/files", path: path, profileID: profileID)
+        return try HermesGatewayDirectory(await client.fetchHTTP(route))
+    }
+
+    /// This verifies the authenticated terminal surface without launching a shell.
+    /// The ticket is scoped to one dial and is never shared across callers.
+    func gatewayHostTerminalTicket() async throws -> String {
+        let result = try await client.sendHTTP(
+            "POST", path: "/api/webapp/socket-ticket?socket=host-terminal", body: [:])
+        guard let ticket = result["ticket"] as? String, !ticket.isEmpty else {
+            throw HermesGateway.GatewayError.malformedResponse
+        }
+        return ticket
+    }
+
+    func gatewayTextFile(path: String, profileID: String?) async throws -> String {
+        let route = try HermesGatewayFileRoutes.filePath("/api/files/read", path: path, profileID: profileID)
+        return try HermesGatewayFileRoutes.textPreview(await client.fetchHTTP(route))
+    }
     func sessions(limit: Int = 50, profileID: String? = nil) async throws -> [String: Any] {
         try await client.request(
             HermesFeatureIDs.ID.sessionList.rawValue, params: Self.profileParams(["limit": limit], profileID: profileID)

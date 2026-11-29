@@ -314,13 +314,13 @@ struct SharedDiffView: View {
 
     @ViewBuilder private var noteButton: some View {
         if !notesInHeader {
-            RevisionNotesButton(store: state.revisionNotes, canSend: router?.model != nil) {
+            RevisionNotesButton(store: state.revisionNotes, canSend: router?.model != nil) { destination in
                 guard let router else { return }
-                router.attach(
+                router.attachRevisionNotes(
                     state.revisionNotes.chatContext(
                         repository: comparison?.repository ?? projectPath ?? "Captured comparison",
-                        projectPath: projectPath), to: state.owner)
-                state.notes = []
+                        projectPath: projectPath), store: state.revisionNotes, currentSession: state.owner,
+                    destination: destination)
             }
         }
     }

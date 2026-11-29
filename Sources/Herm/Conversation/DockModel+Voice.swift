@@ -115,7 +115,7 @@ extension DockModel {
         persistActiveSessionID(runtime)
         storageIDsByRuntimeID[runtime] = owner
         createdSessionProjectPaths[runtime] = expected
-        pendingWorktreeDirectories[WorkspaceIdentity.session(profileID: sessionProfileID, sessionID: owner)] = nil
+        pendingWorktreeDirectories[workspaceIdentity(profileID: sessionProfileID, sessionID: owner)] = nil
         pendingWorktreeDirectory = nil
         applySessionWorkspace(result, owner: runtime)
         return runtime
@@ -153,13 +153,16 @@ extension DockModel {
             try Task.checkCancellation()
             guard sessionResumeGeneration == generation else { throw CancellationError() }
         }
+        let creatingProfile = sessionProfileID ?? profileScopeID
         var createParams: [String: Any] = ["source": source]
-        if let profileID = profileScopeID, !profileID.isEmpty {
+        if let profileID = creatingProfile, !profileID.isEmpty {
             createParams["profile"] = profileID
         }
         if let newSessionProjectPath, !newSessionProjectPath.isEmpty {
             createParams["cwd"] = newSessionProjectPath
-            if pendingWorktreeDirectory != nil { createParams["cwd_explicit"] = true }
+            if secondaryGatewaySettings != nil || pendingWorktreeDirectory != nil {
+                createParams["cwd_explicit"] = true
+            }
         }
         // Hermes rejects sessionless model switches; a new-chat pick rides on
         // session.create as a per-session override instead.
@@ -184,15 +187,20 @@ extension DockModel {
         else {
             throw HermesGateway.GatewayError.malformedResponse
         }
+        if secondaryGatewaySettings != nil, let creatingProfile, let returnedProfile = result["profile"] as? String,
+            returnedProfile != creatingProfile
+        {
+            throw HermesGateway.GatewayError.malformedResponse
+        }
         if let newSessionProjectPath, !newSessionProjectPath.isEmpty {
             createdSessionProjectPaths[createdSessionID] = newSessionProjectPath
         }
         sessionID = createdSessionID
-        sessionProfileID = profileScopeID
+        sessionProfileID = creatingProfile ?? (secondaryGatewaySettings == nil ? nil : result["profile"] as? String)
         sessionStorageID = Self.stableSessionID(from: result) ?? createdSessionID
         storageIDsByRuntimeID[createdSessionID] = sessionStorageID
         if let pendingWorktreeDirectory {
-            let key = WorkspaceIdentity.session(profileID: sessionProfileID, sessionID: sessionStorageID)
+            let key = workspaceIdentity(profileID: sessionProfileID, sessionID: sessionStorageID)
             pendingWorktreeDirectories[key] = pendingWorktreeDirectory
         }
         applySessionWorkspace(result, owner: createdSessionID)

@@ -444,6 +444,7 @@ final class GroupChatStore: ObservableObject {
     /// This gateway's install identity and whether RoomLink peers are usable.
     @Published private(set) var installID: String?
     @Published private(set) var isRoomLinkEnabled = false
+    @Published private(set) var canHostRoomLink = false
     /// The gateway advertises `groups.attachment.upload`.
     @Published private(set) var supportsAttachments = false
     /// Image previews are owned by the room's visible readers.
@@ -538,6 +539,7 @@ final class GroupChatStore: ObservableObject {
         earliestLoadedSeq = [:]
         installID = nil
         isRoomLinkEnabled = false
+        canHostRoomLink = false
         supportsAttachments = false
         Task { await refreshRooms() }
     }
@@ -551,13 +553,14 @@ final class GroupChatStore: ObservableObject {
         roomRefreshGeneration += 1
         let refresh = roomRefreshGeneration
         if !isAvailable {
-            guard let caps = try? await client.request(HermesFeatureIDs.ID.groupsCapabilities.rawValue, params: [:]),
+            guard let caps = try? await HermesControlRPC(client: client).groupCapabilities(),
                 caps["driver"] as? Bool == true, generation == bindingGeneration, refresh == roomRefreshGeneration
             else { return false }
             isAvailable = true
             installID = caps["authority_gateway_id"] as? String
             isRoomLinkEnabled = (caps["room_link"] as? [String: Any])?["enabled"] as? Bool == true
             let methods = caps["methods"] as? [String] ?? []
+            canHostRoomLink = GroupPeerHosting.canHost(caps)
             supportsAttachments = methods.contains(HermesFeatureIDs.ID.groupsAttachmentUpload.rawValue)
             supportsContinue = methods.contains(HermesFeatureIDs.ID.groupsContinue.rawValue)
         }
@@ -621,11 +624,13 @@ final class GroupChatStore: ObservableObject {
         if lastMessages[roomID] != preview { lastMessages[roomID] = preview }
     }
 
+    static func handle(for profile: String) -> String { profile == "default" ? "hermes" : profile }
+
     static func members(for bots: [BotSummary]) -> [[String: Any]] {
         bots.map { bot in
             // Hermes addresses the primary profile as @hermes.
             [
-                "member_id": bot.id, "profile": bot.id, "handle": bot.id == "default" ? "hermes" : bot.id,
+                "member_id": bot.id, "profile": bot.id, "handle": handle(for: bot.id),
                 "display_name": bot.name,
             ]
         }
@@ -636,6 +641,11 @@ final class GroupChatStore: ObservableObject {
         roomID: String = UUID().uuidString.lowercased()
     ) async -> GroupRoomCreationOutcome {
         guard let client, Self.memberLimits.contains(bots.count + remote.count) else { return .notCreated }
+        let handles = bots.map { Self.handle(for: $0.id).lowercased() } + remote.map { $0.handle.lowercased() }
+        guard Set(handles).count == handles.count else {
+            errorMessage = "Each group member needs a unique handle."
+            return .notCreated
+        }
         let generation = bindingGeneration
         do {
             let result = try await client.request(
@@ -644,9 +654,11 @@ final class GroupChatStore: ObservableObject {
                     "room_id": roomID, "name": name, "members": Self.members(for: bots) + remote.map(\.rosterRow),
                 ])
             guard generation == bindingGeneration else { return .notCreated }
-            if let room = (result["room"] as? [String: Any]).flatMap(GroupRoom.init) {
-                rooms.insert(room, at: 0)
+            guard let room = (result["room"] as? [String: Any]).flatMap(GroupRoom.init), room.id == roomID else {
+                throw HermesGateway.GatewayError.malformedResponse
             }
+            rooms.removeAll { $0.id == roomID }
+            rooms.insert(room, at: 0)
         } catch {
             guard generation == bindingGeneration else { return .notCreated }
             errorMessage =
@@ -1047,36 +1059,44 @@ final class GroupChatStore: ObservableObject {
         earliestLoadedSeq[roomID] = start
     }
 
-    /// Target side: mint a grant for one of this machine's bots, scoped to the
-    /// home's room and member, and answer with an invite code.
+    func groupCapabilities(profileID: String? = nil) async throws -> [String: Any] {
+        guard let client else { throw GroupPeerHosting.connectionChanged }
+        let generation = bindingGeneration
+        let caps = try await HermesControlRPC(client: client).groupCapabilities(profileID: profileID)
+        guard bindingGeneration == generation else { throw GroupPeerHosting.connectionChanged }
+        try Task.checkCancellation()
+        return caps
+    }
+
+    func peerInvite(_ request: RemoteMemberRequest, bot: BotSummary, supportsRenewal: Bool = false) async throws
+        -> RemoteMemberInvite
+    {
+        guard let client else { throw GroupPeerHosting.connectionChanged }
+        let generation = bindingGeneration
+        let result = try await HermesControlRPC(client: client).groupPeerInvite(
+            request, profileID: bot.id, supportsRenewal: supportsRenewal)
+        guard bindingGeneration == generation else { throw GroupPeerHosting.connectionChanged }
+        try Task.checkCancellation()
+        let endpoint = result["endpoint"] as? [String: Any]
+        guard endpoint?["available"] as? Bool == true, let url = endpoint?["url"] as? String, !url.isEmpty,
+            let grant = result["grant"] as? String, !grant.isEmpty, let catalog = result["catalog"] as? [String: Any],
+            result["target_profile"] as? String == bot.id,
+            let catalogData = try? JSONSerialization.data(withJSONObject: catalog)
+        else {
+            throw GatewayConnectionError.unavailable("Hermes did not return a valid RoomLink invite for this bot.")
+        }
+        return RemoteMemberInvite(
+            memberID: request.memberID, handle: request.handle, targetProfile: bot.id, displayName: bot.name,
+            grant: grant, endpointURL: url, catalogJSON: String(decoding: catalogData, as: UTF8.self))
+    }
+
+    /// Target side: answer a manually shared request with a RoomLink invite code.
     func invite(_ request: RemoteMemberRequest, bot: BotSummary) async -> String? {
-        guard let client else { return nil }
         let generation = bindingGeneration
         do {
-            let result = try await client.request(
-                HermesFeatureIDs.ID.groupsPeerInvite.rawValue,
-                params: [
-                    "profile": bot.id, "room_id": request.roomID, "home_install_id": request.homeInstallID,
-                    "authority_gateway_id": request.homeInstallID, "authority_epoch": 1,
-                    "member_id": request.memberID, "ttl_seconds": 86_400,
-                ])
-            guard generation == bindingGeneration else { return nil }
-            let endpoint = result["endpoint"] as? [String: Any] ?? [:]
-            guard endpoint["available"] as? Bool == true, let url = endpoint["url"] as? String,
-                let grant = result["grant"] as? String,
-                let catalog = result["catalog"],
-                let catalogData = try? JSONSerialization.data(withJSONObject: catalog)
-            else {
-                errorMessage =
-                    "This machine has no reachable RoomLink endpoint (\(endpoint["reason"] as? String ?? "unavailable"))."
-                return nil
-            }
+            let invite = try await peerInvite(request, bot: bot)
             errorMessage = nil
-            return RoomLinkCode.encode(
-                RemoteMemberInvite(
-                    memberID: request.memberID, handle: request.handle,
-                    targetProfile: result["target_profile"] as? String ?? bot.id, displayName: bot.name,
-                    grant: grant, endpointURL: url, catalogJSON: String(decoding: catalogData, as: UTF8.self)))
+            return RoomLinkCode.encode(invite)
         } catch {
             guard generation == bindingGeneration else { return nil }
             errorMessage =

@@ -133,7 +133,7 @@ enum SidebarSessionStatusResolver {
 @MainActor
 final class SidebarSessionSeenStore: ObservableObject {
     /// The rail and the session picker mark and read the same seen state.
-    static let shared = SidebarSessionSeenStore()
+    static let shared = SidebarSessionSeenStore(defaults: GatewayConnectionStore.backendSettings.presentationDefaults)
 
     private struct Payload: Codable, Sendable {
         var seenAt: [String: Date]

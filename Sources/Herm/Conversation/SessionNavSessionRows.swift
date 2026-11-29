@@ -180,6 +180,10 @@ struct SessionNavProjectList: View {
     var onAddToProject: (HermesSession, SidebarProjectTarget) -> Void = { _, _ in }
     var loadSessions: (String) -> Void = { _ in }
     var failedProjectSessionIDs: Set<String> = []
+    var gatewayName: String?
+    var isLocalGateway = false
+    var additionalProjects: AnyView?
+    var allowsAddingProject = true
     @State private var disclosureState = ProjectDisclosureState()
     @State private var isExpanded = true
     @State private var hoveredNewChatProjectID: String?
@@ -195,21 +199,28 @@ struct SessionNavProjectList: View {
         Section {
             Group {
                 if isExpanded {
-                    if groups.isEmpty {
+                    if groups.isEmpty, additionalProjects == nil {
                         projectStatusRow(isLoadingProjects ? "Loading projects…" : "No projects")
                     } else {
                         ForEach(groups) { group in projectGroup(group) }
                     }
+                    additionalProjects
                 }
             }
             // Each lazy row reveals clipped, so it doesn't slide over the rows below.
             .transition(.dockPanelReveal)
             .sessionSidebarRowsUnderStickyHeader()
         } header: {
-            DockSectionHeader(title: "Projects", count: groups.count, isExpanded: $isExpanded, style: style) {
+            DockSectionHeader(
+                title: "Projects", count: additionalProjects == nil ? groups.count : nil,
+                isExpanded: $isExpanded, style: style
+            ) {
                 HStack(spacing: DockSpacing.tight) {
-                    DockIconButton(
-                        icon: .plus, label: "New project or add folder", size: 24, style: style, action: onAddProject)
+                    if allowsAddingProject {
+                        DockIconButton(
+                            icon: .plus, label: "New project or add folder", size: 24, style: style,
+                            action: onAddProject)
+                    }
                     DockIconButton(
                         icon: .arrowsClockwise,
                         label: isRefreshing ? "Refreshing projects…" : "Refresh projects",
@@ -421,7 +432,9 @@ struct SessionNavProjectList: View {
             isInProject: true,
             isMovingSession: isMovingSession,
             onAddToProject: onAddToProject,
-            isShownInPane: shownSessionIDs.contains(session.id)
+            isShownInPane: shownSessionIDs.contains(session.id),
+            gatewayName: gatewayName,
+            isLocalGateway: isLocalGateway
         )
         .equatable()
     }
@@ -507,12 +520,15 @@ struct SessionNavBotSessionRow: View, Equatable {
     /// Approval or clarify from the sidebar status; nil keeps the busy face.
     var mood: BotMood? = nil
     let style: DockThemePalette
+    var gatewayName: String?
+    var isLocalGateway = false
     let onOpen: () -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.session == rhs.session && lhs.bot == rhs.bot && lhs.imageData == rhs.imageData
             && lhs.mood == rhs.mood && lhs.isSelected == rhs.isSelected && lhs.sessionStatus == rhs.sessionStatus
-            && lhs.style.theme == rhs.style.theme
+            && lhs.style.theme == rhs.style.theme && lhs.gatewayName == rhs.gatewayName
+            && lhs.isLocalGateway == rhs.isLocalGateway
     }
 
     var body: some View {
@@ -548,11 +564,13 @@ struct SessionNavBotSessionRow: View, Equatable {
                             .fixedSize()
                     }
                 }
-                if let preview = session.displayPreview {
-                    Text(preview)
-                        .dockFont(.body)
-                        .foregroundStyle(style.metadataText)
-                        .lineLimit(1)
+                if gatewayName != nil || session.displayPreview != nil {
+                    HStack(spacing: 6) {
+                        if let gatewayName { GatewaySessionPill(name: gatewayName, isLocal: isLocalGateway) }
+                        if let preview = session.displayPreview {
+                            Text(preview).dockFont(.body).foregroundStyle(style.metadataText).lineLimit(1)
+                        }
+                    }
                 }
             }
         }
@@ -565,7 +583,7 @@ struct SessionNavBotSessionRow: View, Equatable {
         .contentShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
         .dockHoverable().onTapGesture(perform: onOpen)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(bot.name) bot chat")
+        .accessibilityLabel(gatewayName.map { "\(bot.name) bot chat, Gateway: \($0)" } ?? "\(bot.name) bot chat")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
@@ -585,8 +603,8 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     let onSelect: (HermesSession) -> Void
     let onTogglePin: (HermesSession) -> Void
     let onRename: (HermesSession, String) async -> Bool
-    let onToggleHidden: (HermesSession, Bool) async -> Bool
-    let onRequestDelete: (HermesSession) -> Void
+    var onToggleHidden: ((HermesSession, Bool) async -> Bool)?
+    var onRequestDelete: ((HermesSession) -> Void)?
     var isPinning = false
     var projectTargets: [SidebarProjectTarget] = []
     /// The conversation already belongs to a project, so the menu moves it.
@@ -600,6 +618,10 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     /// pane-store publication used to invalidate every mounted sidebar row.
     var isShownInPane = false
     var pinnedDrag: PinnedSessionDrag? = nil
+    var gatewayName: String?
+    var isLocalGateway = false
+    var gatewayID: String?
+    var onOpenSplit: ((SessionPaneDrag) -> Void)?
     @State private var isHovered = false
     @State private var isEditingTitle = false
     @State private var titleDraft = ""
@@ -655,6 +677,9 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             && lhs.ownerAvatar == rhs.ownerAvatar
             && lhs.isShownInPane == rhs.isShownInPane
             && lhs.pinnedDrag == rhs.pinnedDrag
+            && lhs.gatewayName == rhs.gatewayName
+            && lhs.isLocalGateway == rhs.isLocalGateway
+            && lhs.gatewayID == rhs.gatewayID
     }
 
     var body: some View {
@@ -664,9 +689,11 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
                 titleLine
                 if !isEditingTitle,
-                    ownerBot != nil || session.sourceBadgeTitle != nil || repository != nil || preview != nil
+                    gatewayName != nil || ownerBot != nil || session.sourceBadgeTitle != nil || repository != nil
+                        || preview != nil
                 {
                     HStack(spacing: 6) {
+                        if let gatewayName { GatewaySessionPill(name: gatewayName, isLocal: isLocalGateway) }
                         if let ownerBot {
                             SessionProfilePill(bot: ownerBot, imageData: ownerAvatar)
                         }
@@ -705,7 +732,10 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         .dockPadding(.vertical, DockSidebarListMetrics.rowGap)
         // The row background already tracks hover; a second hover tracker doubled the work per row while scrolling.
         .dockTapAction { if !isEditingTitle { onSelect(session) } }
-        .sessionPaneDraggable(SessionPaneDrag(session: session), isEnabled: !isEditingTitle, pinnedDrag: pinnedDrag)
+        .sessionPaneDraggable(
+            SessionPaneDrag(session: session, gatewayID: gatewayID),
+            isEnabled: !isEditingTitle, pinnedDrag: pinnedDrag
+        )
         .focusable(!isEditingTitle)
         .focusEffectDisabled()
         .focused($rowFocused)
@@ -812,14 +842,18 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     }
 
     private var tooltip: String {
-        [session.displayTitle, ownerBot?.name, session.sourceBadgeTitle, repositoryName, session.displayPreview]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n")
+        [
+            session.displayTitle, gatewayName, ownerBot?.name, session.sourceBadgeTitle, repositoryName,
+            session.displayPreview,
+        ]
+        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+        .joined(separator: "\n")
     }
 
     private var accessibilityLabel: String {
         var parts = [session.displayTitle]
+        if let gatewayName { parts.append("Gateway: \(gatewayName)") }
         if let ownerBot { parts.append("Bot: \(ownerBot.name)") }
         if let source = session.sourceBadgeTitle { parts.append("Source: \(source)") }
         if sessionStatus != .none { parts.append(sessionStatus.label) }
@@ -898,21 +932,24 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         .disabled(isPinning)
         // Same as dragging the row into the chat area.
         Button("Open in Split View", icon: .columnsPlusRight) {
-            SessionPaneStore.shared.open(SessionPaneDrag(session: session))
+            let drag = SessionPaneDrag(session: session, gatewayID: gatewayID)
+            if let onOpenSplit { onOpenSplit(drag) } else { SessionPaneStore.shared.open(drag) }
         }
         .disabled(isSelected)
         Button("Pop Out Conversation", icon: .arrowSquareOut) {
-            ConversationWindowStore.shared.open(SessionPaneDrag(session: session).destination)
+            ConversationWindowStore.shared.open(SessionPaneDrag(session: session, gatewayID: gatewayID).destination)
         }
         Button("Rename…", icon: .pencilSimple) {
             isEditingTitle = true
         }
-        Button(presentation.visibilityTitle, icon: session.isHidden ? .eye : .eyeSlash) {
-            Task { @MainActor in
-                _ = await onToggleHidden(session, !session.isHidden)
+        if let onToggleHidden {
+            Button(presentation.visibilityTitle, icon: session.isHidden ? .eye : .eyeSlash) {
+                Task { @MainActor in
+                    _ = await onToggleHidden(session, !session.isHidden)
+                }
             }
+            .disabled(isUpdatingVisibility || isDeleting)
         }
-        .disabled(isUpdatingVisibility || isDeleting)
         if !projectTargets.isEmpty {
             DockMenu(isInProject ? "Move to project" : "Add to project", icon: .folderPlus) {
                 ForEach(projectTargets) { target in
@@ -924,12 +961,14 @@ struct SessionNavSidebarSessionRow: View, Equatable {
                 SessionProjectMove.isBlocked(status: sessionStatus)
                     ? DockModel.sessionWorkspaceBusyMessage : "Move this conversation to another project")
         }
-        Divider()
-        Button("Delete", icon: .trash, role: .destructive) {
-            onRequestDelete(session)
+        if let onRequestDelete {
+            Divider()
+            Button("Delete", icon: .trash, role: .destructive) {
+                onRequestDelete(session)
+            }
+            .disabled(!presentation.canDelete || isDeleting)
+            .help(isActive ? "The active session cannot be deleted" : "Permanently delete this session")
         }
-        .disabled(!presentation.canDelete || isDeleting)
-        .help(isActive ? "The active session cannot be deleted" : "Permanently delete this session")
     }
 
     private func submitRename() {

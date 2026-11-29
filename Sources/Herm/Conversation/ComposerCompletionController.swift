@@ -30,7 +30,8 @@ final class ComposerCompletionController: ObservableObject {
     /// Replaces the whole text and moves the caret (UTF-16).
     private var apply: (String, Int) -> Void = { _, _ in }
     private var onOpenChanged: (Bool) -> Void = { _ in }
-    private var onBotSelected: (BotSummary, NSRange) -> Void = { _, _ in }
+    private var onBotSelected: (ComposerBotMention) -> Void = { _ in }
+    private var peerBotSources: () -> [GatewayBotListSource] = { [] }
     /// Scopes completions to one bot's commands and files (the forward box).
     private var profileID: String?
 
@@ -38,7 +39,8 @@ final class ComposerCompletionController: ObservableObject {
         model: DockModel, botMode: BotModeModel, profileID: String? = nil,
         text: @escaping () -> String, apply: @escaping (String, Int) -> Void,
         onOpenChanged: @escaping (Bool) -> Void = { _ in },
-        onBotSelected: @escaping (BotSummary, NSRange) -> Void = { _, _ in }
+        peerBotSources: @escaping () -> [GatewayBotListSource] = { [] },
+        onBotSelected: @escaping (ComposerBotMention) -> Void = { _ in }
     ) {
         self.model = model
         self.botMode = botMode
@@ -47,14 +49,35 @@ final class ComposerCompletionController: ObservableObject {
         self.apply = apply
         self.onOpenChanged = onOpenChanged
         self.onBotSelected = onBotSelected
+        self.peerBotSources = peerBotSources
     }
 
     /// Roster Bots offered ahead of Hermes' `@` rows. Typed refs like `@file:` skip them.
     private func botItems(for trigger: ComposerCompletionTrigger) -> [ComposerCompletionItem] {
-        guard let botMode, case .mention(let token) = trigger else { return [] }
+        guard let botMode, let model, case .mention(let token) = trigger else { return [] }
         let query = token.dropFirst().lowercased()
         guard !query.contains(":"), !query.contains("/") else { return [] }
-        return botMode.bots.filter { !$0.isHidden }
+        let settings = model.gatewaySettings
+        let peers = peerBotSources().filter { $0.bots.bots.contains { !$0.isHidden } }
+        let own = Self.botRows(
+            botMode.bots, query: query, gatewayLabel: peers.isEmpty ? nil : settings.name,
+            isLocalGateway: model.sharesMacWorkspace)
+        return own
+            + peers.flatMap { source in
+                guard let gatewayID = source.gatewayID else { return [ComposerCompletionItem]() }
+                return Self.botRows(
+                    source.bots.bots, query: query, gatewayLabel: source.name,
+                    isLocalGateway: source.isLocal,
+                    peerGateway: ComposerBotGateway(id: gatewayID, name: source.name), avatars: source.bots.avatarImages
+                )
+            }
+    }
+
+    static func botRows(
+        _ bots: [BotSummary], query: String, gatewayLabel: String?, isLocalGateway: Bool = false,
+        peerGateway: ComposerBotGateway? = nil, avatars: [String: Data] = [:]
+    ) -> [ComposerCompletionItem] {
+        bots.filter { !$0.isHidden }
             .filter { bot in
                 query.isEmpty
                     || bot.id.localizedCaseInsensitiveContains(query)
@@ -64,7 +87,9 @@ final class ComposerCompletionController: ObservableObject {
             .map {
                 ComposerCompletionItem(
                     text: "@\($0.id)", display: $0.name,
-                    meta: $0.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", group: "", bot: $0)
+                    meta: $0.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", group: "", bot: $0,
+                    peerGateway: peerGateway, gatewayLabel: gatewayLabel, isLocalGateway: isLocalGateway,
+                    peerAvatar: avatars[$0.id])
             }
     }
 
@@ -94,7 +119,12 @@ final class ComposerCompletionController: ObservableObject {
         // trigger) right away; the RPC below replaces it. Only while nothing is
         // open, so a refinement doesn't flash stale rows.
         if isFirstKeystroke {
-            let cached = cache[detected] ?? ComposerCompletion.Result(items: botItems(for: detected))
+            let cached: ComposerCompletion.Result
+            if case .mention = detected {
+                cached = ComposerCompletion.Result(items: botItems(for: detected))
+            } else {
+                cached = cache[detected] ?? ComposerCompletion.Result()
+            }
             if !cached.items.isEmpty {
                 result = cached
                 index = 0
@@ -111,7 +141,10 @@ final class ComposerCompletionController: ObservableObject {
             let found = await model.composerCompletions(
                 for: detected, bots: botItems(for: detected), profile: profileID)
             guard !Task.isCancelled, trigger == detected else { return }
-            cache[detected] = found
+            switch detected {
+            case .mention: break
+            case .slash, .skill: cache[detected] = found
+            }
             if found != result {
                 result = found
                 index = 0
@@ -154,7 +187,10 @@ final class ComposerCompletionController: ObservableObject {
         apply(accepted.text + tail, caret)
         if let bot = item.bot, case .mention(let token) = trigger {
             onBotSelected(
-                bot, NSRange(location: before.utf16.count - token.utf16.count, length: item.text.utf16.count))
+                ComposerBotMention(
+                    bot: bot,
+                    range: NSRange(location: before.utf16.count - token.utf16.count, length: item.text.utf16.count),
+                    peerGateway: item.peerGateway))
         }
         close()
         if accepted.keepOpen { update(for: text(), caret: caret) }

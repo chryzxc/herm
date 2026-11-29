@@ -6,6 +6,35 @@ import Testing
 
 @MainActor
 struct SessionInspectorTabsTests {
+    @Test func newGatewayInspectorOffersSupportedTabsWithoutOpeningThem() {
+        typealias Section = SessionInspector.Section
+        let available = Section.gatewaySections(hasSession: true, files: true, terminal: true)
+        let open = Section.open(
+            visible: available, closed: Section.restoredClosedTabs(nil, gateway: true),
+            browserOpen: false, simulators: [])
+        #expect(open.isEmpty)
+        #expect(
+            Set(SessionInspectorNewTab.grid(visible: available, open: open, allowsConversation: false))
+                == Set(available.map(SessionInspectorNewTab.section)))
+    }
+
+    @Test func gatewayResetsOldAutomaticLayoutAndKeepsChosenTabs() {
+        typealias Section = SessionInspector.Section
+        let oldDefault = InspectorPresentation(selected: Section.files.rawValue, closed: "")
+        #expect(Section.restoredClosedTabs(oldDefault, gateway: true) == Section.allClosed)
+        #expect(Section.restoredClosedTabs(oldDefault, gateway: false).isEmpty)
+
+        let chosenClosed = Section.allCases.filter { $0 != .terminal }.map(\.rawValue).joined(separator: "|")
+        let chosen = InspectorPresentation(selected: Section.terminal.rawValue, closed: chosenClosed)
+        let open = Section.open(
+            visible: Section.gatewaySections(hasSession: true, files: true, terminal: true),
+            closed: Section.restoredClosedTabs(chosen, gateway: true), browserOpen: false, simulators: [])
+        #expect(open == [.terminal])
+
+        let withExtra = InspectorPresentation(selected: Section.files.rawValue, closed: "", terminalTabs: [UUID()])
+        #expect(Section.restoredClosedTabs(withExtra, gateway: true).isEmpty)
+    }
+
     @Test func closingEverySectionLeavesNoForcedTab() throws {
         let sections = SessionInspector.Section.allCases
         let closed = sections.map(\.rawValue).joined(separator: "|")

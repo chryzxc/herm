@@ -57,7 +57,7 @@ struct AddPoolAccountSheet: View {
         return words.joined(separator: " ")
     }
 
-    private var allowsLocalAuth: Bool { GatewayConnectionStore.isLocalBackend }
+    private var allowsLocalAuth: Bool { control.usesMacSources }
     private var accountAdded: Bool { allowsLocalAuth && login.exitStatus == 0 && !login.isRunning }
 
     var body: some View {

@@ -39,8 +39,9 @@ struct ChatContext: Identifiable, Equatable, Codable, Sendable {
         self.projectPath = projectPath
     }
 
-    init(kanbanTask task: KanbanTaskSummary) {
-        var lines = ["Kanban task \(task.id): \"\(task.title)\"", "Status: \(task.status)"]
+    init(kanbanTask task: KanbanTaskSummary, originalID: String? = nil, gatewayName: String? = nil) {
+        var lines = ["Kanban task \(originalID ?? task.id): \"\(task.title)\"", "Status: \(task.status)"]
+        if let gatewayName { lines.append("Gateway: \(gatewayName)") }
         if let priority = task.priority, !priority.isEmpty { lines.append("Priority: \(priority)") }
         if let assignee = task.assignee, !assignee.isEmpty { lines.append("Assignee: \(assignee)") }
         if let board = task.boardSlug, !board.isEmpty { lines.append("Board: \(board)") }
@@ -103,6 +104,48 @@ final class ChatContextRouter {
     var selectConversation: ((HermesSession?) -> DockModel?)?
     /// Called once the target session is active, so the host can navigate to it.
     var onOpened: (String?) -> Void = { _ in }
+    var onGatewayOpened: (SecondaryGatewayWorkspace, DockModel) -> Void = { _, _ in }
+    private let gateways: GatewayWorkspaces
+    private weak var parent: ChatContextRouter?
+    private weak var originGateway: SecondaryGatewayWorkspace?
+    private var originGatewayID: String?
+    private var scoped: [ObjectIdentifier: ChatContextRouter] = [:]
+
+    init(gateways: GatewayWorkspaces = .shared) { self.gateways = gateways }
+
+    func scope(to gateway: SecondaryGatewayWorkspace, model: DockModel) -> ChatContextRouter {
+        let root = parent ?? self
+        let key = ObjectIdentifier(model)
+        if let router = root.scoped[key], router.originGateway === gateway { return router }
+        root.scoped = root.scoped.filter { $0.value.model != nil }
+        let router = ChatContextRouter(gateways: gateways)
+        router.parent = root
+        router.originGateway = gateway
+        router.originGatewayID = gateway.id
+        router.model = model
+        router.workspaceModel = gateway.model
+        router.bots = gateway.bots
+        root.scoped[key] = router
+        return router
+    }
+
+    func scopeToPrimary(model: DockModel) -> ChatContextRouter {
+        let root = parent ?? self
+        if root.model === model { return root }
+        let key = ObjectIdentifier(model)
+        if let router = root.scoped[key], router.model === model { return router }
+        root.scoped = root.scoped.filter { $0.value.model != nil }
+        let router = ChatContextRouter(gateways: gateways)
+        router.parent = root
+        router.model = model
+        router.workspaceModel = root.workspaceModel
+        router.bots = root.bots
+        router.selectConversation = { [weak root] in root?.selectConversation?($0) }
+        root.scoped[key] = router
+        return router
+    }
+
+    var primaryBots: BotModeModel? { (parent ?? self).bots }
 
     func attachToCurrentChat(_ context: ChatContext) {
         guard let model else { return }
@@ -120,11 +163,118 @@ final class ChatContextRouter {
     }
 
     /// `nil` session starts a new chat.
-    func attach(_ context: ChatContext, to session: HermesSession?) {
-        guard let model = selectConversation?(session) ?? model else { return }
-        Task {
-            await model.attachContext(context, to: session)
-            onOpened(model.sessionID)
+    func attach(_ context: ChatContext, to session: HermesSession?, onAttached: @escaping () -> Void = {}) {
+        let gateway = originGateway
+        let target =
+            originGatewayID == nil
+            ? selectConversation?(session) ?? model
+            : gateway.flatMap { select(on: $0, session: session) }
+        guard let target else {
+            reportUnavailable()
+            return
+        }
+        stage(context, to: session, on: target, gateway: gateway, onAttached: onAttached)
+    }
+
+    var botChoices: [BotChatChoice] {
+        let root = parent ?? self
+        guard let primary = root.workspaceModel ?? root.model else { return [] }
+        let peers = gateways.peerBotSources(excluding: primary.gatewaySettings.id)
+        let main = GatewayBotListSource(
+            gatewayID: nil, name: primary.gatewaySettings.name, isLocal: primary.sharesMacWorkspace,
+            bots: root.bots ?? primary.botMode)
+        let sources = (primary.isHermesConnected ? [main] : []) + peers
+        let showGateways = !gateways.workspaces.isEmpty
+        return sources.flatMap { source in
+            source.bots.bots.filter { !$0.isHidden }.map { bot in
+                BotChatChoice(
+                    bot: bot, avatar: source.bots.avatarImages[bot.id], gatewayID: source.gatewayID,
+                    gatewayName: showGateways ? source.name : nil, isLocal: source.isLocal)
+            }
+        }
+    }
+
+    @discardableResult
+    func attach(_ context: ChatContext, toBot choice: BotChatChoice, onAttached: @escaping () -> Void = {})
+        -> Task<Void, Never>?
+    {
+        let root = parent ?? self
+        let gateway = choice.gatewayID.flatMap(gateways.workspace)
+        let owner = gateway?.model ?? (choice.gatewayID == nil ? root.workspaceModel ?? root.model : nil)
+        guard let owner, owner.isHermesConnected,
+            let bot = (gateway?.bots ?? root.bots ?? owner.botMode).bots.first(where: {
+                $0.id == choice.bot.id && !$0.isHidden
+            })
+        else {
+            reportUnavailable()
+            return nil
+        }
+        let chat = owner.botChatSession(bot)
+        let destination = QuickDestination(
+            profileID: chat.profileID, sessionID: chat.session.id, title: bot.name, gatewayID: gateway?.id)
+        if let window = ConversationWindowStore.shared.window(for: destination) {
+            guard let model = window.attachmentModel, model.sessionActionsReady,
+                model.sessionProfileID == chat.profileID
+            else {
+                reportUnavailable()
+                return nil
+            }
+            return stage(
+                context, to: chat.session, on: model, gateway: gateway, botProfileID: chat.profileID,
+                reveal: window.focus, onAttached: onAttached)
+        }
+        let model =
+            choice.gatewayID == nil
+            ? root.selectConversation?(chat.session) ?? owner
+            : gateway.flatMap { select(on: $0, session: chat.session) }
+        guard let model else {
+            reportUnavailable()
+            return nil
+        }
+        return stage(
+            context, to: chat.session, on: model, gateway: gateway, botProfileID: chat.profileID,
+            onAttached: onAttached)
+    }
+
+    private func select(on gateway: SecondaryGatewayWorkspace, session: HermesSession?) -> DockModel? {
+        guard gateways.workspace(gateway.id) === gateway else { return nil }
+        if let session, gateway.panes.focusOpenSession(session.id, profileID: session.profileID) {
+            return gateway.activeConversation
+        }
+        gateway.panes.focusWorkspaceConversation()
+        return gateway.model
+    }
+
+    private func reportUnavailable() {
+        DockActionErrorCenter.shared.report("Couldn’t attach to chat", message: "The selected chat is unavailable.")
+    }
+
+    @discardableResult
+    private func stage(
+        _ context: ChatContext, to session: HermesSession?, on model: DockModel, gateway: SecondaryGatewayWorkspace?,
+        botProfileID: String? = nil, reveal: (() -> Void)? = nil, onAttached: @escaping () -> Void
+    ) -> Task<Void, Never> {
+        let root = parent ?? self
+        return Task {
+            guard
+                await model.attachContext(
+                    context, to: session, botProfileID: botProfileID,
+                    isCurrentTarget: {
+                        guard let gateway else { return true }
+                        return self.gateways.workspace(gateway.id) === gateway && gateway.model.isHermesConnected
+                    })
+            else {
+                reportUnavailable()
+                return
+            }
+            if let reveal {
+                reveal()
+            } else if let gateway {
+                root.onGatewayOpened(gateway, model)
+            } else {
+                root.onOpened(model.sessionID)
+            }
+            onAttached()
         }
     }
 }
@@ -191,6 +341,7 @@ struct AttachToChatMenu: View {
     @ViewBuilder
     private func items(_ router: ChatContextRouter) -> some View {
         Button("New chat") { router.attach(context(), to: nil) }
+        BotChatDestinationMenu(router: router) { router.attach(context(), toBot: $0) }
         let sessions = router.recentSessions
         if !sessions.isEmpty {
             Divider()
@@ -199,6 +350,50 @@ struct AttachToChatMenu: View {
                     router.attach(context(), to: session)
                 }
             }
+        }
+    }
+}
+
+struct BotChatDestinationMenu: View {
+    let router: ChatContextRouter
+    let onPick: (BotChatChoice) -> Void
+
+    var body: some View {
+        let choices = router.botChoices
+        DockMenu("Bot chat", icon: .robot) {
+            BotChatPickerRows(choices: choices, onPick: onPick)
+                .frame(width: choices.contains { $0.gatewayName != nil } ? 248 : 190)
+        }
+        .disabled(choices.isEmpty)
+        .help(choices.isEmpty ? "No bots are available on connected gateways." : "Choose a bot and gateway")
+    }
+}
+
+struct SendToChatButton<Label: View>: View {
+    var defaultTitle = "Current chat"
+    var primary = true
+    var outlined = false
+    let onChoose: (BotChatChoice?) -> Void
+    @ViewBuilder let label: () -> Label
+    @Environment(\.chatContextRouter) private var router
+
+    var body: some View {
+        if let router {
+            DockMenu(outlined: outlined, primary: primary) {
+                Button(defaultTitle) { onChoose(nil) }
+                BotChatDestinationMenu(router: router) { onChoose($0) }
+            } label: {
+                HStack(spacing: 6) {
+                    label()
+                    if primary || outlined { DockIcon(.caretDown, size: 10).accessibilityHidden(true) }
+                }
+            }
+        } else {
+            Button {
+                onChoose(nil)
+            } label: {
+                label()
+            }.buttonStyle(.dockPrimary)
         }
     }
 }

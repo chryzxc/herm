@@ -372,6 +372,16 @@ struct SessionSummary: Identifiable, Codable, Equatable, Sendable {
 
     var lastUpdatedAt: Date? { updatedAt }
 
+    func projectConversation(profileID fallbackProfileID: String?) -> HermesSession {
+        HermesSession(
+            id: storedSessionID ?? id, profileID: profileID ?? fallbackProfileID, title: title,
+            preview: displayPreview ?? "", startedAt: nil, updatedAt: updatedAt, messageCount: 0, source: "project")
+    }
+
+    var projectConversationID: ProfileScopedID {
+        ProfileScopedID(profileID: profileID, resourceID: storedSessionID ?? id)
+    }
+
     init(
         id: String, title: String, state: String, preview: String?, updatedAt: Date? = nil,
         profileID: String? = nil, storedSessionID: String? = nil
@@ -695,6 +705,13 @@ struct KanbanTaskSummary: Identifiable, Equatable {
         self.workflowTemplateID = workflowTemplateID
         self.workspacePath = workspacePath
     }
+
+    func forCombinedBoard(id: String) -> Self {
+        Self(
+            id: id, boardSlug: boardSlug, title: title, status: status, detail: detail, priority: priority,
+            assignee: assignee, startedAt: startedAt, latestEventAt: latestEventAt)
+    }
+
 }
 
 struct KanbanRunSummary: Identifiable, Equatable {

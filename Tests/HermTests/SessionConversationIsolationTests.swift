@@ -260,16 +260,18 @@ struct SessionConversationIsolationTests {
         ]
         let model = DockModel(rpcClient: rpc)
         let sessionA = HermesSession(
-            id: Fixtures.sessionA, title: "A", preview: "", startedAt: nil, messageCount: 0, source: "test")
+            id: Fixtures.sessionA, profileID: "default", title: "A", preview: "", startedAt: nil, messageCount: 0,
+            source: "test")
         let sessionB = HermesSession(
-            id: Fixtures.sessionB, title: "B", preview: "", startedAt: nil, messageCount: 0, source: "test")
+            id: Fixtures.sessionB, profileID: "default", title: "B", preview: "", startedAt: nil, messageCount: 0,
+            source: "test")
 
         model.resumeSession(sessionA)
         try await waitUntil { model.sessionID == Fixtures.sessionA && model.status == .idle }
         model.receiveGatewayEvent(
             "approval.request",
             params: [
-                "session_id": Fixtures.sessionB,
+                "session_id": Fixtures.sessionB, "profile": "default",
                 "payload": ["title": "Approve install", "command": "npm install"],
             ])
         #expect(model.approvalText == nil)
@@ -507,16 +509,18 @@ struct SessionConversationIsolationTests {
         ]
         let model = DockModel(rpcClient: rpc)
         let sessionA = HermesSession(
-            id: Fixtures.sessionA, title: "A", preview: "", startedAt: nil, messageCount: 0, source: "test")
+            id: Fixtures.sessionA, profileID: "default", title: "A", preview: "", startedAt: nil, messageCount: 0,
+            source: "test")
         let sessionB = HermesSession(
-            id: Fixtures.sessionB, title: "B", preview: "", startedAt: nil, messageCount: 0, source: "test")
+            id: Fixtures.sessionB, profileID: "default", title: "B", preview: "", startedAt: nil, messageCount: 0,
+            source: "test")
 
         model.resumeSession(sessionA)
         try await waitUntil { model.sessionID == Fixtures.sessionA && model.status == .idle }
         model.receiveGatewayEvent(
             "clarification.request",
             params: [
-                "session_id": Fixtures.sessionB,
+                "session_id": Fixtures.sessionB, "profile": "default",
                 "payload": ["request_id": "clarify-b", "question": "Continue deployment?"],
             ])
         #expect(model.clarificationQuestion == nil)
@@ -1044,7 +1048,10 @@ struct SessionConversationIsolationTests {
             ],
             ["session_id": "runtime-c", "session_key": "stored-c", "messages": [], "running": true],
         ]
-        let model = DockModel(rpcClient: rpc)
+        let suite = "session-recovery-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = DockModel(defaults: defaults, rpcClient: rpc)
         func key(_ id: String) -> ProfileScopedID {
             ProfileScopedID(profileID: nil, resourceID: "stored-\(id)")
         }
@@ -1089,7 +1096,10 @@ struct SessionConversationIsolationTests {
     @Test func shutdownReleasesBackgroundTurnRecovery() async throws {
         let rpc = SessionIsolationRPCClient()
         rpc.resumeResponses = [Fixtures.sessionAResponse, ["session_id": Fixtures.sessionB, "messages": []]]
-        let model = DockModel(rpcClient: rpc)
+        let suite = "session-recovery-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = DockModel(defaults: defaults, rpcClient: rpc)
         model.resumeSession(
             HermesSession(
                 id: Fixtures.sessionA, title: "A", preview: "", startedAt: nil, messageCount: 0, source: "test"))

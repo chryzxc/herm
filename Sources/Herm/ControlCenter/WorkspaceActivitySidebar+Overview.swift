@@ -8,67 +8,71 @@ extension WorkspaceActivitySidebar {
     var searchContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             sectionLabel("SEARCH SOURCES")
-            HStack(spacing: 8) {
-                DockIcon(.magnifyingGlass)
-                    .dockFont(.body, weight: .medium)
-                    .foregroundStyle(Color.dockAccent)
-                    .frame(width: 16)
-                DockTextField("Sessions, projects, Inbox, reminders", text: $searchQuery)
-                    .textFieldStyle(.plain)
-                    .dockFont(.navigation)
-                    .foregroundStyle(Color.dockPrimaryText)
-                if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button {
-                        searchQuery = ""
-                    } label: {
-                        DockIcon(.xCircle, weight: .fill)
-                            .dockFont(.body)
-                            .foregroundStyle(Color.dockMetadataText)
-                    }
-                    .buttonStyle(.dockHover)
-                    .help("Clear search")
-                }
-            }
-            .dockPadding(.horizontal, 10)
-            .frame(minHeight: 36)
-            .background(
-                RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
-                    .dockSurfaceFill(Color.dockControlSurface, stroke: Color.dockBorder, lineWidth: 0.5)
+            let includesReminders = visibleReportSources.contains { $0.control.usesMacSources }
+            DockSearchField(
+                placeholder: includesReminders ? "Sessions, projects, Inbox, reminders" : "Sessions, projects, Inbox",
+                text: $searchQuery, accessibilityDescription: "Search workspace"
             )
             if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Search across the sources already connected to Hermes.")
                         .dockFont(.body, weight: .medium)
                         .foregroundStyle(Color.dockPrimaryText)
-                    Text("Sessions  ·  projects  ·  Inbox  ·  Apple Reminders")
-                        .dockFont(.body)
-                        .foregroundStyle(Color.dockMetadataText)
+                    Text(
+                        includesReminders
+                            ? "Sessions  ·  projects  ·  Inbox  ·  Apple Reminders" : "Sessions  ·  projects  ·  Inbox"
+                    )
+                    .dockFont(.body)
+                    .foregroundStyle(Color.dockMetadataText)
                 }
                 .dockPadding(.top, 2)
-            } else if control.isSearching {
-                HStack(spacing: 8) {
-                    DockLoadingIndicator().controlSize(.small)
-                    Text("SEARCHING HERMES SOURCES…")
-                        .dockFont(.body)
-                        .foregroundStyle(Color.dockSecondaryText)
-                }
-            } else if control.searchResults.isEmpty {
-                emptyState(
-                    icon: .question, title: "No matches", detail: "Try a session title, project name, or reminder.")
             } else {
-                sectionLabel("RESULTS  ·  \(control.searchResults.count)")
-                ForEach(control.searchResults) { result in
-                    let canOpen = result.reference.source != .appleReminder && result.reference.source != .hermesCronJob
-                    if canOpen {
-                        Button {
-                            control.openSearchResult(result)
-                        } label: {
-                            searchResultRow(result)
+                ForEach(visibleReportSources) { source in
+                    GatewayReportSection(
+                        control: source.control, title: visibleReportSources.count > 1 ? source.name : nil
+                    ) { owner in
+                        GatewaySearchResults(control: owner) { rows, searching in
+                            results(rows, searching: searching, owner: owner)
                         }
-                        .buttonStyle(.dockHover)
-                    } else {
+                    }
+                }
+            }
+        }
+        .onChange(of: searchQuery, initial: true) { _, query in
+            for source in visibleReportSources { source.control.search(query) }
+        }
+        .onChange(of: visibleReportSources.map(\.id)) { _, _ in
+            for source in visibleReportSources { source.control.search(searchQuery) }
+        }
+    }
+
+    @ViewBuilder
+    private func results(_ rows: [ControlSearchResult], searching: Bool, owner: ControlCenterModel) -> some View {
+        if searching {
+            HStack(spacing: 8) {
+                DockLoadingIndicator().controlSize(.small)
+                Text("Searching…")
+                    .dockFont(.body)
+                    .foregroundStyle(Color.dockSecondaryText)
+            }
+        } else if rows.isEmpty {
+            emptyState(
+                icon: .question, title: "No matches",
+                detail: owner.usesMacSources
+                    ? "Try a session title, project name, or reminder." : "Try a session title or project name.")
+        } else {
+            sectionLabel("RESULTS  ·  \(rows.count)")
+            ForEach(rows) { result in
+                let canOpen = result.reference.source != .appleReminder && result.reference.source != .hermesCronJob
+                if canOpen {
+                    Button {
+                        owner.openSearchResult(result)
+                    } label: {
                         searchResultRow(result)
                     }
+                    .buttonStyle(.dockHover)
+                } else {
+                    searchResultRow(result)
                 }
             }
         }
@@ -302,7 +306,8 @@ extension WorkspaceActivitySidebar {
     }
 
     var activeRepositoryPath: String? {
-        store.resolvedProjectPath(
+        guard control.usesMacSources else { return nil }
+        return store.resolvedProjectPath(
             forSessionID: model.sessionID,
             hermesProjectPath: model.sessionID.flatMap { control.project(forSessionID: $0)?.name },
             createdSessionProjectPath: model.sessionID.flatMap { model.createdSessionProjectPaths[$0] }
@@ -328,6 +333,7 @@ extension WorkspaceActivitySidebar {
     }
 
     func refreshRepository() async {
+        guard control.usesMacSources else { return }
         guard let path = activeRepositoryPath else {
             selectedRepositoryDiff = nil
             await workflow.setActiveRepository(path: nil, preferences: commandCenterPreferences, control: control)

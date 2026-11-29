@@ -39,7 +39,9 @@ final class DisposableChatProjection {
             botActivityFileURL: cache.appendingPathComponent("bots.json"), loadArchives: surface.loadsArchives,
             rpcClient: runtime.controlRPCClient, refreshesSessionIndexFromEvents: false,
             sessionTranscriptCache: runtime.sessionTranscriptCache, voiceTimers: voiceTimers,
-            voiceCapture: surface == .quick ? runtime.voiceCapture : nil)
+            voiceCapture: surface == .quick ? runtime.voiceCapture : nil,
+            secondaryGatewaySettings: runtime.secondaryGatewaySettings,
+            sidebarSessionSeenStore: runtime.sidebarSessionSeenStore, messagePinStore: runtime.messagePinStore)
         connectionLink = runtime.$isHermesConnected.sink { [weak model] in model?.isHermesConnected = $0 }
         if surface.followsReasoning {
             reasoningLink = runtime.$defaultReasoningVariant.sink { [weak model] in
@@ -49,6 +51,8 @@ final class DisposableChatProjection {
         eventOwner = runtime
         eventSubscription = model.subscribeSessionEvents(from: runtime.eventRouter, requestedSessionID: sessionID)
     }
+
+    func isOwned(by runtime: DockModel) -> Bool { eventOwner === runtime }
 
     func shutdown(invalidateResume: Bool) {
         if let eventSubscription { eventOwner?.eventRouter.unsubscribe(eventSubscription) }

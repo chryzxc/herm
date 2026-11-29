@@ -119,6 +119,8 @@ struct AutomationWorkspaceView: View {
     @ObservedObject var control: ControlCenterModel
     var bots: [BotSummary] = []
     var avatarImages: [String: Data] = [:]
+    var gatewayPicker: GatewayPagePicker? = nil
+    var gatewayName: String? = nil
 
     @State private var selectedJobID: String?
     @State private var selectedRunID: String?
@@ -418,11 +420,13 @@ struct AutomationWorkspaceView: View {
             }
                 ?? (overdueCount > 0
                     ? "\(overdueCount) overdue · The Hermes scheduler may not be running"
-                    : "Recurring work Hermes runs on your behalf"),
+                    : gatewayPicker == nil && gatewayName != nil
+                        ? "Schedules on \(gatewayName ?? "")" : "Recurring work Hermes runs on your behalf"),
             onRefresh: refreshWorkspace,
             isRefreshing: isRefreshing,
             windowBottomPadding: 0
         ) {
+            gatewayPicker
             Button {
                 isShowingCreationSheet = true
             } label: {

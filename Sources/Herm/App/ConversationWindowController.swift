@@ -27,16 +27,21 @@ final class ConversationWindowController: NSObject, NSWindowDelegate, Conversati
     private var window: NSPanel?
     private var loadTask: Task<Void, Never>?
     private var previewPanelOpen = false
+    var attachmentModel: DockModel? { chat.conversation }
 
-    init(destination: QuickDestination, runtime: DockModel, controlCenter: ControlCenterModel, cascadeIndex: Int) {
+    init(
+        destination: QuickDestination, runtime: DockModel, controlCenter: ControlCenterModel, cascadeIndex: Int,
+        gatewayLabel: String? = nil, bots: BotModeModel? = nil
+    ) {
         self.destination = destination
         self.sessionID = destination.sessionID ?? ""
         self.runtime = runtime
         let profile = destination.profileID.flatMap { $0 == runtime.profileScopeID ? nil : $0 }
-        self.header = ConversationPopoutHeader(title: destination.title, profileLabel: profile)
+        self.header = ConversationPopoutHeader(
+            title: destination.title, profileLabel: profile, gatewayLabel: gatewayLabel)
         self.controlCenter = controlCenter
         super.init()
-        window = makeWindow(controlCenter: controlCenter, bots: runtime.botMode, cascadeIndex: cascadeIndex)
+        window = makeWindow(controlCenter: controlCenter, bots: bots ?? runtime.botMode, cascadeIndex: cascadeIndex)
         load()
     }
 
@@ -67,8 +72,12 @@ final class ConversationWindowController: NSObject, NSWindowDelegate, Conversati
         chat.shutdown()
         window?.delegate = nil
         // The store holds the last reference; release it after AppKit finishes closing.
-        let sessionID = sessionID
-        DispatchQueue.main.async { ConversationWindowStore.shared.windowDidClose(sessionID: sessionID) }
+        if destination.gatewayID == nil {
+            let sessionID = sessionID
+            DispatchQueue.main.async { ConversationWindowStore.shared.windowDidClose(sessionID: sessionID) }
+        } else {
+            DispatchQueue.main.async { ConversationWindowStore.shared.windowDidClose(self.destination, closing: self) }
+        }
     }
 
     private func load() {
@@ -80,7 +89,7 @@ final class ConversationWindowController: NSObject, NSWindowDelegate, Conversati
             _ = await resume.value
             guard let self, !Task.isCancelled, let model = chat.conversation, let control = self.controlCenter
             else { return }
-            self.worktree.track(model, control: control)
+            if self.destination.gatewayID == nil { self.worktree.track(model, control: control) }
         }
     }
 
@@ -127,7 +136,9 @@ final class ConversationWindowController: NSObject, NSWindowDelegate, Conversati
         window.setFrame(frame, display: true, animate: false)
     }
 
-    private var autosaveName: String { "HermConversationWindow." + sessionID }
+    private var autosaveName: String {
+        "HermConversationWindow." + (destination.gatewayID == nil ? sessionID : destination.sessionKey)
+    }
 
     private func makeWindow(controlCenter: ControlCenterModel, bots: BotModeModel, cascadeIndex: Int) -> NSPanel {
         let window = ConversationPanel(

@@ -127,11 +127,15 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     static private(set) weak var current: HermDelegate?
 
     override init() {
-        model = DockModel(loadArchives: false)
-        controlCenter = ControlCenterModel()
+        let backend = GatewayConnectionStore.backendSettings
+        model = DockModel(
+            sessionAgentStateFileURL: backend.scopedFile(SessionAgentStateStore().fileURL),
+            defaults: backend.presentationDefaults, botActivityFileURL: backend.scopedFile(BotActivityStore().fileURL),
+            loadArchives: false)
+        controlCenter = ControlCenterModel(presentationDefaults: backend.presentationDefaults)
         super.init()
         model.interruptionCoordinator = interruptions
-        if let gateway = model.gateway {
+        if model.sharesMacWorkspace, let gateway = model.gateway {
             gateway.prepareBrowserForPrompt = { [weak gateway] profile, connection, requiresAttachedTab in
                 guard let gateway else { return nil }
                 return await SessionBrowserStore.shared.prepareForTurn(
@@ -150,12 +154,18 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         model.focusProjectedSession = { [weak panes] session, profileID in
             panes?.focusOpenSession(session.id, profileID: profileID, includeWorkspace: false) == true
         }
-        panes.$focusedProjection.sink { [weak controlCenter] in controlCenter?.focusedConversation = $0 }
-            .store(in: &keepAwakeObservers)
+        panes.$focusedProjection.sink { [weak controlCenter] in
+            controlCenter?.focusedConversation = $0.flatMap { $0.secondaryGatewaySettings == nil ? $0 : nil }
+        }.store(in: &keepAwakeObservers)
         store.makeWindow = { [model, controlCenter, weak store] destination in
             ConversationWindowController(
                 destination: destination, runtime: model, controlCenter: controlCenter,
                 cascadeIndex: store?.windowCount ?? 0)
+        }
+        store.makeGatewayWindow = { [weak store] destination, gateway in
+            ConversationWindowController(
+                destination: destination, runtime: gateway.model, controlCenter: gateway.control,
+                cascadeIndex: store?.windowCount ?? 0, gatewayLabel: gateway.settings.name, bots: gateway.bots)
         }
         store.mainSessionID = { [weak model] in model?.navigationSessionID }
         store.leaveMain = { [weak model] in model?.newChat() }
@@ -272,6 +282,7 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         }
         DispatchQueue.global(qos: .utility).async { AgentBrowser.reapOrphans() }
         edge.startRuntime()
+        GatewayWorkspaces.shared.start(primaryModel: model)
         dockPanel = DockPanelController(
             model: model, controlCenter: controlCenter, notchPanel: edge.panel,
             placement: { [weak edge] in edge?.placement },
@@ -520,6 +531,7 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
 
     func applicationWillTerminate(_ notification: Notification) {
         edgeDock?.shutdown()
+        GatewayWorkspaces.shared.stop()
         PullRequestWatchStore.shared.stop()
         ReviewDraftStore.shared.flush()
         TerminalWorkspaceStore.shared.shutdown()

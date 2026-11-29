@@ -29,6 +29,46 @@ struct SessionRecentsPresentation: Equatable, Sendable {
     }
 }
 
+struct GatewaySidebarSession: Identifiable {
+    struct ID: Hashable {
+        let gatewayID: String?
+        let session: ProfileScopedID
+    }
+
+    let gatewayID: String?
+    let session: HermesSession
+    var id: ID { ID(gatewayID: gatewayID, session: session.scopedID) }
+
+    /// The source inventories are already ordered newest-first. Merge their
+    /// heads before truncating; a newer remote row must not sit after Show more.
+    static func merge(
+        primary: [HermesSession], additional: [(gatewayID: String, sessions: [HermesSession])], limit: Int? = nil
+    ) -> [Self] {
+        let sources: [(gatewayID: String?, sessions: [HermesSession])] =
+            [(nil, primary)] + additional.map { (Optional($0.gatewayID), $0.sessions) }
+        let count = min(max(0, limit ?? .max), sources.reduce(0) { $0 + $1.sessions.count })
+        var cursor = Array(repeating: 0, count: sources.count)
+        var rows: [Self] = []
+        rows.reserveCapacity(count)
+        for _ in 0..<count {
+            var next: Int?
+            for source in sources.indices where cursor[source] < sources[source].sessions.count {
+                if let existing = next,
+                    !SidebarAgentGrouping.newestFirst(
+                        sources[source].sessions[cursor[source]], sources[existing].sessions[cursor[existing]])
+                {
+                    continue
+                }
+                next = source
+            }
+            guard let next else { break }
+            rows.append(Self(gatewayID: sources[next].gatewayID, session: sources[next].sessions[cursor[next]]))
+            cursor[next] += 1
+        }
+        return rows
+    }
+}
+
 extension HermesSession {
     var isAutomationSession: Bool {
         ["cron", "cron_output", "automation"].contains(

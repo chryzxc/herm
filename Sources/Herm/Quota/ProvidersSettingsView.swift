@@ -262,7 +262,7 @@ struct ProvidersSettingsView: View {
             if let success = actionSuccess[row.slug] {
                 ModalNote(text: success, icon: .info)
             }
-            if !GatewayConnectionStore.isLocalBackend {
+            if !control.usesMacSources {
                 ModalNote(
                     text: "Backend quota and OpenRouter balance appear when supported by the connected gateway.",
                     icon: .info)
@@ -281,7 +281,7 @@ struct ProvidersSettingsView: View {
                         addingAccountFor = row.slug
                     } label: {
                         DockIconLabel(
-                            GatewayConnectionStore.isLocalBackend ? "Add Pool Account" : "Backend Sign-In", icon: .plus)
+                            control.usesMacSources ? "Add Pool Account" : "Backend Sign-In", icon: .plus)
                     }
                     .buttonStyle(.dockSecondary)
                 }

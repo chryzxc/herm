@@ -42,17 +42,78 @@ struct WorkspaceActivitySidebar: View {
     var onClose: () -> Void = {}
     var onOpenArtifacts: () -> Void = {}
     var onRestartDock: () -> Void = {}
-    /// Lets a host with a separate global surface return to the conversation
-    /// after a project/session selection has actually been requested.
-    var onSessionOpened: (String) -> Void = { _ in }
+    /// The host can route the exact project row to its owning conversation.
+    let onOpenProjectConversation: ((SessionSummary) -> Void)?
     /// Settings › Bots hands its chat buttons back to the host's Bots page.
     var onOpenBotChat: (BotSummary) -> Void = { _ in }
     var onOpenRecentBotSession: (BotSummary, BotChatReference) -> Void = { _, _ in }
     var onOpenOfficeTimeline: ((HermesSession) -> Void)?
+    let gatewayName: String?
+    let reportSources: [GatewayReportSource]
+    let combinedKanban: Bool
+    let onOpenGatewayTask: (GatewayReportSource, KanbanTaskSummary) -> Void
+    @State private var reportGatewayIDs: [ControlTab: String] = [:]
+    var reportGatewayID: String? {
+        get { reportGatewayIDs[selectedMode] }
+        nonmutating set { reportGatewayIDs[selectedMode] = newValue }
+    }
+    var visibleReportSources: [GatewayReportSource] {
+        let sources =
+            reportSources.isEmpty
+            ? [GatewayReportSource(id: model.gatewaySettings.id, name: model.gatewaySettings.name, control: control)]
+            : reportSources
+        return GatewayReportSource.visible(sources, selection: reportGatewayID)
+    }
+
+    var showsGatewayReport: Bool {
+        selectedMode == .quota || selectedMode == .search || (selectedMode == .usage && activityTab == .spend)
+    }
+
+    var pageGatewayPicker: GatewayPagePicker? {
+        guard showsGatewayReport else { return gatewayPicker }
+        guard reportSources.count > 1 else { return nil }
+        return GatewayPagePicker(
+            options: [.all] + reportSources.map(\.option),
+            selection: Binding(
+                get: { reportSources.first(where: { $0.id == reportGatewayID })?.id },
+                set: { reportGatewayID = $0 }))
+    }
+
+    let gatewayPicker: GatewayPagePicker?
     var showsHeader = true
     var showsModePicker = true
     @State var selectedMode: ControlTab = .kanban
     @StateObject var integrationsWorkspace: IntegrationsWorkspaceState
+    let integrationGateways: [IntegrationGatewaySource]
+    @Binding private var integrationGatewayID: String?
+    let rosterSources: [BotRosterSource]
+    let activeRosterGatewayID: String?
+    let onOpenRosterBot: ((BotRosterSource, BotSummary) -> Void)?
+    let onOpenRosterSession: ((BotRosterSource, BotSummary, BotChatReference) -> Void)?
+
+    struct IntegrationGatewaySource {
+        let option: GatewayPagePicker.Option
+        let workspace: () -> IntegrationsWorkspaceState
+    }
+
+    var selectedIntegrationsWorkspace: IntegrationsWorkspaceState {
+        integrationGateways.first { $0.option.id == integrationGatewayID }?.workspace() ?? integrationsWorkspace
+    }
+
+    var integrationsGatewayPicker: GatewayPagePicker? {
+        guard !integrationGateways.isEmpty else { return nil }
+        return GatewayPagePicker(
+            options: [.init(id: nil, name: model.gatewaySettings.name, isLocal: model.sharesMacWorkspace)]
+                + integrationGateways.map(\.option),
+            selection: Binding(
+                get: { integrationGateways.first { $0.option.id == integrationGatewayID }?.option.id },
+                set: { id in
+                    let destination =
+                        integrationGateways.first { $0.option.id == id }?.workspace()
+                        ?? integrationsWorkspace
+                    selectedIntegrationsWorkspace.requestGatewayChange(to: destination) { integrationGatewayID = id }
+                }))
+    }
     @ObservedObject var commandPalettePresentation: DockActionPalettePresentation
     @State var searchQuery = ""
     @State var selectedModelID = ""
@@ -167,7 +228,7 @@ struct WorkspaceActivitySidebar: View {
         onClose: @escaping () -> Void = {},
         onRestartDock: @escaping () -> Void = {},
         onOpenArtifacts: @escaping () -> Void = {},
-        onSessionOpened: @escaping (String) -> Void = { _ in },
+        onOpenProjectConversation: ((SessionSummary) -> Void)? = nil,
         onOpenBotChat: @escaping (BotSummary) -> Void = { _ in },
         onOpenRecentBotSession: @escaping (BotSummary, BotChatReference) -> Void = { _, _ in },
         onOpenOfficeTimeline: ((HermesSession) -> Void)? = nil,
@@ -175,7 +236,18 @@ struct WorkspaceActivitySidebar: View {
         showsModePicker: Bool = true,
         initialMode: ControlTab = .kanban,
         agentUpdateService: HermesUpdateService,
-        integrationsWorkspace: IntegrationsWorkspaceState? = nil
+        integrationsWorkspace: IntegrationsWorkspaceState? = nil,
+        integrationGateways: [IntegrationGatewaySource] = [],
+        integrationGatewayID: Binding<String?> = .constant(nil),
+        rosterSources: [BotRosterSource] = [],
+        activeRosterGatewayID: String? = nil,
+        onOpenRosterBot: ((BotRosterSource, BotSummary) -> Void)? = nil,
+        onOpenRosterSession: ((BotRosterSource, BotSummary, BotChatReference) -> Void)? = nil,
+        gatewayName: String? = nil,
+        gatewayPicker: GatewayPagePicker? = nil,
+        reportSources: [GatewayReportSource] = [],
+        combinedKanban: Bool = false,
+        onOpenGatewayTask: @escaping (GatewayReportSource, KanbanTaskSummary) -> Void = { _, _ in }
     ) {
         _integrationsWorkspace = StateObject(
             wrappedValue: integrationsWorkspace
@@ -190,10 +262,21 @@ struct WorkspaceActivitySidebar: View {
         self.onClose = onClose
         self.onRestartDock = onRestartDock
         self.onOpenArtifacts = onOpenArtifacts
-        self.onSessionOpened = onSessionOpened
+        self.onOpenProjectConversation = onOpenProjectConversation
         self.onOpenBotChat = onOpenBotChat
         self.onOpenRecentBotSession = onOpenRecentBotSession
         self.onOpenOfficeTimeline = onOpenOfficeTimeline
+        self.integrationGateways = integrationGateways
+        _integrationGatewayID = integrationGatewayID
+        self.rosterSources = rosterSources
+        self.activeRosterGatewayID = activeRosterGatewayID
+        self.onOpenRosterBot = onOpenRosterBot
+        self.onOpenRosterSession = onOpenRosterSession
+        self.gatewayName = gatewayName
+        self.gatewayPicker = gatewayPicker
+        self.reportSources = reportSources
+        self.combinedKanban = combinedKanban
+        self.onOpenGatewayTask = onOpenGatewayTask
         self.showsHeader = showsHeader
         self.showsModePicker = showsModePicker
         self.agentUpdateService = agentUpdateService
@@ -210,9 +293,6 @@ struct WorkspaceActivitySidebar: View {
         var id: Self { self }
     }
 
-    // Dashboard-style pages read badly stretched edge to edge; boards, diffs and previews keep the full width.
-    var readingWidthModes: Set<ControlTab> { [.quota, .core] }
-
     @AppStorage("herm.settingsRailCollapsed") var isSettingsRailCollapsed = false
     /// Set in the window: page toolbars move up into the title row like a native toolbar.
     @Environment(\.dockTitleRow) var titleRow
@@ -223,7 +303,14 @@ struct WorkspaceActivitySidebar: View {
 
     var body: some View {
         let _ = activityRevision
+        return workspaceDialogs(sessionDialogs(schedulerAndBoardDialogs(sidebarPresentation)))
+    }
+
+    private var sidebarPresentation: some View {
         observedSidebar
+            .onChange(of: integrationGateways.map(\.option.id)) { _, ids in
+                if let integrationGatewayID, !ids.contains(integrationGatewayID) { self.integrationGatewayID = nil }
+            }
             .onReceive(pageModelChanges) { _ in
                 guard hostVisible else { return }
                 activityRevision &+= 1
@@ -266,6 +353,10 @@ struct WorkspaceActivitySidebar: View {
             .dockSheet(isPresented: $isShowingAutomationComposer) {
                 automationComposer
             }
+    }
+
+    private func schedulerAndBoardDialogs(_ content: some View) -> some View {
+        content
             .confirmationDialog("Remove Scheduled Job?", isPresented: $isShowingCronRemovalConfirmation) {
                 if let job = cronRemovalRequest {
                     Button("Remove Job", role: .destructive) { control.removeCron(job) }
@@ -344,6 +435,10 @@ struct WorkspaceActivitySidebar: View {
                     Text(verbatim: "Hermes will " + action + " ‘" + title + "’ on the authoritative Kanban board.")
                 }
             }
+    }
+
+    private func sessionDialogs(_ content: some View) -> some View {
+        content
             .confirmationDialog("Undo Last Turn?", isPresented: $isShowingUndoConfirmation) {
                 Button("Undo Last Turn", role: .destructive) {
                     confirmedAction.perform { _ = await control.undoActiveSession() }
@@ -442,6 +537,10 @@ struct WorkspaceActivitySidebar: View {
                     )
                 }
             }
+    }
+
+    private func workspaceDialogs(_ content: some View) -> some View {
+        content
             .confirmationDialog("Change Project?", isPresented: $isShowingProjectMutationConfirmation) {
                 if let mutation = pendingProjectMutation, let project = control.selectedProject {
                     switch mutation {
@@ -480,7 +579,7 @@ struct WorkspaceActivitySidebar: View {
             }
             .confirmationDialog(
                 "Stop Hermes Process?",
-                isPresented: Binding(get: { pendingProcess != nil }, set: { if !$0 { pendingProcess = nil } })
+                isPresented: Binding<Bool>(get: { pendingProcess != nil }, set: { if !$0 { pendingProcess = nil } })
             ) {
                 if let confirmation = pendingProcess {
                     Button("Stop \(confirmation.process.name)", role: .destructive) {
@@ -496,7 +595,7 @@ struct WorkspaceActivitySidebar: View {
             }
             .confirmationDialog(
                 "Interrupt Hermes Agent?",
-                isPresented: Binding(get: { pendingAgentID != nil }, set: { if !$0 { pendingAgentID = nil } })
+                isPresented: Binding<Bool>(get: { pendingAgentID != nil }, set: { if !$0 { pendingAgentID = nil } })
             ) {
                 if let agentID = pendingAgentID {
                     Button("Interrupt Agent", role: .destructive) {

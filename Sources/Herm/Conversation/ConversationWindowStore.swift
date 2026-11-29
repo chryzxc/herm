@@ -8,6 +8,11 @@ protocol ConversationWindowHandle: AnyObject {
     func focus()
     func close()
     func retitle(_ title: String)
+    var attachmentModel: DockModel? { get }
+}
+
+extension ConversationWindowHandle {
+    var attachmentModel: DockModel? { nil }
 }
 
 /// What opening a conversation in its own window does, given where it is shown now.
@@ -27,12 +32,21 @@ final class ConversationWindowStore: ObservableObject {
 
     @Published private(set) var detachedSessionIDs: Set<String> = []
     var makeWindow: (QuickDestination) -> ConversationWindowHandle
+    var gatewayWorkspace: (String) -> SecondaryGatewayWorkspace? = { GatewayWorkspaces.shared.workspace($0) }
+    var makeGatewayWindow: (QuickDestination, SecondaryGatewayWorkspace) -> ConversationWindowHandle = { _, _ in
+        preconditionFailure("ConversationWindowStore.makeGatewayWindow is not configured")
+    }
     /// The conversation the main window shows now; bound by the app delegate.
     var mainSessionID: () -> String? = { nil }
     /// Sessions shown in split columns; bound by the app delegate.
     var columnSessionIDs: () -> Set<String> = { [] }
     var removeFromColumn: (String) -> Void = { _ in }
-    private var windows: [String: ConversationWindowHandle] = [:]
+    private struct PrimaryWindow {
+        let scope: ProfileScopedID
+        let handle: ConversationWindowHandle
+    }
+    private var windows: [String: PrimaryWindow] = [:]
+    private var gatewayWindows: [GatewaySessionReference: ConversationWindowHandle] = [:]
     /// Every mounted workspace (floating panel and full window) leaves the main chat its own way.
     private var leaveMainHandlers: [UUID: () -> Void] = [:]
     /// Clears the shared main conversation once, however many workspaces are mounted.
@@ -50,12 +64,16 @@ final class ConversationWindowStore: ObservableObject {
         preconditionFailure("ConversationWindowStore.makeWindow is not configured")
     }
 
-    var windowCount: Int { windows.count }
+    var windowCount: Int { windows.count + gatewayWindows.count }
 
     func addLeaveMainHandler(_ id: UUID, _ handler: @escaping () -> Void) { leaveMainHandlers[id] = handler }
     func removeLeaveMainHandler(_ id: UUID) { leaveMainHandlers[id] = nil }
 
     func open(_ destination: QuickDestination) {
+        if let reference = destination.gatewaySession {
+            openGatewayWindow(destination, reference: reference)
+            return
+        }
         guard let id = destination.sessionID else { return }
         // A room shown on the Bots page leaves it when its id joins `detachedSessionIDs`.
         switch Self.resolve(
@@ -71,15 +89,78 @@ final class ConversationWindowStore: ObservableObject {
             }
             if removeFromColumn { self.removeFromColumn(id) }
             let window = makeWindow(destination)
-            windows[id] = window
+            windows[id] = PrimaryWindow(scope: Self.primaryScope(id, profileID: destination.profileID), handle: window)
             detachedSessionIDs.insert(id)
             window.focus()
         }
     }
 
+    private func openGatewayWindow(_ destination: QuickDestination, reference: GatewaySessionReference) {
+        guard let gateway = gatewayWorkspace(reference.gatewayID), let paneID = destination.paneID else { return }
+        if focus(destination) { return }
+        let session = reference.session
+        if gateway.panes.hasOpenSession(session.resourceID, profileID: session.profileID) {
+            gateway.panes.closeSession(paneID)
+        } else if gateway.model.navigationSessionID == session.resourceID,
+            gateway.model.sessionProfileID == session.profileID
+        {
+            gateway.model.newChat(profileID: session.profileID)
+        }
+        let window = makeGatewayWindow(destination, gateway)
+        gatewayWindows[reference] = window
+        gateway.panes.detachedSessionIDs.insert(paneID)
+        window.focus()
+    }
+
+    @discardableResult
+    func focus(_ destination: QuickDestination) -> Bool {
+        guard let window = window(for: destination) else { return false }
+        window.focus()
+        return true
+    }
+
+    func window(for destination: QuickDestination) -> ConversationWindowHandle? {
+        if let reference = destination.gatewaySession { return gatewayWindows[reference] }
+        guard let id = destination.sessionID, let window = windows[id],
+            window.scope == Self.primaryScope(id, profileID: destination.profileID)
+        else { return nil }
+        return window.handle
+    }
+
+    private static func primaryScope(_ id: String, profileID: String?) -> ProfileScopedID {
+        let profile = ProfileScopedID(profileID: profileID, resourceID: id).profileID
+        return ProfileScopedID(profileID: profile ?? "default", resourceID: id)
+    }
+
+    func windowDidClose(_ destination: QuickDestination, closing: ConversationWindowHandle) {
+        guard let reference = destination.gatewaySession else {
+            if let id = destination.sessionID { windowDidClose(sessionID: id) }
+            return
+        }
+        guard gatewayWindows[reference] === closing else { return }
+        gatewayWindows[reference] = nil
+        if let id = destination.paneID {
+            gatewayWorkspace(reference.gatewayID)?.panes.detachedSessionIDs.remove(id)
+        }
+    }
+
+    func closeGatewayWindows(gatewayID: String) {
+        let removing = gatewayWindows.filter { $0.key.gatewayID == gatewayID }
+        for (key, window) in removing {
+            gatewayWindows[key] = nil
+            window.close()
+        }
+        gatewayWorkspace(gatewayID)?.panes.detachedSessionIDs.removeAll()
+    }
+
+    func retitle(_ session: HermesSession, gatewayID: String) {
+        let reference = GatewaySessionReference(gatewayID: gatewayID, session: session.scopedID)
+        gatewayWindows[reference]?.retitle(session.displayTitle)
+    }
+
     @discardableResult
     func focus(sessionID: String) -> Bool {
-        guard let window = windows[sessionID] else { return false }
+        guard let window = windows[sessionID]?.handle else { return false }
         window.focus()
         return true
     }
@@ -94,14 +175,19 @@ final class ConversationWindowStore: ObservableObject {
     func close(sessionID: String) {
         guard let window = windows.removeValue(forKey: sessionID) else { return }
         detachedSessionIDs.remove(sessionID)
-        window.close()
+        window.handle.close()
     }
 
     /// Keeps titles in step with renames. Session lists are profile-scoped, so a
     /// window whose session is missing from this list is left alone.
     func retitle(from sessions: [HermesSession]) {
         guard !windows.isEmpty else { return }
-        for session in sessions { windows[session.id]?.retitle(session.displayTitle) }
+        for session in sessions {
+            guard let window = windows[session.id],
+                window.scope == Self.primaryScope(session.id, profileID: session.profileID)
+            else { continue }
+            window.handle.retitle(session.displayTitle)
+        }
     }
 
     nonisolated static func resolve(

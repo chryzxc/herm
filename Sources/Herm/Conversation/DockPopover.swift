@@ -109,6 +109,7 @@ struct DockPopover: View {
     }
     @State var isRenamingSession = false
     @State var renameDraft = ""
+    @State var renameSessionScope: String?
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State var conversationPerformance = ConversationPerformanceMonitor()
     @State var isWorkspaceManuallyExpanded = false
@@ -172,9 +173,15 @@ struct DockPopover: View {
     @State var lastSessionTitleAtIdentityChange: String?
     @State var isFullscreen = false
     @State var isMissionInspectorVisible = false
+    @ObservedObject var gatewayWorkspaces = GatewayWorkspaces.shared
+    @State var gatewaySessionSelection: GatewaySessionReference?
+    @State var groupedGatewayID: String?
+    @State var botListGatewayID: String?
+    @State var gatewayPageSelection: String?
 
     enum FullscreenSurface: Equatable {
         case conversation, pullRequests, issues, chatGrid
+        case gatewayChat(String)
         case global
         case artifacts
         /// A Desktop plugin page, by plugin id.
@@ -322,7 +329,9 @@ struct DockPopover: View {
             .onReceive(focusedPaneModel?.workspacePresentationChanges ?? Empty().eraseToAnyPublisher()) { _ in
                 modelPresentationRevision &+= 1
             }
-            .onReceive(sessionPanes.$focusedProjection) { projection in
+            .onReceive(sessionPanes.$focusedProjection) { focused in
+                // Local-only toolbar, modes and repo callbacks must not follow a foreign tab.
+                let projection = focused.flatMap { $0.secondaryGatewaySettings == nil ? $0 : nil }
                 guard focusedPaneModel !== projection else { return }
                 if model.voiceSessionID != nil { releaseVoiceCapture() }
                 focusedPaneModel?.presentationDemand.update(presentationHostID, visible: false)
@@ -336,6 +345,21 @@ struct DockPopover: View {
             .onReceive(controlCenter.workspacePresentationChanges) { _ in controlPresentationRevision &+= 1 }
             .onReceive(controlCenter.$cronJobs.dropFirst().receive(on: RunLoop.main)) { _ in
                 if sessionWorkspaceMode == .voice { controlPresentationRevision &+= 1 }
+            }
+            .onReceive(gatewayWorkspaces.$workspaces) { workspaces in
+                let remoteIDs = Set(workspaces.map(\.id))
+                let enabledIDs = remoteIDs.union([workspaceModel.gatewaySettings.id])
+                if case .gatewayChat(let id) = fullscreenSurface, !remoteIDs.contains(id) {
+                    fullscreenSurface = .conversation
+                }
+                if let gatewaySessionSelection, !enabledIDs.contains(gatewaySessionSelection.gatewayID) {
+                    self.gatewaySessionSelection = nil
+                }
+                if let gatewayPageSelection, !enabledIDs.contains(gatewayPageSelection) {
+                    self.gatewayPageSelection = nil
+                }
+                if let groupedGatewayID, !enabledIDs.contains(groupedGatewayID) { self.groupedGatewayID = nil }
+                if let botListGatewayID, !enabledIDs.contains(botListGatewayID) { self.botListGatewayID = nil }
             }
             .onReceive(ConversationWindowStore.shared.$detachedSessionIDs) { detached in
                 // A room lives in one place: popping out the shown room leaves the Bots page on its list.
@@ -353,11 +377,15 @@ struct DockPopover: View {
                         openCommandPalette: { commandPalettePresentation.present() },
                         goBack: goBack,
                         goForward: goForward,
-                        newChat: startNewConversation,
-                        stopGeneration: { model.stop() },
+                        newChat: startNewChatInCurrentGateway,
+                        stopGeneration: { commandPanes.commandConversation?.stop() },
                         closeSession: {
-                            if let panel = sessionPanes.activePanel, let sessionID = panel.selectedID {
-                                sessionPanes.closeTab(sessionID, in: panel.id)
+                            let gateway = gatewayChatWorkspace
+                            let panes = gateway?.panes ?? sessionPanes
+                            if let panel = panes.activePanel, let id = panel.selectedID {
+                                panes.closeTab(id, in: panel.id)
+                            } else if gateway != nil {
+                                fullscreenSurface = .conversation
                             } else {
                                 startNewConversation()
                             }
@@ -374,15 +402,9 @@ struct DockPopover: View {
                     set: { if !$0 { commandPalettePresentation.dismiss() } }
                 )
             ) {
-                DockActionPalette(
-                    repositoryAvailable: activeSessionRepositoryPath != nil,
-                    isWorking: model.status == .working
-                ) { command in
-                    if let actionHandler = commandPalettePresentation.actionHandler {
-                        actionHandler(command)
-                    } else {
-                        runDockActionWithoutSidebar(command)
-                    }
+                DockActionPalette(panes: commandPanes, repositoryAvailable: activeSessionRepositoryPath != nil) {
+                    command in
+                    runDockAction(command)
                     commandPalettePresentation.dismiss()
                 }
             }

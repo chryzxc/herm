@@ -897,6 +897,28 @@ title row, `Color.dockSidebar`) around one rounded content card painted with
 - Use `.dockShellPane()` for panes inside the card and `.dockShellChrome()` for rail and title rows.
   `make shell-contract` (part of `make guard`) rejects raw `dockSidebar` and `sidebarBackground` in pages.
 
+#### Sessions sidebar gateway scope
+
+Keep the Bots and Sessions switch, profile header, full-width search and existing
+section controls. Add the labeled gateway filter and its clear action below
+search when multiple gateways are enabled. Scope changes affect the list, not
+the active chat, open tabs or inspector. Show gateway badges in the combined
+list and omit them in a single-gateway filter. The compose button beside search
+asks for a destination when unfiltered. The gateway actions menu is only for
+refresh and reconnect. Both buttons match the 24pt section actions. The menu
+trigger stays neutral during gateway outages. The inline notice and connection
+indicator carry the warning.
+Keep Unread, Needs you, Running
+and Archived in the existing section order and disclose unavailable remote
+status rather than displaying a misleading zero. Pinned messages appear directly
+under Pinned alongside pinned conversations. Each bookmark row shows its
+conversation and, in the combined view, its gateway. The section count includes
+both kinds of pins. Selecting a bookmark jumps to its original transcript row.
+Background recents updates do not switch the selected chat or show a refresh
+spinner. The connection warning follows connection state, not list updates.
+A failed project chat read offers Retry in the expanded project. Project rows
+open the session for the owning gateway and profile using its stored ID.
+
 #### Workspace status bar
 
 `WorkspaceStatusBar` (`StatusBar/`) is a 32pt chrome strip (`.dockShellChrome()`,
@@ -2174,6 +2196,17 @@ the window's SwiftUI host. It commits final widths immediately when visibility
 changes. The narrow divider has a wider grab area and can be adjusted with VoiceOver.
 Feature-local AppKit splits keep their own frame-sized pane hosts and transitions.
 
+The connection popover shows the main gateway and a compact list of enabled
+additional gateways, with a separate status for each. A gateway with an
+unavailable connection shows a Reconnect action in the popover and a compact
+inline notice inside its Chats section. The notice leaves an 8pt gap above it
+and uses a 24pt icon-only Reconnect action on the same row as the status. During
+a retry the status shows progress in place. The notice exposes diagnostics on
+hover and to VoiceOver. Both actions retry only that gateway
+without replacing the workspace or dropping saved rows. The rail dot changes
+to warning when another gateway needs attention. Local messaging-service
+controls remain separate and appear only when a local gateway is enabled.
+
 Working and unread activity follows each session through selection, pinned rows,
 and project summaries; the notch uses the same session activity state.
 Each leading status slot shows one mark. Approval, clarification, running, and failure
@@ -2321,6 +2354,23 @@ Messaging origins reported by Hermes use the shared compact source pill beside
 the preview. Known services use their icon; other reported sources use a generic
 message icon. Local and unspecified sources do not show a pill.
 
+When an additional gateway is registered, session rows show a compact gateway
+pill with the saved name and device or network glyph. The gateway pill precedes
+profile, source, and project metadata. Pinned, Recents, Projects, Automations,
+and search accept loaded sessions from the additional gateways. Each gateway
+also has a collapsible section with its own new-chat and refresh actions.
+Recents, Automations, and Search merge those rows by last update before
+limiting the visible list. One Show more control expands the combined section.
+Pinned preserves its manual ordering and Projects preserves its folder groups.
+The main gateway section starts collapsed since its chats already appear
+above it. A remote gateway shows a connection issue in its own section and
+in its chat header. Reading a remote gateway never delays the main sidebar.
+The remote transcript, composer, and split panes use the standard conversation
+components. Switching gateways preserves each gateway's split layout. Pop-out
+windows carry a gateway pill and can remain open across gateway changes.
+The gateway chat toolbar uses borderless Pop out and Return icons, followed
+by the workspace toggle at the trailing edge.
+
 The sidebar shows the bot header and the enabled sections for the selected bot.
 Automations contains automation sessions separately from Recents, with its own
 disclosure and row limit. Unread, Needs you, Running, and Archived follow the
@@ -2408,6 +2458,25 @@ Older Hermes runtimes must show support as unavailable, never local-only pins.
 
 The macOS Settings command opens the existing Settings workspace in the active Herm surface.
 Performance capture records timing and publication counts by default. Enabling stack samples adds stalled-frame stacks and publication call sites.
+
+Gateway settings put Connections above the single editor. Rows separate the
+connection’s role and transport from its current status, including inactive
+connections and a main gateway that has been saved for restart. Add gateway
+opens the editor for a Remote URL, SSH, or Hermes Cloud connection. Save and
+connect preserves the current main gateway. Test connection and Save changes
+stay with the editor. Manage gateway holds Enable or Disable, Make main, and
+Remove separately from editing. Saving an inactive connection leaves it inactive.
+The Mac messaging-service panel runs only when a local gateway is enabled.
+Saved additional connections open on every launch, and Chats displays the
+connection state under the saved name. Use Local and keep this gateway converts
+a saved remote main connection into an additional gateway after confirmation
+and one restart. A saved connection can be enabled and disabled independently.
+Inactive connections keep their settings and do not appear in Chats. Make main
+keeps the previous main gateway enabled as an additional connection after restart.
+The API server section opens an editor scoped to the selected running gateway.
+It exposes enablement and Hermes-reported status, keeps existing usable
+credentials, and changes no network settings. Starting or restarting the
+messaging gateway requires a separate confirmation.
 
 Updates uses a leading-aligned column up to 920pt wide. A Software updates card groups the Herm and Hermes Agent controls, followed by Agent compatibility and the Herm changelog. Release highlights flow from a single column to two as space permits. The version menu opens on the newest documented release. Each dated entry explains where a change appears and what the user can do or expect. A version-specific link opens the full release notes.
 
@@ -2563,8 +2632,16 @@ opens at the top when the category changes.
 
 ### Quota workspace
 
-Quota is a centered monitoring page (maximum 960pt). A fixed single-row toolbar
-leads with the connected/attention/available sentence over one freshness line
+Quota’s All filter uses one toolbar, overview and account list. Each account
+uses the same gateway pill as Chats. Manage selects the gateway that owns that account and opens its
+quota controls. Only individual gateways report a count of available providers.
+Quota, Spend, and workspace Search retain independent gateway filters and default
+to All gateways; Bots and Kanban also offer All gateways.
+Remote gateway quota uses
+only that gateway's provider reports and never reads this Mac's provider accounts.
+
+Quota uses the available canvas width with the standard page gutters. The
+toolbar leads with the connected/attention/available sentence over one freshness line
 (last update, the auto-refresh cadence when on, warning hue when stale; the same
 slot shows peak-hour sync progress or failure). Trailing actions are Refresh and
 the Quota options menu (icon buttons at their drawn size, 6pt apart, no 44pt hit
@@ -2592,14 +2669,18 @@ windows the actions wrap below the status.
   (the provider whose tightest window has the most left), Needs attention
   (count and names), and Next recovery (soonest reset of a low or exhausted
   window, else Next reset). Figures use `DockTypography.metric`. A figure with
-  no reported data shows an em dash and says why.
-- **Provider cards.** One signage card per connected provider: drag handle,
+  no reported data shows an em dash and says why. The figures sit side by side
+  from 700pt of content width and stack below it.
+- **Provider cards.** All gateways uses a single list that becomes a two-column
+  grid when two cards can fit two quota windows apiece. Scoped
+  views keep the reorderable list. One signage card per connected provider: drag handle,
   provider mark, name, a metadata line (reported name when renamed, model,
   plan detail), a health pill only for Low, Critical, or Exhausted, and an
   actions menu (Rename, Restore reported name, Move up/down, website, and
   Remove from Hermes for pooled accounts). Borders stay neutral; the pill
   (colored dot on `surface4`) carries health. Windows
-  sit in an adaptive grid: label and `Resets in` countdown, remaining percent
+  sit in an adaptive grid that only reserves columns for reported windows:
+  label and `Resets in` countdown, remaining percent
   in the metric role, a 6pt meter with the daily-budget marker, and up to two
   insight lines (exhausted-until, run-out forecast, today's budget, or pace
   against even use). Countdowns re-render each minute.
@@ -2714,6 +2795,27 @@ Per-job history uses Hermes-returned session identities and script-output
 previews; reports stay attached to their owning job and profile.
 
 ### Session inspector
+
+For chats on a remote or secondary gateway, the inspector takes its session and profile
+from the focused conversation, including when a split column has focus. Local and
+remote chats share the inspector, its visibility preference, tab strip, content
+insets, and resizable divider. The tab strip and New Tab menu list only the
+gateway’s supported tools. Gateway inspectors with no saved tab choices start
+in the shared Open a new tab grid. Previously chosen tabs stay scoped to the
+chat. The old automatic all-open layout is treated as an unset preference.
+A chat dragged from any enabled gateway uses the same Add as tab and New column
+targets. Split columns keep their composers on the bottom edge when focus moves. Dropping it on the inspector adds a chat tab to the active column
+instead of replacing a tool tab. The focused chat determines which gateway
+and session the inspector uses. A gateway that cannot be resolved does not
+borrow the host workspace's data or tools.
+Remote Files uses the same Explorer tree with directory data from the session’s
+gateway. Files appears after the gateway confirms access to the session folder. An SSH file preview reads the session gateway even when a file exists at the same path on the Mac. Finder actions and Mac repository probes require a local workspace. Local and SSH use their native terminal. HTTPS adds Terminal only after
+the gateway issues a host-terminal ticket. The shell opens only when selected
+and accepts input after the gateway confirms the working directory. Switching
+tabs or hiding the inspector leaves the shell running. Each terminal tab owns
+its own shell, and closing the tab ends that shell. Timeline and Artifacts use session data and stay available independently. If a selected
+tab becomes unavailable, show Timeline without bringing in data from another
+gateway.
 
 Inspector tabs share a fixed-height 32pt row with separate selection and 28×32pt
 close targets. Use the full available strip width. Collapse only as many background
@@ -3202,6 +3304,13 @@ The session Activity panel and conversation handoffs use the same archived
 card read. Each shows cards attributed to its session and includes completed
 cards in Recent.
 
+Kanban’s All filter uses the existing board with one lane per status. Each card
+uses the same gateway pill as Chats. Opening a card selects its gateway and board before loading
+its details. Task mutations are available in the gateway’s own board.
+Projects, Calendar, Automations and Work Activity use one full-width gateway
+workspace selected from the shared picker in the normal page header. When one
+remote gateway is enabled, the header names it without a redundant picker.
+
 The fullscreen Kanban page uses a compact native board. Its header subtitle
 names the selected board and reports filtered results as “shown of total”. A
 single persistent toolbar keeps board selection, Status, Assignee, Mine, Sort,
@@ -3232,7 +3341,9 @@ collapsed from its header's left caret; the collapsed rail uses a right caret to
 title, priority/assignee, model metadata, summary/current step, and relative
 activity. Selecting a card opens the existing detail inspector. Details, Done,
 Block, Unblock, and Archive are progressive actions in More and the native
-context menu. Send to chat opens Chats with a new conversation and the card’s context attached in the composer, without submitting a prompt. The More control stays visible at rest, and Details always opens
+context menu. Send to chat offers a new conversation or the shared Bot chat
+picker, and stages the card’s context without submitting a prompt. In All,
+the context names the source gateway and uses the task’s original ID. The More control stays visible at rest, and Details always opens
 the available board summary even when CLI detail enrichment is unavailable. Health diagnostics stay behind a compact disclosure above the
 board. Apart from the lane-drop move described below, the board and its
 toolbar are presentation-only.
@@ -3279,6 +3390,30 @@ desktop assignee menu, it reassigns and reclaims a live worker first, so a
 running card can change hands.
 
 ### Bots
+
+Bots shows each enabled gateway's roster in one scrollable list. The active
+gateway and its peers use the same collapsible section header with an icon and
+count. Disclosure follows the gateway when a different bot opens. Search matches
+bots across gateways and keeps results visible even in previously collapsed
+sections. The gateway filter is an icon-only button beside search. The menu
+shows All gateways and the individual gateways, with a check on the current
+scope. Selecting a bot opens its owning gateway. Folder and group-chat editing targets the selected
+gateway and does not move records between gateways.
+
+The expanded Bots management page uses one card grid across enabled gateways,
+with the same gateway filter beside search and a gateway pill on each card in
+All gateways. Chat, edit, and delete follow the card's owner. New Bot and Generate
+Avatars ask for an owner when viewing all gateways. Refresh covers the visible
+scope, and an offline gateway does not hide the other rosters.
+
+New Group Chat lists members under their gateway names and labels the room
+owner. Mixed groups include a bot on the owner gateway. Check the owner and
+each remote bot’s RoomLink capabilities before creating the room. Keep the draft
+and show the affected gateway and the setup step it needs if a check fails. Remote member avatars must
+never resolve through a matching profile ID on the owner. The API server
+prerequisite offers the same API server editor as Gateway settings, on the
+gateway that reported it. Closing that editor reruns the check without
+discarding the room name or selected members.
 
 When remote-bot setup fails after group creation, the New Group sheet identifies
 the existing room and confirmed progress. Retry Setup resumes unfinished seats;
@@ -3406,6 +3541,12 @@ cards, and bot choices in menus and pickers (18pt) all show it.
 
 The composer’s bot picker shows display names while retaining
 canonical profile IDs for selection and delivery.
+When more than one gateway serves bots, the same picker labels each bot with its
+gateway and keeps same-handle bots distinct. Pick the bot to address another
+gateway explicitly. The composer shows the destination before sending and links
+to its canonical Bot Chat after the gateway accepts the request. Replies on
+another gateway live in that chat. The cross-gateway request carries only the
+typed text, not the originating transcript, attachments, or quotes.
 
 Recognized bot mentions show their pill and body inside the sent bubble on the
 first layout, whether selected from the picker or typed manually. History uses
@@ -3417,7 +3558,7 @@ preserve the displayed wrapping width and leave frame sizing to SwiftUI.
 Single-bot mentions eligible for direct delivery, including mentions after words
 such as “hey”, submit a user turn to the recipient’s profile-scoped canonical Bot
 Chat. Confirm its session and profile before sending; a busy or unconfirmed
-recipient fails visibly. Only the confirmed recipient’s stream supplies its reply
+recipient fails visibly. On the same gateway, only the confirmed recipient’s stream supplies its reply
 in the originating conversation, without navigating away from it. Queued mentions
 retain the recipient selected at submission and cannot steer the current bot.
 Unsupported selected-bot payloads keep the draft and explain the text-only,
@@ -3541,6 +3682,12 @@ without revisiting the workspace root for every minimum-width change.
 The desktop window minimum is 900 points multiplied by the workspace window
 scale; checking lower shell widths requires a resizable host that permits them.
 
+Gateway chats use the shared Chats navigation to switch gateways. Their toolbar
+uses the same session rail, Conversation actions menu, and inspector toggle as
+the main chat. Actions read the selected conversation's gateway. Project
+choices come from that gateway. The remote rail omits Mac Git, GitHub, local
+plan files and locally scoped checkpoint or process controls.
+
 Stored transcript images retain their place above the message while a thumbnail
 loads. Open image preview fetches a larger representation on demand. A missing
 source stays in the same attachment slot and is labeled unavailable.
@@ -3635,7 +3782,7 @@ The first message replaces the welcome with the transcript while the same compos
 glides from its centered position to the bottom, decelerating into place. The welcome
 fades in place rather than following it. Reduce Motion and motion-free skins skip motion.
 
-- **⌘K** opens the existing Command Center action palette from the floating panel or companion window, whether or not the activity sidebar is mounted. The sidebar button uses the same presentation state. When the sidebar is mounted, actions use its existing handler; tab navigation and Restart Herm are deferred until it mounts when opened from another workspace surface, preserving its selection refresh and restart confirmation behavior. File, View, and Go menus use the command registry for Settings, palette, Back, and Forward shortcuts.
+- **⌘K** opens the existing Command Center action palette from the floating panel or companion window, whether or not the activity sidebar is mounted. The sidebar button uses the same presentation state. Stop and Focus Composer follow the selected chat tab and never fall back to a chat behind an unavailable tab. Gateway-specific commands use the selected chat’s gateway. Other actions use the sidebar’s existing handler when mounted; tab navigation and Restart Herm are deferred until it mounts when opened from another workspace surface, preserving its selection refresh and restart confirmation behavior. File, View, and Go menus use the command registry for Settings, palette, Back, and Forward shortcuts.
 
 The session title uses the available header width before the flexible spacer;
 toolbar actions remain visible and the title truncates when space is limited.
@@ -3942,6 +4089,12 @@ Context attachments use one removable tray chip per source. Attaching or refresh
 context never inserts a second chip into the text editor. Restored inline context
 references move into the tray while preserving their payload and the surrounding
 draft text; repeated sources keep the latest context.
+Send to chat and Attach to chat use the inspector’s searchable Bot chat submenu.
+When more than one gateway is active, each result names its gateway next to its
+avatar and bot name. Selection opens the profile’s Bot Chat on that gateway
+and adds only the context chip. Keep the recipient’s draft text and never
+submit a prompt. If the target goes offline, surface the failure without
+falling back to another bot.
 Pasted file URLs take precedence over clipboard icon bitmaps and use the same
 attachment path as picked or dropped files; ordinary image pastes keep thumbnails.
 Native Paste validation accepts file and image clipboards when the editor is editable
@@ -4964,6 +5117,10 @@ confirmation, posting feedback, and provider-authoritative metadata editing.
 
 ### Activity workspace
 
+The gateway picker changes which Hermes agent supplies Activity. Remote Work
+shows that gateway's sessions, usage, tasks, and automations without reading
+local repositories or the Mac's GitHub history.
+
 Opening an Activity tab refreshes the data the tab uses. Recent activity history
 refreshes while Office or the Chats dashboard is visible.
 Activity Work retains source data for the three most recently visited months.
@@ -5145,6 +5302,12 @@ Installing keeps the Discover selection: the card reads **Installing…** and th
 the Install action for indeterminate install progress. Once Hermes confirms, Plugins switches
 to Installed with the new plugin selected, instead of dropping the selection.
 Version replacements retain the existing enabled choice, and restart guidance remains explicit.
+
+When multiple gateways are enabled, the title row chooses the gateway before
+the profile. Integrations edits one gateway at a time. Switching gateways keeps
+the category, restores the destination's profile and filters, and uses the
+existing save-or-discard guard before leaving a dirty editor. Main navigation
+and history use that same guard for the selected gateway's editor.
 
 One shared title row provides profile selection, Refresh, and a fixed status subtitle.
 Connectors instead identifies Account connections, including account-wide connection

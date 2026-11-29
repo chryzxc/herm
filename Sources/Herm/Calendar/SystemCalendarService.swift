@@ -41,8 +41,12 @@ final class SystemCalendarService: ObservableObject {
     var allGranted: Bool { eventAccess == .granted && reminderAccess == .granted }
     var anyDenied: Bool { eventAccess == .denied || reminderAccess == .denied }
 
-    init(includesReminders: Bool = true) {
+    init(includesReminders: Bool = true, observesSystem: Bool = true) {
         self.includesReminders = includesReminders
+        guard observesSystem else {
+            isEnabled = false
+            return
+        }
         readAccess()
         observer = NotificationCenter.default.publisher(for: .EKEventStoreChanged)
             .receive(on: DispatchQueue.main)

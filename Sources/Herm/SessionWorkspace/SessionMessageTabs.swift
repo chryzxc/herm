@@ -146,7 +146,16 @@ private struct SessionPreviewWorkspaceKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
 
+private struct ChatSharesMacFilesKey: EnvironmentKey {
+    static let defaultValue = GatewayConnectionStore.isLocalBackend
+}
+
 extension EnvironmentValues {
+    var chatSharesMacFiles: Bool {
+        get { self[ChatSharesMacFilesKey.self] }
+        set { self[ChatSharesMacFilesKey.self] = newValue }
+    }
+
     var sessionPreviewWorkspace: String? {
         get { self[SessionPreviewWorkspaceKey.self] }
         set { self[SessionPreviewWorkspaceKey.self] = newValue }

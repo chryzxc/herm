@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -737,19 +738,38 @@ struct RepositoryFleetRow: View {
 }
 
 struct DockActionPalette: View {
+    @ObservedObject var panes: SessionPaneStore
     let repositoryAvailable: Bool
-    let isWorking: Bool
     let select: (DockAction) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @StateObject private var preferences = CommandCenterPreferencesStore()
 
+    @State private var liveWorking: (conversation: ObjectIdentifier, isWorking: Bool)?
+
     private var commands: [DockActionDescriptor] {
-        let descriptors = DockActionRegistry.make(repositoryAvailable: repositoryAvailable, isWorking: isWorking)
+        let isSecondaryGateway = panes.commandGatewayID != nil
+        let isWorking =
+            panes.commandConversation.map { conversation in
+                if let liveWorking, liveWorking.conversation == ObjectIdentifier(conversation) {
+                    return liveWorking.isWorking
+                }
+                return conversation.status == .working
+            } ?? false
+        let descriptors = DockActionRegistry.make(
+            repositoryAvailable: !isSecondaryGateway && repositoryAvailable, isWorking: isWorking
+        ).filter {
+            guard isSecondaryGateway else { return true }
+            switch $0.action {
+            case .voice, .workflow, .captureWindow: return false
+            default: return true
+            }
+        }
         return DockActionRegistry.search(query, descriptors: descriptors, recentIDs: preferences.recentActionIDs)
     }
 
     var body: some View {
+        let conversation = panes.commandConversation
         DockModal(
             title: "Command Center", subtitle: "Search actions  ·  ⌘K", width: 480, contentPadding: 16
         ) {
@@ -789,6 +809,12 @@ struct DockActionPalette: View {
                 }
             }
             .frame(maxHeight: 350)
+        }
+        .onReceive(
+            conversation?.$status.map { $0 == .working }.removeDuplicates().eraseToAnyPublisher()
+                ?? Just(false).eraseToAnyPublisher()
+        ) { isWorking in
+            liveWorking = conversation.map { (ObjectIdentifier($0), isWorking) }
         }
     }
 }

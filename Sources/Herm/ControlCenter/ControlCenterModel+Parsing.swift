@@ -1563,9 +1563,9 @@ extension ControlCenterModel {
         }
 
         walk(result)
-        var seen = Set<String>()
+        var seen = Set<ProfileScopedID>()
         return rows.compactMap { row in
-            guard let id = row["id"] as? String, seen.insert(id).inserted else { return nil }
+            guard let id = nonEmpty(row["id"] as? String) else { return nil }
             let title = (row["title"] as? String) ?? (row["name"] as? String) ?? "Hermes session"
             let state = (row["state"] as? String) ?? (row["status"] as? String) ?? "active"
             let preview = row["preview"] as? String ?? row["last_message"] as? String
@@ -1574,7 +1574,11 @@ extension ControlCenterModel {
                 ?? activityDate(row["last_active"])
                 ?? activityDate(row["last_message_at"])
                 ?? activityDate(row["started_at"])
-            return SessionSummary(id: id, title: title, state: state, preview: preview, updatedAt: updatedAt)
+            let session = SessionSummary(
+                id: id, title: title, state: state, preview: preview, updatedAt: updatedAt,
+                profileID: nonEmpty(row["profile_id"] as? String) ?? nonEmpty(row["profile"] as? String),
+                storedSessionID: nonEmpty(row["session_key"] as? String))
+            return seen.insert(session.projectConversationID).inserted ? session : nil
         }
     }
 }

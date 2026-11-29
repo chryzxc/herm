@@ -1,9 +1,15 @@
 import Foundation
 
+struct ComposerBotGateway: Equatable {
+    let id: String
+    let name: String
+}
+
 /// A picker selection owns one exact token, including when a handle occurs twice.
 struct ComposerBotMention: Equatable {
     let bot: BotSummary
     var range: NSRange
+    var peerGateway: ComposerBotGateway? = nil
 
     static func editing(
         _ mentions: [Self], range edit: NSRange, replacementLength: Int
@@ -209,6 +215,8 @@ final class ComposerText: ObservableObject {
 
     /// Only completion acceptance creates a selection; typing a handle does not.
     var botMentions: [ComposerBotMention] = []
+    var peerBotMention: ComposerBotMention? { botMentions.first { $0.peerGateway != nil } }
+    @Published var peerBotDelivery: PeerBotDelivery?
     var selectedBots: [BotSummary] {
         var seen: Set<String> = []
         return botMentions.map(\.bot).filter { seen.insert($0.id).inserted }
@@ -220,14 +228,14 @@ final class ComposerText: ObservableObject {
         pendingEdit = (range, replacement)
     }
 
-    func selectBot(_ bot: BotSummary, range: NSRange? = nil) {
+    func selectBot(_ bot: BotSummary, range: NSRange? = nil, peerGateway: ComposerBotGateway? = nil) {
         let source = text as NSString
         let range = range ?? source.range(of: "@\(bot.id)", options: [.backwards, .caseInsensitive])
         guard range.location != NSNotFound, NSMaxRange(range) <= source.length,
             source.substring(with: range).caseInsensitiveCompare("@\(bot.id)") == .orderedSame
         else { return }
         botMentions.removeAll { $0.range == range }
-        botMentions.append(ComposerBotMention(bot: bot, range: range))
+        botMentions.append(ComposerBotMention(bot: bot, range: range, peerGateway: peerGateway))
     }
 
     /// The `/`/`@` popover owns Up/Down while it is showing rows.

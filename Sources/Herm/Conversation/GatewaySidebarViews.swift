@@ -1,0 +1,260 @@
+import SwiftUI
+
+struct GatewaySessionPill: View {
+    let name: String
+    let isLocal: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            DockIcon(isLocal ? .desktop : .globe, size: 11, color: .dockSecondaryText)
+            Text(name).lineLimit(1)
+        }
+        .dockFont(.metadata, weight: .medium)
+        .foregroundStyle(Color.dockSecondaryText)
+        .frame(maxWidth: 108)
+        .fixedSize(horizontal: true, vertical: false)
+        .dockPill(compact: true)
+        .help(name)
+        .accessibilityLabel("Gateway: \(name)")
+    }
+}
+
+struct GatewaySidebarRows: View {
+    enum Contents {
+        case gateway, pinned, projects
+        case session(HermesSession)
+    }
+
+    let gateway: SecondaryGatewayWorkspace
+    @ObservedObject var bots: BotModeModel
+    let contents: Contents
+    let selection: GatewaySessionReference?
+    let style: DockThemePalette
+    let onOpen: (SecondaryGatewayWorkspace, HermesSession) -> Void
+    let onNew: (SecondaryGatewayWorkspace, GatewayProject?) -> Void
+    var showsGatewayBadge = true
+    @State private var isExpanded = true
+    @State private var showsMore = false
+    @State private var statuses: [String: DockModel.SessionAttention] = [:]
+    @State private var activeStatus: HermesStatus = .idle
+    @State private var pinningID: String?
+    @State private var renamingID: String?
+    @State private var detachedIDs: Set<String> = []
+
+    var body: some View {
+        switch contents {
+        case .gateway:
+            Section {
+                if gateway.issue != nil {
+                    GatewayConnectionBanner(workspace: gateway)
+                        .dockPadding(.horizontal, 12)
+                }
+                if isExpanded { sessionRows(gateway.sessions, showEmpty: true) }
+            } header: {
+                DockSectionHeader(
+                    title: gateway.settings.name, count: gateway.sessions.count, isExpanded: $isExpanded,
+                    style: style, icon: gateway.settings.mode == .local ? .desktop : .globe
+                ) {
+                    DockIconButton(
+                        icon: .notePencil, label: "New chat on \(gateway.settings.name)", size: 24, style: style
+                    ) {
+                        onNew(gateway, nil)
+                    }
+                    .disabled(!gateway.canStartChat)
+                    DockIconButton(
+                        icon: .arrowsClockwise, label: "Refresh \(gateway.settings.name)", isBusy: gateway.isRefreshing,
+                        size: 24, style: style, action: gateway.refresh
+                    )
+                    .opacity(gateway.issue == nil ? 1 : 0)
+                    .disabled(gateway.issue != nil)
+                    .accessibilityHidden(gateway.issue != nil)
+                }
+                .dockPadding(.top, style.sectionSpacing)
+                .dockPadding(.bottom, isExpanded ? 2 : 0)
+                .sessionSidebarStickyBackground()
+                .accessibilityAddTraits(.isHeader)
+            }
+        case .pinned:
+            sessionRows(gateway.sessions.filter(\.isPinned))
+        case .projects:
+            projectRows
+        case .session(let session):
+            sessionRows([session])
+        }
+    }
+
+    private func sessionRows(_ sessions: [HermesSession], showEmpty: Bool = false) -> some View {
+        Group {
+            if showEmpty, sessions.isEmpty, gateway.issue == nil {
+                statusText(gateway.isRefreshing ? "Loading sessions…" : "No saved conversations")
+            }
+            ForEach(showsMore ? sessions : Array(sessions.prefix(10)), id: \.scopedID) { session in
+                sessionRow(session)
+            }
+            if sessions.count > 10 {
+                Button(showsMore ? "Show fewer" : "Show more on \(gateway.settings.name)") { showsMore.toggle() }
+                    .buttonStyle(.dockSecondary)
+                    .dockPadding(.leading, 12)
+            }
+        }
+        .onReceive(gateway.model.$sessionAttention) { statuses = $0 }
+        .onReceive(gateway.model.$status.removeDuplicates()) { activeStatus = $0 }
+        .onReceive(gateway.model.$pinningSessionID.removeDuplicates()) { pinningID = $0 }
+        .onReceive(gateway.model.$renamingSessionID.removeDuplicates()) { renamingID = $0 }
+        .onReceive(gateway.panes.$detachedSessionIDs.removeDuplicates()) { detachedIDs = $0 }
+    }
+
+    private var projectRows: some View {
+        Group {
+            if let issue = gateway.projectsIssue {
+                statusText("\(gateway.settings.name) · \(issue)")
+            } else if gateway.projects.isEmpty, !showsGatewayBadge {
+                statusText(gateway.isRefreshing ? "Loading projects…" : "No projects on \(gateway.settings.name)")
+            }
+            ForEach(gateway.projects) { project in projectRow(project) }
+        }
+        .dockPadding(.leading, 12)
+    }
+
+    private func projectRow(_ project: GatewayProject) -> some View {
+        DisclosureGroup {
+            Group {
+                let sessions = gateway.sessions(in: project)
+                ForEach(sessions, id: \.scopedID) { sessionRow($0) }
+                switch gateway.projectSessions[project.id] {
+                case .stale(_, let message), .failed(let message), .unavailable(let message):
+                    HStack(spacing: DockSpacing.control) {
+                        statusText(message)
+                        Button("Retry") { Task { await gateway.loadSessions(in: project) } }
+                            .buttonStyle(.dockSecondary)
+                            .disabled(!gateway.canStartChat)
+                    }
+                    .dockButtonSize(.compact)
+                case .empty: statusText("No conversations")
+                case .loading, nil:
+                    if sessions.isEmpty { statusText("Loading conversations…") }
+                default: EmptyView()
+                }
+            }
+            .task(id: gateway.canStartChat ? project.summary.sessionIDs : nil) {
+                await gateway.loadSessions(in: project)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                DockIcon(.folder, size: 14, color: .dockSecondaryText)
+                Text(SessionNavSidebarSnapshot.projectDisplayName(project.name))
+                    .dockFont(.navigation, weight: .medium).lineLimit(1)
+                if showsGatewayBadge {
+                    GatewaySessionPill(name: gateway.settings.name, isLocal: gateway.settings.mode == .local)
+                }
+                Spacer(minLength: 0)
+                if project.name.hasPrefix("/") {
+                    DockIconButton(
+                        icon: .notePencil, label: "New project chat on \(gateway.settings.name)", size: 24, style: style
+                    ) {
+                        onNew(gateway, project)
+                    }
+                    .disabled(!gateway.canStartChat || gateway.projectsIssue != nil)
+                }
+            }
+        }
+        .disclosureGroupStyle(DockDisclosureGroupStyle())
+    }
+
+    private func sessionRow(_ session: HermesSession) -> some View {
+        let model = gateway.model
+        let isActive = model.navigationSessionID == session.id && model.sessionProfileID == session.profileID
+        let selected = selection == gateway.reference(for: session)
+        let attention = statuses[session.id]
+        let owningStatus: SessionAttentionDot? =
+            attention?.responseTarget?.profileID == session.profileID
+            ? (attention?.status == .needsApproval
+                ? .warning
+                : attention?.status == .needsClarification ? .clarification : nil) : nil
+        let status = SidebarSessionStatusResolver.resolve(
+            session: session, summary: nil, activeSessionID: isActive ? session.id : nil,
+            activeStatus: isActive ? activeStatus : nil, attention: owningStatus, seenAt: nil, isProfileBaselined: false
+        )
+        let owner = SidebarAgentGrouping.ownerBot(session, scopeProfileID: nil, bots: bots.bots)
+        return SessionNavSidebarSessionRow(
+            session: session, selectedSessionID: selected ? session.id : nil, sessionStatus: status,
+            style: style, repositoryName: gateway.projectName(for: session), isPinned: session.isPinned,
+            isActive: isActive, isDeleting: false, isUpdatingVisibility: false, isRenaming: renamingID == session.id,
+            onSelect: { onOpen(gateway, $0) }, onTogglePin: gateway.togglePin,
+            onRename: gateway.rename, isPinning: pinningID == session.id,
+            ownerBot: owner, ownerAvatar: owner.flatMap { bots.avatarImages[$0.id] },
+            isShownInPane: detachedIDs.contains(
+                SessionPaneDrag(session: session, gatewayID: gateway.id).destination.paneID ?? ""),
+            gatewayName: showsGatewayBadge ? gateway.settings.name : nil,
+            isLocalGateway: gateway.settings.mode == .local, gatewayID: gateway.id,
+            onOpenSplit: { drag in
+                gateway.panes.open(drag)
+                onOpen(gateway, session)
+            }
+        )
+        .equatable()
+    }
+
+    private func statusText(_ text: String) -> some View {
+        Text(text)
+            .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+            .dockPadding(.horizontal, 12).dockPadding(.vertical, 6)
+    }
+}
+
+struct GatewayConnectionBanner: View {
+    let workspace: SecondaryGatewayWorkspace
+
+    var body: some View {
+        if let issue = workspace.issue {
+            HStack(spacing: DockSpacing.control) {
+                let pending = workspace.reachability == .reconnecting
+                let status = pending ? "Reconnecting…" : "Can’t connect"
+                HStack(spacing: DockSpacing.tight) {
+                    Group {
+                        if pending {
+                            DockLoadingIndicator().controlSize(.mini)
+                        } else {
+                            DockIcon(.warningCircle, size: 13, color: .dockWarning)
+                        }
+                    }
+                    .frame(width: 14)
+                    .accessibilityHidden(true)
+                    Text(status)
+                        .dockFont(.body, weight: .medium)
+                        .foregroundStyle(Color.dockPrimaryText)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(issue)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(workspace.settings.name), \(status)")
+                .accessibilityHint(issue)
+
+                GatewayReconnectButton(workspace: workspace, compact: true)
+            }
+            .dockPadding(.horizontal, DockSpacing.control)
+            .dockPadding(.vertical, 2)
+            .dockWell(.sunken)
+            .dockPadding(.top, DockSpacing.control)
+        }
+    }
+}
+
+struct GatewayChatMenu: View {
+    let gateway: SecondaryGatewayWorkspace
+    let onNew: (SecondaryGatewayWorkspace) -> Void
+    let onOpen: (SecondaryGatewayWorkspace, HermesSession) -> Void
+
+    var body: some View {
+        DockMenu(gateway.settings.name, icon: .globe) {
+            Button("New chat") { onNew(gateway) }.disabled(!gateway.canStartChat)
+            if let issue = gateway.issue {
+                Button("Retry connection", action: gateway.refresh).help(issue)
+            }
+            ForEach(gateway.sessions.prefix(10), id: \.scopedID) { session in
+                Button(session.displayTitle) { onOpen(gateway, session) }
+            }
+        }
+    }
+}

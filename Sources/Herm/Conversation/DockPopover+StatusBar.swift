@@ -37,7 +37,9 @@ extension DockPopover {
     private func performStatusAction(_ action: StatusBarEntry.Action) {
         switch action {
         case .task(let task): openStatusTask(task)
-        case .tab(let tab): openWorkspaceGlobal(tab)
+        case .tab(let tab):
+            gatewayPageSelection = nil
+            openWorkspaceGlobal(tab)
         case .pullRequests: leaveIntegrations { selectGitHubSection(.pullRequests) }
         case .url(let url): NSWorkspace.shared.open(url)
         case .calendar(let item): SystemCalendarService.open(item)
@@ -58,7 +60,8 @@ extension DockPopover {
     }
 
     private var statusTerminalScope: WorkspaceStatusModel.TerminalScope? {
-        guard hostPresentation.isVisible, !isGlobalSurfaceActive, !model.isRestoringSession,
+        guard gatewayChatWorkspace == nil, hostPresentation.isVisible, !isGlobalSurfaceActive,
+            !model.isRestoringSession,
             model.navigationSessionID != nil, BackendReach.access(.localPreviews) == .direct
         else { return nil }
         let path = activeSessionRepositoryScope?.repositoryPath ?? activeSessionRepositoryPath
@@ -86,6 +89,7 @@ extension DockPopover {
         }
         leaveIntegrations {
             if let card = task.kanbanTask {
+                gatewayPageSelection = nil
                 controlCenter.revealKanbanTask(card)
                 sessionNavNavigation.selectGlobal(.kanban)
                 fullscreenGlobalTab = .kanban

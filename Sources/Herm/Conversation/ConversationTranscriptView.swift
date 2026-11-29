@@ -238,14 +238,13 @@ struct ConversationTranscriptView: View, Equatable {
                     }
                 }
                 .onChange(of: pinnedMessageJumpID) { _, id in
-                    guard let id, !snapshot.isPreview,
-                        let sessionID = model.sessionID,
-                        let index = model.messages.firstIndex(where: { $0.id == id })
-                    else { return }
-                    let item = MessageNavigator.item(
-                        for: model.messages[index], ordinal: index + 1, sessionID: sessionID)
-                    jumpToMessage(item, proxy: proxy)
-                    pinnedMessageJumpID = nil
+                    if let id, !snapshot.isPreview, jumpToPinnedMessage(id, proxy: proxy) {
+                        pinnedMessageJumpID = nil
+                    }
+                }
+                .onReceive(model.sidebarMessageJump.compactMap { $0 }.receive(on: DispatchQueue.main)) { id in
+                    guard model.sidebarMessageJump.value == id else { return }
+                    if jumpToPinnedMessage(id, proxy: proxy) { model.sidebarMessageJump.send(nil) }
                 }
                 .onChange(of: needsNavigator, initial: true) { _, demanded in source.setNavigatorDemand(demanded) }
                 .onChange(of: needsTimeline, initial: true) { _, demanded in source.setTimelineDemand(demanded) }
@@ -254,6 +253,7 @@ struct ConversationTranscriptView: View, Equatable {
         .background {
             if hostVisible && !reduceMotion { DockConversationWallpaper() }
         }
+        .environment(\.chatSharesMacFiles, model.sharesMacWorkspace)
         .environment(\.conversationScrollController, coordinator.controller)
         .onAppear {
             reset()
@@ -277,6 +277,15 @@ struct ConversationTranscriptView: View, Equatable {
     private func reset() {
         coordinator.synchronize(model: model)
         coordinator.onEarlierHistory = { [weak model] in model?.loadEarlierTranscriptIfAvailable() }
+    }
+
+    private func jumpToPinnedMessage(_ id: UUID, proxy: ScrollViewProxy) -> Bool {
+        guard let sessionID = model.sessionID,
+            let index = model.messages.firstIndex(where: { $0.id == id })
+        else { return false }
+        let item = MessageNavigator.item(for: model.messages[index], ordinal: index + 1, sessionID: sessionID)
+        jumpToMessage(item, proxy: proxy)
+        return true
     }
 
     private func jumpToMessage(_ item: MessageNavigatorItem, proxy: ScrollViewProxy) {

@@ -691,16 +691,22 @@ struct PullRequestDetailView: View {
                 Task { await center.refreshSelectedDetail() }
             }.id(pr.id)
             if isInspector, let contextRouter, contextRouter.model != nil {
-                if compact {
-                    DockIconButton(
-                        icon: .chatCircleText, label: "Attach to chat", size: 28,
-                        style: DockThemePalette(theme: DockThemeRuntime.current)
-                    ) { contextRouter.attachToCurrentChat(ChatContext(pullRequest: pr)) }
-                } else {
-                    Button("Attach to chat", icon: .chatCircleText) {
-                        contextRouter.attachToCurrentChat(ChatContext(pullRequest: pr))
-                    }.buttonStyle(.dockSecondary)
+                SendToChatButton(primary: false, outlined: !compact) { destination in
+                    let context = ChatContext(pullRequest: pr)
+                    if let destination {
+                        contextRouter.attach(context, toBot: destination)
+                    } else {
+                        contextRouter.attachToCurrentChat(context)
+                    }
+                } label: {
+                    if compact {
+                        DockIconButtonLabel(icon: .chatCircleText, size: 28)
+                    } else {
+                        DockIconLabel("Attach to chat", icon: .chatCircleText)
+                    }
                 }
+                .help("Attach to chat")
+                .accessibilityLabel("Attach to chat")
             } else if !isInspector {
                 AttachToChatMenu(icon: true) { ChatContext(pullRequest: pr) }
             }
@@ -842,14 +848,14 @@ struct PullRequestDetailView: View {
     private func codeToolbar(fileIDs: Set<String>) -> some View {
         HStack(spacing: 4) {
             if let pr = center.selected {
-                RevisionNotesButton(store: revisionNotes(pr), canSend: contextRouter?.model != nil) {
+                RevisionNotesButton(store: revisionNotes(pr), canSend: contextRouter?.model != nil) { destination in
                     guard let contextRouter else { return }
                     let store = revisionNotes(pr)
-                    contextRouter.attach(
-                        store.chatContext(
-                            repository: pr.repository.id, projectPath: pr.localPath.isEmpty ? nil : pr.localPath),
-                        to: contextRouter.model?.workflowSession)
-                    store.notes = []
+                    let context = store.chatContext(
+                        repository: pr.repository.id, projectPath: pr.localPath.isEmpty ? nil : pr.localPath)
+                    contextRouter.attachRevisionNotes(
+                        context, store: store, currentSession: contextRouter.model?.workflowSession,
+                        destination: destination)
                 }
                 DockMenu {
                     DockMenuSection("Pull request") {

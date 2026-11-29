@@ -141,7 +141,8 @@ final class RichArtifactPresentationState: ObservableObject {
 
 @MainActor
 final class RichArtifactStateStore: ObservableObject {
-    static let shared = RichArtifactStateStore()
+    static let shared = RichArtifactStateStore(
+        store: WorkspacePresentationStore(defaults: GatewayConnectionStore.backendSettings.presentationDefaults))
     @Published private(set) var bookmarks: [RichArtifactBookmark]
     @Published private(set) var resourceBookmarks: [ArtifactResourceBookmark]
     private var states: [String: RichArtifactPresentationState] = [:]

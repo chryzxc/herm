@@ -270,8 +270,64 @@ struct LocalTerminalSessionTests {
         #expect(!arguments.contains("-i"))
         #expect(
             Array(arguments.suffix(3)) == [
-                "--", "dev@vps.example", #"cd '/srv/it'\''s here' 2>/dev/null; exec "$SHELL" -l"#,
+                "--", "dev@vps.example", #"cd '/srv/it'\''s here' && exec "${SHELL:-/bin/sh}" -l"#,
             ])
         #expect(arguments[arguments.firstIndex(of: "-p")! + 1] == "2222")
+        #expect(
+            LocalTerminalSession.shellArguments(directory: "", backend: backend).last
+                == #"cd "$HOME" && exec "${SHELL:-/bin/sh}" -l"#)
+    }
+
+    @MainActor @Test func httpTerminalsKeepTheirTabIdentityUntilClosed() {
+        let store = TerminalWorkspaceStore()
+        var remote = GatewayConnectionSettings()
+        remote.mode = .remote
+        remote.remoteURL = "https://gateway.example"
+        let gateway = HermesGateway(connectionSettings: remote)
+        let other = HermesGateway(connectionSettings: remote)
+        func terminal(_ gatewayID: String, _ profile: String, client: HermesGateway, tab: String = "")
+            -> GatewayTerminalSession
+        {
+            let owner = "\(gatewayID):\(profile):same-chat"
+            return store.gatewayTerminal(
+                key: owner + tab + ":/srv", owner: owner, gateway: client, cwd: "/srv", profileID: profile)
+        }
+
+        let first = terminal("first", "default", client: gateway)
+        let extra = terminal("first", "default", client: gateway, tab: ":extra:one")
+        let research = terminal("first", "research", client: gateway)
+        let second = terminal("second", "default", client: other)
+        #expect(terminal("first", "default", client: gateway) === first)
+        #expect(extra !== first)
+        #expect(research !== first)
+        #expect(second !== first)
+
+        store.closeWorkspace(key: "first:default:same-chat:extra:one:/srv")
+        #expect(terminal("first", "default", client: gateway, tab: ":extra:one") !== extra)
+        #expect(terminal("first", "default", client: gateway) === first)
+
+        store.closeWorkspaces(ownedBy: "first:default:same-chat")
+        #expect(terminal("first", "default", client: gateway) !== first)
+        #expect(terminal("first", "research", client: gateway) === research)
+
+        store.closeGateway("first")
+        #expect(terminal("first", "research", client: gateway) !== research)
+        #expect(terminal("second", "default", client: other) === second)
+        store.shutdown()
+        #expect(terminal("second", "default", client: other) !== second)
+    }
+
+    @MainActor @Test func terminalWorkspacesDoNotUseTheMainGatewayForSecondarySSH() {
+        let terminals = TerminalWorkspaceStore()
+        var ssh = GatewayConnectionSettings()
+        ssh.mode = .ssh
+        ssh.sshHost = "remote.example"
+        let remote = terminals.workspace(key: ssh.id + ":default:chat:/srv", backend: ssh)
+        let local = terminals.workspace(key: "main:default:chat:/srv", backend: GatewayConnectionSettings())
+        #expect(remote.selected.backend == ssh)
+        #expect(local.selected.backend.mode == .local)
+        terminals.closeGateway(ssh.id)
+        #expect(terminals.existingWorkspace(key: ssh.id + ":default:chat:/srv") == nil)
+        #expect(terminals.existingWorkspace(key: "main:default:chat:/srv") === local)
     }
 }

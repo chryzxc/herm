@@ -35,13 +35,22 @@ struct SessionTerminalCanvas: NSViewRepresentable {
 
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.dockHostVisible) private var hostVisible
-    let session: LocalTerminalSession
+    let terminalView: ContextTerminalView
     var onAttach: ((String, Int, Int) -> Void)? = nil
+
+    init(session: LocalTerminalSession, onAttach: ((String, Int, Int) -> Void)? = nil) {
+        terminalView = session.emulator.view
+        self.onAttach = onAttach
+    }
+
+    init(terminalView: ContextTerminalView) {
+        self.terminalView = terminalView
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> ContextTerminalView {
-        let view = session.emulator.view
+        let view = terminalView
         view.presentationOwner = ObjectIdentifier(context.coordinator)
         view.requestsInitialFocus = true
         updateNSView(view, context: context)

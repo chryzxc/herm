@@ -32,7 +32,6 @@ struct BotFolder: Codable, Identifiable, Equatable, Sendable {
 /// is read from the roster and written back to each bot's profile.
 @MainActor
 final class BotFolderStore: ObservableObject {
-    static let shared = BotFolderStore()
     static let storageKey = "herm.bots.sections.v1"
     /// Pre-sync Herm-only folders; discarded in favor of the profile sections.
     static let legacyStorageKey = "herm.bots.folders"
@@ -248,7 +247,7 @@ extension BotChatsOrdering {
 /// that have no main chat yet (and so no drag payload).
 struct BotFolderMoveMenu: View {
     let itemID: String
-    @ObservedObject var folders: BotFolderStore = .shared
+    @ObservedObject var folders: BotFolderStore
     var onCreated: (String) -> Void = { _ in }
 
     var body: some View {

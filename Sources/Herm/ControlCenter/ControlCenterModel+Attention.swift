@@ -169,7 +169,9 @@ extension ControlCenterModel {
         }
         let payload = params["payload"] as? [String: Any] ?? [:]
         let eventSessionID = (params["session_id"] as? String) ?? (payload["session_id"] as? String)
-        if ["message.complete", "sessions.changed", "cron.changed", "process.changed"].contains(type) {
+        if ["message.complete", "sessions.changed", "cron.changed", "process.changed"].contains(type)
+            || (type == "projects.changed" && hasSeparateGatewayIndex && visibleSidebarTabs.values.contains(.projects))
+        {
             let profile =
                 (params["profile"] as? String) ?? (payload["profile"] as? String)
                 ?? (params["profile_id"] as? String) ?? (payload["profile_id"] as? String)
@@ -300,6 +302,17 @@ extension ControlCenterModel {
         await refreshFocusedProcesses(for: sessionID, generation: sessionProcessesGeneration)?.value
     }
 
+    private var hasSeparateGatewayIndex: Bool {
+        dockModel?.secondaryGatewaySettings != nil && dockModel?.refreshesSessionIndexFromEvents == false
+    }
+
+    func cancelEventRefreshes() {
+        eventRefreshTask?.cancel()
+        eventRefreshTask = nil
+        pendingEventRefreshes.removeAll()
+        inFlightEventRefreshes.removeAll()
+    }
+
     /// Gateway event bursts collapse into one refresh. A refresh already in
     /// flight would otherwise drop the event and leave projects stale.
     func scheduleEventRefresh(_ event: EventRefresh) {
@@ -317,11 +330,14 @@ extension ControlCenterModel {
                 let kinds = Set(events.map(\.kind))
                 let needsOverview = self.visibleSidebarTabs.values.contains(.core)
                 let needsProjects = self.visibleSidebarTabs.values.contains(.projects)
+                let needsSessions =
+                    !self.hasSeparateGatewayIndex || needsOverview || needsProjects
+                    || self.isLatestActivityRequested
                 do {
                     self.inFlightEventRefreshes = events
                     let generation = self.refreshGeneration
-                    if kinds.contains("message.complete") || kinds.contains("process.changed")
-                        || kinds.contains("sessions.changed")
+                    if needsSessions,
+                        !kinds.isDisjoint(with: ["message.complete", "process.changed", "sessions.changed"])
                     {
                         await self.refreshEventSessions()
                     }
@@ -330,7 +346,14 @@ extension ControlCenterModel {
                         self.inFlightEventRefreshes.removeAll()
                         continue
                     }
-                    if kinds.contains("sessions.changed") || (kinds.contains("message.complete") && needsProjects) {
+                    let recentsChanged = kinds.contains("sessions.changed")
+                    // Additional gateways already own the shared sidebar tree.
+                    // The control projection only needs its own tree on demand.
+                    if (recentsChanged && !self.hasSeparateGatewayIndex)
+                        || (needsProjects
+                            && (recentsChanged || kinds.contains("message.complete")
+                                || kinds.contains("projects.changed")))
+                    {
                         await self.refreshEventActivity()
                     }
                     guard !Task.isCancelled else { return }
