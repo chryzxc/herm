@@ -487,7 +487,6 @@ final class DockModel: ObservableObject {
     @Published var pendingSessionFastEnabled: Bool?
     @Published var isUpdatingSessionFast = false
     var sessionFastRevision = 0
-    var sessionInfoSequencesBySessionID: [String: Int] = [:]
     @Published var sessionWorkspace: HermesSessionWorkspace?
     var sessionWorkspaceRevision = 0
     var pendingWorktreeDirectory: String?
@@ -665,8 +664,7 @@ final class DockModel: ObservableObject {
     /// bounded de-duplication window so reconnect replay and live delivery
     /// can safely share the same projection path.
     var gatewayReplayEpoch: String?
-    var processedGatewaySequencesBySessionID: [String: Set<Int>] = [:]
-    var highestGatewaySequenceBySessionID: [String: Int] = [:]
+    var gatewayReplayHistory = GatewayReplayHistory()
     var gatewayReplayTask: Task<Void, Never>?
     var gatewayReplayInFlight = Set<String>()
     var delegationMonitoringTask: Task<Void, Never>?

@@ -26,8 +26,9 @@ extension DockModel {
             return
         }
         if let sequence = (params["seq"] as? NSNumber)?.intValue, let owner {
-            guard sequence > (sessionInfoSequencesBySessionID[owner] ?? -1) else { return }
-            sessionInfoSequencesBySessionID[owner] = sequence
+            let count = gatewayReplayHistory.count
+            guard gatewayReplayHistory.acceptSessionInfo(sequence, for: owner) else { return }
+            if gatewayReplayHistory.count != count { trimInactiveGatewayReplayHistory() }
         } else if params["herm_trace_replayed"] as? Bool == true {
             refreshSessionReasoningVariant()
             refreshSessionFast()

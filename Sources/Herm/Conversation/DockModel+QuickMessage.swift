@@ -25,6 +25,7 @@ extension DockModel {
         clearStoredSearch()
         storedTranscriptAttach = nil
         pendingAttachedEvents.removeAll()
+        gatewayReplayHistory = GatewayReplayHistory()
         transcriptTimelineTask?.cancel()
         runtimeModelOptionsTask?.cancel()
         allBotSessionsTask?.cancel()

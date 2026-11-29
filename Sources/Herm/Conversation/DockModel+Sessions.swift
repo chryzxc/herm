@@ -1507,7 +1507,7 @@ extension DockModel {
             if streamingMessageID != nil || pendingCorrection != nil {
                 backgroundTurnOwners[key] = BackgroundTurnOwner(
                     runtimeID: sessionID, profileID: key.profileID,
-                    epoch: gatewayReplayEpoch, sequence: highestGatewaySequenceBySessionID[sessionID],
+                    epoch: gatewayReplayEpoch, sequence: gatewayReplayHistory.highest(for: sessionID),
                     admissionID: currentTurnRuntimeID == sessionID ? currentTurnAdmissionID : nil,
                     executionID: currentTurnRuntimeID == sessionID ? currentTurnExecutionID : nil,
                     authorityEpoch: currentTurnRuntimeID == sessionID ? currentTurnAuthorityEpoch : nil,

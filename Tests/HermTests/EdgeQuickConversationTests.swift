@@ -384,7 +384,8 @@ struct EdgeQuickConversationTests {
                 "message.delta",
                 params: ["session_id": sessionID, "seq": 2, "payload": ["delta": "Reply \(index)"]])
             #expect(models[index].streamingMessageBuffer == "Reply \(index)")
-            #expect(models[index].highestGatewaySequenceBySessionID == [sessionID: 2])
+            #expect(models[index].gatewayReplayHistory.count == 1)
+            #expect(models[index].gatewayReplayHistory.highest(for: sessionID) == 2)
             #expect(models[index].gatewayReplayEpoch == "test-epoch")
         }
         runtime.receiveGatewayEvent(
@@ -393,12 +394,13 @@ struct EdgeQuickConversationTests {
         runtime.receiveGatewayEvent(
             "message.delta", params: ["session_id": "recipient", "seq": 1, "payload": ["delta": "Mention reply"]])
         runtime.receiveGatewayEvent("session.info", params: ["session_id": "chat-0", "seq": 1])
-        #expect(
-            first.highestGatewaySequenceBySessionID == [
-                "runtime-chat-0": 2, "child": 1, "recipient": 1, "chat-0": 1,
-            ])
+        #expect(first.gatewayReplayHistory.count == 4)
+        for (id, sequence) in ["runtime-chat-0": 2, "child": 1, "recipient": 1, "chat-0": 1] {
+            #expect(first.gatewayReplayHistory.highest(for: id) == sequence)
+        }
         #expect(first.inFlightBotActivities["mention"]?.replyText == "Mention reply")
-        #expect(models[1].highestGatewaySequenceBySessionID == ["runtime-chat-1": 2])
+        #expect(models[1].gatewayReplayHistory.count == 1)
+        #expect(models[1].gatewayReplayHistory.highest(for: "runtime-chat-1") == 2)
 
         for model in [runtime] + models {
             model.lastSessionIndexReadAt = Date()
@@ -413,7 +415,7 @@ struct EdgeQuickConversationTests {
             "message.delta", params: ["session_id": "runtime-chat-0", "seq": 3, "payload": ["delta": "After close"]])
         runtime.receiveGatewayEvent(
             "message.delta", params: ["session_id": "runtime-chat-1", "seq": 3, "payload": ["delta": " continues"]])
-        #expect(first.highestGatewaySequenceBySessionID["runtime-chat-0"] == 2)
+        #expect(first.gatewayReplayHistory.count == 0)
         #expect(models[1].streamingMessageBuffer == "Reply 1 continues")
     }
 

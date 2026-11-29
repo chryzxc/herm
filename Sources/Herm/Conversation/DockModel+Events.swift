@@ -89,7 +89,7 @@ extension DockModel {
                         payload: noticePayload, currentSessionID: owner, agents: [])
                 else { return nil }
                 if let sequence = (params["seq"] as? NSNumber)?.intValue,
-                    let latest = highestGatewaySequenceBySessionID[owner], sequence <= latest
+                    let latest = gatewayReplayHistory.highest(for: owner), sequence <= latest
                 {
                     return nil
                 }
@@ -311,6 +311,7 @@ extension DockModel {
                 // A reply that lands in the chat being watched is read as it arrives.
                 if isCurrentLiveSession { markVisibleSessionSeen(eventSessionID) }
             }
+            trimInactiveGatewayReplayHistory()
         }
         if let eventSessionID = queueCompletionOwner {
             let owner = rowSessionID(eventSessionID)
@@ -482,6 +483,7 @@ extension DockModel {
     /// gateways (which do not). Replayed events use this same boundary so
     /// de-duplication and ownership remain centralized.
     func acceptGatewayEvent(type: String, params: [String: Any]) -> Bool {
+        guard !hasShutDown else { return false }
         if type == "gateway.ready",
             let payload = params["payload"] as? [String: Any],
             let epoch = payload["replay_epoch"] as? String,
@@ -490,9 +492,7 @@ extension DockModel {
         {
             gatewayReplayEpoch = epoch
             pendingAttachedEvents.removeAll()
-            processedGatewaySequencesBySessionID.removeAll()
-            highestGatewaySequenceBySessionID.removeAll()
-            sessionInfoSequencesBySessionID.removeAll()
+            gatewayReplayHistory = GatewayReplayHistory()
             if sessionID != nil { refreshDelegationStatus() }
             return true
         }
@@ -504,20 +504,38 @@ extension DockModel {
             return true
         }
 
-        guard processedGatewaySequencesBySessionID[eventSessionID, default: []].insert(sequence).inserted
-        else { return false }
-        let previousHighest = highestGatewaySequenceBySessionID[eventSessionID] ?? 0
-        if let processed = processedGatewaySequencesBySessionID[eventSessionID], processed.count > 1024 {
-            let floor = max(0, sequence - 512)
-            processedGatewaySequencesBySessionID[eventSessionID] = processed.filter { $0 >= floor }
-        }
-        highestGatewaySequenceBySessionID[eventSessionID] = max(previousHighest, sequence)
+        let count = gatewayReplayHistory.count
+        guard let previousHighest = gatewayReplayHistory.accept(sequence, for: eventSessionID) else { return false }
+        if gatewayReplayHistory.count != count { trimInactiveGatewayReplayHistory() }
 
-        if previousHighest > 0, sequence > previousHighest + 1 {
+        if previousHighest > 0, sequence > previousHighest, sequence - previousHighest > 1 {
             DebugLog.write("activity: gateway sequence gap detected")
             replayGatewayEvents(for: eventSessionID, after: previousHighest)
         }
         return true
+    }
+
+    func trimInactiveGatewayReplayHistory() {
+        guard gatewayReplayHistory.count > GatewayReplayHistory.inactiveLimit else { return }
+        let protected = sessionEventOwners(requestedSessionID: nil).union(gatewayReplayInFlight)
+        gatewayReplayHistory.trimInactive { id in
+            if protected.contains(id) { return true }
+            let row = rowSessionID(id)
+            if pendingApprovalsBySessionID[id] != nil || pendingApprovalsBySessionID[row] != nil
+                || pendingClarificationsBySessionID[id] != nil || pendingClarificationsBySessionID[row] != nil
+            {
+                return true
+            }
+            if let index = recentIndexByID[row], sessions[index].isWorking { return true }
+            if let index = pinnedIndexByID[row], pinnedSessions[index].isWorking { return true }
+            if let index = allBotIndexByID[row] {
+                switch allBotSessionsState {
+                case .ready(let rows), .stale(let rows, _): return rows[index].isWorking
+                default: break
+                }
+            }
+            return false
+        }
     }
 
     func replayTrackedGatewayEvents() {
@@ -532,14 +550,14 @@ extension DockModel {
                 ].compactMap { $0 }.filter { !$0.isEmpty })
             for id in ids {
                 guard !Task.isCancelled else { return }
-                guard let last = self.highestGatewaySequenceBySessionID[id], last > 0 else { continue }
+                guard let last = self.gatewayReplayHistory.highest(for: id), last > 0 else { continue }
                 self.replayGatewayEvents(for: id, after: last)
             }
         }
     }
 
     func replayGatewayEvents(for sessionID: String, after sequence: Int) {
-        guard !gatewayReplayInFlight.contains(sessionID) else { return }
+        guard !hasShutDown, !gatewayReplayInFlight.contains(sessionID) else { return }
         gatewayReplayInFlight.insert(sessionID)
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -549,12 +567,11 @@ extension DockModel {
                     HermesFeatureIDs.ID.sessionEventsSince.rawValue,
                     params: ["session_id": sessionID, "last_seen": sequence]
                 )
+                guard !self.hasShutDown else { return }
                 if let epoch = result["epoch"] as? String, !epoch.isEmpty, epoch != self.gatewayReplayEpoch {
                     self.gatewayReplayEpoch = epoch
                     self.pendingAttachedEvents.removeAll()
-                    self.processedGatewaySequencesBySessionID.removeAll()
-                    self.highestGatewaySequenceBySessionID.removeAll()
-                    self.sessionInfoSequencesBySessionID.removeAll()
+                    self.gatewayReplayHistory = GatewayReplayHistory()
                 }
                 let frames = result["events"] as? [[String: Any]] ?? []
                 for frame in frames.sorted(by: { lhs, rhs in
