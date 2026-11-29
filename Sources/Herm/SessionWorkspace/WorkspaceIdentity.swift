@@ -16,6 +16,10 @@ enum WorkspaceIdentity {
         session(profileID: model.profileScopeID, sessionID: model.navigationSessionID)
     }
 
+    static func terminalSession(_ model: DockModel) -> String {
+        session(profileID: model.sessionProfileID ?? model.profileScopeID, sessionID: model.navigationSessionID)
+    }
+
     static func session(profileID: String?, sessionID: String?) -> String {
         return backend + ":" + (profileID ?? "default") + ":" + (sessionID ?? "new")
     }

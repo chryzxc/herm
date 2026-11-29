@@ -638,7 +638,7 @@ Inspector tab hover expansion uses a leading-aligned row without width animation
 Session workspace tabs share a centralized 16pt horizontal inset. Artifacts uses the
 tab title and a compact status, search, and filter toolbar; Browser keeps its toolbar inset while rendered
 webpages fill the available tab width, including additional browser tabs.
-Restored browser pages and inactive terminal shells open when their tabs are used. Changing sessions only lays out that session's tabs and does not stop terminals in other sessions.
+Restored browser pages and inactive terminal shells open when their tabs are used. Changing sessions only lays out that session's tabs and does not stop terminals in other sessions. Deleting a saved session closes its local terminals.
 Already-open pages and running shells keep their state when you switch tabs.
 Local Review searches the loaded comparison in the background.
 Pull request, issue, and simulator tabs avoid a second outer gutter around their content.

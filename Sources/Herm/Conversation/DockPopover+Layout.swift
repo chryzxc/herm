@@ -385,7 +385,7 @@ extension DockPopover {
             }
             Button("Cancel", role: .cancel) { sessionPendingDeletion = nil }
         } message: { _ in
-            Text("This permanently deletes the saved conversation and its transcript.")
+            Text("The saved conversation and transcript will be deleted permanently. Its local terminals will close.")
         }
         .task {
             loadInitialModelConfiguration()

@@ -13,6 +13,7 @@ private final class ComposerDraftRPCClient: HermesRPCClientProtocol {
     var failResume = false
     var worktreeDirectory: String?
     var requestParameters: [(String, [String: Any])] = []
+    var onDelete: (() -> Void)?
 
     func connect() async throws {}
     func close() {}
@@ -34,6 +35,7 @@ private final class ComposerDraftRPCClient: HermesRPCClientProtocol {
         if method == "session.create" {
             return ["session_id": "created", "session_key": "stored-created"]
         }
+        if method == "session.delete" { onDelete?() }
         return ["status": "streaming"]
     }
 }
@@ -105,7 +107,7 @@ struct SessionComposerDraftTests {
         #expect(model.composer.selectedBots.isEmpty)
     }
 
-    private func session(_ id: String, profile: String = "default") -> HermesSession {
+    private func session(_ id: String, profile: String? = "default") -> HermesSession {
         HermesSession(
             id: id, profileID: profile, title: id, preview: "", startedAt: nil, messageCount: 0,
             source: "test")
@@ -527,6 +529,16 @@ struct SessionComposerDraftTests {
         #expect(await model.resumeSession(original, reportFailure: true))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(
             "discard-draft-\(UUID()).png")
+        let terminal = TerminalWorkspaceStore.shared
+        let owner = WorkspaceIdentity.terminalSession(model)
+        let shellKey = owner + ":extra:" + UUID().uuidString + ":/tmp"
+        let otherKey = shellKey + ":other"
+        _ = terminal.workspace(key: shellKey, owner: owner)
+        _ = terminal.workspace(key: otherKey, owner: owner + ":other")
+        defer {
+            terminal.closeWorkspace(key: shellKey)
+            terminal.closeWorkspace(key: otherKey)
+        }
         try Data([1]).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         let image = ImageAttachment(
@@ -534,12 +546,41 @@ struct SessionComposerDraftTests {
         model.pendingImages = [image]
         model.draft = "Discard with the session"
         model.newChat()
+        #expect(terminal.existingWorkspace(key: shellKey) != nil)
         #expect(FileManager.default.fileExists(atPath: url.path))
         #expect(await model.deleteSession(original))
+        #expect(terminal.existingWorkspace(key: shellKey) == nil)
+        #expect(terminal.existingWorkspace(key: otherKey) != nil)
         #expect(!FileManager.default.fileExists(atPath: url.path))
         #expect(await model.resumeSession(original, reportFailure: true))
         #expect(model.draft.isEmpty)
         #expect(model.pendingImages.isEmpty)
+    }
+
+    @Test func deletingAfterAProfileSwitchClosesOnlyTheOriginalProfilesTerminals() async {
+        let rpc = ComposerDraftRPCClient()
+        let model = model(rpc)
+        defer { model.shutdown() }
+        let target = session("delete-\(UUID().uuidString)", profile: nil)
+        model.profileScopeID = "first"
+        let originalOwner = WorkspaceIdentity.session(profileID: "first", sessionID: target.id)
+        let otherOwner = WorkspaceIdentity.session(profileID: "other", sessionID: target.id)
+        let originalKey = originalOwner + ":/tmp"
+        let otherKey = otherOwner + ":/tmp"
+        let terminal = TerminalWorkspaceStore.shared
+        _ = terminal.workspace(key: originalKey, owner: originalOwner)
+        _ = terminal.workspace(key: otherKey, owner: otherOwner)
+        defer {
+            terminal.closeWorkspace(key: originalKey)
+            terminal.closeWorkspace(key: otherKey)
+        }
+
+        rpc.onDelete = { [weak model] in model?.profileScopeID = "other" }
+        #expect(await model.deleteSession(target))
+        #expect(rpc.requestParameters.first { $0.0 == "session.active_list" }?.1["profile"] as? String == "first")
+        #expect(rpc.requestParameters.first { $0.0 == "session.delete" }?.1["profile"] as? String == "first")
+        #expect(terminal.existingWorkspace(key: originalKey) == nil)
+        #expect(terminal.existingWorkspace(key: otherKey) != nil)
     }
 
     @Test func removedAttachmentsAndReplyQuotesStayRemovedAfterReturning() async throws {

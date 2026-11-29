@@ -2720,6 +2720,7 @@ it never inserts a label or close button into the strip. Labeled tabs keep their
 separate close target; compact tabs retain Close in the context menu. Native tracking
 areas provide hover feedback without changing the tab footprint.
 The drag preview captures the complete rendered tab, including its background and close action.
+Deleting a saved conversation also closes its profile-scoped local terminals.
 In the floating panel, the inspector tab row shares the adjacent chat header's canvas;
 the window presentation retains the shared title-row chrome.
 

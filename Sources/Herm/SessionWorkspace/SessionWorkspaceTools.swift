@@ -14,14 +14,15 @@ struct SessionTerminalView: View {
 
     init(
         projectPath: String?, recipes: [VerificationRecipe], repositoryID: String?, repositoryFingerprint: String?,
-        workspaceKey: String = "local", discoveryActive: Bool = true
+        workspaceKey: String = "local", workspaceOwner: String? = nil, discoveryActive: Bool = true
     ) {
         self.discoveryActive = discoveryActive
         self.projectPath = projectPath
         self.recipes = recipes
         self.repositoryID = repositoryID
         self.repositoryFingerprint = repositoryFingerprint
-        self.terminalTabs = TerminalWorkspaceStore.shared.workspace(key: workspaceKey + ":" + (projectPath ?? "home"))
+        self.terminalTabs = TerminalWorkspaceStore.shared.workspace(
+            key: workspaceKey + ":" + (projectPath ?? "home"), owner: workspaceOwner)
     }
 
     private var directory: String { projectPath ?? FileManager.default.homeDirectoryForCurrentUser.path }

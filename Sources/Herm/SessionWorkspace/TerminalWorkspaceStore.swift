@@ -9,9 +9,9 @@ final class TerminalWorkspaceStore {
     private var workspaces: [String: TerminalTabStore] = [:]
     func existingWorkspace(key: String) -> TerminalTabStore? { workspaces[key] }
 
-    func workspace(key: String) -> TerminalTabStore {
+    func workspace(key: String, owner: String? = nil) -> TerminalTabStore {
         if let existing = workspaces[key] { return existing }
-        let created = TerminalTabStore(persistenceKey: key)
+        let created = TerminalTabStore(persistenceKey: key, owner: owner)
         workspaces[key] = created
         return created
     }
@@ -40,19 +40,26 @@ final class TerminalWorkspaceStore {
         verificationChanges.send()
     }
 
+    func closeWorkspaces(ownedBy owner: String) {
+        let keys = workspaces.compactMap { $0.value.owner == owner ? $0.key : nil }
+        guard !keys.isEmpty else { return }
+        for key in keys { workspaces.removeValue(forKey: key)?.closeAll() }
+        verificationChanges.send()
+    }
+
     /// Move legacy nested shells into independently owned inspector workspaces without stopping them.
-    func separateShells(key: String, makeKey: (UUID) -> String) -> [UUID] {
+    func separateShells(key: String, owner: String? = nil, makeKey: (UUID) -> String) -> [UUID] {
         let source: TerminalTabStore
         if let existing = existingWorkspace(key: key) {
             source = existing
         } else {
             guard TerminalTabStore.hasNestedLayout(key: key) else { return [] }
-            source = workspace(key: key)
+            source = workspace(key: key, owner: owner)
         }
         let moved = source.takeUnselectedSessions().map { session in
             let id = UUID()
             let targetKey = makeKey(id)
-            workspaces[targetKey] = TerminalTabStore(session: session, persistenceKey: targetKey)
+            workspaces[targetKey] = TerminalTabStore(session: session, persistenceKey: targetKey, owner: source.owner)
             return id
         }
         if !moved.isEmpty { verificationChanges.send() }
@@ -72,9 +79,11 @@ final class TerminalTabStore: ObservableObject {
     @Published var splitAxis = 0 { didSet { persistLayout() } }
     @Published var splitIDs: [UUID] = [] { didSet { persistLayout() } }
     private let persistenceKey: String?
+    let owner: String?
     private var subscriptions: [AnyCancellable] = []
 
-    init(persistenceKey: String? = nil) {
+    init(persistenceKey: String? = nil, owner: String? = nil) {
+        self.owner = owner
         self.persistenceKey = persistenceKey.map(Self.layoutKey)
         let layout = self.persistenceKey.map(Self.loadLayout)
         let count = max(1, min(16, layout?.count ?? 1))
@@ -87,7 +96,8 @@ final class TerminalTabStore: ObservableObject {
         splitAxis = layout?.axis == 1 ? 1 : 0
         sessions.forEach(observe)
     }
-    init(session: LocalTerminalSession, persistenceKey: String) {
+    init(session: LocalTerminalSession, persistenceKey: String, owner: String? = nil) {
+        self.owner = owner
         self.persistenceKey = Self.layoutKey(persistenceKey)
         sessions = [session]
         selectedID = session.id
