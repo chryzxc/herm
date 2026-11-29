@@ -1,25 +1,61 @@
 import Charts
 import SwiftUI
 
+/// The observing host rebuilds the value snapshot while the content stays equatable.
+struct UsageWorkspaceHost: View {
+    @ObservedObject var control: ControlCenterModel
+
+    var body: some View {
+        let inputs = UsageWorkspaceView.Inputs(control: control)
+        GeometryReader { geometry in
+            ScrollView {
+                UsageWorkspaceView(
+                    control: control, availableWidth: min(1280, geometry.size.width - 32), inputs: inputs
+                )
+                .equatable()
+                .id(ObjectIdentifier(control))
+                .frame(maxWidth: 1280, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .top)
+                .dockPadding(.horizontal, 16)
+                .dockPadding(.bottom, 16)
+            }
+            .clipped()
+        }
+    }
+}
+
 /// The Activity page's Spend tab: what Hermes has spent, read from its
 /// `/api/analytics/usage` report. The Dock only draws; every figure is Hermes'.
-struct UsageWorkspaceView: View {
-    @ObservedObject var control: ControlCenterModel
+struct UsageWorkspaceView: View, Equatable {
+    let control: ControlCenterModel
+    let inputs: Inputs
     var availableWidth: CGFloat = 640
+    private let themeRevision = DockThemeRuntime.revision
+
+    init(control: ControlCenterModel, availableWidth: CGFloat = 640, inputs: Inputs? = nil) {
+        self.control = control
+        self.availableWidth = availableWidth
+        self.inputs = inputs ?? Inputs(control: control)
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.control === rhs.control && lhs.inputs == rhs.inputs && lhs.availableWidth == rhs.availableWidth
+            && lhs.themeRevision == rhs.themeRevision
+    }
 
     static let reportDays = 30
 
-    private var refreshState: ProjectionRefreshState? { control.refreshState(for: "token.usage") }
+    private var refreshState: ProjectionRefreshState? { inputs.usageRefresh }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             toolbar
             yearActivity
 
-            if let report = control.tokenUsage {
+            if let report = inputs.report {
                 UsageReportContent(
                     report: report, isWide: availableWidth >= 804,
-                    providersRefreshing: control.refreshState(for: "usage.providers")?.isRefreshing == true
+                    providersRefreshing: inputs.providersRefresh?.isRefreshing == true
                 )
                 .equatable()
             } else if refreshState?.isRefreshing == true {
@@ -33,7 +69,7 @@ struct UsageWorkspaceView: View {
                     detail: "Usage comes from the Hermes web server. Start Hermes and refresh.")
             }
 
-            if let usage = control.sessionUsage { sessionSection(usage) }
+            if let usage = inputs.session { sessionSection(usage) }
 
             if let state = refreshState, !state.isRefreshing, let error = state.error {
                 Text(state.isStale ? "Showing last successful data. \(error)" : error)
@@ -48,9 +84,9 @@ struct UsageWorkspaceView: View {
     }
 
     private var yearActivity: some View {
-        let state = control.refreshState(for: "usage.year")
+        let state = inputs.yearRefresh
         return VStack(alignment: .leading, spacing: 8) {
-            if let daily = control.yearActivity {
+            if let daily = inputs.year {
                 UsageHeatmap(daily: daily).equatable()
             } else {
                 message(
@@ -72,7 +108,7 @@ struct UsageWorkspaceView: View {
     // MARK: Toolbar
 
     private var toolbar: some View {
-        UsageToolbar(control: control)
+        UsageToolbar(inputs: inputs, refresh: { control.refreshSpend(force: true) })
             .frame(minHeight: DockControlMetrics.hitTarget)
             .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
     }
@@ -529,12 +565,13 @@ private struct DailyUsageChart: View, Equatable {
 
 /// Report period, freshness and refresh for Usage.
 struct UsageToolbar: View {
-    @ObservedObject var control: ControlCenterModel
+    let inputs: UsageWorkspaceView.Inputs
+    let refresh: () -> Void
 
-    private var refreshState: ProjectionRefreshState? { control.refreshState(for: "token.usage") }
+    private var refreshState: ProjectionRefreshState? { inputs.usageRefresh }
     private var isRefreshing: Bool {
-        refreshState?.isRefreshing == true || control.refreshState(for: "usage.year")?.isRefreshing == true
-            || control.refreshState(for: "usage.providers")?.isRefreshing == true
+        refreshState?.isRefreshing == true || inputs.yearRefresh?.isRefreshing == true
+            || inputs.providersRefresh?.isRefreshing == true
     }
 
     var body: some View {
@@ -558,7 +595,7 @@ struct UsageToolbar: View {
                 isBusy: isRefreshing,
                 style: DockThemePalette(theme: DockThemeRuntime.current)
             ) {
-                control.refreshSpend(force: true)
+                refresh()
             }
         }
     }

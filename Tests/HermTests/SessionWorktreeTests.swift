@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 
@@ -85,6 +86,106 @@ extension SessionWorktreeTests {
         #expect(second == 2)
     }
 
+    @Test func worktreeDiscoveryDoesNotCacheCompletedProbes() async {
+        let counter = RepositoryFlightTestCounter()
+        let path = "/worktree-\(UUID())"
+        let runner: RepositoryWorktreeDiscovery.Runner = { _, _ in
+            let count = await counter.next()
+            return ("/common-\(count)", 0)
+        }
+        let first = await RepositoryWorktreeDiscovery.commonDirectory(path: path, fresh: false, runner: runner)
+        let second = await RepositoryWorktreeDiscovery.commonDirectory(path: path, fresh: false, runner: runner)
+        #expect(first == "/common-1")
+        #expect(second == "/common-2")
+    }
+
+    @Test func overlappingRegistrationsSharePendingListing() async {
+        let gate = RegistrationTestGate()
+        let base = "/registration-\(UUID())"
+        let runner: RepositoryWorktreeDiscovery.Runner = { path, args in await gate.run(path: path, arguments: args) }
+        let first = Task { await RepositoryService.worktreeRegistration(path: base, runner: runner) }
+        await gate.waitForListing()
+        let same = Task { await RepositoryService.worktreeRegistration(path: base, runner: runner) }
+        let linked = Task { await RepositoryService.worktreeRegistration(path: base + "-linked", runner: runner) }
+        await gate.waitForLinkedProbe()
+        await gate.release()
+        let results = await (first.value, same.value, linked.value)
+        #expect(results.0.listing?.count == 1 && results.1.listing?.count == 1 && results.2.listing?.count == 1)
+        let counts = await gate.counts()
+        #expect(counts.probes == 2)
+        #expect(counts.listings == 1)
+    }
+
+    @MainActor
+    @Test func popoutRejectsOldCompletionAndKeepsRetryForListingFailure() async {
+        let gate = PopoutTestGate()
+        let model = DockModel(initialSessionID: "popout-test", loadArchives: false)
+        let control = ControlCenterModel()
+        let state = ConversationWorktreeState { path, fresh in await gate.read(path: path, fresh: fresh) }
+        defer {
+            state.stop()
+            model.shutdown()
+        }
+        let (unavailable, unavailableSignal) = AsyncStream<Bool>.makeStream()
+        let unavailableLink = state.$worktreesUnavailable.dropFirst().sink { unavailableSignal.yield($0) }
+        let (rows, rowsSignal) = AsyncStream<[RepositoryWorktreeSummary]?>.makeStream()
+        let rowsLink = state.$worktrees.dropFirst().sink { rowsSignal.yield($0) }
+        defer {
+            unavailableLink.cancel()
+            unavailableSignal.finish()
+            rowsLink.cancel()
+            rowsSignal.finish()
+        }
+        var unavailableEvents = unavailable.makeAsyncIterator()
+        var rowEvents = rows.makeAsyncIterator()
+        model.sessionWorkspace = HermesSessionWorkspace(cwd: "/old", repositoryPath: "/old")
+        state.track(model, control: control)
+        await gate.waitForOldRead()
+        model.sessionWorkspace = HermesSessionWorkspace(cwd: "/new", repositoryPath: "/new")
+        await gate.releaseOldRead()
+        while await unavailableEvents.next() != true {}
+        #expect(state.repositoryPath == "/new")
+        #expect(state.worktreesUnavailable)
+        let picker = state.picker(for: model, openInMain: { _ in })
+        #expect(picker != nil)
+        picker?.onOpen?()
+        var delivered: [RepositoryWorktreeSummary]?
+        while delivered == nil { delivered = await rowEvents.next() ?? nil }
+        #expect(delivered?.map(\.path) == ["/fresh"])
+        #expect(await gate.sawFreshRead())
+    }
+
+    @MainActor
+    @Test func confirmedCheckoutKeepsRetryAfterProbeFailure() async throws {
+        let model = DockModel(initialSessionID: "retry-test", loadArchives: false)
+        let control = ControlCenterModel()
+        let state = ConversationWorktreeState { _, fresh in fresh ? (false, nil) : (true, []) }
+        defer {
+            state.stop()
+            model.shutdown()
+        }
+        let (events, signal) = AsyncStream<Bool>.makeStream()
+        let link = state.$worktreesUnavailable.dropFirst().sink { signal.yield($0) }
+        let (rows, rowsSignal) = AsyncStream<[RepositoryWorktreeSummary]?>.makeStream()
+        let rowsLink = state.$worktrees.dropFirst().sink { rowsSignal.yield($0) }
+        defer {
+            link.cancel()
+            signal.finish()
+            rowsLink.cancel()
+            rowsSignal.finish()
+        }
+        var rowEvents = rows.makeAsyncIterator()
+        var unavailableEvents = events.makeAsyncIterator()
+        model.sessionWorkspace = HermesSessionWorkspace(cwd: "/checkout", repositoryPath: "/checkout")
+        state.track(model, control: control)
+        while let event = await rowEvents.next(), event == nil {}
+        let picker = try #require(state.picker(for: model, openInMain: { _ in }))
+        picker.onOpen?()
+        while let unavailable = await unavailableEvents.next(), !unavailable {}
+        #expect(state.worktreesUnavailable)
+        #expect(state.picker(for: model, openInMain: { _ in }) != nil)
+    }
+
     @Test func findsExternalWorktreeAndItsOwnRoot() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("herm-trees-\(UUID())")
         let repo = base.appendingPathComponent("source")
@@ -135,4 +236,81 @@ private actor RepositoryFlightTestCounter {
         value += 1
         return value
     }
+}
+
+private actor RegistrationTestGate {
+    private var probes = 0
+    private var listings = 0
+    private var linkedStarted = false
+    private var released = false
+    private var listingWaiter: CheckedContinuation<Void, Never>?
+    private var linkedWaiter: CheckedContinuation<Void, Never>?
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func run(path: String, arguments: [String]) async -> (output: String, exitCode: Int32) {
+        if arguments.first == "rev-parse" {
+            probes += 1
+            if path.hasSuffix("-linked") {
+                linkedStarted = true
+                linkedWaiter?.resume()
+                linkedWaiter = nil
+            }
+            return ("/common-registration-fixture", 0)
+        }
+        listings += 1
+        listingWaiter?.resume()
+        listingWaiter = nil
+        if !released { await withCheckedContinuation { releaseWaiters.append($0) } }
+        return ("worktree /fixture\0HEAD abcdef123456\0branch refs/heads/main\0", 0)
+    }
+
+    func waitForListing() async {
+        if listings == 0 { await withCheckedContinuation { listingWaiter = $0 } }
+    }
+    func waitForLinkedProbe() async {
+        if !linkedStarted { await withCheckedContinuation { linkedWaiter = $0 } }
+    }
+    func release() {
+        released = true
+        for waiter in releaseWaiters { waiter.resume() }
+        releaseWaiters.removeAll()
+    }
+    func counts() -> (probes: Int, listings: Int) { (probes, listings) }
+}
+
+private actor PopoutTestGate {
+    private var started = false
+    private var freshRead = false
+    private var startedWaiter: CheckedContinuation<Void, Never>?
+    private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+    func read(path: String, fresh: Bool) async -> (isGit: Bool, listing: [RepositoryWorktreeSummary]?) {
+        if path == "/old" {
+            started = true
+            startedWaiter?.resume()
+            startedWaiter = nil
+            await withCheckedContinuation { releaseWaiter = $0 }
+            return (true, [])
+        }
+        freshRead = freshRead || fresh
+        if fresh {
+            return (
+                true,
+                [
+                    RepositoryWorktreeSummary(
+                        path: "/fresh", displayName: "fresh", branch: nil, headRevision: nil,
+                        isDetached: false, isLocked: false, isPrunable: false, snapshot: nil)
+                ]
+            )
+        }
+        return (true, nil)
+    }
+    func waitForOldRead() async {
+        if !started { await withCheckedContinuation { startedWaiter = $0 } }
+    }
+    func releaseOldRead() {
+        releaseWaiter?.resume()
+        releaseWaiter = nil
+    }
+    func sawFreshRead() -> Bool { freshRead }
 }

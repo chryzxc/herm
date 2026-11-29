@@ -134,7 +134,7 @@ struct ActivityRenderSnapshotTests {
                             }.frame(maxHeight: .infinity, alignment: .top))
                         : work
                             ? AnyView(WorkActivityView(control: control, repoPaths: []))
-                            : AnyView(ScrollView { UsageWorkspaceView(control: control, availableWidth: width - 40) })
+                            : AnyView(UsageWorkspaceHost(control: control))
                     let view = content.defaultAppStorage(defaults).padding(20)
                         .frame(width: width, height: height)
                         .background(Color.dockCanvas).background(dark ? Color.black : Color.white)

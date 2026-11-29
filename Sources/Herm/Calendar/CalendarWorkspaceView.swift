@@ -4,10 +4,26 @@ import SwiftUI
 /// The Calendar destination: what is coming up. Mac events and reminders
 /// (read-only, live from EventKit) beside Hermes' scheduled automation runs
 /// and in-progress tasks, with actions that hand an item to Herm.
-struct CalendarWorkspaceView: View {
-    @ObservedObject var control: ControlCenterModel
+struct CalendarWorkspaceView: View, Equatable {
+    let control: ControlCenterModel
+    let inputs: Inputs
     var onOpenTask: (KanbanTaskSummary) -> Void = { _ in }
     var onOpenAutomations: () -> Void = {}
+    private let themeRevision = DockThemeRuntime.revision
+
+    init(
+        control: ControlCenterModel, onOpenTask: @escaping (KanbanTaskSummary) -> Void = { _ in },
+        onOpenAutomations: @escaping () -> Void = {}
+    ) {
+        self.control = control
+        self.inputs = Inputs(control: control)
+        self.onOpenTask = onOpenTask
+        self.onOpenAutomations = onOpenAutomations
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.control === rhs.control && lhs.inputs == rhs.inputs && lhs.themeRevision == rhs.themeRevision
+    }
     @StateObject private var system = SystemCalendarService()
     @State private var selected = Calendar.current.startOfDay(for: Date())
     @State private var selectedItemID: String?
@@ -50,7 +66,7 @@ struct CalendarWorkspaceView: View {
         let range = range
         let request = CalendarAgenda.Request(
             inputs: CalendarAgenda.Inputs(
-                events: useSystem ? system.items : [], jobs: control.cronJobs, tasks: control.globalKanbanTasks,
+                events: useSystem ? system.items : [], jobs: inputs.jobs, tasks: inputs.tasks,
                 hiddenSources: hiddenRaw, today: today, range: range, calendar: calendar),
             query: query.trimmingCharacters(in: .whitespacesAndNewlines), filter: itemFilter)
         let displayed = projection.flatMap { previous in
@@ -782,13 +798,13 @@ struct CalendarWorkspaceView: View {
             createTaskButton(item)
             if item.isEvent, !item.isAllDay {
                 let canSchedule =
-                    control.cronControlAvailable
+                    inputs.cronAvailable
                     && CalendarAgenda.prepSchedule(before: item.start, leadMinutes: 15) != nil
                 Button("Schedule prep…") { prepItem = item }
                     .buttonStyle(.dockSecondary)
                     .disabled(!canSchedule)
                     .help(
-                        control.cronControlAvailable
+                        inputs.cronAvailable
                             ? "Have Hermes run a one-time prep before this event"
                             : "Automation control is unavailable through this Hermes gateway")
             }
@@ -826,9 +842,9 @@ struct CalendarWorkspaceView: View {
     private func createTaskButton(_ item: CalendarItem) -> some View {
         DockAsyncButton("Create Kanban task") { await createTask(item) }
             .buttonStyle(.dockSecondary)
-            .disabled(!control.capabilityAvailable("kanban.create"))
+            .disabled(!inputs.kanbanCreateAvailable)
             .help(
-                control.capabilityAvailable("kanban.create")
+                inputs.kanbanCreateAvailable
                     ? "Create a Hermes Kanban task from this item" : "Kanban is unavailable in this Hermes runtime")
     }
 
