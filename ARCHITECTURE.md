@@ -20,11 +20,14 @@ transaction, navigation generation, and deferred native scroll work. Geometry do
 not publish transcript updates. Each mounted pane keeps its native scroll view
 when its session changes. Row identity and accepted layout remain session-scoped.
 Bounds changes during landing do not affect reading state.
+Bot activity and live steps are filtered to the selected session before they
+can schedule a transcript snapshot.
 The transcript resolves mounted row bounds together in
 one document-space geometry reader. Activity and reply content share one measured row,
 including zero-height hidden rows.
 Mounted native Markdown replies share clip notifications and batch geometry
-changes. Completed replies reuse their current layout during an active resize
+changes. A partly visible reply skips viewport work while its full mount band
+stays valid. Completed replies reuse their current layout during an active resize
 and solve the final width when the drag ends. The transcript indexes stored
 rows in both directions so the outgoing cache gathers metadata for its 36
 retained messages directly.

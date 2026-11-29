@@ -123,6 +123,7 @@ struct ConversationTranscriptSnapshot: Equatable {
 final class ConversationTranscriptSource: ObservableObject {
     @Published private(set) var snapshot: ConversationTranscriptSnapshot
     private(set) var publicationCount = 0
+    private(set) var evaluationCount = 0
     private let model: DockModel
     private let bots: BotModeModel
     private let actions: ConversationMessageActionState
@@ -139,6 +140,11 @@ final class ConversationTranscriptSource: ObservableObject {
     private var isActive = true
     private var showingPreview = false
     let markdownPrefetch = ConversationMarkdownPrefetch()
+
+    private struct BotInputs: Equatable {
+        let records: [BotActivityRecord]
+        let steps: [String: String]
+    }
 
     init(
         model: DockModel, bots: BotModeModel, actions: ConversationMessageActionState,
@@ -210,9 +216,22 @@ final class ConversationTranscriptSource: ObservableObject {
         observe(model.$profileScopeID)
         observe(model.$compactingSessionID)
         observe(model.activityPresentation.$revision)
-        observe(model.$botActivityRevision)
-        observe(model.$botActivityBySessionID)
-        observe(model.$botLiveSteps)
+        let selectedBotRecords = model.$sessionStorageID.combineLatest(model.$sessionID, model.$botActivityBySessionID)
+            .map { storedID, runtimeID, activity in
+                (storedID ?? runtimeID).flatMap { activity[$0] } ?? []
+            }
+            .removeDuplicates()
+        observe(
+            selectedBotRecords.combineLatest(model.$botLiveSteps)
+                .map { records, steps in
+                    BotInputs(
+                        records: records,
+                        steps: Dictionary(
+                            records.lazy.compactMap { record in steps[record.id].map { (record.id, $0) } },
+                            uniquingKeysWith: { first, _ in first }))
+                }
+                .removeDuplicates()
+        )
         observe(model.$approvalTitle)
         observe(model.$approvalText)
         observe(model.$approvalDetails)
@@ -264,6 +283,7 @@ final class ConversationTranscriptSource: ObservableObject {
 
     func refresh() {
         guard isActive else { return }
+        evaluationCount += 1
         HermPerformanceRecorder.measure("transcript_snapshot", as: "transcriptSnapshot") { refreshSnapshot() }
     }
 

@@ -112,4 +112,30 @@ import Testing
         fixture.scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
         #expect(!other.mountedSectionViews.isEmpty)
     }
+
+    @Test func partiallyVisibleShortReplyDoesNotRepeatViewportWork() throws {
+        let fixture = makeFixture()
+        let documentView = try #require(fixture.scroll.documentView)
+        let reply = NativeMarkdownDocumentContainerView(frame: NSRect(x: 0, y: 450, width: 620, height: 10))
+        let source = String(repeating: "Short reply with enough text to wrap across rows. ", count: 16)
+        reply.apply(
+            document: MarkdownRenderDocumentBuilder.build(
+                source: source, key: MarkdownRenderKey(messageID: UUID(), contentRevision: 1, themeRevision: 1)))
+        let height = reply.measuredHeight(forWidth: 620)
+        reply.setFrameSize(NSSize(width: 620, height: height))
+        documentView.addSubview(reply)
+        fixture.window.layoutIfNeeded()
+        let clip = fixture.scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 55))
+        let mounted = reply.mountedSectionViews.map(ObjectIdentifier.init)
+        #expect(!mounted.isEmpty)
+        #expect(reply.frame.maxY > clip.bounds.maxY, "The reply must still be partially clipped")
+        let updates = reply.viewportUpdateCount
+
+        for offset in 56...60 { clip.scroll(to: NSPoint(x: 0, y: CGFloat(offset))) }
+        #expect(reply.viewportUpdateCount == updates)
+        #expect(reply.mountedSectionViews.map(ObjectIdentifier.init) == mounted)
+        clip.scroll(to: NSPoint(x: 0, y: reply.frame.maxY + 20))
+        if !NSApp.isFullKeyboardAccessEnabled { #expect(reply.mountedSectionViews.isEmpty) }
+    }
 }

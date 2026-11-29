@@ -623,7 +623,13 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
         // Clip scrolling keeps the document's frame in clip coordinates unchanged.
         if let frameInClip, let lastMountedRange, keepAll == lastKeepAll {
             if lastMountedRange.isEmpty, mountedIndices.isEmpty, !clipBounds.intersects(frameInClip) { return }
-            if lastMountedRange == entries.indices, clipBounds.contains(frameInClip) { return }
+            // Partially visible short replies still fit in the same mount band.
+            // Do not solve their viewport again until the band or visibility changes.
+            if lastMountedRange == entries.indices, clipBounds.intersects(frameInClip),
+                clipBounds.insetBy(dx: 0, dy: -clipBounds.height).contains(frameInClip)
+            {
+                return
+            }
         }
         viewportDidChange(keepAll: keepAll)
     }

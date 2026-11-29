@@ -221,7 +221,7 @@ struct ConversationTranscriptSourceTests {
         #expect(source.snapshot.navigatorItems.last?.searchText == "Updated reply")
     }
 
-    @Test func backgroundBotStepsDoNotPublishIntoTheSelectedSession() async throws {
+    @Test func backgroundBotStepsDoNotEvaluateTheSelectedTranscript() async throws {
         let model = DockModel(initialSessionID: "runtime-open")
         model.sessionStorageID = "stored-open"
         let record = BotActivityRecord(
@@ -234,6 +234,7 @@ struct ConversationTranscriptSourceTests {
             actions: ConversationMessageActionState(), voice: VoiceOutput(),
             coordinator: ConversationTranscriptCoordinator())
         #expect(source.snapshot.context.botSteps == [record.id: "Selected step"])
+        let evaluations = source.evaluationCount
         for batch in 0..<5 {
             for index in 0..<8 {
                 let id = "background-\(index)"
@@ -249,6 +250,7 @@ struct ConversationTranscriptSourceTests {
             try await Task.sleep(for: .milliseconds(20))
         }
         #expect(source.publicationCount == 0)
+        #expect(source.evaluationCount == evaluations)
         model.botLiveSteps[record.id] = "Updated selected step"
         try await Task.sleep(for: .milliseconds(20))
         #expect(source.publicationCount == 1)
