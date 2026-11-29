@@ -90,6 +90,7 @@ extension DockModel {
     }
 
     func clearStoredTranscriptProjection() {
+        cancelLiveTranscriptRetention()
         clearStoredSearch()
         transcriptTimelineTask?.cancel()
         transcriptTimelineTask = nil
@@ -396,6 +397,7 @@ extension DockModel {
         status = .idle
         conversationActivityPhase = .idle
         isSending = false
+        scheduleLiveTranscriptRetention()
         if let sessionStorageID { updateSessionActivity(sessionID: sessionStorageID, isWorking: false) }
     }
 
@@ -522,11 +524,7 @@ extension DockModel {
     /// Drop materialized older pages once the reader is back at the live tail.
     /// Rewind the stored cursor so scrollback and search can load them again.
     func releaseOlderTranscriptAtTail() {
-        guard messages.count > TranscriptHistoryPaging.conversationRetainedMessageLimit,
-            !isLoadingEarlierTranscript, !isRestoringSession, sessionTranscriptPreview == nil,
-            visibleTranscriptCoordinators.allObjects.allSatisfy({
-                $0.presentation.isAtBottom && $0.pendingPage == nil && !$0.controller.isUserScrolling
-            }),
+        guard canReleaseTranscriptHistoryAtTail,
             let checkpoint = transcriptHistoryCheckpoint, checkpoint.resumeGeneration == sessionResumeGeneration,
             let current = transcriptHistoryCursor,
             current.storageSessionID == checkpoint.cursor.storageSessionID,
@@ -536,17 +534,7 @@ extension DockModel {
             boundary > 0, messages.prefix(boundary).allSatisfy({ hasStoredTranscriptRow(for: $0.id) })
         else { return }
 
-        let retained = Array(messages[boundary...])
-        let rows = transcriptRowIDs(for: retained)
-        let evicted = Set(messages.prefix(boundary).lazy.map(\.id))
-        var cursor = checkpoint.cursor
-        cursor.seenRowIDs.formUnion(rows.keys)
-        replaceTranscriptRowIDs(rows)
-        storedMessageReferences = storedMessageReferences.filter { !evicted.contains($0.key) }
-        transcriptHistoryCursor = cursor
-        transcriptHistoryCheckpoint = nil
-        lastTranscriptPrepend = nil
-        messages = retained
+        discardStoredTranscriptPrefix(before: boundary, cursor: checkpoint.cursor)
     }
 
     /// Stored prompts older than the loaded transcript, oldest first.

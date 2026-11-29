@@ -2123,6 +2123,7 @@ extension DockModel {
         streamingResponseStartedAt = nil
         turnStartedAtBySession[eventSessionID ?? sessionID ?? ""] = nil
         syncStoredSystemRows()
+        scheduleLiveTranscriptRetention()
     }
 
     static func isMidTurnEvent(_ type: String) -> Bool {

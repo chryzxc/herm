@@ -12,6 +12,7 @@ extension DockModel {
     func shutdown() {
         guard !hasShutDown else { return }
         hasShutDown = true
+        cancelLiveTranscriptRetention()
         pendingSessionIndexRefresh = false
         sessionIndexRefreshTask?.cancel()
         sessionIndexRefreshTask = nil

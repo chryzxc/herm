@@ -940,6 +940,7 @@ extension DockModel {
         // A refresh re-reads at least as much history as the reader already
         // paged in, so refreshing never collapses the transcript they scrolled.
         let refreshedTranscriptRowCount = isRefreshingActiveSession ? (transcriptHistoryCursor?.nextOffset ?? 0) : 0
+        cancelLiveTranscriptRetention()
         sessionResumeGeneration &+= 1
         externalTurnWatchTask?.cancel()
         clearStoredSearch()
@@ -1539,6 +1540,7 @@ extension DockModel {
 
     func newChat(projectPath: String? = nil) {
         externalTurnWatchTask?.cancel()
+        cancelLiveTranscriptRetention()
         commitStreamingMessage()
         cacheLeavingTranscript()
         sessionWorkspace = nil

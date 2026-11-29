@@ -159,7 +159,7 @@ final class ConversationTranscriptSource: ObservableObject {
             generation: coordinator.generation,
             navigator: Self.readyNavigator(model, demanded: needsNavigator))
         coordinator.onTailSettled = { [weak self] in
-            guard let self, self.model.transcriptHistoryCheckpoint != nil,
+            guard let self,
                 self.model.messages.count > TranscriptHistoryPaging.conversationRetainedMessageLimit
             else { return }
             let generation = self.model.sessionResumeGeneration
@@ -169,6 +169,7 @@ final class ConversationTranscriptSource: ObservableObject {
                     self.coordinator.sessionID == self.model.transcriptPresentationID
                 else { return }
                 self.model.releaseOlderTranscriptAtTail()
+                self.model.scheduleLiveTranscriptRetention()
             }
         }
         coordinator.onAcceptedLayout = { [weak self] sessionID in

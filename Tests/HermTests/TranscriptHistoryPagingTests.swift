@@ -440,6 +440,82 @@ struct TranscriptHistoryPagingTests {
         #expect(model.messages.last?.id == unsent.id)
     }
 
+    @Test func longLivedTranscriptVerifiesAStoredTailWithoutLosingLocalMessages() async throws {
+        let rpc = PagedTranscriptRPCClient()
+        let model = liveTranscript(rpc)
+        defer { model.shutdown() }
+        let tail = Array(model.messages.suffix(160))
+        let pending = ChatMessage(role: .user, text: "Unconfirmed")
+        model.messages.append(pending)
+        let otherReader = ConversationTranscriptCoordinator()
+        otherReader.presentation.isAtBottom = false
+        model.visibleTranscriptCoordinators.add(otherReader)
+
+        model.scheduleLiveTranscriptRetention()
+        #expect(model.liveTranscriptRetentionTask == nil)
+        #expect(rpc.fetchedPaths.isEmpty)
+
+        otherReader.presentation.isAtBottom = true
+        model.scheduleLiveTranscriptRetention()
+        let task = try #require(model.liveTranscriptRetentionTask)
+        await task.value
+
+        #expect(model.messages.map(\.id) == tail.map(\.id) + [pending.id])
+        #expect(model.transcriptHistoryCursor?.nextOffset == 240)
+        #expect(model.hasUnloadedTranscript)
+        #expect(rpc.fetchedPaths.count == 1)
+
+        let reloaded = try #require(await model.loadTranscriptHistory(through: 1))
+        #expect(model.messages.first?.id == reloaded)
+        #expect(model.messages.first?.text == "question 0")
+        #expect(model.messages.suffix(161).map(\.id) == tail.map(\.id) + [pending.id])
+        #expect(model.messages.count == 541)
+    }
+
+    @Test func liveRetentionCannotRemoveAnUnconfirmedPrefixOrAnUnseenStoredReply() async throws {
+        for missingRow in [4, 808] {
+            let rpc = PagedTranscriptRPCClient()
+            let model = liveTranscript(rpc, omittingRow: missingRow)
+            defer { model.shutdown() }
+            let original = model.messages.map(\.id)
+            model.scheduleLiveTranscriptRetention()
+            let task = try #require(model.liveTranscriptRetentionTask)
+            await task.value
+            #expect(model.messages.map(\.id) == original)
+            #expect(model.transcriptHistoryCursor == nil)
+            model.scheduleLiveTranscriptRetention()
+            #expect(model.liveTranscriptRetentionTask == nil, "An unresolved boundary should not immediately reread")
+        }
+    }
+
+    @Test func liveRetentionKeepsTheReaderPositionWhenScrollbackStartsDuringTheRead() async throws {
+        let rpc = PagedTranscriptRPCClient()
+        rpc.pageDelay = .milliseconds(100)
+        let model = liveTranscript(rpc)
+        defer { model.shutdown() }
+        let original = model.messages.map(\.id)
+        let reader = ConversationTranscriptCoordinator()
+        reader.presentation.isAtBottom = true
+        model.visibleTranscriptCoordinators.add(reader)
+
+        model.scheduleLiveTranscriptRetention()
+        let task = try #require(model.liveTranscriptRetentionTask)
+        try await waitUntil { !rpc.fetchedPaths.isEmpty }
+        reader.presentation.isAtBottom = false
+        await task.value
+        #expect(model.messages.map(\.id) == original)
+        #expect(model.transcriptHistoryCursor == nil)
+    }
+
+    private func liveTranscript(_ rpc: PagedTranscriptRPCClient, omittingRow: Int? = nil) -> DockModel {
+        rpc.storedRows = storedTranscript(turns: 270)
+        let model = DockModel(initialSessionID: "live", loadArchives: false, rpcClient: rpc)
+        let restored = DockModel.parseMessages(TranscriptHistoryPaging.displayRows(fromStoredRows: rpc.storedRows))
+        model.messages = restored.messages
+        model.replaceTranscriptRowIDs(restored.rowIDs.filter { $0.key != omittingRow })
+        return model
+    }
+
     @Test func searchFindsOlderRepliesWithoutPrependingUntilSelection() async throws {
         let rpc = PagedTranscriptRPCClient()
         rpc.storedRows = storedTranscript(turns: 400)

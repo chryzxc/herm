@@ -733,6 +733,8 @@ final class DockModel: ObservableObject {
         }
     }
     var transcriptHistoryCheckpoint: TranscriptHistoryCheckpoint?
+    var liveTranscriptRetentionTask: Task<Void, Never>?
+    var liveTranscriptRetentionRetryAfter: ContinuousClock.Instant?
     let visibleTranscriptCoordinators = NSHashTable<ConversationTranscriptCoordinator>.weakObjects()
     var storedSearchCache: (NavigatorHistorySearchKey, NavigatorStoredSearchIndex)?
     var storedSearchTask:
