@@ -136,6 +136,13 @@ import Testing
         #expect(reply.viewportUpdateCount == updates)
         #expect(reply.mountedSectionViews.map(ObjectIdentifier.init) == mounted)
         clip.scroll(to: NSPoint(x: 0, y: reply.frame.maxY + 20))
+        #expect(reply.viewportUpdateCount > updates, "Leaving the clip must re-evaluate the mount band")
+        // The mount and retention bands extend up to two viewports beyond the clip.
+        // Leave them both before expecting the short reply to unmount.
+        fixture.window.makeFirstResponder(nil)
+        let beyondRetentionBand = reply.frame.maxY + 2 * clip.bounds.height + 20
+        clip.scroll(to: NSPoint(x: 0, y: beyondRetentionBand))
+        #expect(clip.bounds.minY >= beyondRetentionBand - 1)
         if !NSApp.isFullKeyboardAccessEnabled { #expect(reply.mountedSectionViews.isEmpty) }
     }
 }
