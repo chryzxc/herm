@@ -3523,6 +3523,11 @@ New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
 
+With Chats collapsed and the inspector open, pane widths follow window resizing
+without revisiting the workspace root for every minimum-width change.
+The desktop window minimum is 900 points multiplied by the workspace window
+scale; checking lower shell widths requires a resizable host that permits them.
+
 Stored transcript images retain their place above the message while a thumbnail
 loads. Open image preview fetches a larger representation on demand. A missing
 source stays in the same attachment slot and is labeled unavailable.
