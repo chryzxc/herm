@@ -4123,7 +4123,9 @@ opens an anchored worktree popover above the composer. Its fixed header shows th
 scrolling list make other worktrees easy to find. The new-task action remains
 visible below the list as a full-width standard-sized action. Explorer and Source Control follow the workspace confirmed
 by Hermes. Rows show registered worktrees, including paths outside the project,
-with folder, branch and changed-file count. In a chat with a Hermes session, choosing another worktree switches the
+with folder, branch and changed-file count. A reread of the same checkout keeps
+its badge in place, and an unchanged automatic refresh does not restart badge
+reads. In a chat with a Hermes session, choosing another worktree switches the
 same fixed-size popover to a choice step: a back link, the chosen worktree, then **Move this chat here** (moves the
 session with `session.cwd.set`, disabled with its reason while a turn runs) and **Start a new chat here** (moves the
 draft to a new chat). A folder chosen this way is pinned by Hermes, so later agent worktree moves do not follow it.

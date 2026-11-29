@@ -374,28 +374,23 @@ struct SessionSurfacePreviewPlaceholder: View {
     }
 }
 
-struct WorktreeBadgeRevision: Equatable {
-    let id = UUID()
-    let fresh: Bool
-}
-
 struct WorktreeStatusLabel: View {
     let tree: RepositoryWorktreeSummary
-    let revision: WorktreeBadgeRevision?
+    let badgeRefresh: WorktreeBadgeRefresh?
     @State private var snapshot: RepositorySnapshot?
     @State private var lastRevision: WorktreeBadgeRevision?
     @State private var lastPath: String?
 
     var body: some View {
-        Text(RepositoryService.worktreeStatus(snapshot: snapshot, isPrunable: tree.isPrunable))
+        let revision = badgeRefresh?.revision
+        let visibleSnapshot = lastPath == tree.path ? snapshot : nil
+        let status = RepositoryService.worktreeStatus(snapshot: visibleSnapshot, isPrunable: tree.isPrunable)
+        Text(status)
             .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(1)
-            .accessibilityLabel(
-                snapshot == nil && !tree.isPrunable
-                    ? "Loading" : RepositoryService.worktreeStatus(snapshot: snapshot, isPrunable: tree.isPrunable)
-            )
-            .task(id: "\(tree.path):\(revision?.id.uuidString ?? "")") {
-                snapshot = nil
+            .accessibilityLabel(visibleSnapshot == nil && !tree.isPrunable ? "Loading" : status)
+            .task(id: "\(tree.path):\(tree.isPrunable):\(revision?.id.uuidString ?? "")") {
                 guard !tree.isPrunable, !Task.isCancelled else { return }
+                if lastPath != tree.path { snapshot = nil }
                 let fresh = lastPath == tree.path && lastRevision != revision && revision?.fresh == true
                 lastPath = tree.path
                 lastRevision = revision
@@ -418,7 +413,7 @@ struct WorktreePicker: View {
     var onMoveChat: ((String) async -> Void)? = nil
     var canMoveChat = true
     var newTask: (() async -> Void)? = nil
-    var worktreeRevision: WorktreeBadgeRevision? = nil
+    var worktreeBadgeRefresh: WorktreeBadgeRefresh? = nil
     @State private var isOpen = false
     @State private var isConfirmingNewTask = false
     @State private var isCreatingTask = false
@@ -460,7 +455,7 @@ struct WorktreePicker: View {
                             DispatchQueue.main.async { isConfirmingNewTask = true }
                         },
                         onMove: onMoveChat.map { _ in { path in run(onMoveChat, path) } },
-                        canMove: canMoveChat, worktreeRevision: worktreeRevision
+                        canMove: canMoveChat, worktreeBadgeRefresh: worktreeBadgeRefresh
                     )
                 }
             } else if current != nil {
@@ -533,7 +528,7 @@ struct WorktreeChooserPanel: View {
     /// whether to move this chat or open a new one.
     var onMove: ((String) -> Void)? = nil
     var canMove = true
-    var worktreeRevision: WorktreeBadgeRevision? = nil
+    var worktreeBadgeRefresh: WorktreeBadgeRefresh? = nil
     @State private var query = ""
     @State private var chosen: RepositoryWorktreeSummary?
 
@@ -663,7 +658,7 @@ struct WorktreeChooserPanel: View {
         return HStack(spacing: 8) {
             DockIcon(tree.isLocked ? .lock : .gitBranch, size: 12, color: .dockMetadataText).frame(width: 16)
             Self.worktreeDetails(tree)
-            WorktreeStatusLabel(tree: tree, revision: worktreeRevision)
+            WorktreeStatusLabel(tree: tree, badgeRefresh: worktreeBadgeRefresh)
             if !tree.isPrunable { DockIcon(.caretRight, size: 10, color: .dockMetadataText) }
         }
         .dockPadding(.horizontal, 8)

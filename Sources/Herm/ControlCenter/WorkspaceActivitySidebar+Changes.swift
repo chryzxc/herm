@@ -319,7 +319,7 @@ extension WorkspaceActivitySidebar {
                                         Color.dockMetadataText)
                                 }
                                 Spacer()
-                                WorktreeStatusLabel(tree: worktree, revision: workflow.worktreeRevision)
+                                WorktreeStatusLabel(tree: worktree, badgeRefresh: workflow.worktreeBadgeRefresh)
                                 Button("USE") { store.attachProject(at: worktree.path, toSessionID: model.sessionID) }
                             }
                             .dockFont(.body)

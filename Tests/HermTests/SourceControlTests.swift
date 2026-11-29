@@ -379,11 +379,23 @@ struct SourceControlTests {
 
         var publications = 0
         let subscription = workflow.objectWillChange.sink { publications += 1 }
+        let revision = workflow.worktreeBadgeRefresh.revision
+        await workflow.refreshRegistration(path: root.path, preferences: preferences, control: control)
+        #expect(publications == 0)
+        #expect(workflow.worktreeBadgeRefresh.revision == revision)
+
+        await workflow.refreshIfActive(path: root.path, preferences: preferences, control: control)
+        #expect(publications == 2, "published \(publications) times")
+        #expect(workflow.worktreeBadgeRefresh.revision == revision)
+
+        publications = 0
         await workflow.refresh(preferences: preferences, control: control)
         subscription.cancel()
 
         // isRefreshing turning on and off; equal re-read state must not publish.
         #expect(publications == 2, "published \(publications) times")
+        #expect(workflow.worktreeBadgeRefresh.revision != revision)
+        #expect(workflow.worktreeBadgeRefresh.revision.fresh)
     }
 
     @MainActor @Test func stashMutationsRefreshWorkflowAndClearOnRepositorySwitch() async throws {

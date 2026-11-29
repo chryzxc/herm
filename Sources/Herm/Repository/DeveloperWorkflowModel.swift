@@ -1,7 +1,21 @@
 import AppKit
 import Combine
 import Foundation
+import Observation
 import UserNotifications
+
+struct WorktreeBadgeRevision: Equatable {
+    let id = UUID()
+    let fresh: Bool
+}
+
+/// Only mounted status labels track this revision, not the workspace or composer.
+@MainActor @Observable
+final class WorktreeBadgeRefresh {
+    private(set) var revision = WorktreeBadgeRevision(fresh: false)
+
+    func invalidate(fresh: Bool) { revision = WorktreeBadgeRevision(fresh: fresh) }
+}
 
 struct RepositoryReviewBaseline: Equatable {
     let repositoryID: String
@@ -116,7 +130,7 @@ final class DeveloperWorkflowModel: ObservableObject {
     @Published private(set) var worktreesUnavailable = false
     @Published private(set) var registeredPath: String?
     @Published private(set) var registeredGitPath: String?
-    @Published private(set) var worktreeRevision = WorktreeBadgeRevision(fresh: false)
+    let worktreeBadgeRefresh = WorktreeBadgeRefresh()
     @Published private(set) var notices: [RepositoryChangeNotice] = []
     @Published private(set) var watchState: RepositoryWatchState = .inactive
     @Published private(set) var baselineStatus: RepositoryReviewBaselineStatus = .none
@@ -260,11 +274,7 @@ final class DeveloperWorkflowModel: ObservableObject {
         let token = generation
         let registration = await RepositoryService.worktreeRegistration(path: path)
         guard !Task.isCancelled, token == generation, activePath == path else { return }
-        worktrees = registration.listing ?? []
-        worktreesUnavailable = registration.listing == nil
-        if registration.isGit { registeredGitPath = path }
-        registeredPath = path
-        worktreeRevision = WorktreeBadgeRevision(fresh: false)
+        applyWorktreeRegistration(path: path, isGit: registration.isGit, listing: registration.listing)
         syncWatchers(preferences: preferences, control: control)
     }
 
@@ -276,11 +286,10 @@ final class DeveloperWorkflowModel: ObservableObject {
     func refresh(preferences: CommandCenterPreferencesStore, control: ControlCenterModel, fresh: Bool = true) async {
         preferencesStore = preferences
         guard let path = activePath else { return }
-        worktreeRevision = WorktreeBadgeRevision(fresh: fresh)
         let token = UUID()
         generation = token
-        isRefreshing = true
-        defer { if token == generation { isRefreshing = false } }
+        publish(\.isRefreshing, true)
+        defer { if token == generation { publish(\.isRefreshing, false) } }
         publish(\.error, nil)
         async let worktrees = RepositoryService.worktreeRegistration(path: path, fresh: fresh)
         async let branches = RepositoryService.branches(path: path)
@@ -313,12 +322,13 @@ final class DeveloperWorkflowModel: ObservableObject {
             reviewedFileIDs = []
         }
         publish(\.githubRepository, resolvedGitHubRemote)
-        publish(\.changes, resolvedChanges, unchangedWhen: Self.sameChanges)
+        let changesDiffer = !Self.sameChanges(changes, resolvedChanges)
+        if changesDiffer { changes = resolvedChanges }
         publish(\.sourceControlError, resolvedChanges.error)
-        if let listing = resolvedWorktrees.listing { publish(\.worktrees, listing, unchangedWhen: Self.sameWorktrees) }
-        publish(\.worktreesUnavailable, resolvedWorktrees.listing == nil)
-        if resolvedWorktrees.isGit || resolvedSnapshot.isGitRepository { registeredGitPath = path }
-        registeredPath = path
+        applyWorktreeRegistration(
+            path: path, isGit: resolvedWorktrees.isGit || resolvedSnapshot.isGitRepository,
+            listing: resolvedWorktrees.listing, fallbackListing: self.worktrees, fresh: fresh,
+            changesDiffer: changesDiffer)
         publish(\.branches, resolvedBranches)
         if githubRepositoryChanged {
             githubPullRequests = []
@@ -330,7 +340,7 @@ final class DeveloperWorkflowModel: ObservableObject {
         )
         control.setDevelopmentContextProjection(resolvedSnapshot)
         if let resolvedFingerprint { watchedFingerprints[resolvedSnapshot.repositoryID] = resolvedFingerprint }
-        isRefreshing = false
+        publish(\.isRefreshing, false)
         updateBaselineStatus(
             preferences: preferences, repositoryID: resolvedSnapshot.repositoryID, fingerprint: resolvedFingerprint)
         updateWatchState(preferences: preferences)
@@ -343,6 +353,23 @@ final class DeveloperWorkflowModel: ObservableObject {
         // the same view.
         if resolvedGitHubRemote != nil && !isMutatingSourceControl {
             await refreshGitHub()
+        }
+    }
+
+    private func applyWorktreeRegistration(
+        path: String, isGit: Bool, listing: [RepositoryWorktreeSummary]?,
+        fallbackListing: [RepositoryWorktreeSummary] = [], fresh: Bool = false, changesDiffer: Bool = false
+    ) {
+        let unavailable = listing == nil
+        let registrationChanged = registeredPath != path || worktreesUnavailable != unavailable
+        let visibleListing = listing ?? fallbackListing
+        let listingChanged = !Self.sameWorktrees(worktrees, visibleListing)
+        if listingChanged { worktrees = visibleListing }
+        publish(\.worktreesUnavailable, unavailable)
+        if isGit { publish(\.registeredGitPath, path) }
+        publish(\.registeredPath, path)
+        if fresh || registrationChanged || listingChanged || changesDiffer {
+            worktreeBadgeRefresh.invalidate(fresh: fresh)
         }
     }
 

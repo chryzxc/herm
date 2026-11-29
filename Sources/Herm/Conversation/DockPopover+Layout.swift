@@ -850,7 +850,7 @@ extension DockPopover {
                         onMoveChat: model.sessionID == nil ? nil : { await moveChatToWorktree($0) },
                         canMoveChat: model.canMoveSessionWorkspace,
                         newTask: { await startWorktreeTask(from: scope.repositoryPath) },
-                        worktreeRevision: developerWorkflow.worktreeRevision
+                        worktreeBadgeRefresh: developerWorkflow.worktreeBadgeRefresh
                     )
                 },
                 returnApprovalID: speechInput.isRecording ? nil : visibleApprovalID

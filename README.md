@@ -601,7 +601,8 @@ and latest-commit details.
 Changes reflects Git status for the session's worktree. Explorer and Source Control follow the folder
 confirmed by Hermes, including linked worktrees outside the original project. Chats sharing a worktree
 share its local edits. The composer shows the folder and branch row for Git worktrees.
-In that menu, find the current worktree above a searchable list;
+In that menu, find the current worktree above a searchable list. Its status labels
+stay in place while Git refreshes the same checkout. From the list,
 choose another worktree, then **Move this chat here** to keep the conversation in that worktree, or **Start a new chat here**
 to carry the unsent draft into a new chat. Moving waits until the current turn ends, and the chat then stays in the chosen
 worktree even if the agent works in another one. A chat that has not sent anything simply starts there. **New worktree task** creates a new worktree
