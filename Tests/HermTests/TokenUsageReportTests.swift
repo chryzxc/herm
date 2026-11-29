@@ -226,4 +226,32 @@ struct TokenUsageReportTests {
         let changed = ControlCenterModel.parseTokenUsage(["totals": ["total_estimated_cost": 1]])
         #expect(before != UsageReportContent(report: changed, isWide: true))
     }
+
+    @Test func spendViewTracksRelevantInputsAndIgnoresForeignSessions() {
+        let control = ControlCenterModel()
+        let before = UsageWorkspaceView(control: control)
+        control.activeSessions = [SessionSummary(id: "other", title: "Other", state: "running", preview: nil)]
+        #expect(before == UsageWorkspaceView(control: control))
+        #expect(before != UsageWorkspaceView(control: control, availableWidth: 800))
+        control.tokenUsage = ControlCenterModel.parseTokenUsage([:])
+        #expect(before != UsageWorkspaceView(control: control))
+        let withReport = UsageWorkspaceView(control: control)
+        control.yearActivity = []
+        #expect(withReport != UsageWorkspaceView(control: control))
+        let withYear = UsageWorkspaceView(control: control)
+        control.projectionRefreshStates["usage.providers"] = ProjectionRefreshState(
+            lastSuccess: nil, error: nil, isStale: false, isRefreshing: true)
+        #expect(withYear != UsageWorkspaceView(control: control))
+        let withProviders = UsageWorkspaceView(control: control)
+        control.sessionUsage = SessionUsageSummary(
+            calls: 1, inputTokens: 2, outputTokens: 3, totalTokens: 5,
+            contextUsed: nil, contextMax: nil, contextPercent: nil, model: nil)
+        #expect(withProviders != UsageWorkspaceView(control: control))
+        for key in ["token.usage", "usage.year"] {
+            let beforeRefresh = UsageWorkspaceView(control: control)
+            control.projectionRefreshStates[key] = ProjectionRefreshState(
+                lastSuccess: Date(), error: "stale", isStale: true, isRefreshing: false)
+            #expect(beforeRefresh != UsageWorkspaceView(control: control))
+        }
+    }
 }

@@ -412,6 +412,7 @@ struct WorktreePicker: View {
     let worktrees: [RepositoryWorktreeSummary]
     let selection: String?
     var worktreesUnavailable = false
+    var onOpen: (() -> Void)? = nil
     var onOpenWorktree: ((String) async -> Void)? = nil
     /// Nil when the chat has no session yet; choosing a worktree then just starts there.
     var onMoveChat: ((String) async -> Void)? = nil
@@ -441,6 +442,7 @@ struct WorktreePicker: View {
             if worktrees.count > 1 || canStartTask || worktreesUnavailable {
                 Button {
                     isOpen.toggle()
+                    if isOpen { onOpen?() }
                 } label: {
                     branch
                 }

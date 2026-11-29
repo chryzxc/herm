@@ -5,6 +5,34 @@ import Testing
 
 @MainActor
 struct CalendarAgendaTests {
+    @Test func calendarViewIgnoresForeignSessionPublications() {
+        let control = ControlCenterModel()
+        let before = CalendarWorkspaceView(control: control)
+        control.activeSessions = [SessionSummary(id: "other", title: "Other", state: "running", preview: nil)]
+        #expect(before == CalendarWorkspaceView(control: control))
+        #expect(before != CalendarWorkspaceView(control: ControlCenterModel()))
+        control.cronJobs = [CronSummary(id: "job", name: "Job", schedule: "daily", enabled: true, nextRun: nil)]
+        #expect(before != CalendarWorkspaceView(control: control))
+        let withJob = CalendarWorkspaceView(control: control)
+        control.globalKanbanTasks = [KanbanTaskSummary(id: "task", title: "Task", status: "open", detail: nil,
+            priority: nil, assignee: nil)]
+        #expect(withJob != CalendarWorkspaceView(control: control))
+        let withTask = CalendarWorkspaceView(control: control)
+        control.capabilities = [CapabilityState(id: "kanban.create", title: "Create", detail: "", isAvailable: true, recovery: nil)]
+        #expect(withTask != CalendarWorkspaceView(control: control))
+    }
+
+    @Test func calendarTracksCronListingFallback() {
+        let client = HermesOfflineFixtureRPCClient(scenario: .successAfterMutation)
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client), capabilities: [])
+        let before = CalendarWorkspaceView(control: control)
+        #expect(!control.cronControlAvailable)
+        control.projectionRefreshStates["cron.jobs"] = ProjectionRefreshState(
+            lastSuccess: Date(), error: nil, isStale: false, isRefreshing: false)
+        #expect(control.cronControlAvailable)
+        #expect(before != CalendarWorkspaceView(control: control))
+    }
+
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Manila")!

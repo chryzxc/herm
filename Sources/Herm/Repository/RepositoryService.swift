@@ -359,6 +359,7 @@ struct RepositorySnapshot: Equatable, Sendable {
 
 enum RepositoryService {
     private static let registrationReads = RepositoryReadFlights<String, String?>()
+    private static let checkoutRegistrationReads = RepositoryReadFlights<String, (Bool, String?)>()
     private static let worktreeDetails = RepositoryReadFlights<String, RepositorySnapshot>()
     private static let worktreeBadges = RepositoryReadFlights<String, RepositorySnapshot>()
     private static let worktreeBadgeLimit = RepositoryReadLimit(8)
@@ -1070,16 +1071,22 @@ enum RepositoryService {
     }
 
     static func worktreeRegistration(
-        path: String, fresh: Bool = false
-    ) async -> (isGit: Bool, listing: [RepositoryWorktreeSummary]?) {
-        let common = await runGit(path: path, arguments: ["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        guard common.exitCode == 0, common.output.hasPrefix("/"), !Task.isCancelled else { return (false, nil) }
-        let key = URL(fileURLWithPath: common.output).standardizedFileURL.resolvingSymlinksInPath().path
-        let output = await registrationReads.read(key: key, fresh: fresh) {
-            let result = await runGit(path: path, arguments: ["worktree", "list", "--porcelain", "-z"])
-            return result.exitCode == 0 ? result.output : nil
+        path: String, fresh: Bool = false,
+        runner: @escaping RepositoryWorktreeDiscovery.Runner = { path, arguments in
+            await RepositoryService.runGit(path: path, arguments: arguments)
         }
-        guard let output, !Task.isCancelled else { return (true, nil) }
+    ) async -> (isGit: Bool, listing: [RepositoryWorktreeSummary]?) {
+        let checkout = URL(fileURLWithPath: path).standardizedFileURL.path
+        let (isGit, output) = await checkoutRegistrationReads.read(key: checkout, fresh: fresh) {
+            guard let key = await RepositoryWorktreeDiscovery.commonDirectory(path: path, fresh: fresh, runner: runner)
+            else { return (false, nil) }
+            let output = await registrationReads.read(key: key, fresh: fresh) {
+                let result = await runner(path, ["worktree", "list", "--porcelain", "-z"])
+                return result.exitCode == 0 ? result.output : nil
+            }
+            return (true, output)
+        }
+        guard let output, !Task.isCancelled else { return (isGit, nil) }
         let records = output.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
         var rows: [[String]] = [[]]
         for record in records {

@@ -9,6 +9,7 @@ final class ConversationWorktreeState: ObservableObject {
     @Published private(set) var repositoryPath: String?
     /// Nil while loading, outside a Git repository, or when Git cannot list worktrees.
     @Published private(set) var worktrees: [RepositoryWorktreeSummary]?
+    @Published private(set) var worktreesUnavailable = false
 
     private let store = WorkspaceStore.shared
     private weak var model: DockModel?
@@ -16,56 +17,95 @@ final class ConversationWorktreeState: ObservableObject {
     private var link: AnyCancellable?
     private var projectsLink: AnyCancellable?
     private var loadTask: Task<Void, Never>?
+    private var generation = 0
+    private var confirmedGit = false
+    private let reader: (String, Bool) async -> (isGit: Bool, listing: [RepositoryWorktreeSummary]?)
+
+    init(reader: @escaping (String, Bool) async -> (isGit: Bool, listing: [RepositoryWorktreeSummary]?) = {
+        await RepositoryService.worktreeRegistration(path: $0, fresh: $1)
+    }) {
+        self.reader = reader
+    }
 
     /// Follows the session's folder, which a worktree move or Hermes can change.
     func track(_ model: DockModel, control: ControlCenterModel) {
+        stop()
+        let generation = generation
         self.model = model
         self.control = control
         link = Publishers.CombineLatest(model.$sessionWorkspace.map { $0?.repositoryPath }, model.$sessionID)
             .removeDuplicates { $0 == $1 }
             .sink { [weak self] _ in
                 // The publishers fire in willSet; read the model once the change lands.
-                DispatchQueue.main.async { self?.reload() }
+                DispatchQueue.main.async {
+                    guard let self, self.generation == generation else { return }
+                    self.reload()
+                }
             }
         // Hermes' project list can arrive after the window opens; resolve the folder again.
         projectsLink = control.$projects.dropFirst()
-            .sink { [weak self] _ in DispatchQueue.main.async { self?.reload() } }
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self, self.generation == generation else { return }
+                    self.reload(onlyIfPathChanged: true)
+                }
+            }
     }
 
     func stop() {
+        generation += 1
+        model = nil
+        control = nil
         link = nil
         projectsLink = nil
         loadTask?.cancel()
         loadTask = nil
     }
 
-    func reload() {
-        guard let model else { return }
+    private func resolvedPath() -> String? {
+        guard let model else { return nil }
         // The same lookup as the main chat: Hermes' folder first, then the sidebar's project.
-        let path =
+        return
             model.sessionWorkspace?.repositoryPath
             ?? store.projectPath(forSessionID: model.navigationSessionID)
             ?? store.resolvedProjectPath(
                 forSessionID: model.sessionID,
                 hermesProjectPath: model.sessionID.flatMap { control?.project(forSessionID: $0)?.name },
                 createdSessionProjectPath: model.sessionID.flatMap { model.createdSessionProjectPaths[$0] })
-        if path != repositoryPath { worktrees = nil }
-        repositoryPath = path
+    }
+
+    func reload(onlyIfPathChanged: Bool = false, fresh: Bool = false) {
+        let path = resolvedPath()
+        if onlyIfPathChanged && path == repositoryPath { return }
+        if path != repositoryPath {
+            worktrees = nil
+            worktreesUnavailable = false
+            confirmedGit = false
+            repositoryPath = path
+        }
         loadTask?.cancel()
         guard let path else { return }
+        let reader = reader
+        let generation = generation
         loadTask = Task { [weak self] in
-            let trees = await RepositoryService.worktrees(path: path)
-            guard !Task.isCancelled, let self, self.repositoryPath == path else { return }
-            self.worktrees = trees
+            let result = await reader(path, fresh)
+            guard !Task.isCancelled, let self, self.generation == generation, self.repositoryPath == path,
+                self.resolvedPath() == path else { return }
+            let trees = result.listing
+            self.confirmedGit = self.confirmedGit || result.isGit
+            self.worktreesUnavailable = self.confirmedGit && trees == nil
+            if self.worktrees != trees { self.worktrees = trees }
         }
     }
 
     /// `openInMain` starts a chat in the main window, carrying this window's draft.
     func picker(for model: DockModel, openInMain: @escaping (String) -> Void) -> WorktreePicker? {
-        guard let path = repositoryPath, let worktrees else { return nil }
+        guard let path = repositoryPath, worktrees != nil || worktreesUnavailable else { return nil }
         return WorktreePicker(
-            worktrees: worktrees,
+            worktrees: worktrees ?? [],
             selection: path,
+            worktreesUnavailable: worktreesUnavailable,
+            onOpen: { [weak self] in self?.reload(fresh: true) },
             onOpenWorktree: { [weak self] target in
                 guard await self?.isSelectable(target, from: path) == true else { return }
                 openInMain(target)

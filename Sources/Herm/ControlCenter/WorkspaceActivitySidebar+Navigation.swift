@@ -36,6 +36,8 @@ extension WorkspaceActivitySidebar {
                         },
                         onOpenAutomations: { select(.automations) }
                     )
+                    .equatable()
+                    .id(ObjectIdentifier(control))
                     .dockPadding(.horizontal, 16)
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -310,16 +312,7 @@ extension WorkspaceActivitySidebar {
                 }
                 .dockPadding(.horizontal, 16)
             case .spend:
-                GeometryReader { geometry in
-                    ScrollView {
-                        UsageWorkspaceView(control: control, availableWidth: min(1280, geometry.size.width - 32))
-                            .frame(maxWidth: 1280, alignment: .topLeading)
-                            .frame(maxWidth: .infinity, alignment: .top)
-                            .dockPadding(.horizontal, 16)
-                            .dockPadding(.bottom, 16)
-                    }
-                    .clipped()
-                }
+                UsageWorkspaceHost(control: control)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
