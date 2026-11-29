@@ -84,7 +84,7 @@ final class CDPConnection {
         receive { [weak self, frameSession, writer] result in
             switch result {
             case .failure:
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
                     defer { self?.onReceiveProcessed() }
                     guard let self, !self.isClosed else { return }
                     self.failPending(URLError(.networkConnectionLost))
@@ -92,7 +92,7 @@ final class CDPConnection {
                 }
             case .success(let message):
                 let object = Self.decode(message, writer: writer) { session in frameSession.withLock { $0 == session } }
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
                     defer { self?.onReceiveProcessed() }
                     guard let self, !self.isClosed else { return }
                     self.receiveNext()
