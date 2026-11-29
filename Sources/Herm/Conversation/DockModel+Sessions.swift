@@ -41,6 +41,7 @@ extension DockModel {
         sessionIndexRefreshTask?.cancel()
         sessionIndexRefreshTask = nil
         sessionLoadGeneration &+= 1
+        sessionIndexWorkingEvents = nil
         sessionLoadTask?.cancel()
         sessionLoadTask = nil
         isLoadingSessions = false
@@ -137,6 +138,7 @@ extension DockModel {
         }
         guard !isLoadingSessions, !(quiet && isPollingSessions) else { return sessionLoadTask }
         sessionLoadTask?.cancel()
+        sessionIndexWorkingEvents = nil
         if quiet { isPollingSessions = true } else { isLoadingSessions = true }
         sessionLoadGeneration &+= 1
         let generation = sessionLoadGeneration
@@ -151,6 +153,7 @@ extension DockModel {
                     if isLoadingSessions { isLoadingSessions = false }
                     isPollingSessions = false
                     sessionLoadTask = nil
+                    sessionIndexWorkingEvents = nil
                     if workspaceStartup.phase == .loadingSessions { workspaceStartup.phase = .finished }
                     if pendingSessionIndexRefresh && !hasShutDown {
                         pendingSessionIndexRefresh = false
@@ -174,9 +177,11 @@ extension DockModel {
                     throw HermesGateway.GatewayError.malformedResponse
                 }
                 await migrateLegacyLocalPins()
+                guard !Task.isCancelled, !hasShutDown, sessionLoadGeneration == generation, profileScopeID == scope
+                else { return }
                 let reuseStoredHistory = Self.canReuseSessionHistory(
                     loadedAt: sessionHistoryLoadedAt, scope: scope, now: Date(), reconcile: reconcileHistory)
-                let activityGeneration = sessionActivityGeneration
+                sessionIndexWorkingEvents = [:]
                 let firstPage = try? await sessionRPCClient.fetchHTTP(Self.sessionIndexPath(profileID: scope))
                 guard !self.hasShutDown, self.sessionLoadGeneration == generation, self.profileScopeID == scope else {
                     return
@@ -203,7 +208,7 @@ extension DockModel {
                     guard
                         await publishSessionIndex(
                             live: live, stored: storedRecent, recent: recent, working: nil,
-                            activityGeneration: activityGeneration, loadGeneration: generation, scope: scope,
+                            loadGeneration: generation, scope: scope,
                             quiet: quiet)
                     else { return }
                     DebugLog.writePerformance(
@@ -236,7 +241,7 @@ extension DockModel {
                 guard
                     await publishSessionIndex(
                         live: live, stored: stored, recent: recent, working: recent?.working(with: active),
-                        activityGeneration: activityGeneration, loadGeneration: generation, scope: scope, quiet: quiet,
+                        loadGeneration: generation, scope: scope, quiet: quiet,
                         retainingHistory: reuseStoredHistory, recordPins: !publishedRecent)
                 else { return }
                 if !reuseStoredHistory, !stored.isEmpty { sessionHistoryLoadedAt = (scope, Date()) }
@@ -518,7 +523,7 @@ extension DockModel {
 
     private func publishSessionIndex(
         live: [HermesSession], stored: [HermesSession], recent: SessionIndexPage?, working: Set<String>?,
-        activityGeneration: UInt64, loadGeneration: UInt64, scope: String?, quiet: Bool, retainingHistory: Bool = false,
+        loadGeneration: UInt64, scope: String?, quiet: Bool, retainingHistory: Bool = false,
         recordPins: Bool = true
     ) async -> Bool {
         while !Task.isCancelled, !hasShutDown, sessionLoadGeneration == loadGeneration, profileScopeID == scope {
@@ -526,15 +531,18 @@ extension DockModel {
                 guard await DockScrollActivity.waitForInputIdle() else { return false }
             }
             let revision = sessionIndexRevision
-            let currentActivity = sessionActivityGeneration
+            let activity = working == nil ? nil : sessionIndexWorkingEvents
             let openSession = navigationSessionID
             let previous = sessions
             let previousPins = pinnedSessions
             let unread = Set(defaults.stringArray(forKey: unreadSessionIDsKey) ?? [])
-            // Gateway events newer than the network read win over its working-session snapshot.
-            let currentWorking = activityGeneration == currentActivity ? working : nil
             let projection = Task.detached(priority: quiet ? .utility : .userInitiated) {
-                Self.mergedSessionIndex(
+                var currentWorking = working
+                // Newer events override only their own row, not the whole gateway snapshot.
+                for (id, isWorking) in activity ?? [:] {
+                    if isWorking { currentWorking?.insert(id) } else { currentWorking?.remove(id) }
+                }
+                return Self.mergedSessionIndex(
                     live: live, stored: stored, recent: recent, working: currentWorking,
                     retainingHistory: retainingHistory,
                     previous: previous, previousPins: previousPins, openSession: openSession, unread: unread)
@@ -550,7 +558,7 @@ extension DockModel {
             guard !Task.isCancelled, !hasShutDown, sessionLoadGeneration == loadGeneration, profileScopeID == scope
             else { return false }
             guard revision == sessionIndexRevision, openSession == navigationSessionID,
-                currentWorking == nil || currentActivity == sessionActivityGeneration,
+                working == nil || activity == sessionIndexWorkingEvents,
                 unread == Set(defaults.stringArray(forKey: unreadSessionIDsKey) ?? [])
             else { continue }
             // This page's `pinned` rows are authoritative for the scope, empty included.

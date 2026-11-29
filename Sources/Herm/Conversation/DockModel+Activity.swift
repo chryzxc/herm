@@ -52,8 +52,10 @@ extension DockModel {
     /// stream and `Self.isUnreadUpdateEvent` predicate that already drive the
     /// current session's `hasUnreadResponse`.
     func updateSessionActivity(sessionID rawSessionID: String, isWorking: Bool? = nil, unread: Bool? = nil) {
-        if isWorking != nil { sessionActivityGeneration &+= 1 }
         let sessionID = rowSessionID(rawSessionID)
+        if let isWorking, sessionIndexWorkingEvents?[sessionID] != isWorking {
+            sessionIndexWorkingEvents?[sessionID] = isWorking
+        }
         func updated(_ session: HermesSession) -> HermesSession? {
             let working = isWorking ?? session.isWorking
             let hasUnread = unread ?? session.hasUnreadUpdate

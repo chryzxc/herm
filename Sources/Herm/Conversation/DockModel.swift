@@ -866,7 +866,8 @@ final class DockModel: ObservableObject {
     let playApprovalSound: () -> Void
     var sessionLoadTask: Task<Void, Never>?
     var sessionLoadGeneration: UInt64 = 0
-    var sessionActivityGeneration: UInt64 = 0
+    /// Latest gateway activity per session while reading an index snapshot.
+    var sessionIndexWorkingEvents: [String: Bool]?
 
     var streamingMessageIDForPresentation: UUID? { streamingMessageID }
 

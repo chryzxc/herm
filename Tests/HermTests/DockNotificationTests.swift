@@ -56,6 +56,32 @@ private final class SessionProjectionTestRPCClient: HermesRPCClientProtocol {
 }
 
 @MainActor
+private final class SessionWorkingSnapshotRPCClient: HermesRPCClientProtocol {
+    var onEvent: ((String, [String: Any]) -> Void)?
+    var beforeActiveResult: (() -> Void)?
+    private let rows = ["live", "completed", "missed", "new"].map { ["id": $0, "title": "Chat \($0)"] }
+
+    func connect() async throws {}
+    func close() {}
+
+    func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
+        switch method {
+        case HermesFeatureIDs.ID.sessionList.rawValue:
+            return ["sessions": rows]
+        case HermesFeatureIDs.ID.sessionActiveList.rawValue:
+            beforeActiveResult?()
+            return ["sessions": [["session_key": "completed", "status": "working"]]]
+        default:
+            return ["sessions": []]
+        }
+    }
+
+    func fetchHTTP(_ path: String) async throws -> [String: Any] {
+        ["sessions": rows, "total": rows.count]
+    }
+}
+
+@MainActor
 private final class LatestActivityProjectionRPCClient: HermesRPCClientProtocol {
     enum TestError: Error { case rejected }
     var onEvent: ((String, [String: Any]) -> Void)?
@@ -761,6 +787,34 @@ struct DockNotificationTests {
         for _ in 0..<10 { await Task.yield() }
 
         #expect(model.sessions.first?.lastUpdatedAt == Date(timeIntervalSince1970: 200))
+    }
+
+    @Test func activityDuringIndexLoadOverridesOnlyItsOwnRows() async throws {
+        let suite = "working-snapshot-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let client = SessionWorkingSnapshotRPCClient()
+        let model = DockModel(defaults: defaults, loadArchives: false, rpcClient: client)
+        defer {
+            model.shutdown()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        model.sessions = ["live", "completed", "missed"].map { id in
+            HermesSession(
+                id: id, title: "Chat \(id)", preview: "", startedAt: nil, updatedAt: nil,
+                messageCount: 0, source: "", isWorking: true)
+        }
+        client.beforeActiveResult = { [weak model] in
+            for _ in 0..<100 { model?.updateSessionActivity(sessionID: "live", isWorking: true) }
+            model?.updateSessionActivity(sessionID: "completed", isWorking: false)
+            model?.updateSessionActivity(sessionID: "new", isWorking: true)
+        }
+
+        let load = try #require(model.loadSessions())
+        await load.value
+
+        #expect(model.sessions.count == 4)
+        #expect(Set(model.sessions.filter(\.isWorking).map(\.id)) == ["live", "new"])
+        #expect(model.sessionIndexWorkingEvents == nil)
     }
 
     @Test func malformedRestoreResponsePreservesPersistedLastSessionID() async {
