@@ -1140,6 +1140,36 @@ enum NativeMarkdownAttributedOutputCache {
 /// Builds the AppKit presentation of Markdown with the same block grammar and
 /// typography as the SwiftUI `MarkdownMessageView`, so long (native) and short
 /// (SwiftUI) messages read identically.
+struct PreparedReviewMarkdown: Sendable {
+    enum Part: Sendable {
+        case blocks([MarkdownPreparedBlock])
+        case table(MarkdownPreparedTable)
+    }
+
+    let source: String
+    let parts: [Part]
+
+    static func prepare(_ source: String) -> Self? {
+        let key = MarkdownRenderKey(messageID: UUID(), contentRevision: 0, themeRevision: 0)
+        let sections = MarkdownRenderDocumentBuilder.build(source: source, key: key).sections
+        if !sections.contains(where: { $0.kind == .table }) {
+            guard !Task.isCancelled else { return nil }
+            return Self(source: source, parts: [.blocks(MarkdownRenderDocumentBuilder.preparedBlocks(for: source))])
+        }
+        var parts: [Part] = []
+        for section in sections {
+            guard !Task.isCancelled else { return nil }
+            if section.kind == .table {
+                guard let table = MarkdownPreparedTable.prepare(section.source) else { return nil }
+                parts.append(.table(table))
+            } else {
+                parts.append(.blocks(MarkdownRenderDocumentBuilder.preparedBlocks(for: section.source)))
+            }
+        }
+        return Self(source: source, parts: parts)
+    }
+}
+
 @MainActor
 enum NativeMarkdownAttributedTextBuilder {
     struct Output {
@@ -1160,13 +1190,28 @@ enum NativeMarkdownAttributedTextBuilder {
         guard sections.contains(where: { $0.kind == .table }) else {
             return ordinaryDocument(markdown, palette: palette)
         }
+        return join(
+            sections.lazy.map { section in
+                section.kind == .table
+                    ? table(section.source, palette: palette)
+                    : ordinaryDocument(section.source, palette: palette)
+            })
+    }
+
+    static func document(_ prepared: PreparedReviewMarkdown, palette: NativeMarkdownPalette) -> Output {
+        join(
+            prepared.parts.lazy.map { part in
+                switch part {
+                case .blocks(let blocks): ordinaryDocument(blocks, palette: palette)
+                case .table(let table): styledTable(table, palette: palette)
+                }
+            })
+    }
+
+    private static func join(_ outputs: some Sequence<Output>) -> Output {
         let result = NSMutableAttributedString()
         var quoteRanges: [NSRange] = []
-        for section in sections {
-            let output =
-                section.kind == .table
-                ? table(section.source, palette: palette)
-                : ordinaryDocument(section.source, palette: palette)
+        for output in outputs {
             guard output.string.length > 0 else { continue }
             if result.length > 0 {
                 let attributes = result.attributes(at: result.length - 1, effectiveRange: nil)
@@ -1183,6 +1228,10 @@ enum NativeMarkdownAttributedTextBuilder {
         let blocks =
             MarkdownPreparedBlockCache.blocks(for: markdown)
             ?? MarkdownRenderDocumentBuilder.preparedBlocks(for: markdown)
+        return ordinaryDocument(blocks, palette: palette)
+    }
+
+    private static func ordinaryDocument(_ blocks: [MarkdownPreparedBlock], palette: NativeMarkdownPalette) -> Output {
         let result = NSMutableAttributedString()
         var quoteRanges: [NSRange] = []
         for (index, block) in blocks.enumerated() {
@@ -1290,6 +1339,10 @@ enum NativeMarkdownAttributedTextBuilder {
         guard let prepared = MarkdownPreparedTable.prepare(markdown) else {
             return Output(string: NSAttributedString(), quoteRanges: [])
         }
+        return styledTable(prepared, palette: palette)
+    }
+
+    private static func styledTable(_ prepared: MarkdownPreparedTable, palette: NativeMarkdownPalette) -> Output {
         let styler = NativeMarkdownTableStyler(prepared, palette: palette)
         while !styler.isFinished { styler.advance() }
         return styler.output()

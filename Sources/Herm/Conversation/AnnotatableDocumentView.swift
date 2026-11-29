@@ -25,6 +25,7 @@ struct AnnotatableDocumentView<Editor: View>: NSViewRepresentable {
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     let text: String
     let isMarkdown: Bool
+    var preparedMarkdown: PreparedReviewMarkdown?
     let highlights: [AnnotationHighlight]
     @Binding var anchor: AnnotationAnchor?
     let onSelect: (NSRange, String) -> Void
@@ -81,12 +82,13 @@ struct AnnotatableDocumentView<Editor: View>: NSViewRepresentable {
         if coordinator.renderedText != text || coordinator.renderedTheme != revision
             || coordinator.renderedMarkdown != isMarkdown || coordinator.renderedScale != workspaceScale
         {
+            if isMarkdown, preparedMarkdown?.source != text { return }
             coordinator.renderedText = text
             coordinator.renderedTheme = revision
             coordinator.renderedMarkdown = isMarkdown
             coordinator.renderedScale = workspaceScale
             textView.textStorage?.setAttributedString(
-                Self.attributed(text, isMarkdown: isMarkdown, scale: workspaceScale))
+                Self.attributed(text, prepared: isMarkdown ? preparedMarkdown : nil, scale: workspaceScale))
             coordinator.forceHighlightRefresh()
             let rendered = textView.string
             DispatchQueue.main.async { onRendered(rendered) }
@@ -106,9 +108,11 @@ struct AnnotatableDocumentView<Editor: View>: NSViewRepresentable {
         coordinator.closePopover()
     }
 
-    private static func attributed(_ text: String, isMarkdown: Bool, scale: CGFloat) -> NSAttributedString {
+    private static func attributed(_ text: String, prepared: PreparedReviewMarkdown?, scale: CGFloat)
+        -> NSAttributedString
+    {
         let palette = NativeMarkdownPalette(bodySize: DockTypography.size(.conversation, scale: scale))
-        guard isMarkdown else {
+        guard let prepared else {
             return NSAttributedString(
                 string: text,
                 attributes: [
@@ -120,7 +124,7 @@ struct AnnotatableDocumentView<Editor: View>: NSViewRepresentable {
         // Quotes and highlights are text offsets; inline file icons would add
         // attachment characters to selections, so the review view omits them.
         let document = NSMutableAttributedString(
-            attributedString: NativeMarkdownAttributedTextBuilder.document(text, palette: palette).string)
+            attributedString: NativeMarkdownAttributedTextBuilder.document(prepared, palette: palette).string)
         var iconRanges: [NSRange] = []
         document.enumerateAttribute(
             NativeMarkdownAttributedTextBuilder.fileIconKey, in: NSRange(location: 0, length: document.length)
@@ -314,7 +318,7 @@ final class ReviewTextView: NSTextView {
     /// selection is final once it returns — that is the "highlight done" moment.
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if let marker = markers().first(where: { $0.rect.insetBy(dx: -3, dy: -3).contains(point) }) {
+        if let marker = markers(in: visibleRect).first(where: { $0.rect.insetBy(dx: -3, dy: -3).contains(point) }) {
             coordinator?.open(marker.highlight)
             return
         }
@@ -325,7 +329,7 @@ final class ReviewTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         let accent = NSColor(Color.dockAccent)
-        for marker in markers() where marker.rect.intersects(dirtyRect) {
+        for marker in markers(in: dirtyRect) where marker.rect.intersects(dirtyRect) {
             let active = marker.highlight.style == .active
             let path = NSBezierPath(
                 roundedRect: marker.rect, xRadius: marker.rect.height / 2, yRadius: marker.rect.height / 2)
@@ -345,25 +349,34 @@ final class ReviewTextView: NSTextView {
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        guard let coordinator, let layout = layoutManager, let container = textContainer else { return }
+        guard let coordinator, !coordinator.appliedHighlights.isEmpty,
+            let layout = layoutManager, let container = textContainer,
+            let visible = characterRange(in: visibleRect)
+        else { return }
         let origin = textContainerOrigin
-        for highlight in coordinator.appliedHighlights where NSMaxRange(highlight.range) <= string.utf16.count {
-            let glyphs = layout.glyphRange(forCharacterRange: highlight.range, actualCharacterRange: nil)
+        for highlight in coordinator.appliedHighlights {
+            let clipped = NSIntersectionRange(highlight.range, visible)
+            guard clipped.length > 0 else { continue }
+            let glyphs = layout.glyphRange(forCharacterRange: clipped, actualCharacterRange: nil)
             layout.enumerateEnclosingRects(
                 forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container
             ) { rect, _ in
                 self.addCursorRect(rect.offsetBy(dx: origin.x, dy: origin.y), cursor: .pointingHand)
             }
         }
-        for marker in markers() { addCursorRect(marker.rect, cursor: .pointingHand) }
+        for marker in markers(in: visibleRect) { addCursorRect(marker.rect, cursor: .pointingHand) }
     }
 
     /// Margin markers beside each numbered highlight's first line; markers on
     /// the same line sit side by side.
-    private func markers() -> [(highlight: AnnotationHighlight, rect: NSRect)] {
-        guard let coordinator else { return [] }
+    func markers(in rect: NSRect) -> [(highlight: AnnotationHighlight, rect: NSRect)] {
+        guard let coordinator, coordinator.appliedHighlights.contains(where: { $0.number != nil }),
+            let visible = characterRange(in: rect.insetBy(dx: 0, dy: -8))
+        else { return [] }
         var result: [(highlight: AnnotationHighlight, rect: NSRect)] = []
-        for highlight in coordinator.appliedHighlights.filter({ $0.number != nil }).sorted(by: {
+        for highlight in coordinator.appliedHighlights.filter({
+            $0.number != nil && NSLocationInRange($0.range.location, visible)
+        }).sorted(by: {
             $0.number! < $1.number!
         }) {
             guard let line = firstLineRect(for: highlight.range) else { continue }
@@ -378,8 +391,17 @@ final class ReviewTextView: NSTextView {
         return result
     }
 
+    private func characterRange(in rect: NSRect) -> NSRange? {
+        guard let layout = layoutManager, let container = textContainer, !rect.isEmpty else { return nil }
+        let band = NSRect(
+            x: 0, y: rect.minY - textContainerOrigin.y, width: container.containerSize.width, height: rect.height)
+        let glyphs = layout.glyphRange(forBoundingRect: band, in: container)
+        return glyphs.length == 0 ? nil : layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+    }
+
     private func firstLineRect(for range: NSRange) -> NSRect? {
-        lineRects(for: range).first
+        guard range.length > 0, NSMaxRange(range) <= string.utf16.count else { return nil }
+        return lineRects(for: NSRange(location: range.location, length: 1)).first
     }
 
     /// The selection's last line, so the popover sits right under where the

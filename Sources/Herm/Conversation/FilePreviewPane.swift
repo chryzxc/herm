@@ -463,7 +463,7 @@ struct TextAnnotator: View {
     let isMarkdown: Bool
     var notice: String?
     @Binding var isAnnotating: Bool
-    @ObservedObject var model: DockModel
+    let model: DockModel
     /// A Spec Map action to carry out once the document has rendered.
     var focus: Binding<SpecMapFocus?> = .constant(nil)
     /// Where the document is reading, for the map to pick up; never drives a render.
@@ -476,6 +476,7 @@ struct TextAnnotator: View {
     @ObservedObject private var center = FilePreviewCenter.shared
     /// Rendered document text; highlights are located in this, not the source.
     @State private var rendered = ""
+    @State private var preparedMarkdown: PreparedReviewMarkdown?
     @State private var scrollTarget: NSRange?
     /// The note being written or viewed: from a selection, a highlight click,
     /// the notes list, or "General note" (no quote, edited in the bottom bar).
@@ -546,6 +547,18 @@ struct TextAnnotator: View {
         }
         .onChange(of: rendered) { applyFocus() }
         .onChange(of: focus.wrappedValue) { applyFocus() }
+        .task(id: isMarkdown ? text : nil) {
+            guard isMarkdown, preparedMarkdown?.source != text else { return }
+            let source = text
+            let worker = Task.detached(priority: .userInitiated) { PreparedReviewMarkdown.prepare(source) }
+            let prepared = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            preparedMarkdown = prepared
+        }
         .task(id: reviewDiffInput) {
             changes = []
             guard let input = reviewDiffInput else { return }
@@ -563,6 +576,7 @@ struct TextAnnotator: View {
         AnnotatableDocumentView(
             text: text,
             isMarkdown: isMarkdown,
+            preparedMarkdown: preparedMarkdown,
             highlights: isAnnotating ? highlights : [],
             anchor: $anchor,
             onSelect: { range, quote in if isAnnotating { select(range, quote) } },
