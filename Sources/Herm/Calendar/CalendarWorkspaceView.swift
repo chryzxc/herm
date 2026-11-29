@@ -11,8 +11,10 @@ struct CalendarWorkspaceView: View, Equatable {
     var onOpenAutomations: () -> Void = {}
     private let themeRevision = DockThemeRuntime.revision
 
-    init(control: ControlCenterModel, onOpenTask: @escaping (KanbanTaskSummary) -> Void = { _ in },
-        onOpenAutomations: @escaping () -> Void = {}) {
+    init(
+        control: ControlCenterModel, onOpenTask: @escaping (KanbanTaskSummary) -> Void = { _ in },
+        onOpenAutomations: @escaping () -> Void = {}
+    ) {
         self.control = control
         self.inputs = Inputs(control: control)
         self.onOpenTask = onOpenTask

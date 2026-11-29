@@ -21,9 +21,11 @@ final class ConversationWorktreeState: ObservableObject {
     private var confirmedGit = false
     private let reader: (String, Bool) async -> (isGit: Bool, listing: [RepositoryWorktreeSummary]?)
 
-    init(reader: @escaping (String, Bool) async -> (isGit: Bool, listing: [RepositoryWorktreeSummary]?) = {
-        await RepositoryService.worktreeRegistration(path: $0, fresh: $1)
-    }) {
+    init(
+        reader: @escaping (String, Bool) async -> (isGit: Bool, listing: [RepositoryWorktreeSummary]?) = {
+            await RepositoryService.worktreeRegistration(path: $0, fresh: $1)
+        }
+    ) {
         self.reader = reader
     }
 
@@ -90,7 +92,8 @@ final class ConversationWorktreeState: ObservableObject {
         loadTask = Task { [weak self] in
             let result = await reader(path, fresh)
             guard !Task.isCancelled, let self, self.generation == generation, self.repositoryPath == path,
-                self.resolvedPath() == path else { return }
+                self.resolvedPath() == path
+            else { return }
             let trees = result.listing
             self.confirmedGit = self.confirmedGit || result.isGit
             self.worktreesUnavailable = self.confirmedGit && trees == nil

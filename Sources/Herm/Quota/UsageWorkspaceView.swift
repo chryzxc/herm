@@ -9,13 +9,15 @@ struct UsageWorkspaceHost: View {
         let inputs = UsageWorkspaceView.Inputs(control: control)
         GeometryReader { geometry in
             ScrollView {
-                UsageWorkspaceView(control: control, availableWidth: min(1280, geometry.size.width - 32), inputs: inputs)
-                    .equatable()
-                    .id(ObjectIdentifier(control))
-                    .frame(maxWidth: 1280, alignment: .topLeading)
-                    .frame(maxWidth: .infinity, alignment: .top)
-                    .dockPadding(.horizontal, 16)
-                    .dockPadding(.bottom, 16)
+                UsageWorkspaceView(
+                    control: control, availableWidth: min(1280, geometry.size.width - 32), inputs: inputs
+                )
+                .equatable()
+                .id(ObjectIdentifier(control))
+                .frame(maxWidth: 1280, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .top)
+                .dockPadding(.horizontal, 16)
+                .dockPadding(.bottom, 16)
             }
             .clipped()
         }

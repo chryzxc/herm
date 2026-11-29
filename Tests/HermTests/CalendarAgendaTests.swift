@@ -14,11 +14,16 @@ struct CalendarAgendaTests {
         control.cronJobs = [CronSummary(id: "job", name: "Job", schedule: "daily", enabled: true, nextRun: nil)]
         #expect(before != CalendarWorkspaceView(control: control))
         let withJob = CalendarWorkspaceView(control: control)
-        control.globalKanbanTasks = [KanbanTaskSummary(id: "task", title: "Task", status: "open", detail: nil,
-            priority: nil, assignee: nil)]
+        control.globalKanbanTasks = [
+            KanbanTaskSummary(
+                id: "task", title: "Task", status: "open", detail: nil,
+                priority: nil, assignee: nil)
+        ]
         #expect(withJob != CalendarWorkspaceView(control: control))
         let withTask = CalendarWorkspaceView(control: control)
-        control.capabilities = [CapabilityState(id: "kanban.create", title: "Create", detail: "", isAvailable: true, recovery: nil)]
+        control.capabilities = [
+            CapabilityState(id: "kanban.create", title: "Create", detail: "", isAvailable: true, recovery: nil)
+        ]
         #expect(withTask != CalendarWorkspaceView(control: control))
     }
 

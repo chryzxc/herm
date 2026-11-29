@@ -122,12 +122,20 @@ extension SessionWorktreeTests {
         let model = DockModel(initialSessionID: "popout-test", loadArchives: false)
         let control = ControlCenterModel()
         let state = ConversationWorktreeState { path, fresh in await gate.read(path: path, fresh: fresh) }
-        defer { state.stop(); model.shutdown() }
+        defer {
+            state.stop()
+            model.shutdown()
+        }
         let (unavailable, unavailableSignal) = AsyncStream<Bool>.makeStream()
         let unavailableLink = state.$worktreesUnavailable.dropFirst().sink { unavailableSignal.yield($0) }
         let (rows, rowsSignal) = AsyncStream<[RepositoryWorktreeSummary]?>.makeStream()
         let rowsLink = state.$worktrees.dropFirst().sink { rowsSignal.yield($0) }
-        defer { unavailableLink.cancel(); unavailableSignal.finish(); rowsLink.cancel(); rowsSignal.finish() }
+        defer {
+            unavailableLink.cancel()
+            unavailableSignal.finish()
+            rowsLink.cancel()
+            rowsSignal.finish()
+        }
         var unavailableEvents = unavailable.makeAsyncIterator()
         var rowEvents = rows.makeAsyncIterator()
         model.sessionWorkspace = HermesSessionWorkspace(cwd: "/old", repositoryPath: "/old")
@@ -152,12 +160,20 @@ extension SessionWorktreeTests {
         let model = DockModel(initialSessionID: "retry-test", loadArchives: false)
         let control = ControlCenterModel()
         let state = ConversationWorktreeState { _, fresh in fresh ? (false, nil) : (true, []) }
-        defer { state.stop(); model.shutdown() }
+        defer {
+            state.stop()
+            model.shutdown()
+        }
         let (events, signal) = AsyncStream<Bool>.makeStream()
         let link = state.$worktreesUnavailable.dropFirst().sink { signal.yield($0) }
         let (rows, rowsSignal) = AsyncStream<[RepositoryWorktreeSummary]?>.makeStream()
         let rowsLink = state.$worktrees.dropFirst().sink { rowsSignal.yield($0) }
-        defer { link.cancel(); signal.finish(); rowsLink.cancel(); rowsSignal.finish() }
+        defer {
+            link.cancel()
+            signal.finish()
+            rowsLink.cancel()
+            rowsSignal.finish()
+        }
         var rowEvents = rows.makeAsyncIterator()
         var unavailableEvents = events.makeAsyncIterator()
         model.sessionWorkspace = HermesSessionWorkspace(cwd: "/checkout", repositoryPath: "/checkout")
@@ -236,12 +252,14 @@ private actor RegistrationTestGate {
             probes += 1
             if path.hasSuffix("-linked") {
                 linkedStarted = true
-                linkedWaiter?.resume(); linkedWaiter = nil
+                linkedWaiter?.resume()
+                linkedWaiter = nil
             }
             return ("/common-registration-fixture", 0)
         }
         listings += 1
-        listingWaiter?.resume(); listingWaiter = nil
+        listingWaiter?.resume()
+        listingWaiter = nil
         if !released { await withCheckedContinuation { releaseWaiters.append($0) } }
         return ("worktree /fixture\0HEAD abcdef123456\0branch refs/heads/main\0", 0)
     }
@@ -269,21 +287,30 @@ private actor PopoutTestGate {
     func read(path: String, fresh: Bool) async -> (isGit: Bool, listing: [RepositoryWorktreeSummary]?) {
         if path == "/old" {
             started = true
-            startedWaiter?.resume(); startedWaiter = nil
+            startedWaiter?.resume()
+            startedWaiter = nil
             await withCheckedContinuation { releaseWaiter = $0 }
             return (true, [])
         }
         freshRead = freshRead || fresh
         if fresh {
-            return (true, [RepositoryWorktreeSummary(
-                path: "/fresh", displayName: "fresh", branch: nil, headRevision: nil,
-                isDetached: false, isLocked: false, isPrunable: false, snapshot: nil)])
+            return (
+                true,
+                [
+                    RepositoryWorktreeSummary(
+                        path: "/fresh", displayName: "fresh", branch: nil, headRevision: nil,
+                        isDetached: false, isLocked: false, isPrunable: false, snapshot: nil)
+                ]
+            )
         }
         return (true, nil)
     }
     func waitForOldRead() async {
         if !started { await withCheckedContinuation { startedWaiter = $0 } }
     }
-    func releaseOldRead() { releaseWaiter?.resume(); releaseWaiter = nil }
+    func releaseOldRead() {
+        releaseWaiter?.resume()
+        releaseWaiter = nil
+    }
     func sawFreshRead() -> Bool { freshRead }
 }
