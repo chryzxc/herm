@@ -345,7 +345,7 @@ struct DockPopover: View {
             }
             .onReceive(developerWorkflow.rootPresentationChanges) { _ in workflowPresentationRevision &+= 1 }
             .environment(\.dockWorkspaceScale, CGFloat(DockWorkspaceScale.supportedTextSize(textSize)))
-            .environment(\.botActivity, botMode.activity)
+            .environment(\.botActivityPresentation, botMode.activityPresentation)
             .background(
                 HermCommandRegistration(
                     handlers: HermCommandHandlers(

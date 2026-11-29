@@ -22,6 +22,9 @@ when its session changes. Row identity and accepted layout remain session-scoped
 Bounds changes during landing do not affect reading state.
 Bot activity and live steps are filtered to the selected session before they
 can schedule a transcript snapshot.
+The live Bot status board uses a separate presentation source. Workspaces pass
+its stable reference through the environment, so Bot status changes update the
+badges and faces that read them without publishing through the workspace shell.
 The transcript resolves mounted row bounds together in
 one document-space geometry reader. Activity and reply content share one measured row,
 including zero-height hidden rows.

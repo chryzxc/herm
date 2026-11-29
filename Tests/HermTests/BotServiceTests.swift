@@ -1,4 +1,6 @@
+import Combine
 import Foundation
+import Observation
 import SwiftUI
 import Testing
 
@@ -383,6 +385,39 @@ struct BotServiceTests {
         model.bind(to: changedClient, capabilityAvailable: true)
         await model.refreshNow()
         #expect(model.rosterRevision > afterFirst)
+    }
+
+    @Test func backgroundBotActivityUpdatesStatusWithoutPublishingTheWorkspaceModel() async {
+        let client = BotFixtureClient(result: [
+            "profiles": [["name": "research"], ["name": "coding"]]
+        ])
+        let model = BotModeModel()
+        model.bind(to: client, capabilityAvailable: true)
+        await model.refreshNow()
+
+        var workspaceUpdates = 0
+        var statusUpdates: [BotActivityStatus] = []
+        let workspace = model.objectWillChange.sink { workspaceUpdates += 1 }
+        let status = model.activityPresentation.changes.sink { statusUpdates.append($0.status(of: "research")) }
+        await confirmation("A status-reading view updates once") { changed in
+            withObservationTracking {
+                #expect(model.activity.status(of: "research") == .idle)
+            } onChange: {
+                changed()
+            }
+
+            let background = BotSessionSignal(id: "background", profileID: "research", isWorking: true)
+            model.updateActivitySession(background)
+            model.updateActivitySession(background)
+            model.updateActivitySession(.init(id: "second-background", profileID: "research", isWorking: true))
+        }
+        #expect(model.activity.working == ["research"])
+        model.updateActivitySession(.init(id: "background", profileID: "research", hasUnreadUpdate: true))
+        model.updateActivitySession(.init(id: "second-background", profileID: "research"))
+        #expect(model.activity.finished == ["research"])
+        #expect(statusUpdates == [.idle, .working, .finished])
+        #expect(workspaceUpdates == 0)
+        withExtendedLifetime((workspace, status)) {}
     }
 
     @Test func createParsesHermesCreateResultWithoutTitleParam() async throws {

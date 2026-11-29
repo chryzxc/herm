@@ -848,6 +848,7 @@ struct SessionNavBotRow: View, Equatable {
     var isDeleting = false
     @FocusState private var isFocused: Bool
     @State private var isHovering = false
+    @Environment(\.botActivityPresentation) private var activityPresentation
     @Environment(\.botActivity) private var board
 
     init(
@@ -976,7 +977,7 @@ struct SessionNavBotRow: View, Equatable {
 
     /// The shared board's status; the roster flags only outside a Herm root.
     private var status: BotActivityStatus {
-        board?.status(of: bot.id) ?? (bot.isWorkingNow ? .working : .idle)
+        (activityPresentation?.board ?? board)?.status(of: bot.id) ?? (bot.isWorkingNow ? .working : .idle)
     }
     private var isBusy: Bool { status >= .working }
     private var isActive: Bool { isBusy || bot.isRecentlyActive }

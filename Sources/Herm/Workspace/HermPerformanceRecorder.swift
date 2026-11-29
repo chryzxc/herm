@@ -448,6 +448,8 @@ extension DockPopover {
         recorder.watch("repositoryPreferences", repositoryPreferences)
         recorder.watch("dockThemeStore", dockThemeStore)
         recorder.watch("botMode", botMode)
+        recorder.watch(
+            "botActivity→views", owner: botMode.activityPresentation, botMode.activityPresentation.changes.dropFirst())
         recorder.watch("sessionNavNavigation", sessionNavNavigation)
         recorder.watch("sessionSidebarDisclosure", sessionNavNavigation.sidebarDisclosure)
         recorder.watch("sessionPullRequestCenter", sessionPullRequestCenter)

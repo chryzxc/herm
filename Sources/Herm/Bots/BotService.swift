@@ -755,7 +755,8 @@ final class BotModeModel: ObservableObject {
     private(set) var rosterRevision = 0
     /// Who is working, blocked or done: the one source the Bot picker and
     /// the notch read. Republishes only when a Bot's status changes.
-    @Published private(set) var activity = BotActivityBoard()
+    let activityPresentation = BotActivityPresentation()
+    var activity: BotActivityBoard { activityPresentation.board }
     private var activityProjection = BotActivityBoard.Projection()
     @Published private(set) var isRefreshing = false
     private var isPolling = false
@@ -997,8 +998,7 @@ final class BotModeModel: ObservableObject {
     }
 
     private func publishActivity() {
-        let board = activityProjection.board
-        if board != activity { activity = board }
+        activityPresentation.update(activityProjection.board)
     }
 
     private func finishProfileResolution() {

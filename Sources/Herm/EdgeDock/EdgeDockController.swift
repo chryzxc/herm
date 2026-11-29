@@ -337,7 +337,7 @@ final class EdgeDockController: NSObject {
                 if self.state.bots != inventory.bots { self.state.bots = inventory.bots }
                 if self.state.avatarImages != avatars { self.state.avatarImages = avatars }
             }.store(in: &subscriptions)
-        model.botMode.$activity
+        model.botMode.activityPresentation.changes
             .receive(on: RunLoop.main)
             .sink { [weak self] board in
                 guard let self, self.state.botActivity != board else { return }

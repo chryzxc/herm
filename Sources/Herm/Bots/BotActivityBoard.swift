@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// What a Bot is doing right now, ranked so the strongest signal wins:
@@ -186,10 +187,25 @@ struct BotActivityBoard: Equatable, Sendable {
     }
 }
 
+/// Bot status changes are independent of roster and workspace layout changes.
+@MainActor @Observable
+final class BotActivityPresentation {
+    private(set) var board = BotActivityBoard()
+    @ObservationIgnored private let updates = PassthroughSubject<BotActivityBoard, Never>()
+
+    var changes: AnyPublisher<BotActivityBoard, Never> { updates.prepend(board).eraseToAnyPublisher() }
+
+    func update(_ next: BotActivityBoard) {
+        guard next != board else { return }
+        board = next
+        updates.send(next)
+    }
+}
+
 extension EnvironmentValues {
-    /// The shared board, injected once at each root (the Herm window/panel and
-    /// the notch) so every Bot face and row reads the same status. nil outside
-    /// those roots, where views fall back to the roster's own flags.
+    /// Workspaces pass a stable source so only views reading the board update.
+    @Entry var botActivityPresentation: BotActivityPresentation?
+    /// The notch already maintains its own snapshot for window transition state.
     @Entry var botActivity: BotActivityBoard?
 }
 

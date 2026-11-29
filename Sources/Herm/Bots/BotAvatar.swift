@@ -44,6 +44,7 @@ struct BotAvatarView: View {
     @Environment(\.dockBotIndicatorFrame) private var indicatorFrame
     @Environment(\.dockBotIndicatorLive) private var indicatorLive
     @Environment(\.dockWorkspaceScale) private var workspaceScale
+    @Environment(\.botActivityPresentation) private var activityPresentation
     @Environment(\.botActivity) private var activity
     @State private var hovering = false
 
@@ -59,7 +60,7 @@ struct BotAvatarView: View {
                 ? .happy
                 : bot.isHidden
                     ? .sleepy
-                    : orbits.map { $0 ? .tool : .idle } ?? activity?.mood(for: bot.id)
+                    : orbits.map { $0 ? .tool : .idle } ?? (activityPresentation?.board ?? activity)?.mood(for: bot.id)
                         ?? (bot.isWorkingNow ? .tool : .idle))
         let nativeRing = animatesToolRing && herm && face == .tool
         Group {
