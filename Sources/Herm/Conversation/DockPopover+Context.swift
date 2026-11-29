@@ -413,24 +413,32 @@ extension DockPopover {
         if isNarrowLayout { isNarrowControlVisible = false }
     }
 
-    func runDockActionWithoutSidebar(_ action: DockAction) {
-        if let gateway = gatewayChatWorkspace {
+    var commandPanes: SessionPaneStore { gatewayChatWorkspace?.panes ?? sessionPanes }
+
+    func runDockAction(_ action: DockAction) {
+        let panes = commandPanes
+        if action == .stop {
+            panes.commandConversation?.stop()
+            return
+        }
+        if action == .focusComposer {
+            panes.commandConversation?.requestComposerFocus()
+            return
+        }
+        if let gatewayID = panes.commandGatewayID {
             switch action {
             case .newChat:
-                openGatewayChat(gateway)
-                return
-            case .focusComposer:
-                gateway.activeConversation.requestComposerFocus()
-                return
-            case .stop:
-                gateway.activeConversation.stop()
+                if let gateway = gatewayWorkspaces.workspace(gatewayID) { openGatewayChat(gateway) }
                 return
             case .refresh:
-                gateway.refresh()
+                gatewayWorkspaces.workspace(gatewayID)?.refresh()
                 return
             case .voice, .workflow, .captureWindow: return
             default: break
             }
+        } else if let actionHandler = commandPalettePresentation.actionHandler {
+            actionHandler(action)
+            return
         }
         switch action {
         case .tab(let tab):
@@ -440,10 +448,8 @@ extension DockPopover {
             model.requestComposerFocus()
         case .newChat:
             startNewConversation()
-        case .focusComposer:
-            model.requestComposerFocus()
-        case .stop:
-            model.stop()
+        case .focusComposer, .stop:
+            break
         case .voice:
             workspaceModel.voiceCapture.onStartNotchVoice?()
         case .refresh:

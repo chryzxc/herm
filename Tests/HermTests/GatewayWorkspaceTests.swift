@@ -765,6 +765,47 @@ struct GatewayWorkspaceTests {
         #expect(first.model.draft == "Keep this on the first gateway")
     }
 
+    @Test func chatCommandsTargetTheSelectedRemoteTabInsteadOfThePrimaryChat() async throws {
+        let primaryClient = GatewayWorkspaceClient(label: "Primary")
+        let remoteClient = GatewayWorkspaceClient(label: "Remote")
+        let primary = DockModel(initialSessionID: "identical", loadArchives: false, rpcClient: primaryClient)
+        let remote = SecondaryGatewayWorkspace(settings: sshSettings(), client: remoteClient)
+        let panes = SessionPaneStore()
+        panes.runtime = primary
+        panes.gatewayRuntime = { $0 == remote.id ? remote.model : nil }
+        defer {
+            panes.closeAll()
+            primary.shutdown()
+            remote.stop()
+        }
+
+        primary.status = .working
+        #expect(panes.commandConversation === primary)
+        let destination = QuickDestination(profileID: "default", sessionID: "identical", gatewayID: remote.id)
+        panes.open(destination, target: .tab(0))
+        let selected = try #require(panes.commandConversation)
+        await selected.sessionResumeTask?.value
+        #expect(selected !== primary)
+        #expect(panes.commandGatewayID == remote.id)
+        #expect(selected.status != .working)
+
+        selected.status = .working
+        let stop = try #require(panes.commandConversation?.stop())
+        await stop.value
+        let request = try #require(remoteClient.requests.filter { $0.method == "session.interrupt" }.first)
+        #expect(request.params["session_id"] as? String == "identical")
+        #expect(request.params["profile"] as? String == "default")
+        #expect(!primaryClient.requests.contains { $0.method == "session.interrupt" })
+        #expect(primary.status == .working)
+
+        panes.gatewayWasRemoved(remote.id)
+        #expect(panes.commandGatewayID == remote.id)
+        #expect(panes.commandConversation == nil)
+        panes.focusWorkspaceConversation()
+        #expect(panes.commandConversation === primary)
+        #expect(panes.commandGatewayID == nil)
+    }
+
     @Test func projectRowsUseStoredIdentityAndDoNotFallBackToAnotherProfile() async throws {
         let client = GatewayWorkspaceClient(label: "Default profile")
         let gateway = SecondaryGatewayWorkspace(settings: sshSettings(), client: client)
@@ -978,6 +1019,8 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
             return ["session_id": "created", "profile": params["profile"] ?? "default", "cwd": params["cwd"] ?? "/"]
         case "prompt.submit":
             return ["status": "streaming"]
+        case "session.interrupt":
+            return ["status": "interrupted"]
         case "image.attach_bytes":
             return ["attached": true]
         case "approval.respond":

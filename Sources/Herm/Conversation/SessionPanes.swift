@@ -149,6 +149,17 @@ final class SessionPaneStore: ObservableObject {
 
     var activePanel: Panel? { panels.indices.contains(activeIndex) ? panels[activeIndex] : nil }
 
+    /// An unavailable tab or a group room must not send chat commands to the workspace behind it.
+    var commandConversation: DockModel? {
+        guard let activePanel else { return runtime }
+        return focusedProjection ?? workspaceConversation(for: activePanel)
+    }
+
+    var commandGatewayID: String? {
+        if let tab = activePanel?.selected { return tab.gatewayID }
+        return runtime?.secondaryGatewaySettings?.id
+    }
+
     private var workspacePanelIndex: Int? { panels.firstIndex(where: \.usesWorkspaceConversation) }
 
     func focusWorkspaceConversation() {

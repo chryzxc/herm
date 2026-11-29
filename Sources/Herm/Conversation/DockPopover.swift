@@ -378,14 +378,7 @@ struct DockPopover: View {
                         goBack: goBack,
                         goForward: goForward,
                         newChat: startNewChatInCurrentGateway,
-                        stopGeneration: {
-                            let panes = gatewayChatWorkspace?.panes ?? sessionPanes
-                            if let conversation = panes.focusedProjection {
-                                conversation.stop()
-                            } else if panes.activePanel.map({ panes.workspaceConversation(for: $0) != nil }) ?? true {
-                                (gatewayChatWorkspace?.model ?? model).stop()
-                            }
-                        },
+                        stopGeneration: { commandPanes.commandConversation?.stop() },
                         closeSession: {
                             let gateway = gatewayChatWorkspace
                             let panes = gateway?.panes ?? sessionPanes
@@ -409,16 +402,9 @@ struct DockPopover: View {
                     set: { if !$0 { commandPalettePresentation.dismiss() } }
                 )
             ) {
-                DockActionPalette(
-                    repositoryAvailable: gatewayChatWorkspace == nil && activeSessionRepositoryPath != nil,
-                    isWorking: (gatewayChatWorkspace?.activeConversation ?? model).status == .working,
-                    isSecondaryGateway: gatewayChatWorkspace != nil
-                ) { command in
-                    if let actionHandler = commandPalettePresentation.actionHandler, gatewayChatWorkspace == nil {
-                        actionHandler(command)
-                    } else {
-                        runDockActionWithoutSidebar(command)
-                    }
+                DockActionPalette(panes: commandPanes, repositoryAvailable: activeSessionRepositoryPath != nil) {
+                    command in
+                    runDockAction(command)
                     commandPalettePresentation.dismiss()
                 }
             }

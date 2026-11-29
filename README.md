@@ -1050,7 +1050,7 @@ Timeline uses a single horizontal gutter and compact 36pt bot faces, and shows b
 - **Terminal**: a native terminal in the session's project folder, with history, Tab completion, and optional repository checks.
 - **Repository review**: **Run local review** checks the repository's working changes and reports what it covered. Optional repository watching refreshes change counts and review freshness as files change. Unrelated file edits leave an expanded diff in place.
 - **⌘K command palette** for app actions and Inbox filters; in a workspace window it opens the same Command Center action palette as the Activity sidebar button, with registry shortcuts in the View and Go menus.
-- **⌘N** starts a new chat and **⌘.** stops the current generation; both appear in the command palette and menu bar.
+- **⌘N** starts a new chat and **⌘.** stops the current generation; both appear in the command palette and menu bar. Stop targets the selected conversation, including a remote chat in a split tab.
 - **⌘,** opens Settings; **⌘[ / ⌘]** navigate backward and forward through visited workspace destinations.
 
 ### Native review and workflow tools
