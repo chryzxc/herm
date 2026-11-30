@@ -67,6 +67,15 @@ final class SessionTranscriptCache {
     func beginForegroundRead() { foregroundReads += 1 }
     func endForegroundRead() { foregroundReads -= 1 }
 
+    /// Background gateway reads yield to chat opens and history refills across panes.
+    func waitForBackgroundReadWindow() async -> Bool {
+        while await DockScrollActivity.waitForInputIdle() {
+            guard foregroundReads > 0 else { return true }
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return false }
+        }
+        return false
+    }
+
     func warmFirstPage(path: String, client: HermesRPCClientProtocol) async throws -> [String: Any] {
         let key = PageKey(client: ObjectIdentifier(client), path: path)
         if let pending = warmingPages[key] { return try await pending.value.value }

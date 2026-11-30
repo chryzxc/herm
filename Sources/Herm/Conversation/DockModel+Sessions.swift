@@ -163,7 +163,7 @@ extension DockModel {
             }
             do {
                 if quiet {
-                    guard await DockScrollActivity.waitForInputIdle() else { return }
+                    guard await sessionTranscriptCache.waitForBackgroundReadWindow() else { return }
                 }
                 try await sessionRPCClient.connect()
                 var params: [String: Any] = ["limit": 50]
@@ -177,6 +177,9 @@ extension DockModel {
                     throw HermesGateway.GatewayError.malformedResponse
                 }
                 if secondaryGatewaySettings == nil, sharesMacWorkspace { await migrateLegacyLocalPins() }
+                if quiet {
+                    guard await sessionTranscriptCache.waitForBackgroundReadWindow() else { return }
+                }
                 guard !Task.isCancelled, !hasShutDown, sessionLoadGeneration == generation, profileScopeID == scope
                 else { return }
                 let reuseStoredHistory = Self.canReuseSessionHistory(
@@ -217,6 +220,9 @@ extension DockModel {
                     publishedRecent = true
                     scheduleTranscriptPreload()
                 }
+                if quiet {
+                    guard await sessionTranscriptCache.waitForBackgroundReadWindow() else { return }
+                }
                 let activeRead = recent.map { _ in
                     Task { @MainActor [sessionRPCClient] in
                         let response = try? await sessionRPCClient.request(
@@ -228,7 +234,8 @@ extension DockModel {
                 var older: [HermesSession] = []
                 if !reuseStoredHistory, let recentRows, let total {
                     older = try await Self.fetchOlderSessions(
-                        client: sessionRPCClient, profileID: scope, offset: min(100, recentRows.count), total: total)
+                        client: sessionRPCClient, profileID: scope, offset: min(100, recentRows.count), total: total,
+                        backgroundCache: quiet ? sessionTranscriptCache : nil)
                 }
                 let active = await activeRead?.value
                 if quiet {
@@ -442,13 +449,17 @@ extension DockModel {
     }
 
     private static func fetchOlderSessions(
-        client: HermesRPCClientProtocol, profileID: String?, offset: Int, total: Int
+        client: HermesRPCClientProtocol, profileID: String?, offset: Int, total: Int,
+        backgroundCache: SessionTranscriptCache?
     ) async throws -> [HermesSession] {
         var rows: [HermesSession] = []
         var offset = offset
         var total = total
         while offset < total {
             try Task.checkCancellation()
+            if let backgroundCache, !(await backgroundCache.waitForBackgroundReadWindow()) {
+                throw CancellationError()
+            }
             guard offset > 0 else { throw HermesGateway.GatewayError.malformedResponse }
             let page = try await client.fetchHTTP(sessionIndexPath(profileID: profileID, offset: offset))
             guard let sessions = page["sessions"] as? [[String: Any]], !sessions.isEmpty,
@@ -1092,7 +1103,9 @@ extension DockModel {
         let switchToken = context.token
         let owningProfileID = context.owningProfileID
         let isRefreshingActiveSession = context.isRefresh
+        sessionTranscriptCache.beginForegroundRead()
         defer {
+            sessionTranscriptCache.endForegroundRead()
             if resumeGeneration == sessionResumeGeneration, storedTranscriptAttach == .publishing {
                 storedTranscriptAttach = .awaitingOwnership
                 pendingAttachedEvents.removeAll()

@@ -211,24 +211,26 @@ struct ConversationTranscriptCoordinatorTests {
         let document = Document(frame: NSRect(x: 0, y: 0, width: 640, height: 3_600))
         scroll.documentView = document
         controller.clipView = scroll.contentView
-        let bufferedCount = ConversationMessageWindow.initialLimit + 2 * ConversationMessageWindow.pageSize
+        let bufferedCount = ConversationMessageWindow.initialLimit + 4 * ConversationMessageWindow.pageSize
         coordinator.reset(sessionID: "one", totalCount: bufferedCount, bubbleCount: bufferedCount)
         let opening = layout(coordinator)
         coordinator.receiveLayout(opening)
         var refills = 0
         coordinator.onEarlierHistory = { refills += 1 }
 
-        controller.shiftVisibleTop(by: 1_200)
+        controller.shiftVisibleTop(by: 2_000)
         coordinator.userMoved(try #require(controller.geometry), delta: -10)
         #expect(refills == 0)
-        controller.shiftVisibleTop(by: -300)
-        coordinator.userMoved(try #require(controller.geometry), delta: -300)
+        controller.shiftVisibleTop(by: -500)
+        coordinator.userMoved(try #require(controller.geometry), delta: 10)
+        #expect(refills == 0)
+        coordinator.userMoved(try #require(controller.geometry), delta: -500)
         #expect(refills == 1)
         #expect(coordinator.mountedRange == opening.range)
         #expect(coordinator.pendingPage == nil)
 
-        controller.shiftVisibleTop(by: -860)
-        coordinator.userMoved(try #require(controller.geometry), delta: -860)
+        controller.shiftVisibleTop(by: -1_460)
+        coordinator.userMoved(try #require(controller.geometry), delta: -1_460)
         let pending = try #require(coordinator.pendingPage)
         let localLayout = layout(coordinator)
         let inserted = 40

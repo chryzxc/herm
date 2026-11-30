@@ -296,9 +296,8 @@ final class DockModel: ObservableObject {
     /// One deferred read that absorbs a burst of completion/database events.
     var sessionIndexRefreshTask: Task<Void, Never>?
     let refreshesSessionIndexFromEvents: Bool
-    /// ponytail: fixed 3s spacing between activity-driven index reads; tune if
-    /// sidebar titles feel late after back-to-back bot turns.
-    var sessionIndexActivitySpacing: TimeInterval = 3
+    /// Spacing between activity-driven reads during continuous session activity.
+    var sessionIndexActivitySpacing: TimeInterval = 8
     /// A live event can arrive while the initial session index is loading.
     /// Retain one follow-up refresh so the navigation list cannot get stuck on
     /// the snapshot that predated that event.

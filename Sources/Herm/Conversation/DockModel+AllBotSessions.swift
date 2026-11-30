@@ -22,7 +22,7 @@ extension DockModel {
             defer { allBotSessionsTask = nil }
             let startedAt = Date()
             if !force {
-                guard await DockScrollActivity.waitForInputIdle() else { return }
+                guard await sessionTranscriptCache.waitForBackgroundReadWindow() else { return }
             }
             do {
                 let body = try await interruptRPC.allProfileSidebarSessions(limit: Self.allBotSessionsLimit)
@@ -95,10 +95,12 @@ extension DockModel {
                     limit: TranscriptHistoryPaging.conversationBufferRowLimit, offset: 0)
             else { continue }
             guard attempted < limit else { return }
-            while isRestoringSession || sessionTranscriptCache.foregroundReads > 0 {
+            while isRestoringSession {
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             }
-            guard await DockScrollActivity.waitForInputIdle(), profileScopeID == scope else { return }
+            guard await sessionTranscriptCache.waitForBackgroundReadWindow(),
+                !Task.isCancelled, !hasShutDown, profileScopeID == scope
+            else { return }
             guard key != transcriptPresentationID, !sessionTranscriptCache.contains(key) else { continue }
             attempted += 1
             do {

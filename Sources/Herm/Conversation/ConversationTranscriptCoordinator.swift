@@ -338,13 +338,16 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         }
         let edgeDistance = direction < 0 ? geometry.visibleTop : geometry.distanceToBottom
         let revealDistance = max(480, geometry.visibleHeight)
+        let range = ConversationMessageWindow.visibleRange(mountedRange, totalCount: totalCount)
+        // Backend reads need more lead time than revealing rows already in memory.
+        if direction < 0, range.lowerBound <= 4 * ConversationMessageWindow.pageSize,
+            edgeDistance < 3 * revealDistance
+        {
+            onEarlierHistory()
+        }
         guard edgeDistance < 2 * revealDistance else {
             preparingDirection = 0
             return
-        }
-        let range = ConversationMessageWindow.visibleRange(mountedRange, totalCount: totalCount)
-        if direction < 0, range.lowerBound <= 2 * ConversationMessageWindow.pageSize {
-            onEarlierHistory()
         }
         if direction < 0, range.lowerBound == 0 {
             if historyRequest != nil { cancelHistoryRequest() }

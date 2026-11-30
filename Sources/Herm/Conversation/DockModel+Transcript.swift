@@ -65,8 +65,6 @@ extension DockModel {
     func readStoredTranscriptTail(
         storageSessionID: String, profileID: String?, minimumRowCount: Int, readOnly: Bool = false
     ) async throws -> (rows: [[String: Any]], cursor: TranscriptHistoryCursor) {
-        sessionTranscriptCache.beginForegroundRead()
-        defer { sessionTranscriptCache.endForegroundRead() }
         let cursor = TranscriptHistoryCursor(storageSessionID: storageSessionID, profileID: profileID)
         let limit = min(
             TranscriptHistoryPaging.maximumPageRowLimit,
@@ -413,7 +411,9 @@ extension DockModel {
         isLoadingEarlierTranscript = true
         let generation = sessionResumeGeneration
         Task { @MainActor in
+            sessionTranscriptCache.beginForegroundRead()
             defer {
+                sessionTranscriptCache.endForegroundRead()
                 if generation == sessionResumeGeneration { isLoadingEarlierTranscript = false }
             }
             do {

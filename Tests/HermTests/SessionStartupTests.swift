@@ -436,13 +436,13 @@ struct SessionStartupTests {
             client.storedRows = (0..<151).map { ["id": "saved-\($0)"] }
             await model.loadSessions()?.value
             let initialReads = client.sessionPageReads
+            model.sessionIndexActivitySpacing = 0.25
             // A burst right after a read schedules one deferred read, not one per event.
             for _ in 0..<5 { model.receiveGatewayEvent("sessions.changed", params: [:]) }
             #expect(model.sessionLoadTask == nil)
             #expect(model.sessionIndexRefreshTask != nil)
             #expect(client.sessionPageReads == initialReads)
 
-            model.sessionIndexActivitySpacing = 0
             await model.sessionIndexRefreshTask?.value
             await model.sessionLoadTask?.value
             #expect(client.sessionPageReads - initialReads == 1)

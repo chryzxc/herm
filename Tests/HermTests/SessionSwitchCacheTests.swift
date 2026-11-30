@@ -333,6 +333,25 @@ struct SessionSwitchCacheTests {
         #expect(model.sessionTranscriptPreview == nil)
     }
 
+    @Test func quietIndexReadYieldsWhileAChatResumes() async throws {
+        let rpc = SessionSwitchRPC()
+        let model = makeModel(rpc)
+        defer {
+            rpc.release()
+            model.shutdown()
+        }
+        rpc.holdNextA = true
+        let resume = model.startSessionResume(session("a"), reportFailure: true, reviewUnread: false)
+        try await waitUntil { rpc.held != nil }
+        let index = try #require(model.loadSessions(quiet: true))
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(!rpc.requests.contains("session.list"))
+        rpc.release()
+        #expect(await resume.value)
+        await index.value
+        #expect(rpc.requests.contains("session.list"))
+    }
+
     @Test func openingACurrentlyWarmingSessionSharesItsFirstPage() async throws {
         let rpc = SessionSwitchRPC()
         let model = makeModel(rpc)

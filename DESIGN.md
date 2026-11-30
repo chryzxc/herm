@@ -3702,8 +3702,9 @@ receipt when the gateway supplies it. A stored transcript row with a known
 identity can retain that label in the in-memory transcript cache. When there
 is no matching receipt or cached attribution, the footer omits the provider.
 
-A fully prepared history page mounts in one transaction. Partial pages keep the
-reading anchor. When every visible reader of a chat returns to its live tail,
+A chat scrolling toward its oldest buffered rows requests stored history ahead
+of the reveal threshold. A fully prepared history page mounts in one transaction.
+Partial pages keep the reading anchor. When every visible reader of a chat returns to its live tail,
 older loaded pages can be released and fetched again.
 The same rule applies to history accumulated during a long visit. Herm verifies
 a recoverable stored boundary first and keeps any unconfirmed messages in place.
