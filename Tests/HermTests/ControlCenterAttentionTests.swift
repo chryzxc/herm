@@ -39,6 +39,7 @@ private final class ClarificationResponseRPCClient: HermesRPCClientProtocol {
         }
         if method == "session.list" { return ["data": [[String: Any]](), "has_more": false] }
         if method == "projects.tree" { return ["projects": projects] }
+        if method == "projects.project_sessions" { return ["sessions": [[String: Any]]()] }
         if method == "delegation.status" { return ["agents": agents] }
         if method == "shell.exec" { return ["stdout": "{\"total_tokens\":\(promptTokens)}", "code": 0] }
         return [:]
@@ -296,6 +297,29 @@ struct ControlCenterAttentionTests {
         model.applyProjectMembership(projectID: "a", sessionIDs: ["kept", "new"])
         #expect(model.resolvedProjectIDBySessionID == ["kept": "a", "new": "a", "unknown": "b"])
         #expect(model.projectIDBySessionID == model.resolvedProjectIDBySessionID)
+    }
+
+    @Test func profileProjectRefreshReadsEachHydratedProjectOnlyOnce() async {
+        let client = ClarificationResponseRPCClient()
+        let model = ControlCenterModel(rpc: HermesControlRPC(client: client), capabilities: [])
+        let dock = DockModel(loadArchives: false, rpcClient: client)
+        defer { dock.shutdown() }
+        model.dockModel = dock
+        model.projectProfileID = "test-profile"
+        model.projectProfileScopeUnavailable = false
+        client.projects = [
+            ["id": "changed", "path": "/work/changed", "sessionCount": 1],
+            ["id": "unchanged", "path": "/work/unchanged", "sessionCount": 1],
+        ]
+        await model.refreshEventActivity()
+        model.projectSessionsByProjectID = ["changed": [], "unchanged": []]
+        client.projects[0]["sessionCount"] = 2
+        await model.refreshEventActivity()
+
+        let reads = client.calls.filter { $0.method == "projects.project_sessions" }
+        #expect(reads.compactMap { $0.params["project_id"] as? String }.sorted() == ["changed", "unchanged"])
+        #expect(reads.allSatisfy { $0.params["profile"] as? String == "test-profile" })
+        #expect(model.invalidatedProjectSessionIDs.isEmpty)
     }
 
     @Test func unchangedProjectsRecoverFromError() async {

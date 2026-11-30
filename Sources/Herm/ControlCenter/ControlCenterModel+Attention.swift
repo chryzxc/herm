@@ -458,30 +458,23 @@ extension ControlCenterModel {
                     projectProfileID == profile
                 else { return }
                 let refreshed = Self.reconcileProjectRefresh(current: projects, incoming: Self.parseProjects(tree))
-                let changedHydratedIDs = applyProjectTree(refreshed)
-                for projectID in changedHydratedIDs {
+                var projectsToRead = applyProjectTree(refreshed)
+                if profile != nil {
+                    // Profile-scoped rows still need metadata updates even when membership is unchanged.
+                    let hydrated = refreshed.lazy.map(\.id).filter { self.projectSessionsByProjectID[$0] != nil }
+                    projectsToRead.formUnion(hydrated)
+                }
+                for projectID in projectsToRead {
                     let rows = try await readProjectSessions(projectID, profileID: profile)
                     guard !Task.isCancelled, isCurrentRefresh(generation, clientIdentity: identity),
                         projectProfileID == profile
                     else { return }
-                    projectSessionsByProjectID[projectID] = rows
-                    invalidatedProjectSessionIDs.remove(projectID)
-                    if selectedProjectID == projectID { projectSessions = rows }
-                    applyProjectMembership(projectID: projectID, sessionIDs: Set(rows.map(\.id)))
-                }
-                if profile != nil {
-                    for project in refreshed where projectSessionsByProjectID[project.id] != nil {
-                        let rows = try await readProjectSessions(project.id, profileID: profile)
-                        guard !Task.isCancelled, isCurrentRefresh(generation, clientIdentity: identity),
-                            projectProfileID == profile
-                        else { return }
-                        if projectSessionsByProjectID[project.id] != rows {
-                            projectSessionsByProjectID[project.id] = rows
-                            if selectedProjectID == project.id { projectSessions = rows }
-                        }
-                        invalidatedProjectSessionIDs.remove(project.id)
-                        applyProjectMembership(projectID: project.id, sessionIDs: Set(rows.map(\.id)))
+                    if projectSessionsByProjectID[projectID] != rows {
+                        projectSessionsByProjectID[projectID] = rows
+                        if selectedProjectID == projectID { projectSessions = rows }
                     }
+                    invalidatedProjectSessionIDs.remove(projectID)
+                    applyProjectMembership(projectID: projectID, sessionIDs: Set(rows.map(\.id)))
                 }
                 let state = refreshState(for: "projects")
                 if state?.lastSuccess == nil || state?.error != nil || state?.isRefreshing == true
