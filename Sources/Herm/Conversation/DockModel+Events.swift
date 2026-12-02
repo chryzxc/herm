@@ -1782,11 +1782,11 @@ extension DockModel {
             !transformed && turnInterimMessageIDs.isEmpty && !turnCommittedText.isEmpty
             && text.hasPrefix(turnCommittedText)
         let final = repeatsPrefix ? String(text.dropFirst(turnCommittedText.count)) : text
-        let buffered = streamingMessageBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !transformed, !buffered.isEmpty, !final.contains(buffered) {
-            // Hermes can publish a different final segment without sending an interim event.
-            // Only an explicit transform says that final text should replace visible prose.
-            if final.isEmpty { return }
+        if repeatsPrefix, final.isEmpty { return }
+        let visible = streamingText.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Keep distinct prose already shown in chat. Voice settles its live preview
+        // on the same message so the final text can replace or dismiss the visual.
+        if !transformed, !voiceState.isNativeConversationActive, !visible.isEmpty, !final.contains(visible) {
             splitLiveTurn()
         }
         streamingMessageBuffer = final
