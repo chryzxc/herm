@@ -40,9 +40,9 @@ struct BotAvatarCacheTests {
 
         let first = try #require(BotAvatarImages.image(jpeg))
         let next = try #require(BotAvatarImages.image(jpeg))
-        let representation = try #require(first.representations.first)
-        #expect(representation.pixelsWide == BotAvatarImages.maximumPixels)
-        #expect(representation.pixelsHigh == BotAvatarImages.maximumPixels)
+        let bitmapImage = try #require(first.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        #expect(bitmapImage.width == BotAvatarImages.maximumPixels)
+        #expect(bitmapImage.height == BotAvatarImages.maximumPixels)
         #expect(first === next)
     }
 }
