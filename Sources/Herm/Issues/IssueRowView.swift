@@ -87,7 +87,7 @@ struct IssueRowView: View {
                         }
                         if issue.labelRecords.count > 3 {
                             DockMetadataPill(text: "+\(issue.labelRecords.count - 3)", compact: true)
-                                .help(issue.labelRecords.map(\.name).joined(separator: ", "))
+                                .help(issue.labelRecords.dropFirst(3).map(\.name).joined(separator: ", "))
                         }
                     }
                 }

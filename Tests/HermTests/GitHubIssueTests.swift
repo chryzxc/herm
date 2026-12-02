@@ -88,6 +88,48 @@ struct GitHubIssueTests {
         #expect(model.visibleGroups.first?.issues.map(\.number) == [1])
     }
 
+    private func catalog(_ numbers: Range<Int>, body: String = "") -> [GitHubIssueRecord] {
+        let repo = GitHubRepositoryReference(
+            owner: "owner", name: "repo", webURL: URL(string: "https://github.com/owner/repo")!)
+        return numbers.map { number in
+            GitHubIssueRecord(
+                repository: repo, localPath: "", number: number, title: "Issue (\(number))", body: body, state: "open",
+                author: "ada", assignee: nil, updatedAt: nil, webURL: nil)
+        }
+    }
+
+    @MainActor @Test func latestSearchWinsAcrossCatalogReplacement() async {
+        let model = IssueCenterModel()
+        model.records = catalog(0..<100)
+        model.viewerLogin = "ada"
+        model.query = "(10)"
+        let obsolete = model.searchTask
+        model.query = "(42)"
+        model.records = catalog(100..<200)
+        model.query = "(142)"
+        await model.searchTask?.value
+        await obsolete?.value
+        #expect(model.visibleGroups.flatMap(\.issues).map(\.number) == [142])
+        #expect(model.count(for: .authored) == 1)
+        #expect(model.selected?.number == 142)
+        model.query = ""
+        #expect(model.visible.count == 100)
+    }
+
+    @MainActor @Test func issueDetailBudgetProtectsSelectionAndUnsentDrafts() {
+        let model = IssueCenterModel()
+        let issues = catalog(1..<97, body: String(repeating: "x", count: 96 * 1_024))
+        model.selectedIssueID = issues[0].id
+        model.conversation(for: issues[1]).draft = "unsent"
+        for row in issues { model.applyIssueState(row) }
+        #expect(model.detailByID.count <= 32)
+        #expect(model.detailByID.values.reduce(0) { $0 + $1.body.utf8.count } <= 2 * 1_024 * 1_024)
+        #expect(model.detailByID[issues[0].id] != nil)
+        #expect(model.detailByID[issues[1].id] != nil)
+        #expect(model.detailByID[issues[2].id] == nil)
+        #expect(model.detailByID[issues[95].id] != nil)
+    }
+
     @MainActor @Test func issueVisibleRowsRemainNewestFirstAndResetFiltersRepairsSelection() {
         let repository = GitHubRepositoryReference(
             owner: "owner", name: "repo", webURL: URL(string: "https://github.com/owner/repo")!)

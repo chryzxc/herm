@@ -7,6 +7,8 @@ final class IssueCenterModel: ObservableObject {
     private let repositoryRemote: @Sendable (String) async -> GitHubRepositoryReference?
     @Published var records: [GitHubIssueRecord] = [] {
         didSet {
+            searchIndex?.cancel()
+            searchIndex = nil
             invalidateVisible()
             guard hasLoaded else { return }
             let previous = Dictionary(oldValue.map { ($0.id, $0.updatedAt) }, uniquingKeysWith: { a, _ in a })
@@ -29,13 +31,18 @@ final class IssueCenterModel: ObservableObject {
         didSet {
             if oldValue != selectedIssueID { detailErrorMessage = nil }
             if let selectedIssueID { changedIDs.remove(selectedIssueID) }
+            if let id = selectedIssueID, detailByID[id] != nil {
+                detailOrder.removeAll { $0 == id }
+                detailOrder.append(id)
+            }
+            trimDetails()
         }
     }
     @Published private(set) var detailByID: [String: GitHubIssueRecord] = [:]
     @Published private(set) var loadingDetailID: String?
     @Published private(set) var detailErrorMessage: String?
     @Published var filter: GitHubIssueFilter = .all { didSet { invalidateVisible() } }
-    @Published var query = "" { didSet { invalidateVisible() } }
+    @Published var query = "" { didSet { invalidateVisible(keepPrevious: true) } }
     @Published var repositoryScope: String? { didSet { invalidateVisible() } }
     @Published var browsing = GitHubBrowseOptions() { didSet { invalidateVisible() } }
     @Published private(set) var coverage: String?
@@ -44,9 +51,11 @@ final class IssueCenterModel: ObservableObject {
     private var detailNeedsRefresh = Set<String>()
     private var stateVersions: [String: UUID] = [:]
     private var conversations: [String: GitHubConversationModel] = [:]
-    private var visibleCache: [GitHubIssueRecord]?
-    private var groupsCache: [(repository: String, issues: [GitHubIssueRecord])]?
-    private var countCache: [GitHubIssueFilter: Int] = [:]
+    private var projection: IssueListProjection?
+    private var searchIndex: Task<[String], Never>?
+    private(set) var searchTask: Task<Void, Never>?
+    private var detailOrder: [String] = []
+    private var detailBodyBytes = 0
 
     init(
         api: GitHubIssueCenterAPI = GitHubIssueCenterAPI(),
@@ -61,7 +70,7 @@ final class IssueCenterModel: ObservableObject {
     func conversation(for record: GitHubIssueRecord) -> GitHubConversationModel {
         if let model = conversations[record.id] { return model }
         if conversations.count >= 32,
-            let key = conversations.first(where: { $0.value.draft.isEmpty && $0.key != selectedIssueID })?.key
+            let key = conversations.first(where: { !protectsDetail($0.key) })?.key
         {
             conversations[key] = nil
         }
@@ -69,73 +78,99 @@ final class IssueCenterModel: ObservableObject {
         conversations[record.id] = model
         return model
     }
+
+    private func protectsDetail(_ id: String) -> Bool {
+        if id == selectedIssueID || id == loadingDetailID { return true }
+        guard let model = conversations[id] else { return false }
+        return !model.draft.isEmpty || model.posting || model.loading
+    }
+
+    private func storeDetail(_ issue: GitHubIssueRecord) {
+        detailOrder.removeAll { $0 == issue.id }
+        detailOrder.append(issue.id)
+        detailBodyBytes += issue.body.utf8.count - (detailByID[issue.id]?.body.utf8.count ?? 0)
+        detailByID[issue.id] = issue
+        trimDetails()
+    }
+
+    private func trimDetails() {
+        let byteLimit = 2 * 1_024 * 1_024
+        guard detailByID.count > 32 || detailBodyBytes > byteLimit else { return }
+        for id in detailOrder {
+            guard detailByID.count > 32 || detailBodyBytes > byteLimit else { break }
+            guard !protectsDetail(id), let removed = detailByID.removeValue(forKey: id) else { continue }
+            detailBodyBytes -= removed.body.utf8.count
+            detailNeedsRefresh.remove(id)
+            stateVersions[id] = nil
+        }
+        detailOrder.removeAll { detailByID[$0] == nil }
+    }
     var selected: GitHubIssueRecord? { records.first { $0.id == selectedIssueID } }
     var hasActiveFilters: Bool {
         filter != .all || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || repositoryScope != nil
     }
-    var visible: [GitHubIssueRecord] {
-        if let visibleCache { return visibleCache }
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let visible = records.filter { matches($0, filter: filter, needle: needle) }.sorted { lhs, rhs in
-            let left = lhs.updatedAt ?? .distantPast
-            let right = rhs.updatedAt ?? .distantPast
-            if browsing.sort == .newest { return (lhs.createdAt ?? .distantPast) > (rhs.createdAt ?? .distantPast) }
-            if left != right { return browsing.sort == .oldest ? left < right : left > right }
-            return lhs.id < rhs.id
-        }
-        visibleCache = visible
-        return visible
-    }
+    var visible: [GitHubIssueRecord] { listProjection.visible }
+    var visibleGroups: [(repository: String, issues: [GitHubIssueRecord])] { listProjection.groups }
+    func count(for filter: GitHubIssueFilter) -> Int { listProjection.counts[filter] ?? 0 }
 
-    /// Visible issues grouped by repository, ordered by each group's most
-    /// recently updated issue.
-    var visibleGroups: [(repository: String, issues: [GitHubIssueRecord])] {
-        if let groupsCache { return groupsCache }
-        var order: [String] = []
-        var groups: [String: [GitHubIssueRecord]] = [:]
-        for issue in visible {
-            if groups[issue.repository.id] == nil { order.append(issue.repository.id) }
-            groups[issue.repository.id, default: []].append(issue)
-        }
-        let result = order.map { ($0, groups[$0] ?? []) }
-        groupsCache = result
+    private var listProjection: IssueListProjection {
+        if let projection { return projection }
+        if searchTask != nil { return IssueListProjection() }
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let result = IssueListProjection.build(
+            records: records, searchText: needle.isEmpty ? [] : records.map(IssueListProjection.searchableText),
+            needle: needle, viewer: viewerLogin, scope: repositoryScope, filter: filter, sort: browsing.sort)
+        projection = result
         return result
     }
 
-    func count(for filter: GitHubIssueFilter) -> Int {
-        if filter == self.filter { return visible.count }
-        if let count = countCache[filter] { return count }
+    private func invalidateVisible(keepPrevious: Bool = false) {
+        searchTask?.cancel()
+        searchTask = nil
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let count = records.count { matches($0, filter: filter, needle: needle) }
-        countCache[filter] = count
-        return count
-    }
-
-    private func invalidateVisible() {
-        visibleCache = nil
-        groupsCache = nil
-        countCache.removeAll(keepingCapacity: true)
-    }
-
-    private func matches(_ issue: GitHubIssueRecord, filter: GitHubIssueFilter, needle: String) -> Bool {
-        guard repositoryScope == nil || repositoryScope == issue.repository.id else { return false }
-        let matchesFilter: Bool
-        switch filter {
-        case .all: matchesFilter = true
-        case .authored:
-            matchesFilter = viewerLogin.map { issue.author.caseInsensitiveCompare($0) == .orderedSame } ?? false
-        case .assigned:
-            matchesFilter =
-                viewerLogin.map { viewer in
-                    issue.assignees.contains { assignee in assignee.caseInsensitiveCompare(viewer) == .orderedSame }
-                } ?? false
+        guard records.count >= 64, !needle.isEmpty else {
+            projection = nil
+            return
         }
-        guard matchesFilter else { return false }
-        guard !needle.isEmpty else { return true }
-        return [
-            issue.title, issue.repository.id, issue.author, issue.body, issue.labels.joined(separator: " "),
-            issue.assignees.joined(separator: " "), "#\(issue.number)",
-        ].joined(separator: " ").lowercased().contains(needle)
+        if !keepPrevious { projection = nil }
+        let rows = records
+        let index =
+            searchIndex
+            ?? Task.detached(priority: .userInitiated) {
+                var strings: [String] = []
+                strings.reserveCapacity(rows.count)
+                for row in rows {
+                    if Task.isCancelled { return [] }
+                    strings.append(IssueListProjection.searchableText(row))
+                }
+                return strings
+            }
+        searchIndex = index
+        let worker = Task.detached(priority: .userInitiated) {
+            [viewerLogin, repositoryScope, filter, sort = browsing.sort] in
+            let text = await index.value
+            guard !Task.isCancelled, text.count == rows.count else { return IssueListProjection() }
+            return IssueListProjection.build(
+                records: rows, searchText: text, needle: needle, viewer: viewerLogin, scope: repositoryScope,
+                filter: filter, sort: sort, cancellable: true)
+        }
+        searchTask = Task { [weak self] in
+            let result = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.objectWillChange.send()
+            self.searchTask = nil
+            self.projection = result
+            self.repairSelection()
+        }
+    }
+
+    deinit {
+        searchTask?.cancel()
+        searchIndex?.cancel()
     }
 
     func refresh(projects: [ProjectSummary]) async {
@@ -328,7 +363,7 @@ final class IssueCenterModel: ObservableObject {
             if let currentDate = detailByID[issue.id]?.updatedAt, (detail.updatedAt ?? .distantPast) < currentDate {
                 return
             }
-            detailByID[issue.id] = detail
+            storeDetail(detail)
             if let index = records.firstIndex(where: { $0.id == issue.id }) { records[index] = detail }
         } else {
             detailErrorMessage = "Could not refresh full issue details. Showing the latest available summary."
@@ -346,7 +381,7 @@ final class IssueCenterModel: ObservableObject {
         var result = detailByID[updated.id] ?? records.first(where: { $0.id == updated.id }) ?? updated
         result.state = updated.state
         result.updatedAt = updated.updatedAt ?? result.updatedAt
-        detailByID[result.id] = result
+        storeDetail(result)
         if (result.isOpen && browsing.state == .closed) || (!result.isOpen && browsing.state == .open) {
             records.removeAll { $0.id == result.id }
             repairSelection()
@@ -363,6 +398,7 @@ final class IssueCenterModel: ObservableObject {
     }
 
     func repairSelection() {
+        guard searchTask == nil else { return }
         if !visible.contains(where: { $0.id == selectedIssueID }) { selectedIssueID = visible.first?.id }
     }
 }
