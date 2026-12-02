@@ -51,6 +51,8 @@ versioned release DMG.
 CI (`.github/workflows/ci.yml`) runs on every pull request and push to `main`.
 `guard` (`make guard` and launcher syntax) and one `test` job run in parallel on every
 run. The test job builds once, then runs three shards as separate serial steps.
+Each shard checks the Swift Testing completion summary so a native window closing
+the test host early fails CI.
 See the `Build tests` and `Test shard` step timings in Actions; runner queue delay
 is separate from those timings. Pushes to `main` also run `release-build`. PRs skip the release build, so
 run `make build-release` locally for changes that may fail only under

@@ -3966,6 +3966,8 @@ next prompt or system card when reloaded.
 When Hermes seals an interim reply, the transcript keeps that reply above later
 activity and the final reply. A completion that explicitly reuses the sealed
 reply does not add a second copy.
+In voice mode, completion updates the live reply in place so a rewritten visual
+keeps its identity and a removed visual clears its preview.
 AppKit scroll phase notifications pause transcript hover while the viewport moves.
 An explicit jump to the latest reply positions the native scroll view immediately
 when its window is hidden.

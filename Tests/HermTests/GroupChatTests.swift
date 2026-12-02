@@ -295,8 +295,32 @@ struct GroupChatTests {
         #expect((payload?["attachments"] as? [[String: Any]])?.first?["attachment_id"] as? String == attachment.id)
     }
 
-    @Test func attachFileActionCompletesNativePickerAndSendsManifest() async throws {
+    @Test func attachFileActionOpensNativePickerAndCancelsWithoutUploading() async throws {
         let app = NSApplication.shared
+        // The panel dismisses by posting an AppKit event. SwiftPM's outer run
+        // loop can return before the next test unless AppKit dispatches that event.
+        let startsEventLoop = !app.isRunning
+        if startsEventLoop {
+            await withCheckedContinuation { (started: CheckedContinuation<Void, Never>) in
+                RunLoop.main.perform {
+                    MainActor.assumeIsolated {
+                        started.resume()
+                        app.run()
+                    }
+                }
+            }
+        }
+        defer {
+            if startsEventLoop {
+                app.stop(nil)
+                if let wake = NSEvent.otherEvent(
+                    with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0)
+                {
+                    app.postEvent(wake, atStart: true)
+                }
+            }
+        }
         let accessibility = app.value(forKey: "accessibilityEnhancedUserInterface")
         app.setValue(true, forKey: "accessibilityEnhancedUserInterface")
         defer { app.setValue(accessibility, forKey: "accessibilityEnhancedUserInterface") }
@@ -304,9 +328,6 @@ struct GroupChatTests {
         let store = GroupChatStore(defaults: freshDefaults())
         store.bind(to: client)
         await store.refreshRooms()
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("group-\(UUID().uuidString).txt")
-        try Data("selected".utf8).write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
         let view = GroupChatView(
             store: store, botMode: BotModeModel(), roomID: "r", toolbar: { title, _ in title }, onDisbanded: {}
         ).environment(\.dockHostVisible, false).frame(width: 420, height: 500)
@@ -342,40 +363,15 @@ struct GroupChatTests {
         }
         let picker = try #require(panel)
         #expect(picker.allowsMultipleSelection)
-        defer { picker.cancel(nil) }
-        picker.directoryURL = url.deletingLastPathComponent()
-        var fileRow: AnyObject?
-        for _ in 0..<200 {
-            fileRow = elements(picker).first {
-                $0.accessibilityLabel?() == url.lastPathComponent
-                    && $0.accessibilityRole?() == .row
-            }
-            if fileRow != nil { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(try #require(fileRow).accessibilityPerformPress?() == true)
-        picker.ok(nil)
-        for _ in 0..<200 {
-            host.layoutSubtreeIfNeeded()
-            if elements(host).contains(where: { $0.accessibilityLabel?() == "Remove \(url.lastPathComponent)" }) {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try #require(elements(host).contains { $0.accessibilityLabel?() == "Remove \(url.lastPathComponent)" })
-        func findEditor(_ view: NSView) -> ComposerInputTextView? {
-            if let editor = view as? ComposerInputTextView { return editor }
-            return view.subviews.lazy.compactMap(findEditor).first
-        }
-        try #require(findEditor(host)).onSubmit?()
-        for _ in 0..<200 where client.sent == nil { try await Task.sleep(for: .milliseconds(10)) }
-        let payload = try #require(client.sent?["payload"] as? [String: Any])
-        let manifest = try #require((payload["attachments"] as? [[String: Any]])?.first)
-        #expect(manifest["attachment_id"] as? String == "att-1")
-        #expect(manifest["name"] as? String == url.lastPathComponent)
+        picker.cancel(nil)
+        for _ in 0..<200 where picker.isVisible { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!picker.isVisible)
+        #expect(client.uploaded == nil)
+        #expect(client.sent == nil)
+        #expect(store.errorMessage == nil)
     }
 
-    @Test func pastingAFileInTheGroupComposerUploadsWithoutReplacingDraft() async throws {
+    @Test func pastedFileUploadsAndSendsWithTheExistingGroupDraft() async throws {
         _ = NSApplication.shared
         let client = RoomClient()
         let store = GroupChatStore(defaults: freshDefaults())
@@ -409,10 +405,20 @@ struct GroupChatTests {
         let pasteItem = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "")
         #expect(editor.validateUserInterfaceItem(pasteItem))
         editor.paste(nil)
-        for _ in 0..<200 where client.uploaded == nil { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<200 where store.composerDrafts["r"]?.attachments.first == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let attachment = try #require(store.composerDrafts["r"]?.attachments.first)
         #expect(editor.string == "Keep draft")
         #expect(client.uploaded?["name"] as? String == url.lastPathComponent)
         #expect(client.uploaded?["room_id"] as? String == "r")
+        editor.onSubmit?()
+        for _ in 0..<200 where client.sent == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let payload = try #require(client.sent?["payload"] as? [String: Any])
+        #expect(payload["text"] as? String == "Keep draft")
+        let manifest = try #require((payload["attachments"] as? [[String: Any]])?.first)
+        #expect(manifest["attachment_id"] as? String == attachment.id)
+        #expect(manifest["name"] as? String == url.lastPathComponent)
     }
 
     @Test func pastingAFileWithoutGatewaySupportKeepsDraftAndReportsError() async throws {

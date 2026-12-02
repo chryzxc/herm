@@ -9,7 +9,10 @@ import Testing
 struct DockTitleRowHitTests {
     @Test(arguments: [900.0, 1280.0], [false, true])
     func toolbarIconDoesNotOfferToDragWindow(width: Double, dark: Bool) async throws {
-        _ = NSApplication.shared
+        let app = NSApplication.shared
+        let accessibility = app.value(forKey: "accessibilityEnhancedUserInterface")
+        app.setValue(true, forKey: "accessibilityEnhancedUserInterface")
+        defer { app.setValue(accessibility, forKey: "accessibilityEnhancedUserInterface") }
         var refreshes = 0
         let root = VStack(spacing: 0) {
             DockPageHeader(title: "Settings", subtitle: "Preferences", onRefresh: { refreshes += 1 }) {
@@ -43,9 +46,14 @@ struct DockTitleRowHitTests {
             (view is TitlebarDoubleClickArea.Strip ? [view] : []) + view.subviews.flatMap(strips)
         }
         let strip = try #require(strips(host).first)
-        let dragRect = host.convert(strip.bounds, from: strip)
-        let iconPoint = NSPoint(x: host.bounds.maxX - 26, y: dragRect.midY)
-        let hit = try #require(host.hitTest(host.convert(iconPoint, to: host.superview)))
+        func elements(_ element: AnyObject) -> [AnyObject] {
+            [element] + (element.accessibilityChildren?() ?? []).flatMap { elements($0 as AnyObject) }
+        }
+        let refresh = try #require(elements(host).first { $0.accessibilityLabel?() == "Refresh" })
+        let frame = try #require(refresh.accessibilityFrame?())
+        let iconPoint = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
+        let parent = try #require(host.superview)
+        let hit = try #require(host.hitTest(parent.convert(iconPoint, from: nil)))
         #expect(!(hit is TitlebarDoubleClickArea.Strip))
         #expect(!hit.mouseDownCanMoveWindow)
         let blankPoint = strip.convert(NSPoint(x: strip.bounds.midX, y: strip.bounds.midY), to: host.superview)
@@ -56,23 +64,23 @@ struct DockTitleRowHitTests {
         for (type, offset) in [
             (NSEvent.EventType.leftMouseDown, 0.0), (.leftMouseDragged, 40.0), (.leftMouseUp, 40.0),
         ] {
-            let point = host.convert(NSPoint(x: iconPoint.x + offset, y: iconPoint.y), to: nil)
+            let point = NSPoint(x: iconPoint.x + offset, y: iconPoint.y)
             let event = try #require(
                 NSEvent.mouseEvent(
                     with: type, location: point, modifierFlags: [],
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            NSApp.postEvent(event, atStart: false)
+            window.sendEvent(event)
         }
         try await Task.sleep(for: .milliseconds(80))
         #expect(window.frame.origin == origin)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try #require(
                 NSEvent.mouseEvent(
-                    with: type, location: host.convert(iconPoint, to: nil), modifierFlags: [],
+                    with: type, location: iconPoint, modifierFlags: [],
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            NSApp.postEvent(event, atStart: false)
+            window.sendEvent(event)
         }
         try await Task.sleep(for: .milliseconds(80))
         #expect(refreshes == 1)
