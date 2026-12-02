@@ -24,10 +24,25 @@ fi
 index=$1
 count=$2
 
+run_tests() {
+    # A native event loop can end the SwiftPM process with status zero mid-suite.
+    swift test --skip-build --no-parallel --disable-automatic-resolution --filter "$1" 2>&1 |
+        awk '{
+            print
+            fflush()
+            if (/Test run with [1-9][0-9]* tests? (in [0-9]+ suites? )?passed after /) passed = 1
+        } END {
+            if (!passed) {
+                print "No completed, passing Swift Testing run for this filter." > "/dev/stderr"
+                exit 1
+            }
+        }'
+}
+
 # Keep session ownership checks independent of suites that post native window events.
 isolation_suite=SessionConversationIsolationTests
 if [ "$index" -eq 0 ]; then
-    swift test --skip-build --no-parallel --disable-automatic-resolution --filter "^HermTests\.$isolation_suite/"
+    run_tests "^HermTests\.$isolation_suite/"
 fi
 
 suites=$(swift test list --skip-build --disable-automatic-resolution |
@@ -45,4 +60,4 @@ suites=$(swift test list --skip-build --disable-automatic-resolution |
 [ -n "$suites" ] || { echo "shard $index/$count: no suites"; exit 0; }
 echo "shard $index/$count: ${suites//|/ }"
 # Shards give the speedup; tests inside one stay serial so main-actor UI deadlines hold.
-swift test --skip-build --no-parallel --disable-automatic-resolution --filter "^HermTests\.($suites)/"
+run_tests "^HermTests\.($suites)/"
