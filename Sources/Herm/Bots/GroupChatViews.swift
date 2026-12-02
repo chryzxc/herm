@@ -652,6 +652,8 @@ struct NewGroupChatSheet: View {
                     DockIcon(.x)
                 }
                 .buttonStyle(.dockHover)
+                .accessibilityLabel(handle.isEmpty ? "Remove remote seat" : "Remove remote seat for \(handle)")
+                .help("Remove this seat from the group draft")
             }
             DockTextField("Paste the invite from the other Mac", text: seat.reply).textFieldStyle(.dockGlass)
             if !seat.wrappedValue.reply.isEmpty, seat.wrappedValue.invite == nil {

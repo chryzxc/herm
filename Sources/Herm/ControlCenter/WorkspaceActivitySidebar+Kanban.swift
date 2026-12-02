@@ -105,6 +105,8 @@ extension WorkspaceActivitySidebar {
                                         DockIcon(.arrowsClockwise)
                                     }
                                     .buttonStyle(.dockHover)
+                                    .accessibilityLabel("Refresh board diagnostics")
+                                    .help("Refresh board diagnostics")
                                     .foregroundStyle(Color.dockAccent)
                                 }
                             }

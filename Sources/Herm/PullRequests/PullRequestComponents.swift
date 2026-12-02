@@ -39,6 +39,7 @@ struct PullRequestRowView: View {
                         }
                         if pullRequest.labels.count > 3 {
                             DockMetadataPill(text: "+\(pullRequest.labels.count - 3)", compact: true)
+                                .help(pullRequest.labels.dropFirst(3).joined(separator: ", "))
                         }
                     }
                 }
