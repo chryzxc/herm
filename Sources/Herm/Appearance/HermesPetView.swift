@@ -160,6 +160,8 @@ struct HermesPetSettingsView: View {
     @State private var slug = ""
     @State private var scale = 0.33
     @State private var query = ""
+    private static let pageSize = 60
+    @State private var displayLimit = Self.pageSize
     @State private var dirty = false
     @State private var changedElsewhere = false
     @State private var confirming = false
@@ -200,7 +202,7 @@ struct HermesPetSettingsView: View {
                     LazyVStack(spacing: 4) {
                         if let gallery = pet.gallery {
                             let matches = gallery.matches(query)
-                            ForEach(Array(matches.prefix(60))) { entry in
+                            ForEach(matches.prefix(displayLimit)) { entry in
                                 Button {
                                     slug = entry.slug
                                     enabled = true
@@ -211,14 +213,21 @@ struct HermesPetSettingsView: View {
                                     .accessibilityLabel("Select \(entry.displayName)")
                                     .accessibilityAddTraits(slug == entry.slug ? .isSelected : [])
                             }
+                            if matches.count > displayLimit {
+                                Button("Show more (\(matches.count - displayLimit) remaining)") {
+                                    displayLimit += Self.pageSize
+                                }.buttonStyle(.dockSecondary)
+                            }
                             if matches.isEmpty { Text("No companions found").dockFont(.body) }
                         } else {
                             Text(pet.isLoading ? "Loading companions…" : "Gallery unavailable. Refresh to retry.")
                                 .dockFont(.body)
                         }
                     }
-                }.frame(height: 220)
-                Text("Select a pet, then choose Apply to Hermes. Up to 60 matches shown; search to find more.")
+                }
+                .frame(height: 220)
+                .onChange(of: query) { _, _ in displayLimit = Self.pageSize }
+                Text("Select a pet, then choose Apply to Hermes.")
                     .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
             }
             HStack {
