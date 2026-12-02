@@ -1,5 +1,74 @@
 # Changelog
 
+## [0.6.0](https://github.com/chryzxc/herm/compare/v0.5.3...v0.6.0) (2026-11-30)
+
+
+### Features
+
+* **group-chat:** support composer file attachments ([#348](https://github.com/chryzxc/herm/issues/348)) ([8ce8b5e](https://github.com/chryzxc/herm/commit/8ce8b5e96d6298f43cb6e57e67d2ba4f4d2132ab))
+
+
+### Bug Fixes
+
+* avoid duplicate project session refreshes ([0edc3d8](https://github.com/chryzxc/herm/commit/0edc3d84999c9b1effb94f4ec53748ddde819b83))
+* **bots:** retry partial group setup in existing room ([a098d26](https://github.com/chryzxc/herm/commit/a098d261c51bd382cc23b3068ed5fbe14ccb264f))
+* **bots:** retry partial group setup in existing room ([decd6bd](https://github.com/chryzxc/herm/commit/decd6bdff4140b5d421cb57f6818e7350f07910d))
+* **browser:** isolate pages by bot profile ([#346](https://github.com/chryzxc/herm/issues/346)) ([b46bddb](https://github.com/chryzxc/herm/commit/b46bddba56e75b8622ffdb81ba297c806280004a))
+* **browser:** isolate socket callback captures ([#368](https://github.com/chryzxc/herm/issues/368)) ([7ae5cd1](https://github.com/chryzxc/herm/commit/7ae5cd156b7d48d8195a2c7fa8d772a2753b9545))
+* **browser:** scope inspector reveal and attached-tab handoff ([#354](https://github.com/chryzxc/herm/issues/354)) ([57ab642](https://github.com/chryzxc/herm/commit/57ab6422ccc308e03e68430cfebc636cfda602c6))
+* **chat:** release completed background turn recovery ([#361](https://github.com/chryzxc/herm/issues/361)) ([c63d229](https://github.com/chryzxc/herm/commit/c63d2296af952c82e5e9880305596e657d24116f))
+* **composer:** stabilize editor height measurement ([#350](https://github.com/chryzxc/herm/issues/350)) ([99570b4](https://github.com/chryzxc/herm/commit/99570b40232dd66af30770e5e123c101e69e9bd0))
+* **conversation:** pause adjacent markdown during divider resize ([#360](https://github.com/chryzxc/herm/issues/360)) ([a968436](https://github.com/chryzxc/herm/commit/a96843659d55a6e33a1b444d22cdbd0b499d00db))
+* distinguish named face appearances ([4ee7092](https://github.com/chryzxc/herm/commit/4ee7092bf6603c17fa95628ce8087d64c23a4fca))
+* distinguish seeded bot face colors ([6bde6a8](https://github.com/chryzxc/herm/commit/6bde6a81e7b268d5278986b4a22f54c2239a8d6c))
+* **github:** report partial pull request lists ([7b067dc](https://github.com/chryzxc/herm/commit/7b067dcf282fcca6364c72da1fef279e25790130))
+* ground composer follow-up suggestions ([bbbbed9](https://github.com/chryzxc/herm/commit/bbbbed95318e7e9ede73cea7d659dfbd2389648b))
+* **groups:** keep transcript rows mounted during updates ([#345](https://github.com/chryzxc/herm/issues/345)) ([2e162f4](https://github.com/chryzxc/herm/commit/2e162f45e2f399c0463cacfe2ea3d0b2fc26c35d))
+* **groups:** retry failed sidebar preview fetches ([374f263](https://github.com/chryzxc/herm/commit/374f263b0366866c0274a2b7d207e11422178092))
+* **groups:** retry failed sidebar preview fetches ([5dee557](https://github.com/chryzxc/herm/commit/5dee557dcdf1acfbf4628b973b6276d7bef4d985))
+* inset the end quiet status bar button ([638a721](https://github.com/chryzxc/herm/commit/638a72136df2e53f34d6fd7809015e3441987d35))
+* preserve scoped pull request diagnostics ([187340f](https://github.com/chryzxc/herm/commit/187340f83fdb5aa4a36b30cd6ffa06d260d3f06b))
+* prioritize chat history over background session reads ([0603830](https://github.com/chryzxc/herm/commit/0603830d0ee36806ad36136e29ee143880b1eff9))
+* recover from interrupted kanban card drags ([#353](https://github.com/chryzxc/herm/issues/353)) ([5a4fe7c](https://github.com/chryzxc/herm/commit/5a4fe7c2d3d93cdd396135b96559a8c9f2324faa))
+* reduce session inspector type-check complexity ([f081874](https://github.com/chryzxc/herm/commit/f081874d9e9e3cb70c0bbf091fc72b09c5c5f682))
+* refine workspace status bar hierarchy ([3d64df1](https://github.com/chryzxc/herm/commit/3d64df1b45a0164e28d0701c64d07889754ed3a5))
+* report partial pull request lists ([5447bf3](https://github.com/chryzxc/herm/commit/5447bf3b7d2438333f69cd5894cd8bcdeb238afd))
+* restore chat status indicators and prompt routing ([#347](https://github.com/chryzxc/herm/issues/347)) ([809b2c4](https://github.com/chryzxc/herm/commit/809b2c46bd068b3cfe4febb8381c397f4076da89))
+* scope session github rows to repository ([c95ae8b](https://github.com/chryzxc/herm/commit/c95ae8bf316d35c3394f70448aaa0e68dc8ccb3f))
+* scope session rows to the selected repository ([dbec642](https://github.com/chryzxc/herm/commit/dbec6424b9f37e8f45cdb40f51f5370dc23be8ac))
+* show item-specific status bar popovers ([621b009](https://github.com/chryzxc/herm/commit/621b0095a7c1d7ab8cfd8b2f3edce2a861059368))
+* tighten the session sidebar status column ([b2ae3c7](https://github.com/chryzxc/herm/commit/b2ae3c709322a17e7aeb57f13650adf454de8a58))
+* **workspace:** protect state after failed reads ([b1a5435](https://github.com/chryzxc/herm/commit/b1a54355d0e8901e74650992876c1dd509998149))
+* **workspace:** protect state after failed reads ([f92978b](https://github.com/chryzxc/herm/commit/f92978bbb58bbc536b7c5ad04ddf307e12e1804a))
+
+
+### Performance Improvements
+
+* **artifacts:** prepare indexing progress off the main actor ([#365](https://github.com/chryzxc/herm/issues/365)) ([e7afa2d](https://github.com/chryzxc/herm/commit/e7afa2d329ea01d6dc098d6d13ddf968fc84f94f))
+* **bots:** bound cached avatar thumbnails ([724c667](https://github.com/chryzxc/herm/commit/724c6670b09172f4810cc1345cfdc2442abef9d6))
+* **bots:** isolate polled session status from the roster ([cf28f4c](https://github.com/chryzxc/herm/commit/cf28f4cf729b6541c5194ee7b066e24584fe1f3d))
+* **bots:** reuse connected bot chats on reselection ([#359](https://github.com/chryzxc/herm/issues/359)) ([4f7dab7](https://github.com/chryzxc/herm/commit/4f7dab7a9a52f257447b475d3fc2722643584500))
+* **browser:** avoid rendering frames in hidden canvases ([#336](https://github.com/chryzxc/herm/issues/336)) ([cb2abfc](https://github.com/chryzxc/herm/commit/cb2abfc3accc33bb0e93c4ea9be6d6ff5e419467))
+* **browser:** decouple screencast reads from UI delivery ([7066b67](https://github.com/chryzxc/herm/commit/7066b67d93f16c68a8a89358e794a39b380e1b6c))
+* **browser:** read ahead of visible frame delivery ([#366](https://github.com/chryzxc/herm/issues/366)) ([ce1ce65](https://github.com/chryzxc/herm/commit/ce1ce65ab453f8bee9688aebe2a47a48c63e497f))
+* **browser:** return screencast credit before decoding ([#357](https://github.com/chryzxc/herm/issues/357)) ([7b65317](https://github.com/chryzxc/herm/commit/7b653175ba99bd3c1af9dfaf7b676bee1eb9f345))
+* **chat:** bound replay history for inactive sessions ([10054bb](https://github.com/chryzxc/herm/commit/10054bbf922446a13a42ef9ab13a44d367a49fbb))
+* **chat:** keep the native viewport across session switches ([2330bec](https://github.com/chryzxc/herm/commit/2330bec1ad1b9b3cbd0b1b5f47f3015048610275))
+* **chat:** open named cross-profile chats directly ([#364](https://github.com/chryzxc/herm/issues/364)) ([d6fc235](https://github.com/chryzxc/herm/commit/d6fc2352aa64ca69ca33be92b0d0bb4b7ea58416))
+* **chat:** release verified history during long live sessions ([8418dca](https://github.com/chryzxc/herm/commit/8418dca25784ae52f20dd0a9732cc25ac6a8dae5))
+* **chat:** skip unrelated activity and unchanged viewport work ([f8e3d39](https://github.com/chryzxc/herm/commit/f8e3d39e3fb45e751482b3ac4b24aaacecaf4b83))
+* **conversation:** slice cold markdown table preparation ([#363](https://github.com/chryzxc/herm/issues/363)) ([cc0834c](https://github.com/chryzxc/herm/commit/cc0834c1797a12d902dbabd3bc156ff5408b447e))
+* **explorer:** avoid rebuilding the file tree on hover ([#352](https://github.com/chryzxc/herm/issues/352)) ([4e7742f](https://github.com/chryzxc/herm/commit/4e7742f16bc4d14d47ab497744de9ab8e40e099f))
+* **source-control:** narrow chat observation ([#358](https://github.com/chryzxc/herm/issues/358)) ([c64adf2](https://github.com/chryzxc/herm/commit/c64adf2c5f865ad2a7c55254d81efc157a67f881))
+* **spend:** reuse monthly usage projections ([#356](https://github.com/chryzxc/herm/issues/356)) ([92d7e95](https://github.com/chryzxc/herm/commit/92d7e9503b1ea875b8e6056d2378139b5b85340c))
+* **workspace:** isolate live bot status updates ([132503d](https://github.com/chryzxc/herm/commit/132503d9a6a51524315012419a5357f1ef86079c))
+* **workspace:** keep scroll work local to the active window ([6e3af3d](https://github.com/chryzxc/herm/commit/6e3af3dee5e3dc2644f5c6be7f979a5ca7154b4e))
+* **workspace:** localize resize geometry updates ([#371](https://github.com/chryzxc/herm/issues/371)) ([8bc3d83](https://github.com/chryzxc/herm/commit/8bc3d83289b566d74a3cf535e1bd782595eae391))
+* **workspace:** publish each task status update once ([#355](https://github.com/chryzxc/herm/issues/355)) ([ab58390](https://github.com/chryzxc/herm/commit/ab583903a827aadddc1de2246511b77b2f1d54cb))
+* **workspace:** reduce Git and event refresh work ([#362](https://github.com/chryzxc/herm/issues/362)) ([e547af9](https://github.com/chryzxc/herm/commit/e547af9008832459ce7573765b6688234ed1e7ef))
+* **workspace:** reduce shared updates and checkout reads ([#372](https://github.com/chryzxc/herm/issues/372)) ([11ed2f5](https://github.com/chryzxc/herm/commit/11ed2f59d09e3399f085aae4262b8a9895db8ce6))
+* **workspace:** scope unchanged checkout refreshes to status labels ([4bcbcdf](https://github.com/chryzxc/herm/commit/4bcbcdff73427a834a93f882fc09d2b4e244b62b))
+
 ## [0.5.3](https://github.com/chryzxc/herm/compare/v0.5.2...v0.5.3) (2026-11-27)
 
 
