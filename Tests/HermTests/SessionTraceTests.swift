@@ -500,6 +500,17 @@ struct SessionTraceTests {
         #expect(project([call("x", 3, duration: 1)]).allSatisfy { $0.kind != .model })
     }
 
+    @Test func slowestStepNeedsTwoKnownDurations() {
+        var turn = SessionTraceTurn(id: "turn", title: "Request", start: origin)
+        turn.rows = [
+            .init(id: "unknown", kind: .tool, title: "Tool", start: origin, timing: .observed),
+            .init(id: "measured", kind: .tool, title: "Tool", start: origin, duration: 4, timing: .runtime),
+        ]
+        #expect(turn.slowestRowID == nil)
+        turn.rows[0].duration = 2
+        #expect(turn.slowestRowID == "measured")
+    }
+
     @Test func replayAdvancesPausesAndRestartsAtTheEnd() {
         let start = Date(timeIntervalSince1970: 0)
         var replay = SessionTraceReplay(resumedAt: start, speed: 2)

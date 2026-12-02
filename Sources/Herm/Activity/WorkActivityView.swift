@@ -192,6 +192,10 @@ struct WorkActivityView: View, Equatable {
             selectable: scope == .day,
             scopeWeek: scope == .week ? weekBounds.start...weekBounds.end : nil,
             onSelect: select,
+            onOpenBusiestDay: { date in
+                select(date)
+                scopeRaw = CalendarScope.day.rawValue
+            },
             onMove: { _ = moveSelection($0) }
         )
         .equatable()
@@ -413,6 +417,7 @@ private struct CalendarGridCard: View, Equatable {
     /// The selected week, tinted when the Week scope is active.
     var scopeWeek: ClosedRange<Date>?
     let onSelect: (Date) -> Void
+    let onOpenBusiestDay: (Date) -> Void
     let onMove: (Int) -> Void
 
     private var calendar: Calendar { .current }
@@ -453,6 +458,15 @@ private struct CalendarGridCard: View, Equatable {
                 Spacer(minLength: 0)
             }
             .dockPadding(.bottom, 6)
+            if let date = index.busiestDay, let day = index.day(date), day.activityCount > 0 {
+                Button(
+                    "Busiest day: \(date.formatted(.dateTime.month(.abbreviated).day())) (\(day.activityCount) events)"
+                ) {
+                    onOpenBusiestDay(date)
+                }
+                .buttonStyle(.dockLink)
+                .help("Open the day with the most recorded sessions, tasks, commits, and automation runs this month")
+            }
             HStack(spacing: 6) {
                 ForEach(Array(ordered.enumerated()), id: \.offset) { _, symbol in
                     Text(symbol.uppercased()).frame(maxWidth: .infinity)

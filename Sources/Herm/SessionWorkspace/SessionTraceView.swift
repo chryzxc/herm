@@ -343,9 +343,7 @@ struct SessionTraceCanvas: View {
             .accessibilityValue(follow ? "On" : "Off")
             if turn.errorCount > 0 {
                 Button("Next error") {
-                    search = ""
-                    query = ""
-                    select(SessionTraceNavigation.nextFailure(in: turn.rows, after: selectedRowID))
+                    revealStep(SessionTraceNavigation.nextFailure(in: turn.rows, after: selectedRowID))
                 }.buttonStyle(.dockCompact)
             }
         }
@@ -592,6 +590,11 @@ struct SessionTraceCanvas: View {
                     "Derived from Hermes step timestamps plus calls delegates report. The final reply is not counted."
             )
             metric("Tool calls", value: "\(turn.toolCount)")
+            if let id = turn.slowestRowID {
+                Button("Show slowest step") { revealStep(id) }
+                    .buttonStyle(.dockLink)
+                    .help("Compare finished tool and model steps with known durations")
+            }
             if turn.agentCount > 0 {
                 metric("Subagents", value: "\(turn.agentCount)")
             }
@@ -1276,6 +1279,14 @@ struct SessionTraceCanvas: View {
         fitted = true
         follow = false
         scroll.reset()
+    }
+
+    private func revealStep(_ id: String?) {
+        guard let id else { return }
+        laneFilter = nil
+        search = ""
+        query = ""
+        select(id)
     }
 
     private func select(_ id: String?) {

@@ -46,6 +46,8 @@ struct WorkCalendarIndexTests {
         #expect(index.day(calendar.startOfDay(for: date(4)))?.sessions.map(\.id) == ["early"])
         #expect(index.days.count == 2)
         #expect(index.activeDays == 2)
+        #expect(index.busiestDay == calendar.startOfDay(for: date(3)))
+        #expect(third?.activityCount == 4)
     }
 
     @Test func mergedPullRequestCountsStayWithinTheSelectedDay() {

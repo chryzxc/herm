@@ -77,6 +77,7 @@ struct SessionTraceTurn: Identifiable, Equatable {
     var slowestRowID: String? {
         let timed = rows.filter {
             ($0.kind == .tool || $0.kind == .model) && !$0.active && $0.start != nil
+                && $0.elapsed(at: .distantPast) != nil
         }
         guard timed.count > 1 else { return nil }
         return timed.max { ($0.elapsed(at: .distantPast) ?? 0) < ($1.elapsed(at: .distantPast) ?? 0) }?.id
