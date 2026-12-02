@@ -12,6 +12,11 @@ struct ArtifactSelectionPresentation {
         if let current, visibleIDs.contains(current) { return current }
         return visibleIDs.first
     }
+
+    static func detailRecord(artifactID: String?, versionID: String?, records: [ArtifactRecord]) -> ArtifactRecord? {
+        versionID.flatMap { id in records.first { $0.id == id } }
+            ?? artifactID.flatMap { id in records.first { $0.id == id } }
+    }
 }
 
 struct ArtifactActionPresentation: Equatable {
@@ -357,27 +362,12 @@ struct ArtifactsInspectorView: View {
                         artifactBrowser
                             .frame(width: 320)
                         Color.dockBorderLight.frame(width: DockLayout.hairline)
-                        artifactDetail
+                        artifactDetail()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                } else if showsNarrowDetail {
-                    VStack(spacing: 0) {
-                        HStack {
-                            Button {
-                                showsNarrowDetail = false
-                            } label: {
-                                DockIconLabel("BACK", icon: .caretLeft)
-                            }
-                            .buttonStyle(.dockCompact)
-                            .dockFont(.metadata, weight: .semibold)
-                            .foregroundStyle(Color.dockAccent)
-                            Spacer()
-                        }
-                        .dockPadding(.horizontal, 12)
-                        .dockPadding(.vertical, 8)
-                        Divider().overlay(Color.dockBorderLight)
-                        artifactDetail.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
+                } else if showsNarrowDetail, selectedRecord != nil {
+                    artifactDetail(showsBack: true)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     artifactBrowser.frame(maxWidth: .infinity)
                 }
@@ -547,16 +537,20 @@ struct ArtifactsInspectorView: View {
     }
 
     @ViewBuilder
-    private var artifactDetail: some View {
+    private func artifactDetail(showsBack: Bool = false) -> some View {
         if let record = selectedRecord {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    detailHeader(record)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: DockSpacing.group) {
+                    detailHeader(record, showsBack: showsBack)
                     detailActions(record)
-                    detailPreview(record)
                 }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .dockPadding(24)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .dockPadding(DockSpacing.section)
+                ScrollView {
+                    detailPreview(record)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .dockPadding([.horizontal, .bottom], DockSpacing.section)
+                }
             }
             .background(Color.dockCanvas)
             .task(id: record.id) { await loadTextPreview(for: record) }
@@ -568,31 +562,50 @@ struct ArtifactsInspectorView: View {
     }
 
     private var selectedRecord: ArtifactRecord? {
-        records.first { $0.id == (selectedVersionID ?? selectedArtifactID) }
+        ArtifactSelectionPresentation.detailRecord(
+            artifactID: selectedArtifactID, versionID: selectedVersionID, records: records)
     }
 
-    private func detailHeader(_ record: ArtifactRecord) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            artifactRowIcon(record)
-                .frame(width: 44, height: 44)
-            VStack(alignment: .leading, spacing: 6) {
+    private func detailHeader(_ record: ArtifactRecord, showsBack: Bool) -> some View {
+        VStack(alignment: .leading, spacing: DockSpacing.tight) {
+            HStack(spacing: DockSpacing.control) {
+                if showsBack {
+                    DockIconButton(
+                        icon: .caretLeft, label: "Back", help: "Back to artifacts", size: 24,
+                        style: DockThemePalette(theme: DockThemeRuntime.current)
+                    ) {
+                        showsNarrowDetail = false
+                    }
+                }
+                artifactRowIcon(record, size: 24)
+                    .accessibilityHidden(true)
                 Text(record.label)
-                    .dockFont(size: 17, weight: .semibold, design: DockThemeStyle.current.fontDesign)
+                    .dockFont(.pageTitle, weight: .semibold)
                     .foregroundStyle(Color.dockPrimaryText)
                     .lineLimit(2)
+                    .truncationMode(.middle)
                     .textSelection(.enabled)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            VStack(alignment: .leading, spacing: DockSpacing.micro) {
                 HStack(spacing: 6) {
                     originBadge(record.origin)
-                    Text(record.timestamp.formatted(date: .abbreviated, time: .shortened))
                     Text("·")
-                    Text(record.location)
-                        .dockFont(.machineMetadata)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(record.value)
+                    Text(record.timestamp.formatted(date: .abbreviated, time: .shortened))
+                        .monospacedDigit()
                 }
                 .dockFont(.metadata)
-                .foregroundStyle(Color.dockMetadataText)
+                .foregroundStyle(Color.dockSecondaryText)
+                .lineLimit(1)
+                if record.kind != .interactive {
+                    Text(record.location)
+                        .dockFont(.machineMetadata)
+                        .foregroundStyle(Color.dockSecondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .help(record.value)
+                }
                 if let session = sourceSession(for: record) {
                     Button {
                         openSession(session)
@@ -612,6 +625,7 @@ struct ArtifactsInspectorView: View {
                     DockIconLabel(record.sessionTitle, icon: .chatCircle)
                         .dockFont(.metadata)
                         .foregroundStyle(Color.dockSecondaryText)
+                        .lineLimit(1)
                 }
             }
         }
@@ -626,7 +640,7 @@ struct ArtifactsInspectorView: View {
                     DockOptionPicker(
                         label: "Version",
                         selection: Binding(
-                            get: { selectedVersionID ?? selectedArtifactID ?? record.id },
+                            get: { record.id },
                             set: { selectedVersionID = $0 }),
                         options: versions.map { ($0.id, $0.timestamp.formatted()) })
                     Button("Compare with previous version") { comparingVersions = true }.buttonStyle(.dockCompact)
@@ -675,8 +689,8 @@ struct ArtifactsInspectorView: View {
                 .dockCard(padding: 0)
             case .missing:
                 previewPlaceholder(
-                    icon: .warning, title: "File no longer exists",
-                    detail: "It was moved or deleted after the session produced it.")
+                    icon: .warning, title: "File unavailable",
+                    detail: "Herm couldn’t read this file. It may have moved or been deleted.")
             case .binary:
                 previewPlaceholder(
                     icon: fileIcon(for: record.label), title: "No inline preview",
@@ -694,38 +708,38 @@ struct ArtifactsInspectorView: View {
     }
 
     private func previewPlaceholder(icon: Ph, title: String, detail: String?) -> some View {
-        VStack(spacing: 8) {
-            DockIcon(icon)
-                .foregroundStyle(Color.dockSecondaryText)
-            Text(title)
-                .dockFont(.body, weight: .medium)
-                .foregroundStyle(Color.dockPrimaryText)
-            if let detail {
-                Text(detail)
-                    .dockFont(.metadata)
-                    .foregroundStyle(Color.dockSecondaryText)
-                    .multilineTextAlignment(.center)
+        HStack(alignment: .top, spacing: DockSpacing.control) {
+            DockIcon(icon, size: 14, color: .dockSecondaryText)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DockSpacing.micro) {
+                Text(title)
+                    .dockFont(.body, weight: .semibold)
+                    .foregroundStyle(Color.dockPrimaryText)
                     .lineLimit(3)
                     .truncationMode(.middle)
+                if let detail {
+                    Text(detail)
+                        .dockFont(.body)
+                        .foregroundStyle(Color.dockSecondaryText)
+                        .lineLimit(3)
+                        .truncationMode(.middle)
+                }
             }
         }
-        .dockPadding(20)
-        .frame(maxWidth: .infinity, minHeight: 180)
-        .background(
-            RoundedRectangle(cornerRadius: DockLayout.paneRadius, style: .continuous).dockSurfaceFill(
-                Color.dockSurface2))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dockCard(padding: DockSpacing.group)
     }
 
+    @ViewBuilder
     private func detailActions(_ record: ArtifactRecord) -> some View {
-        HStack(spacing: 8) {
-            if let bookmark = record.unavailableBookmark {
-                Button("Remove saved reference") {
-                    savedTools.toggle(bookmark)
-                    refreshID += 1
-                }.buttonStyle(.dockSecondary)
-            } else if record.generated == nil {
-                Button(savedTools.isSaved(record) ? "Unsave" : "Save") { savedTools.toggleResource(record) }
-                    .buttonStyle(.dockCompact)
+        if let bookmark = record.unavailableBookmark {
+            Button("Remove saved reference") {
+                savedTools.toggle(bookmark)
+                refreshID += 1
+            }
+            .buttonStyle(.dockSecondary)
+        } else if record.generated == nil {
+            HStack(spacing: DockSpacing.control) {
                 Button {
                     open(record)
                 } label: {
@@ -741,25 +755,19 @@ struct ArtifactsInspectorView: View {
                     color: .dockPrimaryText
                 )
                 .buttonStyle(.dockSecondary)
-                if isLocalFile(record) {
-                    Button {
-                        reveal(record.value)
-                    } label: {
-                        DockIconLabel("Reveal in Finder", icon: .folderOpen)
+                DockMenu {
+                    Button(savedTools.isSaved(record) ? "Unsave" : "Save") { savedTools.toggleResource(record) }
+                    if isLocalFile(record) {
+                        Button("Reveal in Finder", icon: .folderOpen) { reveal(record.value) }
                     }
-                    .buttonStyle(.dockSecondary)
-                }
-            }
-            if let session = sourceSession(for: record) {
-                Button {
-                    openSession(session)
                 } label: {
-                    DockIconLabel("Open session", icon: .chatCircle)
+                    DockIconButtonLabel(icon: .dotsThree)
                 }
-                .buttonStyle(.dockSecondary)
+                .help("More artifact actions")
+                .accessibilityLabel("More artifact actions")
             }
+            .lineLimit(1)
         }
-        .controlSize(.small)
     }
 
     private func sourceSession(for record: ArtifactRecord) -> HermesSession? {
@@ -1144,6 +1152,8 @@ struct ArtifactsInspectorView: View {
             } label: {
                 DockIcon(.caretLeft)
             }
+            .accessibilityLabel("Previous page")
+            .help("Previous page")
             .disabled(current <= 1)
             Text("Page \(current) of \(total)")
                 .dockFont(.compactStatus, weight: .regular, design: .monospaced)
@@ -1153,6 +1163,8 @@ struct ArtifactsInspectorView: View {
             } label: {
                 DockIcon(.caretRight)
             }
+            .accessibilityLabel("Next page")
+            .help("Next page")
             .disabled(current >= total)
         }
         .buttonStyle(.dockCompact)

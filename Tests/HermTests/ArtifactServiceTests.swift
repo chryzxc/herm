@@ -18,6 +18,16 @@ struct ArtifactServiceTests {
         #expect(ArtifactSelectionPresentation.reconciledID(current: nil, visibleIDs: []) == nil)
     }
 
+    @Test func detailFallsBackToParentWhenOldVersionDisappears() {
+        let parent = ArtifactRecord(value: "/tmp/latest.txt", sessionID: "s1", sessionTitle: "Report", timestamp: .now)
+        let older = ArtifactRecord(value: "/tmp/older.txt", sessionID: "s1", sessionTitle: "Report", timestamp: .now)
+        for (records, expected) in [([parent, older], older.id), ([parent], parent.id), ([], nil)] {
+            let selected = ArtifactSelectionPresentation.detailRecord(
+                artifactID: parent.id, versionID: older.id, records: records)
+            #expect(selected?.id == expected)
+        }
+    }
+
     @Test func artifactActionsExposeContextAwareLocalFileAndSessionCapabilities() {
         let file = ArtifactRecord(value: "/tmp/report.pdf", sessionID: "s1", sessionTitle: "Report", timestamp: .now)
         let link = ArtifactRecord(
