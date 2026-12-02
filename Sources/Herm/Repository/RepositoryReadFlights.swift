@@ -32,9 +32,15 @@ actor RepositoryReadFlights<Key: Hashable & Sendable, Value: Sendable> {
 
     private var entries: [Key: Entry] = [:]
 
-    func read(key: Key, fresh: Bool = false, load: @escaping @Sendable () async -> Value) async -> Value {
+    func read(
+        key: Key, fresh: Bool = false, onJoin: (@Sendable () -> Void)? = nil,
+        load: @escaping @Sendable () async -> Value
+    ) async -> Value {
         let previous = entries[key]
-        if !fresh, let previous { return await previous.task.value }
+        if !fresh, let previous {
+            onJoin?()
+            return await previous.task.value
+        }
         let id = UUID()
         let task = Task.detached {
             if let previous { _ = await previous.task.value }
