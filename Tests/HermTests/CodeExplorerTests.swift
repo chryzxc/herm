@@ -7,6 +7,23 @@ import Testing
 
 @MainActor
 struct CodeExplorerTests {
+    @Test func highlightPagesPreserveOverlappingTokenOrderAcrossUtf16Boundaries() {
+        let edge = CodeHighlightPage.length
+        let pages = CodeHighlightPage.pages(
+            length: edge + 8,
+            tokens: [
+                (NSRange(location: edge - 3, length: 8), .string),
+                (NSRange(location: edge - 1, length: 3), .comment),
+            ])
+        #expect(pages.map(\.range) == [NSRange(location: 0, length: edge), NSRange(location: edge, length: 8)])
+        #expect(pages.allSatisfy { $0.tokens.map(\.1) == [.string, .comment] })
+        #expect(
+            pages[0].tokens.map(\.0) == [
+                NSRange(location: edge - 3, length: 3), NSRange(location: edge - 1, length: 1),
+            ])
+        #expect(pages[1].tokens.map(\.0) == [NSRange(location: edge, length: 5), NSRange(location: edge, length: 2)])
+    }
+
     @Test func explorerReusesVisibleTreeUntilInputsChange() {
         let cache = ExplorerVisibleTree()
         let entries = [
@@ -14,20 +31,21 @@ struct CodeExplorerTests {
             ProjectFileEntry(path: "Sources/a.swift", depth: 1, isDirectory: false),
             ProjectFileEntry(path: "readme.md", depth: 0, isDirectory: false),
         ]
-        let initial = cache.resolve(entries: entries, expanded: [], query: "")
+        let index = ExplorerTreeIndex(entries)
+        let initial = cache.resolve(index: index, expanded: [], query: "")
         #expect(initial.entries.map(\.path) == ["Sources", "readme.md"])
         #expect(initial.fileCount == 1)
         #expect(initial.firstFile?.path == "readme.md")
-        _ = cache.resolve(entries: entries, expanded: [], query: " ")
+        _ = cache.resolve(index: index, expanded: [], query: " ")
         #expect(cache.buildCount == 1)
-        let expanded = cache.resolve(entries: entries, expanded: ["Sources"], query: "")
+        let expanded = cache.resolve(index: index, expanded: ["Sources"], query: "")
         #expect(expanded.entries.map(\.path) == entries.map(\.path))
         #expect(expanded.fileCount == 2)
-        let filtered = cache.resolve(entries: entries, expanded: [], query: " A.SWIFT ")
+        let filtered = cache.resolve(index: index, expanded: [], query: " A.SWIFT ")
         #expect(filtered.entries.map(\.path) == ["Sources", "Sources/a.swift"])
         #expect(filtered.firstFile?.path == "Sources/a.swift")
         let extra = ProjectFileEntry(path: "b", depth: 0, isDirectory: false)
-        _ = cache.resolve(entries: entries + [extra], expanded: [], query: "a.swift")
+        _ = cache.resolve(index: ExplorerTreeIndex(entries + [extra]), expanded: [], query: "a.swift")
         #expect(cache.buildCount == 4)
     }
 

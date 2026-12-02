@@ -1,5 +1,43 @@
 import Foundation
 
+/// Constructed beside directory sorting so the first search can use the same index as later searches.
+final class ExplorerTreeIndex: Sendable {
+    static let empty = ExplorerTreeIndex([])
+    struct IndexedPath: Sendable {
+        let filename: String
+        let parent: Int
+    }
+    let entries: [ProjectFileEntry]
+    let paths: [IndexedPath]
+    let ancestors: [[String]]
+
+    init(_ entries: [ProjectFileEntry]) {
+        self.entries = entries
+        var index: [IndexedPath] = []
+        var ancestors: [[String]] = [[]]
+        var parents = ["": 0]
+        index.reserveCapacity(entries.count)
+        for entry in entries {
+            let path = entry.path
+            let slash = path.lastIndex(of: "/")
+            let parent = slash.map { String(path[..<$0]) } ?? ""
+            let filename = slash.map { String(path[path.index(after: $0)...]) } ?? path
+            let id: Int
+            if let existing = parents[parent] {
+                id = existing
+            } else {
+                id = ancestors.count
+                parents[parent] = id
+                let parts = parent.split(separator: "/")
+                ancestors.append(parts.indices.map { parts[...$0].joined(separator: "/") })
+            }
+            index.append(IndexedPath(filename: filename.lowercased(), parent: id))
+        }
+        self.paths = index
+        self.ancestors = ancestors
+    }
+}
+
 /// A view-local cache of the explorer's filtered and disclosed rows.
 @MainActor
 final class ExplorerVisibleTree {
@@ -9,43 +47,41 @@ final class ExplorerVisibleTree {
         let firstFile: ProjectFileEntry?
     }
 
-    private var previousEntries: [ProjectFileEntry]?
+    private var previousIndex: ExplorerTreeIndex?
     private var previousExpanded: Set<String> = []
     private var previousQuery = ""
     private var previousResult: Result?
     private(set) var buildCount = 0
 
-    func resolve(entries: [ProjectFileEntry], expanded: Set<String>, query: String) -> Result {
+    func resolve(index: ExplorerTreeIndex, expanded: Set<String>, query: String) -> Result {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if previousEntries == entries, previousExpanded == expanded, previousQuery == query, let previousResult {
+        if previousIndex === index, previousExpanded == expanded, previousQuery == query, let previousResult {
             return previousResult
         }
+        previousIndex = index
+        let entries = index.entries
+        let ancestors = index.ancestors
+        let paths = index.paths
         let visible: [ProjectFileEntry]
-        if !query.isEmpty {
-            var paths = Set<String>()
-            for entry in entries where !entry.isDirectory {
-                let name = entry.path.split(separator: "/").last.map(String.init) ?? entry.path
-                guard name.lowercased().contains(query) else { continue }
-                paths.insert(entry.path)
-                let components = entry.path.split(separator: "/").map(String.init)
-                for index in 0..<max(0, components.count - 1) {
-                    paths.insert(components[...index].joined(separator: "/"))
-                }
-            }
-            visible = entries.filter { paths.contains($0.path) }
+        if query.isEmpty {
+            let open = ancestors.map { $0.allSatisfy(expanded.contains) }
+            visible = entries.indices.compactMap { open[paths[$0].parent] ? entries[$0] : nil }
         } else {
-            visible = entries.filter { entry in
-                let components = entry.path.split(separator: "/").map(String.init)
-                for index in 0..<max(0, components.count - 1)
-                where !expanded.contains(components[...index].joined(separator: "/")) {
-                    return false
-                }
-                return true
+            var matchingParents = Set<Int>()
+            var matches = [Bool](repeating: false, count: entries.count)
+            for i in entries.indices where !entries[i].isDirectory && paths[i].filename.contains(query) {
+                matches[i] = true
+                matchingParents.insert(paths[i].parent)
+            }
+            var directories = Set<String>()
+            for parent in matchingParents { directories.formUnion(ancestors[parent]) }
+            visible = entries.indices.compactMap { i in
+                matches[i] || (entries[i].isDirectory && directories.contains(entries[i].path)) ? entries[i] : nil
             }
         }
-        let files = visible.filter { !$0.isDirectory }
-        let result = Result(entries: visible, fileCount: files.count, firstFile: files.first)
-        previousEntries = entries
+        let result = Result(
+            entries: visible, fileCount: visible.count { !$0.isDirectory }, firstFile: visible.first { !$0.isDirectory }
+        )
         previousExpanded = expanded
         previousQuery = query
         previousResult = result

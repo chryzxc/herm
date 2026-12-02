@@ -21,7 +21,7 @@ struct SessionFilesView: View {
 
     @State private var usedInitialGatewayDirectory = false
     @Environment(\.chatContextRouter) private var contextRouter
-    @State private var entries: [ProjectFileEntry] = []
+    @State private var fileIndex = ExplorerTreeIndex.empty
     @State private var gitStatus: [String: RepositoryFileStatus] = [:]
     @State private var gitFolderStatus: [String: RepositoryFileStatus] = [:]
     @State private var expandedDirectories = Set<String>()
@@ -120,7 +120,7 @@ struct SessionFilesView: View {
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if isLoading, entries.isEmpty {
+                    if isLoading, fileIndex.entries.isEmpty {
                         HStack(spacing: 7) {
                             DockLoadingIndicator().controlSize(.small)
                             Text("Loading files…")
@@ -128,7 +128,7 @@ struct SessionFilesView: View {
                         .dockFont(.body)
                         .foregroundStyle(Color.dockMetadataText)
                         .dockPadding(12)
-                    } else if entries.isEmpty {
+                    } else if fileIndex.entries.isEmpty {
                         empty(
                             .folder, "No files to show",
                             gateway != nil || showsGeneratedFiles
@@ -400,7 +400,7 @@ struct SessionFilesView: View {
     }
 
     private var visibleTreeResult: ExplorerVisibleTree.Result {
-        visibleTree.resolve(entries: entries, expanded: expandedDirectories, query: filterText)
+        visibleTree.resolve(index: fileIndex, expanded: expandedDirectories, query: filterText)
     }
 
     /// Folders before files at every level, each group in Finder order.
@@ -471,15 +471,15 @@ struct SessionFilesView: View {
     private func mergeChildren(_ children: [ProjectFileEntry]) async {
         guard !children.isEmpty else { return }
         while !Task.isCancelled {
-            let current = entries
-            let merged = await Task.detached(priority: .utility) { () -> [ProjectFileEntry]? in
-                var known = Set(current.map(\.id))
+            let current = fileIndex
+            let merged = await Task.detached(priority: .utility) { () -> ExplorerTreeIndex? in
+                var known = Set(current.entries.map(\.id))
                 let missing = children.filter { known.insert($0.id).inserted }
-                return missing.isEmpty ? nil : Self.foldersFirst(current + missing)
+                return missing.isEmpty ? nil : ExplorerTreeIndex(Self.foldersFirst(current.entries + missing))
             }.value
             guard !Task.isCancelled else { return }
-            guard entries == current else { continue }
-            if let merged { entries = merged }
+            guard fileIndex === current else { continue }
+            if let merged { fileIndex = merged }
             return
         }
     }
@@ -524,7 +524,7 @@ struct SessionFilesView: View {
 
     private func reload(resetDisclosure: Bool) async {
         guard let projectPath else {
-            entries = []
+            fileIndex = .empty
             return
         }
         isLoading = true
@@ -540,9 +540,11 @@ struct SessionFilesView: View {
         } else {
             initial = await RepositoryService.projectFiles(path: projectPath, includeGenerated: includeGenerated)
         }
-        let sorted = await Task.detached(priority: .utility) { initial.map(Self.foldersFirst) }.value
+        let sorted = await Task.detached(priority: .utility) {
+            initial.map { ExplorerTreeIndex(Self.foldersFirst($0)) }
+        }.value
         guard !Task.isCancelled, showsGeneratedFiles == includeGenerated else { return }
-        if let sorted { entries = sorted }
+        if let sorted { fileIndex = sorted }
         if resetDisclosure { expandedDirectories.removeAll() }
         isLoading = false
         var restored: [ProjectFileEntry] = []

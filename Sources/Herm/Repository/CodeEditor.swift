@@ -66,6 +66,7 @@ final class CodeEditorContainerView: NSView {
     private var lastFindRequest = 0
     private var themeRevision: Int?
     private var highlightTask: Task<Void, Never>?
+    private var highlightedPages: [Int: CodeHighlightPage] = [:]
     private var observers: [NSObjectProtocol] = []
 
     override var isFlipped: Bool { true }
@@ -118,6 +119,24 @@ final class CodeEditorContainerView: NSView {
         scheduleHighlight()
 
         let center = NotificationCenter.default
+        if let storage = textView.textStorage {
+            observers.append(
+                center.addObserver(forName: NSTextStorage.didProcessEditingNotification, object: storage, queue: .main)
+                {
+                    [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let storage = self.textView.textStorage,
+                            storage.editedMask.contains(.editedCharacters)
+                        else { return }
+                        self.highlightTask?.cancel()
+                        let edit = storage.editedRange
+                        self.highlightedPages = self.highlightedPages.filter { _, page in
+                            NSMaxRange(page.range) <= edit.location
+                                || (storage.changeInLength == 0 && page.range.location >= NSMaxRange(edit))
+                        }
+                    }
+                })
+        }
         observers.append(
             center.addObserver(forName: NSText.didChangeNotification, object: textView, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.textDidChange() }
@@ -152,6 +171,7 @@ final class CodeEditorContainerView: NSView {
     func setTextScale(_ scale: CGFloat) {
         let font = NSFont.monospacedSystemFont(ofSize: DockTypography.size(.code, scale: scale), weight: .regular)
         guard textView.font != font else { return }
+        highlightedPages.removeAll()
         textView.font = font
         textView.typingAttributes[.font] = font
         gutter.updateThickness()
@@ -161,6 +181,7 @@ final class CodeEditorContainerView: NSView {
 
     func applyThemeIfNeeded() {
         guard themeRevision != DockThemeRuntime.revision else { return }
+        highlightedPages.removeAll()
         themeRevision = DockThemeRuntime.revision
         textView.backgroundColor = .codeCanvas
         scrollView.backgroundColor = .codeCanvas
@@ -180,6 +201,7 @@ final class CodeEditorContainerView: NSView {
 
     func setText(_ text: String, filePath: String) {
         guard textView.string != text || self.filePath != filePath else { return }
+        highlightedPages.removeAll()
         let selection = textView.selectedRange()
         self.filePath = filePath
         textView.string = text
@@ -242,18 +264,33 @@ final class CodeEditorContainerView: NSView {
             if debounced {
                 do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             }
+            guard let applied = self?.highlightedPages else { return }
             let work = Task.detached(priority: .userInitiated) {
-                CodeTokenizer.tokens(in: source, language: CodeLanguage(path: path))
+                let tokens = CodeTokenizer.tokens(in: source, language: CodeLanguage(path: path))
+                return CodeHighlightPage.pages(length: source.utf16.count, tokens: tokens).filter {
+                    applied[$0.range.location] != $0
+                }
             }
-            let tokens = await withTaskCancellationHandler {
+            let pages = await withTaskCancellationHandler {
                 await work.value
             } onCancel: {
                 work.cancel()
             }
-            guard !Task.isCancelled, let self,
-                self.filePath == path, self.textView.string == source
+            guard !Task.isCancelled, !pages.isEmpty, let view = self?.textView,
+                self?.filePath == path, view.string == source
             else { return }
-            CodeSyntaxHighlighter.apply(to: self.textView, tokens: tokens)
+            // A section of a large file can already be on screen when the worker finishes.
+            let offset = view.characterIndexForInsertion(at: view.visibleRect.origin)
+            let first = pages.firstIndex { NSMaxRange($0.range) > offset } ?? 0
+            for offset in pages.indices {
+                if offset > 0 {
+                    do { try await Task.sleep(for: .milliseconds(8)) } catch { return }
+                }
+                guard let self, !Task.isCancelled else { return }
+                let page = pages[(first + offset) % pages.count]
+                CodeSyntaxHighlighter.apply(to: view, tokens: page.tokens, range: page.range)
+                self.highlightedPages[page.range.location] = page
+            }
         }
     }
 
@@ -638,13 +675,12 @@ final class CodeMenuItem: NSMenuItem {
         return [.font: font, .foregroundColor: NSColor.codeText, .paragraphStyle: paragraph]
     }
 
-    static func apply(to textView: NSTextView, tokens: [(NSRange, CodeToken)]) {
+    static func apply(to textView: NSTextView, tokens: [(NSRange, CodeToken)], range: NSRange? = nil) {
         guard let storage = textView.textStorage else { return }
-        let full = NSRange(location: 0, length: storage.length)
         var attributes = baseAttributes
         attributes[.font] = textView.font ?? font
         storage.beginEditing()
-        storage.setAttributes(attributes, range: full)
+        storage.setAttributes(attributes, range: range ?? NSRange(location: 0, length: storage.length))
         for (range, token) in tokens {
             storage.addAttribute(.foregroundColor, value: token.color, range: range)
         }
