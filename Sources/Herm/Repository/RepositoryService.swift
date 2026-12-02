@@ -1078,15 +1078,16 @@ enum RepositoryService {
 
     static func worktreeRegistration(
         path: String, fresh: Bool = false,
+        onJoin: (@Sendable () -> Void)? = nil,
         runner: @escaping RepositoryWorktreeDiscovery.Runner = { path, arguments in
             await RepositoryService.runGit(path: path, arguments: arguments)
         }
     ) async -> (isGit: Bool, listing: [RepositoryWorktreeSummary]?) {
         let checkout = URL(fileURLWithPath: path).standardizedFileURL.path
-        let (isGit, output) = await checkoutRegistrationReads.read(key: checkout, fresh: fresh) {
+        let (isGit, output) = await checkoutRegistrationReads.read(key: checkout, fresh: fresh, onJoin: onJoin) {
             guard let key = await RepositoryWorktreeDiscovery.commonDirectory(path: path, fresh: fresh, runner: runner)
             else { return (false, nil) }
-            let output = await registrationReads.read(key: key, fresh: fresh) {
+            let output = await registrationReads.read(key: key, fresh: fresh, onJoin: onJoin) {
                 let result = await runner(path, ["worktree", "list", "--porcelain", "-z"])
                 return result.exitCode == 0 ? result.output : nil
             }

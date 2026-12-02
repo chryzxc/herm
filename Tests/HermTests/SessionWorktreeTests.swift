@@ -102,14 +102,25 @@ extension SessionWorktreeTests {
     @Test func overlappingRegistrationsSharePendingListing() async {
         let gate = RegistrationTestGate()
         let base = "/registration-\(UUID())"
-        let runner: RepositoryWorktreeDiscovery.Runner = { path, args in await gate.run(path: path, arguments: args) }
+        let runner: RepositoryWorktreeDiscovery.Runner = { _, args in await gate.run(arguments: args) }
         let first = Task { await RepositoryService.worktreeRegistration(path: base, runner: runner) }
         await gate.waitForListing()
-        let same = Task { await RepositoryService.worktreeRegistration(path: base, runner: runner) }
-        let linked = Task { await RepositoryService.worktreeRegistration(path: base + "-linked", runner: runner) }
-        await gate.waitForLinkedProbe()
+        let (joins, signal) = AsyncStream<Void>.makeStream()
+        let onJoin: @Sendable () -> Void = { signal.yield(()) }
+        async let same = RepositoryService.worktreeRegistration(path: base, onJoin: onJoin, runner: runner)
+        async let linked = RepositoryService.worktreeRegistration(
+            path: base + "-linked", onJoin: onJoin, runner: runner)
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(3))
+            signal.finish()
+        }
+        var joined = 0
+        for await _ in joins.prefix(2) { joined += 1 }
+        timeout.cancel()
+        signal.finish()
         await gate.release()
-        let results = await (first.value, same.value, linked.value)
+        let results = await (first.value, same, linked)
+        #expect(joined == 2)
         #expect(results.0.listing?.count == 1 && results.1.listing?.count == 1 && results.2.listing?.count == 1)
         let counts = await gate.counts()
         #expect(counts.probes == 2)
@@ -241,20 +252,13 @@ private actor RepositoryFlightTestCounter {
 private actor RegistrationTestGate {
     private var probes = 0
     private var listings = 0
-    private var linkedStarted = false
     private var released = false
     private var listingWaiter: CheckedContinuation<Void, Never>?
-    private var linkedWaiter: CheckedContinuation<Void, Never>?
     private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
 
-    func run(path: String, arguments: [String]) async -> (output: String, exitCode: Int32) {
+    func run(arguments: [String]) async -> (output: String, exitCode: Int32) {
         if arguments.first == "rev-parse" {
             probes += 1
-            if path.hasSuffix("-linked") {
-                linkedStarted = true
-                linkedWaiter?.resume()
-                linkedWaiter = nil
-            }
             return ("/common-registration-fixture", 0)
         }
         listings += 1
@@ -266,9 +270,6 @@ private actor RegistrationTestGate {
 
     func waitForListing() async {
         if listings == 0 { await withCheckedContinuation { listingWaiter = $0 } }
-    }
-    func waitForLinkedProbe() async {
-        if !linkedStarted { await withCheckedContinuation { linkedWaiter = $0 } }
     }
     func release() {
         released = true
