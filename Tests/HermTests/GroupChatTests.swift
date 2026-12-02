@@ -297,30 +297,22 @@ struct GroupChatTests {
 
     @Test func attachFileActionOpensNativePickerAndCancelsWithoutUploading() async throws {
         let app = NSApplication.shared
-        // The panel dismisses by posting an AppKit event. SwiftPM's outer run
-        // loop can return before the next test unless AppKit dispatches that event.
-        let startsEventLoop = !app.isRunning
-        if startsEventLoop {
+        // Dismissing the picker can stop its current run loop. Give it a nested
+        // loop so SwiftPM keeps running and the application's launch state stays intact.
+        var pickerFinished = false
+        if !app.isRunning {
             await withCheckedContinuation { (started: CheckedContinuation<Void, Never>) in
                 RunLoop.main.perform {
                     MainActor.assumeIsolated {
                         started.resume()
-                        app.run()
+                        while !pickerFinished {
+                            CFRunLoopRunInMode(.defaultMode, 1, true)
+                        }
                     }
                 }
             }
         }
-        defer {
-            if startsEventLoop {
-                app.stop(nil)
-                if let wake = NSEvent.otherEvent(
-                    with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
-                    windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0)
-                {
-                    app.postEvent(wake, atStart: true)
-                }
-            }
-        }
+        defer { pickerFinished = true }
         let accessibility = app.value(forKey: "accessibilityEnhancedUserInterface")
         app.setValue(true, forKey: "accessibilityEnhancedUserInterface")
         defer { app.setValue(accessibility, forKey: "accessibilityEnhancedUserInterface") }
