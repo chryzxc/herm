@@ -297,6 +297,30 @@ struct GroupChatTests {
 
     @Test func attachFileActionOpensNativePickerAndCancelsWithoutUploading() async throws {
         let app = NSApplication.shared
+        // The panel dismisses by posting an AppKit event. SwiftPM's outer run
+        // loop can return before the next test unless AppKit dispatches that event.
+        let startsEventLoop = !app.isRunning
+        if startsEventLoop {
+            await withCheckedContinuation { (started: CheckedContinuation<Void, Never>) in
+                RunLoop.main.perform {
+                    MainActor.assumeIsolated {
+                        started.resume()
+                        app.run()
+                    }
+                }
+            }
+        }
+        defer {
+            if startsEventLoop {
+                app.stop(nil)
+                if let wake = NSEvent.otherEvent(
+                    with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0)
+                {
+                    app.postEvent(wake, atStart: true)
+                }
+            }
+        }
         let accessibility = app.value(forKey: "accessibilityEnhancedUserInterface")
         app.setValue(true, forKey: "accessibilityEnhancedUserInterface")
         defer { app.setValue(accessibility, forKey: "accessibilityEnhancedUserInterface") }
@@ -339,8 +363,7 @@ struct GroupChatTests {
         }
         let picker = try #require(panel)
         #expect(picker.allowsMultipleSelection)
-        let parent = try #require(picker.sheetParent)
-        parent.endSheet(picker, returnCode: .cancel)
+        picker.cancel(nil)
         for _ in 0..<200 where picker.isVisible { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!picker.isVisible)
         #expect(client.uploaded == nil)
