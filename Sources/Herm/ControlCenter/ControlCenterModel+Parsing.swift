@@ -746,7 +746,8 @@ extension ControlCenterModel {
             updatedAt: updatedAt,
             windows: unique,
             safeDetail: boundedQuotaText(result["safe_detail"]),
-            hermesCredential: hermesPooledCredential(result["hermes_credential"])
+            hermesCredential: hermesPooledCredential(result["hermes_credential"]),
+            usesExternalCredentials: result["uses_external_credentials"] as? Bool == true
         )
     }
 

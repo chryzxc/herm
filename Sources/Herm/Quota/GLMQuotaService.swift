@@ -3,16 +3,16 @@ import Foundation
 /// Reads Z.ai/GLM Coding Plan quota from the provider subscription monitor.
 enum GLMQuotaService {
     private static let usageURL = URL(string: "https://api.z.ai/api/monitor/usage/quota/limit")!
+    static let keyLookup = BalanceQuota.KeyLookup(
+        storageKey: "glm", names: ["GLM_API_KEY", "ZAI_API_KEY", "Z_AI_API_KEY"], aliases: ["ZHIPUAI_API_KEY"])
 
     static func read() async throws -> [String: Any] {
-        guard let key = loadAPIKey() else {
-            throw GLMQuotaError.unavailable("No Z.ai/GLM Coding Plan API key was found.")
-        }
+        guard let credential = try keyLookup.resolve(fileKey: { try loadExternalKey() }) else { return [:] }
         let object: [String: Any]
         switch await QuotaHTTP.getJSON(
             url: usageURL,
             headers: [
-                "Authorization": key
+                "Authorization": credential.key
             ])
         {
         case .success(let value): object = value
@@ -27,46 +27,19 @@ enum GLMQuotaService {
         guard let windows = normalized["windows"] as? [[String: Any]], !windows.isEmpty else {
             throw GLMQuotaError.unavailable("No active GLM Coding Plan quota was returned.")
         }
-        return normalized
+        return credential.markingSource(in: normalized)
     }
 
-    private static func loadAPIKey() -> String? {
-        // Includes the key Settings → Providers saves into Hermes' .env.
-        if let key = BalanceQuota.apiKey(
-            storageKey: "glm", envNames: ["ZAI_API_KEY", "GLM_API_KEY", "ZHIPUAI_API_KEY"])
-        {
-            return key
-        }
-        let environment = ProcessInfo.processInfo.environment
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let dataHome =
-            environment["XDG_DATA_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? home.appendingPathComponent(".local/share", isDirectory: true)
-        let candidates = [
-            dataHome.appendingPathComponent("opencode/auth.json"),
-            home.appendingPathComponent(".config/opencode/auth.json"),
-            home.appendingPathComponent(".config/openusage/zai.json"),
-            home.appendingPathComponent(".config/zai/key.json"),
-        ]
-        for file in candidates {
-            guard let data = try? Data(contentsOf: file),
-                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            else { continue }
-            for provider in ["zai-coding-plan", "zhipu-coding-plan", "zai", "glm"] {
-                if let entry = json[provider] as? [String: Any],
-                    let key = (entry["key"] as? String ?? entry["apiKey"] as? String)?.trimmingCharacters(
-                        in: .whitespacesAndNewlines), !key.isEmpty
-                {
-                    return key
-                }
-            }
-            if let key = (json["key"] as? String ?? json["apiKey"] as? String)?.trimmingCharacters(
-                in: .whitespacesAndNewlines), !key.isEmpty
-            {
-                return key
-            }
-        }
-        return nil
+    static func loadExternalKey(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) throws -> String? {
+        let providers = ["zai-coding-plan", "zhipu-coding-plan", "zai", "glm"]
+        let openCode = BalanceQuota.openCodeAuthFiles(home: home, dataHome: environment["XDG_DATA_HOME"])
+        let standalone = [".config/openusage/zai.json", ".config/zai/key.json"].map { home.appendingPathComponent($0) }
+        return try BalanceQuota.externalFileKey(
+            files: openCode.map { ($0, providers) } + standalone.flatMap { [($0, providers), ($0, [])] },
+            fields: ["key", "apiKey"])
     }
 
     static func normalize(_ object: [String: Any], now: Date = .now) -> [String: Any] {

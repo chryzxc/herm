@@ -88,7 +88,7 @@ enum QuotaProviderCatalog {
         website: URL(string: "https://platform.moonshot.ai"),
         connect: .apiKey(
             instruction:
-                "Paste your Moonshot platform API key, or leave it to Hermes' MOONSHOT_API_KEY / KIMI_API_KEY. It is stored in Herm's own provider config and used only to read the balance.",
+                "Paste your Moonshot platform API key, or use an existing KIMI_API_KEY or MOONSHOT_API_KEY to read the balance.",
             storageKey: "kimi"
         )
     )

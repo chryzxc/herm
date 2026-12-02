@@ -25,6 +25,7 @@ enum HermesRemoteProviderService {
         var retainPrefixes: [String] = []
         var missingUsagePrefixes: [String] = []
         var missingUsageProviders: Set<String> = []
+        var disconnectedSlugs: Set<String> = []
         var malformed = false
     }
 
@@ -42,9 +43,11 @@ enum HermesRemoteProviderService {
             guard let slug = row["slug"] as? String, !slug.isEmpty else { throw invalidCatalog() }
             guard let mapped = QuotaWorkspacePresentation.quotaProviderID(for: slug) else { continue }
             let quotaID = mapped == "codex" ? "codex-hermes" : mapped
-            let prefix =
-                "\(quotaID)-backend-\(Data(profileName(profile).utf8).base64EncodedString())."
-                + "\(Data(slug.utf8).base64EncodedString())."
+            if row["authenticated"] as? Bool == false {
+                output.disconnectedSlugs.insert(slug)
+                continue
+            }
+            let prefix = snapshotPrefix(quotaID, profile: profile, slug: slug)
             guard let rawUsage = row["usage"] else {
                 output.missingUsagePrefixes.append(prefix)
                 output.missingUsageProviders.insert(quotaID)
@@ -96,7 +99,9 @@ enum HermesRemoteProviderService {
         guard let providers = result["providers"] as? [[String: Any]] else { throw invalidCatalog() }
         for row in providers {
             guard let slug = row["slug"] as? String, !slug.isEmpty else { throw invalidCatalog() }
-            guard QuotaWorkspacePresentation.quotaProviderID(for: slug) != nil else { continue }
+            guard QuotaWorkspacePresentation.quotaProviderID(for: slug) != nil,
+                row["authenticated"] as? Bool != false
+            else { continue }
             guard let raw = row["usage"] else { throw invalidCatalog() }
             guard let usage = raw as? [String: Any] else { throw invalidCatalog() }
             if let rawAccounts = usage["accounts"] {
@@ -142,6 +147,7 @@ enum HermesRemoteProviderService {
         var seen = Set<String>()
         for row in providers {
             guard let slug = row["slug"] as? String, !slug.isEmpty,
+                row["authenticated"] as? Bool != false,
                 let usage = row["usage"] as? [String: Any],
                 let mappedID = QuotaWorkspacePresentation.quotaProviderID(for: slug)
             else { continue }
@@ -176,10 +182,20 @@ enum HermesRemoteProviderService {
         return snapshots
     }
 
+    static func balanceSnapshotID(profile: String?) -> String {
+        snapshotID("openrouter", profile: profile, slug: "openrouter-balance", account: nil)
+    }
+
+    static func snapshotPrefix(_ quotaID: String, profile: String?, slug: String) -> String {
+        let profilePart = Data(profileName(profile).utf8).base64EncodedString()
+        let slugPart = Data(slug.utf8).base64EncodedString()
+        return "\(quotaID)-backend-\(profilePart).\(slugPart)."
+    }
+
     static func snapshotID(_ quotaID: String, profile: String?, slug: String, account: String?) -> String {
-        let parts = [profileName(profile), slug, account == nil ? "singleton" : "account", account ?? ""]
-        let encoded = parts.map { Data($0.utf8).base64EncodedString() }.joined(separator: ".")
-        return "\(quotaID)-backend-\(encoded)"
+        let kind = Data((account == nil ? "singleton" : "account").utf8).base64EncodedString()
+        return snapshotPrefix(quotaID, profile: profile, slug: slug)
+            + kind + "." + Data((account ?? "").utf8).base64EncodedString()
     }
 
     private static func parseWindows(_ raw: Any?) -> [ProviderQuotaWindow] {

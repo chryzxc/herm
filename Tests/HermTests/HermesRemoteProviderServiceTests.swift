@@ -30,6 +30,23 @@ struct HermesRemoteProviderServiceTests {
         #expect(read.snapshots.isEmpty)
     }
 
+    @Test func disconnectedProvidersNeitherPublishNorRetainQuota() throws {
+        let payload: [String: Any] = [
+            "providers": [
+                ["slug": "openrouter", "authenticated": false],
+                [
+                    "slug": "openai-codex", "authenticated": false,
+                    "usage": ["windows": [["label": "Week", "used_percent": 25]]],
+                ],
+            ]
+        ]
+        let read = try HermesRemoteProviderService.partial(payload, profile: nil)
+        #expect(read.disconnectedSlugs == ["openrouter", "openai-codex"])
+        #expect(read.snapshots.isEmpty)
+        #expect(read.missingUsagePrefixes.isEmpty)
+        #expect(HermesRemoteProviderService.snapshots(from: payload, profile: nil, now: .now).isEmpty)
+    }
+
     @Test func partialReadKeepsMalformedAccountAndPublishesValidSibling() throws {
         let result: [String: Any] = [
             "providers": [

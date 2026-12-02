@@ -3,24 +3,92 @@ import Foundation
 /// Pay-as-you-go API providers report an account balance instead of rolling
 /// windows, so their snapshots carry the balance as text, not a percentage.
 enum BalanceQuota {
-    /// Herm's own pasted key first, then the process environment, then the
-    /// key Hermes itself reads from `$HERMES_HOME/.env` (Local backend only).
-    static func apiKey(storageKey: String, envNames: [String]) -> String? {
-        if let stored = ProviderKeyStore().savedKey(storageKey) { return stored }
-        let environment = ProcessInfo.processInfo.environment
-        if let key = envNames.compactMap({ environment[$0]?.trimmingCharacters(in: .whitespacesAndNewlines) }).first(
-            where: { !$0.isEmpty })
-        {
-            return key
+    struct Credential {
+        let key: String
+        let isExternal: Bool
+
+        func markingSource(in snapshot: [String: Any]) -> [String: Any] {
+            guard isExternal else { return snapshot }
+            var snapshot = snapshot
+            snapshot["uses_external_credentials"] = true
+            return snapshot
         }
-        guard GatewayConnectionStore.isLocalBackend else { return nil }
+    }
+
+    struct KeyLookup: Sendable {
+        let storageKey: String
+        let names: [String]
+        var aliases: [String] = []
+        var accepts: @Sendable (String) -> Bool = { _ in true }
+
+        func resolve(
+            store: ProviderKeyStore = .init(), environment: [String: String] = ProcessInfo.processInfo.environment,
+            readsHermesEnvironment: Bool = GatewayConnectionStore.isLocalBackend,
+            fileKey: () throws -> String? = { nil }
+        ) throws -> Credential? {
+            if let key = store.savedKey(storageKey), accepts(key) { return Credential(key: key, isExternal: false) }
+            let config = readsHermesEnvironment ? try hermesEnvironment(environment) : nil
+            if let config, let key = names.lazy.compactMap({ envValue($0, in: config) }).first(where: accepts) {
+                return Credential(key: key, isExternal: false)
+            }
+            if let key = (names + aliases).lazy.compactMap({ nonemptyKey(environment[$0]) }).first(where: accepts) {
+                return Credential(key: key, isExternal: true)
+            }
+            if let config, let key = aliases.lazy.compactMap({ envValue($0, in: config) }).first(where: accepts) {
+                return Credential(key: key, isExternal: true)
+            }
+            if let key = try fileKey(), accepts(key) { return Credential(key: key, isExternal: true) }
+            return nil
+        }
+    }
+
+    private static func hermesEnvironment(_ environment: [String: String]) throws -> String? {
         let root =
             environment["HERMES_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".hermes", isDirectory: true)
-        guard let text = try? String(contentsOf: root.appendingPathComponent(".env"), encoding: .utf8) else {
+        do {
+            return try String(contentsOf: root.appendingPathComponent(".env"), encoding: .utf8)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return nil
+        } catch {
+            throw BalanceQuotaError.unavailable("Hermes provider configuration could not be read.")
         }
-        return envNames.lazy.compactMap { envValue($0, in: text) }.first
+    }
+
+    private static func nonemptyKey(_ value: String?) -> String? {
+        let key = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return key.isEmpty ? nil : key
+    }
+
+    static func openCodeAuthFiles(home: URL, dataHome: String?) -> [URL] {
+        let data =
+            dataHome.map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? home.appendingPathComponent(".local/share", isDirectory: true)
+        return [data, home.appendingPathComponent(".config", isDirectory: true)]
+            .map { $0.appendingPathComponent("opencode/auth.json") }
+    }
+
+    static func externalFileKey(files: [(URL, [String])], fields: [String] = ["key"]) throws -> String? {
+        var unreadable = false
+        for (file, providers) in files {
+            do {
+                let contents = try Data(contentsOf: file)
+                guard let entries = try JSONSerialization.jsonObject(with: contents) as? [String: Any] else {
+                    unreadable = true
+                    continue
+                }
+                let candidates = providers.isEmpty ? [entries] : providers.compactMap { entries[$0] as? [String: Any] }
+                for candidate in candidates {
+                    if let key = fields.lazy.compactMap({ nonemptyKey(candidate[$0] as? String) }).first { return key }
+                }
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                continue
+            } catch {
+                unreadable = true
+            }
+        }
+        if unreadable { throw BalanceQuotaError.unavailable("Local quota account data could not be read.") }
+        return nil
     }
 
     static func envValue(_ name: String, in text: String) -> String? {
@@ -81,13 +149,13 @@ enum BalanceQuotaError: LocalizedError {
 
 /// DeepSeek API balance (`/user/balance`).
 enum DeepSeekQuotaService {
+    static let keyLookup = BalanceQuota.KeyLookup(storageKey: "deepseek", names: ["DEEPSEEK_API_KEY"])
+
     static func read() async throws -> [String: Any] {
-        guard let key = BalanceQuota.apiKey(storageKey: "deepseek", envNames: ["DEEPSEEK_API_KEY"]) else {
-            throw BalanceQuotaError.unavailable("No DeepSeek API key was found.")
-        }
+        guard let credential = try keyLookup.resolve() else { return [:] }
         let object = try await BalanceQuota.fetch(
-            URL(string: "https://api.deepseek.com/user/balance")!, key: key, provider: "DeepSeek")
-        return try BalanceQuota.requireWindows(normalize(object), provider: "DeepSeek")
+            URL(string: "https://api.deepseek.com/user/balance")!, key: credential.key, provider: "DeepSeek")
+        return try credential.markingSource(in: BalanceQuota.requireWindows(normalize(object), provider: "DeepSeek"))
     }
 
     static func normalize(_ object: [String: Any], now: Date = .now) -> [String: Any] {
@@ -120,13 +188,15 @@ enum DeepSeekQuotaService {
 /// Kimi (Moonshot open platform) balance (`/v1/users/me/balance`).
 // ponytail: international platform only; Kimi Code plan keys and api.moonshot.cn accounts aren't read.
 enum KimiQuotaService {
+    static let keyLookup = BalanceQuota.KeyLookup(
+        storageKey: "kimi", names: ["KIMI_API_KEY"], aliases: ["MOONSHOT_API_KEY"],
+        accepts: { !$0.hasPrefix("sk-kimi-") })
+
     static func read() async throws -> [String: Any] {
-        guard let key = BalanceQuota.apiKey(storageKey: "kimi", envNames: ["MOONSHOT_API_KEY", "KIMI_API_KEY"]) else {
-            throw BalanceQuotaError.unavailable("No Kimi API key was found.")
-        }
+        guard let credential = try keyLookup.resolve() else { return [:] }
         let object = try await BalanceQuota.fetch(
-            URL(string: "https://api.moonshot.ai/v1/users/me/balance")!, key: key, provider: "Kimi")
-        return try BalanceQuota.requireWindows(normalize(object), provider: "Kimi")
+            URL(string: "https://api.moonshot.ai/v1/users/me/balance")!, key: credential.key, provider: "Kimi")
+        return try credential.markingSource(in: BalanceQuota.requireWindows(normalize(object), provider: "Kimi"))
     }
 
     static func normalize(_ object: [String: Any], now: Date = .now) -> [String: Any] {
@@ -152,15 +222,17 @@ enum KimiQuotaService {
 /// OpenRouter account credits (`/api/v1/credits`) plus the key's own spend
 /// limit (`/api/v1/key`) when one is set.
 enum OpenRouterQuotaService {
+    static let keyLookup = BalanceQuota.KeyLookup(storageKey: "openrouter", names: ["OPENROUTER_API_KEY"])
+
     static func read() async throws -> [String: Any] {
-        guard let key = BalanceQuota.apiKey(storageKey: "openrouter", envNames: ["OPENROUTER_API_KEY"]) else {
-            throw BalanceQuotaError.unavailable("No OpenRouter API key was found.")
-        }
+        guard let credential = try keyLookup.resolve() else { return [:] }
         let credits = try? await BalanceQuota.fetch(
-            URL(string: "https://openrouter.ai/api/v1/credits")!, key: key, provider: "OpenRouter")
+            URL(string: "https://openrouter.ai/api/v1/credits")!, key: credential.key, provider: "OpenRouter")
         let keyInfo = try await BalanceQuota.fetch(
-            URL(string: "https://openrouter.ai/api/v1/key")!, key: key, provider: "OpenRouter")
-        return try BalanceQuota.requireWindows(normalize(credits: credits, key: keyInfo), provider: "OpenRouter")
+            URL(string: "https://openrouter.ai/api/v1/key")!, key: credential.key, provider: "OpenRouter")
+        let snapshot = try BalanceQuota.requireWindows(
+            normalize(credits: credits, key: keyInfo), provider: "OpenRouter")
+        return credential.markingSource(in: snapshot)
     }
 
     static func normalize(credits: [String: Any]?, key: [String: Any], now: Date = .now) -> [String: Any] {

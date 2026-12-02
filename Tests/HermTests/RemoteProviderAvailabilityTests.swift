@@ -30,20 +30,146 @@ struct RemoteProviderAvailabilityTests {
         }
     }
 
-    @Test(.enabled(if: !GatewayConnectionStore.isLocalBackend))
-    func remoteDisconnectRefreshesWithoutSharingAKey() async throws {
+    @Test(arguments: [false, true])
+    func remoteDisconnectUsesExactProviderAndOnlyClearsQuotaAfterSuccess(fails: Bool) async throws {
         let client = ShareFailureClient()
-        let defaults = UserDefaults(suiteName: "RemoteProviderAvailabilityTests-\(UUID().uuidString)")!
-        let dock = DockModel(defaults: defaults, rpcClient: client)
+        client.disconnectFails = fails
+        let suite = "RemoteProviderAvailabilityTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var gateway = GatewayConnectionSettings()
+        gateway.mode = .remote
+        let dock = DockModel(
+            defaults: defaults, loadArchives: false, rpcClient: client, secondaryGatewaySettings: gateway)
         let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
         control.dockModel = dock
-        let row = HermesProviderRow.rows(from: ["providers": [["slug": "openrouter"]]])[0]
-        try await control.saveHermesProviderKey(nil, row: row)
+        let profile = dock.profileScopeID
+        control.hermesProviderRows = HermesProviderRow.rows(from: [
+            "providers": [["slug": "opencode-go"], ["slug": "opencode-zen"]]
+        ])
+        let snapshots = ["opencode-go", "opencode-zen"].map { slug in
+            ProviderQuotaSnapshot(
+                provider: HermesRemoteProviderService.snapshotID(
+                    "opencode", profile: profile, slug: slug, account: nil),
+                displayName: slug, model: nil, updatedAt: .now, windows: [], safeDetail: nil)
+        }
+        control.reportedProviderQuotas = snapshots
+        control.providerQuotaReaderIDs = Dictionary(
+            uniqueKeysWithValues: snapshots.map { ($0.provider, HermesRemoteProviderService.readerID) })
+        control.providerQuotaFreshness.checkedAt = Dictionary(
+            uniqueKeysWithValues: snapshots.map { ($0.provider, $0.updatedAt) })
+        let row = try #require(control.hermesDisconnectRow(for: snapshots[1]))
+        #expect(row.slug == "opencode-zen")
+        let target = try #require(control.providerDisconnect(for: row))
+
+        if fails {
+            await #expect(throws: URLError.self) { try await control.disconnectHermesProvider(target) }
+        } else {
+            try await control.disconnectHermesProvider(target)
+        }
         #expect(client.disconnected)
+        #expect(client.disconnectedSlug == "opencode-zen")
+        #expect(client.disconnectedProfile == HermesRemoteProviderService.profileName(profile))
         #expect(!client.saved)
-        #expect(client.catalogReads > 0)
         #expect(client.profileReads == 0)
-        #expect(control.providerQuotaReadsInFlight > 0)
+        #expect(control.reportedProviderQuotas == (fails ? snapshots : [snapshots[0]]))
+        #expect((control.providerQuotaFreshness.checkedAt[snapshots[1].provider] != nil) == fails)
+    }
+
+    @Test func openRouterBalanceDisconnectMatchesTheSelectedProfile() {
+        let client = ShareFailureClient()
+        var gateway = GatewayConnectionSettings()
+        gateway.mode = .remote
+        let dock = DockModel(loadArchives: false, rpcClient: client, secondaryGatewaySettings: gateway)
+        defer { dock.shutdown() }
+        dock.profileScopeID = "work"
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        control.dockModel = dock
+        control.hermesProviderRows = HermesProviderRow.rows(from: ["providers": [["slug": "openrouter"]]])
+        func balance(profile: String) -> ProviderQuotaSnapshot {
+            ProviderQuotaSnapshot(
+                provider: HermesRemoteProviderService.balanceSnapshotID(profile: profile), displayName: "OpenRouter",
+                model: nil, updatedAt: .now, windows: [], safeDetail: nil)
+        }
+        let work = balance(profile: "work")
+        let personal = balance(profile: "personal")
+        control.reportedProviderQuotas = [work, personal]
+        control.providerQuotaReaderIDs = [
+            work.provider: HermesRemoteProviderService.balanceReaderID,
+            personal.provider: HermesRemoteProviderService.balanceReaderID,
+        ]
+
+        #expect(control.hermesDisconnectRow(for: work)?.slug == "openrouter")
+        #expect(control.hermesDisconnectRow(for: personal) == nil)
+        control.clearDisconnectedProviderQuota(slug: "openrouter", profile: "work")
+        #expect(control.reportedProviderQuotas == [personal])
+    }
+
+    @Test(arguments: ["profile", "unavailable", "gateway"])
+    func disconnectRejectsAnOutdatedConfirmationBeforeCallingHermes(change: String) async throws {
+        let client = ShareFailureClient()
+        let replacement = ShareFailureClient()
+        let dock = DockModel(loadArchives: false, rpcClient: client)
+        let otherDock = DockModel(loadArchives: false, rpcClient: replacement)
+        defer {
+            dock.shutdown()
+            otherDock.shutdown()
+        }
+        dock.profileScopeID = "original"
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        control.dockModel = dock
+        let row = try #require(HermesProviderRow.rows(from: ["providers": [["slug": "openrouter"]]]).first)
+        let target = try #require(control.providerDisconnect(for: row))
+        switch change {
+        case "profile": dock.profileScopeID = "different"
+        case "unavailable": dock.profileScopeUnavailable = true
+        default:
+            otherDock.profileScopeID = dock.profileScopeID
+            control.dockModel = otherDock
+        }
+
+        await #expect(throws: NSError.self) { try await control.disconnectHermesProvider(target) }
+        #expect(!client.disconnected && !replacement.disconnected)
+    }
+
+    @Test(arguments: [false, true])
+    func localDisconnectKeepsIndependentQuotaCredentials(fromOpenCode: Bool) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ProviderKeyStore(fileURL: directory.appendingPathComponent("providers.json"))
+        if !fromOpenCode {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data(#"{"opencode-go":{"key":"fixture"}}"#.utf8).write(to: store.fileURL)
+            try #require(store.contains("opencode-go"))
+        }
+        let client = ShareFailureClient()
+        var gateway = GatewayConnectionSettings()
+        gateway.mode = .local
+        let dock = DockModel(loadArchives: false, rpcClient: client, secondaryGatewaySettings: gateway)
+        defer { dock.shutdown() }
+        dock.profileScopeID = "work"
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        control.dockModel = dock
+        control.hermesProviderRows = HermesProviderRow.rows(from: [
+            "providers": [["slug": "opencode-go", "authenticated": true]]
+        ])
+        let quota = ProviderQuotaSnapshot(
+            provider: "opencode", displayName: "OpenCode Go", model: nil, updatedAt: .now, windows: [],
+            safeDetail: nil, usesExternalCredentials: fromOpenCode)
+        let pooled = ProviderQuotaSnapshot(
+            provider: "pool-entry", displayName: "Pooled", model: nil, updatedAt: .now, windows: [],
+            safeDetail: nil, hermesCredential: .init(provider: "opencode-go", id: "pool", label: "Pooled", position: 1))
+        control.reportedProviderQuotas = [quota, pooled]
+        let settingsRow = try #require(control.hermesProviderRows?.first)
+        #expect(control.providerDisconnect(for: settingsRow) != nil)
+        #expect(control.hermesDisconnectRow(for: quota) == nil)
+        control.clearDisconnectedProviderQuota(slug: "opencode-go", profile: dock.profileScopeID, keyStore: store)
+
+        #expect(store.contains("opencode-go") == !fromOpenCode)
+        #expect(control.reportedProviderQuotas == [quota])
+        let card = try #require(control.providerQuotas.first)
+        #expect(control.isQuotaOnly(card) == fromOpenCode)
+        #expect(control.hermesDisconnectRow(for: card) == nil)
     }
 
     @Test func malformedBackendUsageRetainsReadingAndFreshness() async {
@@ -240,6 +366,9 @@ private final class ShareFailureClient: HermesRPCClientProtocol {
     var onEvent: ((String, [String: Any]) -> Void)?
     var saved = false
     var disconnected = false
+    var disconnectedSlug: String?
+    var disconnectedProfile: String?
+    var disconnectFails = false
     var catalogReads = 0
     var profileReads = 0
     func connect() async throws {}
@@ -252,6 +381,9 @@ private final class ShareFailureClient: HermesRPCClientProtocol {
         }
         if method == HermesFeatureIDs.ID.modelDisconnect.rawValue {
             disconnected = true
+            disconnectedSlug = params["slug"] as? String
+            disconnectedProfile = params["profile"] as? String
+            if disconnectFails { throw URLError(.cannotConnectToHost) }
             return [:]
         }
         if method == HermesFeatureIDs.ID.profilesList.rawValue {

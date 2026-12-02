@@ -65,7 +65,7 @@ struct ProvidersSettingsView: View {
     @State private var actionError: [String: String] = [:]
     @State private var actionSuccess: [String: String] = [:]
     @State private var addingAccountFor: String?
-    @State private var confirmingDisconnect: HermesProviderRow?
+    @State private var confirmingDisconnect: ControlCenterModel.ProviderDisconnect?
 
     private var visible: [HermesProviderRow] {
         let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -127,13 +127,13 @@ struct ProvidersSettingsView: View {
             AddPoolAccountSheet(control: control, initialProvider: item.id, onAdded: { load() })
         }
         .confirmationDialog(
-            "Disconnect \(confirmingDisconnect?.name ?? "provider")?",
+            "Disconnect \(confirmingDisconnect?.row.name ?? "provider")?",
             isPresented: Binding(get: { confirmingDisconnect != nil }, set: { if !$0 { confirmingDisconnect = nil } }),
             presenting: confirmingDisconnect
-        ) { row in
-            Button("Disconnect", role: .destructive) { disconnect(row) }
+        ) { target in
+            Button("Disconnect", role: .destructive) { disconnect(target) }
         } message: { _ in
-            Text("Hermes removes this provider's saved key and signed-in accounts.")
+            Text("Hermes removes this provider's saved key and signed-in accounts for this profile.")
         }
     }
 
@@ -287,8 +287,10 @@ struct ProvidersSettingsView: View {
                 }
                 Spacer()
                 if busy { DockLoadingIndicator().controlSize(.small) }
-                if row.authenticated && !row.isUserDefined && row.access != .external {
-                    Button("Disconnect", role: .destructive) { confirmingDisconnect = row }
+                if row.authenticated, !row.isUserDefined, row.access != .external,
+                    let target = control.providerDisconnect(for: row)
+                {
+                    Button("Disconnect", role: .destructive) { confirmingDisconnect = target }
                         .buttonStyle(.dockSecondary)
                         .disabled(busy)
                 }
@@ -334,12 +336,13 @@ struct ProvidersSettingsView: View {
         }
     }
 
-    private func disconnect(_ row: HermesProviderRow) {
+    private func disconnect(_ target: ControlCenterModel.ProviderDisconnect) {
+        let row = target.row
         busySlug = row.slug
         actionError[row.slug] = nil
         actionSuccess[row.slug] = nil
         Task {
-            do { try await control.saveHermesProviderKey(nil, row: row) } catch {
+            do { try await control.disconnectHermesProvider(target) } catch {
                 actionError[row.slug] = HermesDiagnosticsService.safeSummary(error.localizedDescription)
             }
             busySlug = nil

@@ -87,10 +87,17 @@ extension ControlCenterModel {
                         continue
                     }
                     let snapshots = Self.providerQuotaSnapshots(readerID: readerID, raw: result.value)
-                    for snapshot in snapshots { providerQuotaReaderIDs[snapshot.provider] = readerID }
-                    seen.formUnion(snapshots.map(\.provider))
+                    let snapshotIDs = Set(snapshots.map(\.provider))
+                    seen.formUnion(snapshotIDs)
                     var checkedAt = providerQuotaFreshness.checkedAt
-                    for snapshot in snapshots { checkedAt[snapshot.provider] = snapshot.updatedAt }
+                    for snapshot in previous where !snapshotIDs.contains(snapshot.provider) {
+                        providerQuotaReaderIDs[snapshot.provider] = nil
+                        checkedAt[snapshot.provider] = nil
+                    }
+                    for snapshot in snapshots {
+                        providerQuotaReaderIDs[snapshot.provider] = readerID
+                        checkedAt[snapshot.provider] = snapshot.updatedAt
+                    }
                     if checkedAt != providerQuotaFreshness.checkedAt { providerQuotaFreshness.checkedAt = checkedAt }
                     if snapshots.count == previous.count,
                         zip(snapshots, previous).allSatisfy({ pair in pair.0.hasSameContent(as: pair.1) })
@@ -104,7 +111,10 @@ extension ControlCenterModel {
                     changed = true
                 }
             }
-            if !isLocalBackend, readerIDs == nil || readerIDs?.contains(HermesRemoteProviderService.readerID) == true,
+            var openRouterDisconnected = false
+            if !isLocalBackend,
+                readerIDs == nil || readerIDs?.contains(HermesRemoteProviderService.readerID) == true
+                    || readerIDs?.contains(HermesRemoteProviderService.balanceReaderID) == true,
                 let remoteClient
             {
                 let readerID = HermesRemoteProviderService.readerID
@@ -117,6 +127,13 @@ extension ControlCenterModel {
                         dockModel?.profileScopeID == profile
                     else { return }
 
+                    openRouterDisconnected = result.disconnectedSlugs.contains("openrouter")
+                    if openRouterDisconnected {
+                        forgetQuota {
+                            providerQuotaReaderIDs[$0.provider] == HermesRemoteProviderService.balanceReaderID
+                        }
+                        diagnostics[HermesRemoteProviderService.balanceReaderID] = nil
+                    }
                     let retained = previous.filter { snapshot in
                         result.retainIDs.contains(snapshot.provider)
                             || result.unavailableIDs.contains(snapshot.provider)
@@ -167,7 +184,7 @@ extension ControlCenterModel {
                     seen.formUnion(previous.map(\.provider))
                 }
             }
-            if !isLocalBackend,
+            if !isLocalBackend, !openRouterDisconnected,
                 readerIDs == nil || readerIDs?.contains(HermesRemoteProviderService.readerID) == true
                     || readerIDs?.contains(HermesRemoteProviderService.balanceReaderID) == true,
                 let remoteClient
@@ -181,8 +198,7 @@ extension ControlCenterModel {
                         isCurrentClient(clientIdentity, bindingGeneration: bindingGeneration),
                         dockModel?.profileScopeID == profile
                     else { return }
-                    let id = HermesRemoteProviderService.snapshotID(
-                        "openrouter", profile: profile, slug: "openrouter-balance", account: nil)
+                    let id = HermesRemoteProviderService.balanceSnapshotID(profile: profile)
                     let snapshot = ProviderQuotaSnapshot(
                         provider: id, displayName: balance.displayName, model: nil, updatedAt: balance.updatedAt,
                         windows: balance.windows, safeDetail: balance.safeDetail)
@@ -293,6 +309,7 @@ extension ControlCenterModel {
     /// True for a quota card Hermes doesn't own (Claude CLI, Antigravity):
     /// it is only monitored here and has no Settings → Providers row.
     func isQuotaOnly(_ snapshot: ProviderQuotaSnapshot) -> Bool {
+        if snapshot.usesExternalCredentials { return true }
         guard hermesProviderRows != nil, snapshot.hermesCredential == nil,
             let descriptor = QuotaProviderCatalog.descriptor(for: snapshot.provider)
         else { return false }
@@ -306,36 +323,108 @@ extension ControlCenterModel {
             || (descriptor.id != "codex-hermes" && descriptor.storageKey == nil)
     }
 
-    /// A failed read keeps the last reading, so a removed key would leave its
-    /// card up forever. Drop the provider's snapshot now; the refresh that
-    /// follows restores it if a key is still found elsewhere.
-    func forgetQuota(for providerID: String) {
-        reportedProviderQuotas.removeAll { $0.provider == providerID }
-        applyProviderQuotaPresentation()
-    }
-
-    /// Herm's own stored key outranks Hermes' .env when reading quota, so a
-    /// disconnect must clear it as well or the provider keeps reporting.
-    func clearHermesStoredKey(slug: String) {
-        let id = QuotaWorkspacePresentation.quotaProviderID(for: slug)
-        if let id { forgetQuota(for: id) }
-        if let storageKey = QuotaProviderCatalog.all.first(where: { $0.id == id })?.storageKey {
-            ProviderKeyStore().save(nil, storageKey: storageKey)
+    func hermesDisconnectRow(for snapshot: ProviderQuotaSnapshot) -> HermesProviderRow? {
+        // Mac quota readers can use a shared key regardless of the selected Hermes profile.
+        guard !usesMacSources, !snapshot.usesExternalCredentials,
+            let descriptor = QuotaWorkspacePresentation.descriptor(forProvider: snapshot.provider)
+        else { return nil }
+        let profile = dockModel?.profileScopeID
+        let reader = providerQuotaReaderIDs[snapshot.provider]
+        if reader == HermesRemoteProviderService.balanceReaderID {
+            guard snapshot.provider == HermesRemoteProviderService.balanceSnapshotID(profile: profile) else {
+                return nil
+            }
+            return hermesProviderRows?.first { $0.slug == "openrouter" && $0.access != .external }
+        }
+        guard reader == HermesRemoteProviderService.readerID else { return nil }
+        return hermesProviderRows?.first {
+            $0.access != .external
+                && snapshot.provider.hasPrefix(
+                    HermesRemoteProviderService.snapshotPrefix(descriptor.id, profile: profile, slug: $0.slug))
         }
     }
 
-    /// Saves (nil removes) a provider key through Hermes, exactly as Settings →
-    /// Providers does, then re-reads the catalog and quota.
-    func saveHermesProviderKey(_ key: String?, row: HermesProviderRow) async throws {
-        if key == nil, usesMacSources { clearHermesStoredKey(slug: row.slug) }
-        guard let client = dockModel?.quickWorkflowClient else {
+    private static func hermesQuotaSlug(for quotaID: String) -> String {
+        quotaID == "codex-hermes" ? "openai-codex" : (quotaHermesSlugs[quotaID] ?? quotaID)
+    }
+
+    private func forgetQuota(where matches: (ProviderQuotaSnapshot) -> Bool) {
+        let ids = Set(reportedProviderQuotas.filter(matches).map(\.provider))
+        guard !ids.isEmpty else { return }
+        reportedProviderQuotas.removeAll { ids.contains($0.provider) }
+        for id in ids {
+            providerQuotaReaderIDs[id] = nil
+            providerQuotaFreshness.checkedAt[id] = nil
+        }
+        applyProviderQuotaPresentation()
+    }
+
+    func clearDisconnectedProviderQuota(slug: String, profile: String?, keyStore: ProviderKeyStore = .init()) {
+        let mapped = QuotaWorkspacePresentation.quotaProviderID(for: slug)
+        let quotaID = mapped == "codex" ? "codex-hermes" : mapped
+        if usesMacSources {
+            let descriptor = quotaID.flatMap(QuotaProviderCatalog.descriptor(for:))
+                .flatMap { Self.hermesQuotaSlug(for: $0.id) == slug ? $0 : nil }
+            let hasLegacyKey = descriptor?.storageKey.map(keyStore.contains) ?? false
+            forgetQuota {
+                $0.hermesCredential?.provider == slug
+                    || ($0.provider == descriptor?.id && !$0.usesExternalCredentials && !hasLegacyKey)
+                    || (slug == "openai-codex" && $0.provider == "codex-hermes-primary")
+            }
+        } else if let quotaID {
+            let prefix = HermesRemoteProviderService.snapshotPrefix(quotaID, profile: profile, slug: slug)
+            let balanceID = slug == "openrouter" ? HermesRemoteProviderService.balanceSnapshotID(profile: profile) : nil
+            forgetQuota {
+                $0.provider.hasPrefix(prefix) || $0.provider == balanceID
+            }
+        }
+    }
+
+    struct ProviderDisconnect {
+        let row: HermesProviderRow
+        fileprivate let client: ObjectIdentifier
+        fileprivate let binding: UInt64
+        fileprivate let profile: String?
+    }
+
+    func providerDisconnect(for row: HermesProviderRow) -> ProviderDisconnect? {
+        guard let dockModel, !dockModel.profileScopeUnavailable else { return nil }
+        return ProviderDisconnect(
+            row: row, client: ObjectIdentifier(dockModel.quickWorkflowClient),
+            binding: clientBindingGeneration, profile: dockModel.profileScopeID)
+    }
+
+    func disconnectHermesProvider(_ target: ProviderDisconnect) async throws {
+        try await updateHermesProviderKey(nil, row: target.row, confirmedDisconnect: target)
+    }
+
+    func saveHermesProviderKey(_ key: String, row: HermesProviderRow) async throws {
+        try await updateHermesProviderKey(key, row: row, confirmedDisconnect: nil)
+    }
+
+    private func updateHermesProviderKey(
+        _ key: String?, row: HermesProviderRow, confirmedDisconnect: ProviderDisconnect?
+    ) async throws {
+        guard let dockModel else {
             throw NSError(
                 domain: "HermesControl", code: 503,
                 userInfo: [NSLocalizedDescriptionKey: "The backend is unavailable."])
         }
-        let profile = dockModel?.profileScopeID
+        let client = dockModel.quickWorkflowClient
+        let profile = dockModel.profileScopeID
         let binding = clientBindingGeneration
-        let identity = dockModel.map { ObjectIdentifier($0.controlRPCClient) }
+        let identity = ObjectIdentifier(client)
+        if key == nil {
+            guard let confirmedDisconnect, !dockModel.profileScopeUnavailable,
+                confirmedDisconnect.client == identity, confirmedDisconnect.binding == binding,
+                confirmedDisconnect.profile == profile
+            else {
+                throw NSError(
+                    domain: "HermesControl", code: 409,
+                    userInfo: [NSLocalizedDescriptionKey: "The backend or profile changed. Reopen Disconnect to retry."]
+                )
+            }
+        }
         var params: [String: Any] = key.map { ["slug": row.slug, "api_key": $0] } ?? ["slug": row.slug]
         if !usesMacSources {
             params["profile"] = HermesRemoteProviderService.profileName(profile)
@@ -346,7 +435,7 @@ extension ControlCenterModel {
             (key == nil ? HermesFeatureIDs.ID.modelDisconnect : .modelSaveKey).rawValue,
             params: params
         )
-        guard isCurrentClient(identity, bindingGeneration: binding), dockModel?.profileScopeID == profile else {
+        guard isCurrentClient(identity, bindingGeneration: binding), self.dockModel?.profileScopeID == profile else {
             throw NSError(
                 domain: "HermesControl", code: 409,
                 userInfo: [
@@ -357,12 +446,16 @@ extension ControlCenterModel {
         var failures: [String] = []
         if let key {
             failures = await shareProviderKeyWithBots(row: row, key: key, client: client)
-            guard isCurrentClient(identity, bindingGeneration: binding), dockModel?.profileScopeID == profile else {
+            guard isCurrentClient(identity, bindingGeneration: binding), self.dockModel?.profileScopeID == profile
+            else {
                 throw NSError(domain: "HermesControl", code: 409)
             }
+        } else {
+            providerQuotaGeneration = UUID()
+            clearDisconnectedProviderQuota(slug: row.slug, profile: profile)
         }
         try? await loadHermesProviderRows()
-        guard isCurrentClient(identity, bindingGeneration: binding), dockModel?.profileScopeID == profile else {
+        guard isCurrentClient(identity, bindingGeneration: binding), self.dockModel?.profileScopeID == profile else {
             throw NSError(domain: "HermesControl", code: 409)
         }
         refreshProviderQuota()
@@ -420,12 +513,21 @@ extension ControlCenterModel {
         return failures
     }
 
-    /// Saves (or removes, when nil) a user-entered API key for an API-key
-    /// provider and immediately re-reads quota with it.
-    func saveProviderAPIKey(_ key: String?, for descriptor: QuotaProviderDescriptor) {
-        guard let storageKey = descriptor.storageKey else { return }
-        if key == nil { forgetQuota(for: descriptor.id) }
-        ProviderKeyStore().save(key, storageKey: storageKey)
+    private func clearLegacyQuotaKey(_ storageKey: String) throws {
+        let store = ProviderKeyStore()
+        guard store.contains(storageKey) else { return }
+        store.save(nil, storageKey: storageKey)
+        if store.contains(storageKey) {
+            throw NSError(
+                domain: "HermesControl", code: 500,
+                userInfo: [NSLocalizedDescriptionKey: "Herm’s saved quota key could not be removed."])
+        }
+    }
+
+    func removeLegacyQuotaKey(for descriptor: QuotaProviderDescriptor) throws {
+        guard usesMacSources, let storageKey = descriptor.storageKey else { return }
+        try clearLegacyQuotaKey(storageKey)
+        forgetQuota { $0.provider == descriptor.id && !$0.usesExternalCredentials }
         refreshProviderQuota()
     }
 
@@ -461,7 +563,8 @@ extension ControlCenterModel {
                 safeDetail: snapshot.provider == balance?.provider && singleton != nil
                     ? "Credits: \(snapshot.updatedAt.formatted()); key limit: \(singleton!.updatedAt.formatted())."
                     : snapshot.safeDetail,
-                hermesCredential: snapshot.hermesCredential
+                hermesCredential: snapshot.hermesCredential,
+                usesExternalCredentials: snapshot.usesExternalCredentials
             )
         }
         providerQuotas = QuotaWorkspacePresentation.ordered(named, savedOrder: providerQuotaOrder)
@@ -729,8 +832,7 @@ extension ControlCenterModel {
                 providerNicknameStore.removeNickname(for: providerID)
                 presentationDefaults.set(
                     providerQuotaOrder.filter { $0 != providerID }, forKey: Self.providerQuotaOrderKey)
-                reportedProviderQuotas.removeAll { $0.provider == providerID }
-                applyProviderQuotaPresentation()
+                forgetQuota { $0.provider == providerID }
                 refreshProviderQuota()
             } catch {
                 providerQuotaActionErrors[providerID] = HermesDiagnosticsService.safeSummary(

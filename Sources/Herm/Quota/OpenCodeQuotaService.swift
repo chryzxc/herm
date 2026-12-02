@@ -3,14 +3,16 @@ import Foundation
 /// Reads OpenCode Go's usage windows through its documented usage endpoint.
 enum OpenCodeQuotaService {
     private static let usageURL = URL(string: "https://opencode.ai/zen/go/v1/usage")!
+    static let keyLookup = BalanceQuota.KeyLookup(
+        storageKey: "opencode-go", names: ["OPENCODE_GO_API_KEY"], aliases: ["OPENCODE_API_KEY", "ZEN_API_KEY"])
 
     static func read() async throws -> [String: Any] {
-        guard let key = loadAPIKey() else { throw OpenCodeQuotaError.unavailable("No OpenCode Go API key was found.") }
+        guard let credential = try keyLookup.resolve(fileKey: { try loadExternalKey() }) else { return [:] }
         let object: [String: Any]
         switch await QuotaHTTP.getJSON(
             url: usageURL,
             headers: [
-                "Authorization": "Bearer \(key)"
+                "Authorization": "Bearer \(credential.key)"
             ])
         {
         case .success(let value): object = value
@@ -21,36 +23,15 @@ enum OpenCodeQuotaService {
                     ? "OpenCode Go authentication was rejected." : "OpenCode Go usage returned HTTP \(code).")
         case .failure(.invalidResponse): throw OpenCodeQuotaError.invalidResponse
         }
-        return normalize(object)
+        return credential.markingSource(in: normalize(object))
     }
 
-    private static func loadAPIKey() -> String? {
-        // Includes the key Settings → Providers saves into Hermes' .env.
-        if let key = BalanceQuota.apiKey(
-            storageKey: "opencode-go", envNames: ["OPENCODE_GO_API_KEY", "OPENCODE_API_KEY", "ZEN_API_KEY"])
-        {
-            return key
-        }
-        let environment = ProcessInfo.processInfo.environment
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let dataHome =
-            environment["XDG_DATA_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? home.appendingPathComponent(".local/share", isDirectory: true)
-        let candidates = [
-            dataHome.appendingPathComponent("opencode/auth.json"),
-            home.appendingPathComponent(".config/opencode/auth.json"),
-        ]
-        for file in candidates {
-            guard let data = try? Data(contentsOf: file),
-                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            else { continue }
-            for provider in ["opencode-go", "opencode"] {
-                if let entry = json[provider] as? [String: Any], let key = entry["key"] as? String, !key.isEmpty {
-                    return key
-                }
-            }
-        }
-        return nil
+    static func loadExternalKey(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        dataHome: String? = ProcessInfo.processInfo.environment["XDG_DATA_HOME"]
+    ) throws -> String? {
+        let files = BalanceQuota.openCodeAuthFiles(home: home, dataHome: dataHome)
+        return try BalanceQuota.externalFileKey(files: files.map { ($0, ["opencode-go", "opencode"]) })
     }
 
     private static func normalize(_ object: [String: Any]) -> [String: Any] {

@@ -94,6 +94,7 @@ struct ProviderQuotaTests {
             "provider": "opencode",
             "display_name": "OpenCode Go",
             "updated_at": "2026-08-21T00:00:00.123Z",
+            "uses_external_credentials": true,
             "windows": [
                 [
                     "id": "rolling",
@@ -105,6 +106,92 @@ struct ProviderQuotaTests {
         ])
 
         #expect(snapshot?.windows.first?.resetsAt != nil)
+        #expect(snapshot?.usesExternalCredentials == true)
+    }
+
+    @Test func readsOpenCodeAccountsFromDataAndConfigDirectories() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let data = home.appendingPathComponent("custom-data")
+        let config = home.appendingPathComponent(".config")
+        for root in [data, config] {
+            try FileManager.default.createDirectory(
+                at: root.appendingPathComponent("opencode"), withIntermediateDirectories: true)
+        }
+        let dataFile = data.appendingPathComponent("opencode/auth.json")
+        let configFile = config.appendingPathComponent("opencode/auth.json")
+        try Data(#"{"opencode":{"key":"legacy fixture"}}"#.utf8).write(to: configFile)
+        try Data(#"{"opencode-go":{"key":"go fixture"}}"#.utf8).write(to: dataFile)
+        #expect(try OpenCodeQuotaService.loadExternalKey(home: home, dataHome: data.path) == "go fixture")
+        try FileManager.default.removeItem(at: dataFile)
+        #expect(try OpenCodeQuotaService.loadExternalKey(home: home, dataHome: data.path) == "legacy fixture")
+        try FileManager.default.removeItem(at: configFile)
+        #expect(try OpenCodeQuotaService.loadExternalKey(home: home, dataHome: data.path) == nil)
+    }
+
+    @Test func readsLegacyGLMFileCredentials() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let openCode = home.appendingPathComponent(".config/opencode/auth.json")
+        let openUsage = home.appendingPathComponent(".config/openusage/zai.json")
+        for file in [openCode, openUsage] {
+            try FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        let environment = ["HERMES_HOME": home.path]
+        try Data(#"{"zhipu-coding-plan":{"apiKey":"OpenCode fixture"}}"#.utf8).write(to: openCode)
+        try Data(#"{"key":"OpenUsage fixture"}"#.utf8).write(to: openUsage)
+        #expect(try GLMQuotaService.loadExternalKey(home: home, environment: environment) == "OpenCode fixture")
+        try FileManager.default.removeItem(at: openCode)
+        #expect(try GLMQuotaService.loadExternalKey(home: home, environment: environment) == "OpenUsage fixture")
+    }
+
+    @Test func launchEnvironmentReadingsAreQuotaOnly() throws {
+        let store = ProviderKeyStore(
+            fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let cases = [
+            (DeepSeekQuotaService.keyLookup, "DEEPSEEK_API_KEY"),
+            (OpenRouterQuotaService.keyLookup, "OPENROUTER_API_KEY"),
+            (OpenCodeQuotaService.keyLookup, "OPENCODE_GO_API_KEY"),
+            (OpenCodeQuotaService.keyLookup, "OPENCODE_API_KEY"),
+            (OpenCodeQuotaService.keyLookup, "ZEN_API_KEY"),
+            (GLMQuotaService.keyLookup, "ZHIPUAI_API_KEY"),
+            (KimiQuotaService.keyLookup, "MOONSHOT_API_KEY"),
+        ]
+        for (lookup, name) in cases {
+            let credential = try #require(
+                try lookup.resolve(
+                    store: store, environment: [name: " launch fixture "], readsHermesEnvironment: false))
+            #expect(credential.key == "launch fixture")
+            #expect(credential.markingSource(in: [:])["uses_external_credentials"] as? Bool == true)
+        }
+    }
+
+    @Test func moonshotBalanceSkipsCodingKeysAtEverySource() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let store = ProviderKeyStore(fileURL: home.appendingPathComponent("providers.json"))
+        let codingPrefix = "sk-kimi-"
+        try JSONSerialization.data(withJSONObject: ["kimi": ["key": codingPrefix]]).write(to: store.fileURL)
+        let config = home.appendingPathComponent(".env")
+        var environment = [
+            "HERMES_HOME": home.path, "KIMI_API_KEY": codingPrefix, "KIMI_CODING_API_KEY": codingPrefix,
+        ]
+        func resolve() throws -> BalanceQuota.Credential? {
+            try KimiQuotaService.keyLookup.resolve(store: store, environment: environment, readsHermesEnvironment: true)
+        }
+        try "KIMI_API_KEY=\(codingPrefix)\nKIMI_CODING_API_KEY=\(codingPrefix)".write(
+            to: config, atomically: true, encoding: .utf8)
+        #expect(try resolve() == nil)
+        environment["MOONSHOT_API_KEY"] = "launch fixture"
+        let external = try #require(try resolve())
+        #expect(external.key == "launch fixture" && external.isExternal)
+        try "KIMI_API_KEY=platform fixture".write(to: config, atomically: true, encoding: .utf8)
+        let configured = try #require(try resolve())
+        #expect(configured.key == "platform fixture" && !configured.isExternal)
+        try JSONSerialization.data(withJSONObject: ["kimi": ["key": "saved fixture"]]).write(to: store.fileURL)
+        #expect(try resolve()?.key == "saved fixture")
     }
 
     @MainActor

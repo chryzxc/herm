@@ -1146,10 +1146,12 @@ struct ProviderQuotaSnapshot: Equatable {
     /// Set when this account is an entry in Hermes' credential pool, which
     /// makes it removable through `hermes auth remove`.
     var hermesCredential: HermesPooledCredential? = nil
+    var usesExternalCredentials = false
 
     func hasSameContent(as other: Self) -> Bool {
         provider == other.provider && displayName == other.displayName && model == other.model
             && windows == other.windows && safeDetail == other.safeDetail && hermesCredential == other.hermesCredential
+            && usesExternalCredentials == other.usesExternalCredentials
     }
 }
 

@@ -20,10 +20,7 @@ enum CodexQuotaService {
         guard GatewayConnectionStore.isLocalBackend else {
             throw CodexQuotaError.unavailable("Codex logins live on the remote Hermes backend, not this Mac.")
         }
-        let accounts = loadAllHermesAuth()
-        guard !accounts.isEmpty else {
-            throw CodexQuotaError.unavailable("No Hermes-managed Codex login was found.")
-        }
+        let accounts = try hermesAuthStore().map(hermesAccounts(fromAuthStore:)) ?? []
 
         var snapshots: [[String: Any]] = []
         for (index, account) in accounts.enumerated() {
@@ -92,17 +89,10 @@ enum CodexQuotaService {
         let credential: HermesPooledCredential?
     }
 
-    /// Hermes' credential pool is authoritative: it is what Hermes rotates
-    /// through and what `hermes auth list` shows. The singleton
-    /// `providers.openai-codex` login is only used when Hermes has no pool
-    /// for Codex yet (older Hermes), since the pool otherwise already holds it.
-    private static func loadAllHermesAuth() -> [HermesAccount] {
-        hermesAuthStore().map(hermesAccounts(fromAuthStore:)) ?? []
-    }
-
+    /// Hermes' credential pool is authoritative. Older installations can have only a singleton login.
     /// `$HERMES_HOME/auth.json`, or nil when Hermes has not stored a login yet
     /// or the backend is remote (this Mac's file is not the backend's).
-    static func hermesAuthStore() -> [String: Any]? {
+    static func hermesAuthStore() throws -> [String: Any]? {
         guard GatewayConnectionStore.isLocalBackend else { return nil }
         let home = FileManager.default.homeDirectoryForCurrentUser
         let root =
@@ -110,8 +100,17 @@ enum CodexQuotaService {
                 URL(fileURLWithPath: $0, isDirectory: true)
             } ?? home.appendingPathComponent(".hermes", isDirectory: true)
         let file = root.appendingPathComponent("auth.json")
-        guard let data = try? Data(contentsOf: file) else { return nil }
-        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        do {
+            let data = try Data(contentsOf: file)
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw CodexQuotaError.unavailable("Hermes account data could not be read.")
+            }
+            return json
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        } catch {
+            throw CodexQuotaError.unavailable("Hermes account data could not be read.")
+        }
     }
 
     /// Entries of one provider's pool in Hermes' order (`priority`, then
@@ -196,7 +195,7 @@ enum CodexQuotaService {
 /// what Make primary / Remove act on.
 enum HermesPoolQuotaService {
     static func read() async throws -> [String: Any] {
-        ["_accounts": snapshots(fromAuthStore: CodexQuotaService.hermesAuthStore() ?? [:], now: .now)]
+        ["_accounts": snapshots(fromAuthStore: try CodexQuotaService.hermesAuthStore() ?? [:], now: .now)]
     }
 
     static func snapshots(fromAuthStore json: [String: Any], now: Date) -> [[String: Any]] {

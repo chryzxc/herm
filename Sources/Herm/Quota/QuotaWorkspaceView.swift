@@ -82,7 +82,8 @@ struct QuotaWorkspaceView: View {
     @State private var renameDraft = ""
     @State private var draggingProviderID: String?
     @State private var removalCandidate: ProviderQuotaSnapshot?
-    @State private var disconnectCandidate: QuotaProviderDescriptor?
+    @State private var disconnectCandidate: ControlCenterModel.ProviderDisconnect?
+    @State private var legacyKeyCandidate: QuotaProviderDescriptor?
     @State private var disconnectError: String?
     @FocusState private var renameFieldFocused: Bool
     @State private var isSyncingPeak = false
@@ -219,16 +220,28 @@ struct QuotaWorkspaceView: View {
         .task { if !combined { try? await control.loadHermesProviderRows() } }
         .task { if !combined { await control.configEditor.load() } }  // rotation strategy for the credential menu
         .confirmationDialog(
-            "Disconnect \(disconnectCandidate?.displayName ?? "provider")?",
+            "Disconnect \(disconnectCandidate?.row.name ?? "provider")?",
             isPresented: Binding(get: { disconnectCandidate != nil }, set: { if !$0 { disconnectCandidate = nil } }),
             presenting: disconnectCandidate
-        ) { descriptor in
-            Button("Disconnect", role: .destructive) { disconnect(descriptor) }
+        ) { target in
+            Button("Disconnect", role: .destructive) { disconnect(target) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text(
-                "Removes this provider's saved key, as Settings → Providers does. Hermes stops using it for every agent."
-            )
+            Text("Hermes removes this provider's saved key and signed-in accounts for this profile.")
+        }
+        .confirmationDialog(
+            "Remove saved quota key?",
+            isPresented: Binding(get: { legacyKeyCandidate != nil }, set: { if !$0 { legacyKeyCandidate = nil } }),
+            presenting: legacyKeyCandidate
+        ) { descriptor in
+            Button("Remove Key", role: .destructive) {
+                do { try control.removeLegacyQuotaKey(for: descriptor) } catch {
+                    disconnectError = HermesDiagnosticsService.safeSummary(error.localizedDescription)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { descriptor in
+            Text("Herm removes the key it saved for \(descriptor.displayName) quota.")
         }
         .alert(
             "Couldn't disconnect",
@@ -257,20 +270,10 @@ struct QuotaWorkspaceView: View {
         }
     }
 
-    private func disconnect(_ descriptor: QuotaProviderDescriptor) {
-        // Herm's own stored key outranks Hermes' .env, so clear it too or the
-        // provider keeps reporting after a Hermes disconnect.
-        if control.usesMacSources, let storageKey = descriptor.storageKey {
-            ProviderKeyStore().save(nil, storageKey: storageKey)
-        }
-        control.forgetQuota(for: descriptor.id)
-        guard let row = control.hermesRow(for: descriptor), row.authenticated else {
-            control.refreshProviderQuota()
-            return
-        }
+    private func disconnect(_ target: ControlCenterModel.ProviderDisconnect) {
         Task {
-            do { try await control.saveHermesProviderKey(nil, row: row) } catch {
-                disconnectError = error.localizedDescription
+            do { try await control.disconnectHermesProvider(target) } catch {
+                disconnectError = HermesDiagnosticsService.safeSummary(error.localizedDescription)
             }
         }
     }
@@ -699,7 +702,11 @@ struct QuotaWorkspaceView: View {
 
             if gateway == nil && control.isQuotaOnly(snapshot) {
                 QuotaHealthPill(text: "Quota only", color: .dockMetadataText)
-                    .help("Not a Hermes provider. Herm only reads its quota; it isn't in Settings → Providers.")
+                    .help(
+                        snapshot.usesExternalCredentials
+                            ? "Herm reads this quota from a local credential outside the selected Hermes profile."
+                            : "Not a Hermes provider. Herm only reads its quota; it isn't in Settings → Providers."
+                    )
             }
 
             if let label = QuotaWorkspacePresentation.healthLabel(snapshot) {
@@ -821,11 +828,17 @@ struct QuotaWorkspaceView: View {
             Button("Remove from Hermes…", icon: .trash, role: .destructive) {
                 removalCandidate = snapshot
             }
-        } else if let descriptor = QuotaWorkspacePresentation.descriptor(forProvider: snapshot.provider),
-            descriptor.storageKey != nil
+        } else if let row = control.hermesDisconnectRow(for: snapshot), row.authenticated,
+            let target = control.providerDisconnect(for: row)
         {
             Divider()
-            Button("Disconnect…", icon: .trash, role: .destructive) { disconnectCandidate = descriptor }
+            Button("Disconnect…", icon: .trash, role: .destructive) { disconnectCandidate = target }
+        }
+        if control.usesMacSources, let descriptor = QuotaProviderCatalog.descriptor(for: snapshot.provider),
+            let storageKey = descriptor.storageKey, ProviderKeyStore().contains(storageKey)
+        {
+            Divider()
+            Button("Remove Saved Quota Key…", icon: .trash, role: .destructive) { legacyKeyCandidate = descriptor }
         }
     }
 
@@ -1385,6 +1398,7 @@ struct QuotaGatewayReading: Identifiable {
         ProviderQuotaSnapshot(
             provider: snapshot.provider, displayName: snapshot.displayName + " · " + gatewayName,
             model: snapshot.model, updatedAt: snapshot.updatedAt, windows: snapshot.windows,
-            safeDetail: snapshot.safeDetail, hermesCredential: snapshot.hermesCredential)
+            safeDetail: snapshot.safeDetail, hermesCredential: snapshot.hermesCredential,
+            usesExternalCredentials: snapshot.usesExternalCredentials)
     }
 }

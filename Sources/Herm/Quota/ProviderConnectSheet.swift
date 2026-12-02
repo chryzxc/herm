@@ -213,16 +213,23 @@ struct ProviderConnectSheet: View {
             switch descriptor.connect {
             case .apiKey:
                 if hasStoredKey {
+                    let row = hermesRow
+                    let target = row.flatMap(control.providerDisconnect(for:))
                     Button("Remove Key", role: .destructive) {
-                        if let row = hermesRow {
-                            saveHermesKey(nil, row)
-                        } else {
-                            control.saveProviderAPIKey(nil, for: descriptor)
-                            refreshStoredKeyState()
+                        if let target {
+                            disconnectHermesProvider(target)
+                        } else if row == nil {
+                            do {
+                                try control.removeLegacyQuotaKey(for: descriptor)
+                                refreshStoredKeyState()
+                            } catch {
+                                saveError = HermesDiagnosticsService.safeSummary(error.localizedDescription)
+                            }
                         }
                         apiKeyInput = ""
                     }
                     .buttonStyle(.dockSecondary)
+                    .disabled(row != nil && target == nil)
                 }
                 Button(control.usesMacSources ? "Save & Test" : "Save Key") { saveAPIKey() }
                     .buttonStyle(.dockPrimary)
@@ -315,17 +322,17 @@ struct ProviderConnectSheet: View {
         control.hermesRow(for: descriptor)
     }
 
-    private func saveHermesKey(_ key: String?, _ row: HermesProviderRow) {
+    private func disconnectHermesProvider(_ target: ControlCenterModel.ProviderDisconnect) {
         saveError = nil
         isSaving = true
         Task {
             defer { isSaving = false }
             do {
-                try await control.saveHermesProviderKey(key, row: row)
+                try await control.disconnectHermesProvider(target)
                 refreshStoredKeyState()
             } catch {
                 testStartedAt = nil
-                saveError = error.localizedDescription
+                saveError = HermesDiagnosticsService.safeSummary(error.localizedDescription)
             }
         }
     }
