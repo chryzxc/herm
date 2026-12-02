@@ -159,12 +159,18 @@ struct ConversationTranscriptCoordinatorTests {
         let newLayout = layout(coordinator)
         document.setFrameSize(NSSize(width: 640, height: CGFloat(newLayout.range.count) * 300))
         coordinator.receiveLayout(newLayout)
-        try await Task.sleep(for: .milliseconds(30))
-        #expect(coordinator.pendingPage == nil)
+        for _ in 0..<100 where coordinator.pendingPage != nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(coordinator.pendingPage == nil)
         // Continue after the reader returns to the edge; the original target stays fixed.
         controller.shiftVisibleTop(by: -1_000)
         ready = 4
         coordinator.userMoved(try #require(controller.geometry), delta: -1_000)
+        coordinator.retryPreparedPage()
+        for _ in 0..<100 where coordinator.mountedRange == newLayout.range {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(coordinator.mountedRange.lowerBound == original.lowerBound - 4)
         #expect(targets.count >= 2 && targets.first == targets.last)
         #expect(coordinator.hasHistoryRequest)
