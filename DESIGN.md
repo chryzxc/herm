@@ -432,8 +432,9 @@ controls do not compress. Existing skin-specific feedback curves remain in use.
   chat indicator draws a borderless 40pt Bot in a fixed 56pt slot. Real activity starts
   and completions trigger alternating reaches, tilts, and hops, with a short
   crouch, soft landing, and an echo of the current activity glyph. Rapid updates
-  blend from the current pose. Activity row geometry uses a 0.38s damped spring;
-  disclosures keep the short `dockEase` transition. Gestures stay within the
+  blend from the current pose. New tool rows fade in within their own bounds.
+  Changes in live activity do not animate the transcript's height.
+  Disclosures keep the short `dockEase` transition. Gestures stay within the
   reserved area and its vertical padding.
 - Under Reduce Motion, every loop stops, disclosures are immediate, and
   geometry changes snap.
@@ -894,6 +895,11 @@ title row, `Color.dockSidebar`) around one rounded content card painted with
   draws only on flat skins; the card edge divides the row elsewhere.
 - The card border and mask start below the full title row at both densities.
 - Shell metrics (margin, radius, flat) live in `DockShell`. Change them there.
+- Shared splits give each pane its allocated size without consulting the content's
+  intrinsic width. Divider and window drags update the outer bounds immediately.
+  Content reflows during the gesture on a lower-frequency clock and settles
+  at the exact size on release, keeping its mounted state and reading position.
+  Use the same split for list/detail pages and local review.
 - Use `.dockShellPane()` for panes inside the card and `.dockShellChrome()` for rail and title rows.
   `make shell-contract` (part of `make guard`) rejects raw `dockSidebar` and `sidebarBackground` in pages.
 
@@ -916,6 +922,12 @@ conversation and, in the combined view, its gateway. The section count includes
 both kinds of pins. Selecting a bookmark jumps to its original transcript row.
 Background recents updates do not switch the selected chat or show a refresh
 spinner. The connection warning follows connection state, not list updates.
+Session rows reuse the sidebar's pin and project-menu lookups while scrolling.
+The scroll gesture pauses row hover without disabling sticky section controls.
+While dragging the desktop divider, the sidebar and rich content reflow during
+the gesture. Each pane uses its last placement cost to pace the next width
+change. The divider follows the pointer and both panes take their exact widths
+on release.
 A failed project chat read offers Retry in the expanded project. Project rows
 open the session for the owning gateway and profile using its stored ID.
 
@@ -2665,6 +2677,11 @@ windows the actions wrap below the status.
   Claude Code and Antigravity remain local. Backend device sign-in requires an
   advertised device-code flow; otherwise provide backend-host recovery. API keys
   save to the backend. Activity → Spend is recorded usage, not remaining quota.
+- **Disconnect.** Local providers offer Disconnect in Settings → Providers. A remote Quota
+  card can also offer it when its reading identifies the selected profile and provider.
+  The confirmation stays bound to its original profile and gateway. If either changes,
+  reopen the action. Herm's Mac-wide quota key has a separate removal action. Readings
+  backed by legacy external credentials are quota-only and offer no Hermes removal action.
 - **Overview.** One `dockCard` row with three measured figures: Most headroom
   (the provider whose tightest window has the most left), Needs attention
   (count and names), and Next recovery (soonest reset of a low or exhausted
@@ -2711,8 +2728,13 @@ windows the actions wrap below the status.
   through Hermes, so Hermes also does its own cleanup. While it runs, a
   spinner replaces the actions menu; a failure replaces the metadata line in
   the warning hue. Herm forgets that card's nickname and position only
-  after Hermes succeeds. Other providers have no remove action, because the
-  Herm does not own their logins.
+  after Hermes succeeds.
+- **Disconnect.** Provider-level cards use the same confirmed Hermes disconnect
+  action as Settings → Providers for the selected profile. Quota drops the
+  provider's cached readings after Hermes confirms removal. Local API-key
+  readers also support read-only credentials from Herm’s launch environment and
+  provider account files. Show these as Quota only. Moonshot balance reads use
+  international platform credentials. Claude Code and Antigravity keep their own sign-in flows.
 - Disconnected providers appear afterward under Available to connect with
   Connect and website actions.
 - **Sidebar quota.** Show in sidebar (Quota options, on by default) adds one
@@ -3676,9 +3698,15 @@ New Bot appears when creation is available. The layout choice persists locally.
 When a pane switches conversations, reuse its native scroll view. Replace its
 session-scoped rows and restore the saved reading position or live tail after
 the new layout is ready. Geometry changes while it lands do not count as reading.
+If the unread boundary needs an older-history read, show the confirmed
+transcript while it runs. A newer reply does not erase the opening unread marker.
+Honor an explicit jump as soon as its target row loads, even while the unread
+search continues. Land on the marker only if the reader has not chosen a different position.
 
 With Chats collapsed and the inspector open, pane widths follow window resizing
 without revisiting the workspace root for every minimum-width change.
+Once the split has assigned widths, position its panes from those widths
+without asking transcript or inspector content for an intrinsic width.
 The desktop window minimum is 900 points multiplied by the workspace window
 scale; checking lower shell widths requires a resizable host that permits them.
 
@@ -3908,19 +3936,21 @@ at every width. Controls retain 44pt targets and resizing does not animate.
 The transcript mounts a bounded window of messages and pages earlier or later
 history automatically as the reader scrolls within one viewport of either edge.
 Herm uses 240-row pages for ordinary conversation history. When scrolling up toward the
-oldest loaded history with two local pages or fewer left, it starts the next
-request within two reveal distances of the top. A refill preserves the mounted
+oldest loaded history with four mounted batches or fewer left, it starts the next
+request within three reveal distances of the top. A refill preserves the mounted
 messages and any anchor correction already in progress.
 History refills refresh transcript and search data. The workspace shell and input
 controls update for their own state, while the rail refreshes when discovered
 content or session details change.
 A first visit that needs an unread check keeps the loading state until the opening
 row is known. Refreshing the unread divider preserves the current reading position.
-History pages prepare up to eight messages in either direction, starting at twice
-the reveal distance. A request wakes paused preparation immediately. A complete
-page mounts together, and up to four ready rows from an incomplete page can appear
-near the edge while the rest prepare. The initial window stays at 12 messages and the normal mounting
-backstop stays at 36. A larger visible span is protected from eviction.
+History batches prepare up to 16 messages in either direction, starting at three
+viewports from the edge. A request wakes paused preparation immediately.
+Ready rows start mounting within two viewports of the edge, at most four per
+layout, preserving the same reading anchor between slices. The next slice waits
+for the current layout to land and yields a frame. Near the edge, even a smaller
+ready prefix can mount while the rest prepare. The initial window stays at 12 messages
+and the mounting backstop stays at 36. A larger visible span is protected from eviction.
 There are no show-more buttons, and the reader's position is held while a page
 mounts. The reading anchor also holds through later Markdown measurements until the reader
 moves again. Page anchors track reader movement during layout and repair native origin clamps;
@@ -3928,8 +3958,14 @@ programmatic corrections and resize events do not trigger edge paging. One sessi
 coordinator owns mounting, anchors, navigation, and deferred scroll work. A page remains
 pending until its session, generation, range, and anchor match the measured row batch;
 settling alone never completes it. Session changes and explicit navigation cancel stale work.
-The document resolves row positions together in one geometry reader. Activity and reply
-content share one measured row, including zero-height rows for hidden messages.
+The document reports exact row positions in its own coordinates. Moving the
+viewport does not change them. Activity and reply content share one measured row,
+including zero-height rows for hidden messages.
+An interrupted turn without a visible reply keeps its tool activity before the
+next prompt or system card when reloaded.
+When Hermes seals an interim reply, the transcript keeps that reply above later
+activity and the final reply. A completion that explicitly reuses the sealed
+reply does not add a second copy.
 AppKit scroll phase notifications pause transcript hover while the viewport moves.
 An explicit jump to the latest reply positions the native scroll view immediately
 when its window is hidden.
@@ -3980,11 +4016,13 @@ and the existing result slot shows progress while matching is pending.
 
 Completed assistant replies use the section renderer at every length, including
 replies over 8 KB. Long native Markdown documents retain their full measured height while mounting
-only visible sections and one viewport of buffer. While the divider or window is
-being resized, a completed reply can keep its existing line wraps until the final
-width settles. Adjacent completed pages prefetch pure
+visible sections and a short lookahead. Previously seen sections stay mounted
+farther out so reversing direction can reuse them. While the divider or window is
+being resized, the pane reflows at the paced width and settles at the final
+width without replacing its scroll view. Adjacent completed pages prefetch pure
 Markdown sections away from the main actor. Adjacent pages prepare native layout in
-small slices, and the current page stays visible until its next page is ready.
+small slices, including frame assembly when the heights are already cached.
+The current page stays visible until its next page is ready.
 Preparation creates native measurement views only for sections missing a cached size.
 Requested pages continue preparing during scrolling; speculative work waits for
 the reader to pause. Older stored pages parse and prepare message references off
@@ -3998,13 +4036,17 @@ until the matching page layout completes. A bounded 32,000-entry memory cache re
 source, kind, width, body style, theme identity/revision, and mention revision. Stable
 streamed sections share these measurements with the completed reply. During a long
 reply's handoff, its existing content stays visible while the completed document is
-prepared in slices that yield to input. Matching native text sections stay mounted
+prepared in slices that yield to input. If a final streaming batch is still queued,
+the outgoing live row keeps its already visible text until the completed row takes over.
+Matching native text sections stay mounted
 with their selection. Code entries also retain their numeric content size.
 Reusable text and code views
 measure sections before their display views are created, so cold history pages
 do not construct a text view for every offscreen paragraph. Sections receive their
 measured frame before joining the scroll view's hierarchy. Scrolling remounts the same
-section views without reparsing their content. Focused text remains mounted so
+section views without reparsing their content. Small scroll movements reuse the
+current visible-section buffer. Fast jumps still mount every newly visible section.
+Focused text remains mounted so
 selection and Copy survive scrolling; VoiceOver, Switch Control, and full
 keyboard access retain the complete section hierarchy.
 Text selection stays within a Markdown section; the message's Copy action copies
@@ -4025,7 +4067,9 @@ While the reader manually scrolls, a long live reply keeps its current Markdown
 layout. Incoming chunks continue accumulating in the existing streaming state;
 the native renderer applies the latest chunks once the clip view has been still
 for 80ms. Programmatic following and history-anchor corrections do not start
-this pause. A newly mounted live reply always renders its first snapshot.
+this pause. The same reader phase suppresses row hit-testing across direct
+scrollbar movement and momentum, then restores it when scrolling settles.
+A newly mounted live reply always renders its first snapshot.
 
 Website links in native Markdown keep their underlined accent labels and a
 fixed-size inline site icon. GitHub uses the bundled theme-aware mark; other
@@ -4408,10 +4452,15 @@ explicitly bounded, clipped thumbnail in each browser row. When the type segment
 cannot fit, a checked type menu retains every filter and count below search.
 In a session workspace tab, the tab supplies the title; a compact status and refresh
 row sits above search and type controls, which share a row when space allows.
-Detail images use an
-aspect-fit preview; files and links use semantic previews with selectable
-paths or URLs. Open, Copy, optional Reveal in Finder, and source-session
-navigation are the only artifact actions. The compact conversation inspector
+The detail header stays visible while the preview scrolls. At narrow widths,
+a 24pt Back icon sits beside the artifact title and returns to the filtered
+results. If a refresh removes the previewed version, show the selected artifact
+instead, or return to the list when it is no longer available. Provenance and the
+selectable path or URL have their own lines. Open
+and Copy stay visible on one line, Save and optional Reveal in Finder live in
+the more-actions menu, and the source-session link appears once. Images use
+aspect-fit previews; unavailable files and unsupported previews use compact
+inline notices. The compact conversation inspector
 retains its existing grid/list and pagination presentation. Both read a paginated,
 profile-aware index of unarchived sessions independently of the sidebar window, including
 pre-compaction messages, assistant links, and producer/terminal outputs. Transcript
@@ -5117,6 +5166,8 @@ message. Character count and Post comment sit below the editor. Preserve drafts,
 confirmation, posting feedback, and provider-authoritative metadata editing.
 
 ### Activity workspace
+
+The month overview links its busiest recorded day to Day detail. The event count covers sessions, completed tasks, commits, and automation runs; usage-only days do not qualify.
 
 The gateway picker changes which Hermes agent supplies Activity. Remote Work
 shows that gateway's sessions, usage, tasks, and automations without reading

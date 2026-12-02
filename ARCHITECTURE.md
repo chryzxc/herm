@@ -32,13 +32,18 @@ entering the display cache.
 Gateway replay retains a bounded recent set for idle sessions in each epoch.
 The selected conversation, working sessions and in-flight recovery keep their
 watermarks. A reopened idle conversation reads canonical history from Hermes.
-The transcript resolves mounted row bounds together in
-one document-space geometry reader. Activity and reply content share one measured row,
-including zero-height hidden rows.
+The transcript reports the actual mounted row frames in document coordinates.
+Moving the clip leaves those frames unchanged and does not resolve SwiftUI
+anchors. Activity and reply content share one measured row, including zero-height
+hidden rows.
 Mounted native Markdown replies share clip notifications and batch geometry
 changes. A partly visible reply skips viewport work while its full mount band
-stays valid. Cursor resets reuse TextKit's visible glyph range until local
-geometry or text changes. Hover deferral belongs to the scrolling window.
+stays valid. New views mount within a short lookahead. Previously mounted
+sections keep a wider retention band so reversing direction reuses them.
+Small movements inside the lookahead reuse the previous mount plan, and
+page readiness assembles cached section frames in bounded main-actor slices.
+Cursor resets reuse TextKit's visible glyph range until local geometry or text
+changes. The transcript's native reader phase also gates row hit-testing.
 Completed replies reuse their current layout during an active resize
 and solve the final width when the drag ends. The transcript indexes stored
 rows in both directions so the outgoing cache gathers metadata for its 36
@@ -53,6 +58,16 @@ current read boundary can paint before unread review.
 The workspace shell observes the transcript tail and opening state. The composer
 and its trays observe the input and session controls they display. The session rail
 discovers references as history arrives and publishes changes for that session's cards.
+Shell value publishers ignore identical refreshes and replayed state. GitHub pages,
+session review previews, and file annotations observe updates where they render.
+Only the visible GitHub selection is projected back into workspace navigation.
+The desktop shell, list/detail pages, and local review use the same sized pane
+boundary. The split supplies exact geometry without measuring the pane's content
+to decide its size. Divider input is coalesced on the owning window's display link.
+The viewport reflows content on a slower shared clock during the gesture and
+commits the exact bounds on release, preserving the transcript's reading anchor.
+Session column layout and inspector
+selection observe separately, so changing a tab title does not rebuild the split.
 An externally running turn's history watch belongs to the selected transcript
 and streaming message. Views of the same session share in-flight reads and
 one-second results with the same gateway and profile. A paginated one-row tail
@@ -60,9 +75,10 @@ check skips unchanged work. Bounded reconciliation merges stored row identities
 into the local transcript without replacing older pages, changing their cursor,
 or moving a reader to the tail. Failed reads back off to 24 seconds without
 extending the idle deadline. Switching sessions or shutting down cancels the watch.
-`ConversationMessageWindow` sets eight-message history pages, a 12-message initial
-window, and the existing 36-row backstop with visible-row protection. Markdown
-prefetch uses that same page size in both directions.
+`ConversationMessageWindow` sets 16-message preparation batches, a 12-message
+initial window, and a 36-row backstop with visible-row protection. The
+coordinator installs at most four prepared rows per layout and yields after each
+anchor lands. A nearly exhausted viewport can land a smaller ready prefix.
 Published transcript snapshots retain only mounted rows and the adjacent
 Markdown preparation window. Hermes remains the history owner. Stored image
 rows carry references and decode only when their tiles mount, through a shared
@@ -77,6 +93,9 @@ coordinator retains stable chunk sections and byte offsets, rebuilding only chan
 suffixes and reading canonical text from `StreamingText`. Large restore and
 stream batches prepare their bounded chunks on a cancellable worker, with new
 deltas queued in order. Completion never waits for obsolete live chunks.
+An interim event seals a transcript row through the same split as tool activity.
+Completion consumes the final body even when an earlier split already committed
+text, and only reuses an explicit interim row when Hermes confirms it.
 Activity row inputs are
 scoped by their tool-call identities before the equatable view boundary.
 `DockModel` caches an immutable `MessageNavigatorSnapshot` at message/history
@@ -262,6 +281,7 @@ No databases. `WorkspaceStore` persists preferences/display state; transcripts a
 ## Test map
 
 - `Tests/HermTests/` — one suite per subsystem (`HermesCLIAdapterTests`, `CommandCenterModelsTests`, `DirectBotRoutingTests`, `SessionConversationIsolationTests`, `OfficePreviewSimulationTests`, ...). Run: `swift test`; focused: `swift test --filter <Suite>`.
+- `HERM_WORKSPACE_PROFILE=1 swift test --jobs 2 --no-parallel --filter productionWorkspaceScrollUnderLoad` replays loaded scrolling and history paging with 3,500 sidebar sessions, 1,200 synthetic transcript rows, and four streaming sessions across two rendered chat windows. Replies contain tables, code, links, and inline bot avatars. Add `HERM_WORKSPACE_PROFILE_PLAIN_MENTIONS=1` to leave the bot handles plain or `HERM_WORKSPACE_PROFILE_PLAIN_TEXT=1` to use same-size plain text in the foreground long replies. The replay reports main-thread work, Markdown measurements, and paging counts without accessing saved chat content.
 
 ## Invariants
 

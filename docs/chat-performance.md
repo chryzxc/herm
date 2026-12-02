@@ -1,5 +1,30 @@
 # Chat scroll verification
 
+## Long conversations with other sessions streaming
+
+`ConversationTranscriptIntegrationTests.productionWorkspaceScrollUnderLoad`
+mounts two native chat windows, a 3,500-session sidebar and a 1,200-message
+conversation. Four sessions receive live deltas. The fixture checks bot avatar
+attachments in Markdown, exercises older history already in memory and compares
+the same rich reply in short and long conversations. Each phase reports native
+input, layout and display work, the slowest individual step, main-thread CPU,
+page changes, anchor corrections and Markdown section mounts.
+It also reports the elapsed pause between inputs, including the requested 8 ms
+sleep. For a separate display-link run on an attached screen, set
+`HERM_WORKSPACE_PROFILE_DISPLAY_LINK=1` to record callback gaps and missed
+callback intervals. Attaching a display link adds work to the main run loop.
+
+Enable the fixture with `HERM_WORKSPACE_PROFILE=1`. An optional
+`HERM_HISTORY_P95_BUDGET_MS=16.7` makes the run fail when history-reveal work
+exceeds a 60 Hz frame at p95. Use 8.3 for a 120 Hz reference machine. Compare
+page transactions, coverage and CPU alongside latency. Physical frame delivery
+requires a display capture.
+
+On the December 2 Debug replay, p95 work per history-scroll step fell from
+40.7 ms to 5.5 ms in the paired run. An independent repeat measured 6.4 ms
+at p95 while the elapsed pause between inputs reached 56.5 ms at p95. Keep
+both measures when comparing changes to history layout or Markdown mounting.
+
 ## Session switching — work in progress
 
 Session switching retains a bounded in-memory preview of recently loaded messages
@@ -7,6 +32,11 @@ while Hermes confirms and reloads the selected session. The preview is a display
 projection only; live events and pending sends remain in the model's canonical
 state. Session actions wait for the fresh transcript, and an unsuccessful refresh
 retains the preview with a retry action.
+
+When leaving a chat at the bottom, the pane remembers row identities, revisions
+and measured heights for recent sessions. On return it can start with the rows
+that covered two viewports at the same size. A changed reply, a new viewport
+size or insufficient measured coverage falls back to the usual opening window.
 
 The first recent-session publication can warm two selected-profile transcripts
 while the older inventory is still loading. Reads remain sequential and wait for
