@@ -21,6 +21,20 @@ struct ConversationTranscriptLayoutPreferenceKey: PreferenceKey {
 struct ConversationPageReadiness {
     let count: Int
     let preparedPage: ConversationPreparedPage?
+    var bodyHeights: [CGFloat] = []
+
+    /// A single tall code block can supply several screens of history. Mount its
+    /// neighbours on demand. Short or unmeasured rows keep the normal batch size.
+    func mountCount(available: Int, consumed: Int, viewportHeight: CGFloat) -> Int {
+        let limit = min(available, ConversationMessageWindow.mountSliceLimit)
+        guard viewportHeight > 0, consumed >= 0, limit > 0 else { return limit }
+        var height: CGFloat = 0
+        for offset in 0..<limit where bodyHeights.indices.contains(consumed + offset) {
+            height += bodyHeights[consumed + offset]
+            if height >= viewportHeight { return offset + 1 }
+        }
+        return limit
+    }
 }
 
 /// One owner for session-local mounting, page anchors, and deferred scroll work.
@@ -34,12 +48,15 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         var anchor: ConversationScrollAnchor
         var isCorrecting = false
         var preparedPage: ConversationPreparedPage? = nil
+        var isHistoryReveal = false
     }
 
     @Published private(set) var mountedRange: Range<Int> = 0..<0
     private(set) var sessionID: String?
     private(set) var generation: UInt64 = 0
-    private(set) var pendingPage: PageTransaction?
+    private(set) var pendingPage: PageTransaction? {
+        didSet { controller.isLandingHistoryPage = pendingPage?.isHistoryReveal == true }
+    }
     private(set) var rowViewports: [MessageNavigatorViewport] = []
     let controller: ConversationScrollController
     let presentation = ConversationScrollPresentationState()
@@ -59,6 +76,12 @@ final class ConversationTranscriptCoordinator: ObservableObject {
     /// A session reopened before its transcript arrived restores once it does.
     private var awaitingRestore: SavedPosition?
     private var savedAnchorOrder: [String] = []
+    private struct MeasuredTail {
+        let viewport: CGSize
+        let rows: [MessageNavigatorViewport]
+    }
+    private var measuredTails: [String: MeasuredTail] = [:]
+    private var checksOpeningCoverage = false
     private var positionedUnread = false
     private var viewedSessionIDs: [String] = []
     /// The reader already saw this session in this run: reopening keeps their
@@ -82,6 +105,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         var proximity: HistoryProximity
     }
     private var historyRequest: HistoryRequest?
+    private var historyFrame: Task<Void, Never>?
     var hasHistoryRequest: Bool { historyRequest != nil }
     private var deferredScroll: Task<Void, Never>?
     var onEarlierHistory: () -> Void = {}
@@ -126,9 +150,11 @@ final class ConversationTranscriptCoordinator: ObservableObject {
             positionedUnread = false
             saveAnchor()
             if let left = self.sessionID, self.totalCount > 0 {
+                rememberMeasuredTail(for: left)
                 viewedSessionIDs.removeAll { $0 == left }
                 viewedSessionIDs.append(left)
                 if viewedSessionIDs.count > 64 { viewedSessionIDs.removeFirst() }
+                if viewedSessionIDs.count > 8 { measuredTails[viewedSessionIDs[viewedSessionIDs.count - 9]] = nil }
             }
             restoresViewedPosition = sessionID.map(viewedSessionIDs.contains) ?? false
         }
@@ -140,6 +166,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         consumedPrependGeneration = 0
         rowViewports = []
         compactsWhenSettled = false
+        checksOpeningCoverage = false
         presentation.reset()
         awaitingRestore = nil
         if let sessionID, let saved = savedAnchors.removeValue(forKey: sessionID) {
@@ -152,8 +179,35 @@ final class ConversationTranscriptCoordinator: ObservableObject {
             }
             if restore(saved, messages: messages, rowIDs: rowIDs) { return }
         }
-        setRange(ConversationMessageWindow.rangeForSessionReplacement(totalCount: totalCount))
+        var range = ConversationMessageWindow.rangeForSessionReplacement(totalCount: totalCount)
+        if let sessionID, let saved = measuredTails[sessionID], controller.clipView?.bounds.size == saved.viewport,
+            messages.count == totalCount, saved.rows.count < range.count,
+            zip(saved.rows, messages.suffix(saved.rows.count)).allSatisfy({
+                $0.target.messageID == $1.id && $0.contentRevision == $1.contentRevision
+            })
+        {
+            range = (totalCount - saved.rows.count)..<totalCount
+            checksOpeningCoverage = true
+        }
+        setRange(range)
         if totalCount > 0 { queueTailLanding(afterAttachment: true) }
+    }
+
+    private func rememberMeasuredTail(for sessionID: String) {
+        measuredTails[sessionID] = nil
+        guard presentation.isAtBottom, laidOutGeneration == generation,
+            mountedRange.upperBound == totalCount, let size = controller.clipView?.bounds.size, size.height > 0
+        else { return }
+        let last = rowViewports.sorted { $0.index > $1.index }.prefix(ConversationMessageWindow.initialLimit - 1)
+        var height: CGFloat = 0
+        for (offset, row) in last.enumerated() {
+            guard row.index == totalCount - offset - 1, row.contentRevision != nil else { return }
+            height += row.maxY - row.minY
+            if height >= 2 * size.height {
+                measuredTails[sessionID] = MeasuredTail(viewport: size, rows: Array(last.prefix(offset + 1).reversed()))
+                return
+            }
+        }
     }
 
     private func restore(_ saved: SavedPosition, messages: [ChatMessage], rowIDs: [Int: UUID]) -> Bool {
@@ -209,12 +263,15 @@ final class ConversationTranscriptCoordinator: ObservableObject {
     }
 
     private func cancelMounting() {
+        checksOpeningCoverage = false
         generation &+= 1
         pendingPage = nil
         controller.isConcealed = false
         controller.preparedPage = nil
         navigationAfterLayout = nil
         queuedDirection = 0
+        historyFrame?.cancel()
+        historyFrame = nil
         cancelHistoryRequest()
         onPreparationInvalidated()
         deferredScroll?.cancel()
@@ -228,6 +285,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
     }
 
     func userMoved(_ geometry: ConversationScrollGeometry, delta: CGFloat) {
+        if delta != 0 { positionedUnread = true }
         pendingPage?.anchor.recordUserScroll(delta: delta)
         restoredAnchor = nil
         if let request = historyRequest, request.direction * delta < 0 {
@@ -323,6 +381,20 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         followTail()
     }
 
+    /// The pane keeps its old proposal during the gesture. Capture the visible row
+    /// before the final reflow so neither text wrapping nor a native clip clamp moves it.
+    func preservePositionForResize() {
+        guard !presentation.isAtBottom, pendingPage == nil, restoredAnchor == nil,
+            let geometry = controller.geometry,
+            let row = rowViewports.lazy.filter({
+                $0.maxY > $0.minY && $0.maxY > geometry.visibleTop
+                    && $0.minY < geometry.visibleTop + geometry.visibleHeight
+            }).min(by: { $0.index < $1.index })
+        else { return }
+        restoredAnchor = ConversationScrollAnchor(
+            messageID: row.target.messageID, offset: row.minY - geometry.visibleTop)
+    }
+
     func cancelHistoryRequest() {
         historyRequest = nil
         preparingDirection = 0
@@ -330,22 +402,22 @@ final class ConversationTranscriptCoordinator: ObservableObject {
     }
 
     private func checkEdge(_ geometry: ConversationScrollGeometry, direction delta: CGFloat) {
-        guard delta != 0 else { return }
+        guard delta != 0, !controller.isHostResizing else { return }
         let direction: CGFloat = delta < 0 ? -1 : 1
-        guard pendingPage == nil else {
+        guard pendingPage == nil, historyFrame == nil else {
             queuedDirection = direction
             return
         }
         let edgeDistance = direction < 0 ? geometry.visibleTop : geometry.distanceToBottom
-        let revealDistance = max(480, geometry.visibleHeight)
+        let viewport = max(480, geometry.visibleHeight)
         let range = ConversationMessageWindow.visibleRange(mountedRange, totalCount: totalCount)
         // Backend reads need more lead time than revealing rows already in memory.
         if direction < 0, range.lowerBound <= 4 * ConversationMessageWindow.pageSize,
-            edgeDistance < 3 * revealDistance
+            edgeDistance < 3 * viewport
         {
             onEarlierHistory()
         }
-        guard edgeDistance < 2 * revealDistance else {
+        guard edgeDistance < 3 * viewport else {
             preparingDirection = 0
             return
         }
@@ -355,7 +427,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         }
         let proximity: HistoryProximity =
             ConversationMessageWindow.isNearHistoryEdge(edgeDistance, geometry.visibleHeight)
-            ? .urgent : edgeDistance < revealDistance ? .revealing : .preparing
+            ? .urgent : edgeDistance < 2 * viewport ? .revealing : .preparing
         // Preparation reports progress itself. Wheel events only recheck when crossing a threshold.
         if preparingDirection == direction, historyRequest?.proximity == proximity { return }
         let visible = rowViewports.lazy.filter {
@@ -363,17 +435,14 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         }
         guard let row = visible.min(by: { $0.index < $1.index }) else { return }
         let span = row.index...(visible.map(\.index).max() ?? row.index)
-        let proposed: Range<Int>
-        if direction < 0 {
-            proposed = ConversationMessageWindow.revealEarlier(
-                range, totalCount: totalCount, visibleSpan: span)
-        } else {
-            proposed = ConversationMessageWindow.revealLater(
-                range, totalCount: totalCount, visibleSpan: span)
-        }
-        guard proposed != range else { return }
         if historyRequest == nil {
-            let target = direction < 0 ? proposed.lowerBound..<range.lowerBound : range.upperBound..<proposed.upperBound
+            // Prepare ahead independently of the current viewport's capacity.
+            let page = ConversationMessageWindow.pageSize
+            let target =
+                direction < 0
+                ? max(0, range.lowerBound - page)..<range.lowerBound
+                : range.upperBound..<min(totalCount, range.upperBound + page)
+            guard !target.isEmpty else { return }
             historyRequest = HistoryRequest(target: target, direction: direction, proximity: proximity)
         }
         guard let request = historyRequest, request.direction == direction else { return }
@@ -388,27 +457,27 @@ final class ConversationTranscriptCoordinator: ObservableObject {
             ? range.lowerBound - max(request.target.lowerBound, request.target.upperBound - ready)
             : min(request.target.upperBound, request.target.lowerBound + ready) - range.upperBound
         let isFullyReady = ready == request.target.count
-        guard proximity != .preparing,
-            ConversationMessageWindow.mountsPartialPage(
-                available: available, isFullyReady: isFullyReady,
-                edgeDistance: edgeDistance,
-                visibleHeight: geometry.visibleHeight)
+        let sliceLimit = ConversationMessageWindow.mountSliceLimit
+        guard proximity != .preparing, available > 0,
+            available >= sliceLimit || isFullyReady || proximity == .urgent
         else {
             preparingDirection = direction
             return
         }
-        // A prepared page already has its native measurements. Splitting it
-        // would pay for two mounts and two anchor corrections during the same gesture.
-        let count =
-            controller.isUserScrolling && !isFullyReady
-            ? min(ConversationMessageWindow.minimumPartialPage, available) : available
+        // A measured Markdown page still has native views to attach. Only
+        // install a small contiguous slice before yielding to display again.
+        let count = readiness.mountCount(
+            available: available, consumed: ready - available, viewportHeight: geometry.visibleHeight)
         let next =
             direction < 0
             ? ConversationMessageWindow.revealEarlier(
                 range, totalCount: totalCount, visibleSpan: span, count: count)
             : ConversationMessageWindow.revealLater(
                 range, totalCount: totalCount, visibleSpan: span, count: count)
-        if isFullyReady, count == available {
+        let mounted =
+            direction < 0 ? range.lowerBound - next.lowerBound : next.upperBound - range.upperBound
+        guard mounted > 0 else { return }
+        if isFullyReady, mounted == available {
             cancelHistoryRequest()
         } else {
             preparingDirection = direction
@@ -420,18 +489,20 @@ final class ConversationTranscriptCoordinator: ObservableObject {
             sessionID: sessionID, generation: generation, range: next,
             anchor: ConversationScrollAnchor(
                 messageID: row.target.messageID, offset: row.minY - geometry.visibleTop),
-            preparedPage: readiness.preparedPage)
+            preparedPage: readiness.preparedPage, isHistoryReveal: true)
         performance.recordPageTransaction()
-        HermPerformanceRecorder.mark("transcript.rowsMounted", count: count)
+        HermPerformanceRecorder.mark("transcript.rowsMounted", count: mounted)
     }
 
     func retryPreparedPage() {
-        guard preparingDirection != 0, pendingPage == nil, let geometry = controller.geometry else { return }
+        guard !controller.isHostResizing, preparingDirection != 0, pendingPage == nil, historyFrame == nil,
+            let geometry = controller.geometry
+        else { return }
         let direction = preparingDirection
         if historyRequest?.proximity == .preparing {
             let distance = direction < 0 ? geometry.visibleTop : geometry.distanceToBottom
             // The prefetcher already knows the requested rows. Check readiness when they can mount.
-            guard distance < max(480, geometry.visibleHeight) else { return }
+            guard distance < 2 * max(480, geometry.visibleHeight) else { return }
         }
         preparingDirection = 0
         checkEdge(geometry, direction: direction)
@@ -443,11 +514,20 @@ final class ConversationTranscriptCoordinator: ObservableObject {
             layout.rows.count == mountedRange.count,
             Set(layout.rows.map(\.index)) == Set(mountedRange)
         else { return }
+        if checksOpeningCoverage {
+            checksOpeningCoverage = false
+            if let viewport = controller.geometry,
+                layout.rows.reduce(0, { $0 + $1.maxY - $1.minY }) < viewport.visibleHeight
+            {
+                setRange(ConversationMessageWindow.rangeForSessionReplacement(totalCount: totalCount))
+                return
+            }
+        }
         onAcceptedLayout(layout.sessionID)
         rowViewports = layout.rows
         laidOutGeneration = layout.generation
         if runNavigationIfAttached() { return }
-        if pendingPage == nil, queuedDirection != 0, let geometry = controller.geometry {
+        if pendingPage == nil, historyFrame == nil, queuedDirection != 0, let geometry = controller.geometry {
             let direction = queuedDirection
             queuedDirection = 0
             checkEdge(geometry, direction: direction)
@@ -489,16 +569,33 @@ final class ConversationTranscriptCoordinator: ObservableObject {
             self.pendingPage = nil
             self.controller.isConcealed = false
             self.controller.preparedPage = nil
-            let direction = self.queuedDirection
-            self.queuedDirection = 0
-            self.scheduleScroll { [weak self] in
-                guard let self, let geometry = self.controller.geometry else { return }
-                if self.historyRequest != nil {
-                    self.retryPreparedPage()
-                } else {
-                    self.checkEdge(geometry, direction: direction)
-                }
+            if landed.isHistoryReveal {
+                self.scheduleHistoryFrame()
+            } else {
+                self.scheduleScroll { [weak self] in self?.resumeHistory() }
             }
+        }
+    }
+
+    private func scheduleHistoryFrame() {
+        historyFrame = Task { @MainActor [weak self] in
+            // Wheel events and preparation completions share this pause.
+            // Start it after the anchor lands, not while layout still owns the frame.
+            do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+            guard let self else { return }
+            historyFrame = nil
+            resumeHistory()
+        }
+    }
+
+    private func resumeHistory() {
+        let direction = queuedDirection
+        queuedDirection = 0
+        guard let geometry = controller.geometry else { return }
+        if historyRequest != nil {
+            retryPreparedPage()
+        } else {
+            checkEdge(geometry, direction: direction)
         }
     }
 
@@ -723,6 +820,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         _ item: MessageNavigatorItem, model: DockModel, onScroll: @escaping @MainActor (UUID) -> Void
     ) {
         guard item.sessionID == model.sessionID else { return }
+        positionedUnread = true
         let sessionID = model.sessionID
         invalidate()
         let requestGeneration = navigationGeneration
@@ -745,6 +843,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
     }
 
     func jump(to index: Int, afterLayout: (@MainActor () -> Void)? = nil) {
+        positionedUnread = true
         invalidate()
         presentation.isAtBottom = false
         presentation.unseenMessageCount = 0
@@ -763,6 +862,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
     }
 
     func jumpToLatest(animated: Bool = false, reduceMotion: Bool = false) {
+        positionedUnread = true
         let tail = ConversationMessageWindow.tailRange(totalCount: totalCount)
         let tailAlreadyMounted = mountedRange == tail && pendingPage == nil
         invalidate()

@@ -116,7 +116,7 @@ struct DockPopover: View {
     @State var isNarrowLayout = false
     @State var isNarrowControlVisible = true
     @State var selectedChatImage: ChatImagePreview?
-    @ObservedObject var filePreview = FilePreviewCenter.shared
+    let filePreview = FilePreviewCenter.shared
     @StateObject var speechInput = SpeechInput()
     @StateObject var voiceOutput = VoiceOutput()
     var micLevelMeter: MicLevelMeter { model.voiceMic }
@@ -124,18 +124,20 @@ struct DockPopover: View {
     /// actions, so a copy or reaction click no longer rebuilds every pane.
     @State var messageActionState = ConversationMessageActionState()
     @StateObject var workspaceStore = WorkspaceStore.shared
-    @StateObject var agentUpdateService = HermesUpdateService.shared
+    let agentUpdateService = HermesUpdateService.shared
     /// Not observed here: panes that show workflow state observe it themselves,
     /// and the root redraws only on `rootPresentationChanges`.
     var developerWorkflow: DeveloperWorkflowModel { .shared }
     @State var workflowPresentationRevision = 0
-    @StateObject var pullRequestCenter = PullRequestCenterModel(details: .shared)
+    // The shell routes commands. Pages and previews observe their own models.
+    @State var pullRequestCenter = PullRequestCenterModel(details: .shared)
     /// The footer observes its own updates. The workspace only routes commands to it.
     @State var statusModel = WorkspaceStatusModel()
-    @StateObject var issueCenter = IssueCenterModel()
-    @StateObject var githubRepositories = GitHubRepositoriesModel()
-    @StateObject var gitHubInspector = GitHubInspectorStore()
-    @StateObject var pullRequestChatLinks = PullRequestChatLinkStore()
+    @State var issueCenter = IssueCenterModel()
+    @State var githubRepositories = GitHubRepositoriesModel()
+    @State var gitHubInspector = GitHubInspectorStore()
+    @State var pullRequestChatLinks = PullRequestChatLinkStore()
+    @State var gitHubSelectionRevision = 0
     @State var chatContextRouter = ChatContextRouter()
     /// Not observed here: the root only passes it to refreshes, and pin or
     /// collapse changes otherwise redrew every pane.
@@ -159,8 +161,8 @@ struct DockPopover: View {
     @State var selectedChangeDiff: RepositoryDiff?
     @State var isLoadingChangeDiff = false
     @State var sourceControlRequestID = UUID()
-    @StateObject var sessionPullRequestCenter = PullRequestCenterModel(details: .shared)
-    @StateObject var sessionIssueCenter = IssueCenterModel()
+    @State var sessionPullRequestCenter = PullRequestCenterModel(details: .shared)
+    @State var sessionIssueCenter = IssueCenterModel()
     // A restored/active conversation is the primary workspace at launch, so
     // the right pane should open on its session context rather than Today.
     @State var inspectorScope: InspectorScope = .session
@@ -317,6 +319,7 @@ struct DockPopover: View {
         let _ = controlPresentationRevision
         let _ = workflowPresentationRevision
         let _ = workspaceLayoutRevision
+        let _ = gitHubSelectionRevision
         // Bound the root's generic layout before observer modifiers copy its sheet state.
         return observerLayerFour(observerLayerThree(observerLayerTwo(observerLayerOne(AnyView(rootPopoverContent)))))
             .onReceive(workspaceModel.workspacePresentationChanges) { _ in modelPresentationRevision &+= 1 }
@@ -450,22 +453,7 @@ struct DockPopover: View {
             )
             .generativeUISession(model: model)
             .overlay(alignment: .bottomTrailing) {
-                if let reference = gitHubInspector.opening[WorkspaceIdentity.session(model)] {
-                    HStack(spacing: 6) {
-                        DockLoadingIndicator().controlSize(.small)
-                        Text("Opening \(reference.kind == .pullRequest ? "pull request" : "issue") \(reference.title)…")
-                            .dockFont(.body)
-                            .lineLimit(2)
-                    }
-                    .dockPadding(10)
-                    .dockFloatingSurface(
-                        RoundedRectangle(cornerRadius: DockLayout.controlRadius), tint: .dockSurface2,
-                        stroke: .dockBorderLight
-                    )
-                    .dockPadding(12)
-                    .accessibilityElement(children: .combine)
-                    .allowsHitTesting(false)
-                }
+                GitHubInspectorOpeningNotice(store: gitHubInspector, session: WorkspaceIdentity.session(model))
             }
             // SwiftUI Text links would otherwise open in the default browser.
             .environment(

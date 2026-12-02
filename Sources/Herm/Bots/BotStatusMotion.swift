@@ -186,6 +186,10 @@ struct BotWorkingAvatarLayer: NSViewRepresentable {
 
     func makeNSView(context: Context) -> BotNotchFaceMotion.Host { .init(size: size) }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: BotNotchFaceMotion.Host, context: Context) -> CGSize? {
+        DockLayerMotion.proposedSize(proposal)
+    }
+
     func updateNSView(_ view: BotNotchFaceMotion.Host, context: Context) {
         let environment = context.environment
         view.face.rootView = AnyView(

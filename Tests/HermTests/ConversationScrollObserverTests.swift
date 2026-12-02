@@ -51,6 +51,28 @@ struct ConversationScrollObserverTests {
         var scrollsAwayFromBottom = 0
     }
 
+    @Test func frameNotificationsOnlyReactToChangedSizes() throws {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
+        scroll.documentView = document
+        let controller = ConversationScrollController()
+        var resizes = 0
+        let observer = ConversationScrollEventObserver.Coordinator(
+            controller: controller, onScroll: { _, _ in }, onScrollSettled: { _ in },
+            onContentResize: { resizes += 1 })
+        observer.attachIfNeeded(from: document)
+        defer { observer.detach() }
+        try #require(controller.clipView != nil)
+        let attached = resizes
+
+        for _ in 0..<120 {
+            NotificationCenter.default.post(name: NSView.frameDidChangeNotification, object: document)
+        }
+        #expect(resizes == attached)
+        document.setFrameSize(CGSize(width: 300, height: 1_000))
+        #expect(resizes == attached + 1)
+    }
+
     @Test func hoverPauseFollowsTheOwningAppKitScrollView() {
         let frame = NSRect(x: 0, y: 0, width: 300, height: 400)
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -120,6 +142,9 @@ struct ConversationScrollObserverTests {
         // Even a small upward movement must stop follow synchronously,
         // before the 80ms settled callback.
         let settledCount = recorder.settledTops.count
+        var readerPhases: [Bool] = []
+        let phases = controller.userScrollPhase.dropFirst().sink { readerPhases.append($0) }
+        defer { phases.cancel() }
         let clip = try #require(controller.clipView)
         let document = try #require(clip.documentView)
         let offset: CGFloat = document.isFlipped ? -0.5 : 0.5
@@ -129,6 +154,8 @@ struct ConversationScrollObserverTests {
         #expect(recorder.scrollsAwayFromBottom == 1)
         #expect(!presentation.isAtBottom)
         #expect(controller.isUserScrolling)
+        #expect(
+            readerPhases == [true], "Repeated clip movements share one hover pause without live-scroll notifications")
         #expect(recorder.settledTops.count == settledCount)
 
         recorder.deltas.removeAll()
@@ -142,6 +169,7 @@ struct ConversationScrollObserverTests {
         #expect(!controller.isUserScrolling)
         controller.shiftVisibleTop(by: 40)
         #expect(!controller.isUserScrolling, "Programmatic anchor corrections must not pause live rendering")
+        #expect(readerPhases == [true, false])
     }
 
     @Test func resizeClampingDoesNotBecomeUserScrollOrRequestAnotherPage() {

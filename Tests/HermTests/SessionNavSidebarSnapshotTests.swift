@@ -189,6 +189,38 @@ struct SessionNavSidebarSnapshotTests {
         #expect(moved.projectTargets(forSessionID: "s1").map(\.path) == ["/repos/Beta"])
     }
 
+    @Test func largeRailKeepsIndexedMoveChoicesAndScopedPinsCurrent() {
+        let sessions = ScrollPerformanceFixture(
+            projectCount: 30, sessionCount: 3_500, messageCount: 1, streamingBytes: 1,
+            streamingCadenceMilliseconds: 100
+        ).sessions
+        let projects = (0..<30).map { index in
+            project(
+                "project-\(index)", name: "/repos/project-\(index)",
+                sessionIDs: Set(sessions[(index * 80)..<((index + 1) * 80)].map(\.id)))
+        }
+        var input = inputs(sessions: sessions, projects: projects, profileScopeID: "scroll-fixture")
+        input.pinnedSessions = Array(sessions.prefix(64))
+        let snapshot = SessionNavSidebarSnapshot(inputs: input)
+        let selected = sessions[100]
+        #expect(snapshot.projectTargets(forSessionID: selected.id).count == 29)
+        #expect(!snapshot.projectTargets(forSessionID: selected.id).contains { $0.path == "/repos/project-1" })
+        #expect(snapshot.projectTargets(forSessionID: sessions[3_499].id).count == 30)
+        #expect(snapshot.isPinned(sessions[63], allProfiles: false))
+        #expect(snapshot.isPinned(sessions[63], allProfiles: true))
+        #expect(!snapshot.isPinned(sessions[64], allProfiles: true))
+        let sameIDInAnotherProfile = HermesSession(
+            id: sessions[63].id, profileID: "another-profile", title: "Other chat", preview: "",
+            startedAt: nil, messageCount: 0, source: "scroll-fixture")
+        #expect(!snapshot.isPinned(sameIDInAnotherProfile, allProfiles: true))
+
+        input.pinnedSessions = [selected]
+        let updated = SessionNavSidebarSnapshot(inputs: input, reusing: snapshot)
+        #expect(updated.isPinned(selected, allProfiles: true))
+        #expect(!updated.isPinned(sessions[63], allProfiles: false))
+        #expect(updated.projectTargets(forSessionID: selected.id) == snapshot.projectTargets(forSessionID: selected.id))
+    }
+
     @Test func movedSessionShowsOnlyInTheDestinationGroup() {
         let before = [
             project("a", name: "/repos/Alpha", sessionIDs: ["s1"], sessionCount: 1),

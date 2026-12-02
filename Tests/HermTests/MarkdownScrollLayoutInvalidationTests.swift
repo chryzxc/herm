@@ -52,6 +52,25 @@ import Testing
         #expect(!fixture.container.needsLayout)
     }
 
+    @Test func historyAnchorLandingSkipsTheTransientViewportAndHydratesTheFinalOne() {
+        let fixture = makeFixture()
+        guard !NSApp.isFullKeyboardAccessEnabled else { return }
+        let document = fixture.container
+        let controller = ConversationScrollController()
+        document.scrollController = controller
+        let original = document.mountedSectionViews.map(\.frame)
+        #expect(!original.isEmpty)
+        controller.isLandingHistoryPage = true
+        fixture.scroll.contentView.scroll(to: NSPoint(x: 0, y: fixture.height * 0.75))
+        fixture.window.contentView?.layoutSubtreeIfNeeded()
+        #expect(document.mountedSectionViews.map(\.frame) == original)
+        controller.isLandingHistoryPage = false
+        fixture.window.contentView?.layoutSubtreeIfNeeded()
+        let frames = document.mountedSectionViews.map(\.frame)
+        #expect(frames != original)
+        #expect(frames.contains { $0.intersects(document.visibleRect) })
+    }
+
     @Test func completedDocumentReusesItsSolveDuringResizeAndReflowsAfterward() {
         let fixture = makeFixture()
         let document = fixture.container
@@ -84,6 +103,49 @@ import Testing
         #expect(container.viewportMountChanges > mountsBefore)
         #expect(container.viewportSectionVisits > visitsBefore)
         #expect(Set(container.mountedSectionViews.map(ObjectIdentifier.init)) != mountedBefore)
+        #expect(!container.needsLayout)
+    }
+
+    @Test func shortLookaheadStillMountsEveryVisibleSectionOnFastJumps() {
+        let fixture = makeFixture()
+        guard !NSApp.isFullKeyboardAccessEnabled else { return }
+        let container = fixture.container
+        container.keepsAccessibilitySectionsMounted = true
+        container.layoutSubtreeIfNeeded()
+        let allFrames = container.mountedSectionViews.map(\.frame)
+        container.keepsAccessibilitySectionsMounted = false
+        container.layoutSubtreeIfNeeded()
+        let clip = fixture.scroll.contentView
+        // Force a discontinuous viewport move, as with a scrub or fast fling.
+        for top in [fixture.height * 0.75, fixture.height * 0.2, fixture.height * 0.95] {
+            clip.scroll(to: NSPoint(x: 0, y: top))
+            let visible = container.visibleRect
+            let mountedFrames = container.mountedSectionViews.map(\.frame)
+            #expect(allFrames.filter { $0.intersects(visible) }.allSatisfy(mountedFrames.contains))
+            #expect(mountedFrames.allSatisfy { $0.intersects(visible.insetBy(dx: 0, dy: -2 * clip.bounds.height)) })
+        }
+        #expect(container.intrinsicContentSize.height == fixture.height)
+    }
+
+    @Test func smallScrollStepsReuseTheBufferedSectionLayout() {
+        let fixture = makeFixture()
+        guard !NSApp.isFullKeyboardAccessEnabled else { return }
+        let container = fixture.container
+        container.keepsAccessibilitySectionsMounted = true
+        container.layoutSubtreeIfNeeded()
+        let allFrames = container.mountedSectionViews.map(\.frame)
+        container.keepsAccessibilitySectionsMounted = false
+        container.layoutSubtreeIfNeeded()
+        let start = container.viewportUpdateCount
+
+        for top in stride(from: 8, through: 640, by: 8) {
+            fixture.scroll.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(top)))
+            let visible = container.visibleRect
+            let mounted = container.mountedSectionViews.map(\.frame)
+            #expect(allFrames.filter { $0.intersects(visible) }.allSatisfy(mounted.contains))
+        }
+
+        #expect(container.viewportUpdateCount - start <= 10, "80 scroll events must reuse mounted buffers")
         #expect(!container.needsLayout)
     }
 

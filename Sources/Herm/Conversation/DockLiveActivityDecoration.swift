@@ -4,19 +4,18 @@ import SwiftUI
 struct DockLiveActivityDecoration<Content: View>: View {
     var active = true
     @ViewBuilder let content: Content
+    @Environment(\.dockBotIndicatorLive) private var inheritedLive
 
     var body: some View {
-        if active {
-            content
-                .environment(\.dockBotIndicatorLive, true)
-                .overlay(alignment: .bottom) {
+        content
+            .environment(\.dockBotIndicatorLive, active || inheritedLive)
+            .overlay(alignment: .bottom) {
+                if active {
                     DockLiveActivitySweep()
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
-        } else {
-            content
-        }
+            }
     }
 }
 

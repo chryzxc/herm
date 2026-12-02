@@ -100,7 +100,7 @@ struct LocalReviewWorkspace: View {
                     Button("Next") { moveMatch(1) }.buttonStyle(.dockCompact).disabled(matches.isEmpty)
                 }.dockPadding(.horizontal, 16).dockPadding(.bottom, 10)
                 Divider().overlay(Color.dockBorderLight)
-                FullscreenPanelSplitView(
+                DockWorkspaceSplit(
                     leading: List(files, id: \.self, selection: $selected) { file in
                         Text(file).dockFont(.body).tag(file)
                     }
@@ -147,7 +147,7 @@ struct LocalReviewWorkspace: View {
                             )
                             .dockFont(.body).foregroundStyle(Color.dockSecondaryText).dockPadding(20)
                         }
-                    }.frame(minWidth: 400), leadingFraction: nil, initialLeadingWidth: navigatorWidth,
+                    }.frame(minWidth: 400),
                     minimumLeadingWidth: 220,
                     maximumLeadingWidth: 360, minimumTrailingWidth: 400, leadingWidth: $navigatorWidth
                 )

@@ -262,14 +262,7 @@ struct SessionNavQueue: View, Equatable {
     }
 
     private func isPinned(_ session: HermesSession) -> Bool {
-        guard showsAllProfiles else {
-            return sidebarSnapshot.inputs.pinnedSessions.contains { $0.id == session.id }
-        }
-        let scope = sidebarSnapshot.inputs.profileScopeID
-        let key = AllProfilesSessions.pinKey(session, scopeProfileID: scope)
-        return sidebarSnapshot.allProfilePinned.contains {
-            AllProfilesSessions.pinKey($0, scopeProfileID: scope) == key
-        }
+        sidebarSnapshot.isPinned(session, allProfiles: showsAllProfiles)
     }
 
     private func togglePin(_ session: HermesSession) {
@@ -500,7 +493,7 @@ struct SessionNavQueue: View, Equatable {
             .animation(.easeInOut(duration: 0.25), value: botMode.activityBanner)
             .zIndex(1)
 
-            HoverPausingScrollView(pausesAllHitTesting: false) {
+            HoverPausingScrollView(usesAppKitScrollPhase: true, pausesAllHitTesting: false) {
                 if !gatewayWorkspaces.workspaces.isEmpty {
                     sidebarGatewayFilter(style: style)
                 }

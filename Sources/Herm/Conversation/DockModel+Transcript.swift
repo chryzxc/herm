@@ -88,6 +88,7 @@ extension DockModel {
     }
 
     func clearStoredTranscriptProjection() {
+        cancelOpeningUnreadReview()
         cancelLiveTranscriptRetention()
         clearStoredSearch()
         transcriptTimelineTask?.cancel()
@@ -717,19 +718,17 @@ extension DockModel {
     @discardableResult
     func loadTranscriptHistory(through rowID: Int?) async -> UUID? {
         let generation = sessionResumeGeneration
-        while isLoadingEarlierTranscript {
+        while true {
+            guard !Task.isCancelled, generation == sessionResumeGeneration else { return nil }
+            if let rowID, let loaded = loadedMessageID(forRowID: rowID) { return loaded }
+            guard isLoadingEarlierTranscript else { break }
             do {
                 try await Task.sleep(for: .milliseconds(20))
             } catch {
                 return nil
             }
-            guard generation == sessionResumeGeneration else { return nil }
         }
-        guard !Task.isCancelled else { return nil }
-        if let rowID, let loaded = loadedMessageID(forRowID: rowID) { return loaded }
-        guard hasUnloadedTranscript else {
-            return rowID.flatMap(loadedMessageID(forRowID:))
-        }
+        guard hasUnloadedTranscript else { return nil }
         isLoadingEarlierTranscript = true
         isLoadingTranscriptHistory = true
         defer {

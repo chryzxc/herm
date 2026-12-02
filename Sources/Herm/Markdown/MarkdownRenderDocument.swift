@@ -112,6 +112,7 @@ enum MarkdownRenderDocumentCache {
 struct NativeMarkdownDocumentHost: NSViewRepresentable, Equatable {
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.dockHostResizing) private var hostResizing
+    @Environment(\.dockPanePacesLayout) private var panePacesLayout
     @Environment(\.conversationScrollController) private var scrollController
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControlEnabled
@@ -147,7 +148,7 @@ struct NativeMarkdownDocumentHost: NSViewRepresentable, Equatable {
         view.scrollController = scrollController
         view.markdownOpenURL = context.environment.markdownOpenURL
         view.keepsAccessibilitySectionsMounted = voiceOverEnabled || switchControlEnabled
-        view.defersWidthMeasurement = hostResizing
+        view.defersWidthMeasurement = hostResizing && !panePacesLayout
         view.setBodyStyle(size: DockWorkspaceScale.points(bodySize, scale: workspaceScale), weight: bodyWeight)
         context.coordinator.update(
             view, source: source, key: key, sections: streamingSections, cacheResult: cacheResult)
@@ -158,7 +159,7 @@ struct NativeMarkdownDocumentHost: NSViewRepresentable, Equatable {
         nsView.scrollController = scrollController
         nsView.markdownOpenURL = context.environment.markdownOpenURL
         nsView.keepsAccessibilitySectionsMounted = voiceOverEnabled || switchControlEnabled
-        nsView.defersWidthMeasurement = hostResizing
+        nsView.defersWidthMeasurement = hostResizing && !panePacesLayout
         nsView.setBodyStyle(size: DockWorkspaceScale.points(bodySize, scale: workspaceScale), weight: bodyWeight)
         context.coordinator.update(
             nsView, source: source, key: key, sections: streamingSections, cacheResult: cacheResult)
@@ -290,6 +291,7 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     private static let tracksPerformance =
         ProcessInfo.processInfo.environment["HERM_CHAT_PROFILE"] == "1"
         || ProcessInfo.processInfo.environment["HERM_SCROLL_PROFILE"] == "1"
+        || ProcessInfo.processInfo.environment["HERM_WORKSPACE_PROFILE"] == "1"
         || ProcessInfo.processInfo.environment["HERMES_DOCK_DEBUG_LOGS"] == "1"
         || ProcessInfo.processInfo.arguments.contains("--perf-trace")
     private(set) static var totalViewportSectionVisits = 0
@@ -353,6 +355,7 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     private var inactiveIndices: [Int] = []
     private var viewIndices: [ObjectIdentifier: Int] = [:]
     private var lastMountedRange: Range<Int>?
+    private var lastMountedClipBounds: NSRect?
     private var lastKeepAll = false
     private var lastFocusedIndex: Int?
     private(set) var viewportUpdateCount = 0
@@ -630,9 +633,21 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
             {
                 return
             }
+            // The previous solve mounted an extra band on both sides. Spend half of
+            // that band before asking AppKit for another visible rect and mount plan.
+            // A jump, resize, or crossing the document boundary must still update now.
+            if !lastMountedRange.isEmpty, let previous = lastMountedClipBounds, previous.size == clipBounds.size,
+                previous.minX == clipBounds.minX, previous.intersects(frameInClip),
+                clipBounds.intersects(frameInClip),
+                abs(previous.minY - clipBounds.minY) <= Self.sectionLookahead(clipBounds.height) / 2
+            {
+                return
+            }
         }
         viewportDidChange(keepAll: keepAll)
     }
+
+    private static func sectionLookahead(_ viewportHeight: CGFloat) -> CGFloat { min(160, viewportHeight) }
 
     /// A scroll tick or an ancestor move changes what is visible, not how this
     /// document is laid out. Mounting the newly visible sections directly keeps
@@ -654,13 +669,15 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
         guard entries.count == cachedFrames.count,
             window != nil || keepsAccessibilitySectionsMounted
         else { return }
+        if !keepAll, scrollController?.deferSectionMounts(in: self) == true { return }
         viewportUpdateCount += 1
         if frameInClip == nil, let clip = observedClipView { frameInClip = convert(bounds, to: clip) }
+        lastMountedClipBounds = observedClipView?.bounds
         let visible = visibleRect
-        // Keep a viewport of buffer without making offscreen text views take
-        // part in every AppKit layout, hit-test, and cursor-rect update.
+        // A short lookahead keeps expensive code and table views well ahead of
+        // display without attaching a second screenful during a scroll tick.
         let viewport: NSRect? = observedClipView.map { clip in
-            visible.isEmpty ? .zero : visible.insetBy(dx: 0, dy: -clip.bounds.height)
+            visible.isEmpty ? .zero : visible.insetBy(dx: 0, dy: -Self.sectionLookahead(clip.bounds.height))
         }
         let range = keepAll || viewport == nil ? entries.indices : sectionRange(intersecting: viewport!)
         if range == entries.indices, lastMountedRange == range, lastKeepAll == keepAll { return }
@@ -677,8 +694,10 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
         // Unmount only past a wider band, so scrolling back and forth near the
         // edge does not remove, re-add, and redraw the same text views.
         let retained: Range<Int> =
-            keepAll || viewport == nil || visible.isEmpty
-            ? range : sectionRange(intersecting: viewport!.insetBy(dx: 0, dy: -observedClipView!.bounds.height))
+            keepAll || visible.isEmpty
+            ? range
+            : observedClipView.map { sectionRange(intersecting: visible.insetBy(dx: 0, dy: -2 * $0.bounds.height)) }
+                ?? range
         let carried = lastKeepAll ? [] : mountedIndices.filter(retained.contains)
         let framesChanged = lastMountedRange == nil
         let previouslyMounted = mountedIndices
@@ -687,6 +706,7 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
         lastFocusedIndex = focusedIndex
         var desired = Set(range).union(carried)
         if let focusedIndex { desired.insert(focusedIndex) }
+        if !framesChanged, desired == previouslyMounted { return }
         for index in mountedIndices.subtracting(desired) {
             guard let view = entries[index].view else { continue }
             if let code = view as? NativeMarkdownCodeView { entries[index].horizontalOffset = code.horizontalOffset }
@@ -1094,9 +1114,10 @@ enum NativeMarkdownAttributedOutputCache {
 
     private static func key(
         _ markdown: String, _ kind: MarkdownRenderSectionKind, _ themeRevision: Int,
-        _ bodySize: CGFloat, _ bodyWeight: NSFont.Weight
+        _ bodySize: CGFloat, _ bodyWeight: NSFont.Weight, documentPart: Bool = false
     ) -> NSString {
-        "\(themeRevision)|\(bodySize)|\(bodyWeight.rawValue)|\(BotMentions.revision)|\(kind)|\(markdown)" as NSString
+        "\(documentPart)|\(themeRevision)|\(bodySize)|\(bodyWeight.rawValue)|\(BotMentions.revision)|\(kind)|\(markdown)"
+            as NSString
     }
 
     static func cachedOutput(
@@ -1121,18 +1142,13 @@ enum NativeMarkdownAttributedOutputCache {
         themeRevision: Int,
         bodySize: CGFloat = DockTypography.size(.conversation),
         bodyWeight: NSFont.Weight = .regular,
+        documentPart: Bool = false,
         build: () -> NativeMarkdownAttributedTextBuilder.Output
     ) -> NativeMarkdownAttributedTextBuilder.Output {
-        if let cached = cachedOutput(
-            markdown: markdown, kind: kind, themeRevision: themeRevision,
-            bodySize: bodySize, bodyWeight: bodyWeight)
-        {
-            return cached
-        }
+        let key = key(markdown, kind, themeRevision, bodySize, bodyWeight, documentPart: documentPart)
+        if let cached = cache.object(forKey: key) { return cached.output }
         let output = build()
-        storeOutput(
-            output, markdown: markdown, kind: kind, themeRevision: themeRevision,
-            bodySize: bodySize, bodyWeight: bodyWeight)
+        cache.setObject(Entry(output), forKey: key, cost: max(1, markdown.utf8.count * 4))
         return output
     }
 }
@@ -1185,16 +1201,25 @@ enum NativeMarkdownAttributedTextBuilder {
     static let quoteIndent: CGFloat = 12
 
     static func document(_ markdown: String, palette: NativeMarkdownPalette) -> Output {
+        guard markdown.utf8.contains(0x7C) else { return ordinaryDocument(markdown, palette: palette) }
         let key = MarkdownRenderKey(messageID: UUID(), contentRevision: 0, themeRevision: 0)
         let sections = MarkdownRenderDocumentBuilder.build(source: markdown, key: key).sections
         guard sections.contains(where: { $0.kind == .table }) else {
             return ordinaryDocument(markdown, palette: palette)
         }
         return join(
-            sections.lazy.map { section in
-                section.kind == .table
-                    ? table(section.source, palette: palette)
-                    : ordinaryDocument(section.source, palette: palette)
+            sections.indices.lazy.map { index in
+                let section = sections[index]
+                @MainActor func render() -> Output {
+                    section.kind == .table
+                        ? table(section.source, palette: palette)
+                        : ordinaryDocument(section.source, palette: palette)
+                }
+                // Appending to a mixed streaming chunk preserves all its finished sections.
+                guard palette.rendersBotMentions, index < sections.count - 1 else { return render() }
+                return NativeMarkdownAttributedOutputCache.output(
+                    markdown: section.source, kind: section.kind, themeRevision: DockThemeRuntime.revision,
+                    bodySize: palette.bodySize, bodyWeight: palette.bodyWeight, documentPart: true, build: render)
             })
     }
 
@@ -1377,11 +1402,14 @@ enum NativeMarkdownAttributedTextBuilder {
             if intent.contains(.code) {
                 font = .monospacedSystemFont(ofSize: baseFont.pointSize - 1, weight: .regular)
             }
-            var traits = font.fontDescriptor.symbolicTraits
-            if intent.contains(.stronglyEmphasized) { traits.insert(.bold) }
-            if intent.contains(.emphasized) { traits.insert(.italic) }
-            if traits != font.fontDescriptor.symbolicTraits {
-                font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(traits), size: font.pointSize) ?? font
+            if intent.contains(.stronglyEmphasized) || intent.contains(.emphasized) {
+                let descriptor = font.fontDescriptor
+                var traits = descriptor.symbolicTraits
+                if intent.contains(.stronglyEmphasized) { traits.insert(.bold) }
+                if intent.contains(.emphasized) { traits.insert(.italic) }
+                if traits != descriptor.symbolicTraits {
+                    font = NSFont(descriptor: descriptor.withSymbolicTraits(traits), size: font.pointSize) ?? font
+                }
             }
             var attributes: [NSAttributedString.Key: Any] = [
                 .font: font,

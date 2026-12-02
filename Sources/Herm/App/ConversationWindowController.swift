@@ -192,7 +192,16 @@ private struct ConversationWindowPresentation: ViewModifier {
     @StateObject private var presentation = DockHostPresentation()
 
     func body(content: Content) -> some View {
-        content
+        DockPaneViewport { content }
+            .clipped()
+            .background { Rectangle().dockSurfaceFill(Color.dockCanvas) }
+            .environment(
+                \.openURL,
+                OpenURLAction { url in
+                    InAppBrowser.open(url)
+                    return .handled
+                }
+            )
             .environment(\.dockHostVisible, presentation.isVisible)
             .environment(\.dockHostResizing, presentation.isResizing)
             .background { DockHostPresentationObserver(presentation: presentation).frame(width: 0, height: 0) }

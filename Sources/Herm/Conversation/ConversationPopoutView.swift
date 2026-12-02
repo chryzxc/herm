@@ -60,7 +60,6 @@ struct ConversationPopoutView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .underTitlebar(header.titleRowHeight)
         .overlay(alignment: .top) { titleRow }
-        .popoutCanvas()
         .onReceive(previewState?.openRequests.eraseToAnyPublisher() ?? Empty<Void, Never>().eraseToAnyPublisher()) {
             _ in
             showsPreviews = true
@@ -190,19 +189,5 @@ struct ConversationPopoutRoomView: View {
             ConversationWindowStore.shared.open(SessionPaneDrag(room: room).destination)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .popoutCanvas()
-    }
-}
-
-extension View {
-    /// The window's canvas, with links opening in Herm's browser as in the main window.
-    fileprivate func popoutCanvas() -> some View {
-        background { Rectangle().dockSurfaceFill(Color.dockCanvas) }
-            .environment(
-                \.openURL,
-                OpenURLAction {
-                    InAppBrowser.open($0)
-                    return .handled
-                })
     }
 }

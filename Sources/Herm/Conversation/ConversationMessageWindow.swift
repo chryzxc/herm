@@ -22,20 +22,22 @@ enum ConversationMessageScrollAnchor: Equatable {
 /// rows are mounted at once.
 ///
 /// The window is a plain clamped `Range<Int>` over the canonical messages. It
-/// slides in bounded `pageSize` increments from either edge, so no interaction
+/// slides in bounded slices from either edge, so no interaction
 /// sequence — a navigator jump or any number of load-more taps — can grow the
 /// mounted transcript without bound. "Live tail" is derived, never stored:
 /// `range.upperBound == totalCount`.
 enum ConversationMessageWindow {
-    // Keep initial exact-stack mounting small; larger history pages amortize
-    // anchor transactions without widening the mounting backstop.
     static let initialLimit = 12
-    static let pageSize = 8
+    /// Prepare a full page independently of what one frame can install.
+    static let pageSize = 16
+    static let mountSliceLimit = 4
     /// Context mounted above and below a jump target.
     static let jumpContextAbove = 12
     static let jumpContextBelow = 12
     /// Hard backstop for the mounted row count under any reveal sequence.
     static let maxMountedRowCount = 36
+    /// Retention behind the reader is independent of how many new rows are ready.
+    private static let oppositeEdgeBuffer = 8
 
     /// Builds navigation metadata from the same canonical messages and
     /// session identity used by the mounted transcript window. Keeping this
@@ -98,10 +100,11 @@ enum ConversationMessageWindow {
     ) -> Range<Int> {
         let bounds = visibleRange(range, totalCount: totalCount)
         guard bounds.lowerBound > 0 else { return bounds }
-        let newLower = max(0, bounds.lowerBound - max(0, min(count, pageSize)))
-        let visibleFloor = visibleSpan.map { min($0.upperBound + 1, max(0, totalCount)) }
+        let visibleFloor = visibleSpan.map { min($0.upperBound + 1, bounds.upperBound) }
+        let capacity = visibleFloor.map { max(1, maxMountedRowCount - ($0 - bounds.lowerBound)) } ?? pageSize
+        let newLower = max(0, bounds.lowerBound - max(0, min(count, pageSize, capacity)))
         if let visibleFloor {
-            let marginUpper = max(visibleFloor + pageSize, newLower + 1)
+            let marginUpper = max(visibleFloor + oppositeEdgeBuffer, newLower + 1)
             let backstop = max(newLower + maxMountedRowCount, visibleFloor)
             return newLower..<max(min(bounds.upperBound, marginUpper, backstop), newLower + 1)
         }
@@ -120,11 +123,12 @@ enum ConversationMessageWindow {
         let bounds = visibleRange(range, totalCount: totalCount)
         let safeTotal = max(0, totalCount)
         guard !bounds.isEmpty, bounds.upperBound < safeTotal else { return bounds }
-        let newUpper = min(bounds.upperBound + max(0, min(count, pageSize)), safeTotal)
-        let visibleCeiling = visibleSpan.map { max($0.lowerBound, 0) }
+        let visibleCeiling = visibleSpan.map { max($0.lowerBound, bounds.lowerBound) }
+        let capacity = visibleCeiling.map { max(1, maxMountedRowCount - (bounds.upperBound - $0)) } ?? pageSize
+        let newUpper = min(bounds.upperBound + max(0, min(count, pageSize, capacity)), safeTotal)
         var newLower = bounds.lowerBound
         if let visibleCeiling {
-            newLower = max(newLower, min(max(visibleCeiling - pageSize, 0), newUpper - 1))
+            newLower = max(newLower, min(max(visibleCeiling - oppositeEdgeBuffer, 0), newUpper - 1))
         }
         newLower = max(newLower, newUpper - maxMountedRowCount)
         if let visibleCeiling {
@@ -133,24 +137,10 @@ enum ConversationMessageWindow {
         return max(newLower, 0)..<newUpper
     }
 
-    /// Smallest partial page worth its own mount while the reader still has
-    /// content to scroll through.
-    static let minimumPartialPage = pageSize / 2
-
-    /// Whether a partially prepared history request mounts now. Every mount is
-    /// a full transaction (snapshot, transcript layout, anchor correction), and
-    /// preparation reports progress per message, so mounting each ready row as
-    /// it lands turned one page into several hitches. A partial prefix waits
-    /// for half a page unless the reader is within half a viewport of the edge.
-    static func mountsPartialPage(
-        available: Int, isFullyReady: Bool, edgeDistance: CGFloat, visibleHeight: CGFloat
-    ) -> Bool {
-        guard available > 0 else { return false }
-        return isFullyReady || available >= minimumPartialPage || isNearHistoryEdge(edgeDistance, visibleHeight)
-    }
-
+    /// An incomplete batch is an escape hatch when the reader has almost run
+    /// out of document. Preparing more rows never otherwise interrupts a scroll.
     static func isNearHistoryEdge(_ distance: CGFloat, _ visibleHeight: CGFloat) -> Bool {
-        distance < visibleHeight / 2
+        distance <= min(80, visibleHeight / 8)
     }
 
     /// True only when the window is open to the very newest message. Reading

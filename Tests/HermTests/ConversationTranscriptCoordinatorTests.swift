@@ -5,6 +5,12 @@ import Testing
 
 @MainActor
 struct ConversationTranscriptCoordinatorTests {
+    @Test func historyMountsThroughTheFirstScreenOfMeasuredContent() {
+        let ready = ConversationPageReadiness(count: 6, preparedPage: nil, bodyHeights: [0, 4_000, 0, 0, 0, 0])
+        #expect(ready.mountCount(available: 6, consumed: 0, viewportHeight: 600) == 2)
+        #expect(ready.mountCount(available: 4, consumed: 2, viewportHeight: 600) == 4)
+    }
+
     @Test func unreadRepliesIncludeSameRowCompletionButExcludeUserAndActivityRows() {
         let model = DockModel(initialSessionID: "unread-replies")
         model.messages = [ChatMessage(role: .user, text: "Question")]
@@ -75,7 +81,7 @@ struct ConversationTranscriptCoordinatorTests {
         coordinator.retryPreparedPage()
         #expect(coordinator.mountedRange == original)
         coordinator.userMoved(try #require(controller.geometry), delta: -10)
-        #expect(coordinator.mountedRange.lowerBound == original.lowerBound - ConversationMessageWindow.pageSize)
+        #expect(coordinator.mountedRange.lowerBound == original.lowerBound - ConversationMessageWindow.mountSliceLimit)
         #expect(coordinator.pendingPage != nil)
     }
 
@@ -90,6 +96,44 @@ struct ConversationTranscriptCoordinatorTests {
         // Re-synchronizing the same session keeps the decision.
         coordinator.reset(sessionID: "one", totalCount: 13, bubbleCount: 13)
         #expect(coordinator.restoresViewedPosition)
+    }
+
+    @Test func returningTailUsesVerifiedMeasurementsAndRecoversWhenRowsShrink() {
+        let controller = ConversationScrollController()
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
+        let document = Document(frame: NSRect(x: 0, y: 0, width: 640, height: 4_000))
+        scroll.documentView = document
+        controller.clipView = scroll.contentView
+        let coordinator = ConversationTranscriptCoordinator(controller: controller)
+        var messages = (0..<30).map { ChatMessage(role: .hermes, text: "Reply \($0)") }
+        func open(_ id: String) {
+            coordinator.reset(
+                sessionID: id, totalCount: messages.count, bubbleCount: messages.count, messages: messages)
+        }
+        func measureRows(height: CGFloat) {
+            let range = coordinator.mountedRange
+            let rows = range.map { index in
+                let y = CGFloat(index - range.lowerBound) * height
+                return MessageNavigatorViewport(
+                    target: .init(sessionID: "one", messageID: messages[index].id), index: index,
+                    minY: y, maxY: y + height, contentRevision: messages[index].contentRevision)
+            }
+            coordinator.receiveLayout(
+                .init(sessionID: "one", generation: coordinator.generation, range: range, rows: rows))
+        }
+        open("one")
+        let initial = coordinator.mountedRange
+        measureRows(height: 850)
+        open("two")
+        open("one")
+        #expect(coordinator.mountedRange == 29..<30)
+        measureRows(height: 100)
+        #expect(coordinator.mountedRange == initial)
+        measureRows(height: 850)
+        open("two")
+        messages[29] = ChatMessage(id: messages[29].id, role: .hermes, text: "Edited reply")
+        open("one")
+        #expect(coordinator.mountedRange == initial)
     }
 
     @Test func partialHistoryRetainsItsRequestAcrossLayoutAndReversalCancelsIt() async throws {
@@ -115,7 +159,7 @@ struct ConversationTranscriptCoordinatorTests {
         let newLayout = layout(coordinator)
         document.setFrameSize(NSSize(width: 640, height: CGFloat(newLayout.range.count) * 300))
         coordinator.receiveLayout(newLayout)
-        for _ in 0..<10 { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(30))
         #expect(coordinator.pendingPage == nil)
         // Continue after the reader returns to the edge; the original target stays fixed.
         controller.shiftVisibleTop(by: -1_000)
@@ -128,7 +172,7 @@ struct ConversationTranscriptCoordinatorTests {
         #expect(!coordinator.hasHistoryRequest)
     }
 
-    @Test func partialHistoryMountsInTwoLayoutsDuringScroll() throws {
+    @Test func readyHistoryMountsInSeparateUpdatesWithoutRequestingThePageAgain() async throws {
         let controller = ConversationScrollController()
         let coordinator = ConversationTranscriptCoordinator(controller: controller)
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 600))
@@ -141,28 +185,36 @@ struct ConversationTranscriptCoordinatorTests {
         var requests: [Range<Int>] = []
         coordinator.pageReadiness = { range, _ in
             requests.append(range)
-            let ready = requests.count == 1 ? ConversationMessageWindow.minimumPartialPage : range.count
+            let ready = requests.count == 1 ? 6 : range.count
             return .init(count: ready, preparedPage: nil)
         }
-        controller.userScrollDidMove()
-        for batch in 1...2 {
-            controller.shiftVisibleTop(by: 40 - (try #require(controller.geometry)).visibleTop)
-            let current = try #require(controller.geometry)
-            let anchor = try #require(coordinator.rowViewports.first)
-            coordinator.userMoved(current, delta: -10)
-            #expect(coordinator.mountedRange.lowerBound == original.range.lowerBound - batch * 4)
-            #expect(coordinator.hasHistoryRequest == (batch == 1))
-
-            let mounted = layout(coordinator)
-            document.setFrameSize(NSSize(width: 640, height: CGFloat(mounted.rows.count) * 300))
-            coordinator.receiveLayout(mounted)
-            let retained = try #require(coordinator.rowViewports.first { $0.target == anchor.target })
-            let settled = try #require(controller.geometry)
-            #expect(abs(retained.minY - settled.visibleTop - (anchor.minY - current.visibleTop)) <= 0.5)
-            #expect(coordinator.pendingPage == nil)
-            // Recheck with the new geometry before simulating the next movement.
-            coordinator.retryPreparedPage()
+        let slice = ConversationMessageWindow.mountSliceLimit
+        controller.shiftVisibleTop(by: 40)
+        let current = try #require(controller.geometry)
+        let anchor = try #require(coordinator.rowViewports.first)
+        coordinator.userMoved(current, delta: -10)
+        #expect(coordinator.mountedRange.lowerBound == original.range.lowerBound - slice)
+        #expect(coordinator.hasHistoryRequest)
+        let mounted = layout(coordinator)
+        document.setFrameSize(NSSize(width: 640, height: CGFloat(mounted.rows.count) * 300))
+        coordinator.receiveLayout(mounted)
+        let retained = try #require(coordinator.rowViewports.first { $0.target == anchor.target })
+        let settled = try #require(controller.geometry)
+        #expect(abs(retained.minY - settled.visibleTop - (anchor.minY - current.visibleTop)) <= 0.5)
+        #expect(coordinator.pendingPage == nil)
+        // A wheel event and a preparation callback in the landing frame
+        // cannot install a second slice.
+        controller.shiftVisibleTop(by: -1_000)
+        coordinator.userMoved(try #require(controller.geometry), delta: -1_000)
+        coordinator.retryPreparedPage()
+        #expect(coordinator.mountedRange == mounted.range)
+        #expect(coordinator.performance.pageTransactions == 1)
+        for _ in 0..<50 where coordinator.pendingPage == nil {
+            try await Task.sleep(for: .milliseconds(5))
         }
+        #expect(coordinator.mountedRange.lowerBound == original.range.lowerBound - 2 * slice)
+        #expect(coordinator.performance.pageTransactions == 2)
+        #expect(coordinator.hasHistoryRequest)
         #expect(requests.count == 2 && requests.first == requests.last)
     }
 
@@ -181,19 +233,19 @@ struct ConversationTranscriptCoordinatorTests {
             return .init(count: range.count, preparedPage: nil)
         }
         controller.userScrollDidMove()
-        controller.shiftVisibleTop(by: 900 - (try #require(controller.geometry)).visibleTop)
+        controller.shiftVisibleTop(by: 1_500 - (try #require(controller.geometry)).visibleTop)
         coordinator.userMoved(try #require(controller.geometry), delta: -150)
         coordinator.retryPreparedPage()
         #expect(requested == [(original.lowerBound - ConversationMessageWindow.pageSize)..<original.lowerBound])
         #expect(coordinator.mountedRange == original)
 
-        controller.shiftVisibleTop(by: -450)
+        controller.shiftVisibleTop(by: -1_050)
         let beforeReveal = try #require(controller.geometry)
         coordinator.userMoved(beforeReveal, delta: -450)
-        let expectedStart = original.lowerBound - ConversationMessageWindow.pageSize
+        let expectedStart = original.lowerBound - ConversationMessageWindow.mountSliceLimit
         #expect(coordinator.mountedRange.lowerBound == expectedStart)
         #expect(coordinator.performance.pageTransactions == 1)
-        #expect(!coordinator.hasHistoryRequest)
+        #expect(coordinator.hasHistoryRequest)
         let anchor = try #require(coordinator.pendingPage?.anchor)
         let mounted = layout(coordinator)
         scroll.documentView?.setFrameSize(NSSize(width: 640, height: CGFloat(mounted.rows.count) * 300))
@@ -278,7 +330,7 @@ struct ConversationTranscriptCoordinatorTests {
         #expect(coordinator.pendingPage == nil)
     }
 
-    @Test func aPartialPageWaitsForHalfAPageUntilTheReaderNearsTheEdge() throws {
+    @Test func bufferedScrollMountsOneFullSliceWithoutWaitingForTheWholePage() throws {
         let controller = ConversationScrollController()
         let coordinator = ConversationTranscriptCoordinator(controller: controller)
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 600))
@@ -297,11 +349,12 @@ struct ConversationTranscriptCoordinatorTests {
         #expect(coordinator.mountedRange == original)
         #expect(coordinator.pendingPage == nil)
         #expect(coordinator.hasHistoryRequest)
-        // Half a page mounts as one transaction.
-        ready = ConversationMessageWindow.minimumPartialPage
+        ready = ConversationMessageWindow.mountSliceLimit
         coordinator.retryPreparedPage()
         #expect(coordinator.mountedRange.upperBound == original.upperBound + ready)
+        #expect(coordinator.performance.pageTransactions == 1)
         #expect(coordinator.pendingPage != nil)
+        #expect(coordinator.hasHistoryRequest)
     }
 
     @Test func wheelTicksRecheckAWaitingPageOnlyWhenItBecomesUrgent() throws {
@@ -330,19 +383,45 @@ struct ConversationTranscriptCoordinatorTests {
         #expect(checks == 1)
         #expect(coordinator.mountedRange == original)
 
-        controller.shiftVisibleTop(by: 150)
-        coordinator.userMoved(try #require(controller.geometry), delta: 150)
+        controller.shiftVisibleTop(by: 350)
+        coordinator.userMoved(try #require(controller.geometry), delta: 350)
         #expect(checks == 2)
         #expect(coordinator.mountedRange.upperBound == original.upperBound + 1)
     }
 
-    @Test func partialPagePolicyMountsWholePagesHalfPagesAndUrgentRows() {
-        let policy = ConversationMessageWindow.mountsPartialPage
-        #expect(!policy(0, true, 0, 600))
-        #expect(policy(2, true, 500, 600))
-        #expect(policy(ConversationMessageWindow.minimumPartialPage, false, 500, 600))
-        #expect(!policy(1, false, 300, 600))
-        #expect(policy(1, false, 299, 600))
+    @Test func emergencyPageBufferIsBoundedOnLargeViewports() {
+        #expect(!ConversationMessageWindow.isNearHistoryEdge(76, 600))
+        #expect(ConversationMessageWindow.isNearHistoryEdge(75, 600))
+        #expect(!ConversationMessageWindow.isNearHistoryEdge(81, 1_200))
+        #expect(ConversationMessageWindow.isNearHistoryEdge(80, 1_200))
+    }
+
+    @Test func finalResizeKeepsTheReadingAnchorWithoutPaging() throws {
+        let controller = ConversationScrollController()
+        let coordinator = ConversationTranscriptCoordinator(controller: controller)
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 600))
+        let document = Document(frame: NSRect(x: 0, y: 0, width: 640, height: 3_600))
+        scroll.documentView = document
+        controller.clipView = scroll.contentView
+        coordinator.reset(sessionID: "one", totalCount: 500, bubbleCount: 500)
+        let original = layout(coordinator)
+        coordinator.receiveLayout(original)
+        coordinator.presentation.isAtBottom = false
+        controller.shiftVisibleTop(by: 720 - (try #require(controller.geometry)).visibleTop)
+        let anchor = try #require(original.rows.first { $0.maxY > 720 })
+        coordinator.preservePositionForResize()
+
+        let reflowed = original.rows.map {
+            MessageNavigatorViewport(target: $0.target, index: $0.index, minY: $0.minY * 1.5, maxY: $0.maxY * 1.5)
+        }
+        document.setFrameSize(NSSize(width: 480, height: 5_400))
+        coordinator.receiveLayout(
+            ConversationTranscriptLayout(
+                sessionID: original.sessionID, generation: original.generation, range: original.range, rows: reflowed))
+        let geometry = try #require(controller.geometry)
+        #expect(abs((anchor.minY * 1.5 - geometry.visibleTop) - (anchor.minY - 720)) <= 0.5)
+        #expect(coordinator.performance.pageTransactions == 0)
+        #expect(coordinator.mountedRange == original.range)
     }
 
     @Test func repinningMidGestureCompactsOnlyOnceTheScrollSettles() throws {
@@ -386,7 +465,7 @@ struct ConversationTranscriptCoordinatorTests {
         #expect(coordinator.pendingPage == nil)
         ready = true
         coordinator.retryPreparedPage()
-        #expect(coordinator.mountedRange.lowerBound == original.lowerBound - ConversationMessageWindow.pageSize)
+        #expect(coordinator.mountedRange.lowerBound == original.lowerBound - ConversationMessageWindow.mountSliceLimit)
         #expect(coordinator.pendingPage != nil)
     }
 

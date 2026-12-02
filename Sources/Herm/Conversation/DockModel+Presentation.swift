@@ -25,9 +25,9 @@ extension DockModel {
     /// Named so the performance recorder can say which input redrew the workspace.
     func workspacePresentationSources() -> [(name: String, publisher: AnyPublisher<Void, Never>)] {
         [
-            ("status", Self.change($status)),
-            ("isHermesConnected", Self.change($isHermesConnected)),
-            ("hermesConnectionIssue", Self.change($hermesConnectionIssue)),
+            ("status", Self.changed($status)),
+            ("isHermesConnected", Self.changed($isHermesConnected)),
+            ("hermesConnectionIssue", Self.changed($hermesConnectionIssue)),
             (
                 "messages",
                 $messages.combineLatest($voiceState)
@@ -39,49 +39,49 @@ extension DockModel {
                 $sessionTranscriptPreview.map { $0?.messages.isEmpty }.removeDuplicates().dropFirst()
                     .map { _ in () }.eraseToAnyPublisher()
             ),
-            ("isSending", Self.change($isSending)),
-            ("approvalTitle", Self.change($approvalTitle)),
-            ("approvalText", Self.change($approvalText)),
-            ("approvalDetails", Self.change($approvalDetails)),
-            ("clarificationQuestion", Self.change($clarificationQuestion)),
-            ("clarificationChoices", Self.change($clarificationChoices)),
-            ("clarificationMultiSelect", Self.change($clarificationMultiSelect)),
-            ("clarificationProgress", Self.change($clarificationProgress)),
-            ("valuePrompt", Self.change($valuePrompt)),
-            ("isShowingSessions", Self.change($isShowingSessions)),
-            ("isLoadingSessions", Self.change($isLoadingSessions)),
-            ("deletingSessionID", Self.change($deletingSessionID)),
-            ("renamingSessionID", Self.change($renamingSessionID)),
-            ("updatingSessionVisibilityID", Self.change($updatingSessionVisibilityID)),
-            ("pinningSessionID", Self.change($pinningSessionID)),
-            ("isRestoringSession", Self.change($isRestoringSession)),
-            ("currentSessionTitle", Self.change($currentSessionTitle)),
-            ("isShowingReasoning", Self.change($isShowingReasoning)),
-            ("runtimeConfiguration", Self.change($runtimeConfiguration)),
-            ("runtimeModelOptions", Self.change($runtimeModelOptions)),
-            ("sessionModelOptionID", Self.change($sessionModelOptionID)),
-            ("defaultModelOptionID", Self.change($defaultModelOptionID)),
-            ("sessionModelValue", Self.change($sessionModelValue)),
-            ("isUpdatingSessionModel", Self.change($isUpdatingSessionModel)),
-            ("sessionReasoningVariant", Self.change($sessionReasoningVariant)),
-            ("isUpdatingSessionReasoning", Self.change($isUpdatingSessionReasoning)),
-            ("defaultReasoningVariant", Self.change($defaultReasoningVariant)),
-            ("draftReasoningVariant", Self.change($draftReasoningVariant)),
-            ("voiceState", Self.change($voiceState)),
-            ("voiceSpokenCaption", Self.change($voiceSpokenCaption)),
-            ("voiceRepliesEnabled", Self.change($voiceRepliesEnabled)),
-            ("isVoiceMicMuted", Self.change($isVoiceMicMuted)),
-            ("dismissedVoicePreviewTurn", Self.change(voiceStage.$dismissedVoicePreviewTurn)),
-            ("voiceRevealedTab", Self.change(voiceStage.$voiceRevealedTab)),
-            ("sessionID", Self.change($sessionID)),
-            ("sessionStorageID", Self.change($sessionStorageID)),
-            ("profileScopeID", Self.change($profileScopeID)),
-            ("profileScopeUnavailable", Self.change($profileScopeUnavailable)),
-            ("sessionProfileID", Self.change($sessionProfileID)),
-            ("activeBotProfileID", Self.change($activeBotProfileID)),
-            ("activeBotDisplayName", Self.change($activeBotDisplayName)),
-            ("defaultBotName", Self.change($defaultBotName)),
-            ("browserActivityID", Self.change($browserActivityID)),
+            ("isSending", Self.changed($isSending)),
+            ("approvalTitle", Self.changed($approvalTitle)),
+            ("approvalText", Self.changed($approvalText)),
+            ("approvalDetails", Self.changed($approvalDetails)),
+            ("clarificationQuestion", Self.changed($clarificationQuestion)),
+            ("clarificationChoices", Self.changed($clarificationChoices)),
+            ("clarificationMultiSelect", Self.changed($clarificationMultiSelect)),
+            ("clarificationProgress", Self.changed($clarificationProgress)),
+            ("valuePrompt", Self.changed($valuePrompt)),
+            ("isShowingSessions", Self.changed($isShowingSessions)),
+            ("isLoadingSessions", Self.changed($isLoadingSessions)),
+            ("deletingSessionID", Self.changed($deletingSessionID)),
+            ("renamingSessionID", Self.changed($renamingSessionID)),
+            ("updatingSessionVisibilityID", Self.changed($updatingSessionVisibilityID)),
+            ("pinningSessionID", Self.changed($pinningSessionID)),
+            ("isRestoringSession", Self.changed($isRestoringSession)),
+            ("currentSessionTitle", Self.changed($currentSessionTitle)),
+            ("isShowingReasoning", Self.changed($isShowingReasoning)),
+            ("runtimeConfiguration", Self.changed($runtimeConfiguration)),
+            ("runtimeModelOptions", Self.changed($runtimeModelOptions)),
+            ("sessionModelOptionID", Self.changed($sessionModelOptionID)),
+            ("defaultModelOptionID", Self.changed($defaultModelOptionID)),
+            ("sessionModelValue", Self.changed($sessionModelValue)),
+            ("isUpdatingSessionModel", Self.changed($isUpdatingSessionModel)),
+            ("sessionReasoningVariant", Self.changed($sessionReasoningVariant)),
+            ("isUpdatingSessionReasoning", Self.changed($isUpdatingSessionReasoning)),
+            ("defaultReasoningVariant", Self.changed($defaultReasoningVariant)),
+            ("draftReasoningVariant", Self.changed($draftReasoningVariant)),
+            ("voiceState", Self.changed($voiceState)),
+            ("voiceSpokenCaption", Self.changed($voiceSpokenCaption)),
+            ("voiceRepliesEnabled", Self.changed($voiceRepliesEnabled)),
+            ("isVoiceMicMuted", Self.changed($isVoiceMicMuted)),
+            ("dismissedVoicePreviewTurn", Self.changed(voiceStage.$dismissedVoicePreviewTurn)),
+            ("voiceRevealedTab", Self.changed(voiceStage.$voiceRevealedTab)),
+            ("sessionID", Self.changed($sessionID)),
+            ("sessionStorageID", Self.changed($sessionStorageID)),
+            ("profileScopeID", Self.changed($profileScopeID)),
+            ("profileScopeUnavailable", Self.changed($profileScopeUnavailable)),
+            ("sessionProfileID", Self.changed($sessionProfileID)),
+            ("activeBotProfileID", Self.changed($activeBotProfileID)),
+            ("activeBotDisplayName", Self.changed($activeBotDisplayName)),
+            ("defaultBotName", Self.changed($defaultBotName)),
+            ("browserActivityID", Self.changed($browserActivityID)),
             (
                 "unloadedNavigator",
                 transcriptPresentationChanges.map { [weak self] in
@@ -138,6 +138,12 @@ extension DockModel {
             Self.change($profileScopeID), Self.change($sessionProfileID), Self.change($currentSessionTitle),
             Self.change($sessionWorkspace)
         ).debounce(for: .milliseconds(1), scheduler: DispatchQueue.main).eraseToAnyPublisher()
+    }
+
+    /// Shell inputs represent values, not events. Replayed status, recurring
+    /// reads and identical control snapshots must not invalidate the window.
+    static func changed<Value: Equatable>(_ publisher: Published<Value>.Publisher) -> AnyPublisher<Void, Never> {
+        publisher.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher()
     }
 
     static func change<Value>(_ publisher: Published<Value>.Publisher) -> AnyPublisher<Void, Never> {

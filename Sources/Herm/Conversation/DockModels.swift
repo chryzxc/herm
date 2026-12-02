@@ -567,7 +567,7 @@ struct ChatMessage: Identifiable, Equatable {
     let responseDuration: TimeInterval?
     /// Tokens this turn consumed: the delta between consecutive `session.usage`
     /// totals carried by `message.complete`. Nil for restored history.
-    let tokenCount: Int?
+    var tokenCount: Int?
     let isSteering: Bool
     let steeringStatus: String?
     let isError: Bool

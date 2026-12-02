@@ -247,7 +247,7 @@ final class MessageNavigatorTests: XCTestCase {
         let totalCount = 400
         var range = ConversationMessageWindow.tailRange(totalCount: totalCount)
         var visibleSpan: ClosedRange<Int> =
-            range.lowerBound...(range.lowerBound + ConversationMessageWindow.pageSize - 1)
+            range.lowerBound...min(range.upperBound - 1, range.lowerBound + ConversationMessageWindow.pageSize - 1)
         var lowerBounds: [Int] = []
 
         for _ in 0..<(totalCount / ConversationMessageWindow.pageSize + 1) {
@@ -273,7 +273,10 @@ final class MessageNavigatorTests: XCTestCase {
             )
             lowerBounds.append(next.lowerBound)
             range = next
-            visibleSpan = range.lowerBound...(range.lowerBound + ConversationMessageWindow.pageSize - 1)
+            visibleSpan =
+                range
+                .lowerBound...min(
+                    range.upperBound - 1, range.lowerBound + ConversationMessageWindow.pageSize - 1)
         }
 
         XCTAssertEqual(range.lowerBound, 0)
@@ -297,6 +300,14 @@ final class MessageNavigatorTests: XCTestCase {
         }
 
         XCTAssertLessThanOrEqual(range.count, ConversationMessageWindow.maxMountedRowCount)
+    }
+
+    func testLargerBatchesFitAroundTheVisibleRowsInBothDirections() {
+        let window = 100..<136
+        let earlier = ConversationMessageWindow.revealEarlier(window, totalCount: 400, visibleSpan: 100...125)
+        let later = ConversationMessageWindow.revealLater(window, totalCount: 400, visibleSpan: 110...135)
+        XCTAssertEqual(earlier, 90..<126)
+        XCTAssertEqual(later, 110..<146)
     }
 
     func testUnknownVisibleSpanFallsBackToHardCap() {

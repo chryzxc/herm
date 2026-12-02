@@ -331,18 +331,41 @@ final class ConversationScrollController {
     var allowsOccludedPreparationForTesting = false
     var markdownMeasurementContext: NativeMarkdownDocumentContainerView.MeasurementContext?
     var preparedPage: ConversationPreparedPage?
+    // Prepending moves the rows before AppKit can correct the clip origin. Keep the
+    // existing section views through that intermediate viewport, then mount at the landing.
+    var isLandingHistoryPage = false {
+        didSet {
+            guard oldValue, !isLandingHistoryPage else { return }
+            for document in deferredDocuments.allObjects where document.window != nil {
+                document.needsLayout = true
+            }
+            deferredDocuments.removeAllObjects()
+        }
+    }
+    private let deferredDocuments = NSHashTable<NativeMarkdownDocumentContainerView>.weakObjects()
+
+    func deferSectionMounts(in document: NativeMarkdownDocumentContainerView) -> Bool {
+        guard isLandingHistoryPage else { return false }
+        deferredDocuments.add(document)
+        return true
+    }
     private var adjustmentGeneration: UInt64 = 0
     private(set) var isAdjustingScroll = false
-    private(set) var isUserScrolling = false
+    private let scrollPhase = CurrentValueSubject<Bool, Never>(false)
+    var isUserScrolling: Bool { scrollPhase.value }
+    var userScrollPhase: AnyPublisher<Bool, Never> { scrollPhase.eraseToAnyPublisher() }
     let userScrollSettled = PassthroughSubject<Void, Never>()
 
-    func userScrollDidMove() { isUserScrolling = true }
+    func userScrollDidMove() {
+        guard !isUserScrolling else { return }
+        scrollPhase.send(true)
+    }
 
     private func applyConcealment() { clipView?.enclosingScrollView?.alphaValue = isConcealed ? 0 : 1 }
 
     func userScrollDidSettle() {
         guard isUserScrolling else { return }
-        isUserScrolling = false
+        scrollPhase.send(false)
         userScrollSettled.send()
     }
 
@@ -486,6 +509,8 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
         nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
         private var lastBoundsChange: UInt64 = 0
         private var lastGeometry: ConversationScrollGeometry?
+        private var lastViewportSize: CGSize?
+        private var lastDocumentSize: CGSize?
         private var settleTask: Task<Void, Never>?
 
         init(
@@ -528,6 +553,8 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
                 }
             }
             clipView = nil
+            lastViewportSize = nil
+            lastDocumentSize = nil
         }
 
         private func attach(to clipView: NSClipView) {
@@ -550,10 +577,22 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
                     NotificationCenter.default.addObserver(
                         forName: NSView.frameDidChangeNotification, object: view, queue: .main
                     ) { [weak self] _ in
-                        MainActor.assumeIsolated { self?.onContentResize() }
+                        MainActor.assumeIsolated { self?.contentSizeDidChange() }
                     })
             }
             reportSettled()
+            contentSizeDidChange()
+        }
+
+        private func contentSizeDidChange() {
+            guard let clipView, controller.clipView === clipView else { return }
+            let viewport = clipView.bounds.size
+            let document = clipView.documentView?.bounds.size
+            // Frame notifications also fire when only a view's origin changes.
+            guard viewport != lastViewportSize || document != lastDocumentSize else { return }
+            lastViewportSize = viewport
+            lastDocumentSize = document
+            HermPerformanceRecorder.mark("transcript.resize")
             onContentResize()
         }
 
@@ -752,12 +791,10 @@ struct BotCrewRow: View {
                         .foregroundStyle(Color.dockMetadataText))
                         .dockFont(.body, weight: .semibold)
                         .lineLimit(1)
-                    TimelineView(.dockMotion(rate: 1)) { context in
-                        Text(
-                            "Working for about \(TurnActivityView.roughDuration(context.date.timeIntervalSince(since)))"
-                        )
-                        .dockFont(.metadata)
-                        .foregroundStyle(Color.dockMetadataText)
+                    ConversationRoughElapsedTime(since: since) { elapsed in
+                        Text("Working for about \(elapsed)")
+                            .dockFont(.metadata)
+                            .foregroundStyle(Color.dockMetadataText)
                     }
                     ForEach(stepped, id: \.bot.id) { item in
                         (Text(stepped.count > 1 ? "\(item.bot.name): " : "").fontWeight(.medium) + Text(item.step))
@@ -930,25 +967,18 @@ struct TurnActivitySegment: Identifiable, Equatable {
 
 @MainActor
 final class TurnActivityPreparation {
-    struct Projection {
-        let segments: [TurnActivitySegment]
-        let signature: [String]
-    }
     private var previousActivity: [ActiveToolCall]?
     private var previousDispatches: [String: BotActivityRecord] = [:]
-    private var projection = Projection(segments: [], signature: [])
+    private var projection: [TurnActivitySegment] = []
     private(set) var preparationCount = 0
 
-    func value(activity: [ActiveToolCall], dispatches: [String: BotActivityRecord]) -> Projection {
+    func value(activity: [ActiveToolCall], dispatches: [String: BotActivityRecord]) -> [TurnActivitySegment] {
         guard previousActivity != activity || previousDispatches != dispatches else { return projection }
         preparationCount += 1
         var segments: [TurnActivitySegment] = []
-        var signature: [String] = []
         segments.reserveCapacity(activity.count)
-        signature.reserveCapacity(activity.count)
         for call in activity {
             let record = dispatches[call.id]
-            signature.append("\(call.id):\(call.isComplete):\(record?.state.rawValue ?? "")")
             if let record {
                 if !segments.isEmpty, !segments[segments.count - 1].records.isEmpty {
                     segments[segments.count - 1].calls.append(call)
@@ -962,7 +992,7 @@ final class TurnActivityPreparation {
         }
         previousActivity = activity
         previousDispatches = dispatches
-        projection = Projection(segments: segments, signature: signature)
+        projection = segments
         return projection
     }
 }
@@ -1017,6 +1047,7 @@ struct TurnActivityView: View, Equatable {
     @State private var expandedDiffIDs: Set<String> = []
     @State private var preparation = TurnActivityPreparation()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dockHostVisible) private var hostVisible
 
     /// The transcript re-renders on every DockModel publication; unchanged
     /// turns skip their body instead of re-laying out each tool row.
@@ -1033,12 +1064,11 @@ struct TurnActivityView: View, Equatable {
         #if DEBUG
             let _ = evaluation?("turn-activity", 0)
         #endif
-        let prepared = preparation.value(activity: activity, dispatches: dispatches)
+        let segments = preparation.value(activity: activity, dispatches: dispatches)
         let isExpanded = expansionOverride ?? expandsByDefault
         return VStack(alignment: .leading, spacing: 2) {
             if let runningSince {
-                // One transaction keeps each new step and the Bot's movement together.
-                steps(prepared.segments)
+                steps(segments)
                 let phase = SignalTrace.Phase(activity: activity)
                 let crew = bot.map { lead in self.crew.filter { $0.id != lead.id } } ?? []
                 DockLiveActivityDecoration {
@@ -1073,9 +1103,9 @@ struct TurnActivityView: View, Equatable {
                                     .dockFont(.body, weight: .semibold)
                                     .lineLimit(1)
                             }
-                            TimelineView(.dockMotion(rate: 1)) { context in
+                            ConversationRoughElapsedTime(since: runningSince) { elapsed in
                                 Text(
-                                    "Running for about \(Self.roughDuration(context.date.timeIntervalSince(runningSince)))"
+                                    "Running for about \(elapsed)"
                                         + (crew.isEmpty
                                             ? "" : " · \(crew.count + 1) Bots working")
                                 )
@@ -1106,12 +1136,12 @@ struct TurnActivityView: View, Equatable {
                     .accessibilityLabel(isExpanded ? "Hide activity" : "Show activity")
                 }
                 if isExpanded {
-                    steps(prepared.segments)
+                    steps(segments)
                         .transition(.dockPanelReveal)
-                } else if prepared.segments.contains(where: { !$0.records.isEmpty }) {
+                } else if segments.contains(where: { !$0.records.isEmpty }) {
                     // Bot interactions stay in the conversation as pills, collapsed or not.
                     VStack(alignment: .leading, spacing: 6) {
-                        ForEach(prepared.segments.filter { !$0.records.isEmpty }) { card($0) }
+                        ForEach(segments.filter { !$0.records.isEmpty }) { card($0) }
                     }
                 }
                 // MCP App views stay in the same place whether the activity is expanded or not.
@@ -1121,7 +1151,6 @@ struct TurnActivityView: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(runningSince == nil ? nil : stepMotion, value: prepared.signature)
         .transaction(value: runningSince != nil) { transaction in
             // Commit the finished height without springing the viewport through intermediate sizes.
             transaction.animation = nil
@@ -1150,7 +1179,11 @@ struct TurnActivityView: View, Equatable {
     }
 
     private var motionEnabled: Bool { !reduceMotion && DockThemeStyle.current.animates }
-    private var stepMotion: Animation? { motionEnabled ? .spring(response: 0.38, dampingFraction: 0.86) : nil }
+    private var liveStepTransition: AnyTransition {
+        guard runningSince != nil, hostVisible, motionEnabled else { return .identity }
+        // Only the inserted row fades. A tool update must not animate the turn's height.
+        return .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.22)), removal: .identity)
+    }
     private var disclosureMotion: Animation? { DockMotion.disclosure(reduceMotion: !motionEnabled) }
     private func card(_ segment: TurnActivitySegment) -> some View {
         let assigned = zip(segment.calls, segment.records).filter { $0.0.name == "kanban_create" }.map(\.1.id)
@@ -1189,9 +1222,8 @@ struct TurnActivityView: View, Equatable {
                 )
                 .equatable()
                 .frame(maxWidth: .infinity, alignment: .leading)
-
+                .transition(liveStepTransition)
             }
-            .transition(stepMotion == nil ? .identity : .opacity.combined(with: .offset(y: 6)))
         }
         .dockPadding(.vertical, 4)
     }

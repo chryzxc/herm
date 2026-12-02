@@ -161,6 +161,7 @@ extension DockPopover {
 
     func observerLayerThree<V: View>(_ view: V) -> some View {
         view
+            .onReceive(gitHubNavigationSelectionChanges) { _ in gitHubSelectionRevision &+= 1 }
             // Settled destinations only: opening a session changes the surface before the session id.
             .task(id: currentNavigationDestination) {
                 try? await Task.sleep(for: .milliseconds(150))
@@ -227,7 +228,10 @@ extension DockPopover {
         }
         .background {
             GeometryReader { geometry in
-                Color.clear.onChange(of: geometry.size.width, initial: true) { _, width in
+                // Chrome can follow the native frame without switching pane topology mid-drag.
+                let settledWidth: CGFloat? = hostPresentation.isResizing ? nil : geometry.size.width
+                Color.clear.onChange(of: settledWidth, initial: true) { _, width in
+                    guard let width else { return }
                     if workspaceGeometry.updateWidth(width, hidesChatList: { hidesChatList }) {
                         workspaceLayoutRevision &+= 1
                     }
@@ -430,6 +434,7 @@ extension DockPopover {
                         liveMinimumTrailingWidth: adaptiveConversationMinimum.map { minimum in
                             { minimum() + 1 + 360 }
                         },
+                        leadingResizePace: .sidebar,
                         isLeadingCollapsed: isNarrowLayout || !showsChatsPanel || hidesChatList
                     )
                     workspaceStatusFooter
@@ -579,8 +584,10 @@ extension DockPopover {
                 let panes = gateway?.panes ?? sessionPanes
                 let besideColumn = isSplit && canSplit
                 let inspector = AnyView(
-                    workspaceInspector(for: gateway, panes: panes, isVisible: isVisible)
-                        .modifier(SessionPaneInspectorDrop(store: panes)))
+                    DockObservedPane(model: panes) { selectedPanes in
+                        workspaceInspector(for: gateway, panes: selectedPanes, isVisible: isVisible)
+                            .modifier(SessionPaneInspectorDrop(store: selectedPanes))
+                    })
                 let columnInspector = besideColumn && isVisible ? inspector : nil
                 DockWorkspaceSplit(
                     leading: AnyView(conversationColumn(gateway: gateway, inspector: columnInspector)),

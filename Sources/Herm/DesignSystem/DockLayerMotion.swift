@@ -44,6 +44,19 @@ struct DockLayerMotion: NSViewRepresentable {
 
     func makeNSView(context: Context) -> DockLayerMotionView { DockLayerMotionView() }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: DockLayerMotionView, context: Context) -> CGSize? {
+        Self.proposedSize(proposal)
+    }
+
+    static func proposedSize(_ proposal: ProposedViewSize) -> CGSize? {
+        // The surrounding view sizes the animation. Measuring its backing view
+        // through AppKit's layout engine adds no information to a finite proposal.
+        guard let width = proposal.width, let height = proposal.height, width.isFinite, height.isFinite else {
+            return nil
+        }
+        return CGSize(width: width, height: height)
+    }
+
     func updateNSView(_ view: DockLayerMotionView, context: Context) {
         view.spec = .init(
             kind: kind, color: color.resolve(in: context.environment).cgColor,

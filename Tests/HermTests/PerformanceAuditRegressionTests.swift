@@ -59,11 +59,65 @@ struct PerformanceAuditRegressionTests {
         #expect(modelUpdates == 0)
         #expect(controlUpdates == 0)
         model.sessionID = "workspace-two"
-        control.projects = []
+        control.projects = [
+            .init(
+                id: "project", name: "Project", repoCount: 0, sessionCount: 0, sessionIDs: [],
+                preview: nil, isActive: false)
+        ]
         try await Task.sleep(for: .milliseconds(20))
         #expect(modelUpdates > 0)
         #expect(controlUpdates > 0)
         withExtendedLifetime((modelSubscription, controlSubscription)) {}
+    }
+
+    @Test func repeatedRunningStateAndControlSnapshotsDoNotPublishToTheShell() async throws {
+        let model = DockModel(initialSessionID: "current", loadArchives: false)
+        let control = ControlCenterModel()
+        defer { model.shutdown() }
+        model.isSending = true
+        model.status = .working
+        var sessionUpdates = 0
+        var controlUpdates = 0
+        let session = model.workspacePresentationChanges.sink { sessionUpdates += 1 }
+        let workspace = control.workspacePresentationChanges.sink { controlUpdates += 1 }
+
+        for index in 1...6 {
+            model.updateSessionActivity(sessionID: "background-\(index)", isWorking: true)
+            model.isSending = true
+            model.status = .working
+            control.projects = []
+            control.capabilities = []
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        #expect(sessionUpdates == 0)
+        #expect(controlUpdates == 0)
+
+        model.isSending = false
+        model.status = .idle
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(sessionUpdates == 1)
+        withExtendedLifetime((session, workspace)) {}
+    }
+
+    @Test func layoutOnlyReceivesSplitThresholdChanges() {
+        let store = SessionPaneStore()
+        let model = DockModel(initialSessionID: "main", loadArchives: false)
+        store.runtime = model
+        defer {
+            store.closeAll()
+            model.shutdown()
+        }
+        var values: [Bool] = []
+        let subscription = store.splitLayoutChanges.sink { values.append($0) }
+        let first = QuickDestination.groupRoomTabID("first")
+        let second = QuickDestination.groupRoomTabID("second")
+        store.open(QuickDestination(sessionID: first), target: .newPanel(1))
+        store.open(QuickDestination(sessionID: second), target: .newPanel(2))
+        store.retitle(first, to: "Renamed")
+        store.closeSession(second)
+        store.closeSession(first)
+        #expect(values == [false, true, false])
+        withExtendedLifetime(subscription) {}
     }
 
     @Test func backgroundSessionRowsSkipTheShellAndSelectedMetadataStillPublishes() async throws {
@@ -537,6 +591,31 @@ private final class ActivityCacheClient: HermesRPCClientProtocol {
 }
 
 struct HermPerformanceRecorderTests {
+    @MainActor @Test func idleRegistrationReleasesTheOwnerAndItsPublishedAttachment() {
+        final class Owner: ObservableObject {
+            @Published var attachment = NSObject()
+        }
+        let recorder = HermPerformanceRecorder()
+        weak var weakOwner: Owner?
+        weak var weakAttachment: NSObject?
+        var factoryCalls = 0
+        autoreleasepool {
+            let owner = Owner()
+            weakOwner = owner
+            weakAttachment = owner.attachment
+            recorder.watch("owner", owner)
+            recorder.watch("attachment", owner: owner) {
+                factoryCalls += 1
+                return $0.$attachment
+            }
+        }
+        withExtendedLifetime(recorder) {
+            #expect(factoryCalls == 0)
+            #expect(weakOwner == nil)
+            #expect(weakAttachment == nil)
+        }
+    }
+
     @Test func stackCaptureReportsOnlySuccessfulExistingFiles() {
         #expect(
             HermPerformanceRecorder.stackCaptureResult(name: "stack-t1s.txt", status: 0, hasFile: true)

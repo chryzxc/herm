@@ -1,0 +1,110 @@
+import SwiftUI
+
+extension EnvironmentValues {
+    /// The pane already limits how often its content sees a new size.
+    @Entry var dockPanePacesLayout = false
+}
+
+enum DockPaneResizePace: Int {
+    case richContent = 60
+    case sidebar = 120
+}
+
+/// Interactive widths must not drop to the decorative clock's one-Hz cadence.
+struct DockPaneResizeSchedule: TimelineSchedule {
+    let pace: DockPaneResizePace
+    let paused: Bool
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        if paused { return AnyIterator([startDate].makeIterator()) }
+        let rate = Double(pace.rawValue)
+        // Both rates share the same tick grid without a dependency on app-wide animation visibility.
+        var tick = (startDate.timeIntervalSinceReferenceDate * rate).rounded(.down)
+        return AnyIterator {
+            defer { tick += 1 }
+            return Date(timeIntervalSinceReferenceDate: tick / rate)
+        }
+    }
+}
+
+/// The clip follows the pointer on every frame. Content catches up on the
+/// shared clock during the gesture and gets the exact bounds on release.
+struct DockPaneViewport<Content: View>: View {
+    var retainedWidth: CGFloat?
+    var resizePace: DockPaneResizePace = .richContent
+    @ViewBuilder let content: Content
+    @Environment(\.dockHostResizing) private var isResizing
+    @Environment(\.dockPanePacesLayout) private var ancestorPacesLayout
+
+    var body: some View {
+        let pacesResize = isResizing && !ancestorPacesLayout
+        return TimelineView(DockPaneResizeSchedule(pace: resizePace, paused: !pacesResize)) { timeline in
+            DockPaneViewportLayout(
+                resizeTick: pacesResize ? timeline.date : nil, retainedWidth: retainedWidth
+            ) {
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .environment(\.dockPanePacesLayout, isResizing || ancestorPacesLayout)
+            }
+        }
+    }
+}
+
+/// Hold the newest offered size once per tick, not once per pointer event.
+struct DockPaneLayoutSample {
+    private var lastTick: Date?
+    private var size: CGSize?
+    private var placementInterval: TimeInterval = 0
+    private(set) var acceptedNewSize = false
+
+    mutating func recordPlacement(seconds: TimeInterval) {
+        // Leave time for input and drawing when a child takes several frames to place.
+        placementInterval = min(1.0 / 15, seconds * 2)
+    }
+
+    mutating func resolve(_ offered: CGSize, resizeTick: Date?) -> CGSize {
+        acceptedNewSize = false
+        guard let resizeTick else {
+            lastTick = nil
+            placementInterval = 0
+            size = offered
+            return offered
+        }
+        if let size, let lastTick,
+            resizeTick == lastTick || resizeTick.timeIntervalSince(lastTick) < placementInterval
+        {
+            return size
+        }
+        if offered.width > 0, offered.height > 0, offered != size || lastTick == nil {
+            acceptedNewSize = true
+            lastTick = resizeTick
+            size = offered
+        }
+        return size ?? offered
+    }
+}
+
+private struct DockPaneViewportLayout: Layout {
+    let resizeTick: Date?
+    let retainedWidth: CGFloat?
+
+    func makeCache(subviews: Subviews) -> DockPaneLayoutSample { DockPaneLayoutSample() }
+
+    // Child updates don't change the last committed size.
+    func updateCache(_ cache: inout DockPaneLayoutSample, subviews: Subviews) {}
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout DockPaneLayoutSample) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout DockPaneLayoutSample
+    ) {
+        let allocated = CGSize(width: retainedWidth ?? bounds.width, height: bounds.height)
+        let size = cache.resolve(allocated, resizeTick: resizeTick)
+        let start = cache.acceptedNewSize ? CACurrentMediaTime() : nil
+        for subview in subviews {
+            subview.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(size))
+        }
+        if let start, size == allocated { cache.recordPlacement(seconds: CACurrentMediaTime() - start) }
+    }
+}

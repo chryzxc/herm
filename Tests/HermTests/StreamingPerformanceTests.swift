@@ -37,16 +37,27 @@ struct StreamingPerformanceTests {
         }
         let preparation = TurnActivityPreparation()
         let first = preparation.value(activity: calls, dispatches: dispatches)
-        #expect(first.segments.flatMap(\.calls).map(\.id) == calls.map(\.id))
-        #expect(first.segments.filter { !$0.records.isEmpty }.first?.records.count == 800)
-        #expect(first.signature.count == calls.count)
+        #expect(first.flatMap(\.calls).map(\.id) == calls.map(\.id))
+        #expect(first.filter { !$0.records.isEmpty }.first?.records.count == 800)
         _ = preparation.value(activity: calls, dispatches: dispatches)
         #expect(preparation.preparationCount == 1)
         var updated = calls
         updated[500].isComplete = true
         let next = preparation.value(activity: updated, dispatches: dispatches)
         #expect(preparation.preparationCount == 2)
-        #expect(next.segments.flatMap(\.calls)[500].isComplete)
+        #expect(next.flatMap(\.calls)[500].isComplete)
+    }
+
+    @Test func roughElapsedClockOnlyWakesWhenItsDisplayedUnitChanges() {
+        let since = Date(timeIntervalSinceReferenceDate: 100.25)
+        let schedule = ConversationRoughElapsedSchedule(since: since)
+        func ticks(after elapsed: TimeInterval) -> [TimeInterval] {
+            schedule.entries(from: since.addingTimeInterval(elapsed), mode: .normal)
+                .prefix(4).map { $0.timeIntervalSince(since) }
+        }
+        #expect(ticks(after: 58.5) == [58.5, 59, 60, 120])
+        #expect(ticks(after: 3_580.5) == [3_580.5, 3_600, 7_200, 10_800])
+        #expect(ticks(after: 7_208) == [7_208, 10_800, 14_400, 18_000])
     }
 
     @Test func activityUpsertPreservesFirstPositionsAndLastUpdates() {
@@ -337,6 +348,211 @@ struct StreamingPerformanceTests {
         model.receiveGatewayEvent("message.complete", params: ["session_id": sessionID, "payload": [:]])
         #expect(model.messages.last?.text == parts.joined())
         #expect(model.conversationActivityPhase == .idle)
+    }
+
+    @Test func visibleReplySurvivesCompletionWhileItsMarkdownUpdateIsQueued() throws {
+        let sessionID = "completion-handoff"
+        let model = DockModel(
+            initialSessionID: sessionID, loadArchives: false, rpcClient: StreamingAttachmentRPCClient())
+        defer { model.shutdown() }
+        func send(_ event: String, payload: [String: Any] = [:]) {
+            model.receiveGatewayEvent(event, params: ["session_id": sessionID, "payload": payload])
+        }
+
+        let prefix =
+            "Already visible before the final burst.\n\n"
+            + String(repeating: "A **rendered** paragraph.\n\n", count: 400)
+        let queued = String(repeating: "A queued Markdown paragraph with `code`.\n\n", count: 800)
+        send("message.start")
+        let replyID = try #require(model.streamingMessageID)
+        send("message.delta", payload: ["delta": prefix])
+        model.flushStreamingMessage()
+        let visibleChunks = model.streamingText.chunks
+        try #require(!visibleChunks.isEmpty)
+        var visibility: [Bool] = []
+        let liveRow = ConversationMessageRow.visibleTextChanges(model.streamingText, messageID: replyID)
+            .sink { visibility.append($0) }
+
+        send("message.delta", payload: ["delta": queued])
+        model.flushStreamingMessage()
+        #expect(model.streamingText.text == prefix, "The final burst must still be queued at completion")
+        send("message.complete")
+
+        let retained = try #require(model.streamingText.retainedCompletion(for: replyID))
+        #expect(retained.chunks == visibleChunks)
+        #expect(retained.text == prefix)
+        #expect(model.streamingText.chunks.isEmpty)
+        #expect(model.streamingText.completionChunks(matching: prefix + queued, messageID: replyID) == nil)
+        #expect(model.messages.map(\.id) == [replyID])
+        #expect(model.messages.last?.text == prefix + queued)
+        #expect(visibility == [true])
+        liveRow.cancel()
+
+        send("message.start")
+        #expect(model.streamingText.retainedCompletion(for: replyID) == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func streamedInterimReplySurvivesASeparateFinalReply(alreadyStreamed: Bool) throws {
+        let sessionID = "interim-markdown"
+        let model = DockModel(
+            initialSessionID: sessionID, loadArchives: false, rpcClient: StreamingAttachmentRPCClient())
+        defer { model.shutdown() }
+        func send(_ event: String, _ payload: [String: Any] = [:]) {
+            model.receiveGatewayEvent(event, params: ["session_id": sessionID, "payload": payload])
+        }
+
+        let visible = "## Draft\n\nThis **Markdown** is visible."
+        let interim = visible + "\n\nThe last paragraph was not streamed."
+        let final = "## Final\n\nThe checks passed."
+        send("message.start")
+        let interimID = try #require(model.streamingMessageID)
+        send("message.delta", ["text": visible])
+        model.flushStreamingMessage()
+        #expect(model.streamingText.text == visible)
+        send("message.interim", ["text": interim, "already_streamed": alreadyStreamed])
+
+        #expect(model.isSending)
+        #expect(model.messages.first?.id == interimID)
+        #expect(model.messages.first?.text == interim)
+        #expect(model.streamingMessageID != interimID)
+        #expect(model.streamingText.retainedCompletion(for: interimID)?.text == interim)
+        send("message.delta", ["text": final])
+        send("message.complete", ["text": final])
+
+        #expect(model.messages.map(\.text) == [interim, final])
+        #expect(model.messages.first?.id == interimID)
+        #expect(!model.isSending)
+    }
+
+    @Test(arguments: [false, true])
+    func splitTurnKeepsFinalTextAndActivityWhenTheFinalReplyWasNotStreamed(cumulative: Bool) {
+        let sessionID = "final-after-tools"
+        let model = DockModel(
+            initialSessionID: sessionID, loadArchives: false, rpcClient: StreamingAttachmentRPCClient())
+        defer { model.shutdown() }
+        func send(_ event: String, _ payload: [String: Any] = [:]) {
+            model.receiveGatewayEvent(event, params: ["session_id": sessionID, "payload": payload])
+        }
+
+        let progress = "I’ll check the source.\n\n"
+        let final = "**Result** The check passed."
+        send("message.start")
+        send("message.delta", ["text": progress])
+        send("tool.start", ["name": "read_file", "id": "read"])
+        send("message.complete", ["text": cumulative ? progress + final : final])
+
+        #expect(model.messages.map(\.text) == [progress, final])
+        #expect(model.messages.last?.activity.map(\.id) == ["read"])
+        #expect(model.messages.last?.activity.allSatisfy(\.isComplete) == true)
+    }
+
+    @Test(arguments: ["", "response_previewed", "response_reused"])
+    func identicalFinalReplyReusesSealedInterimOnlyWhenHermesConfirmsIt(flag: String) {
+        let sessionID = "interim-reuse"
+        let model = DockModel(
+            initialSessionID: sessionID, loadArchives: false, rpcClient: StreamingAttachmentRPCClient())
+        defer { model.shutdown() }
+        func send(_ event: String, _ payload: [String: Any] = [:]) {
+            model.receiveGatewayEvent(event, params: ["session_id": sessionID, "payload": payload])
+        }
+
+        let reply = "The verification completed."
+        send("message.start")
+        send("message.interim", ["text": reply, "already_streamed": false])
+        send("message.delta", ["text": reply])
+        var completion: [String: Any] = ["text": reply]
+        if !flag.isEmpty { completion[flag] = true }
+        send("message.complete", completion)
+
+        #expect(model.messages.map(\.text) == (flag.isEmpty ? [reply, reply] : [reply]))
+        #expect(!model.isSending)
+    }
+
+    @Test func reusedBotReplySuppliesTheResultWhenToolActivityFollowsIt() {
+        let sessionID = "reused-bot-result"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let model = DockModel(
+            initialSessionID: sessionID, botActivityFileURL: url, loadArchives: false,
+            rpcClient: StreamingAttachmentRPCClient())
+        defer {
+            model.shutdown()
+            try? FileManager.default.removeItem(at: url)
+        }
+        let record = BotActivityRecord(originSessionID: "origin", botID: "bot", botName: "Bot", summary: "Review")
+        model.botActivityBySessionID["origin"] = [record]
+        model.inFlightBotActivities[record.id] = .init(
+            activityID: record.id, originSessionID: "origin", botID: "bot", botChatSessionID: sessionID)
+        func send(_ type: String, _ payload: [String: Any] = [:]) {
+            model.handleEvent(type, params: ["session_id": sessionID, "payload": payload])
+        }
+        let reply = "The checks passed."
+        send("message.start")
+        send("message.interim", ["text": reply])
+        send("tool.start", ["id": "read", "name": "read_file"])
+        model.updateSessionTokenUsage(sessionID: sessionID, total: 10)
+        send("message.complete", ["text": reply, "response_previewed": true, "usage": ["total": 25]])
+        #expect(model.messages.map(\.text) == [reply, ""])
+        #expect(model.messages.last?.activity.map(\.id) == ["read"])
+        #expect(model.messages.first?.tokenCount == 15)
+        #expect(model.botActivityBySessionID["origin"]?.first?.result == reply)
+    }
+
+    @Test(arguments: [false, true])
+    func differentFinalTextKeepsVisibleProseUnlessHermesRewroteIt(transformed: Bool) {
+        let sessionID = "changed-final"
+        let model = DockModel(
+            initialSessionID: sessionID, loadArchives: false, rpcClient: StreamingAttachmentRPCClient())
+        defer { model.shutdown() }
+        func send(_ event: String, _ payload: [String: Any] = [:]) {
+            model.receiveGatewayEvent(event, params: ["session_id": sessionID, "payload": payload])
+        }
+
+        let visible = "## First result"
+        let final = "## Verified result"
+        send("message.start")
+        send("message.delta", ["text": visible])
+        model.flushStreamingMessage()
+        #expect(model.streamingText.text == visible)
+        send("message.complete", ["text": final, "response_transformed": transformed])
+
+        #expect(model.messages.map(\.text) == (transformed ? [final] : [visible, final]))
+    }
+
+    @Test(arguments: [false, true])
+    func replayReusesOnlyInterimCopiesConfirmedInTheStoredTurn(includesInterim: Bool) {
+        let sessionID = "replayed-interim"
+        let model = DockModel(
+            initialSessionID: sessionID, loadArchives: false, rpcClient: StreamingAttachmentRPCClient())
+        defer { model.shutdown() }
+        let interim = ChatMessage(role: .hermes, text: "Here are the checks so far.")
+        let final = ChatMessage(role: .hermes, text: "The checks passed.")
+        let older = ChatMessage(role: .hermes, text: interim.text)
+        model.messages = includesInterim ? [older, interim, final] : [older, final]
+        let rows = includesInterim ? [1: older.id, 2: interim.id, 3: final.id] : [1: older.id, 3: final.id]
+        model.replaceTranscriptRowIDs(rows)
+        model.storedTranscriptAttach = .publishing
+        func queue(_ type: String, _ payload: [String: Any] = [:]) {
+            model.handleEvent(type, params: ["session_id": sessionID, "payload": payload])
+        }
+
+        queue("message.start")
+        queue("message.delta", ["text": interim.text])
+        queue("message.interim", ["text": interim.text, "already_streamed": true])
+        queue(
+            "message.complete",
+            [
+                "text": final.text,
+                "persisted_turn": [
+                    "complete": true, "row_ids": includesInterim ? [2, 3] : [3], "final_assistant_row_id": 3,
+                ],
+            ])
+        model.publishPendingAttachedEvents()
+
+        #expect(model.messages.map(\.text) == [older.text, interim.text, final.text])
+        #expect(model.messages.first?.id == older.id)
+        #expect(model.messages.contains { $0.id == final.id })
+        #expect(model.messages.contains { $0.id == interim.id } == includesInterim)
     }
 
     @Test func completionErrorAppearsInTranscriptAndReleasesSendingState() {

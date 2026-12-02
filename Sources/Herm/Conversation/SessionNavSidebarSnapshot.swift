@@ -109,6 +109,8 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
     let allBotRecents: SessionRecentsPresentation
     /// Every profile's pins for the "All profiles" scope (`AllProfilesSessions.pinned`).
     let allProfilePinned: [HermesSession]
+    private let scopedPinIDs: Set<String>
+    private let allProfilePinKeys: Set<ProfileScopedID>
     let scopedPinPresentation: PinnedSessionPresentation
     let allProfilePinPresentation: PinnedSessionPresentation
     private(set) var sessionStatuses: [String: SidebarSessionStatus]
@@ -133,14 +135,43 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
         let target: SidebarProjectTarget
         let sessionIDs: Set<String>
     }
-    private let projectMoveDestinations: [ProjectMoveDestination]
+    private struct ProjectMoveChoices: Equatable, Sendable {
+        let destinations: [ProjectMoveDestination]
+        let all: [SidebarProjectTarget]
+        let bySessionID: [String: [SidebarProjectTarget]]
+
+        init(_ destinations: [ProjectMoveDestination]) {
+            self.destinations = destinations
+            let targets = destinations.map(\.target)
+            self.all = targets
+            var memberships: [String: [Int]] = [:]
+            for (index, destination) in destinations.enumerated() {
+                for id in destination.sessionIDs { memberships[id, default: []].append(index) }
+            }
+            // Sessions in the same projects share one menu instead of allocating
+            // a project-sized array every time a row enters the viewport.
+            var choices: [[Int]: [SidebarProjectTarget]] = [:]
+            bySessionID = memberships.mapValues { membership in
+                if let existing = choices[membership] { return existing }
+                let excluded = Set(membership)
+                let available = targets.enumerated().compactMap { excluded.contains($0.offset) ? nil : $0.element }
+                choices[membership] = available
+                return available
+            }
+        }
+    }
+    private let projectMoveChoices: ProjectMoveChoices
 
     /// Projects a conversation can move to: every real project except the
     /// ones that already list it.
     func projectTargets(forSessionID sessionID: String) -> [SidebarProjectTarget] {
-        projectMoveDestinations.compactMap { destination in
-            destination.sessionIDs.contains(sessionID) ? nil : destination.target
-        }
+        projectMoveChoices.bySessionID[sessionID] ?? projectMoveChoices.all
+    }
+
+    func isPinned(_ session: HermesSession, allProfiles: Bool) -> Bool {
+        if !allProfiles { return scopedPinIDs.contains(session.id) }
+        let key = AllProfilesSessions.pinKey(session, scopeProfileID: inputs.profileScopeID)
+        return allProfilePinKeys.contains(key)
     }
 
     /// Activity, attention and status tick on every tool event from every
@@ -166,10 +197,23 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
             self.allProfilePinned = AllProfilesSessions.pinned(
                 scopePinned: inputs.pinnedSessions, scanned: scanned, scopeProfileID: inputs.profileScopeID)
         }
+        if let previous, previous.inputs.pinnedSessions == inputs.pinnedSessions {
+            scopedPinIDs = previous.scopedPinIDs
+        } else {
+            scopedPinIDs = Set(inputs.pinnedSessions.map(\.id))
+        }
+        if let previous, previous.inputs.profileScopeID == inputs.profileScopeID,
+            previous.allProfilePinned == allProfilePinned
+        {
+            allProfilePinKeys = previous.allProfilePinKeys
+        } else {
+            allProfilePinKeys = Set(
+                allProfilePinned.map { AllProfilesSessions.pinKey($0, scopeProfileID: inputs.profileScopeID) })
+        }
         let reusesConversations = previous?.inputs.hasSameConversations(as: inputs) == true
         if let previous, reusesConversations {
             self.linkedProjectGroups = previous.linkedProjectGroups
-            self.projectMoveDestinations = previous.projectMoveDestinations
+            self.projectMoveChoices = previous.projectMoveChoices
             self.conversations = previous.conversations
             self.linkedSessionIDs = previous.linkedSessionIDs
             self.projectNameBySessionID = previous.projectNameBySessionID
@@ -201,7 +245,11 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
                             target: SidebarProjectTarget(title: group.title, path: path), sessionIDs: memberIDs))
                 }
             }
-            self.projectMoveDestinations = projectMoveDestinations
+            if let previous, previous.projectMoveChoices.destinations == projectMoveDestinations {
+                self.projectMoveChoices = previous.projectMoveChoices
+            } else {
+                self.projectMoveChoices = ProjectMoveChoices(projectMoveDestinations)
+            }
             self.linkedSessionIDs = linkedSessionIDs
             self.projectNameBySessionID = projectNameBySessionID
             self.projectPathBySessionID = projectPathBySessionID

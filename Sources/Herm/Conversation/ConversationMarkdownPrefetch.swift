@@ -67,6 +67,7 @@ final class ConversationMarkdownPrefetch {
     private var requestedTableOutputs:
         [NativeMarkdownCompletedHeightCache.Key: NativeMarkdownAttributedTextBuilder.Output] = [:]
     private var readyFrames: [CGRect] = []
+    private var readyContinuation: Task<Void, Never>?
     private(set) var preparedPage: ConversationPreparedPage?
     var onProgress: (() -> Void)?
     private(set) var committedDocuments = 0
@@ -502,8 +503,22 @@ final class ConversationMarkdownPrefetch {
             warmWait?.cancel()
         }
         requestedDocumentKeys = Set(messageIDs.flatMap { (inputsByMessage[$0] ?? []).map(\.key) })
-        while readyCount < messageIDs.count {
-            let id = messageIDs[readyCount]
+        if readyContinuation == nil, preparedPage == nil { advanceReadyPrefix(context) }
+        return (readyCount, preparedPage ?? currentPage())
+    }
+
+    /// Only completed native segments have exact frames. Other parts of the row add height.
+    func preparedBodyHeight(for messageID: UUID) -> CGFloat {
+        (inputsByMessage[messageID] ?? []).reduce(0) { height, input in
+            height + (requestedLayouts[input.key]?.frames.last?.maxY ?? 0)
+        }
+    }
+
+    private func advanceReadyPrefix(_ context: NativeMarkdownDocumentContainerView.MeasurementContext) {
+        let started = DispatchTime.now().uptimeNanoseconds
+        var sectionCount = 0
+        while readyCount < requestedOrder.count {
+            let id = requestedOrder[readyCount]
             if pendingMessages.contains(id) { break }
             let inputs = inputsByMessage[id] ?? []
             while readyInput < inputs.count {
@@ -513,10 +528,16 @@ final class ConversationMarkdownPrefetch {
                         ?? MarkdownRenderDocumentCache.cached(source: input.source, key: input.key)
                 else {
                     restartIfIdle()
-                    return (readyCount, currentPage())
+                    return
                 }
                 requestedDocuments[input.key] = document
                 while readySection < document.sections.count {
+                    // Cached sections still hash their source and build exact frames.
+                    // A rich page must not assemble all of them in a wheel callback.
+                    if sectionCount >= 64 || DispatchTime.now().uptimeNanoseconds - started >= 2_000_000 {
+                        continueReadyPrefix(context)
+                        return
+                    }
                     let section = document.sections[readySection]
                     let key = NativeMarkdownDocumentContainerView.measurementKey(for: section, context: context)
                     if case .table = section.kind {
@@ -527,7 +548,7 @@ final class ConversationMarkdownPrefetch {
                                     bodySize: context.bodySize, bodyWeight: context.bodyWeight)
                         else {
                             restartIfIdle()
-                            return (readyCount, currentPage())
+                            return
                         }
                         requestedTableOutputs[key] = output
                     }
@@ -536,7 +557,7 @@ final class ConversationMarkdownPrefetch {
                             ?? NativeMarkdownCompletedHeightCache.measurement(for: key)
                     else {
                         restartIfIdle()
-                        return (readyCount, currentPage())
+                        return
                     }
                     requestedMeasurements[key] = measurement
                     let spacing =
@@ -549,6 +570,7 @@ final class ConversationMarkdownPrefetch {
                             after: readyFrames.last, width: context.width, height: measurement.height, spacing: spacing)
                     )
                     readySection += 1
+                    sectionCount += 1
                 }
                 requestedLayouts[input.key] = NativeMarkdownPreparedLayout(context: context, frames: readyFrames)
                 readyInput += 1
@@ -558,9 +580,19 @@ final class ConversationMarkdownPrefetch {
             readyCount += 1
             readyInput = 0
         }
-        let page = currentPage()
-        preparedPage = readyCount == messageIDs.count ? page : nil
-        return (readyCount, page)
+        if readyCount == requestedOrder.count { preparedPage = currentPage() }
+    }
+
+    private func continueReadyPrefix(_ context: NativeMarkdownDocumentContainerView.MeasurementContext) {
+        readyContinuation = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(2)) } catch { return }
+            guard let self else { return }
+            readyContinuation = nil
+            guard requestedContext == context, Self.styleIsCurrent(context) else { return }
+            let previousCount = readyCount
+            advanceReadyPrefix(context)
+            if readyCount != previousCount { onProgress?() }
+        }
     }
 
     private func currentPage() -> ConversationPreparedPage {
@@ -574,6 +606,8 @@ final class ConversationMarkdownPrefetch {
     }
 
     func cancelRequest() {
+        readyContinuation?.cancel()
+        readyContinuation = nil
         requestedMessageIDs.removeAll()
         requestedOrder.removeAll()
         requestedContext = nil

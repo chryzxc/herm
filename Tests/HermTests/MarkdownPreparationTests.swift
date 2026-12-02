@@ -5,6 +5,29 @@ import Testing
 
 @MainActor
 struct MarkdownPreparationTests {
+    @MainActor @Test func shortParagraphReplyUsesOneTextViewAndKeepsInlineFormatting() throws {
+        let source =
+            "First **important** paragraph.\n\nRead the [report](https://example.com/report).\n\nFinal `value`."
+        let key = MarkdownMessageView.renderKey(for: source)
+        let result = MarkdownRenderDocumentBuilder.build(source: source, key: key)
+        try #require(result.sections.count == 1)
+        let section = try #require(result.sections.first)
+        #expect(section.source == source)
+        #expect(section.sourceRange == 0..<source.utf8.count)
+        let text = NativeMarkdownAttributedTextBuilder.document(section.source, palette: .init()).string
+        let report = (text.string as NSString).range(of: "report")
+        try #require(report.location != NSNotFound)
+        #expect((text.attribute(.link, at: report.location, effectiveRange: nil) as? URL)?.host == "example.com")
+        #expect(text.string.contains("Final value."))
+        let extended = String(repeating: source + "\n\n", count: 30)
+        #expect(MarkdownRenderDocumentBuilder.build(source: extended, key: key).sections.count > 1)
+        let fenced = source + "\n\n```swift\nlet x = 1\n```"
+        #expect(
+            MarkdownRenderDocumentBuilder.build(source: fenced, key: key).sections.contains {
+                $0.kind == .code(language: "swift")
+            })
+    }
+
     @Test func backgroundMarkdownPreparationPreservesInlineSemantics() async {
         let source =
             "# Heading\n\nText **bold**, 👩‍💻 and [safe](https://example.invalid) "
@@ -161,6 +184,45 @@ struct MarkdownPreparationTests {
         #expect(prefetch.preparationSlices > 1)
         prefetch.cancelRequest()
         #expect(prefetch.preparedPage == nil)
+    }
+
+    @Test func warmHistoryFramesYieldBeforePublishingALargeReply() async throws {
+        let source = (0..<160)
+            .map { "History paragraph \($0) with **formatted content**." }
+            .joined(separator: "\n\n")
+        let message = ChatMessage(role: .hermes, text: source)
+        let key = MarkdownMessageView.renderKey(for: source)
+        let document = MarkdownRenderDocumentBuilder.build(source: source, key: key)
+        try #require(document.sections.count > 128)
+        let context = NativeMarkdownDocumentContainerView.MeasurementContext(
+            width: 622, bodySize: DockTypography.size(.conversation), bodyWeight: .regular,
+            themeRevision: DockThemeRuntime.revision, mentionRevision: BotMentions.revision,
+            themeID: DockThemeRuntime.current)
+        MarkdownRenderDocumentCache.insert(document)
+        for section in document.sections {
+            NativeMarkdownCompletedHeightCache.store(
+                24, for: NativeMarkdownDocumentContainerView.measurementKey(for: section, context: context))
+        }
+
+        let prefetch = ConversationMarkdownPrefetch()
+        defer { prefetch.cancel() }
+        var progress = 0
+        prefetch.onProgress = { progress += 1 }
+        prefetch.update(
+            messages: [message, ChatMessage(role: .user, text: "Current message")],
+            range: 1..<2, sessionID: "warm-frames", streamingID: nil, isCurrent: { _, _ in true })
+        let deadline = Date().addingTimeInterval(5)
+        while progress == 0, Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(progress > 0)
+        let first = prefetch.readyPrefix(messageIDs: [message.id], context: context)
+        #expect(first.count == 0)
+        #expect(first.page.layouts[key] == nil)
+
+        // No more wheel callbacks arrive. The scheduled slices must finish the waiting page.
+        while prefetch.preparedPage == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        let frames = try #require(prefetch.preparedPage?.layouts[key]?.frames)
+        #expect(frames.count == document.sections.count)
+        #expect(frames.last?.maxY == CGFloat(32 * frames.count - 8))
     }
 
     @Test func coldAdjacentTableReadyHeightMatchesFullMeasurement() async throws {
@@ -546,21 +608,25 @@ struct MarkdownPreparationTests {
     }
 
     @Test func prefetchCoversBothAdjacentPagesWithoutPreparingMountedRows() async throws {
-        let messages = (0..<40).map { ChatMessage(role: .hermes, text: "# Adjacent \(UUID())\n\nBody \($0)") }
+        let pageSize = ConversationMessageWindow.pageSize
+        let mounted = pageSize..<(pageSize + ConversationMessageWindow.initialLimit)
+        let messages = (0..<(mounted.upperBound + pageSize)).map {
+            ChatMessage(role: .hermes, text: "# Adjacent \(UUID())\n\nBody \($0)")
+        }
         let prefetch = ConversationMarkdownPrefetch()
         defer { prefetch.cancel() }
         prefetch.update(
-            messages: messages, range: 12..<24, sessionID: "adjacent", streamingID: nil,
+            messages: messages, range: mounted, sessionID: "adjacent", streamingID: nil,
             isCurrent: { _, _ in true })
         let deadline = Date().addingTimeInterval(5)
-        while prefetch.committedDocuments < 16 && Date() < deadline {
+        while prefetch.committedDocuments < 2 * pageSize && Date() < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(prefetch.committedDocuments == 16)
+        #expect(prefetch.committedDocuments == 2 * pageSize)
         for index in messages.indices {
             let text = messages[index].text
             let cached = MarkdownRenderDocumentCache.cached(source: text, key: MarkdownMessageView.renderKey(for: text))
-            #expect((cached != nil) == ((4..<12).contains(index) || (24..<32).contains(index)))
+            #expect((cached != nil) == !mounted.contains(index))
         }
     }
 }

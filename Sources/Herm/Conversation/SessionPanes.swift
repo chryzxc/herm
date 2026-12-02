@@ -125,6 +125,9 @@ final class SessionPaneStore: ObservableObject {
 
     /// Empty while unsplit; otherwise 2...3 columns, or 1 column holding several tabs.
     @Published private(set) var panels: [Panel] = []
+    var splitLayoutChanges: AnyPublisher<Bool, Never> {
+        $panels.map { $0.count > 1 }.removeDuplicates().eraseToAnyPublisher()
+    }
     @Published private(set) var activeIndex = 0
     @Published private(set) var focusedProjection: DockModel?
     weak var runtime: DockModel?

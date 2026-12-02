@@ -725,6 +725,7 @@ final class DockModel: ObservableObject {
         return value
     }
     var sessionResumeTask: Task<Bool, Never>?
+    var openingUnreadReviewTask: Task<Void, Never>?
     var transcriptTimelineTask: Task<Void, Never>?
     var runtimeModelOptionsTask: Task<Void, Never>?
     var runtimeModelOptionsRequestKey: (sessionID: String?, profileID: String?, generation: Int)?
@@ -1065,6 +1066,8 @@ final class DockModel: ObservableObject {
     /// Text of earlier rows of the split live turn, so `message.complete`'s
     /// full text doesn't re-add what they already show.
     var turnCommittedText = ""
+    /// Explicit interim seals are distinct from the final reply unless Hermes says it reused one.
+    var turnInterimMessageIDs: Set<UUID> = []
 
     /// Tool call input/result strings are shown as short previews in the
     /// activity list and are persisted verbatim into a per-session cache

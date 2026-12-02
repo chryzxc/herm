@@ -225,6 +225,19 @@ extension DockPopover {
 
     private var isGitHubSurface: Bool { fullscreenSurface == .pullRequests || fullscreenSurface == .issues }
 
+    /// Only the visible GitHub selection is navigation state. A page refresh,
+    /// or a selection change on an inactive page, is not a shell update.
+    var gitHubNavigationSelectionChanges: AnyPublisher<String?, Never> {
+        guard isGitHubSurface else { return Empty().eraseToAnyPublisher() }
+        let selection: Published<String?>.Publisher =
+            switch sessionNavNavigation.selectedGitHubSection {
+            case .pullRequests: pullRequestCenter.$selectedID
+            case .issues: issueCenter.$selectedIssueID
+            case .repositories: githubRepositories.$selectedID
+            }
+        return selection.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).eraseToAnyPublisher()
+    }
+
     private var selectedGitHubItemID: String? {
         switch sessionNavNavigation.selectedGitHubSection {
         case .pullRequests: pullRequestCenter.selectedID
@@ -1179,20 +1192,25 @@ extension DockPopover {
                 isLoading: isLoadingChangeDiff
             )
         case .pullRequests:
-            if let path = activeSessionRepositoryPath, sessionPullRequestCenter.scopedRepositoryPath == path {
-                PullRequestDetailView(
-                    center: sessionPullRequestCenter, onOpenChat: openPullRequestChat, isInspector: true)
-            } else {
-                SessionSurfacePreviewPlaceholder(
-                    icon: .folder, title: "No pull request selected",
-                    detail: "Select a pull request in the session tab.")
+            let path = activeSessionRepositoryPath
+            DockObservedPane(model: sessionPullRequestCenter) { center in
+                if let path, center.scopedRepositoryPath == path {
+                    PullRequestDetailView(center: center, onOpenChat: openPullRequestChat, isInspector: true)
+                } else {
+                    SessionSurfacePreviewPlaceholder(
+                        icon: .folder, title: "No pull request selected",
+                        detail: "Select a pull request in the session tab.")
+                }
             }
         case .issues:
-            if let path = activeSessionRepositoryPath, sessionIssueCenter.scopedRepositoryPath == path {
-                IssueDetailView(center: sessionIssueCenter, onOpenChat: openIssueChat, isInspector: true)
-            } else {
-                SessionSurfacePreviewPlaceholder(
-                    icon: .folder, title: "No issue selected", detail: "Select an issue in the session tab.")
+            let path = activeSessionRepositoryPath
+            DockObservedPane(model: sessionIssueCenter) { center in
+                if let path, center.scopedRepositoryPath == path {
+                    IssueDetailView(center: center, onOpenChat: openIssueChat, isInspector: true)
+                } else {
+                    SessionSurfacePreviewPlaceholder(
+                        icon: .folder, title: "No issue selected", detail: "Select an issue in the session tab.")
+                }
             }
         case .chat, .voice:
             EmptyView()

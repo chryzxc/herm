@@ -64,32 +64,31 @@ extension DockPopover {
         case .talk:
             return AnyView(voiceMode)
         case .pullRequests:
+            let path = activeSessionRepositoryPath
             return AnyView(
-                SessionListDetailTab(
-                    backLabel: "All pull requests", repositoryPath: activeSessionRepositoryPath,
-                    canShowDetail: activeSessionRepositoryPath != nil
-                        && sessionPullRequestCenter.scopedRepositoryPath == activeSessionRepositoryPath
-                        && sessionPullRequestCenter.selected != nil
-                ) { open in
-                    SessionPullRequestsSurface(
-                        center: sessionPullRequestCenter, repositoryPath: activeSessionRepositoryPath,
-                        onOpenChat: openPullRequestChat, onSelect: open)
-                } detail: {
-                    PullRequestDetailView(
-                        center: sessionPullRequestCenter, onOpenChat: openPullRequestChat, isInspector: true)
+                DockObservedPane(model: sessionPullRequestCenter) { center in
+                    SessionListDetailTab(
+                        backLabel: "All pull requests", repositoryPath: path,
+                        canShowDetail: path != nil && center.scopedRepositoryPath == path && center.selected != nil
+                    ) { open in
+                        SessionPullRequestsSurface(
+                            center: center, repositoryPath: path, onOpenChat: openPullRequestChat, onSelect: open)
+                    } detail: {
+                        PullRequestDetailView(center: center, onOpenChat: openPullRequestChat, isInspector: true)
+                    }
                 })
         case .issues:
+            let path = activeSessionRepositoryPath
             return AnyView(
-                SessionListDetailTab(
-                    backLabel: "All issues", repositoryPath: activeSessionRepositoryPath,
-                    canShowDetail: activeSessionRepositoryPath != nil
-                        && sessionIssueCenter.scopedRepositoryPath == activeSessionRepositoryPath
-                        && sessionIssueCenter.selected != nil
-                ) { open in
-                    SessionIssuesSurface(
-                        center: sessionIssueCenter, repositoryPath: activeSessionRepositoryPath, onSelect: open)
-                } detail: {
-                    IssueDetailView(center: sessionIssueCenter, onOpenChat: openIssueChat, isInspector: true)
+                DockObservedPane(model: sessionIssueCenter) { center in
+                    SessionListDetailTab(
+                        backLabel: "All issues", repositoryPath: path,
+                        canShowDetail: path != nil && center.scopedRepositoryPath == path && center.selected != nil
+                    ) { open in
+                        SessionIssuesSurface(center: center, repositoryPath: path, onSelect: open)
+                    } detail: {
+                        IssueDetailView(center: center, onOpenChat: openIssueChat, isInspector: true)
+                    }
                 })
         default:
             return AnyView(EmptyView())

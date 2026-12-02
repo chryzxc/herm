@@ -30,15 +30,18 @@ enum ConversationChangeSummary {
     static func turnFiles(messages: [ChatMessage], at index: Int, streamingID: UUID?) -> [File] {
         guard messages.indices.contains(index), messages[index].role == .hermes,
             messages[index].systemEvent == nil, messages[index].kanbanNotice == nil,
-            !messages[index].isBotHandoffReply
+            !messages[index].isBotHandoffReply, messages[index].id != streamingID
         else { return [] }
-        let end = messages[(index + 1)...].firstIndex(where: { $0.role == .user }) ?? messages.endIndex
-        let following = messages[(index + 1)..<end]
-        guard !following.contains(where: { $0.role == .hermes && $0.systemEvent == nil && $0.kanbanNotice == nil }),
-            !messages[index..<end].contains(where: { $0.id == streamingID })
-        else { return [] }
+        // An interim reply can be ruled out as soon as the next assistant reply appears.
+        // Tool-heavy turns may have hundreds of rows before the next user prompt.
+        for next in messages[(index + 1)...] {
+            if next.role == .user { break }
+            if next.id == streamingID || (next.role == .hermes && next.systemEvent == nil && next.kanbanNotice == nil) {
+                return []
+            }
+        }
         let start = messages[..<index].lastIndex(where: { $0.role == .user }).map { $0 + 1 } ?? 0
-        return files(in: messages[start...index].flatMap(\.activity))
+        return files(in: messages[start...index].lazy.flatMap(\.activity))
     }
 
     /// Every transcript body evaluation asks each mounted row for its turn's
@@ -55,7 +58,7 @@ enum ConversationChangeSummary {
     nonisolated(unsafe) private static var cache: [CacheKey: [File]] = [:]
     static let cacheLimit = 256
 
-    static func files(in calls: [ActiveToolCall]) -> [File] {
+    static func files(in calls: some Sequence<ActiveToolCall>) -> [File] {
         let diffs = calls.filter { $0.isComplete && $0.diffPreview != nil }
         guard !diffs.isEmpty else { return [] }
         let key = CacheKey(

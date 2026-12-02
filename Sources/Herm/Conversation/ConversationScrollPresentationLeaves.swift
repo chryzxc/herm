@@ -1,4 +1,20 @@
+import Combine
 import SwiftUI
+
+/// Reuse the transcript's native reader phase. A scroller moving without a
+/// live-scroll notification would otherwise keep hit-testing every passing row.
+struct ConversationScrollHitTesting: ViewModifier {
+    let controller: ConversationScrollController
+    @State private var isScrolling = false
+
+    func body(content: Content) -> some View {
+        content
+            .allowsHitTesting(!isScrolling)
+            // Bounds notifications can arrive during layout. Only commit the
+            // two phase changes, and apply them outside that layout pass.
+            .onReceive(controller.userScrollPhase.receive(on: DispatchQueue.main)) { isScrolling = $0 }
+    }
+}
 
 struct ConversationLatestMessageControl: View {
     let presentation: ConversationScrollPresentationState

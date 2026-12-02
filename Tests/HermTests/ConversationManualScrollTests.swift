@@ -7,6 +7,46 @@ import Testing
 
 @MainActor
 struct ConversationManualScrollTests {
+    private final class NativeHeight: NSView {
+        var rowHeight: CGFloat = 48
+        override var intrinsicContentSize: NSSize { .init(width: NSView.noIntrinsicMetric, height: rowHeight) }
+    }
+
+    private struct NativeHeightRow: NSViewRepresentable {
+        let view: NativeHeight
+        func makeNSView(context: Context) -> NativeHeight { view }
+        func updateNSView(_ view: NativeHeight, context: Context) {}
+        func sizeThatFits(_ proposal: ProposedViewSize, nsView: NativeHeight, context: Context) -> CGSize? {
+            .init(width: proposal.width ?? 300, height: nsView.rowHeight)
+        }
+    }
+
+    @Test func transcriptRemeasuresAnExistingNativeRowWhenOnlyItsIntrinsicHeightChanges() async throws {
+        let row = NativeHeight()
+        let host = NSHostingView(
+            rootView: ScrollView {
+                ConversationTranscriptStack {
+                    ConversationTranscriptStack { NativeHeightRow(view: row) }
+                    Color.clear.frame(height: 24)
+                }
+            })
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 240), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        for height in [CGFloat(48), 320, 72] {
+            row.rowHeight = height
+            row.invalidateIntrinsicContentSize()
+            for _ in 0..<4 {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            #expect(abs(row.frame.height - height) < 1)
+        }
+    }
+
     private static let source =
         "# Response\n\n"
         + String(
@@ -195,9 +235,12 @@ struct ConversationManualScrollTests {
         fixture.document.keepsAccessibilitySectionsMounted = false
         fixture.document.layoutSubtreeIfNeeded()
         let before = Set(fixture.document.mountedSectionViews.map(ObjectIdentifier.init))
-        fixture.scroll.contentView.setFrameSize(NSSize(width: 640, height: 1_000))
+        let previousVisibleHeight = fixture.document.visibleRect.height
+        fixture.window.setContentSize(NSSize(width: 640, height: 1_000))
+        fixture.scroll.layoutSubtreeIfNeeded()
         fixture.document.layoutSubtreeIfNeeded()
         let after = Set(fixture.document.mountedSectionViews.map(ObjectIdentifier.init))
+        #expect(fixture.document.visibleRect.height > previousVisibleHeight)
         #expect(before.isSubset(of: after))
         if !NSApp.isFullKeyboardAccessEnabled { #expect(after.count > before.count) }
     }
@@ -302,14 +345,14 @@ struct ConversationManualScrollTests {
             ScrollView {
                 VStack(spacing: 12) {
                     ForEach(Array(indices), id: \.self) { index in
+                        let message = ChatMessage(
+                            id: messageIDs[index], role: .hermes,
+                            text: index == 11 && streaming != nil
+                                ? ""
+                                : rowSource?(index) ?? (index == 11 ? longMarkdown : nil)
+                                    ?? (source + "\nResponse \(index)"))
                         ConversationMessageRow(
-                            message: ChatMessage(
-                                id: messageIDs[index], role: .hermes,
-                                text: index == 11 && streaming != nil
-                                    ? ""
-                                    : rowSource?(index) ?? (index == 11 ? longMarkdown : nil)
-                                        ?? (source + "\nResponse \(index)")
-                            ),
+                            message: message,
                             isStreamingMessage: index == 11 && streaming != nil,
                             streamingText: streaming, activeBotProfileID: nil,
                             botsByID: [:], avatarImages: [:], botRosterRevision: 0,
@@ -317,7 +360,8 @@ struct ConversationManualScrollTests {
                         )
                         .equatable()
                         .conversationRowBounds(
-                            target: .init(sessionID: "fixture", messageID: messageIDs[index]), index: index)
+                            target: .init(sessionID: "fixture", messageID: message.id), index: index,
+                            contentRevision: message.contentRevision)
                     }
                 }
                 .conversationRowGeometry { rows in
@@ -347,6 +391,42 @@ struct ConversationManualScrollTests {
             .frame(width: 640, height: 600)
             .environment(\.conversationScrollController, defersStreaming ? controller : nil)
         }
+    }
+
+    @Test func documentRowsKeepTheirGeometryDuringLoadedScrolling() async throws {
+        let controller = ConversationScrollController()
+        let metrics = Metrics()
+        let host = NSHostingView(rootView: Transcript(controller: controller, metrics: metrics))
+        host.sizingOptions = []
+        host.frame = NSRect(x: 0, y: 0, width: 640, height: 600)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        for _ in 0..<8 {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let rows = metrics.viewports
+        try #require(rows.count == 12)
+        let document = try #require(controller.geometry)
+        let last = try #require(rows.last)
+        #expect(rows.first?.minY == 0)
+        #expect(abs(last.maxY - document.documentHeight) < 1)
+        let reads = metrics.geometryReads
+        let clip = try #require(controller.clipView)
+        let sign: CGFloat = clip.documentView?.isFlipped == true ? 1 : -1
+        let start = clip.bounds.origin.y
+        for offset in stride(from: 32, through: 512, by: 32) {
+            clip.scroll(to: NSPoint(x: 0, y: start + sign * CGFloat(offset)))
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        #expect(controller.geometry?.visibleTop ?? 0 > 400)
+        #expect(metrics.viewports == rows)
+        // AppKit can attach the first scroll-phase update once. It must not
+        // resolve or publish another row batch on subsequent clip moves.
+        #expect(metrics.geometryReads - reads <= 1)
     }
 
     @Test func longCompletedChatRowUsesViewportSections() async throws {

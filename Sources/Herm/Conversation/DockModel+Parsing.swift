@@ -264,7 +264,27 @@ extension DockModel {
         // Tool calls since the last visible assistant reply; they attach to
         // the next one so restored turns show the same activity as live ones.
         var pendingActivity: [ActiveToolCall] = []
+        var pendingActivityRowID: Int?
         var turnStartedAt: Date?
+
+        func takeActivity() -> [ActiveToolCall] {
+            let activity = pendingActivity
+            pendingActivity = []
+            pendingActivityRowID = nil
+            return activity
+        }
+
+        func flushActivity(before timestamp: Date) {
+            guard let last = pendingActivity.last else { return }
+            let storedID = pendingActivityRowID
+            let message = ChatMessage(
+                role: .hermes, text: "", timestamp: min(last.completedAt ?? last.startedAt, timestamp),
+                botProfileID: defaultBotProfileID, botDisplayName: defaultBotDisplayName,
+                activity: takeActivity())
+            messages.append(message)
+            if let storedID { rowIDs[storedID] = message.id }
+        }
+
         for row in rows {
             if cancelOnTask && Task.isCancelled { break }
             guard let role = row["role"] as? String else { continue }
@@ -285,8 +305,7 @@ extension DockModel {
             let commentary = ((row["display_commentary"] as? [String]) ?? [])
                 .joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
             if role == "assistant", !commentary.isEmpty {
-                let activity = pendingActivity
-                pendingActivity = []
+                let activity = takeActivity()
                 let message = ChatMessage(
                     role: .hermes, text: commentary, timestamp: rowTimestamp ?? Date(),
                     responseDuration: activity.isEmpty
@@ -335,6 +354,9 @@ extension DockModel {
                             app: MCPApp.receiptID(tool: name, result: result)
                         ))
                 }
+                if pendingActivityRowID == nil, !pendingActivity.isEmpty {
+                    pendingActivityRowID = TranscriptHistoryPaging.rowID(row, key: "row_id")
+                }
                 continue
             }
             let persisted = persistedImageContent(from: messageText(row["text"] ?? row["content"]))
@@ -342,11 +364,18 @@ extension DockModel {
                 persisted.imageFileURLs.isEmpty ? embeddedTranscriptImages(row["content"]) : persisted.imageFileURLs
             let text = role == "user" ? userTextWithoutRecalledMemory(persisted.text) : persisted.text
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !imageURLs.isEmpty
-            else { continue }
+            else {
+                if role == "assistant", commentary.isEmpty, pendingActivityRowID == nil,
+                    !pendingActivity.isEmpty
+                {
+                    pendingActivityRowID = TranscriptHistoryPaging.rowID(row, key: "row_id")
+                }
+                continue
+            }
             let timestamp = rowTimestamp ?? Date()
             guard role == "user" || role == "assistant" || role == "hermes" || role == "system" else { continue }
             if role == "user", let notices = kanbanNotices(from: text) {
-                pendingActivity = []
+                flushActivity(before: timestamp)
                 turnStartedAt = rowTimestamp
                 for (index, notice) in notices.enumerated() {
                     let message = ChatMessage(
@@ -361,6 +390,7 @@ extension DockModel {
                 continue
             }
             if let event = SystemEvent.classify(role: role, text: text, displayKind: row["display_kind"] as? String) {
+                flushActivity(before: timestamp)
                 let message = ChatMessage(role: .hermes, text: text, timestamp: timestamp, systemEvent: event)
                 messages.append(message)
                 if let rowID = TranscriptHistoryPaging.rowID(row, key: "row_id") { rowIDs[rowID] = message.id }
@@ -368,24 +398,13 @@ extension DockModel {
             }
             let attribution = role == "user" ? nil : botAttribution(from: text)
             var activity: [ActiveToolCall] = []
-            if role == "user", row["display_kind"] as? String == "steer" {
-                // A mid-turn message keeps the turn going: steps before it
-                // stay above it instead of being dropped.
-                if !pendingActivity.isEmpty {
-                    messages.append(
-                        ChatMessage(
-                            role: .hermes, text: "", timestamp: timestamp,
-                            botProfileID: defaultBotProfileID, botDisplayName: defaultBotDisplayName,
-                            activity: pendingActivity
-                        ))
-                    pendingActivity = []
-                }
-            } else if role == "user" {
-                pendingActivity = []
-                turnStartedAt = rowTimestamp
+            if role == "user" {
+                // An interrupted turn may have steps but no visible reply.
+                // They belong above the next prompt, not to its response.
+                flushActivity(before: timestamp)
+                if row["display_kind"] as? String != "steer" { turnStartedAt = rowTimestamp }
             } else {
-                activity = pendingActivity
-                pendingActivity = []
+                activity = takeActivity()
             }
             var message = ChatMessage(
                 role: role == "user" ? .user : .hermes,

@@ -199,6 +199,37 @@ struct TranscriptHistoryPagingTests {
         #expect(messages[2].text == "also add tests")
     }
 
+    @Test(arguments: [false, true])
+    func interruptedTurnKeepsItsStepsBeforeTheNextPrompt(includesCompactionNote: Bool) throws {
+        let call = #"[{"id":"old-call","type":"function","function":{"name":"terminal","arguments":"{}"}}]"#
+        var stored: [[String: Any]] = [
+            ["id": 1, "role": "user", "content": "First request", "timestamp": 100.0],
+            ["id": 2, "role": "assistant", "content": "", "tool_calls": call, "timestamp": 110.0],
+            ["id": 3, "role": "tool", "content": "old result", "tool_call_id": "old-call", "timestamp": 120.0],
+            ["id": 4, "role": "assistant", "content": "", "display_kind": "hidden", "timestamp": 121.0],
+        ]
+        if includesCompactionNote {
+            stored.append(["id": 5, "role": "system", "content": "Earlier context compacted", "timestamp": 122.0])
+        }
+        stored += [
+            ["id": 6, "role": "user", "content": "Next request", "timestamp": 130.0],
+            ["id": 7, "role": "tool", "content": "new result", "tool_name": "read_file", "timestamp": 138.0],
+            ["id": 8, "role": "assistant", "content": "Done", "timestamp": 140.0],
+        ]
+        let restored = DockModel.parseMessages(TranscriptHistoryPaging.displayRows(fromStoredRows: stored))
+        let expected =
+            ["First request", ""] + (includesCompactionNote ? ["Earlier context compacted"] : [])
+            + ["Next request", "Done"]
+        try #require(restored.messages.map(\.text) == expected)
+        let activity = restored.messages[1]
+        #expect(activity.activity.map(\.id) == ["old-call"])
+        #expect(activity.activity.first?.result == "old result")
+        #expect(restored.rowIDs[2] == activity.id)
+        #expect(restored.rowIDs[4] == nil)
+        #expect(restored.messages.last?.activity.compactMap(\.result) == ["new result"])
+        #expect(restored.trailingActivity.isEmpty)
+    }
+
     @MainActor @Test func unconfirmedMessagesSurviveUntilHermesStoresThem() {
         let stored = ChatMessage(role: .user, text: "fix it")
         let steer = ChatMessage(role: .user, text: "also add tests")
@@ -587,6 +618,35 @@ struct TranscriptHistoryPagingTests {
         #expect(DockModel.externalTurnPollDelay(failures: 10, remaining: window) == .seconds(24))
         #expect(DockModel.externalTurnPollDelay(failures: 10, remaining: .seconds(2)) == .seconds(2))
         #expect(DockModel.externalTurnPollDelay(failures: 10, remaining: .zero) == .zero)
+    }
+
+    @Test(arguments: [false, true])
+    func jumpLandsAsSoonAsItsRowIsLoadedDuringAnotherRead(alreadyLoaded: Bool) async throws {
+        let rpc = PagedTranscriptRPCClient()
+        let model = DockModel(initialSessionID: "history", loadArchives: false, rpcClient: rpc)
+        defer { model.shutdown() }
+        model.isLoadingEarlierTranscript = true
+        let message = ChatMessage(role: .hermes, text: "A reply")
+        func publishRow() {
+            model.messages = [message]
+            model.setTranscriptRowID(42, message: message.id)
+        }
+        if alreadyLoaded { publishRow() }
+        var started = false
+        var landed: UUID?
+        let jump = Task {
+            started = true
+            landed = await model.loadTranscriptHistory(through: 42)
+        }
+        defer { jump.cancel() }
+        if !alreadyLoaded {
+            try await waitUntil { started }
+            publishRow()
+        }
+        try await waitUntil({ landed != nil }, timeout: 2)
+        #expect(landed == message.id)
+        #expect(model.isLoadingEarlierTranscript)
+        #expect(rpc.fetchedPaths.isEmpty)
     }
 
     @Test func cancelledJumpLeavesTheInFlightScrollReadInCharge() async throws {

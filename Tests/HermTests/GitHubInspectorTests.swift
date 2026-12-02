@@ -68,6 +68,7 @@ struct GitHubInspectorTests {
         release.finish()
         #expect(await task.value == false)
         #expect(store.opening.isEmpty)
+        #expect(store.item(for: "chat-a") == nil)
     }
 
 }

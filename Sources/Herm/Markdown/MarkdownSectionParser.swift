@@ -282,6 +282,17 @@ enum MarkdownRenderDocumentBuilder {
             index += 1
         }
         flushBlocks()
+        // A short answer made solely of paragraphs fits in one TextKit view. Its
+        // paragraph styles already supply the same spacing, links and attachments.
+        if sections.count > 1, source.utf8.count <= 1_024,
+            sections.allSatisfy({ $0.kind == .prose && $0.continuation == .paragraph }),
+            sections.dropLast().allSatisfy({ $0.source.hasSuffix("\n\n") })
+        {
+            sections = [
+                MarkdownRenderSection(
+                    id: 0, sourceRange: 0..<source.utf8.count, source: source, kind: .prose, continuation: .paragraph)
+            ]
+        }
         return MarkdownRenderDocument(key: key, source: source, sections: sections)
     }
 
@@ -323,6 +334,7 @@ enum MarkdownRenderDocumentBuilder {
 /// Shared table recognition for pure parsing and native styling.
 enum MarkdownTableSyntax {
     static func isTableStart(_ lines: [String], at index: Int) -> Bool {
+        guard lines[index].utf8.contains(0x7C) else { return false }
         let row = lines[index].trimmingCharacters(in: .whitespaces)
         let cells = tableCells(row)
         if row.hasPrefix("|"), row.hasSuffix("|") { return true }

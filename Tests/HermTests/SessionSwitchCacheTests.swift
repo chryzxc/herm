@@ -158,6 +158,7 @@ struct SessionSwitchCacheTests {
             id: "chat", profileID: profile, title: "Chat", preview: "", startedAt: previous,
             updatedAt: staleUpdate, messageCount: 2, source: "test")
         #expect(await model.resumeSession(session, reportFailure: true))
+        await model.openingUnreadReviewTask?.value
         #expect(model.unreadDividerMessageID == model.messages.last?.id)
         #expect(seen.seenAt(profileID: profile, sessionID: "chat").map { $0 >= reply } == true)
         #expect(rpc.pageCount == 1)
@@ -199,7 +200,8 @@ struct SessionSwitchCacheTests {
         #expect(rpc.historyPaths.filter { $0.contains("/messages?") }.count == 1)
     }
 
-    @Test func unreadReplyBeforeLoadedTailStillGetsADivider() async throws {
+    @Test(arguments: ["stay", "switch", "seen-advanced"])
+    func unreadHistoryDoesNotDelayOpeningOrLandInAnotherChat(duringReview: String) async throws {
         let rpc = SessionSwitchRPC()
         let model = makeModel(rpc)
         let profile = UUID().uuidString
@@ -223,16 +225,49 @@ struct SessionSwitchCacheTests {
         rpc.holdHistory = true
         rpc.storedTimeline = ["entries": [[String: Any]]()]
         rpc.storedHistory = storedPage(tail, profile: profile)
+        var heldReview: CheckedContinuation<Void, Never>?
+        defer {
+            heldReview?.resume()
+            model.shutdown()
+        }
         rpc.beforeStoredHistoryReturns = { [weak rpc] in
             rpc?.storedHistory = fullHistory
-            rpc?.beforeStoredHistoryReturns = { [weak rpc] in rpc?.storedHistory = earlierPage }
+            rpc?.beforeStoredHistoryReturns = { [weak rpc] in
+                await withCheckedContinuation { heldReview = $0 }
+                rpc?.storedHistory = earlierPage
+            }
         }
 
-        #expect(await model.resumeSession(session("a", profile: profile), reportFailure: true))
-
+        let opening = model.startSessionResume(session("a", profile: profile), reportFailure: true)
+        try await waitUntil { heldReview != nil }
         #expect(model.sessionActionsReady)
+        #expect(model.unreadDividerMessageID == nil)
+        #expect(model.sessionResumeTask == nil)
+        let review = try #require(model.openingUnreadReviewTask)
+        let newerSeenAt = now.addingTimeInterval(1)
+        if duringReview == "switch" {
+            rpc.holdHistory = false
+            #expect(await model.resumeSession(session("b", profile: profile), reportFailure: true, reviewUnread: false))
+            #expect(review.isCancelled)
+        } else if duringReview == "seen-advanced" {
+            seen.markSeen(profileID: profile, sessionID: "a", at: newerSeenAt)
+        }
+        let pending = heldReview
+        heldReview = nil
+        pending?.resume()
+        #expect(await opening.value)
+        await review.value
+        if duringReview == "switch" {
+            #expect(model.sessionStorageID == "b")
+            #expect(model.unreadDividerMessageID == nil)
+            #expect(seen.seenAt(profileID: profile, sessionID: "a") == seenAt)
+            return
+        }
         #expect(model.messages.first?.text == "Earlier unread reply")
         #expect(model.unreadDividerMessageID == model.messages.first?.id)
+        if duringReview == "seen-advanced" {
+            #expect(seen.seenAt(profileID: profile, sessionID: "a") == newerSeenAt)
+        }
         #expect(rpc.historyPaths.filter { $0.contains("/messages?") }.count == 3)
     }
 

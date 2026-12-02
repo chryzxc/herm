@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The desktop shell's panes share the window's SwiftUI graph. Their widths come
@@ -5,13 +6,15 @@ import SwiftUI
 struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
     let leading: Leading
     let trailing: Trailing
-    let leadingFraction: CGFloat
+    var leadingFraction: CGFloat = 0.30
+    var initialLeadingWidth: CGFloat?
     let minimumLeadingWidth: CGFloat
     var maximumLeadingWidth: CGFloat?
     let minimumTrailingWidth: CGFloat
     var liveMinimumLeadingWidth: (@MainActor () -> CGFloat)?
     var liveMinimumTrailingWidth: (@MainActor () -> CGFloat)?
     var leadingWidth: Binding<CGFloat>?
+    var leadingResizePace: DockPaneResizePace = .richContent
     var isLeadingCollapsed = false
     var isTrailingCollapsed = false
 
@@ -19,7 +22,9 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
     @Environment(\.dockHostResizing) private var hostResizing
     @Environment(\.dockShellToolbarHeight) private var toolbarHeight
     @State private var adjustedWidth: CGFloat?
-    @GestureState private var dragOffset: CGFloat?
+    @State private var dragOffset: CGFloat = 0
+    @State private var dividerUpdates = DockDividerUpdates()
+    @GestureState private var isDragging = false
 
     var body: some View {
         let leadingMinimum = liveMinimumLeadingWidth?() ?? minimumLeadingWidth
@@ -30,39 +35,48 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
             let dividedWidth = max(0, geometry.size.width - DockLayout.hairline)
             let available = hasDivider ? dividedWidth : geometry.size.width
             let limits = leadingLimits(available: dividedWidth, leading: leadingMinimum, trailing: trailingMinimum)
-            let preferred = leadingWidth?.wrappedValue ?? adjustedWidth ?? geometry.size.width * leadingFraction
+            let preferred =
+                leadingWidth?.wrappedValue ?? adjustedWidth ?? initialLeadingWidth ?? geometry.size.width
+                * leadingFraction
             let start = min(max(preferred, limits.lowerBound), limits.upperBound)
-            let dragged = min(max(start + (dragOffset ?? 0), limits.lowerBound), limits.upperBound)
+            let dragged = min(max(start + dragOffset, limits.lowerBound), limits.upperBound)
             let visibleLeadingWidth = hidesTrailing ? available : dragged
             let leadingExtent = isLeadingCollapsed ? 0 : visibleLeadingWidth
             let trailingExtent = available - leadingExtent
-            HStack(spacing: 0) {
-                pane(leading, width: leadingExtent, hiddenWidth: isLeadingCollapsed ? start : nil)
+            // The split already knows every width. A stack would query the
+            // panes' intrinsic widths again whenever their content lays out.
+            DockWorkspaceSplitPlacement(
+                leading: leadingExtent, divider: hasDivider ? DockLayout.hairline : 0,
+                trailing: trailingExtent, height: geometry.size.height
+            ) {
+                pane(leading, hiddenWidth: isLeadingCollapsed ? start : nil, resizePace: leadingResizePace)
                 if hasDivider {
                     divider(position: start, limits: limits)
                 }
-                pane(trailing, width: trailingExtent, hiddenWidth: hidesTrailing ? dividedWidth - start : nil)
+                pane(trailing, hiddenWidth: hidesTrailing ? dividedWidth - start : nil)
             }
-            .frame(height: geometry.size.height)
-            .environment(\.dockHostResizing, hostResizing || dragOffset != nil)
+            .environment(\.dockHostResizing, hostResizing || isDragging)
             .animation(nil, value: isLeadingCollapsed)
             .animation(nil, value: isTrailingCollapsed)
         }
+        .onChange(of: isDragging) { _, dragging in
+            if !dragging { discardDrag() }
+        }
+        .onDisappear { discardDrag() }
     }
 
-    private func pane<Content: View>(_ content: Content, width: CGFloat, hiddenWidth: CGFloat?) -> some View {
+    private func pane<Content: View>(
+        _ content: Content, hiddenWidth: CGFloat?, resizePace: DockPaneResizePace = .richContent
+    ) -> some View {
         let collapsed = hiddenWidth != nil
-        return
+        return DockPaneViewport(retainedWidth: hiddenWidth, resizePace: resizePace) {
             content
-            .environment(\.dockHostVisible, hostVisible && !collapsed)
-            // Keep the content's width while hidden so its native scroll view keeps its offset.
-            .frame(width: hiddenWidth ?? width)
-            .frame(width: width, alignment: .leading)
-            .frame(maxHeight: .infinity)
-            .clipped()
-            .allowsHitTesting(!collapsed)
-            .accessibilityHidden(collapsed)
-            .disabled(collapsed)
+                .environment(\.dockHostVisible, hostVisible && !collapsed)
+        }
+        .clipped()
+        .allowsHitTesting(!collapsed)
+        .accessibilityHidden(collapsed)
+        .disabled(collapsed)
     }
 
     private func divider(position: CGFloat, limits: ClosedRange<CGFloat>) -> some View {
@@ -76,8 +90,15 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
                     .modifier(ColumnResizeCursor())
                     .gesture(
                         DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                            .updating($dragOffset) { value, offset, _ in offset = value.translation.width }
-                            .onEnded { value in setWidth(position + value.translation.width, within: limits) }
+                            .updating($isDragging) { _, dragging, _ in dragging = true }
+                            .onChanged { value in
+                                let offset = value.translation.width
+                                dividerUpdates.submit { dragOffset = offset }
+                            }
+                            .onEnded { value in
+                                discardDrag()
+                                setWidth(position + value.translation.width, within: limits)
+                            }
                     )
                     .accessibilityElement()
                     .accessibilityLabel("Resize workspace panes")
@@ -92,6 +113,11 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
             .zIndex(1)
     }
 
+    private func discardDrag() {
+        dividerUpdates.cancel()
+        dragOffset = 0
+    }
+
     private func leadingLimits(available: CGFloat, leading: CGFloat, trailing: CGFloat) -> ClosedRange<CGFloat> {
         let minimum = min(leading, available)
         let maximum = max(minimum, available - trailing)
@@ -104,6 +130,28 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
             leadingWidth.wrappedValue = width
         } else {
             adjustedWidth = width
+        }
+    }
+}
+
+private struct DockWorkspaceSplitPlacement: Layout {
+    let leading: CGFloat
+    let divider: CGFloat
+    let trailing: CGFloat
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: leading + divider + trailing, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let widths = divider > 0 ? [leading, divider, trailing] : [leading, trailing]
+        var x = bounds.minX
+        for (view, width) in zip(subviews, widths) {
+            view.place(
+                at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                proposal: ProposedViewSize(width: width, height: height))
+            x += width
         }
     }
 }

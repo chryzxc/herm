@@ -6,6 +6,46 @@ import Testing
 
 @MainActor
 struct DockLayerMotionTests {
+    private struct ActivityContentProbe: NSViewRepresentable {
+        let make: () -> Void
+
+        func makeNSView(context: Context) -> NSTextField {
+            make()
+            return NSTextField(labelWithString: "Tool result")
+        }
+
+        func updateNSView(_ view: NSTextField, context: Context) {}
+    }
+
+    @Test func completingAnActivityStepDoesNotRemountItsContent() async throws {
+        _ = NSApplication.shared
+        var mounts = 0
+        func step(active: Bool) -> some View {
+            DockLiveActivityDecoration(active: active) {
+                ActivityContentProbe { mounts += 1 }
+            }
+        }
+        let host = NSHostingView(rootView: step(active: true))
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 80)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(50))
+        try #require(mounts == 1)
+        host.rootView = step(active: false)
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(mounts == 1)
+    }
+
+    @Test func fixedAnimationFootprintDoesNotNeedNativeMeasurement() {
+        #expect(DockLayerMotion.proposedSize(.init(width: 40, height: 40)) == CGSize(width: 40, height: 40))
+        #expect(DockLayerMotion.proposedSize(.init(width: 280, height: 1)) == CGSize(width: 280, height: 1))
+        #expect(DockLayerMotion.proposedSize(.unspecified) == nil)
+        #expect(DockLayerMotion.proposedSize(.init(width: .infinity, height: 1)) == nil)
+    }
+
     @Test func capsuleHighlightFollowsThePerimeterAndResizesWithoutDuplicatingLayers() throws {
         let view = DockLayerMotionView(frame: NSRect(x: 0, y: 0, width: 150, height: 34))
         view.spec = .init(
@@ -245,7 +285,11 @@ struct DockLayerMotionTests {
             let tiles = try #require(mark.layer?.sublayers)
             #expect(tiles.count == 4)
             let shouldAnimate = visible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            #expect(tiles.allSatisfy { ($0.animation(forKey: "position.y") != nil) == shouldAnimate })
+            #expect(mark.spec?.paused == !shouldAnimate)
+            // The standalone mosaic test checks animation installation without a window server.
+            if !shouldAnimate {
+                #expect(tiles.allSatisfy { $0.animation(forKey: "position.y") == nil })
+            }
         }
     }
 

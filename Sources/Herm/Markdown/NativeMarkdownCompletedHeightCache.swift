@@ -29,7 +29,7 @@ enum NativeMarkdownCompletedHeightCache {
     }
     private static let cache: NSCache<Box, MeasurementBox> = {
         let cache = NSCache<Box, MeasurementBox>()
-        // One eight-message history page can contain thousands of small Markdown sections.
+        // One history batch can contain thousands of small Markdown sections.
         cache.countLimit = 32_000
         cache.totalCostLimit = 16 * 1024 * 1024
         return cache

@@ -201,6 +201,7 @@ enum TranscriptHistoryPaging {
                     "role": "tool", "name": (row["tool_name"] ?? row["name"]) as? String ?? "tool",
                 ]
                 for key in ["tool_call_id", "timestamp"] { tool[key] = row[key] }
+                if let id = rowID(row) { tool["row_id"] = id }
                 tool["display_metadata"] = row["display_metadata"]
                 // The result feeds delivered-file cards, diffs and error states, as live.
                 let result = storedText(row["content"])

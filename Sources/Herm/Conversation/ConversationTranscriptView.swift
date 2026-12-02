@@ -20,6 +20,7 @@ struct ConversationTranscriptView: View, Equatable {
     @Binding var selectedChatImage: ChatImagePreview?
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
+    @Environment(\.dockHostResizing) private var hostResizing
     @StateObject var source: ConversationTranscriptSource
     /// Message a jump just landed on; shown with a brief spotlight so it is easy to find.
     @State private var spotlightMessageID: UUID?
@@ -92,9 +93,9 @@ struct ConversationTranscriptView: View, Equatable {
                     // Each scroll frame otherwise re-hit-tests every mounted
                     // row's hover, tooltip and action-button region.
                     // Use AppKit's gesture boundaries without observing SwiftUI scroll state.
-                    HoverPausingScrollView(usesAppKitScrollPhase: true) {
+                    ScrollView {
                         VStack(spacing: 0) {
-                            VStack(spacing: 0) {
+                            ConversationTranscriptStack {
                                 if snapshot.messageCount == 0 && snapshot.context.conversationApproval == nil
                                     && (hasEmptyPreview
                                         || (model.sessionTranscriptLoadState != .loading
@@ -114,7 +115,7 @@ struct ConversationTranscriptView: View, Equatable {
                                 ForEach(snapshot.rows, id: \.message.id) { descriptor in
                                     let message = descriptor.message
                                     // The activity and reply share one measured row, including when hidden.
-                                    VStack(spacing: 0) {
+                                    ConversationTranscriptStack {
                                         if message.id == snapshot.unreadDividerMessageID {
                                             unreadDivider
                                         }
@@ -125,7 +126,7 @@ struct ConversationTranscriptView: View, Equatable {
                                     .opacity(spotlightMessageID == nil || spotlightMessageID == message.id ? 1 : 0.3)
                                     .conversationRowBounds(
                                         target: .init(sessionID: snapshot.sessionID ?? "", messageID: message.id),
-                                        index: descriptor.index
+                                        index: descriptor.index, contentRevision: message.contentRevision
                                     )
                                     .id(message.id)
                                 }
@@ -196,6 +197,7 @@ struct ConversationTranscriptView: View, Equatable {
                                 onContentResize: { coordinator.contentResized() }
                             )
                         }
+                        .modifier(ConversationScrollHitTesting(controller: coordinator.controller))
                     }
                     .onPreferenceChange(ConversationTranscriptLayoutPreferenceKey.self) { layout in
                         if let layout { coordinator.receiveLayout(layout) }
@@ -261,6 +263,13 @@ struct ConversationTranscriptView: View, Equatable {
         }
         .onChange(of: hostVisible) { _, visible in
             if visible { source.resume() } else { source.suspend() }
+        }
+        .onChange(of: hostResizing) { _, resizing in
+            if resizing {
+                coordinator.preservePositionForResize()
+            } else {
+                Task { coordinator.retryPreparedPage() }
+            }
         }
         .onChange(of: themeRevision) { _, _ in source.prefetch() }
         .onChange(of: hostVisible && isShowingMessageSearch, initial: true) { _, searching in

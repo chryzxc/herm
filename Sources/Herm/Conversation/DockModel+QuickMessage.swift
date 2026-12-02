@@ -19,6 +19,7 @@ extension DockModel {
         streamingMessageFlushTask?.cancel()
         externalTurnWatchTask?.cancel()
         sessionResumeTask?.cancel()
+        cancelOpeningUnreadReview()
         backgroundTurnOwners.removeAll()
         inFlightTurnActivityBySessionID.removeAll()
         unconfirmedUserMessagesBySessionID.removeAll()

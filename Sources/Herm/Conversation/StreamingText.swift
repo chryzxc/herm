@@ -41,6 +41,38 @@ struct ResponseDurationLabel: View {
     }
 }
 
+/// Schedules "about 2 minutes" labels at the boundaries that change their text.
+struct ConversationRoughElapsedSchedule: TimelineSchedule {
+    let since: Date
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        var date = startDate
+        return AnyIterator {
+            let entry = date
+            let elapsed = max(0, entry.timeIntervalSince(since))
+            let unit: TimeInterval = elapsed < 60 ? 1 : elapsed < 3_600 ? 60 : 3_600
+            date = since.addingTimeInterval(((elapsed / unit).rounded(.down) + 1) * unit)
+            return entry
+        }
+    }
+}
+
+struct ConversationRoughElapsedTime<Label: View>: View {
+    let since: Date
+    @ViewBuilder let label: (String) -> Label
+    @Environment(\.dockHostVisible) private var hostVisible
+
+    var body: some View {
+        if hostVisible {
+            TimelineView(ConversationRoughElapsedSchedule(since: since)) { context in
+                label(TurnActivityView.roughDuration(context.date.timeIntervalSince(since)))
+            }
+        } else {
+            label(TurnActivityView.roughDuration(Date().timeIntervalSince(since)))
+        }
+    }
+}
+
 struct StreamingPresentationChunk: Identifiable, Equatable, Sendable {
     let id: Int
     let text: String

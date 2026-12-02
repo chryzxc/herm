@@ -434,9 +434,11 @@ final class ConversationTranscriptSource: ObservableObject {
             return .init(count: 0, preparedPage: nil)
         }
         let ordered = direction < 0 ? Array(added.reversed()) : added
-        let ready = markdownPrefetch.readyPrefix(
-            messageIDs: ordered.compactMap { snapshot.nearbyMessage(at: $0)?.id }, context: context)
-        return .init(count: ready.count, preparedPage: ready.page)
+        let ids = ordered.compactMap { snapshot.nearbyMessage(at: $0)?.id }
+        let ready = markdownPrefetch.readyPrefix(messageIDs: ids, context: context)
+        return .init(
+            count: ready.count, preparedPage: ready.page,
+            bodyHeights: ids.prefix(ready.count).map(markdownPrefetch.preparedBodyHeight))
     }
 
     private static func makeSnapshot(

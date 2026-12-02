@@ -14,24 +14,27 @@ struct SidebarSplitLayoutTests {
             contentsOf: root.appendingPathComponent("Sources/Herm/Conversation/DockPopover+Layout.swift"),
             encoding: .utf8)
         let widthHandler = try #require(
-            source.range(of: "Color.clear.onChange(of: geometry.size.width, initial: true)"))
+            source.range(of: "Color.clear.onChange(of: settledWidth, initial: true)"))
         let widthHandlerEnd = try #require(
             source.range(of: ".animation(.dockEase", range: widthHandler.upperBound..<source.endIndex))
         let handler = source[widthHandler.lowerBound..<widthHandlerEnd.lowerBound]
         let expectedHandler = """
-            Color.clear.onChange(of: geometry.size.width, initial: true) { _, width in
+            Color.clear.onChange(of: settledWidth, initial: true) { _, width in
+                guard let width else { return }
                 if workspaceGeometry.updateWidth(width, hidesChatList: { hidesChatList }) {
                     workspaceLayoutRevision &+= 1
                 }
             }
             """
         #expect(handler.filter { !$0.isWhitespace }.contains(expectedHandler.filter { !$0.isWhitespace }))
+        #expect(source.contains("let settledWidth: CGFloat? = hostPresentation.isResizing ? nil : geometry.size.width"))
         let innerStart = try #require(source.range(of: "var desktopTrailingWorkspace: AnyView"))
         let innerEnd = try #require(
             source.range(of: "var isGlobalSurfaceActive: Bool", range: innerStart.upperBound..<source.endIndex))
         let inner = source[innerStart.lowerBound..<innerEnd.lowerBound]
         #expect(inner.contains("liveMinimumLeadingWidth: adaptiveConversationMinimum"))
         #expect(source.contains("liveMinimumTrailingWidth: adaptiveConversationMinimum.map"))
+        #expect(source.contains("leadingResizePace: .sidebar"))
     }
 
     @Test func workspaceWidthChangesOnlyInvalidateDisclosureAtThresholds() {

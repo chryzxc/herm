@@ -17,7 +17,7 @@ enum GitHubWorkspaceSection: String, CaseIterable, Identifiable {
 
 /// Shared navigation around the existing PR and issue pages; their models retain browsing state and drafts.
 struct GitHubWorkspace<Content: View>: View {
-    @ObservedObject var repositories: GitHubRepositoriesModel
+    let repositories: GitHubRepositoriesModel
     @Binding var selection: GitHubWorkspaceSection
     @ViewBuilder var content: () -> Content
 

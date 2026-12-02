@@ -918,9 +918,44 @@ extension DockModel {
                 else { return nil }
                 return transcriptMessageIDsByRowID[rowID]
             }
+            if type == "message.complete", let storedReplyID, let rows = receipt?["row_ids"] as? [Int] {
+                let payloadReusesReply =
+                    payload["response_reused"] as? Bool == true || payload["response_previewed"] as? Bool == true
+                reconcileReplayedInterims(rows: rows, finalID: storedReplyID, reusesFinal: payloadReusesReply)
+            }
             handleEvent(type, params: params, storedReplyID: storedReplyID)
             if let owner { settleStoppedTurnTail(type, eventSessionID: owner) }
         }
+    }
+
+    private func reconcileReplayedInterims(rows: [Int], finalID: UUID, reusesFinal: Bool) {
+        guard !turnInterimMessageIDs.isEmpty else { return }
+        // Only a complete receipt can prove these saved replies belong to
+        // this turn. Never deduplicate against similarly worded older replies.
+        let savedIDs = Set(rows.compactMap { transcriptMessageIDsByRowID[$0] })
+        var savedBodies: [String: Int] = [:]
+        for message in messages
+        where (reusesFinal || message.id != finalID) && savedIDs.contains(message.id) && message.role == .hermes
+            && message.systemEvent == nil && message.kanbanNotice == nil
+        {
+            savedBodies[message.text.trimmingCharacters(in: .whitespacesAndNewlines), default: 0] += 1
+        }
+        var missing: [ChatMessage] = []
+        var reconciled = messages.filter { message in
+            guard message.id != finalID, turnInterimMessageIDs.contains(message.id), !savedIDs.contains(message.id)
+            else { return true }
+            let body = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let copies = savedBodies[body], copies > 0 {
+                savedBodies[body] = copies - 1
+            } else {
+                missing.append(message)
+            }
+            return false
+        }
+        guard reconciled.count != messages.count, let index = reconciled.firstIndex(where: { $0.id == finalID })
+        else { return }
+        reconciled.insert(contentsOf: missing, at: index)
+        messages = reconciled
     }
 
     func handleEvent(_ type: String, params: [String: Any], storedReplyID: UUID? = nil) {
@@ -1089,13 +1124,23 @@ extension DockModel {
         case "message.interim":
             flushVoiceNarration()
             completeLiveReasoning()
-            // Already-streamed commentary is in the live row; the rest would
-            // otherwise only appear after a reload.
-            if (payload["already_streamed"] as? Bool) != true,
-                let text = payload["text"] as? String,
+            if let text = payload["text"] as? String,
                 !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             {
-                appendBelowLiveTurn(ChatMessage(role: .hermes, text: text))
+                let alreadyStreamed = payload["already_streamed"] as? Bool == true
+                let buffered = streamingMessageBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let id = streamingMessageID, streamingMessageSessionID == sessionID,
+                    alreadyStreamed || text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(buffered)
+                {
+                    // The event seals the live segment. It is not a second copy of its text.
+                    streamingMessageBuffer = text
+                    turnInterimMessageIDs.insert(id)
+                    splitLiveTurn()
+                } else if !alreadyStreamed {
+                    let message = ChatMessage(role: .hermes, text: text)
+                    appendBelowLiveTurn(message)
+                    turnInterimMessageIDs.insert(message.id)
+                }
             }
         case "background.complete", "btw.complete":
             let taskID = (payload["task_id"] as? String) ?? ""
@@ -1225,20 +1270,21 @@ extension DockModel {
         case "message.complete":
             defer { voiceReplySilenced = false }
             isAwaitingClarificationResume = false
-            let completedMessageIDForPin = storedReplyID ?? streamingMessageID
+            let completionError = Self.messageCompletionError(from: payload)
+            let completedText = Self.completedMessageText(from: payload)
+            let reusedInterimID = storedReplyID == nil ? reusedInterimReply(in: payload, text: completedText) : nil
             if storedReplyID != nil {
                 discardStreamingMessage()
-            } else if let completedText = Self.completedMessageText(from: payload),
-                !completedText.isEmpty
-            {
+            } else if let completedText, !completedText.isEmpty, reusedInterimID == nil, completionError == nil {
                 if streamingMessageID == nil {
                     beginStreamingMessage()
                 }
-                if !turnCommittedText.isEmpty, completedText.hasPrefix(turnCommittedText) {
-                    streamingMessageBuffer = String(completedText.dropFirst(turnCommittedText.count))
-                } else if turnCommittedText.isEmpty {
-                    streamingMessageBuffer = completedText
-                }
+                applyFinalReplyText(completedText, transformed: payload["response_transformed"] as? Bool == true)
+            } else if let completedText, reusedInterimID != nil,
+                streamingMessageBuffer.trimmingCharacters(in: .whitespacesAndNewlines) == completedText
+            {
+                // Keep the activity but do not turn a repeated delta into a duplicate reply.
+                streamingMessageBuffer = ""
             }
             let voiceResponseText = turnCommittedText + streamingMessageBuffer
             var turnTokens: Int?
@@ -1262,22 +1308,39 @@ extension DockModel {
             let wasInterrupting = interruptState == .requesting
             interruptState = .idle
             if wasInterrupting { releaseStoppedTurnPrompts() }
-            let completionError = Self.messageCompletionError(from: payload)
+            let completionReply: ChatMessage?
             if let error = completionError {
                 discardStreamingMessage()
                 let text = Self.safeUserDiagnostic(error)
                 appendTerminalErrorMessage(text)
+                completionReply = messages.last(where: { $0.role == .hermes })
                 updateInFlightBotActivity(for: eventSessionID, state: .failed, result: text)
                 notify(
                     title: "Hermes could not complete the request", body: text,
                     identifier: "failure:\(sessionID ?? "hermes")")
             } else {
-                let completedReplyID = storedReplyID ?? streamingMessageID
-                commitStreamingMessage(tokenCount: turnTokens)
+                let completedReplyID = storedReplyID ?? reusedInterimID ?? streamingMessageID
+                if let reusedInterimID {
+                    if streamingMessageBuffer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                        streamingTurnActivity.isEmpty
+                    {
+                        discardStreamingMessage()
+                    } else {
+                        commitStreamingMessage()
+                    }
+                    if let turnTokens, let index = messages.lastIndex(where: { $0.id == reusedInterimID }) {
+                        editChatMessage(at: index) { $0.tokenCount = turnTokens }
+                    }
+                } else {
+                    commitStreamingMessage(tokenCount: turnTokens)
+                }
+                completionReply =
+                    completedReplyID.flatMap { id in messages.last { $0.id == id } }
+                    ?? messages.last { $0.role == .hermes }
                 if voiceState.isNativeConversationActive, !wasInterrupting, !skipNextVoicePlaybackDrain,
                     GenerativeUIIntegration.isEnabled, !isVoicePreviewDismissed
                 {
-                    let reply = completedReplyID.flatMap { id in messages.last { $0.id == id && !$0.isError } }
+                    let reply = completionReply.flatMap { $0.isError ? nil : $0 }
                     let text = reply?.text ?? voiceResponseText
                     if let visual = VoicePassiveVisual.tablePreview(text) {
                         // Keep attachments alongside the projected Markdown table.
@@ -1287,7 +1350,7 @@ extension DockModel {
                 }
                 applyMessagePinReceipt(
                     payload["persisted_turn"] as? [String: Any],
-                    assistantMessageID: completedMessageIDForPin ?? messages.last?.id)
+                    assistantMessageID: completedReplyID ?? messages.last?.id)
                 // A canonical completion carries the admission needed to read an exact turn receipt.
                 if payload["status"] as? String == "complete", let admissionID = payload["admission_id"] as? String,
                     !admissionID.isEmpty, let completedReplyID
@@ -1305,9 +1368,8 @@ extension DockModel {
                     Task { await checkDeliveryStatus(owner: deliveryOwner, generation: deliveryGeneration) }
                 }
                 Task { await refreshMessagePins() }
-                let result = messages.last(where: { $0.role == .hermes })?.text
                 updateInFlightBotActivity(
-                    for: eventSessionID, state: wasInterrupting ? .canceled : .completed, result: result)
+                    for: eventSessionID, state: wasInterrupting ? .canceled : .completed, result: completionReply?.text)
             }
             if wasInterrupting {
                 updateInFlightBotActivity(for: eventSessionID, state: .canceled)
@@ -1315,7 +1377,7 @@ extension DockModel {
             endLocalTurn(eventSessionID: eventSessionID)
             if completionNotificationsEnabled {
                 let response =
-                    messages.last(where: { $0.role == .hermes }).map(GenerativeUIIntegration.readableText)
+                    completionReply.map(GenerativeUIIntegration.readableText)
                     ?? "Herm completed the active request."
                 notify(title: "Herm completed work", body: response, identifier: "completed:\(sessionID ?? "hermes")")
             }
@@ -1704,7 +1766,33 @@ extension DockModel {
         return nil
     }
 
-    func beginStreamingMessage() {
+    private func reusedInterimReply(in payload: [String: Any], text: String?) -> UUID? {
+        guard !turnInterimMessageIDs.isEmpty, let text, !text.isEmpty,
+            payload["response_reused"] as? Bool == true || payload["response_previewed"] as? Bool == true
+        else { return nil }
+        let body = Self.botAttribution(from: text)?.body ?? text
+        return messages.last {
+            turnInterimMessageIDs.contains($0.id) && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == body
+        }?.id
+    }
+
+    private func applyFinalReplyText(_ text: String, transformed: Bool) {
+        // Legacy cumulative completions repeat text already committed at tool boundaries.
+        let repeatsPrefix =
+            !transformed && turnInterimMessageIDs.isEmpty && !turnCommittedText.isEmpty
+            && text.hasPrefix(turnCommittedText)
+        let final = repeatsPrefix ? String(text.dropFirst(turnCommittedText.count)) : text
+        let buffered = streamingMessageBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !transformed, !buffered.isEmpty, !final.contains(buffered) {
+            // Hermes can publish a different final segment without sending an interim event.
+            // Only an explicit transform says that final text should replace visible prose.
+            if final.isEmpty { return }
+            splitLiveTurn()
+        }
+        streamingMessageBuffer = final
+    }
+
+    func beginStreamingMessage(continuingTurn: Bool = false) {
         voiceStage.clearLiveVisual()
         didAppendTerminalErrorForCurrentTurn = false
         let now = Date()
@@ -1722,8 +1810,11 @@ extension DockModel {
         streamingMessagePublishedSuffix = ""
         streamingTurnActivity = []
         splitOffCallIDs = []
-        turnCommittedText = ""
-        streamingText.clearPresentation()
+        if !continuingTurn {
+            turnCommittedText = ""
+            turnInterimMessageIDs.removeAll()
+            streamingText.clearPresentation()
+        }
         // A pending flush of the previous row would exit on the generation
         // check without clearing itself, latching every later flush off.
         streamingMessageFlushTask?.cancel()
@@ -1840,7 +1931,7 @@ extension DockModel {
         let committed = turnCommittedText + streamingMessageBuffer
         commitStreamingMessage()
         between()
-        beginStreamingMessage()
+        beginStreamingMessage(continuingTurn: true)
         turnCommittedText = committed
         streamingTurnActivity = running
         splitOffCallIDs = splitOff
@@ -2140,6 +2231,7 @@ extension DockModel {
         isSending = false
         streamingMessageID = nil
         streamingTurnActivity = []
+        turnInterimMessageIDs.removeAll()
         streamingResponseStartedAt = nil
         turnStartedAtBySession[eventSessionID ?? sessionID ?? ""] = nil
         syncStoredSystemRows()
@@ -2261,7 +2353,10 @@ extension DockModel {
         // Completion may arrive before the adaptive presentation timer flushes
         // its final delta. Reconcile the live projection first so the native
         // completion handoff can reuse every promoted section.
-        let preparedHandoff = streamingText.reconcileForCompletion(with: publishedText)
+        _ = streamingText.reconcileForCompletion(with: publishedText)
+        // An in-flight Markdown update can leave only a rendered prefix. Keep
+        // it for the outgoing live row until the transcript publishes the full reply.
+        if !streamingText.chunks.isEmpty { streamingText.retainCompletionPresentation(for: id) }
         let message = messages[index]
         let attribution = Self.botAttribution(from: publishedText)
         let botProfileID = attribution?.profileID ?? activeBotProfileID
@@ -2289,7 +2384,6 @@ extension DockModel {
         completed.reactions = reactions
         editChatMessage(at: index) { $0 = completed }
         streamingMessagePendingPresentationDelta = ""
-        if preparedHandoff { streamingText.retainCompletionPresentation(for: id) }
         streamingText.clearLivePresentation()
         streamingResponseStartedAt = nil
     }

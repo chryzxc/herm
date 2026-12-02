@@ -105,8 +105,8 @@ extension DockModel {
     /// that row itself has no visible message.
     func loadedMessageID(forRowID rowID: Int) -> UUID? {
         if let exact = transcriptMessageIDsByRowID[rowID] { return exact }
-        guard let next = transcriptMessageIDsByRowID.keys.filter({ $0 > rowID }).min(),
-            transcriptHistoryCursor?.seenRowIDs.contains(rowID) == true
+        guard transcriptHistoryCursor?.seenRowIDs.contains(rowID) == true,
+            let next = transcriptMessageIDsByRowID.keys.lazy.filter({ $0 > rowID }).min()
         else { return nil }
         return transcriptMessageIDsByRowID[next]
     }

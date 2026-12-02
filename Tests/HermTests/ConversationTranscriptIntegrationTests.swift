@@ -64,9 +64,39 @@ struct ConversationTranscriptIntegrationTests {
         let parent: Parent
         let evaluations: RowEvaluations
         var scale: CGFloat = 1
+        var workspaceSessions: [HermesSession]? = nil
+
+        @ViewBuilder private var surface: some View {
+            if let workspaceSessions {
+                DockWorkspaceShell(
+                    toolbarHeight: 0, rail: { Color.dockSidebar.frame(width: 52) },
+                    content: {
+                        DockWorkspaceSplit(
+                            leading: ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 0) {
+                                    ForEach(workspaceSessions) { session in
+                                        SessionNavSidebarSessionRow(
+                                            session: session, selectedSessionID: nil,
+                                            sessionStatus: .none,
+                                            style: DockThemePalette(theme: DockThemeRuntime.current),
+                                            repositoryName: nil, isPinned: false, isActive: false, isDeleting: false,
+                                            isUpdatingVisibility: false, isRenaming: false, onSelect: { _ in },
+                                            onTogglePin: { _ in }, onRename: { _, _ in false },
+                                            onToggleHidden: { _, _ in false }, onRequestDelete: { _ in })
+                                    }
+                                }
+                            },
+                            trailing: parent,
+                            leadingFraction: 0.25, minimumLeadingWidth: 300, minimumTrailingWidth: 720)
+                    })
+            } else {
+                parent
+            }
+        }
+
         var body: some View {
             #if DEBUG
-                parent.environment(
+                surface.environment(
                     \.conversationRowEvaluation,
                     { name, _ in
                         if name == "message" { evaluations.messageBodies += 1 }
@@ -76,7 +106,7 @@ struct ConversationTranscriptIntegrationTests {
                 )
                 .environment(\.dockWorkspaceScale, scale)
             #else
-                parent.environment(\.dockWorkspaceScale, scale)
+                surface.environment(\.dockWorkspaceScale, scale)
             #endif
         }
     }
@@ -93,23 +123,29 @@ struct ConversationTranscriptIntegrationTests {
         let window: NSWindow
         var layoutWorkMS = 0.0
 
-        init(
-            source: String? = nil, streaming: Bool = false, messages: [ChatMessage]? = nil,
-            includeTimeline: Bool = false, trailingContentInset: CGFloat = 0,
-            rpcClient: HermesRPCClientProtocol? = nil, initialUnreadIndex: Int? = nil,
-            scale: CGFloat = 1
-        ) {
-            timeline = includeTimeline ? SessionTraceModel() : nil
-            coordinator = ConversationTranscriptCoordinator(controller: controller)
-            _ = NSApplication.shared
+        static func makeModel(sessionID: String, loadArchives: Bool, rpcClient: HermesRPCClientProtocol?) -> DockModel {
             let fixtureID = UUID().uuidString
             let root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("herm-transcript-test-\(fixtureID)")
             let defaults = UserDefaults(suiteName: "Herm.TranscriptTests.\(fixtureID)")!
-            model = DockModel(
+            return DockModel(
                 sessionAgentStateFileURL: root.appendingPathComponent("agents.json"), defaults: defaults,
-                initialSessionID: "scroll-integration", botActivityFileURL: root.appendingPathComponent("bots.json"),
-                rpcClient: rpcClient)
+                initialSessionID: sessionID, botActivityFileURL: root.appendingPathComponent("bots.json"),
+                loadArchives: loadArchives, rpcClient: rpcClient,
+                sidebarSessionSeenStore: SidebarSessionSeenStore(defaults: defaults))
+        }
+
+        init(
+            source: String? = nil, streaming: Bool = false, messages: [ChatMessage]? = nil,
+            includeTimeline: Bool = false, trailingContentInset: CGFloat = 0,
+            rpcClient: HermesRPCClientProtocol? = nil, initialUnreadIndex: Int? = nil,
+            scale: CGFloat = 1, workspaceSessions: [HermesSession]? = nil,
+            sessionID: String = "scroll-integration", loadArchives: Bool = true
+        ) {
+            timeline = includeTimeline ? SessionTraceModel() : nil
+            coordinator = ConversationTranscriptCoordinator(controller: controller)
+            _ = NSApplication.shared
+            model = Self.makeModel(sessionID: sessionID, loadArchives: loadArchives, rpcClient: rpcClient)
             model.messages =
                 messages
                 ?? (0..<500).map { index in
@@ -133,12 +169,15 @@ struct ConversationTranscriptIntegrationTests {
                 selectedChatImage: .constant(nil), trailingContentInset: trailingContentInset,
                 coordinator: transcriptCoordinator
             )
-            host = NSHostingView(
-                rootView: Root(
-                    parent: Parent(model: model, transcript: view, timeline: timeline), evaluations: evaluations,
-                    scale: scale))
+            let rootView = Root(
+                parent: Parent(model: model, transcript: view, timeline: timeline), evaluations: evaluations,
+                scale: scale, workspaceSessions: workspaceSessions)
+            host =
+                workspaceSessions == nil
+                ? NSHostingView(rootView: rootView) : DockWindowHostingView(rootView: rootView)
             host.sizingOptions = []
-            host.frame = NSRect(x: 0, y: 0, width: includeTimeline ? 1040 : 640, height: 600)
+            let width: CGFloat = workspaceSessions != nil ? 1_320 : includeTimeline ? 1_040 : 640
+            host.frame = NSRect(x: 0, y: 0, width: width, height: 600)
             window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
             window.contentView = host
         }
@@ -238,6 +277,24 @@ struct ConversationTranscriptIntegrationTests {
         #expect(row.minY >= geometry.visibleTop - 2)
         #expect(row.minY < geometry.visibleTop + geometry.visibleHeight)
         #expect(!fixture.coordinator.presentation.isAtBottom)
+    }
+
+    @Test(arguments: [false, true])
+    func delayedUnreadMarkerDoesNotOverrideAChosenReadingPosition(moved: Bool) async throws {
+        let messages = (0..<60).map { ChatMessage(role: .hermes, text: "Reply \($0)") }
+        let fixture = Fixture(messages: messages)
+        defer { fixture.window.orderOut(nil) }
+        try await fixture.settle()
+        let geometry = try #require(fixture.controller.geometry)
+        if moved {
+            fixture.coordinator.userMoved(geometry, delta: -10)
+        }
+        fixture.model.unreadDividerMessageID = messages[20].id
+        try await fixture.settle()
+        #expect(fixture.coordinator.mountedRange.contains(20) == !moved)
+        if moved {
+            #expect(abs((try #require(fixture.controller.geometry)).visibleTop - geometry.visibleTop) < 1)
+        }
     }
 
     @Test func unreadPositionSurvivesPreviewPromotion() async throws {
@@ -501,6 +558,9 @@ struct ConversationTranscriptIntegrationTests {
         let fixture = Fixture(source: source, streaming: streaming)
         defer { fixture.window.orderOut(nil) }
         try await fixture.settle()
+        // Test four real transitions without one direction exhausting the transcript.
+        fixture.coordinator.jump(to: 250)
+        try await fixture.settle()
         for earlier in [true, true, false, false] {
             let previousRange = fixture.coordinator.mountedRange
             let previousPages = fixture.coordinator.performance.pageTransactions
@@ -523,9 +583,10 @@ struct ConversationTranscriptIntegrationTests {
             let revealed =
                 earlier ? previousRange.lowerBound - range.lowerBound : range.upperBound - previousRange.upperBound
             let remaining = earlier ? previousRange.lowerBound : fixture.model.messages.count - previousRange.upperBound
-            #expect(revealed == min(ConversationMessageWindow.pageSize, remaining))
-            #expect(fixture.coordinator.performance.pageTransactions == previousPages + 1)
-            #expect(fixture.coordinator.performance.anchorCorrections == previousCorrections + 1)
+            let installs = fixture.coordinator.performance.pageTransactions - previousPages
+            #expect(revealed > 0 && revealed <= min(ConversationMessageWindow.pageSize, remaining))
+            #expect(revealed <= installs * ConversationMessageWindow.mountSliceLimit)
+            #expect(fixture.coordinator.performance.anchorCorrections == previousCorrections + installs)
         }
         #expect(fixture.coordinator.performance.pageTransactions >= 4)
     }
@@ -921,6 +982,326 @@ struct ConversationTranscriptIntegrationTests {
         #expect(fixture.coordinator.pendingPage == nil)
         let restored = try #require(fixture.coordinator.rowViewports.first { $0.target == first.target })
         #expect(abs(restored.minY - (try #require(fixture.controller.geometry)).visibleTop - offset) < 1)
+    }
+
+    /// Production-sized, synthetic workload. The default fixtures isolate a
+    /// renderer; this one measures the whole workspace while other chats run.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HERM_WORKSPACE_PROFILE"] == "1"))
+    func productionWorkspaceScrollUnderLoad() async throws {
+        let scale = ScrollPerformanceFixture(
+            projectCount: 30, sessionCount: 3_500, messageCount: 1_200,
+            streamingBytes: 65_536, streamingCadenceMilliseconds: 100)
+        _ = NSApplication.shared
+        let environment = ProcessInfo.processInfo.environment
+        let showsMentions = environment["HERM_WORKSPACE_PROFILE_PLAIN_MENTIONS"] != "1"
+        let plainTextControl = environment["HERM_WORKSPACE_PROFILE_PLAIN_TEXT"] == "1"
+        let bots = Self.workspaceProfileBots()
+        let avatar = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
+            NSColor.systemPurple.setFill()
+            rect.fill()
+            return true
+        }
+        let avatarData = try #require(avatar.tiffRepresentation)
+        let avatars = Dictionary(uniqueKeysWithValues: bots.prefix(4).map { ($0.id, avatarData) })
+        BotMentions.update(bots: showsMentions ? bots : [], avatars: showsMentions ? avatars : [:])
+        defer { BotMentions.update(bots: [], avatars: [:]) }
+
+        let mentionLine =
+            "@fixture-1 and **@Fixture-5** reviewed `@fixture-2` and [@fixture-3](https://example.invalid/results)."
+        let attributed = NativeMarkdownAttributedTextBuilder.document(mentionLine, palette: .init()).string
+        var renderedMentions: [String] = []
+        attributed.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attributed.length)) {
+            attachment, range, _ in
+            guard let attachment = attachment as? NSTextAttachment, attachment.image != nil,
+                let url = attributed.attribute(.link, at: range.location, effectiveRange: nil) as? URL,
+                let botID = BotMentions.previewBotID(url)
+            else { return }
+            renderedMentions.append(botID)
+        }
+        #expect(renderedMentions == (showsMentions ? ["fixture-1", "fixture-5"] : []))
+
+        let richSource = scale.idleLongMarkdown.replacingOccurrences(
+            of: "The transcript remains continuous while the renderer keeps stable sections immutable.",
+            with: mentionLine)
+        let primarySource = plainTextControl ? Self.workspacePlainText(bytes: richSource.utf8.count) : richSource
+        let sessions = scale.sessions
+        let history = Self.workspaceHistory(count: scale.messageCount, rich: primarySource, label: "primary")
+        let main = Fixture(
+            messages: history, includeTimeline: true, rpcClient: SessionSwitchTimingRPC(rows: []),
+            workspaceSessions: sessions, sessionID: sessions[0].id, loadArchives: false)
+        let peer = Fixture(
+            messages: Self.workspaceHistory(count: 240, rich: richSource, label: "secondary"),
+            rpcClient: SessionSwitchTimingRPC(rows: []),
+            sessionID: sessions[1].id, loadArchives: false)
+        let background = (2..<4).map { index in
+            Fixture.makeModel(
+                sessionID: sessions[index].id, loadArchives: false, rpcClient: SessionSwitchTimingRPC(rows: []))
+        }
+        let models = [main.model, peer.model] + background
+        let archiveDirectories = models.map {
+            $0.agentStateStore.fileURL.deletingLastPathComponent().standardizedFileURL
+        }
+        let temporaryDirectory = FileManager.default.temporaryDirectory.standardizedFileURL
+        try #require(Set(archiveDirectories).count == models.count)
+        for (model, directory) in zip(models, archiveDirectories) {
+            try #require(directory.deletingLastPathComponent().standardizedFileURL.path == temporaryDirectory.path)
+            try #require(model.botActivityStore.fileURL.deletingLastPathComponent().standardizedFileURL == directory)
+        }
+        defer {
+            main.window.orderOut(nil)
+            peer.window.orderOut(nil)
+            for model in models { model.shutdown() }
+        }
+        main.model.sessions = sessions
+        main.controller.allowsOccludedPreparationForTesting = true
+        main.window.orderFrontRegardless()
+        try await main.settle()
+
+        let richIndex = 599
+        let rich = history[richIndex]
+        main.coordinator.jump(to: richIndex)
+        try await main.settle()
+        let origin = try #require(main.coordinator.rowViewports.first { $0.target.messageID == rich.id }).minY + 1_440
+        try main.move(to: origin)
+        try await main.settle()
+        let quietPages = try await profileWorkspaceScroll(main, phase: "loaded-quiet") { step in
+            let progress = step < 72 ? step : 144 - step
+            try main.move(to: origin + CGFloat(progress * 32))
+        }
+        #expect(quietPages == 0, "The loaded control must not page history")
+
+        // Keep the Markdown, viewport, workspace chrome and scroll offsets identical.
+        // Only the history depth changes, so content cost is not mistaken for row-count cost.
+        do {
+            let short = Fixture(
+                messages: Array(history[(richIndex - 5)...(richIndex + 6)]),
+                includeTimeline: true, rpcClient: SessionSwitchTimingRPC(rows: []),
+                workspaceSessions: sessions, sessionID: "short-history-control", loadArchives: false)
+            defer {
+                short.window.orderOut(nil)
+                short.model.shutdown()
+            }
+            short.model.sessions = sessions
+            short.window.orderFrontRegardless()
+            try await short.settle()
+            let row = try #require(short.coordinator.rowViewports.first { $0.target.messageID == rich.id })
+            let shortOrigin = row.minY + 1_440
+            try short.move(to: shortOrigin)
+            try await short.settle()
+            let shortPages = try await profileWorkspaceScroll(short, phase: "short-same-reply") { step in
+                let progress = step < 72 ? step : 144 - step
+                try short.move(to: shortOrigin + CGFloat(progress * 32))
+            }
+            #expect(shortPages == 0)
+        }
+
+        peer.window.setFrameOrigin(NSPoint(x: 600, y: 80))
+        peer.window.orderFrontRegardless()
+        try await peer.settle()
+        for (index, model) in models.enumerated() {
+            model.receiveGatewayEvent("message.start", params: ["session_id": sessions[index].id])
+            main.model.updateSessionActivity(sessionID: sessions[index].id, isWorking: true)
+        }
+        let allSending = models.allSatisfy { $0.isSending }
+        try #require(allSending)
+        func send(_ delta: String, to index: Int) {
+            models[index].receiveGatewayEvent(
+                "message.delta", params: ["session_id": sessions[index].id, "payload": ["delta": delta]])
+        }
+        for index in models.indices { send(String(richSource.prefix(16_384)), to: index) }
+        try await peer.settle()
+        func feed(_ step: Int) {
+            guard step.isMultiple(of: 12) else { return }
+            for index in models.indices {
+                let botID = bots[(step / 12 + index) % bots.count].id
+                send("\n\nUpdate \(step): @\(botID) checked **measured work** and `fixture results`.\n", to: index)
+            }
+        }
+        let busyPages = try await profileWorkspaceScroll(main, phase: "loaded-busy", peer: peer) { step in
+            feed(step)
+            let progress = step < 72 ? step : 144 - step
+            try main.move(to: origin + CGFloat(progress * 32))
+        }
+        #expect(busyPages == 0, "Background turns must not page the foreground document")
+
+        main.coordinator.jump(to: 676)
+        try await main.settle()
+        let historyPages = try await profileWorkspaceScroll(main, phase: "history-busy", peer: peer) { step in
+            feed(144 + step)
+            let geometry = try #require(main.controller.geometry)
+            if step.isMultiple(of: 18) {
+                try main.move(to: min(geometry.visibleTop, geometry.visibleHeight / 2))
+            } else {
+                try main.move(to: max(0, geometry.visibleTop - 108))
+            }
+        }
+        #expect(historyPages > 0, "The history phase must exercise the paging transaction")
+        #expect(main.coordinator.mountedRange.count <= ConversationMessageWindow.maxMountedRowCount)
+        for model in models {
+            #expect(model.streamingMessageBuffer.contains("Update 276:"), "Every session must receive live deltas")
+        }
+        print(
+            "workspace_scroll_load sidebar=\(sessions.count) history=\(history.count) tools=\(history.reduce(0) { $0 + $1.activity.count }) reply_bytes=\(rich.text.utf8.count) active_sessions=\(models.count) mounted_windows=2 avatar_pills=\(showsMentions) plain_text=\(plainTextControl)"
+        )
+    }
+
+    private static func workspacePlainText(bytes: Int) -> String {
+        let paragraph =
+            "This fixture describes the outcome of the workspace review and the next steps in plain text. "
+            + "The notes include measured results, remaining questions, and enough text to wrap.\n\n"
+        return String(String(repeating: paragraph, count: bytes / paragraph.utf8.count + 1).prefix(bytes))
+    }
+
+    private static func workspaceProfileBots() -> [BotSummary] {
+        (1...8).map { number in
+            BotSummary(
+                id: "fixture-\(number)", name: "Fixture-\(number)", title: nil, description: nil, model: nil,
+                isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil, isHidden: false,
+                hasAvatar: number <= 4, isDefault: false)
+        }
+    }
+
+    private static func workspaceHistory(count: Int, rich: String, label: String) -> [ChatMessage] {
+        let code = "```swift\n" + String(repeating: "let result = await worker.run()\n", count: 300) + "```\n"
+        let toolOutput = String(
+            repeating: "Synthetic repository output with inspected files and summaries.\n", count: 32)
+        let timestamp = Date(timeIntervalSince1970: 1_700_000_000)
+        return (0..<count).map { index in
+            if index.isMultiple(of: 2) {
+                return ChatMessage(
+                    role: .user,
+                    text: "\(label) request \(index)\n"
+                        + String(repeating: "Inspect the current workspace. ", count: 12),
+                    timestamp: timestamp)
+            }
+            let text: String
+            if index % 120 == 119 {
+                text = rich
+            } else if index % 12 == 7 {
+                text = code
+            } else {
+                text = String(
+                    repeating: "@fixture-\(index % 8 + 1) reviewed **findings**, a `symbol`, and a short response.\n\n",
+                    count: 6)
+            }
+            let activity =
+                (index % 16 == 1 ? 0..<8 : 0..<0).map { step in
+                    ActiveToolCall(
+                        id: "fixture-\(label)-\(index)-\(step)", name: "read_file", input: "fixture.swift", context: "",
+                        startedAt: timestamp, result: toolOutput, isComplete: true)
+                }
+            return ChatMessage(
+                role: .hermes, text: "\(label) reply \(index)\n\n" + text, timestamp: timestamp, activity: activity)
+        }
+    }
+
+    /// Records main-run-loop display callbacks, including work between driven input steps.
+    @MainActor private final class DisplayCallbacks: NSObject {
+        var gaps: [Double] = []
+        var intervals: [Double] = []
+        var missed = 0
+        private var previousArrival: CFTimeInterval?
+        private var previousStamp: CFTimeInterval?
+
+        @objc func tick(_ link: CADisplayLink) {
+            let now = CACurrentMediaTime()
+            let interval = max(1.0 / 240, link.targetTimestamp - link.timestamp)
+            if let previousArrival, let previousStamp {
+                gaps.append((now - previousArrival) * 1_000)
+                intervals.append(interval * 1_000)
+                missed += HermPerformanceRecorder.droppedFrames(
+                    delta: link.timestamp - previousStamp, expected: interval)
+            }
+            previousArrival = now
+            previousStamp = link.timestamp
+        }
+    }
+
+    private func profileWorkspaceScroll(
+        _ fixture: Fixture, phase: String, peer: Fixture? = nil, step: (Int) throws -> Void
+    ) async throws -> Int {
+        var work: [Double] = []
+        var scrollWork: [Double] = []
+        var layoutWork: [Double] = []
+        var foregroundLayout: [Double] = []
+        var peerLayout: [Double] = []
+        var displayWork: [Double] = []
+        var betweenInputs: [Double] = []
+        var previousDrawn: UInt64?
+        let firstPages = fixture.coordinator.performance.pageTransactions
+        let startingRange = fixture.coordinator.mountedRange
+        let firstCorrections = fixture.coordinator.performance.anchorCorrections
+        let firstBodies = fixture.evaluations.messageBodies
+        let firstMeasurements = NativeMarkdownDocumentContainerView.totalForegroundMeasurements
+        let firstMountChanges = NativeMarkdownDocumentContainerView.totalViewportMountChanges
+        let callbacks = DisplayCallbacks()
+        let screen =
+            ProcessInfo.processInfo.environment["HERM_WORKSPACE_PROFILE_DISPLAY_LINK"] == "1"
+            ? fixture.window.screen : nil
+        let link = screen?.displayLink(target: callbacks, selector: #selector(DisplayCallbacks.tick(_:)))
+        link?.add(to: .main, forMode: .common)
+        defer { link?.invalidate() }
+        let firstCPU = mainThreadCPUMilliseconds()
+        for index in 0..<144 {
+            let start = DispatchTime.now().uptimeNanoseconds
+            if let previousDrawn {
+                betweenInputs.append(Double(start - previousDrawn) / 1_000_000)
+            }
+            try step(index)
+            let scrolled = DispatchTime.now().uptimeNanoseconds
+            fixture.host.layoutSubtreeIfNeeded()
+            let foregroundLaidOut = DispatchTime.now().uptimeNanoseconds
+            peer?.host.layoutSubtreeIfNeeded()
+            let laidOut = DispatchTime.now().uptimeNanoseconds
+            fixture.host.displayIfNeeded()
+            peer?.host.displayIfNeeded()
+            let drawn = DispatchTime.now().uptimeNanoseconds
+            previousDrawn = drawn
+            work.append(Double(drawn - start) / 1_000_000)
+            scrollWork.append(Double(scrolled - start) / 1_000_000)
+            layoutWork.append(Double(laidOut - scrolled) / 1_000_000)
+            foregroundLayout.append(Double(foregroundLaidOut - scrolled) / 1_000_000)
+            peerLayout.append(Double(laidOut - foregroundLaidOut) / 1_000_000)
+            displayWork.append(Double(drawn - laidOut) / 1_000_000)
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        let cpu = mainThreadCPUMilliseconds() - firstCPU
+        let sorted = work.sorted()
+        let pages = fixture.coordinator.performance.pageTransactions - firstPages
+        print(
+            "workspace_scroll phase=\(phase) steps=\(work.count) work_p95_ms=\(sorted[Int(Double(sorted.count - 1) * 0.95)]) work_p99_ms=\(sorted[Int(Double(sorted.count - 1) * 0.99)]) work_max_ms=\(sorted.last ?? 0) main_cpu_ms=\(cpu) pages=\(pages) anchor_corrections=\(fixture.coordinator.performance.anchorCorrections - firstCorrections) message_bodies=\(fixture.evaluations.messageBodies - firstBodies)"
+        )
+        print(
+            "workspace_markdown phase=\(phase) measurements=\(NativeMarkdownDocumentContainerView.totalForegroundMeasurements - firstMeasurements) mount_changes=\(NativeMarkdownDocumentContainerView.totalViewportMountChanges - firstMountChanges)"
+        )
+        func p95(_ values: [Double]) -> Double { values.sorted()[Int(Double(values.count - 1) * 0.95)] }
+        print(
+            "workspace_input_spacing phase=\(phase) requested_pause_ms=8 between_inputs_p95_ms=\(p95(betweenInputs)) between_inputs_max_ms=\(betweenInputs.max() ?? 0)"
+        )
+        if phase == "history-busy" {
+            let rows = startingRange.lowerBound - fixture.coordinator.mountedRange.lowerBound
+            print("workspace_history older_rows_revealed=\(rows) page_size=\(ConversationMessageWindow.pageSize)")
+            #expect(rows >= 2 * ConversationMessageWindow.pageSize, "The fling must traverse multiple prepared pages")
+        }
+        if !callbacks.gaps.isEmpty {
+            print(
+                "workspace_display_link phase=\(phase) samples=\(callbacks.gaps.count) expected_p95_ms=\(p95(callbacks.intervals)) gap_p95_ms=\(p95(callbacks.gaps)) gap_max_ms=\(callbacks.gaps.max() ?? 0) missed_slots=\(callbacks.missed)"
+            )
+        }
+        if let worst = work.indices.max(by: { work[$0] < work[$1] }) {
+            print(
+                "workspace_worst phase=\(phase) step=\(worst) input_ms=\(scrollWork[worst]) layout_ms=\(layoutWork[worst]) foreground_layout_ms=\(foregroundLayout[worst]) peer_layout_ms=\(peerLayout[worst]) display_ms=\(displayWork[worst])"
+            )
+        }
+        if phase == "history-busy", let value = ProcessInfo.processInfo.environment["HERM_HISTORY_P95_BUDGET_MS"] {
+            let budget = try #require(Double(value))
+            try #require(budget.isFinite && budget > 0)
+            #expect(p95(work) <= budget, "Older-history reveal exceeded the configured frame budget")
+        }
+        print(
+            "workspace_scroll_breakdown phase=\(phase) scroll_input_p95_ms=\(p95(scrollWork)) layout_p95_ms=\(p95(layoutWork)) display_p95_ms=\(p95(displayWork))"
+        )
+        return pages
     }
 
     /// Five cold/warm pairs; layout/display work excludes synthetic pacing sleeps.

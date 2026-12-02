@@ -29,8 +29,12 @@ final class HermPerformanceRecorder: NSObject, ObservableObject {
     /// counting never invalidates the views being measured.
     private(set) static var active = false
 
-    private var sources: [String: (name: String, publisher: AnyPublisher<Void, Never>)] = [:]
-    private var subscriptions: [AnyCancellable] = []
+    private typealias NamedPublisher = (name: String, publisher: AnyPublisher<Void, Never>)
+    private final class WatchList {
+        var factories: [String: () -> [NamedPublisher]] = [:]
+        var subscriptions: [AnyCancellable] = []
+    }
+    private let sources = NSMapTable<AnyObject, WatchList>.weakToStrongObjects()
     private var displayLink: CADisplayLink?
     private var directory: URL?
     private var startedAt: CFTimeInterval = 0
@@ -89,15 +93,29 @@ final class HermPerformanceRecorder: NSObject, ObservableObject {
 
     /// Registers UI publication counts. Subscribed only while recording.
     func watch<Object: ObservableObject>(_ name: String, _ object: Object) {
-        watch(name, owner: object, object.objectWillChange)
+        watch(name, owner: object) { $0.objectWillChange }
     }
 
-    func watch<P: Publisher>(_ name: String, owner: AnyObject, _ publisher: P) where P.Failure == Never {
-        let key = "\(name)@\(ObjectIdentifier(owner).hashValue)"
-        guard sources[key] == nil else { return }
-        let erased = publisher.map { _ in () }.eraseToAnyPublisher()
-        sources[key] = (name, erased)
-        if isRecording { subscribe(name, erased) }
+    func watch<Owner: AnyObject, P: Publisher>(_ name: String, owner: Owner, publisher: @escaping (Owner) -> P)
+    where P.Failure == Never {
+        register(name, owner: owner) { [(name, publisher($0).map { _ in () }.eraseToAnyPublisher())] }
+    }
+
+    func watchWorkspace(_ model: DockModel) {
+        register("DockModel inputs", owner: model) { owner in
+            owner.workspacePresentationSources().map { ("DockModel→root.\($0.name)", $0.publisher) }
+        }
+    }
+
+    private func register<Owner: AnyObject>(
+        _ name: String, owner: Owner, publishers: @escaping (Owner) -> [NamedPublisher]
+    ) {
+        let list = sources.object(forKey: owner) ?? WatchList()
+        guard list.factories[name] == nil else { return }
+        let factory = { [weak owner] in owner.map(publishers) ?? [] }
+        list.factories[name] = factory
+        sources.setObject(list, forKey: owner)
+        if isRecording { list.subscriptions += factory().map { subscribe($0.name, $0.publisher) } }
     }
 
     /// `let _ = HermPerformanceRecorder.countBody("Name")` at the top of a heavy body.
@@ -177,7 +195,9 @@ final class HermPerformanceRecorder: NSObject, ObservableObject {
         startedAt = CACurrentMediaTime()
         secondStart = startedAt
         lastFrame = 0
-        for source in sources.values { subscribe(source.name, source.publisher) }
+        for case let list as WatchList in sources.objectEnumerator()! {
+            list.subscriptions = list.factories.values.flatMap { $0() }.map { subscribe($0.name, $0.publisher) }
+        }
         let link = screen.displayLink(target: self, selector: #selector(frame(_:)))
         link.add(to: .main, forMode: .common)
         displayLink = link
@@ -194,7 +214,7 @@ final class HermPerformanceRecorder: NSObject, ObservableObject {
         stopTask?.cancel()
         displayLink?.invalidate()
         displayLink = nil
-        subscriptions = []
+        for case let list as WatchList in sources.objectEnumerator()! { list.subscriptions.removeAll() }
         Self.active = false
         isRecording = false
         endedAt = CACurrentMediaTime()
@@ -236,9 +256,9 @@ final class HermPerformanceRecorder: NSObject, ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([report])
     }
 
-    private func subscribe(_ name: String, _ publisher: AnyPublisher<Void, Never>) {
+    private func subscribe(_ name: String, _ publisher: AnyPublisher<Void, Never>) -> AnyCancellable {
         let attributes = Self.attributedSources.contains(name)
-        publisher.sink { [weak self] in
+        return publisher.sink { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.second.publications[name, default: 0] += 1
@@ -247,7 +267,6 @@ final class HermPerformanceRecorder: NSObject, ObservableObject {
                 }
             }
         }
-        .store(in: &subscriptions)
     }
 
     @objc private func frame(_ link: CADisplayLink) {
@@ -422,11 +441,9 @@ extension DockPopover {
     func registerPerformanceSources() {
         let recorder = HermPerformanceRecorder.shared
         recorder.watch("DockModel", model)
-        recorder.watch("DockModel→root", owner: model, model.workspacePresentationChanges)
-        for source in model.workspacePresentationSources() {
-            recorder.watch("DockModel→root.\(source.name)", owner: model, source.publisher)
-        }
-        recorder.watch("ControlCenterModel→root", owner: controlCenter, controlCenter.workspacePresentationChanges)
+        recorder.watch("DockModel→root", owner: model) { $0.workspacePresentationChanges }
+        recorder.watchWorkspace(model)
+        recorder.watch("ControlCenterModel→root", owner: controlCenter) { $0.workspacePresentationChanges }
         recorder.watch("ControlCenterModel", controlCenter)
         recorder.watch("panelPresentation", panelPresentation)
         recorder.watch("expandedReviewRouter", expandedReviewRouter)
@@ -439,7 +456,7 @@ extension DockPopover {
         recorder.watch("messageActionState", messageActionState)
         recorder.watch("workspaceStore", workspaceStore)
         recorder.watch("agentUpdateService", agentUpdateService)
-        recorder.watch("developerWorkflow→root", owner: developerWorkflow, developerWorkflow.rootPresentationChanges)
+        recorder.watch("developerWorkflow→root", owner: developerWorkflow) { $0.rootPresentationChanges }
         recorder.watch("pullRequestCenter", pullRequestCenter)
         recorder.watch("issueCenter", issueCenter)
         recorder.watch("workspaceStatus", statusModel)
@@ -448,8 +465,7 @@ extension DockPopover {
         recorder.watch("repositoryPreferences", repositoryPreferences)
         recorder.watch("dockThemeStore", dockThemeStore)
         recorder.watch("botMode", botMode)
-        recorder.watch(
-            "botActivity→views", owner: botMode.activityPresentation, botMode.activityPresentation.changes.dropFirst())
+        recorder.watch("botActivity→views", owner: botMode.activityPresentation) { $0.changes.dropFirst() }
         recorder.watch("sessionNavNavigation", sessionNavNavigation)
         recorder.watch("sessionSidebarDisclosure", sessionNavNavigation.sidebarDisclosure)
         recorder.watch("sessionPullRequestCenter", sessionPullRequestCenter)

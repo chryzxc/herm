@@ -5,12 +5,13 @@ import SwiftUI
 final class GitHubInspectorStore: ObservableObject {
     @MainActor
     final class Item {
-        let pullRequests: PullRequestCenterModel
-        let issues: IssueCenterModel
+        private let transport: any GitHubIssueTransport
+        private(set) lazy var pullRequests = PullRequestCenterModel(
+            api: PullRequestCenterAPI(transport: transport), details: .shared)
+        private(set) lazy var issues = IssueCenterModel(api: GitHubIssueCenterAPI(transport: transport))
 
         init(transport: any GitHubIssueTransport) {
-            pullRequests = PullRequestCenterModel(api: PullRequestCenterAPI(transport: transport), details: .shared)
-            issues = IssueCenterModel(api: GitHubIssueCenterAPI(transport: transport))
+            self.transport = transport
         }
         var reference: GitHubItemReference?
         var generation = UUID()
@@ -33,7 +34,6 @@ final class GitHubInspectorStore: ObservableObject {
         opening[session] = reference
         defer { opening[session] = nil }
         let item = items[session] ?? Item(transport: transport)
-        items[session] = item
         let generation = UUID()
         item.generation = generation
         let opened: Bool
@@ -44,7 +44,34 @@ final class GitHubInspectorStore: ObservableObject {
         }
         guard opened, item.generation == generation, !Task.isCancelled else { return false }
         item.reference = reference
+        items[session] = item
         revision = UUID()
         return true
+    }
+}
+
+struct GitHubInspectorOpeningNotice: View {
+    let store: GitHubInspectorStore
+    let session: String
+
+    var body: some View {
+        DockObservedPane(model: store) { store in
+            if let reference = store.opening[session] {
+                HStack(spacing: 6) {
+                    DockLoadingIndicator().controlSize(.small)
+                    Text("Opening \(reference.kind == .pullRequest ? "pull request" : "issue") \(reference.title)…")
+                        .dockFont(.body)
+                        .lineLimit(2)
+                }
+                .dockPadding(10)
+                .dockFloatingSurface(
+                    RoundedRectangle(cornerRadius: DockLayout.controlRadius), tint: .dockSurface2,
+                    stroke: .dockBorderLight
+                )
+                .dockPadding(12)
+                .accessibilityElement(children: .combine)
+                .allowsHitTesting(false)
+            }
+        }
     }
 }

@@ -82,3 +82,12 @@ extension View {
     /// Chrome that frames the card: icon rail and title rows.
     func dockShellChrome(_ isActive: Bool = true) -> some View { background(isActive ? Color.dockSidebar : .clear) }
 }
+
+/// Subscribe at the view that renders a feature instead of forwarding its
+/// model's publications through the workspace root.
+struct DockObservedPane<Model: ObservableObject, Content: View>: View {
+    @ObservedObject var model: Model
+    @ViewBuilder let content: (Model) -> Content
+
+    var body: some View { content(model) }
+}

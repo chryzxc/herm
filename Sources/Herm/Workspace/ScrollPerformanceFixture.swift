@@ -81,7 +81,7 @@ struct ScrollPerformanceFixture: Sendable {
         model.receiveGatewayEvent("message.start", params: ["session_id": sessionID])
         for delta in streamingDeltas(chunkBytes: chunkBytes) {
             guard !Task.isCancelled else { return }
-            model.receiveGatewayEvent("message.delta", params: ["session_id": sessionID, "delta": delta])
+            model.receiveGatewayEvent("message.delta", params: ["session_id": sessionID, "payload": ["delta": delta]])
             if streamingCadenceMilliseconds > 0 {
                 try? await Task.sleep(for: .milliseconds(streamingCadenceMilliseconds))
             } else {

@@ -29,6 +29,7 @@ struct SessionPaneRow<Primary: View>: View {
     @State private var columnFractions: [CGFloat] = []
     @Environment(\.dockHostResizing) private var hostResizing
     @State private var resizeStart: [CGFloat]?
+    @State private var dividerUpdates = DockDividerUpdates()
     @GestureState private var isResizingColumns = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -83,33 +84,32 @@ struct SessionPaneRow<Primary: View>: View {
                         if index > 0 {
                             divider(before: index, fractions: fractions, available: available).zIndex(1)
                         }
-                        column(slot, isLeading: index == 0, width: widths[index])
-                            .frame(width: widths[index])
-                            .clipped()
-                            // The hovered column's chat clears below its header so the drop hint
-                            // never sits over a visible transcript; the header stays put.
-                            .mask {
-                                VStack(spacing: 0) {
-                                    Rectangle().frame(height: headerHeight)
-                                    HStack(spacing: 0) {
-                                        Rectangle().opacity(isTabTarget(slot) ? 0 : 1)
-                                        if isNewColumnTarget, isLast(index) {
-                                            Color.clear.frame(width: widths[index] * zone)
-                                        }
-                                    }
-                                }
+                        DockPaneViewport {
+                            // Read the paced content width, not the moving divider's width.
+                            GeometryReader { pane in
+                                column(slot, isLeading: index == 0, width: pane.size.width)
                             }
-                            .overlay(alignment: .leading) {
-                                // While a session is dragged over the row, every column shows it
-                                // takes a tab; the hovered one lights up.
-                                if target != nil {
-                                    SessionPaneDropHint(
-                                        title: "Add as tab", icon: .plus, isActive: isTabTarget(slot)
-                                    )
-                                    .padding(.top, headerHeight)
-                                    .frame(width: widths[index] * (isLast(index) ? 1 - zone : 1))
-                                }
+                        }
+                        .frame(width: widths[index], height: geometry.size.height)
+                        // The hovered column's chat clears below its header so the drop hint
+                        // never sits over a visible transcript. Use bounds clipping in normal use.
+                        .clipShape(
+                            SessionPaneDropClip(
+                                headerHeight: headerHeight, hidesBody: isTabTarget(slot),
+                                trailingInset: isNewColumnTarget && isLast(index) ? widths[index] * zone : 0
+                            )
+                        )
+                        .overlay(alignment: .leading) {
+                            // While a session is dragged over the row, every column shows it
+                            // takes a tab; the hovered one lights up.
+                            if target != nil {
+                                SessionPaneDropHint(
+                                    title: "Add as tab", icon: .plus, isActive: isTabTarget(slot)
+                                )
+                                .padding(.top, headerHeight)
+                                .frame(width: widths[index] * (isLast(index) ? 1 - zone : 1))
                             }
+                        }
                         if index == activeSlot, let inspector = docked {
                             Color.dockBorderLight.frame(width: DockLayout.hairline)
                             inspector.frame(width: Self.inspectorWidth)
@@ -152,8 +152,10 @@ struct SessionPaneRow<Primary: View>: View {
             .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.2), value: target)
             .environment(\.dockHostResizing, hostResizing || isResizingColumns)
             .onChange(of: isResizingColumns) { _, active in
-                if !active { resizeStart = nil }
+                if !active { endResize() }
             }
+            .onChange(of: slots.map(\.id)) { _, _ in endResize() }
+            .onDisappear { endResize() }
             .onDrop(
                 of: [SessionPaneDrag.pasteboardType.rawValue],
                 delegate: SessionPaneDropDelegate(
@@ -182,18 +184,33 @@ struct SessionPaneRow<Primary: View>: View {
                             .onChanged { value in
                                 if #unavailable(macOS 15) { NSCursor.resizeLeftRight.set() }
                                 guard available > 0 else { return }
-                                let start = resizeStart ?? fractions
-                                if resizeStart == nil { resizeStart = start }
-                                let next = SessionPaneStore.resized(
-                                    start, divider: index - 1, delta: value.translation.width / available,
-                                    minFraction: SessionPaneStore.minColumnWidth / available)
-                                if columnFractions != next { columnFractions = next }
+                                if resizeStart == nil { resizeStart = fractions }
+                                let delta = value.translation.width
+                                dividerUpdates.submit {
+                                    resizeColumn(before: index, delta: delta, available: available)
+                                }
                             }
-                            .onEnded { _ in resizeStart = nil }
+                            .onEnded { value in
+                                resizeColumn(before: index, delta: value.translation.width, available: available)
+                                endResize()
+                            }
                     )
                     .onTapGesture(count: 2) { columnFractions = [] }
                     .accessibilityLabel("Resize columns")
             }
+    }
+
+    private func resizeColumn(before index: Int, delta: CGFloat, available: CGFloat) {
+        guard available > 0, let resizeStart else { return }
+        let next = SessionPaneStore.resized(
+            resizeStart, divider: index - 1, delta: delta / available,
+            minFraction: SessionPaneStore.minColumnWidth / available)
+        if columnFractions != next { columnFractions = next }
+    }
+
+    private func endResize() {
+        dividerUpdates.cancel()
+        resizeStart = nil
     }
 
     @ViewBuilder
@@ -269,13 +286,38 @@ struct SessionPaneRow<Primary: View>: View {
     }
 }
 
-/// Re-renders only its content when the column count changes, so the window shell can
+private struct SessionPaneDropClip: Shape {
+    let headerHeight: CGFloat
+    let hidesBody: Bool
+    let trailingInset: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        if !hidesBody, trailingInset == 0 { return Path(rect) }
+        let header = min(headerHeight, rect.height)
+        var result = Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: header))
+        if !hidesBody {
+            result.addRect(
+                CGRect(
+                    x: rect.minX, y: rect.minY + header, width: max(0, rect.width - trailingInset),
+                    height: rect.height - header))
+        }
+        return result
+    }
+}
+
+/// Re-renders only its content when the split threshold changes, so the window shell can
 /// move the inspector beside the active column without observing every pane update.
 struct SessionPaneSplitReader<Content: View>: View {
-    @ObservedObject var store: SessionPaneStore
+    let store: SessionPaneStore
     @ViewBuilder let content: (Bool) -> Content
+    @State private var isSplit: Bool?
 
-    var body: some View { content(store.panels.count > 1) }
+    var body: some View {
+        content(isSplit ?? (store.panels.count > 1))
+            .onReceive(store.splitLayoutChanges) { next in
+                if isSplit != next { isSplit = next }
+            }
+    }
 }
 
 /// Tabs of the active column, shown in the main header in place of the session title

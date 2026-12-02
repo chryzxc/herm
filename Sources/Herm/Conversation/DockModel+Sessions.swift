@@ -915,6 +915,7 @@ extension DockModel {
     ) -> Task<Bool, Never> {
         let selectedAt = DispatchTime.now().uptimeNanoseconds
         sessionResumeTask?.cancel()
+        cancelOpeningUnreadReview()
         let owningProfileID = Self.normalizedProfileID(profileID ?? session.profileID ?? profileScopeID)
         // The session queue uses Hermes' durable storage identity, whereas a
         // resume can expose a different runtime identity. Both identify the
@@ -1345,52 +1346,6 @@ extension DockModel {
                 let index = messages.firstIndex { $0.id == streamingMessageID } ?? messages.endIndex
                 messages.insert(contentsOf: Self.missingUserMessages(recoverableMessages, from: messages), at: index)
             }
-            if let reviewCutoff = context.reviewCutoff {
-                let seenStore = sidebarSessionSeenStore
-                let seenAt = context.seenAt
-                let reviewStartedAt = DispatchTime.now().uptimeNanoseconds
-                let seenBoundary = seenAt ?? .distantPast
-                let loadedUnread = SessionUnreadReplies.projectLoadedTail(
-                    parsed, cursor: attachedCursor, sessionID: session.id, after: seenBoundary, through: reviewCutoff)
-                defer {
-                    recordSessionSwitch(
-                        "unread_review", startedAt: reviewStartedAt,
-                        extra: "source=\(loadedUnread == nil ? "history" : "tail")", generation: resumeGeneration,
-                        token: switchToken)
-                }
-                do {
-                    let unread: SessionUnreadReplies.Projection
-                    if let loadedUnread {
-                        unread = loadedUnread
-                    } else {
-                        unread = try await sessionUnreadReplies.project(
-                            session: session, profileID: owningProfileID, after: seenBoundary, through: reviewCutoff)
-                    }
-                    guard resumeGeneration == sessionResumeGeneration, !Task.isCancelled else { return false }
-                    if unread.count > 0, unread.firstRowID == nil {
-                        throw HermesGateway.GatewayError.malformedResponse
-                    }
-                    if let rowID = unread.firstRowID {
-                        let target = await loadTranscriptHistory(through: rowID)
-                        guard resumeGeneration == sessionResumeGeneration, !Task.isCancelled else { return false }
-                        guard let target else { throw HermesGateway.GatewayError.malformedResponse }
-                        unreadDividerMessageID = target
-                    }
-                    if seenStore.seenAt(profileID: owningProfileID, sessionID: session.id) == seenAt {
-                        seenStore.markSeen(profileID: owningProfileID, sessionID: session.id, at: reviewCutoff)
-                        if sessions.first(where: { $0.id == session.id })?.lastUpdatedAt.map({ $0 <= reviewCutoff })
-                            ?? true
-                        {
-                            updateSessionActivity(sessionID: session.id, unread: false)
-                        }
-                    }
-                } catch is CancellationError {
-                    return false
-                } catch {
-                    DebugLog.write(
-                        "model: unread history unavailable: \(Self.safeUserDiagnostic(error.localizedDescription))")
-                }
-            }
             guard resumeGeneration == sessionResumeGeneration, !Task.isCancelled else { return false }
             restorePendingClarification(for: [session.id, resolvedSessionID, sessionStorageID])
             restorePendingApproval(for: [session.id, resolvedSessionID, sessionStorageID])
@@ -1424,6 +1379,7 @@ extension DockModel {
                     )
                 }
             }
+            reviewOpeningUnread(for: session, context: context, transcript: parsed, cursor: attachedCursor)
             sessionTranscriptLoadState = .ready
             recordSessionSwitch(
                 "fresh_publication", startedAt: context.startedAt, generation: resumeGeneration, token: switchToken)
@@ -1481,6 +1437,81 @@ extension DockModel {
             }
             DebugLog.write("model: session resume failed: \(Self.safeUserDiagnostic(error.localizedDescription))")
             return false
+        }
+    }
+
+    func cancelOpeningUnreadReview() {
+        openingUnreadReviewTask?.cancel()
+        openingUnreadReviewTask = nil
+    }
+
+    private func reviewOpeningUnread(
+        for session: HermesSession, context: SessionResumeContext, transcript: RestoredTranscript,
+        cursor: TranscriptHistoryCursor?
+    ) {
+        guard let cutoff = context.reviewCutoff else { return }
+        let started = DispatchTime.now().uptimeNanoseconds
+        let boundary = context.seenAt ?? .distantPast
+        let profile = context.owningProfileID
+        let loaded = SessionUnreadReplies.projectLoadedTail(
+            transcript, cursor: cursor, sessionID: session.id, after: boundary, through: cutoff)
+        if let loaded {
+            let target = loaded.firstRowID.flatMap(loadedMessageID(forRowID:))
+            if loaded.count == 0 || target != nil {
+                finishOpeningUnreadReview(session, context: context, cutoff: cutoff, target: target)
+                recordSessionSwitch(
+                    "unread_review", startedAt: started, extra: "source=tail", generation: context.generation,
+                    token: context.token)
+                return
+            }
+        }
+        // An unproven unread boundary must not keep a confirmed transcript loading.
+        openingUnreadReviewTask = Task(priority: .utility) { [weak self] in
+            guard let self, !Task.isCancelled, context.generation == sessionResumeGeneration else { return }
+            defer {
+                if context.generation == sessionResumeGeneration, !Task.isCancelled { openingUnreadReviewTask = nil }
+            }
+            do {
+                let unread: SessionUnreadReplies.Projection
+                if let loaded {
+                    unread = loaded
+                } else {
+                    unread = try await sessionUnreadReplies.project(
+                        session: session, profileID: profile, after: boundary, through: cutoff)
+                }
+                guard !Task.isCancelled, context.generation == sessionResumeGeneration else { return }
+                var target: UUID?
+                if let rowID = unread.firstRowID {
+                    target = await loadTranscriptHistory(through: rowID)
+                    guard target != nil else { throw HermesGateway.GatewayError.malformedResponse }
+                } else if unread.count > 0 {
+                    throw HermesGateway.GatewayError.malformedResponse
+                }
+                guard !Task.isCancelled, context.generation == sessionResumeGeneration else { return }
+                finishOpeningUnreadReview(session, context: context, cutoff: cutoff, target: target)
+                recordSessionSwitch(
+                    "unread_review", startedAt: started, extra: "source=history", generation: context.generation,
+                    token: context.token)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, context.generation == sessionResumeGeneration else { return }
+                DebugLog.write(
+                    "model: unread history unavailable: \(Self.safeUserDiagnostic(error.localizedDescription))")
+            }
+        }
+    }
+
+    private func finishOpeningUnreadReview(
+        _ session: HermesSession, context: SessionResumeContext, cutoff: Date, target: UUID?
+    ) {
+        let seenStore = sidebarSessionSeenStore
+        let profile = context.owningProfileID
+        if unreadDividerMessageID != target { unreadDividerMessageID = target }
+        guard seenStore.seenAt(profileID: profile, sessionID: session.id) == context.seenAt else { return }
+        seenStore.markSeen(profileID: profile, sessionID: session.id, at: cutoff)
+        if sessions.first(where: { $0.id == session.id })?.lastUpdatedAt.map({ $0 <= cutoff }) ?? true {
+            updateSessionActivity(sessionID: session.id, unread: false)
         }
     }
 
@@ -1578,6 +1609,7 @@ extension DockModel {
         pendingWorktreeDirectory = nil
         sessionResumeTask?.cancel()
         sessionResumeTask = nil
+        cancelOpeningUnreadReview()
         transcriptTimelineTask?.cancel()
         transcriptTimelineTask = nil
         sessionTranscriptPreview = nil

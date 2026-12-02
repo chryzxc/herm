@@ -684,12 +684,15 @@ struct SessionNavSidebarSessionRow: View, Equatable {
 
     var body: some View {
         let _ = HermPerformanceRecorder.countBody("SessionNavSidebarSessionRow")
+        let repository = self.repository
+        let preview = isEditingTitle ? nil : self.preview
+        let source = session.sourceBadgeTitle
         HStack(alignment: .firstTextBaseline, spacing: 2) {
             statusIndicator
             VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
                 titleLine
                 if !isEditingTitle,
-                    gatewayName != nil || ownerBot != nil || session.sourceBadgeTitle != nil || repository != nil
+                    gatewayName != nil || ownerBot != nil || source != nil || repository != nil
                         || preview != nil
                 {
                     HStack(spacing: 6) {
@@ -697,7 +700,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
                         if let ownerBot {
                             SessionProfilePill(bot: ownerBot, imageData: ownerAvatar)
                         }
-                        if let source = session.sourceBadgeTitle {
+                        if let source {
                             SessionSourcePill(title: source)
                         }
                         if let repository { repositoryPill(repository) }

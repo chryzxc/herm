@@ -59,9 +59,9 @@ extension ControlCenterModel {
     /// Values read by the workspace shell; child surfaces observe their own state.
     func makeWorkspacePresentationChanges() -> AnyPublisher<Void, Never> {
         Publishers.MergeMany(
-            $capabilities.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            $projects.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            $projectProfileID.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            DockModel.changed($capabilities),
+            DockModel.changed($projects),
+            DockModel.changed($projectProfileID),
             $integrationDestination.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             $requestedAutomationJobID.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             $requestedAutomationOwner.dropFirst().map { _ in () }.eraseToAnyPublisher(),

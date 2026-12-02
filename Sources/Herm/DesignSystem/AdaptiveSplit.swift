@@ -23,7 +23,7 @@ struct AdaptiveSplit<Primary: View, Secondary: View>: View {
             let wide = geo.size.width >= breakpoint
             let primaryHidden = wide ? hidesPrimary : showsSecondary
             let secondaryHidden = wide ? !(showsSecondary || alwaysSplitWhenWide || hidesPrimary) : !showsSecondary
-            FullscreenPanelSplitView(
+            DockWorkspaceSplit(
                 leading: primary,
                 trailing: VStack(spacing: 0) {
                     if let onBack {
@@ -35,13 +35,12 @@ struct AdaptiveSplit<Primary: View, Secondary: View>: View {
                     }
                     secondary.frame(maxWidth: .infinity, maxHeight: .infinity)
                 },
-                leadingFraction: nil,
                 initialLeadingWidth: primaryIdealWidth ?? max(primaryMinWidth, 390),
                 minimumLeadingWidth: primaryMinWidth,
                 maximumLeadingWidth: primaryMaxWidth,
                 minimumTrailingWidth: secondaryMinWidth,
-                isTrailingCollapsed: secondaryHidden,
-                isLeadingCollapsed: primaryHidden
+                isLeadingCollapsed: primaryHidden,
+                isTrailingCollapsed: secondaryHidden
             )
         }
     }

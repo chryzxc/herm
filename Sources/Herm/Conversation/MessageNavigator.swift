@@ -454,6 +454,7 @@ struct MessageNavigatorViewport: Equatable {
     let index: Int
     let minY: CGFloat
     let maxY: CGFloat
+    var contentRevision: Int?
 }
 
 struct MessageNavigatorViewportPreferenceKey: PreferenceKey {
