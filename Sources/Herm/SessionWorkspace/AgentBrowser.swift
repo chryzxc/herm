@@ -193,10 +193,10 @@ final class AgentBrowser: ObservableObject {
         inputLocked = callID != nil && !userHasControl
     }
     /// Frames bypass SwiftUI: the canvas draws them directly at screencast rate.
-    let frameUpdates = PassthroughSubject<(image: NSImage, css: CGSize), Never>()
+    let frameUpdates = PassthroughSubject<(image: CGImage, css: CGSize), Never>()
     /// A remounted canvas paints this at once; a static page sends no new screencast frame.
-    private(set) var lastFrame: (image: NSImage, css: CGSize)?
-    func receiveFrame(_ image: NSImage, css: CGSize) {
+    private(set) var lastFrame: (image: CGImage, css: CGSize)?
+    func receiveFrame(_ image: CGImage, css: CGSize) {
         lastFrame = (image, css)
         frameUpdates.send((image: image, css: css))
     }
@@ -853,7 +853,7 @@ final class AgentBrowser: ObservableObject {
             let pixels = CGSize(width: decoded.image.width, height: decoded.image.height)
             switch screencast?.receive(cssSize: css, pixelSize: pixels) {
             case .display:
-                receiveFrame(NSImage(cgImage: decoded.image, size: .zero), css: css)
+                receiveFrame(decoded.image, css: css)
             case .restart:
                 if viewers > 0, viewport == screencastViewport, let screencast, let cdp {
                     restartScreencast(screencast, on: cdp)
@@ -1315,7 +1315,7 @@ enum AgentPageEvent: Equatable {
 
 /// Live view of the agent browser: draws screencast frames and forwards input as CDP events.
 final class AgentBrowserCanvas: NSView {
-    var surfaceVisible = true { didSet { updateViewing() } }
+    var surfaceVisible = true { didSet { if surfaceVisible != oldValue { updateViewing() } } }
     /// SwiftUI reuses one canvas across sessions, so rebinding moves the viewer to the new browser;
     /// otherwise the new one never streams and the old one streams to nobody.
     var browser: AgentBrowser? {
@@ -1333,9 +1333,10 @@ final class AgentBrowserCanvas: NSView {
                 self.show(frame.image, css: frame.css)
             }.store(in: &subscriptions)
             browser?.pointerUpdates.sink { [weak self] pointer in
-                self?.showPointer(pointer)
+                guard let self, self.isViewing else { return }
+                self.showPointer(pointer)
             }.store(in: &subscriptions)
-            showPointer(browser?.lastPointer)
+            if isViewing { showPointer(browser?.lastPointer) }
             browser?.pageEventUpdates.sink { [weak self] event in
                 guard let self, self.isViewing else { return }
                 self.receive(event)
@@ -1374,9 +1375,8 @@ final class AgentBrowserCanvas: NSView {
     /// Page, cursor and ripples are decoration; every event belongs to the canvas.
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
 
-    private func show(_ image: NSImage, css: CGSize) {
-        // The decoded CGImage itself, so Core Animation never asks NSImage for a layer representation.
-        page.layer?.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil) ?? image
+    private func show(_ image: CGImage, css: CGSize) {
+        page.layer?.contents = image
         if css != cssSize {
             cssSize = css
             page.frame = pageRect
@@ -1398,6 +1398,7 @@ final class AgentBrowserCanvas: NSView {
         cursorGeneration += 1
         let generation = cursorGeneration
         guard let pointer else {
+            guard !cursor.isHidden else { return }
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = reduceMotion ? 0 : 0.3
                 cursor.animator().alphaValue = 0
@@ -1595,13 +1596,19 @@ final class AgentBrowserCanvas: NSView {
 
     private func updateViewing() {
         let viewing = window != nil && surfaceVisible && !isHiddenOrHasHiddenAncestor
-        if viewing { reportViewport() }
         guard viewing != isViewing else { return }
         isViewing = viewing
         browser?.viewers += viewing ? 1 : -1
         if viewing {
+            reportViewport()
             if let frame = browser?.lastFrame { show(frame.image, css: frame.css) }
             showPointer(browser?.lastPointer)
+        } else {
+            // The browser owns the replay image. A hidden canvas needn't pin an older bitmap.
+            page.layer?.contents = nil
+            pointerPosition = nil
+            cursorGeneration += 1
+            cursor.isHidden = true
         }
     }
 
@@ -1642,7 +1649,9 @@ final class AgentBrowserCanvas: NSView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        let changed = frame.size != newSize
         super.setFrameSize(newSize)
+        guard changed else { return }
         page.frame = pageRect
         positionCursor()
         reportViewport()

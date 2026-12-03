@@ -215,9 +215,12 @@ struct GroupChatTests {
         await store.poll("r")
         #expect(store.earliestLoadedSeq["r"] == 1)
         #expect(client.sinceSeqs.dropFirst().first == 1)
+        let tail = store.transcript(in: "r")
         await store.loadEarlier("r")
         #expect(store.earliestLoadedSeq["r"] == 0)
         #expect(store.events["r"]?.first?.seq == 1)
+        #expect(store.transcript(in: "r") !== tail)
+        #expect(store.transcript(in: "r").selection("main").events.first?.seq == 1)
     }
 
     @Test func memberTurnsSplitOnDriverPromptsAndMatchRoomReplies() {
@@ -571,7 +574,10 @@ struct GroupChatTests {
         store.setViewing("r", false)
         #expect(store.events["r"]?.isEmpty == false)
         #expect(store.attachmentImages["r"]?["img"] != nil)
+        weak var history = store.transcript(in: "r")
+        #expect(history != nil)
         store.setViewing("r", false)
+        #expect(history == nil)
         #expect(store.events["r"] == nil)
         #expect(store.attachmentImages["r"] == nil)
         #expect(store.attachmentImages["other"]?["img"] != nil)

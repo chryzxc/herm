@@ -5,6 +5,42 @@ import Testing
 
 @MainActor
 struct RepositoryComparisonServiceTests {
+    @Test func inspectionReadsOperationMarkersFromTheCorrectWorktree() async throws {
+        let files = FileManager.default
+        let fixture = files.temporaryDirectory.appendingPathComponent("herm operations \(UUID())")
+        let primary = fixture.appendingPathComponent("primary")
+        let linked = fixture.appendingPathComponent("linked checkout")
+        let nested = linked.appendingPathComponent("subfolder")
+        try files.createDirectory(at: primary, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: fixture) }
+        for args in [
+            ["init", "-q"],
+            [
+                "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm",
+                "base",
+            ],
+            ["worktree", "add", "--detach", linked.path, "HEAD"],
+        ] {
+            let result = await RepositoryService.runGit(path: primary.path, arguments: args)
+            try #require(result.exitCode == 0)
+        }
+        try files.createDirectory(at: nested, withIntermediateDirectories: true)
+        let gitDirectory = await RepositoryService.runGit(
+            path: linked.path, arguments: ["rev-parse", "--absolute-git-dir"])
+        try #require(gitDirectory.exitCode == 0)
+        let linkedGit = URL(fileURLWithPath: gitDirectory.output)
+        let clean = await RepositoryService.inspect(path: nested.path)
+        #expect(clean.isGitRepository && clean.operation == nil)
+        try Data().write(to: primary.appendingPathComponent(".git/MERGE_HEAD"))
+        try files.createDirectory(
+            at: linkedGit.appendingPathComponent("rebase-apply"), withIntermediateDirectories: false)
+        #expect(await RepositoryService.inspect(path: primary.path).operation == "Merge")
+        #expect(await RepositoryService.inspect(path: nested.path).operation == "Rebase")
+        try Data().write(to: linkedGit.appendingPathComponent("CHERRY_PICK_HEAD"))
+        #expect(await RepositoryService.inspect(path: linked.path).operation == "Cherry-pick")
+        #expect(await RepositoryService.inspect(path: fixture.path).isGitRepository == false)
+    }
+
     @Test func comparisonsResolveReferencesAndDetectChangedContents() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("herm-comparison-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

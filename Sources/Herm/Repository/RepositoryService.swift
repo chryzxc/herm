@@ -428,9 +428,9 @@ enum RepositoryService {
         -> RepositorySnapshot
     {
         let normalizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
+        async let directory = gitDirectory(path: normalizedPath)
         if existingChanges?.error != nil || existingChanges == nil {
-            let branchResult = await runGit(path: normalizedPath, arguments: ["branch", "--show-current"])
-            guard branchResult.exitCode == 0 else {
+            guard await directory != nil else {
                 return RepositorySnapshot(
                     path: normalizedPath, branch: "Not a Git repository", changedFiles: 0, latestCommit: "",
                     isGitRepository: false)
@@ -441,14 +441,13 @@ enum RepositoryService {
             path: normalizedPath, arguments: ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
         async let worktrees = runGit(path: normalizedPath, arguments: ["worktree", "list", "--porcelain"])
         async let stashes = runGit(path: normalizedPath, arguments: ["stash", "list"])
-        async let operation = operationState(path: normalizedPath)
         let result: RepositoryChangeSnapshot
         if let existingChanges { result = existingChanges } else { result = await changeSnapshot(path: normalizedPath) }
         let commitResult = await commit
         let upstreamResult = await upstream
         let worktreeResult = await worktrees
         let stashResult = await stashes
-        let currentOperation = await operation
+        let currentOperation = await directory.flatMap(operationState)
         let counts = upstreamCounts(upstreamResult)
         return RepositorySnapshot(
             path: normalizedPath,
@@ -1326,15 +1325,19 @@ enum RepositoryService {
         return (ahead, behind)
     }
 
-    private static func operationState(path: String) async -> String? {
+    /// Linked worktrees keep operation markers in their own Git directory.
+    private static func gitDirectory(path: String) async -> URL? {
+        let result = await runGit(path: path, arguments: ["rev-parse", "--absolute-git-dir"], trimOutput: false)
+        guard result.exitCode == 0, result.output.hasSuffix("\n") else { return nil }
+        return URL(fileURLWithPath: String(result.output.dropLast()), isDirectory: true)
+    }
+
+    private static func operationState(in directory: URL) -> String? {
         for (file, name) in [
             ("MERGE_HEAD", "Merge"), ("CHERRY_PICK_HEAD", "Cherry-pick"), ("REVERT_HEAD", "Revert"),
             ("rebase-merge", "Rebase"), ("rebase-apply", "Rebase"),
         ] {
-            let result = await runGit(path: path, arguments: ["rev-parse", "--git-path", file])
-            guard result.exitCode == 0, !result.output.isEmpty else { continue }
-            let resolved = URL(fileURLWithPath: path).appendingPathComponent(result.output).path
-            if FileManager.default.fileExists(atPath: resolved) { return name }
+            if FileManager.default.fileExists(atPath: directory.appendingPathComponent(file).path) { return name }
         }
         return nil
     }

@@ -421,6 +421,23 @@ final class GroupChatStore: ObservableObject {
     @Published private(set) var stalledMembers: [String: Set<String>] = [:]
     /// Turn receipts, routing answers and outcomes from the loaded log window.
     @Published private(set) var signals: [String: [GroupRoomSignal]] = [:]
+    private var transcripts: [String: GroupRoomTranscript] = [:]
+
+    func transcript(in roomID: String) -> GroupRoomTranscript {
+        if let current = transcripts[roomID] { return current }
+        guard events[roomID] != nil || signals[roomID] != nil else { return .empty }
+        let value = GroupRoomTranscript(events: events[roomID] ?? [], signals: signals[roomID] ?? [])
+        transcripts[roomID] = value
+        return value
+    }
+
+    func setDraftText(_ text: String, in roomID: String) {
+        var draft = composerDrafts[roomID] ?? GroupComposerDraft()
+        guard draft.text != text else { return }
+        draft.text = text
+        draft.textRevision = UUID()
+        composerDrafts[roomID] = draft
+    }
     @Published private(set) var driverInfo: [String: GroupRoomDriverInfo] = [:]
     /// The gateway advertises `groups.continue`.
     @Published private(set) var supportsContinue = false
@@ -514,6 +531,7 @@ final class GroupChatStore: ObservableObject {
         errorMessage = nil
         rooms = []
         events = [:]
+        transcripts.removeAll()
         composerDrafts = [:]
         attachmentImages = [:]
         localAttachmentURLs = [:]
@@ -855,6 +873,7 @@ final class GroupChatStore: ObservableObject {
         if retainsHistory {
             if initialLoad { earliestLoadedSeq[roomID] = start }
             cursors[roomID] = cursor
+            if !appended.isEmpty || !appendedSignals.isEmpty { transcripts[roomID] = nil }
             if !appended.isEmpty { events[roomID, default: []] += appended }
             if !appendedSignals.isEmpty { signals[roomID, default: []] += appendedSignals }
         }
@@ -906,7 +925,7 @@ final class GroupChatStore: ObservableObject {
                 if case .started(let id) = event.kind { return id }
                 return nil
             })
-        if working { active.formUnion(openTurnMembers(in: roomID)) }
+        if working { active.formUnion(transcript(in: roomID).openTurnMembers) }
         if memberTurns[roomID] == nil, let room = rooms.first(where: { $0.id == roomID }) {
             active.formUnion(room.members.map(\.memberID))
         }
@@ -914,19 +933,6 @@ final class GroupChatStore: ObservableObject {
             guard generation == bindingGeneration, pollGenerations[roomID] == pollGeneration else { return }
             await refreshActivity(memberID, in: roomID, pollGeneration: pollGeneration)
         }
-    }
-
-    private func openTurnMembers(in roomID: String) -> Set<String> {
-        var open: Set<String> = []
-        for event in events[roomID] ?? [] {
-            switch event.kind {
-            case .started(let id): open.insert(id)
-            case .member(let id): open.remove(id)
-            case .failed(let id): if let id { open.remove(id) }
-            default: break
-            }
-        }
-        return open
     }
 
     private func refreshActivity(_ memberID: String, in roomID: String, pollGeneration: Int) async {
@@ -978,6 +984,7 @@ final class GroupChatStore: ObservableObject {
         pollGenerations[roomID, default: 0] += 1
         if events[roomID] != nil { events[roomID] = nil }
         if signals[roomID] != nil { signals[roomID] = nil }
+        transcripts[roomID] = nil
         if memberTurns[roomID] != nil { memberTurns[roomID] = nil }
         if earliestLoadedSeq[roomID] != nil { earliestLoadedSeq[roomID] = nil }
         cursors[roomID] = nil
@@ -1056,6 +1063,7 @@ final class GroupChatStore: ObservableObject {
         }
         events[roomID] = older + (events[roomID] ?? [])
         signals[roomID] = olderSignals + (signals[roomID] ?? [])
+        transcripts[roomID] = nil
         earliestLoadedSeq[roomID] = start
     }
 

@@ -255,6 +255,7 @@ struct GroupRoundSummary: Equatable, Sendable {
         var order: [String] = []
         var ends: [String: GroupRoomSignal] = [:]
         var continues: [String: Int] = [:]
+        var outcomes: [String: [GroupRoomSignal]] = [:]
         for signal in signals {
             guard let discussion = signal.discussionID else { continue }
             switch signal.kind {
@@ -263,9 +264,12 @@ struct GroupRoundSummary: Equatable, Sendable {
                 ends[discussion] = signal
             case .continued:
                 continues[discussion, default: 0] += 1
+            case .settled, .failed:
+                outcomes[discussion, default: []].append(signal)
             default: break
             }
         }
+        guard !order.isEmpty else { return [] }
         let starts = Dictionary(
             events.filter { $0.kind == .user }.map { ($0.id, $0.createdAt) }, uniquingKeysWith: { first, _ in first })
         return order.compactMap { discussion in
@@ -273,7 +277,7 @@ struct GroupRoundSummary: Equatable, Sendable {
             var replied: [String] = []
             var passed: [String] = []
             var failed: [String] = []
-            for signal in signals where signal.discussionID == discussion && signal.seq < end.seq {
+            for signal in outcomes[discussion] ?? [] where signal.seq < end.seq {
                 switch signal.kind {
                 case .settled(let id, let didPass):
                     if didPass {
@@ -301,10 +305,18 @@ struct GroupRoundSummary: Equatable, Sendable {
     static func anchors(_ summaries: [GroupRoundSummary], events: [GroupRoomEvent]) -> [String: [GroupRoundSummary]] {
         var result: [String: [GroupRoundSummary]] = [:]
         for summary in summaries {
+            // Room-log pages are in ascending sequence order. A continued discussion
+            // can finish after a newer discussion, so locate each boundary independently.
+            var lower = events.startIndex
+            var upper = events.endIndex
+            while lower < upper {
+                let middle = lower + (upper - lower) / 2
+                if events[middle].seq < summary.endSeq { lower = middle + 1 } else { upper = middle }
+            }
             guard
-                let anchor = events.last(where: { event in
+                let anchor = events[..<lower].last(where: { event in
                     if case .started = event.kind { return false }
-                    return event.seq < summary.endSeq
+                    return true
                 })
             else { continue }
             result[anchor.id, default: []].append(summary)

@@ -1,11 +1,67 @@
 import AppKit
 import SwiftUI
 import Testing
+import WebKit
 
 @testable import Herm
 
 @MainActor
 struct SessionBrowserRenderTests {
+    @Test func emptyTabsWaitForNavigationAndOnlyThePrimaryTabFollowsChromium() async throws {
+        let key = SessionBrowserKey(profileID: "empty-tab", sessionID: "empty-tab")
+        let workspace = SessionBrowserWorkspace(key: key)
+        let browser = BrowserController(key: key, dataStore: .nonPersistent())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = DockModel(
+            sessionAgentStateFileURL: directory.appendingPathComponent("agents.json"), initialSessionID: key.sessionID,
+            botActivityFileURL: directory.appendingPathComponent("activity.json"), loadArchives: false)
+        defer { model.shutdown() }
+        let host = NSHostingView(
+            rootView: SessionBrowserView(model: model, workspace: workspace, browser: browser)
+                .environment(\.dockHostVisible, false))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 420), styleMask: [.borderless], backing: .buffered,
+            defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        browser.reload()
+        #expect(!browser.hasWebView)
+        let url = try #require(URL(string: "data:text/html,<title>Fixture</title>"))
+        browser.open(url)
+        for _ in 0..<150 {
+            host.layoutSubtreeIfNeeded()
+            if browser.pageTitle == "Fixture", browser.webView?.window === window { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let web = try #require(browser.webView)
+        #expect(web.window === window)
+        #expect(web.bounds.height > 300)
+        #expect(browser.pageTitle == "Fixture")
+
+        @MainActor func hasCanvas(_ view: NSView) -> Bool {
+            view is AgentBrowserCanvas || view.subviews.contains(where: hasCanvas)
+        }
+        workspace.agent.browserDidStart(endpoint: "http://127.0.0.1:1")
+        host.layoutSubtreeIfNeeded()
+        #expect(!hasCanvas(host))
+        #expect(web.window === window)
+        workspace.agent.stop()
+        host.rootView = SessionBrowserView(model: model, workspace: workspace).environment(\.dockHostVisible, false)
+        host.layoutSubtreeIfNeeded()
+        #expect(!workspace.primary.hasWebView)
+        workspace.agent.browserDidStart(endpoint: "http://127.0.0.1:1")
+        defer { workspace.agent.stop() }
+        for _ in 0..<50 where !hasCanvas(host) {
+            try await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        #expect(hasCanvas(host))
+        #expect(!workspace.primary.hasWebView)
+    }
+
     @Test func renderStablePageStates() async throws {
         guard let directory = ProcessInfo.processInfo.environment["HERM_BROWSER_UI_DIR"] else {
             return
@@ -29,6 +85,7 @@ struct SessionBrowserRenderTests {
                 let workspace = SessionBrowserWorkspace(
                     key: .init(profileID: nil, sessionID: "browser-states"))
                 let browser = workspace.addTab()
+                let web = browser.web
                 let content = SessionBrowserView(
                     model: DockModel(initialSessionID: "browser-states"), workspace: workspace,
                     browser: browser
@@ -43,7 +100,7 @@ struct SessionBrowserRenderTests {
                 window.orderFrontRegardless()
                 try await Task.sleep(for: .milliseconds(100))
                 host.layoutSubtreeIfNeeded()
-                let pageFrame = browser.web.convert(browser.web.bounds, to: host)
+                let pageFrame = web.convert(web.bounds, to: host)
                 for state in ["empty", "loading", "failed"] {
                     if state == "loading" {
                         browser.webView(browser.web, didStartProvisionalNavigation: nil)
