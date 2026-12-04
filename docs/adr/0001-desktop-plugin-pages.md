@@ -18,7 +18,7 @@ folder with a given id wins.
 
 ## Decision
 
-Herm runs a compatible plugin's page in a `WKWebView` against Hermes Desktop's real SDK, React,
+Herm runs a compatible plugin's page or pane in a `WKWebView` against Hermes Desktop's real SDK, React,
 provider tree and stylesheet, built from a Hermes checkout rather than re-implemented.
 
 - **The host is built from Desktop's source.** `Scripts/build-desktop-plugin-host.sh` bundles
@@ -32,7 +32,7 @@ provider tree and stylesheet, built from a Hermes checkout rather than re-implem
 - **Compatibility is decided before anything runs.** An ES import of a name the host doesn't export
   fails the whole module at link time. `DesktopPluginCompatibility` therefore compares the plugin's
   named SDK imports with `Resources/DesktopPluginHost/sdk-exports.json`, which yields
-  `runsInHerm`, `needs([names])`, `desktopOnly` (no `ROUTES_AREA`) or `unknown`. There is no allowlist.
+  `runsInHerm`, `needs([names])`, `desktopOnly` (no route or pane area) or `unknown`. There is no allowlist.
 - **One manifest is the source of truth.** The build writes `sdk-exports.json` from the built
   `sdk.js`'s actual exports, and `make plugin-host-contract` fails on any drift.
 - **A page that cannot start says so.** Errors before the page reports ready (including a module that
@@ -53,13 +53,13 @@ provider tree and stylesheet, built from a Hermes checkout rather than re-implem
   already a plain host name, otherwise a hex spelling of the id, so two ids never share one.
 - **Installed means offered.** Desktop stores its plugin enablement in its window storage, which
   Herm can't read, and Herm adds no switch of its own: every installed plugin whose page runs in
-  Herm appears in More destinations. Pins use `plugin:<id>` raw values and survive while the
+  Herm appears in More destinations, and compatible pane plugins appear in the local chat inspector’s tab picker. Pins use `plugin:<id>` raw values and survive while the
   plugin is missing.
 
 ## Consequences
 
-- Panes, themes, composer slots, settings pages and palette entries are ignored. Only routes render.
-  A route to a Desktop page Herm lacks returns to the plugin's home with a notice.
+- Tabs render the first visible `panes` contribution registered by a plugin.
+  Themes, composer slots, settings pages and palette entries are not rendered. A route to a Desktop page Herm lacks returns to the plugin's home with a notice.
 - Requests go to Herm's current connection; `host.requestProfile` passes the profile through.
 - `GatewayHTTP` wraps bare-array REST responses as `{ "items": [...] }`. Plugins that expect a raw
   array need their own handling.

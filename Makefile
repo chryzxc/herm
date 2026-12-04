@@ -9,10 +9,14 @@ test:
 	# Native UI fixtures share the main actor; serialize to keep their deadlines meaningful.
 	. Scripts/appintents.sh && reset_stale_metal_cache && swift_with_build_jobs test --no-parallel --disable-automatic-resolution
 
-# Plugin pages only appear in More destinations when the git-ignored host bundle exists.
+PLUGIN_HOST := Sources/Herm/Resources/DesktopPluginHost/sdk/host.js
+PLUGIN_HOST_INPUTS := $(wildcard Scripts/desktop-plugin-host/herm/*) Scripts/desktop-plugin-host/build.ts Scripts/desktop-plugin-host/HERMES_REVISION
+
 plugin-host:
-	@test -f Sources/Herm/Resources/DesktopPluginHost/sdk/sdk.js || Scripts/build-desktop-plugin-host.sh || \
-		echo 'warning: desktop plugin host not built; Hermes Desktop plugins will not appear in Herm.' >&2
+	@$(MAKE) "$(PLUGIN_HOST)" || echo 'warning: could not build the desktop plugin host.' >&2
+
+$(PLUGIN_HOST): $(PLUGIN_HOST_INPUTS)
+	Scripts/build-desktop-plugin-host.sh
 
 build: plugin-host
 	. Scripts/appintents.sh && reset_stale_metal_cache && swift_with_build_jobs build --disable-automatic-resolution
@@ -85,6 +89,5 @@ guard: color-contract button-contract card-contract shell-contract theme-surface
 check: guard test smoke-contract build-release
 	git diff --check
 
-package:
-	test -f Sources/Herm/Resources/DesktopPluginHost/sdk/sdk.js || Scripts/build-desktop-plugin-host.sh
+package: $(PLUGIN_HOST)
 	Scripts/package-app.sh $(VERSION)

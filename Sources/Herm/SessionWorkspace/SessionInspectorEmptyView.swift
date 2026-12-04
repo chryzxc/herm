@@ -3,6 +3,7 @@ import SwiftUI
 struct SessionInspectorEmptyView<ConversationCard: View>: View {
     let entries: [SessionInspectorNewTab]
     let onOpen: (SessionInspector.Section) -> Void
+    var onOpenPlugin: (String) -> Void = { _ in }
     @ViewBuilder let conversationCard: (SessionInspectorNewTab) -> ConversationCard
 
     var body: some View {
@@ -20,14 +21,8 @@ struct SessionInspectorEmptyView<ConversationCard: View>: View {
                     ForEach(entries) { entry in
                         switch entry {
                         case .conversation: conversationCard(entry)
-                        case .section(let section):
-                            Button {
-                                onOpen(section)
-                            } label: {
-                                SessionInspectorTabCard(entry: entry)
-                            }
-                            .buttonStyle(.dockHover)
-                            .accessibilityLabel("Open \(entry.title) tab")
+                        case .section(let section): card(entry) { onOpen(section) }
+                        case .plugin(let id, _): card(entry) { onOpenPlugin(id) }
                         case .reopenClosed: EmptyView()
                         }
                     }
@@ -39,6 +34,12 @@ struct SessionInspectorEmptyView<ConversationCard: View>: View {
             .frame(maxWidth: .infinity)
         }
         .background(Color.dockCanvas)
+    }
+
+    private func card(_ entry: SessionInspectorNewTab, action: @escaping () -> Void) -> some View {
+        Button(action: action) { SessionInspectorTabCard(entry: entry) }
+            .buttonStyle(.dockHover)
+            .accessibilityLabel("Open \(entry.title) tab")
     }
 }
 

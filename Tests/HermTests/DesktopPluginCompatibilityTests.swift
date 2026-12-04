@@ -4,7 +4,7 @@ import Testing
 @testable import Herm
 
 struct DesktopPluginCompatibilityTests {
-    private let supported: Set<String> = ["ROUTES_AREA", "PALETTE_AREA", "host", "atom"]
+    private let supported: Set<String> = ["ROUTES_AREA", "PANES_AREA", "PALETTE_AREA", "host", "atom"]
 
     @Test func parsesNamedImportsAcrossLinesAndAliases() {
         let source = """
@@ -47,6 +47,34 @@ struct DesktopPluginCompatibilityTests {
         // A build without the plugin host runs no page, but still knows a theme-only plugin has none.
         #expect(DesktopPluginCompatibility.classify(imports: ["ROUTES_AREA"], supported: nil) == .hostMissing)
         #expect(DesktopPluginCompatibility.classify(imports: ["THEMES_AREA"], supported: nil) == .desktopOnly)
+    }
+
+    @Test func separatesLiteralPanesFromPagesAndGatesTheirSDKImports() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let sources = [
+            "memory": """
+            import { host } from '@hermes/plugin-sdk'
+            export default { register(ctx) { ctx.register({ area: "panes", id: "memory", render() {} }) } }
+            """,
+            "mixed": "import { PANES_AREA as panes, ROUTES_AREA } from '@hermes/plugin-sdk'",
+            "unsupported": "import { PANES_AREA, NewWidget } from '@hermes/plugin-sdk'",
+            "theme": "import { THEMES_AREA } from '@hermes/plugin-sdk'",
+        ]
+        for (id, source) in sources {
+            let folder = home.appendingPathComponent(id)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try source.write(to: folder.appendingPathComponent("plugin.js"), atomically: true, encoding: .utf8)
+        }
+
+        let plugins = HermesDesktopPluginCatalog.scan(roots: [home], supported: supported)
+        #expect(plugins.filter(\.canOpenPage).map(\.id) == ["mixed"])
+        #expect(plugins.filter(\.canOpenPane).map(\.id) == ["memory", "mixed"])
+        #expect(plugins.first { $0.id == "unsupported" }?.compatibility == .needs(["NewWidget"]))
+        #expect(plugins.first { $0.id == "theme" }?.compatibility == .desktopOnly)
+        let withoutHost = HermesDesktopPluginCatalog.scan(roots: [home], supported: nil)
+        #expect(withoutHost.first { $0.id == "memory" }?.compatibility == .hostMissing)
+        #expect(withoutHost.filter(\.canOpenPane).isEmpty)
     }
 
     @Test func navCodiconIsReadFromTheSidebarEntryOnly() {

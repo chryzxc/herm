@@ -1,6 +1,6 @@
 import Foundation
 
-/// One Hermes Desktop plugin found on disk, with whether Herm's plugin host can render its page.
+/// One Hermes Desktop plugin found on disk, with whether Herm's plugin host can render its contributions.
 struct HermesDesktopPlugin: Identifiable, Equatable, Sendable {
     /// The plugin's folder name under `desktop-plugins/`; Desktop uses the same slug as its id.
     let id: String
@@ -11,20 +11,25 @@ struct HermesDesktopPlugin: Identifiable, Equatable, Sendable {
     /// The plugin's `plugin.js`.
     let entryURL: URL
     let compatibility: DesktopPluginCompatibility
+    var contributesPage = false
+    var contributesPane = false
+
+    var canOpenPage: Bool { compatibility == .runsInHerm && contributesPage }
+    var canOpenPane: Bool { compatibility == .runsInHerm && contributesPane }
 }
 
 /// What Herm can do with a Desktop plugin, decided from its `@hermes/plugin-sdk` imports before
 /// anything runs: an ES import of a name the host does not export fails the whole module at link time.
 enum DesktopPluginCompatibility: Equatable, Sendable {
-    /// Every SDK name it imports is supported and it registers a page.
+    /// Every SDK name it imports is supported and it contributes a page or pane.
     case runsInHerm
-    /// It registers a page but imports SDK names Herm does not provide (sorted).
+    /// It contributes a page or pane but imports SDK names Herm does not provide (sorted).
     case needs([String])
-    /// It contributes no page (themes, panes, composer slots only), so there is nothing to open in Herm.
+    /// It contributes neither a page nor a pane.
     case desktopOnly
     /// Its source could not be read, or imports the SDK as a namespace Herm cannot check name by name.
     case unknown
-    /// It registers a page, but this build of Herm ships without the plugin host to run it.
+    /// It contributes a page or pane, but this build of Herm ships without the plugin host to run it.
     case hostMissing
 
     static let sdkModule = "@hermes/plugin-sdk"
@@ -66,12 +71,20 @@ enum DesktopPluginCompatibility: Equatable, Sendable {
         return names
     }
 
-    // ponytail: "has a page" means it imports ROUTES_AREA; a plugin registering the raw area string
-    // instead would read as desktop-only. Move to a runtime registration probe if one ever does.
-    /// `supported` is `nil` when the plugin host is not in this build, so no page can run.
-    static func classify(imports: Set<String>?, supported: Set<String>?) -> DesktopPluginCompatibility {
+    // shortcut: detect SDK area imports or a literal pane area, use registration discovery if
+    // plugins start computing area names. The host verifies the contribution before rendering.
+    static func contributesPane(source: String, imports: Set<String>?) -> Bool {
+        imports?.contains("PANES_AREA") == true
+            || source.range(of: #"\barea['"]?\s*:\s*['"]panes['"]"#, options: .regularExpression) != nil
+    }
+
+    static func classify(
+        imports: Set<String>?, supported: Set<String>?, contributesPane: Bool = false
+    ) -> DesktopPluginCompatibility {
         guard let imports else { return .unknown }
-        guard imports.contains("ROUTES_AREA") else { return .desktopOnly }
+        guard imports.contains("ROUTES_AREA") || contributesPane || imports.contains("PANES_AREA") else {
+            return .desktopOnly
+        }
         guard let supported else { return .hostMissing }
         let missing = imports.subtracting(supported).sorted()
         return missing.isEmpty ? .runsInHerm : .needs(missing)

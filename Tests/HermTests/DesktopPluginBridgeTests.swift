@@ -40,6 +40,15 @@ struct DesktopPluginBridgeTests {
         #expect(DesktopPluginMessage.restPath(pluginID: "a/b", suffix: "/x") == "/api/plugins/a%2Fb/x")
     }
 
+    @Test func paneRESTUsesTheChatProfileWithoutReplacingAnExplicitProfile() {
+        #expect(
+            DesktopPluginMessage.restPath(pluginID: "memory", suffix: "/state?session=s1", profile: "work")
+                == "/api/plugins/memory/state?session=s1&profile=work")
+        #expect(
+            DesktopPluginMessage.restPath(pluginID: "memory", suffix: "/state?profile=other", profile: "work")
+                == "/api/plugins/memory/state?profile=other")
+    }
+
     @Test func statusAndSavePathMessagesDecode() throws {
         guard case .ready = try DesktopPluginMessage.parse(#"{"id":0,"op":"status","args":{"state":"ready"}}"#).op
         else {
