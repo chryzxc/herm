@@ -53,11 +53,14 @@ enum HermesDesktopPluginCatalog {
             guard let source = try? String(contentsOf: entry, encoding: .utf8) else {
                 return HermesDesktopPlugin(id: id, name: id, description: nil, entryURL: entry, compatibility: .unknown)
             }
+            let imports = DesktopPluginCompatibility.sdkImports(in: source)
+            let contributesPane = DesktopPluginCompatibility.contributesPane(source: source, imports: imports)
             let compatibility = DesktopPluginCompatibility.classify(
-                imports: DesktopPluginCompatibility.sdkImports(in: source), supported: supported)
+                imports: imports, supported: supported, contributesPane: contributesPane)
             return HermesDesktopPlugin(
                 id: id, name: literal("name", in: source) ?? id, description: literal("description", in: source),
-                codicon: navCodicon(in: source), entryURL: entry, compatibility: compatibility)
+                codicon: navCodicon(in: source), entryURL: entry, compatibility: compatibility,
+                contributesPage: imports?.contains("ROUTES_AREA") == true, contributesPane: contributesPane)
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }

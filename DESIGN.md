@@ -2863,7 +2863,14 @@ The active tab is revealed on selection, workspace change, reorder, and resize;
 if even the icons cannot all fit, horizontal scrolling remains available. The
 content below the title row does not move.
 
-Built-in tabs, extra browsers/terminals, and previews share one draggable order.
+Compatible Hermes Desktop plugin panes appear by plugin name in the local
+inspector’s + menu and empty tab picker. Opening one adds a closeable plugin tab
+to that chat and renders the plugin without a second page header. The host loads
+the first visible pane, passes the focused chat context, and offers Reload in
+place if it cannot render. Remote and secondary gateway inspectors do not offer
+local plugin panes. Plugins are only loaded while their tab is visible.
+
+Built-in tabs, extra browsers/terminals, previews, and plugin panes share one draggable order.
 Dropping onto a tab moves to its position without changing selection or restarting
 content. The tab context menu offers Move tab left/right as a non-drag alternative.
 Order is presentation state scoped to the backend/profile/session workspace for the
@@ -5531,8 +5538,9 @@ selection, discovery scope, and plugin filters stay separate per category in mem
 Only the category preference is persisted; Hermes owns all inventories and settings.
 New bundled plugins are installed disabled; users enable them in Plugins → Installed.
 Plugin cards with a Hermes Desktop half carry a plain tag: **Page in Herm**,
-**Needs a newer Herm**, **Desktop-only**, **Not checked** or, in a build that ships without the
-plugin host, **Page unavailable** (such pages are never offered). The inspector lists any Desktop
+**Pane in Herm**, **Page and pane in Herm**, **Needs a newer Herm**, **Desktop-only**,
+**Not checked** or, in a build without the plugin host, **Desktop UI unavailable**
+(no plugin surfaces are offered). The pane detail points to the local chat inspector’s + menu. The inspector lists any Desktop
 SDK names that Herm lacks. Desktop plugins without an agent plugin still get a card.
 Installed and Discover plugins share one card: a one-line name, a two-line description, then
 a footer with status, a neutral category pill, source marks (Official, Built-in), the Desktop

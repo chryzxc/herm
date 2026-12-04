@@ -675,9 +675,11 @@ extension DockPopover {
         showGatewayChat(gateway, session: session, project: nil)
     }
 
-    /// What a Desktop plugin page reaches: Herm's own Hermes connection and its session navigation.
-    var desktopPluginHost: DesktopPluginBridge.Host {
-        DesktopPluginBridge.Host(client: workspaceModel.controlRPCClient, events: workspaceModel.eventRouter) { id in
+    var desktopPluginHost: DesktopPluginBridge.Host { desktopPluginHost(for: workspaceModel) }
+
+    /// Bind the bridge to the model that owns the rendered surface.
+    private func desktopPluginHost(for conversation: DockModel) -> DesktopPluginBridge.Host {
+        DesktopPluginBridge.Host(client: conversation.controlRPCClient, events: conversation.eventRouter) { id in
             guard workspaceModel.sessions.contains(where: { $0.id == id }) else { return false }
             navigate(to: NavigationDestination(surface: .conversation, tab: nil, sessionID: id))
             return true
@@ -1603,6 +1605,8 @@ extension DockPopover {
             usesWindowChrome: usesWindowChrome,
             tabRequest: $sessionInspectorTabRequest,
             conversationPanes: panes ?? sessionPanes,
+            desktopPluginHost: gateway == nil && conversation.sharesMacWorkspace
+                ? desktopPluginHost(for: conversation) : nil,
             workspaceSections: sections,
             workspaceContent: inspectorWorkspaceTab,
             onWorkspaceSection: { if !talkPanel && usesWorkspaceFeatures { showInspectorWorkspaceSection($0) } },

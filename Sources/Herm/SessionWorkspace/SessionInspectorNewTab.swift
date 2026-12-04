@@ -121,6 +121,7 @@ enum SessionInspectorNewTab: Hashable, Identifiable {
     case reopenClosed
     case conversation
     case section(Section)
+    case plugin(id: String, name: String)
 
     var id: Self { self }
 
@@ -129,6 +130,7 @@ enum SessionInspectorNewTab: Hashable, Identifiable {
         case .reopenClosed: "Reopen closed tab"
         case .conversation: "Conversation"
         case .section(let section): section.navigationTitle
+        case .plugin(_, let name): name
         }
     }
 
@@ -137,10 +139,14 @@ enum SessionInspectorNewTab: Hashable, Identifiable {
         case .reopenClosed: .arrowCounterClockwise
         case .conversation: .columnsPlusRight
         case .section(let section): section.icon
+        case .plugin: .puzzlePiece
         }
     }
 
-    var cardDetail: String? { Self.cards.first { $0.entry == self }?.detail }
+    var cardDetail: String? {
+        if case .plugin = self { return "Open this Hermes Desktop plugin pane" }
+        return Self.cards.first { $0.entry == self }?.detail
+    }
 
     /// The grid lists the most-used choices first.
     private static let cards: [(entry: Self, detail: String)] = [

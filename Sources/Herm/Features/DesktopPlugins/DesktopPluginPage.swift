@@ -13,57 +13,95 @@ struct DesktopPluginPage: View {
     private var plugin: HermesDesktopPlugin? { store.plugin(pluginID) }
 
     var body: some View {
+        let canOpen = plugin?.canOpenPage == true
         DockExpandedPage(
-            title: plugin?.name ?? pluginID, subtitle: state.subtitle,
-            onRefresh: plugin == nil ? nil : { state.reload() }, isRefreshing: state.phase == .loading,
+            title: plugin?.name ?? pluginID, subtitle: canOpen ? state.subtitle : "",
+            onRefresh: canOpen ? { state.reload() } : nil, isRefreshing: canOpen && state.phase == .loading,
             titleAccessory: AnyView(DesktopPluginBadge()), showsClose: false, close: {}, trailing: { EmptyView() }
         ) {
-            ZStack {
-                if let plugin, plugin.compatibility == .runsInHerm {
-                    DesktopPluginWebView(plugin: plugin, host: host, state: state)
-                        .id("\(plugin.id)-\(state.generation)")
-                        .opacity(state.phase == .failed ? 0 : 1)
-                }
-                if let message = unavailableMessage {
-                    VStack(spacing: 6) {
-                        Text(message.title).dockFont(size: 12, weight: .semibold)
-                            .foregroundStyle(Color.dockPrimaryText)
-                        Text(message.detail).dockFont(size: 12)
-                            .foregroundStyle(Color.dockSecondaryText)
-                            .multilineTextAlignment(.center)
-                        if state.phase == .failed {
-                            Button("Reload") { state.reload() }.buttonStyle(.dockSecondary)
-                        }
-                    }
-                    .dockButtonSize(.compact)
-                    .frame(maxWidth: 360)
+            if let plugin, plugin.canOpenPage {
+                DesktopPluginContent(plugin: plugin, host: host, state: state)
+            } else {
+                Text(unavailableMessage)
+                    .dockFont(.body)
+                    .foregroundStyle(Color.dockSecondaryText)
+                    .multilineTextAlignment(.center)
                     .padding(24)
-                }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .task { await store.refresh() }
     }
 
-    private var unavailableMessage: (title: String, detail: String)? {
-        guard let plugin else {
-            return ("Plugin not found", "This Desktop plugin is no longer installed for Hermes Agent.")
-        }
+    private var unavailableMessage: String {
+        guard let plugin else { return "This Desktop plugin is no longer installed for Hermes Agent." }
         switch plugin.compatibility {
-        case .runsInHerm:
-            return state.phase == .failed ? ("This page stopped", state.failure ?? "The plugin did not load.") : nil
         case .needs(let names):
-            return (
-                "Needs a newer Herm",
-                "This plugin uses \(names.joined(separator: ", ")), which this version of Herm does not include."
-            )
-        case .desktopOnly:
-            return ("Desktop only", "This plugin adds no page, so there is nothing to open in Herm.")
+            return "This plugin uses \(names.joined(separator: ", ")), which this version of Herm does not include."
         case .unknown:
-            return ("Cannot check this plugin", "Herm could not read which Desktop features it uses.")
+            return "Herm could not read which Desktop features this plugin uses."
         case .hostMissing:
-            return ("Plugin pages unavailable", "This build of Herm does not include the Desktop plugin host.")
+            return "This build of Herm does not include the Desktop plugin host."
+        case .runsInHerm, .desktopOnly:
+            return "This plugin does not provide a page Herm can open."
         }
+    }
+}
+
+struct DesktopPluginPane: View {
+    let plugin: HermesDesktopPlugin
+    let host: DesktopPluginBridge.Host
+    let paneContext: DesktopPluginPaneContext
+    @StateObject private var state = DesktopPluginPageState()
+
+    var body: some View {
+        DesktopPluginContent(plugin: plugin, host: host, state: state, paneContext: paneContext)
+    }
+}
+
+struct DesktopPluginPaneContext: Equatable, Encodable {
+    let storedSessionID: String?
+    let runtimeSessionID: String?
+    let profile: String
+    let cwd: String
+    let connected: Bool
+}
+
+private struct DesktopPluginContent: View {
+    let plugin: HermesDesktopPlugin
+    let host: DesktopPluginBridge.Host
+    @ObservedObject var state: DesktopPluginPageState
+    var paneContext: DesktopPluginPaneContext?
+
+    var body: some View {
+        ZStack {
+            DesktopPluginWebView(plugin: plugin, host: host, state: state, paneContext: paneContext)
+                .id("\(plugin.id)-\(state.generation)")
+                .opacity(state.phase == .failed ? 0 : 1)
+            if state.phase == .failed || (paneContext != nil && !state.subtitle.isEmpty) {
+                VStack(spacing: 6) {
+                    if state.phase == .failed {
+                        Text(paneContext == nil ? "This page stopped" : "This pane stopped")
+                            .dockFont(size: 12, weight: .semibold)
+                            .foregroundStyle(Color.dockPrimaryText)
+                        Text(state.failure ?? "The plugin did not load.")
+                            .multilineTextAlignment(.center)
+                        Button("Reload") { state.reload() }.buttonStyle(.dockSecondary)
+                    } else {
+                        Text(state.subtitle)
+                    }
+                }
+                .dockFont(.body)
+                .foregroundStyle(Color.dockSecondaryText)
+                .dockButtonSize(.compact)
+                .frame(maxWidth: 360)
+                .padding(24)
+                .allowsHitTesting(state.phase == .failed)
+                .frame(
+                    maxHeight: .infinity, alignment: state.notice != nil && state.phase == .ready ? .bottom : .center)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -248,15 +286,19 @@ struct DesktopPluginWebView: NSViewRepresentable {
     let plugin: HermesDesktopPlugin
     let host: DesktopPluginBridge.Host
     let state: DesktopPluginPageState
+    var paneContext: DesktopPluginPaneContext?
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(bridge: DesktopPluginBridge(pluginID: plugin.id, host: host), plugin: plugin, state: state)
+        Coordinator(
+            bridge: DesktopPluginBridge(pluginID: plugin.id, host: host), plugin: plugin, state: state,
+            paneContext: paneContext)
     }
 
     func makeNSView(context: Context) -> WKWebView { context.coordinator.makeWebView() }
 
     func updateNSView(_ web: WKWebView, context: Context) {
         // Reading the revision here re-runs this on every skin switch.
+        context.coordinator.updatePaneContext(paneContext)
         context.coordinator.applyTheme(revision: DockThemeRuntime.revision, theme: DockThemeRuntime.current)
     }
 
@@ -272,6 +314,7 @@ struct DesktopPluginWebView: NSViewRepresentable {
         private weak var web: WKWebView?
         private var themeKey: String?
         private var loaded = false
+        private var paneContext: DesktopPluginPaneContext?
         /// A skin that follows the system has no revision bump when macOS switches light and dark.
         private var appearanceObservation: NSKeyValueObservation?
         private let hostRoot = Bundle.herm.resourceURL!.appendingPathComponent("DesktopPluginHost")
@@ -279,10 +322,15 @@ struct DesktopPluginWebView: NSViewRepresentable {
             URL(string: "\(DesktopPluginFiles.scheme)://\(DesktopPluginFiles.origin(for: plugin.id))/host.html")!
         }
 
-        init(bridge: DesktopPluginBridge, plugin: HermesDesktopPlugin, state: DesktopPluginPageState) {
+        init(
+            bridge: DesktopPluginBridge, plugin: HermesDesktopPlugin, state: DesktopPluginPageState,
+            paneContext: DesktopPluginPaneContext?
+        ) {
             self.bridge = bridge
             self.plugin = plugin
             self.state = state
+            self.paneContext = paneContext
+            bridge.paneProfile = paneContext?.profile
         }
 
         func makeWebView() -> WKWebView {
@@ -294,7 +342,8 @@ struct DesktopPluginWebView: NSViewRepresentable {
                 ?? "[]"
             configuration.userContentController.addUserScript(
                 WKUserScript(
-                    source: "window.__hermPluginID = \(id)[0]", injectionTime: .atDocumentStart, forMainFrameOnly: true)
+                    source: "window.__hermPluginID = \(id)[0]; window.__hermPaneContext = \(paneContextJSON)",
+                    injectionTime: .atDocumentStart, forMainFrameOnly: true)
             )
             let view = DesktopPluginWebKitView(frame: .zero, configuration: configuration)
             view.setValue(false, forKey: "drawsBackground")
@@ -312,7 +361,10 @@ struct DesktopPluginWebView: NSViewRepresentable {
                 self?.call("window.__herm.reply(id, ok, value)", ["id": id, "ok": ok, "value": value])
             }
             bridge.push = { [weak self] event in self?.call("window.__herm.event(event)", ["event": event]) }
-            bridge.onReady = { [weak self] in self?.state.ready() }
+            bridge.onReady = { [weak self] in
+                self?.state.ready()
+                self?.pushPaneContext()
+            }
             bridge.onFailed = { [weak self] message in self?.state.fail(message) }
             bridge.onNotice = { [weak self] message, _ in self?.state.show(message) }
             bridge.start()
@@ -331,6 +383,23 @@ struct DesktopPluginWebView: NSViewRepresentable {
             bridge.stop()
             web?.configuration.userContentController.removeScriptMessageHandler(forName: "herm")
             web?.stopLoading()
+        }
+
+        private var paneContextJSON: String {
+            guard let paneContext, let data = try? JSONEncoder().encode(paneContext) else { return "null" }
+            return String(decoding: data, as: UTF8.self)
+        }
+
+        func updatePaneContext(_ value: DesktopPluginPaneContext?) {
+            guard paneContext != value else { return }
+            paneContext = value
+            bridge.paneProfile = value?.profile
+            if loaded { pushPaneContext() }
+        }
+
+        private func pushPaneContext() {
+            guard paneContext != nil else { return }
+            call("window.__hermUpdatePaneContext?.(JSON.parse(context))", ["context": paneContextJSON])
         }
 
         func applyTheme(revision: Int, theme: DockThemeID) {
@@ -386,6 +455,7 @@ struct DesktopPluginWebView: NSViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             loaded = true
             state.armWatchdog()
+            pushPaneContext()
             applyTheme(revision: DockThemeRuntime.revision, theme: DockThemeRuntime.current)
         }
 
@@ -413,11 +483,11 @@ struct DesktopPluginWebView: NSViewRepresentable {
         func webView(
             _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error
         ) {
-            state.fail("Herm could not start this plugin page.")
+            state.fail("Herm could not start this plugin.")
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            state.fail("The plugin page stopped.")
+            state.fail("The plugin stopped.")
         }
     }
 }

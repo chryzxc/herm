@@ -87,9 +87,17 @@ struct DesktopPluginMessage {
         return suffix
     }
 
-    static func restPath(pluginID: String, suffix: String) -> String {
+    static func restPath(pluginID: String, suffix: String, profile: String? = nil) -> String {
         let id = pluginID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? pluginID
-        return "/api/plugins/\(id)\(suffix)"
+        let path = "/api/plugins/\(id)\(suffix)"
+        guard let profile, var url = URLComponents(string: path),
+            url.queryItems?.contains(where: { $0.name == "profile" }) != true
+        else { return path }
+        var scope = URLComponents()
+        scope.queryItems = [URLQueryItem(name: "profile", value: profile)]
+        url.percentEncodedQuery = [url.percentEncodedQuery, scope.percentEncodedQuery].compactMap { $0 }
+            .filter { !$0.isEmpty }.joined(separator: "&")
+        return url.string ?? path
     }
 }
 
@@ -106,6 +114,7 @@ final class DesktopPluginBridge {
 
     let pluginID: String
     private let host: Host
+    var paneProfile: String?
     var reply: (_ id: Int, _ ok: Bool, _ value: Any) -> Void = { _, _, _ in }
     var push: (_ event: [String: Any]) -> Void = { _ in }
     var onReady: () -> Void = {}
@@ -163,7 +172,7 @@ final class DesktopPluginBridge {
             if let profile { params["profile"] = profile }
             return try await host.client.request(method, params: params)
         case .rest(let suffix, let method, let body):
-            let path = DesktopPluginMessage.restPath(pluginID: pluginID, suffix: suffix)
+            let path = DesktopPluginMessage.restPath(pluginID: pluginID, suffix: suffix, profile: paneProfile)
             return method == "GET"
                 ? try await host.client.fetchHTTP(path)
                 : try await host.client.sendHTTP(method, path: path, body: body ?? [:])

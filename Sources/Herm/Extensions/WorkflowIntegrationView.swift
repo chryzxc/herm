@@ -1601,7 +1601,7 @@ struct WorkflowIntegrationView: View {
                         ("Pinned revision", String(plugin.pinnedRevision.prefix(12))),
                     ])
                     if let page = desktopPlugin(for: plugin) {
-                        desktopPagePanel(page)
+                        desktopPluginPanel(page)
                     } else if plugin.desktopHalf {
                         DockCallout(
                             tone: .info, icon: .info, title: "Desktop panel unavailable",
@@ -1613,7 +1613,7 @@ struct WorkflowIntegrationView: View {
                     let page = desktopPlugins.plugin(String(entry.id.dropFirst(Self.desktopEntryPrefix.count)))
                 {
                     inspectorHeader(entry, pills: [], page.description ?? "A Hermes Desktop plugin.")
-                    desktopPagePanel(page)
+                    desktopPluginPanel(page)
                 }
             case .mcp:
                 if let server = model.servers.first(where: { $0.id == entry.id }) {
@@ -1794,28 +1794,40 @@ struct WorkflowIntegrationView: View {
     }
     private func desktopTag(_ plugin: HermesDesktopPlugin) -> String {
         switch plugin.compatibility {
-        case .runsInHerm: "Page in Herm"
+        case .runsInHerm:
+            if plugin.canOpenPage && plugin.canOpenPane {
+                "Page and pane in Herm"
+            } else if plugin.canOpenPane {
+                "Pane in Herm"
+            } else {
+                "Page in Herm"
+            }
         case .needs: "Needs a newer Herm"
         case .desktopOnly: "Desktop-only"
         case .unknown: "Not checked"
-        case .hostMissing: "Page unavailable"
+        case .hostMissing: "Desktop UI unavailable"
         }
     }
-    /// Why a plugin's Hermes Desktop page can't open in Herm; a page that can is already in More destinations.
-    @ViewBuilder private func desktopPagePanel(_ page: HermesDesktopPlugin) -> some View {
-        switch page.compatibility {
+    /// Available pages are already in More destinations. Panes open from a local chat’s inspector.
+    @ViewBuilder private func desktopPluginPanel(_ plugin: HermesDesktopPlugin) -> some View {
+        switch plugin.compatibility {
         case .runsInHerm:
-            EmptyView()
+            if plugin.canOpenPane {
+                DockCallout(
+                    tone: .info, icon: .puzzlePiece, title: "Pane in Herm",
+                    message: "Open the inspector in a local chat, then choose \(plugin.name) from the + menu."
+                ) { EmptyView() }
+            }
         case .needs(let names):
             DockCallout(
-                tone: .warning, icon: .warning, title: "Page can't open in Herm yet",
+                tone: .warning, icon: .warning, title: "Desktop UI can't open in Herm yet",
                 message: "It uses Hermes Desktop features Herm doesn't provide: \(names.joined(separator: ", "))."
             ) { EmptyView() }
         case .desktopOnly:
             DockCallout(
-                tone: .info, icon: .info, title: "No page to open",
+                tone: .info, icon: .info, title: "No page or pane to open",
                 message:
-                    "It only changes Hermes Desktop itself, such as panes or themes, so there is nothing to show in Herm."
+                    "This plugin doesn’t contribute a page or pane that Herm can open."
             ) { EmptyView() }
         case .unknown:
             DockCallout(
@@ -1824,8 +1836,8 @@ struct WorkflowIntegrationView: View {
             ) { EmptyView() }
         case .hostMissing:
             DockCallout(
-                tone: .warning, icon: .warning, title: "Page unavailable in this build",
-                message: "This build of Herm doesn't include the Hermes Desktop plugin host, so the page can't open."
+                tone: .warning, icon: .warning, title: "Desktop UI unavailable in this build",
+                message: "This build of Herm doesn't include the Hermes Desktop plugin host."
             ) { EmptyView() }
         }
     }

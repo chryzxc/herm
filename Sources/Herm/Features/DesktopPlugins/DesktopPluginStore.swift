@@ -23,7 +23,9 @@ final class DesktopPluginStore: ObservableObject {
     }
 
     /// Installed plugins whose page Herm can open, in name order.
-    var pages: [HermesDesktopPlugin] { plugins.filter { $0.compatibility == .runsInHerm } }
+    var pages: [HermesDesktopPlugin] { plugins.filter(\.canOpenPage) }
+
+    var panes: [HermesDesktopPlugin] { plugins.filter(\.canOpenPane) }
 
     func plugin(_ id: String) -> HermesDesktopPlugin? { byID[id] }
 

@@ -28,6 +28,7 @@ struct SessionInspector: View {
     var usesWindowChrome = false
     @Binding var tabRequest: TabRequest?
     var conversationPanes: SessionPaneStore?
+    var desktopPluginHost: DesktopPluginBridge.Host?
     /// Talk, PRs and Issues offered in the new-tab grid, rendered by the host.
     var workspaceSections: [Section] = []
     var workspaceContent: (Section) -> AnyView = { _ in AnyView(EmptyView()) }
@@ -129,6 +130,31 @@ struct SessionInspector: View {
     @Environment(\.dockHostVisible) private var hostVisible
     @Environment(\.expandedReviewRouter) private var reviewRouter
 
+    @ObservedObject private var desktopPlugins = DesktopPluginStore.shared
+    @State private var openPluginIDs: [String: [String]] = [:]
+    @State private var selectedPluginIDs: [String: String] = [:]
+    private var availablePlugins: [HermesDesktopPlugin] {
+        desktopPluginHost == nil || usesGatewayTools ? [] : desktopPlugins.panes
+    }
+    private var pluginWorkspace: String {
+        model.workspaceIdentity(profileID: gatewayProfile, sessionID: model.navigationSessionID)
+    }
+    private var openPlugins: [HermesDesktopPlugin] {
+        let ids = openPluginIDs[pluginWorkspace] ?? []
+        return ids.compactMap { id in availablePlugins.first { $0.id == id } }
+    }
+    private var closedPluginEntries: [SessionInspectorNewTab] {
+        let open = Set(openPlugins.map(\.id))
+        return availablePlugins.filter { !open.contains($0.id) }.map { .plugin(id: $0.id, name: $0.name) }
+    }
+    private var selectedPlugin: HermesDesktopPlugin? {
+        guard selectedExtraID == nil, selectedPreview == nil else { return nil }
+        return openPlugins.first { $0.id == selectedPluginIDs[pluginWorkspace] }
+    }
+    private var showsBaseContent: Bool {
+        selectedExtraID == nil && selectedPreview == nil && selectedPlugin == nil
+    }
+
     private struct ExtraTab: Identifiable {
         let id: UUID
         let kind: Section
@@ -191,7 +217,7 @@ struct SessionInspector: View {
             if !usesGatewayTools, selectedSection != .timeline, selectedSection != .github,
                 selectedSection != .artifacts,
                 !selectedSection.isOnDemand,
-                let workflowError = workflow.error,
+                selectedPlugin == nil, let workflowError = workflow.error,
                 filePreview.attachmentDiff == nil
             {
                 HStack(spacing: 8) {
@@ -225,20 +251,31 @@ struct SessionInspector: View {
                         SessionInspectorEmptyView(
                             entries: SessionInspectorNewTab.grid(
                                 visible: visibleSections, open: openSections,
-                                allowsConversation: conversationPanes != nil),
-                            onOpen: reopen
+                                allowsConversation: conversationPanes != nil)
+                                + closedPluginEntries,
+                            onOpen: reopen, onOpenPlugin: openPlugin
                         ) { entry in conversationMenu { SessionInspectorTabCard(entry: entry) } }
                     }
                 }
-                .opacity(selectedExtraID == nil && selectedPreview == nil ? 1 : 0)
-                .environment(\.dockHostVisible, hostVisible && selectedExtraID == nil && selectedPreview == nil)
-                .allowsHitTesting(selectedExtraID == nil && selectedPreview == nil)
+                .opacity(showsBaseContent ? 1 : 0)
+                .environment(\.dockHostVisible, hostVisible && showsBaseContent)
+                .allowsHitTesting(showsBaseContent)
                 if let selectedPreview {
                     SessionDataPreviewView(
                         content: selectedPreview.content, model: model, botMode: botMode,
                         onOpenPullRequestChat: onOpenPullRequestChat
                     )
                     .id(selectedPreview.id)
+                }
+                if let plugin = selectedPlugin, let desktopPluginHost, hostVisible {
+                    DesktopPluginPane(
+                        plugin: plugin, host: desktopPluginHost,
+                        paneContext: DesktopPluginPaneContext(
+                            storedSessionID: model.sessionStorageID, runtimeSessionID: model.sessionID,
+                            profile: gatewayProfile ?? "default", cwd: model.sessionWorkspace?.cwd ?? "",
+                            connected: gatewayConnected)
+                    )
+                    .id(pluginWorkspace + ":plugin:" + plugin.id)
                 }
                 ForEach(extras) { extra in
                     extraContent(extra)
@@ -301,12 +338,14 @@ struct SessionInspector: View {
             modelRevision &+= 1
         }
         .onReceive(model.$isHermesConnected.removeDuplicates()) { connected in
-            guard usesGatewayTools else { return }
             gatewayConnected = connected
-            if !connected {
+            if usesGatewayTools, !connected {
                 checkedFolder = nil
                 checkedTerminal = nil
             }
+        }
+        .task(id: desktopPluginHost != nil && !usesGatewayTools) {
+            if desktopPluginHost != nil, !usesGatewayTools { await desktopPlugins.refresh() }
         }
         .task(id: hostVisible ? folderScope : nil) {
             guard let scope = folderScope, hostVisible else { return }
@@ -325,6 +364,12 @@ struct SessionInspector: View {
             if let selectedExtraID, !extras.contains(where: { $0.id == selectedExtraID }) { self.selectedExtraID = nil }
             if !restoringPresentation { consumeTabRequest() }
         }
+        .onChange(of: selectedPreview?.id) { _, id in
+            if id != nil { deselectPlugin() }
+        }
+        .onChange(of: availablePlugins.map(\.id)) { _, available in
+            if let selected = selectedPluginIDs[pluginWorkspace], !available.contains(selected) { deselectPlugin() }
+        }
         .onReceive(control.$projectFacts.dropFirst()) { _ in modelRevision &+= 1 }
         .onReceive(browsers.presentationChanges(for: hostVisible ? browserKey : nil)) { _ in
             modelRevision &+= 1
@@ -336,7 +381,8 @@ struct SessionInspector: View {
             closingExtra = nil
             closingTerminal = false
             selectedExtraID = nil
-            let messageSelection = messageTabs.workspace(WorkspaceIdentity.session(model)).selection
+            let messageSelection = messageTabs.workspace(workspace).selection
+            let pluginSelection = selectedPluginIDs[pluginWorkspace]
             if !usesGatewayTools, let legacy = UserDefaults.standard.string(forKey: "sessionInspector.selectedSection"),
                 legacy == "Activity"
             {
@@ -394,7 +440,11 @@ struct SessionInspector: View {
             if model.navigationSessionID != nil, !sessionFolderUnavailable, visibleSections.contains(.terminal) {
                 migrateNestedShells()
             }
-            messageTabs.select(messageSelection, in: WorkspaceIdentity.session(model))
+            messageTabs.select(messageSelection, in: workspace)
+            if messageSelection == nil, !keepsTalkOpen, pluginSelection != nil {
+                selectedPluginIDs[pluginWorkspace] = pluginSelection
+                selectedExtraID = nil
+            }
             restoredWorkspace = workspace
             restoredBrowserKey = browserKey
             restoringPresentation = false
@@ -517,6 +567,7 @@ struct SessionInspector: View {
 
     /// Opens another Terminal/Browser; the first one reuses the built-in tab.
     private func openNew(_ kind: Section) {
+        deselectPlugin()
         messageTabs.select(nil, in: WorkspaceIdentity.session(model))
         if !openSections.contains(kind) { return reopen(kind) }
         if kind == .browser {
@@ -597,6 +648,7 @@ struct SessionInspector: View {
     }
     private func reopenLastClosed() {
         guard let raw = recentClosed.popLast() else { return }
+        deselectPlugin()
         if let section = Section(rawValue: raw) {
             reopen(section)
         } else if let data = raw.data(using: .utf8),
@@ -638,7 +690,7 @@ struct SessionInspector: View {
     private var shownWorkspaceSection: Section? {
         let shown =
             hostVisible && selectedSection.isWorkspace && openSections.contains(selectedSection)
-            && selectedExtraID == nil && selectedPreview == nil
+            && showsBaseContent
         return shown ? selectedSection : nil
     }
 
@@ -718,7 +770,7 @@ struct SessionInspector: View {
         } else {
             closedRaw += "|" + section.rawValue
         }
-        if selectedSection == section { selectRemainingTab() }
+        if selectedSection == section, selectedPlugin == nil { selectRemainingTab() }
     }
 
     private func selectRemainingTab() {
@@ -726,6 +778,8 @@ struct SessionInspector: View {
             selectedSection = next
         } else if let extra = extras.first {
             selectedExtraID = extra.id
+        } else if let plugin = openPlugins.first {
+            openPlugin(plugin.id)
         } else if selectedPreview == nil {
             let workspace = WorkspaceIdentity.session(model)
             messageTabs.select(messageTabs.workspace(workspace).tabs.first?.id, in: workspace)
@@ -734,6 +788,7 @@ struct SessionInspector: View {
 
     private func reopen(_ section: Section) {
         guard !usesGatewayTools || visibleSections.contains(section) else { return }
+        deselectPlugin()
         messageTabs.select(nil, in: WorkspaceIdentity.session(model))
         if section.isOnDemand, !simulatorSections.contains(section.rawValue) {
             simulatorSections.append(section.rawValue)
@@ -781,9 +836,11 @@ struct SessionInspector: View {
     }
 
     private var newTabMenu: some View {
-        let entries = SessionInspectorNewTab.menu(
-            visible: visibleSections, open: openSections, canReopen: !recentClosed.isEmpty,
-            allowsConversation: conversationPanes != nil)
+        let entries =
+            SessionInspectorNewTab.menu(
+                visible: visibleSections, open: openSections, canReopen: !recentClosed.isEmpty,
+                allowsConversation: conversationPanes != nil)
+            + closedPluginEntries
         return Button {
             isShowingNewTab.toggle()
         } label: {
@@ -804,6 +861,8 @@ struct SessionInspector: View {
                         newTabRow(entry.title, icon: entry.icon) { reopenLastClosed() }
                     case .conversation:
                         conversationMenu { newTabLabel(entry.title, icon: entry.icon, hasSubmenu: true) }
+                    case .plugin(let id, let name):
+                        newTabRow(name, icon: .puzzlePiece) { openPlugin(id) }
                     case .section(let section):
                         newTabRow(newTabTitle(entry, section: section), icon: entry.icon) {
                             if entry.opensAdditionalInstance { openNew(section) } else { reopen(section) }
@@ -881,7 +940,7 @@ struct SessionInspector: View {
             SessionInspectorTabStrip(
                 tabs: orderedTabs, workspace: WorkspaceIdentity.session(model),
                 reorder: { moveTab($0, to: $1) })
-            if !visibleSections.isEmpty || conversationPanes != nil { newTabMenu }
+            if !visibleSections.isEmpty || conversationPanes != nil || !availablePlugins.isEmpty { newTabMenu }
             if let onToggle {
                 DockSidebarToggle(isCollapsed: false, edge: .trailing, action: onToggle)
                     .dockPadding(.horizontal, 8)
@@ -903,7 +962,7 @@ struct SessionInspector: View {
         let workspace = WorkspaceIdentity.session(model)
         let tabs =
             openSections.map(sectionTab) + extras.map(extraTab)
-            + visiblePreviews.map(messageTab)
+            + visiblePreviews.map(messageTab) + openPlugins.map(pluginTab)
         return tabOrder.ordered(tabs.map(\.id), in: workspace).compactMap { id in
             tabs.first { $0.id == id }
         }
@@ -916,14 +975,42 @@ struct SessionInspector: View {
         }
     }
 
+    private func openPlugin(_ id: String) {
+        guard availablePlugins.contains(where: { $0.id == id }) else { return }
+        let workspace = pluginWorkspace
+        if openPluginIDs[workspace]?.contains(id) != true { openPluginIDs[workspace, default: []].append(id) }
+        messageTabs.select(nil, in: WorkspaceIdentity.session(model))
+        selectedExtraID = nil
+        selectedPluginIDs[workspace] = id
+    }
+
+    private func deselectPlugin() {
+        selectedPluginIDs[pluginWorkspace] = nil
+    }
+
+    private func pluginTab(_ plugin: HermesDesktopPlugin) -> SessionInspectorTabItem {
+        SessionInspectorTabItem(
+            id: "plugin:" + plugin.id, title: plugin.name, icon: .puzzlePiece,
+            isSelected: selectedPlugin?.id == plugin.id, select: { openPlugin(plugin.id) },
+            close: {
+                let workspace = pluginWorkspace
+                openPluginIDs[workspace]?.removeAll { $0 == plugin.id }
+                if selectedPluginIDs[workspace] == plugin.id {
+                    deselectPlugin()
+                    if openSections.isEmpty { selectRemainingTab() }
+                }
+            })
+    }
+
     private func sectionTab(_ section: Section) -> SessionInspectorTabItem {
         SessionInspectorTabItem(
             id: "section:" + section.rawValue, title: sectionTitle(section),
             icon: section == .browser ? browserWorkspace?.primaryTabIcon ?? section.icon : section.icon,
-            isSelected: displayedSection == section && selectedExtraID == nil && selectedPreview == nil,
+            isSelected: displayedSection == section && showsBaseContent,
             select: {
                 withAnimation(reduceMotion ? nil : .dockEase(duration: 0.16)) {
                     messageTabs.select(nil, in: WorkspaceIdentity.session(model))
+                    deselectPlugin()
                     selectedSection = section
                     selectedExtraID = nil
                 }
@@ -941,6 +1028,7 @@ struct SessionInspector: View {
             select: {
                 withAnimation(reduceMotion ? nil : .dockEase(duration: 0.16)) {
                     messageTabs.select(nil, in: WorkspaceIdentity.session(model))
+                    deselectPlugin()
                     selectedExtraID = extra.id
                 }
             }, close: { closeExtra(extra) })
@@ -968,7 +1056,10 @@ struct SessionInspector: View {
         return SessionInspectorTabItem(
             id: "preview:" + message.id.uuidString, title: message.content.title, icon: message.content.icon,
             isSelected: messageTabs.workspace(workspace).selection == message.id,
-            select: { messageTabs.select(message.id, in: workspace) },
+            select: {
+                deselectPlugin()
+                messageTabs.select(message.id, in: workspace)
+            },
             close: { messageTabs.close(message.id, in: workspace) },
             fileName: message.content.fileName)
     }
@@ -1018,7 +1109,7 @@ struct SessionInspector: View {
             SessionSimulatorView(
                 platform: selectedSection == .iosSimulator ? .ios : .android,
                 sessionKey: WorkspaceIdentity.session(model),
-                isActive: hostVisible && selectedExtraID == nil && selectedPreview == nil
+                isActive: hostVisible && showsBaseContent
             )
             .id(WorkspaceIdentity.session(model) + selectedSection.rawValue)
         case .github:
@@ -1040,7 +1131,7 @@ struct SessionInspector: View {
             )
             .id(WorkspaceIdentity.session(model))
         case .timeline:
-            SessionTraceView(model: model, isVisible: selectedExtraID == nil && selectedPreview == nil)
+            SessionTraceView(model: model, isVisible: showsBaseContent)
                 .equatable()
                 .id(WorkspaceIdentity.session(model))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1082,7 +1173,7 @@ struct SessionInspector: View {
                 )
             }
         case .terminal:
-            let active = hostVisible && selectedExtraID == nil && selectedPreview == nil
+            let active = hostVisible && showsBaseContent
             if !model.sharesMacWorkspace && !isSSHTerminal {
                 if active, let gateway, let path = terminalPath {
                     gatewayTerminal(gateway, path: path, key: baseTerminalKey)
@@ -1105,7 +1196,7 @@ struct SessionInspector: View {
             }
         case .browser:
             if let workspace = browserWorkspace,
-                (hostVisible && selectedExtraID == nil && selectedPreview == nil) || workspace.primary.hasWebView
+                (hostVisible && showsBaseContent) || workspace.primary.hasWebView
             {
                 SessionBrowserView(model: model, workspace: workspace)
                     .id(workspace.primary.id)
