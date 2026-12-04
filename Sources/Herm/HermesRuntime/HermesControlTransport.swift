@@ -309,6 +309,17 @@ final class HermesControlRPC {
         let route = try HermesGatewayFileRoutes.filePath("/api/files/read", path: path, profileID: profileID)
         return try HermesGatewayFileRoutes.textPreview(await client.fetchHTTP(route))
     }
+
+    /// Callers compare the returned ID and owner; older servers may resolve prefixes or titles.
+    func taskReviewSession(id: String, profileID: String) async throws -> [String: Any] {
+        let allowed = CharacterSet(charactersIn: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_")
+        guard !id.isEmpty, id.unicodeScalars.allSatisfy(allowed.contains),
+            var path = URLComponents(string: "/api/sessions/\(id)")
+        else { throw HermesCLIError.invalidArgument }
+        path.queryItems = [URLQueryItem(name: "profile", value: profileID)]
+        guard let url = path.string else { throw HermesCLIError.invalidArgument }
+        return try await client.fetchHTTP(url)
+    }
     func sessions(limit: Int = 50, profileID: String? = nil) async throws -> [String: Any] {
         try await client.request(
             HermesFeatureIDs.ID.sessionList.rawValue, params: Self.profileParams(["limit": limit], profileID: profileID)

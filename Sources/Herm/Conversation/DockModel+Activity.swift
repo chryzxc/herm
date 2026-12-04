@@ -315,6 +315,7 @@ extension DockModel {
             if !matches || !sessionActionsReady {
                 guard await resumeSession(session, reportFailure: true, profileID: botProfileID) else { return false }
             }
+            guard session.id == sessionID || session.id == sessionStorageID else { return false }
         } else if let path = context.projectPath {
             await startNewChat(in: path)
         } else {

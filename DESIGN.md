@@ -3378,8 +3378,19 @@ More stays in a top-trailing overlay without changing card layout; its icon
 becomes a spinner while a card mutation is pending. Provider/model and execution diagnostics belong in the task
 inspector, not on every card. Selecting a card immediately opens a fallback-first inspector so
 the authoritative board summary remains visible while Hermes enriches it. The
-inspector is a flat contextual surface with Overview and Activity tabs for task
-content, metadata, attachments, current state, and run history. The description has a clear heading and a bounded reading width; empty attachments do not occupy space.
+inspector opens at about 420pt in wide Tasks and Kanban layouts, with an adjustable
+divider and a 360pt minimum when split. Narrow windows show the inspector in place
+of the list or board. Disclosure headers toggle across the full row, including
+their labels. The inspector is a flat contextual surface with Overview and Activity tabs for task
+content, metadata, attachments, current state, and run history. Overview puts the task description before technical facts. Long blocker explanations keep a readable preview and disclose the original text. Activity leads its history with run outcomes and recorded dates; the dated event timeline opens separately. Empty attachments do not occupy space.
+
+In Review and Done, Overview puts **Handoff** before the task actions and
+description. Use one quiet inset for the current run's report, submitted
+revision, worker-reported tests, and verification status. Only passing Hermes
+PR acceptance recorded for that run and exact revision gets a checks link;
+missing or stale evidence is not verified. **View activity** opens run history,
+where runs are numbered. **Open Review** rechecks the exact local submission
+before opening its pinned comparison. These actions never change task status.
 
 Description formatting belongs inside the lazy card view so opening or refreshing
 a large board does not process offscreen task bodies. Card comparisons include
@@ -3410,6 +3421,161 @@ Assignment is one step from the card's More and context menus ("Assign to"),
 listing Bot profiles with the current assignee checked plus Unassign. Like the
 desktop assignee menu, it reassigns and reclaims a live worker first, so a
 running card can change hands.
+
+### Tasks
+
+Tasks is a project tracker over the same Hermes Kanban tasks as the board. It
+owns no data: every row is a Kanban task, and projects are the active profile's
+Hermes projects, the same ones that group chats in the sidebar.
+
+A 204pt project rail starts with All tasks and an independently scrolling project list. Needs you and To plan stay fixed at the foot of the rail. At narrow widths a scope menu replaces the rail, with a direct Needs you action beside it.
+The shared Tasks and Kanban inspector offers **Attach to chat**, with a choice of a new
+or recent conversation. It stages a task attachment without sending a message.
+The queues list Needs you (blocked and review tasks: work
+waiting on the person), To plan (items from the tools that aren't tasks yet),
+All tasks, projects with open work (busiest first), and No project. Every row
+but To plan shows only Kanban tasks.
+Projects with nothing open fold under a "N quiet projects" toggle, which opens
+by itself when the selected project is quiet. Counts are open (not done) tasks.
+A project shows its repository folder name, plus the parent folder when two
+projects share one; the tooltip shows the full path. A task linked to another
+profile's project appears under All tasks only. The page header names the
+scope, its subtitle reports open and done counts, and its trailing primary
+action is **New task**.
+
+All tasks and project scopes offer a Plan outline / Current work switch. Current work uses a continuous list with collapsible status headings and matching counts rather than separate cards. Task, Owner and Latest update align on wide surfaces and stack in narrow ones. Both presentations use the same scoped tasks and inspector. Needs you separates blockers from reviews; To plan keeps its reason filters in a compact menu.
+
+Current work keeps its themed search and filter controls above the scrolling results, using the shared Dock search, menu, segmented picker, and selection treatments. Controls stack when horizontal space is tight. An empty filtered result offers Clear filters. Local pins store only the criteria, reusable in the current scope; counts reflect matching rows. Clear resets the view without removing a pin. Needs you uses theme-aware cards with status icons and an explicit detail action.
+
+The default List content area is a plan outline, not a status board: it is organised by
+what waits on what, never by stage. A chain is a task and the tasks that wait
+on it (Hermes parent links), drawn as indented lines with a hairline elbow to
+the line they wait on. A chain with steps has a heading line in navigation
+weight with "N of M done", and collapses from its status icon. A task with
+several parents nests under the oldest one in view and notes "also waits on N
+more" for the other unfinished ones; a parent outside the scope leaves the
+task at the top level. Chains order oldest first so new work lands at the
+bottom; fully done chains fold under "N finished tasks", newest first. All
+tasks groups chains under project headings, busiest first, then No project.
+The column stops at 900pt.
+
+A line shows the lane icon, the title (struck through when done), the stage
+name only for stages that need a look (Triage, Scheduled, In progress,
+Blocked, In review), then fixed trailing columns: an assign menu (avatar and
+name, or Assign; it lists visible Bots and Unassign, gated on
+`kanban.reassign`), and priority bars (Hermes integer priority bucketed into
+three). A heading line adds its done count. The task ID is the tooltip and a
+Copy task ID menu item. Selecting a line opens the Kanban inspector beside the
+outline; selecting it again closes it.
+
+Writing happens in place. "Add a task…" under a section, or the + that
+appears on hover at the end of a line, opens one inline editor line: a dashed
+status ring, a text field, and a hint row (return adds, tab waits on the line
+above, shift-tab outdents, @name assigns a Bot, esc closes) that states what
+the new line will wait on. Tab can indent at most one level deeper than the
+line above. Return creates a standalone task on `default` or a child on its
+parent's board. Unassigned tasks are created parked and release through
+**Assign and start** or **Start**. An unconfirmed submission keeps its draft
+and retry key. Confirmed submissions keep the editor open at the same depth.
+Only a visible Bot's name counts as a mention. Needs you (blocked and review)
+does not take new lines and tags each line with its project.
+
+Parent links and park evidence come from the board-scoped task endpoint. Herm
+reads mounted rows, at most four at a time, and refreshes mounted rows before
+unmounted ones. Failed refreshes retain prior links. The outline and suggestion list
+use the full content height without a fixed status footer. The header's
+**New task** opens the full composer for a task with a description.
+
+Suggestions from the person's tools have one page, **To plan**, kept apart from
+tasks so every other view answers one question: what tasks are there. Nothing
+becomes a task until they press **Plan**. A task is planned work (Kanban); a
+suggestion is an open GitHub item that involves them.
+
+- **To plan** lists, grouped by project with "Not in a Hermes project" last. In the combined list each project starts collapsed and its disclosure shows the filtered count. A single project's list shows its rows directly:
+  everything for each project's repositories (mentions included, since a mention
+  is context about the project, and unassigned issues others opened, searched in
+  every project repository, organisation ones included, batched as `repo:` terms
+  under GitHub's 256-character query limit), plus direct asks from anywhere else:
+  assignments, review requests and unassigned issues others opened in the
+  person's own account (`no:assignee -author:<login> user:<login>`). Its sidebar
+  count is the items waiting; new ones add an accent dot beside it, and looking
+  at To plan marks them seen and clears the dot (a per-gateway local list of
+  seen item URLs). The page subtitle says they aren't tasks yet. Group headings
+  and individual suggestions are entries in one lazy scroll stack; a project
+  group is not a layout container.
+- **A project** shows only its tasks, ending with an "N to plan from your tools"
+  link that opens To plan filtered to that project, with **Show every project**
+  to go back. A quiet project with something to plan counts as active.
+- **Needs you** has only tasks: blocked and in review, with a quiet line when
+  there are none. Its count is orange when non-zero.
+- Mentions count only with activity in the last 30 days.
+
+A suggestions section header is a fold caret, the GitHub mark, the title and a
+count, a fixed spinner slot, then the reason filter (All, Assigned, Review, plus
+Mentioned in a project; empty reasons hidden, and no filter when only one reason
+is present). A row is the open-state icon, the title (selectable, not a link),
+then the reference, a colored reason pill, the relative update time and up to
+two GitHub-colored labels; on the right, an open-on-GitHub icon, **Plan**, the
+**Plan and assign** Bot menu and **✕** Hide. If Hermes doesn't confirm a Plan,
+**Retry Plan** reuses the original project and Bot choice. If that project or Bot
+is unavailable, the row explains why and links to All tasks without claiming the
+card is absent. A confirmed receipt opens the scoped task inspector with its
+returned status; a receipt alone does not say that a Bot started. Hiding stores the item's reason at the time; it stays
+hidden through ordinary activity and returns only when its reason becomes more
+direct (mentioned → review requested → assigned). **Hidden (n)** at the end of
+the section lists hidden items with **Show**. Hidden items are a local,
+per-gateway preference capped at 300.
+
+A task created from a tool shows the tool's logo and reference as a pill after
+its title (`compaliance#1`, `PROJ-123`). Suggestion rows carry the same source pill.
+An existing task with a legacy `Source:` / `Status:` header shows its saved
+snapshot separately from a checked value or a Kanban note. Source reads never
+rewrite the task description or move the task. When
+the saved status is done and the task is not, a non-GitHub legacy row can offer
+**Mark done**, with a reminder to check the source first; imported GitHub prose
+does not enable it. The Bot control names Assign, Reassign or Start rather than
+relying on hover to disclose its action.
+
+A task planned from the Tasks page without a Bot is parked: created Blocked with no assignee, and labelled **Not
+started** in metadata ink with a tooltip. Hermes gives unassigned Ready tasks to
+`kanban.default_assignee` and starts them, and Triage tasks may be
+auto-decomposed; the dispatcher does not pick up the parked Blocked task. Assigning a Bot to a
+parked task unblocks it, which is the request to start.
+
+The header pairs **Sources** and **New task** at the compact button height.
+Source marks use the same workspace-scaled icon size as the **New task** label.
+Refresh remains a quiet icon-only action. **Sources** shows GitHub's monochrome
+mark when enabled and a warning dot when GitHub can't be read. The popover has
+one local switch on the GitHub row, on by default and kept per gateway. The row
+names the source, so the switch has an accessibility label but no separate
+visible label, leaving room for account details. Refresh is available while GitHub is on;
+it is disabled while loading and becomes Retry beside a failure. GitLab, Jira and
+ClickUp share an availability note without switches. Existing jobs may still
+run and stay in **Automations**; Tasks never reads their reports or controls them.
+GitHub uses this Mac's sign-in, but project paths belong to the gateway. Herm
+reads `origin` over the gateway's `shell.exec` for remote, SSH and cloud projects;
+projects it can't read stay unmatched.
+
+The task inspector is the Kanban inspector, shared by Tasks and the board, so
+both show the same panel. The header holds the title, the monospaced task ID
+with a copy button, an actions menu and close. The Overview tab reads top to
+bottom in the order a person decides: status, priority, Bot and model pills; one
+next-step row (Unblock for blocked work, Assign a Bot for work without an
+owner, Mark done for running or review work; Comment is beside it); why it is
+blocked; the worker's outcome or latest result; last failure; a Details list
+(project, branch, step, workflow, created by and when, started, finished,
+workspace, session, skills); dependencies as Waits on and Unblocks rows that
+open the other task; the description; attachments. Details rows appear only for
+values Hermes returned, never as empty placeholders. The Activity tab leads with
+a comment field, then the merged timeline and run history.
+
+The actions menu is never empty. It groups status changes (Mark done, Block,
+Unblock, Archive), edits that fit the lane (Add comment, Assign or Reassign,
+Promote, Schedule, Reclaim from worker), manual moves (Triage, Todo, Ready),
+then utilities: Open chat session, Reveal and Copy workspace, Copy branch, Copy
+task ID and Refresh details. Hermes commands are enabled by one parallel help
+probe per sweep; a loaded board also enables them, so a slow probe cannot leave
+the menu bare.
 
 ### Bots
 

@@ -1242,7 +1242,8 @@ Bot availability follows the Hermes roster API and honors an explicit `hermes-bo
 
 ### Kanban
 
-Task Overview descriptions use the available inspector width.
+Tasks and Kanban share the same inspector. Overview places the description before technical details; Activity puts worker runs before the expandable event timeline. Run dates, steps and errors appear when Hermes reports them.
+On wide windows, details open in a compact pane with an adjustable divider. Click anywhere on a disclosure header to expand or collapse it.
 Dragging a card smoothly fades its source and highlights valid destination lanes, respecting motion preferences.
 
 - **Send to chat** in a card’s menu offers a new conversation or a bot on any connected gateway. The task attaches as a removable context chip, ready for your next message.
@@ -1254,6 +1255,25 @@ Dragging a card smoothly fades its source and highlights valid destination lanes
 - Filters for status, assignee, "mine", and session are passed to Hermes.
 - While open, the board refreshes every five seconds with live work and every fifteen seconds otherwise. Board and filter changes made during a refresh load the latest selection automatically.
 - Large boards format card descriptions as cards become visible; refreshes update changed cards without rebuilding unchanged card content.
+
+### Tasks from your tools
+
+Tasks suggests work from your tools where you already look, and nothing becomes a task until you choose it:
+
+- **GitHub:** Herm reads open issues and pull requests that are assigned to you, request your review, or mention you.
+  - **To plan** in the Tasks sidebar is the one place for items that aren't tasks yet, grouped by project: everything for your projects' repositories (recent mentions and unassigned issues others opened, organisation repositories included), plus what was asked of you anywhere else. A dot on To plan means new items arrived since you last looked.
+  - In **To plan**, expand a project heading to see its suggestions. Groups start collapsed, and their counts follow the selected filter.
+  - **Needs you**, **All tasks** and each project show only tasks. The work queues stay visible while you scroll projects. A project with items waiting links to them ("3 to plan from your tools").
+  - Select a task and choose **Attach to chat** to stage its details in a new or recent conversation. The same action is available from a task row’s context menu. Nothing is sent until you send the message.
+  - For tasks in Review or Done, **Handoff** shows the report and revision from the matching run in both Tasks and Kanban. Worker-reported tests are separate from passing PR checks that Hermes recorded for that exact revision. **View activity** opens run history; when a local submission supports it, **Open Review** opens the pinned diff and gives access to the verified work session if available. Handoff does not change task status.
+  - Choose a project to write tasks inline in its **Plan outline**. **Needs you** and **To plan** stay below the project list, even when it scrolls. Switch to **Current work** to search by title or ID and filter by owner, status, and priority. **Pin view** saves those criteria on this Mac for reuse in the current scope.
+  - **Plan** without a Bot creates a **Not started** task. Choose **Assign and start** to release it. **Retry Plan** repeats the original request with the same source key. **✕** hides the suggestion until it asks more of you; **Hidden** puts it back.
+  - Imported descriptions open as plain text. **Check GitHub status** checks the linked item on request. Saved snapshots and unverified Kanban notes are separate from that check. Source reads never edit or close a task; completion remains an explicit Kanban action.
+- **Sources:** turn GitHub suggestions on or off for this gateway, refresh them without leaving the popover, or retry a failed read. Refreshing does not create tasks.
+- **GitLab, Jira and ClickUp:** authenticated read-only contracts are not verified; sync is unavailable. Tasks does not read or change scheduled jobs. Existing jobs may still run; manage them in **Automations**.
+- **Gateways:** GitHub uses this Mac's GitHub sign-in. Project repositories live on the local, remote, SSH or cloud gateway. The GitHub preference and hidden items are saved per gateway.
+
+The optional GitHub watcher `Scripts/watch-task-source.py` is disabled by default; Herm does not install or schedule it. It requires Python 3, `gh` authenticated as the scheduler's OS user, and a running local Hermes dashboard with a currently valid session token supplied securely to `HERMES_DASHBOARD_SESSION_TOKEN`. Set `HERM_TASK_SOURCE_DASHBOARD` to its loopback HTTP origin, `HERM_TASK_SOURCE_BOARD` to the intended board, and `HERM_TASK_SOURCE_REPOS` to an explicit comma-separated `owner/repo` allowlist. Run `python3 -B Scripts/watch-task-source.py` with these variables in the scheduler's environment. Run only one instance for that board; if independently scheduled, use a 15-minute cadence, monitor its exit status, and arrange token renewal without exposing it in arguments or logs. It checks bounded, explicitly linked cards and writes only fixed-format comments, not workflow transitions. A nonzero exit means a partial or complete failure: the last recorded comments remain, and operators should investigate access and retry. A missing source means not found or inaccessible, not proven deletion. This dashboard-session prerequisite means unattended use is not established until the operator has a supported secure token mechanism; no token scraping or live scheduling is provided.
 
 ### Activity
 

@@ -58,6 +58,8 @@ struct KanbanBoardView: View, Equatable {
     let visibleBots: [BotSummary]
     let avatarImages: [String: Data]
     let selectedTaskID: String?
+    var selectedBoardSlug: String? = nil
+    var unblockTaskIDs: Set<String> = []
     let actions: KanbanCardActionAvailability
     /// Pending per-task Kanban action IDs (`kanban.<action>:<task>`).
     let pendingActionIDs: Set<String>
@@ -91,6 +93,8 @@ struct KanbanBoardView: View, Equatable {
 
     nonisolated static func == (lhs: KanbanBoardView, rhs: KanbanBoardView) -> Bool {
         lhs.selectedTaskID == rhs.selectedTaskID
+            && lhs.selectedBoardSlug == rhs.selectedBoardSlug
+            && lhs.unblockTaskIDs == rhs.unblockTaskIDs
             && lhs.loadingDetailTaskID == rhs.loadingDetailTaskID
             && lhs.actions == rhs.actions
             && lhs.pendingActionIDs == rhs.pendingActionIDs
@@ -199,7 +203,7 @@ struct KanbanBoardView: View, Equatable {
             activityLabel: (task.latestEventAt ?? task.startedAt).map {
                 KanbanBoardPresentation.compactAge(since: $0, now: now)
             } ?? "No activity",
-            actions: actions,
+            actions: cardActions(for: task),
             pendingActionIDs: pendingActionIDs.filter { $0.hasSuffix(":\(task.id)") },
             isLoadingDetail: loadingDetailTaskID == task.id,
             assignableBots: bots,
@@ -306,7 +310,20 @@ struct KanbanBoardView: View, Equatable {
         _ task: KanbanTaskSummary, lane: KanbanLane, snapshot: KanbanBoardPresentation.Snapshot, now: Date
     ) -> some View {
         let isLifted = drag.session?.task.id == task.id
-        return card(task, lane: lane, snapshot: snapshot, now: now, draggable: true, isLifted: isLifted)
+        return card(
+            task, lane: lane, snapshot: snapshot, now: now,
+            draggable: Self.hasBoardRoute(task, selectedBoardSlug: selectedBoardSlug), isLifted: isLifted)
+    }
+
+    private func cardActions(for task: KanbanTaskSummary) -> KanbanCardActionAvailability {
+        var value = actions
+        value.unblock = value.unblock && unblockTaskIDs.contains(task.id)
+        return value
+    }
+
+    static func hasBoardRoute(_ task: KanbanTaskSummary, selectedBoardSlug: String?) -> Bool {
+        guard let board = task.boardSlug ?? selectedBoardSlug else { return false }
+        return !board.isEmpty
     }
 }
 

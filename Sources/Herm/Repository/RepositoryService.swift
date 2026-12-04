@@ -1427,7 +1427,8 @@ enum RepositoryService {
 
     static func runGit(
         path: String, arguments: [String], trimOutput: Bool = true,
-        timeout: TimeInterval = 120, maxOutputBytes: Int = 2 * 1_024 * 1_024
+        timeout: TimeInterval = 120, maxOutputBytes: Int = 2 * 1_024 * 1_024,
+        pinnedReview: Bool = false
     ) async -> (output: String, exitCode: Int32) {
         guard !Task.isCancelled else { return ("", 1) }
         let cancellation = HermesLocalProcessCancellation()
@@ -1441,8 +1442,17 @@ enum RepositoryService {
                     defer { try? FileManager.default.removeItem(at: root) }
                     var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
                     environment["GIT_TERMINAL_PROMPT"] = "0"
+                    if pinnedReview {
+                        environment["GIT_NO_REPLACE_OBJECTS"] = "1"
+                        environment["GIT_NO_LAZY_FETCH"] = "1"
+                        environment["GIT_OPTIONAL_LOCKS"] = "0"
+                        // Also disallow every transport on versions predating GIT_NO_LAZY_FETCH.
+                        environment["GIT_ALLOW_PROTOCOL"] = ""
+                    }
+                    let options = pinnedReview ? ["--literal-pathspecs"] : []
                     let result = try HermesLocalProcess.run(
-                        "/usr/bin/git", arguments: ["-C", path] + arguments, environment: environment, root: root,
+                        "/usr/bin/git", arguments: options + ["-C", path] + arguments, environment: environment,
+                        root: root,
                         deadline: .now.addingTimeInterval(timeout), maxBytes: maxOutputBytes * 2,
                         cancellation: cancellation, maxOutputBytes: maxOutputBytes)
                     let raw = String(decoding: result.data, as: UTF8.self)

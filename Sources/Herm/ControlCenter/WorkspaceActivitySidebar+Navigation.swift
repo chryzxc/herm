@@ -18,6 +18,8 @@ extension WorkspaceActivitySidebar {
                 settingsWorkspaceContent
             } else if selectedMode == .kanban {
                 kanbanContent
+            } else if selectedMode == .tasks {
+                tasksContent
             } else if selectedMode == .officePreview {
                 officePreviewContent
             } else if selectedMode == .automations {
@@ -77,6 +79,7 @@ extension WorkspaceActivitySidebar {
                             case .projects: projectsContent
                             case .search: searchContent
                             case .kanban: kanbanContent
+                            case .tasks: tasksContent
                             case .officePreview: officePreviewContent
                             case .core: coreContent
                             case .quota: quotaContent
@@ -95,6 +98,21 @@ extension WorkspaceActivitySidebar {
             }
         }
         .dockFont(.navigation)
+        .disabled(taskReviewRoute != nil)
+        .accessibilityHidden(taskReviewRoute != nil)
+        .overlay {
+            if let route = taskReviewRoute {
+                TaskReviewWorkspace(
+                    route: route, title: selectedKanbanTask?.title ?? "Task review", control: control, model: model,
+                    onSessionOpened: onSessionOpened
+                ) {
+                    taskReviewRoute = nil
+                    if selectedMode == .tasks, selectedKanbanTask == nil { taskScope = .inbox }
+                }
+            }
+        }
+        .onChange(of: control.projectProfileID) { _, _ in taskReviewRoute = nil }
+        .onChange(of: control.clientBindingGeneration) { _, _ in taskReviewRoute = nil }
     }
 
     var pageHeader: some View {
@@ -411,7 +429,8 @@ extension WorkspaceActivitySidebar {
             isRefreshing: control.isKanbanRefreshPending
         ) { task, botID in
             guard control.capabilityAvailable("kanban.assign") else { return }
-            kanbanMutationRequest = KanbanMutationRequest(task: task, kind: .assign, value: botID, reclaimFirst: false)
+            kanbanMutationRequest = KanbanMutationRequest(
+                task: task, kind: .assign, value: botID, reclaimFirst: false, scope: kanbanConfirmationScope)
         }
         .task { await botMode.refreshNow(force: true) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -680,7 +699,7 @@ extension WorkspaceActivitySidebar {
                         break  // Each mounted gateway report refreshes its owner.
                     case .kanban:
                         applyKanbanFilters()
-                    case .officePreview:
+                    case .officePreview, .tasks:
                         control.refreshGlobalKanban()
                         control.refreshLatestActivityProjection()
                     case .projects, .core:
@@ -725,7 +744,7 @@ extension WorkspaceActivitySidebar {
                     // Keep the board in step with an exact `kanban show <id>` tool
                     // event. The task may not carry a durable session_id, so waiting
                     // for a session-filtered list would leave the board falsely empty.
-                    if selectedMode == .officePreview {
+                    if selectedMode == .officePreview || selectedMode == .tasks {
                         control.refreshGlobalKanban()
                     } else if selectedMode == .kanban {
                         applyKanbanFilters(trigger: .background)

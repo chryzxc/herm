@@ -113,6 +113,28 @@ struct HermesCLIAdapterTests {
         #expect(client.commands.last == "'hermes' 'kanban' 'create' '--json' '--' 'Session work'")
     }
 
+    @Test func kanbanCreateLinksTheTaskToAProject() async throws {
+        let client = CLITestRPCClient()
+        let adapter = HermesCLIAdapter(rpc: HermesControlRPC(client: client))
+
+        _ = try await adapter.kanbanCreate(title: "Ship it", body: nil, projectID: "p_c998bd92")
+
+        #expect(client.commands.last == "'hermes' 'kanban' 'create' '--json' '--project=p_c998bd92' '--' 'Ship it'")
+    }
+
+    @Test func kanbanCreateCanWaitOnAParentAndAssignABot() async throws {
+        let client = CLITestRPCClient()
+        let adapter = HermesCLIAdapter(rpc: HermesControlRPC(client: client))
+
+        _ = try await adapter.kanbanCreate(
+            title: "Wire it", body: nil, projectID: "p_1", parentID: "t_abc", assignee: "forge")
+
+        #expect(
+            client.commands.last
+                == "'hermes' 'kanban' 'create' '--json' '--project=p_1' '--parent=t_abc' '--assignee=forge' '--' 'Wire it'"
+        )
+    }
+
     @Test func dashLeadingFreeTextIsNeverParsedAsAnOption() async throws {
         let client = CLITestRPCClient()
         let adapter = HermesCLIAdapter(rpc: HermesControlRPC(client: client))

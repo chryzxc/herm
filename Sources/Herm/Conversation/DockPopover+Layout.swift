@@ -295,6 +295,17 @@ extension DockPopover {
             panelPresentation.quotaRequest = 0
             openWorkspaceGlobal(.quota)
         }
+        .onChange(of: panelPresentation.needsYouVisit, initial: true) { _, visit in
+            guard visit != nil else { return }
+            sessionNavNavigation.selectGlobal(.tasks)
+            fullscreenGlobalTab = .tasks
+            fullscreenSurface = .global
+            inspectorScope = .global
+            ensureInspectorPanelVisible()
+        }
+        .onChange(of: fullscreenGlobalTab) { _, tab in
+            if tab != .tasks { panelPresentation.needsYouVisit = nil }
+        }
         .onChange(of: panelPresentation.settingsRequest, initial: true) { _, request in
             guard request > 0 else { return }
             panelPresentation.settingsRequest = 0

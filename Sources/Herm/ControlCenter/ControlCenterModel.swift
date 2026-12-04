@@ -67,6 +67,8 @@ final class ControlCenterModel: ObservableObject {
     /// clears it, so an identical poll can skip parsing and comparison.
     var lastAggregateKanbanStdout: String?
     @Published var globalKanbanIsCurrent = false
+    /// Parent links for the Tasks plan outline, observed only by the Tasks page.
+    let taskLinks = TaskLinkStore()
     @Published var requestedKanbanTask: KanbanTaskSummary?
     @Published var sessionKanbanTasks: [KanbanTaskSummary] = []
     @Published var sessionKanbanSessionID: String?
@@ -226,6 +228,7 @@ final class ControlCenterModel: ObservableObject {
     var inFlightEventRefreshes: Set<EventRefresh> = []
     var refreshGeneration: UInt64 = 0
     var clientBindingGeneration: UInt64 = 0
+    var taskReviewProfileGeneration = UUID()
     var searchTask: Task<Void, Never>?
     var searchGeneration = UUID()
     var aggregateKanbanRefreshGeneration = UUID()

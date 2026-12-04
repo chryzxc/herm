@@ -48,7 +48,8 @@ struct ChatContext: Identifiable, Equatable, Codable, Sendable {
         if let detail = task.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
             lines += ["", detail]
         }
-        self.init(id: "kanban:\(task.id)", title: task.title, body: lines.joined(separator: "\n"))
+        let key = task.boardSlug.map { "kanban:\($0):\(task.id)" } ?? "kanban:\(task.id)"
+        self.init(id: key, title: task.title, body: lines.joined(separator: "\n"))
     }
 
     init(pullRequest pr: PullRequestRecord) {

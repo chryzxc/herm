@@ -3,6 +3,18 @@ import Testing
 
 @testable import Herm
 
+@Test func tasksOnDifferentBoardsRemainDistinctChatAttachments() {
+    func context(_ board: String) -> ChatContext {
+        ChatContext(
+            kanbanTask: KanbanTaskSummary(
+                id: "t1", boardSlug: board, title: "Fix login", status: "ready", detail: nil, priority: nil,
+                assignee: nil))
+    }
+    #expect(context("support").id != context("engineering").id)
+    #expect(context("support").id == context("support").id)
+    #expect(context("support").body.contains("Board: support"))
+}
+
 @Test func attachedContextsPrecedeTheTypedPrompt() {
     let task = KanbanTaskSummary(
         id: "t1", title: "Fix login", status: "ready", detail: "Users get 500", priority: nil, assignee: nil)

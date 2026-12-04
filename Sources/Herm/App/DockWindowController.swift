@@ -55,6 +55,11 @@ final class DockWindowController: NSObject, NSWindowDelegate {
         presentation.quotaRequest &+= 1
     }
 
+    func showNeedsYou() {
+        open()
+        presentation.needsYouVisit = UUID()
+    }
+
     func showKanban(_ task: KanbanTaskSummary) {
         controlCenter.revealKanbanTask(task)
         open()

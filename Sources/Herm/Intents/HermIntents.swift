@@ -15,10 +15,25 @@ struct AskHermIntent: AppIntent {
     }
 }
 
+struct OpenHermNeedsYouIntent: AppIntent {
+    static let title: LocalizedStringResource = "Open Needs You"
+    static let description = IntentDescription("Opens the Needs you list in Herm.")
+    static let openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        HermDelegate.current?.openNeedsYou()
+        return .result()
+    }
+}
+
 struct HermShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
             intent: AskHermIntent(), phrases: ["Ask \(.applicationName)", "Open \(.applicationName)"],
             shortTitle: "Ask Herm", systemImageName: "bubble.left.and.text.bubble.right")
+        AppShortcut(
+            intent: OpenHermNeedsYouIntent(), phrases: ["Open Needs You in \(.applicationName)"],
+            shortTitle: "Open Needs You", systemImageName: "checklist")
     }
 }

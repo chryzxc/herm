@@ -92,6 +92,34 @@ struct DockButtonSizingTests {
         #expect(abs(approvals.fittingSize.height - DockControlMetrics.hitTarget) <= 1)
     }
 
+    @Test func tasksHeaderActionsShareHeightAndSourceMarksScaleWithText() {
+        let scales = [CGFloat(DockWorkspaceScale.compactTextSize), CGFloat(DockWorkspaceScale.defaultTextSize), 1.25]
+        for scale in scales {
+            let refresh = DockIconButton(
+                icon: .arrowsClockwise, label: "Refresh", hasBackground: false,
+                style: DockThemePalette(theme: .clean)
+            ) {}
+            let newTask = Button {
+            } label: {
+                DockIconLabel("New task", icon: .plus)
+            }
+            .buttonStyle(.dockPrimary)
+            .disabled(true)
+            let expected = DockWorkspaceScale.points(DockControlMetrics.compactHeight, scale: scale)
+            let controls = [
+                AnyView(refresh), AnyView(newTask), AnyView(taskSources(true)), AnyView(taskSources(false)),
+            ]
+            for control in controls {
+                #expect(abs(fittingSize(control, scale: scale).height - expected) <= 1)
+            }
+
+            let sourcesOnly = fittingSize(taskSources(false), scale: scale).width
+            let withLogo = fittingSize(taskSources(true), scale: scale).width
+            let iconAndGap = DockWorkspaceScale.points(DockIconLabel.iconSize, scale: scale) + DockSpacing.tight
+            #expect(abs(withLogo - sourcesOnly - iconAndGap) <= 1)
+        }
+    }
+
     @Test func renderButtonSizeReference() throws {
         let previous = DockThemeRuntime.current
         defer { DockThemeRuntime.current = previous }
@@ -173,6 +201,18 @@ struct DockButtonSizingTests {
             let png = try #require(bitmap.representation(using: .png, properties: [:]))
             try png.write(to: directory.appendingPathComponent("\(theme.rawValue)-\(dark ? "dark" : "light").png"))
         }
+    }
+
+    private func fittingSize<V: View>(_ view: V, scale: CGFloat) -> CGSize {
+        NSHostingView(
+            rootView: view.dockButtonSize(.compact).environment(\.dockWorkspaceScale, scale).fixedSize()
+        ).fittingSize
+    }
+
+    private func taskSources(_ enabled: Bool) -> some View {
+        TaskSourcesButton(
+            githubEnabled: enabled, viewer: nil, githubState: .failed(message: "Unavailable", stale: false),
+            isPresented: .constant(false), onToggle: { _ in }, onRefresh: {})
     }
 
     @ViewBuilder private func action(_ style: Int, pending: Bool = false) -> some View {

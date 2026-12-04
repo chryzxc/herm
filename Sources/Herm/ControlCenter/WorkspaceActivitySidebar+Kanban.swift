@@ -23,8 +23,11 @@ extension WorkspaceActivitySidebar {
     private var singleGatewayKanbanContent: some View {
         VStack(spacing: 0) {
             pageHeader
-            AdaptiveSplit(breakpoint: 940, primaryMinWidth: 560, showsSecondary: selectedKanbanTask != nil, onBack: nil)
-            {
+            AdaptiveSplit(
+                breakpoint: 940, primaryMinWidth: 560, secondaryMinWidth: KanbanInspectorPresentation.minimumWidth,
+                secondaryIdealWidth: KanbanInspectorPresentation.preferredWidth,
+                showsSecondary: selectedKanbanTask != nil, onBack: nil
+            ) {
                 // Header and toolbar stay fixed; the board takes the remaining
                 // height so each lane scrolls its own cards.
                 VStack(alignment: .leading, spacing: 0) {
@@ -160,12 +163,14 @@ extension WorkspaceActivitySidebar {
                     applyKanbanFilters()
                     selectKanbanTask(task)
                 }
-                .onChange(of: control.kanbanTasks.map(\.id)) { _, ids in
+                .onChange(of: control.kanbanTasks) { _, tasks in
                     // Board navigation clears the old list while fetching the new
                     // board. Keep a notch-selected card through that transition.
-                    if ids.isEmpty, control.isKanbanRefreshPending { return }
-                    if let selectedKanbanTask, !ids.contains(selectedKanbanTask.id) {
-                        self.selectedKanbanTask = nil
+                    if tasks.isEmpty, control.isKanbanRefreshPending { return }
+                    guard let selected = selectedKanbanTask else { return }
+                    let board = selected.boardSlug ?? control.selectedKanbanBoardSlug
+                    selectedKanbanTask = tasks.first {
+                        $0.id == selected.id && ($0.boardSlug ?? control.selectedKanbanBoardSlug) == board
                     }
                 }
 
@@ -208,6 +213,11 @@ extension WorkspaceActivitySidebar {
             visibleBots: botMode.visibleBots,
             avatarImages: botMode.avatarImages,
             selectedTaskID: selectedKanbanTask?.id,
+            selectedBoardSlug: control.selectedKanbanBoardSlug,
+            unblockTaskIDs: Set(
+                control.kanbanTasks.filter {
+                    control.canMutateKanbanTask(.unblock, task: $0)
+                }.map(\.id)),
             actions: KanbanCardActionAvailability(
                 details: true,
                 complete: control.canMutateKanbanTask(.complete),
@@ -215,11 +225,10 @@ extension WorkspaceActivitySidebar {
                 unblock: control.canMutateKanbanTask(.unblock),
                 archive: control.canMutateKanbanTask(.archive),
                 move: control.canMoveKanbanTasks,
-                assign: control.capabilityAvailable("kanban.reassign")
+                assign: control.capabilityAvailable("kanban.reassign.reclaim")
+                    && control.capabilityAvailable("kanban.boardArgument")
             ),
-            pendingActionIDs: control.pendingActionIDs.filter { id in
-                Self.kanbanCardActionPrefixes.contains { id.hasPrefix($0) }
-            },
+            pendingActionIDs: control.kanbanBoardPendingActionIDs(for: control.kanbanTasks),
             loadingDetailTaskID: control.loadingKanbanDetailTaskID,
             onSelect: { selectKanbanTask($0) },
             onAction: { requestKanbanAction($0, action: $1) },
@@ -651,7 +660,11 @@ extension WorkspaceActivitySidebar {
     func selectKanbanTask(_ task: KanbanTaskSummary) {
         selectedKanbanTask = task
         kanbanInspectorTab = .overview
-        control.loadKanbanTask(task)
+        loadSelectedKanbanDetail(task)
+    }
+
+    func loadSelectedKanbanDetail(_ task: KanbanTaskSummary) {
+        control.loadKanbanTask(task, scoped: selectedMode == .tasks)
     }
 
     /// Done and Blocked release a worker claim, so a drop there goes through
@@ -670,7 +683,7 @@ extension WorkspaceActivitySidebar {
     }
 
     func requestKanbanAction(_ task: KanbanTaskSummary, action: KanbanTaskAction) {
-        kanbanChangeRequest = KanbanChangeRequest(task: task, action: action)
+        kanbanChangeRequest = KanbanChangeRequest(task: task, action: action, scope: kanbanConfirmationScope)
         isShowingKanbanChangeConfirmation = true
     }
 
@@ -738,10 +751,17 @@ extension WorkspaceActivitySidebar {
         presentation: KanbanBoardPresentation.Snapshot
     ) -> some View {
         let lane = KanbanBoardPresentation.lane(for: task.status)
-        let laneColor = lane.color
-
-        let detail =
-            control.kanbanDetail ?? ControlCenterModel.fallbackKanbanTaskDetail(task, boardSlug: task.boardSlug)
+        let scoped = selectedMode == .tasks
+        let board = scoped ? task.boardSlug : task.boardSlug ?? control.selectedKanbanBoardSlug
+        let identity = KanbanTaskIdentity(boardSlug: board, taskID: task.id)
+        let isCurrentDetail = control.kanbanDetailTaskIdentity == identity
+        let cached = isCurrentDetail ? control.kanbanDetail : nil
+        let detail = cached ?? ControlCenterModel.fallbackKanbanTaskDetail(task, boardSlug: board)
+        let isRefreshing = isCurrentDetail && control.loadingKanbanDetailTaskID == task.id
+        let hasCurrentHandoff =
+            cached?.status == task.status && !isRefreshing && control.kanbanDetailError == nil
+            && (task.latestEventAt == nil
+                || (detail.events.last?.createdAt ?? .distantPast) >= (task.latestEventAt ?? .distantPast))
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 5) {
@@ -753,13 +773,16 @@ extension WorkspaceActivitySidebar {
                         Text(detail.id)
                             .dockFont(.compactStatus, weight: .regular, design: .monospaced)
                             .foregroundStyle(Color.dockMetadataText)
+                            .textSelection(.enabled)
+                        kanbanCopyButton(detail.id, help: "Copy task ID")
                     }
                     .dockFont(.metadata, weight: .medium)
+                    AttachToChatMenu(pill: true) { ChatContext(kanbanTask: task) }
                 }
                 Spacer(minLength: 8)
                 HStack(spacing: 2) {
                     DockMenu {
-                        kanbanDetailActions(task, lane: lane)
+                        kanbanDetailActions(task, detail: detail, lane: lane)
                     } label: {
                         kanbanDetailHeaderIcon(.dotsThree)
                     }
@@ -799,18 +822,18 @@ extension WorkspaceActivitySidebar {
 
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 16) {
-                    if let error = control.kanbanDetailError, !error.isEmpty {
+                    if isCurrentDetail, let error = control.kanbanDetailError, !error.isEmpty {
                         HStack(spacing: 8) {
                             DockIcon(.warning)
                             Text(error).lineLimit(3)
                             Spacer()
-                            Button("Retry") { control.loadKanbanTask(task) }
+                            Button("Retry") { loadSelectedKanbanDetail(task) }
                                 .buttonStyle(.dockCompact)
                         }
                         .dockFont(.metadata)
                         .foregroundStyle(Color.dockWarning)
                     }
-                    if control.loadingKanbanDetailTaskID == task.id {
+                    if isCurrentDetail, control.loadingKanbanDetailTaskID == task.id {
                         HStack(spacing: 7) {
                             DockLoadingIndicator().controlSize(.small)
                             Text("Refreshing task details…")
@@ -820,51 +843,25 @@ extension WorkspaceActivitySidebar {
                     }
 
                     if kanbanInspectorTab == .overview {
-                        VStack(alignment: .leading, spacing: 14) {
-                            HStack(spacing: 7) {
-                                kanbanMetadataPill(detail.status.capitalized, tint: laneColor)
-                                if let priority = detail.priority {
-                                    kanbanMetadataPill("P\(priority)", tint: .dockSecondaryText)
-                                }
-                                if let assignee = detail.assignee {
-                                    kanbanAssigneePill(assignee, presentation: presentation)
-                                }
-                            }
-                            kanbanModelMetadataRow(
-                                KanbanModelMetadataPresentation.make(
-                                    taskModel: detail.modelOverride ?? task.modelOverride,
-                                    taskProvider: detail.providerOverride ?? task.providerOverride,
-                                    bot: presentation.bot(for: detail.assignee ?? task.assignee)
-                                ))
-                            if let why = detail.blockExplanation { kanbanBlockExplanation(why) }
-                            if let body = detail.body, !body.isEmpty {
-                                Text("Description")
-                                    .dockFont(.body, weight: .semibold)
-                                    .foregroundStyle(Color.dockPrimaryText)
-                                    .dockPadding(.top, 4)
-                                MarkdownMessageView(markdown: body)
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            } else {
-                                Text("No task description returned.")
-                                    .dockFont(.body)
-                                    .foregroundStyle(Color.dockMetadataText)
-                            }
-                            if !control.kanbanAttachments.isEmpty {
-                                kanbanAttachmentSection
+                        kanbanOverviewContent(
+                            task, detail: detail, lane: lane, presentation: presentation,
+                            handoff: hasCurrentHandoff ? detail.handoff : nil, isRefreshingHandoff: isRefreshing)
+                    } else {
+                        kanbanActivitySection(
+                            detail,
+                            showHistory: !scoped
+                                || (cached != nil && control.kanbanDetailError == nil
+                                    && control.loadingKanbanDetailTaskID == nil)
+                        )
+                        .task(id: "\(scoped):\(board ?? ""):\(detail.id):\(hostVisible)") {
+                            guard !scoped, hostVisible else { return }
+                            // ponytail: 4s poll of `kanban show`; Hermes has no per-task push stream.
+                            while !Task.isCancelled, !["done", "archived"].contains(task.status.lowercased()) {
+                                try? await Task.sleep(for: .seconds(4))
+                                if Task.isCancelled { break }
+                                await control.refreshKanbanTaskQuietly(task)
                             }
                         }
-                    } else {
-                        kanbanActivitySection(detail)
-                            .task(id: "\(detail.id):\(hostVisible)") {
-                                guard hostVisible else { return }
-                                // ponytail: 4s poll of `kanban show`; Hermes has no per-task push stream.
-                                while !Task.isCancelled, !["done", "archived"].contains(task.status.lowercased()) {
-                                    try? await Task.sleep(for: .seconds(4))
-                                    if Task.isCancelled { break }
-                                    await control.refreshKanbanTaskQuietly(task)
-                                }
-                            }
                     }
                 }
                 .dockPadding(20)
@@ -872,9 +869,17 @@ extension WorkspaceActivitySidebar {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .disclosureGroupStyle(DockDisclosureGroupStyle())
         .background(Color.dockCanvas)
         .overlay(alignment: .leading) { Color.dockBorderLight.frame(width: 0.5) }
+        .onChange(of: task) { previous, current in
+            guard hostVisible, previous.taskIdentity == current.taskIdentity,
+                [.review, .done].contains(lane),
+                previous.status != current.status || previous.latestEventAt != current.latestEventAt
+            else { return }
+            loadSelectedKanbanDetail(current)
+        }
     }
 
     var kanbanAttachmentSection: some View {
@@ -924,7 +929,7 @@ extension WorkspaceActivitySidebar {
         return Array((events + comments).sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }.prefix(60))
     }
 
-    func kanbanActivitySection(_ detail: KanbanTaskDetail) -> some View {
+    func kanbanActivitySection(_ detail: KanbanTaskDetail, showHistory: Bool) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             if let step = selectedKanbanTask?.currentStepKey, !step.isEmpty {
                 kanbanInspectorSection("CURRENT STEP") {
@@ -944,10 +949,34 @@ extension WorkspaceActivitySidebar {
                     }
                 }
             }
-            kanbanInspectorSection("TIMELINE · \(detail.events.count + detail.comments.count)") {
+            if let task = selectedKanbanTask,
+                control.canRunKanbanMutation(.comment, task: task, scoped: selectedMode == .tasks)
+            {
+                kanbanInspectorSection("COMMENT") {
+                    KanbanCommentComposer(
+                        isPending: selectedKanbanTask.map {
+                            control.isActionPending(control.kanbanActionID(.comment, task: $0))
+                        } ?? false
+                    ) { text in
+                        guard let task = selectedKanbanTask else { return }
+                        control.mutateKanban(
+                            KanbanMutationRequest(task: task, kind: .comment, value: text, reclaimFirst: false),
+                            scoped: selectedMode == .tasks)
+                    }
+                }
+            }
+            if showHistory { kanbanActivityHistory(detail) }
+        }
+    }
+
+    @ViewBuilder
+    private func kanbanActivityHistory(_ detail: KanbanTaskDetail) -> some View {
+        Group {
+            kanbanRunHistory(detail)
+            DisclosureGroup("Event timeline (\(detail.events.count + detail.comments.count))") {
                 let rows = kanbanTimeline(detail)
                 if rows.isEmpty {
-                    Text("No events yet. This updates live while the task runs.")
+                    Text("Nothing has happened on this task yet. New events appear here while it runs.")
                         .dockFont(.metadata)
                         .foregroundStyle(Color.dockMetadataText)
                 } else {
@@ -957,7 +986,7 @@ extension WorkspaceActivitySidebar {
                                 Text(row.title).dockFont(.metadata, weight: .semibold).foregroundStyle(Color.dockAccent)
                                 Spacer()
                                 if let date = row.date {
-                                    Text(date.formatted(date: .omitted, time: .standard))
+                                    Text(date.formatted(date: .abbreviated, time: .standard))
                                         .dockFont(.compactStatus, weight: .regular, design: .monospaced)
                                         .foregroundStyle(Color.dockMetadataText)
                                 }
@@ -972,54 +1001,81 @@ extension WorkspaceActivitySidebar {
                     }
                 }
             }
-            kanbanInspectorSection("RUN HISTORY · \(detail.runs.count)") {
-                if detail.runs.isEmpty {
-                    Text("No run history returned by Hermes.")
-                        .dockFont(.metadata)
-                        .foregroundStyle(Color.dockMetadataText)
-                } else {
-                    ForEach(detail.runs) { run in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(run.status.capitalized)
-                                if let outcome = run.outcome { Text("· \(outcome)") }
-                                Spacer()
-                                if let elapsed = run.elapsed { Text(elapsed) }
+            .id(detail.id)
+        }
+    }
+
+    private func kanbanRunHistory(_ detail: KanbanTaskDetail) -> some View {
+        kanbanInspectorSection("Run history (\(detail.runs.count))") {
+            if detail.runs.isEmpty {
+                Text("No worker has run this task yet.")
+                    .dockFont(.metadata)
+                    .foregroundStyle(Color.dockMetadataText)
+            } else {
+                ForEach(detail.runs) { run in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Run \(run.id)").foregroundStyle(Color.dockSecondaryText)
+                            Text(run.status.capitalized)
+                            if let outcome = run.outcome, outcome != run.status {
+                                Text(outcome.replacingOccurrences(of: "_", with: " "))
+                                    .foregroundStyle(Color.dockSecondaryText)
                             }
-                            .dockFont(.metadata, weight: .semibold)
-                            .foregroundStyle(Color.dockAccent)
-                            if let profile = run.profile {
-                                Text(profile).dockFont(.compactStatus, weight: .regular, design: .monospaced)
-                                    .foregroundStyle(Color.dockMetadataText)
-                            }
-                            if let summary = run.summary {
-                                Text(summary).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                            }
+                            Spacer()
+                            if let elapsed = run.elapsed { Text(elapsed) }
                         }
-                        .dockPadding(.vertical, 7)
-                        .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
+                        .dockFont(.metadata, weight: .semibold)
+                        .foregroundStyle(Color.dockAccent)
+                        if let profile = run.profile {
+                            Text(profile).dockFont(.compactStatus, weight: .regular, design: .monospaced)
+                                .foregroundStyle(Color.dockMetadataText)
+                        }
+                        if let start = run.startedAt {
+                            Text("Started \(start.formatted(date: .abbreviated, time: .standard))")
+                                .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                        }
+                        if let end = run.endedAt {
+                            Text("Ended \(end.formatted(date: .abbreviated, time: .standard))")
+                                .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                        }
+                        if let step = run.stepKey { Text("Step: \(step)").dockFont(.metadata) }
+                        if let summary = run.summary {
+                            Text(summary).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                        }
+                        if let error = run.error, error != run.summary {
+                            DisclosureGroup("Run error") { Text(verbatim: error).textSelection(.enabled) }
+                                .dockFont(.metadata)
+                        }
                     }
+                    .dockPadding(.vertical, 7)
+                    .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
                 }
             }
         }
     }
 
     func kanbanBlockExplanation(_ why: KanbanTaskDetail.BlockExplanation) -> some View {
-        kanbanInspectorSection(
-            "WHY BLOCKED" + (why.kind.map { " · \($0.replacingOccurrences(of: "_", with: " "))" } ?? "")
-        ) {
+        kanbanInspectorSection("Why blocked") {
             VStack(alignment: .leading, spacing: 6) {
-                Text(why.reason ?? "No reason was recorded.")
-                    .dockFont(.body, weight: .medium)
-                    .foregroundStyle(Color.dockWarning)
-                if let error = why.lastError {
+                if let kind = why.kind {
+                    DockIconLabel(kind.replacingOccurrences(of: "_", with: " ").capitalized, icon: .warning)
+                        .dockFont(.metadata, weight: .semibold).foregroundStyle(Color.dockWarning)
+                }
+                let reason = why.reason ?? "No reason was recorded."
+                if reason.count > 200 {
+                    Text(verbatim: String(reason.prefix(200)) + "…").dockFont(.body)
+                    DisclosureGroup("Full explanation") { Text(verbatim: reason).dockFont(.body) }
+                } else {
+                    Text(verbatim: reason).dockFont(.body)
+                }
+                if let error = why.lastError, error != why.reason {
                     Text("Last run: \(error)").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                 }
             }
             .textSelection(.enabled)
-            .dockPadding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.dockWarning.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .dockPadding(10)
+            .dockWell()
         }
     }
 
@@ -1048,34 +1104,6 @@ extension WorkspaceActivitySidebar {
                     Color.dockSurface2.opacity(0.6))
             )
             .contentShape(Rectangle())
-    }
-
-    /// Same lane rules as the card menu, plus the edit-style mutations.
-    @ViewBuilder
-    func kanbanDetailActions(_ task: KanbanTaskSummary, lane: KanbanLane) -> some View {
-        let statusActions: [KanbanTaskAction] =
-            switch lane {
-            case .done: [.archive]
-            case .blocked: [.unblock, .archive]
-            default: [.complete, .block, .archive]
-            }
-        let available = statusActions.filter { control.capabilityAvailable("kanban.\($0.rawValue)") }
-        let mutations = KanbanMutationKind.allCases.filter { control.capabilityAvailable($0.capabilityID) }
-        ForEach(available, id: \.self) { action in
-            Button(kanbanActionTitle(for: action), icon: kanbanActionIcon(for: action)) {
-                requestKanbanAction(task, action: action)
-            }
-            .disabled(control.isActionPending(control.kanbanActionID(action, task: task)))
-        }
-        if !available.isEmpty, !mutations.isEmpty { Divider() }
-        ForEach(mutations) { kind in
-            Button(kind.title) {
-                kanbanMutationRequest = KanbanMutationRequest(task: task, kind: kind, value: "", reclaimFirst: false)
-            }
-        }
-        if available.isEmpty, mutations.isEmpty {
-            Text("No actions available")
-        }
     }
 
     func kanbanActionTitle(for action: KanbanTaskAction) -> String {

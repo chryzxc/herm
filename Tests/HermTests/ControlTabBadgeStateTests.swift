@@ -11,7 +11,7 @@ struct ControlTabBadgeStateTests {
         #expect(ControlTab.toolsNavigation == [.automations, .search, .officePreview, .core])
         #expect(
             ControlTab.globalNavigation.map(\.rawValue) == [
-                "Kanban", "Projects", "Integrations", "Quota", "Usage", "Calendar", "Bots",
+                "Tasks", "Kanban", "Projects", "Integrations", "Quota", "Usage", "Calendar", "Bots",
             ])
         #expect(Set(ControlTab.globalNavigation + ControlTab.secondaryNavigation) == Set(ControlTab.allCases))
     }

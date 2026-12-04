@@ -90,6 +90,50 @@ struct RepositoryComparisonServiceTests {
         #expect(RepositoryComparisonService.namedChanges("R100\0../outside\0inside\0").paths.isEmpty)
     }
 
+    @Test func pinnedReviewReadsTheSubmittedCommitsFromARegisteredWorktree() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("herm-pinned-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func git(_ arguments: String...) async throws -> String {
+            let result = await RepositoryService.runGit(path: directory.path, arguments: arguments)
+            try #require(result.exitCode == 0)
+            return result.output
+        }
+        _ = try await git("init")
+        _ = try await git("config", "user.name", "Fixture")
+        _ = try await git("config", "user.email", "fixture@example.invalid")
+        let file = directory.appendingPathComponent("example[1].swift")
+        try "let value = 1\n".write(to: file, atomically: true, encoding: .utf8)
+        _ = try await git("add", "--", file.lastPathComponent)
+        _ = try await git("commit", "-m", "base")
+        let base = try await git("rev-parse", "HEAD")
+        try "let value = 2\n".write(to: file, atomically: true, encoding: .utf8)
+        _ = try await git("commit", "-am", "reviewed")
+        let head = try await git("rev-parse", "HEAD")
+        let worktree = directory.appendingPathComponent("linked")
+        _ = try await git("worktree", "add", "--detach", worktree.path, head)
+        try "let value = 3\n".write(to: file, atomically: true, encoding: .utf8)
+        _ = try await git("commit", "-am", "later")
+        let range = try #require(TaskReviewRange(base: base, head: head))
+        let pinned = try await RepositoryComparisonService.loadPinned(
+            project: directory.path, workspace: worktree.path, range: range)
+        #expect(pinned.revision == "\(base)..\(head)")
+        #expect(pinned.files == [file.lastPathComponent])
+        let patch = try await RepositoryComparisonService.patch(
+            path: worktree.path, file: file.lastPathComponent, comparison: pinned)
+        #expect(patch.text.contains("+let value = 2"))
+        #expect(!patch.text.contains("let value = 3"))
+        await #expect(throws: (any Error).self) {
+            try await RepositoryComparisonService.loadPinned(
+                project: directory.path, workspace: directory.deletingLastPathComponent().path, range: range)
+        }
+        let missing = try #require(TaskReviewRange(base: base, head: String(repeating: "a", count: 40)))
+        await #expect(throws: (any Error).self) {
+            try await RepositoryComparisonService.loadPinned(
+                project: directory.path, workspace: worktree.path, range: missing)
+        }
+    }
+
     @Test func wordChangesTrackSequenceRatherThanWordMembership() {
         let text = "value value changed"
         let ranges = DiffDocument.changedWordRanges(text, comparedWith: "value changed value")

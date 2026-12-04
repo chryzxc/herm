@@ -216,6 +216,10 @@ struct HermesCapabilityServiceTests {
         #expect(byID["kanban.boards"]?.isAvailable == true)
         #expect(byID["kanban.boardCreate"]?.isAvailable == true)
         #expect(byID["kanban.boardCreate"]?.access == .confirmedMutation)
+        // Read from the one parallel help probe, not a probe per command.
+        #expect(byID["kanban.complete"]?.isAvailable == true)
+        #expect(byID["kanban.create"]?.isAvailable == true)
+        #expect(byID["kanban.archive"]?.isAvailable == false)
         #expect(byID["rpc-sessions"]?.source == .gateway)
         #expect(byID["reminders"]?.source == .external)
         #expect(byID["reminders"]?.availability == .available)
@@ -270,10 +274,17 @@ private class CapabilityProbeClient: HermesRPCClientProtocol {
             return ["code": 0, "stdout": "No MCP servers configured"]
         case "hermes kanban list --help":
             return ["code": 0, "stdout": "list --json"]
-        case "hermes kanban boards list --help":
-            return ["code": 0, "stdout": "List all boards\n--json\n--all"]
-        case "hermes kanban boards create --help":
-            return ["code": 0, "stdout": "create slug --name --description --switch"]
+        case HermesCapabilityService.kanbanHelpScript:
+            return [
+                "code": 0,
+                "stdout": """
+                @@KANBAN boards_list 0 list --json @@END
+                @@KANBAN boards_create 0 slug --name @@END
+                @@KANBAN complete 0 task_id --summary @@END
+                @@KANBAN create 0 title --json @@END
+                @@KANBAN comment 0 @@END
+                """,
+            ]
         case "hermes kanban boards switch --help":
             return ["code": 0, "stdout": "switch slug\nslug"]
         default:
