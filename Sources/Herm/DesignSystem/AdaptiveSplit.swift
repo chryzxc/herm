@@ -10,6 +10,8 @@ struct AdaptiveSplit<Primary: View, Secondary: View>: View {
     var primaryIdealWidth: CGFloat? = nil
     var primaryMaxWidth: CGFloat? = nil
     var secondaryMinWidth: CGFloat = 0
+    /// Preferred width on first opening the wide split. The divider remains adjustable.
+    var secondaryIdealWidth: CGFloat? = nil
     var alwaysSplitWhenWide = false
     /// Wide layouts only: the sidebar toggle hid the primary column.
     var hidesPrimary = false
@@ -35,7 +37,8 @@ struct AdaptiveSplit<Primary: View, Secondary: View>: View {
                     }
                     secondary.frame(maxWidth: .infinity, maxHeight: .infinity)
                 },
-                initialLeadingWidth: primaryIdealWidth ?? max(primaryMinWidth, 390),
+                initialLeadingWidth: secondaryIdealWidth.map { geo.size.width - $0 }
+                    ?? primaryIdealWidth ?? max(primaryMinWidth, 390),
                 minimumLeadingWidth: primaryMinWidth,
                 maximumLeadingWidth: primaryMaxWidth,
                 minimumTrailingWidth: secondaryMinWidth,

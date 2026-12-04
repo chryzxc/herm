@@ -267,6 +267,10 @@ final class HermesCapabilityService {
                 // before the long tail of optional shell integrations so the
                 // bounded capability pass cannot time out before reaching it.
                 ("kanban", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban list --help"]),
+                // Every other Kanban command is probed in one parallel shell call. Run one by one, their
+                // 1.5s starts pushed the action capabilities past the sweep's timeout, so a working
+                // Hermes showed "No actions available" and a disabled New task.
+                ("kanbanHelp", HermesFeatureIDs.ID.shellExec, ["command": Self.kanbanHelpScript]),
                 ("profiles", HermesFeatureIDs.ID.profilesList, ["limit": 100]),
                 ("scheduling", HermesFeatureIDs.ID.cronManage, ["action": "list"]),
                 ("projects", HermesFeatureIDs.ID.projectsTree, [:]), ("tools", HermesFeatureIDs.ID.toolsList, [:]),
@@ -277,26 +281,6 @@ final class HermesCapabilityService {
                 ("email", HermesFeatureIDs.ID.shellExec, ["command": "himalaya --version"]),
                 ("messaging", HermesFeatureIDs.ID.shellExec, ["command": "imsg --version"]),
                 ("mcp", HermesFeatureIDs.ID.shellExec, ["command": "hermes mcp list"]),
-                ("kanbanDetails", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban show --help"]),
-                ("kanbanRuns", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban runs --help"]),
-                ("kanbanStats", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban stats --help"]),
-                ("kanbanAssignees", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban assignees --help"]),
-                ("kanbanBoards", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban boards list --help"]),
-                (
-                    "kanbanBoardCreate", HermesFeatureIDs.ID.shellExec,
-                    ["command": "hermes kanban boards create --help"]
-                ),
-                ("kanbanCreate", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban create --help"]),
-                ("kanbanComplete", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban complete --help"]),
-                ("kanbanBlock", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban block --help"]),
-                ("kanbanUnblock", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban unblock --help"]),
-                ("kanbanArchive", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban archive --help"]),
-                ("kanbanComment", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban comment --help"]),
-                ("kanbanSchedule", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban schedule --help"]),
-                ("kanbanAssign", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban assign --help"]),
-                ("kanbanReassign", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban reassign --help"]),
-                ("kanbanPromote", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban promote --help"]),
-                ("kanbanReclaim", HermesFeatureIDs.ID.shellExec, ["command": "hermes kanban reclaim --help"]),
                 ("cronRunNow", HermesFeatureIDs.ID.shellExec, ["command": "hermes cron run --help"]),
                 ("cronEdit", HermesFeatureIDs.ID.shellExec, ["command": "hermes cron edit --help"]),
                 ("mcpTest", HermesFeatureIDs.ID.shellExec, ["command": "hermes mcp test --help"]),
@@ -330,27 +314,28 @@ final class HermesCapabilityService {
         let versionResult = results["version"] ?? nil
         let skillsResult = results["skills"] ?? nil
         let kanbanResult = results["kanban"] ?? nil
+        let kanbanHelp = Self.parseKanbanHelp(results["kanbanHelp"] ?? nil)
+        let kanbanDetails = kanbanHelp["show"]
+        let kanbanRuns = kanbanHelp["runs"]
+        let kanbanStats = kanbanHelp["stats"]
+        let kanbanAssignees = kanbanHelp["assignees"]
+        let kanbanBoards = kanbanHelp["boards_list"]
+        let kanbanBoardCreate = kanbanHelp["boards_create"]
+        let kanbanCreate = kanbanHelp["create"]
+        let kanbanComplete = kanbanHelp["complete"]
+        let kanbanBlock = kanbanHelp["block"]
+        let kanbanUnblock = kanbanHelp["unblock"]
+        let kanbanArchive = kanbanHelp["archive"]
+        let kanbanComment = kanbanHelp["comment"]
+        let kanbanSchedule = kanbanHelp["schedule"]
+        let kanbanAssign = kanbanHelp["assign"]
+        let kanbanReassign = kanbanHelp["reassign"]
+        let kanbanPromote = kanbanHelp["promote"]
+        let kanbanReclaim = kanbanHelp["reclaim"]
         let notesResult = results["notes"] ?? nil
         let emailResult = results["email"] ?? nil
         let imessageResult = results["messaging"] ?? nil
         let mcpResult = results["mcp"] ?? nil
-        let kanbanDetails = results["kanbanDetails"] ?? nil
-        let kanbanRuns = results["kanbanRuns"] ?? nil
-        let kanbanStats = results["kanbanStats"] ?? nil
-        let kanbanAssignees = results["kanbanAssignees"] ?? nil
-        let kanbanBoards = results["kanbanBoards"] ?? nil
-        let kanbanBoardCreate = results["kanbanBoardCreate"] ?? nil
-        let kanbanCreate = results["kanbanCreate"] ?? nil
-        let kanbanComplete = results["kanbanComplete"] ?? nil
-        let kanbanBlock = results["kanbanBlock"] ?? nil
-        let kanbanUnblock = results["kanbanUnblock"] ?? nil
-        let kanbanArchive = results["kanbanArchive"] ?? nil
-        let kanbanComment = results["kanbanComment"] ?? nil
-        let kanbanSchedule = results["kanbanSchedule"] ?? nil
-        let kanbanAssign = results["kanbanAssign"] ?? nil
-        let kanbanReassign = results["kanbanReassign"] ?? nil
-        let kanbanPromote = results["kanbanPromote"] ?? nil
-        let kanbanReclaim = results["kanbanReclaim"] ?? nil
         let cronRunNow = results["cronRunNow"] ?? nil
         let cronEdit = results["cronEdit"] ?? nil
         let mcpTest = results["mcpTest"] ?? nil
@@ -591,23 +576,34 @@ final class HermesCapabilityService {
             cliCapability(
                 id: HermesFeatureIDs.ID.kanbanCreate.rawValue, title: "Create Kanban task", commandResult: kanbanCreate,
                 recovery: "This Hermes version does not expose Kanban task creation.", access: .confirmedMutation,
-                requiredHelpTerms: ["title"]),
+                requiredHelpTerms: ["title", "--json"]),
+            cliCapability(
+                id: HermesFeatureIDs.ID.kanbanBoardArgument.rawValue, title: "Choose Kanban board",
+                commandResult: kanbanHelp["root"], recovery: "This Hermes version cannot pin the Kanban board.",
+                access: .confirmedMutation, requiredHelpTerms: ["--board"]),
+            kanbanCreateCapability(.kanbanCreateBody, "Task description", kanbanCreate, ["--body"]),
+            kanbanCreateCapability(.kanbanCreateProject, "Task project", kanbanCreate, ["--project"]),
+            kanbanCreateCapability(.kanbanCreateParent, "Parent task", kanbanCreate, ["--parent"]),
+            kanbanCreateCapability(.kanbanCreateAssignee, "Task assignee", kanbanCreate, ["--assignee"]),
+            kanbanCreateCapability(.kanbanCreateIdempotency, "Task retry key", kanbanCreate, ["--idempotency-key"]),
+            kanbanCreateCapability(
+                .kanbanCreatePark, "Park new task", kanbanCreate, ["--initial-status", "blocked", "--created-by"]),
             cliCapability(
                 id: HermesFeatureIDs.ID.kanbanComplete.rawValue, title: "Complete Kanban task",
                 commandResult: kanbanComplete, recovery: "This Hermes version does not expose Kanban completion.",
-                access: .confirmedMutation, requiredHelpTerms: ["task"]),
+                access: .confirmedMutation, requiredHelpTerms: ["task_id", "--summary"]),
             cliCapability(
                 id: HermesFeatureIDs.ID.kanbanBlock.rawValue, title: "Block Kanban task", commandResult: kanbanBlock,
                 recovery: "This Hermes version does not expose Kanban blocking.", access: .confirmedMutation,
-                requiredHelpTerms: ["task"]),
+                requiredHelpTerms: ["task_id", "reason"]),
             cliCapability(
                 id: HermesFeatureIDs.ID.kanbanUnblock.rawValue, title: "Unblock Kanban task",
                 commandResult: kanbanUnblock, recovery: "This Hermes version does not expose Kanban unblocking.",
-                access: .confirmedMutation, requiredHelpTerms: ["task"]),
+                access: .confirmedMutation, requiredHelpTerms: ["task_id", "--reason"]),
             cliCapability(
                 id: HermesFeatureIDs.ID.kanbanArchive.rawValue, title: "Archive Kanban task",
                 commandResult: kanbanArchive, recovery: "This Hermes version does not expose Kanban archiving.",
-                access: .confirmedMutation, requiredHelpTerms: ["task"]),
+                access: .confirmedMutation, requiredHelpTerms: ["task_id"]),
             cliCapability(
                 id: HermesFeatureIDs.ID.kanbanComment.rawValue, title: "Comment on Kanban task",
                 commandResult: kanbanComment, recovery: "This Hermes version does not expose Kanban comments.",
@@ -623,6 +619,10 @@ final class HermesCapabilityService {
             cliCapability(
                 id: HermesFeatureIDs.ID.kanbanReassign.rawValue, title: "Reassign Kanban task",
                 commandResult: kanbanReassign, recovery: "This Hermes version does not expose Kanban reassignment.",
+                access: .confirmedMutation, requiredHelpTerms: ["task_id", "profile"]),
+            cliCapability(
+                id: HermesFeatureIDs.ID.kanbanReassignReclaim.rawValue, title: "Reassign and reclaim Kanban task",
+                commandResult: kanbanReassign, recovery: "This Hermes version cannot reclaim on reassignment.",
                 access: .confirmedMutation, requiredHelpTerms: ["task_id", "profile", "--reclaim"]),
             cliCapability(
                 id: HermesFeatureIDs.ID.kanbanPromote.rawValue, title: "Promote Kanban task",
@@ -799,6 +799,15 @@ final class HermesCapabilityService {
         ).isAvailable
     }
 
+    private func kanbanCreateCapability(
+        _ id: HermesFeatureIDs.ID, _ title: String, _ result: [String: Any]?, _ terms: [String]
+    ) -> CapabilityState {
+        cliCapability(
+            id: id.rawValue, title: title, commandResult: result,
+            recovery: "This Hermes version does not support this task creation option.",
+            access: .confirmedMutation, requiredHelpTerms: ["title", "--json"] + terms)
+    }
+
     private func cliCapability(
         id: String,
         title: String,
@@ -808,9 +817,12 @@ final class HermesCapabilityService {
         requiredHelpTerms: [String] = []
     ) -> CapabilityState {
         let help = (commandResult?["stdout"] as? String)?.lowercased() ?? ""
+        let tokens = commandResult?["helpTokens"] as? Set<String>
         let available =
             Self.shellResultSucceeded(commandResult)
-            && requiredHelpTerms.allSatisfy { help.contains($0.lowercased()) }
+            && requiredHelpTerms.allSatisfy { term in
+                tokens?.contains(term.lowercased()) ?? help.contains(term.lowercased())
+            }
         return CapabilityState(
             id: id,
             title: title,
@@ -867,6 +879,68 @@ final class HermesCapabilityService {
             probeState: state.isAvailable ? .verified : state.probeState,
             isStale: state.isStale
         )
+    }
+
+    private static let kanbanHelpCommands: [(key: String, args: String, terms: String)] = [
+        ("root", "", "--board"), ("show", "show", "task_id --json"), ("runs", "runs", "task_id --json"),
+        ("stats", "stats", "--json"), ("assignees", "assignees", "--json"),
+        ("boards_list", "boards list", "list --json"), ("boards_create", "boards create", "slug --name"),
+        (
+            "create", "create",
+            "title --json --body --project --parent --assignee --idempotency-key --initial-status blocked --created-by"
+        ),
+        ("complete", "complete", "task_id --summary"), ("block", "block", "task_id reason"),
+        ("unblock", "unblock", "task_id --reason"), ("archive", "archive", "task_id"),
+        ("comment", "comment", "task_id text"), ("schedule", "schedule", "task_id reason"),
+        ("assign", "assign", "task_id profile"), ("reassign", "reassign", "task_id profile --reclaim"),
+        ("promote", "promote", "task_id reason"), ("reclaim", "reclaim", "task_id --reason"),
+    ]
+
+    static let kanbanHelpScript: String = {
+        let starts = kanbanHelpCommands.map { "r \($0.key) '\($0.terms)' \($0.args);" }.joined(separator: " ")
+        let keys = kanbanHelpCommands.map(\.key).joined(separator: " ")
+        return #"""
+            d=$(mktemp -d) || exit 1
+            trap 'rm -rf "$d"' EXIT
+            r() { k=$1; t=$2; shift; (
+                h=$(hermes kanban "$@" --help 2>&1); rc=$?
+                printf '@@KANBAN %s %s' "$k" "$rc" >"$d/$k"
+                printf '%s\n' "$h" | awk -v terms="$t" '
+                    { n=split(tolower($0), a, /[^a-z0-9_-]+/); for(i=1;i<=n;i++) seen[a[i]]=1 }
+                    END { n=split(terms, a, " "); for(i=1;i<=n;i++) if(seen[a[i]]) printf " %s", a[i] }
+                ' >>"$d/$k" || exit 1
+                printf ' @@END\n' >>"$d/$k"
+            ) & }
+            \#(starts) wait; for k in \#(keys); do cat "$d/$k" || exit 1; done
+            """#
+    }()
+
+    /// Splits the parallel help probe into one shell-style result per command. A command that never
+    /// reported, or a probe that failed, yields no entry, so its capability stays unavailable.
+    static func parseKanbanHelp(_ result: [String: Any]?) -> [String: [String: Any]] {
+        guard shellResultSucceeded(result), let output = result?["stdout"] as? String else { return [:] }
+        guard output.utf8.count < 4096 else { return [:] }
+        let expected = Dictionary(
+            uniqueKeysWithValues: kanbanHelpCommands.map {
+                ($0.key, Set($0.terms.split(separator: " ").map(String.init)))
+            })
+        var sections: [String: [String: Any]] = [:]
+        var seen: Set<String> = []
+        for line in output.split(separator: "\n") {
+            let fields = line.split(separator: " ").map(String.init)
+            guard fields.count >= 2, fields[0] == "@@KANBAN", let allowed = expected[fields[1]] else { continue }
+            let key = fields[1]
+            guard seen.insert(key).inserted else {
+                sections.removeValue(forKey: key)
+                continue
+            }
+            guard fields.count >= 4, fields[2] == "0", fields.last == "@@END" else { continue }
+            let terms = fields.dropFirst(3).dropLast()
+            let tokens = Set(terms)
+            guard tokens.count == terms.count, tokens.isSubset(of: allowed) else { continue }
+            sections[key] = ["code": 0, "helpTokens": tokens]
+        }
+        return sections
     }
 
     static func shellResultSucceeded(_ result: [String: Any]?) -> Bool {

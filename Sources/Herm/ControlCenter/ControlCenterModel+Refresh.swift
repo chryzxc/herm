@@ -63,6 +63,8 @@ extension ControlCenterModel {
             isSearching = false
             kanbanTasks = []
             globalKanbanTasks = []
+            taskLinks.reset()
+            isCreatingKanbanTask = false
             globalKanbanIsCurrent = false
             requestedKanbanTask = nil
             sessionKanbanTasks = []
@@ -214,6 +216,7 @@ extension ControlCenterModel {
         let next = normalized?.isEmpty == false ? normalized : nil
         let nextUnavailable = next == nil
         guard projectProfileID != next || projectProfileScopeUnavailable != nextUnavailable else { return }
+        taskReviewProfileGeneration = UUID()
         providerQuotaGeneration = UUID()
         if projectionRefreshStates["provider.quota"]?.isRefreshing == true {
             recordProjectionFailure("provider.quota", error: "Quota read was interrupted by a profile change.")

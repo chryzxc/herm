@@ -77,6 +77,8 @@ struct DockDrawOnIcon: View {
 
 /// Icon-and-text control content with a fixed 16pt icon that inherits the label's ink.
 struct DockIconLabel: View {
+    static let iconSize: CGFloat = 16
+
     let title: String
     let icon: Ph
     var iconColor: Color?
@@ -88,8 +90,8 @@ struct DockIconLabel: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
-            DockIcon(icon, size: 16, color: iconColor)
+        HStack(spacing: DockSpacing.tight) {
+            DockIcon(icon, size: Self.iconSize, color: iconColor)
             Text(title)
         }
     }

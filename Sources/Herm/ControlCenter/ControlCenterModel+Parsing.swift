@@ -927,7 +927,10 @@ extension ControlCenterModel {
             providerOverride: base.providerOverride,
             skills: base.skills,
             workflowTemplateID: base.workflowTemplateID,
-            workspacePath: base.workspacePath
+            workspacePath: base.workspacePath,
+            projectID: base.projectID,
+            createdAt: base.createdAt,
+            parentCount: base.parentCount
         )
     }
 
@@ -960,8 +963,17 @@ extension ControlCenterModel {
                 ?? (row["provider"] as? String),
             skills: kanbanStringList(row["skills"]),
             workflowTemplateID: (row["workflow_template_id"] as? String) ?? (row["workflowTemplateID"] as? String),
-            workspacePath: row["workspace_path"] as? String
+            workspacePath: row["workspace_path"] as? String,
+            projectID: nonEmptyKanbanString(row["project_id"] ?? row["projectID"]),
+            createdAt: activityDate(row["created_at"] ?? row["createdAt"]),
+            parentCount: ((row["link_counts"] as? [String: Any])?["parents"] as? Int).flatMap { $0 >= 0 ? $0 : nil }
         )
+    }
+
+    nonisolated private static func nonEmptyKanbanString(_ value: Any?) -> String? {
+        guard let string = value as? String else { return nil }
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     static func parseLatestKanbanEvent(_ value: Any?) -> (kind: String?, note: String?, date: Date?) {
@@ -991,13 +1003,79 @@ extension ControlCenterModel {
         return tasks.filter { $0.sessionID.map(ids.contains) ?? observedIDs.contains($0.id) }
     }
 
+    struct TasksDetailEvidence {
+        let parents: [String]
+        let parkEpisode: String?
+        let assignee: String?
+        let parkEvidenceAvailable: Bool
+    }
+
+    static func tasksDetailEvidence(_ response: [String: Any], for key: KanbanTaskIdentity) -> TasksDetailEvidence? {
+        guard let board = key.boardSlug, let task = response["task"] as? [String: Any],
+            task["id"] as? String == key.taskID, let status = task["status"] as? String,
+            ["triage", "todo", "ready", "running", "blocked", "scheduled", "review", "done", "archived"].contains(
+                status),
+            [response, task].allSatisfy({ row in
+                ["board_slug", "board"].allSatisfy { row[$0] == nil || row[$0] as? String == board }
+            }),
+            let links = response["links"] as? [String: Any], let parents = links["parents"] as? [String],
+            parents.allSatisfy({ !$0.isEmpty })
+        else { return nil }
+        let availableEvents = response["events"] as? [[String: Any]]
+        let owner = task["assignee"]
+        let validEvents =
+            availableEvents?.allSatisfy {
+                guard $0["id"] is Int, let kind = $0["kind"] as? String else { return false }
+                return !["blocked", "scheduled"].contains(kind) || $0["payload"] is [String: Any]
+            } == true
+        let events = availableEvents ?? []
+        let transition = events.compactMap { row -> (Int, String, [String: Any])? in
+            guard let id = row["id"] as? Int, let kind = row["kind"] as? String,
+                !["assigned", "comment", "commented", "linked", "unlinked"].contains(kind)
+            else { return nil }
+            return (id, kind, row["payload"] as? [String: Any] ?? [:])
+        }.max { $0.0 < $1.0 }
+        let classified =
+            transition.map { _, kind, payload in
+                kind == status && (payload["reason"] is String || payload["reason"] is NSNull)
+                    && (status != "blocked" || payload["reason"] as? String != "initial_status"
+                        || (payload["status"] as? String == "blocked" && payload["actor"] is String
+                            && task["created_by"] is String))
+            } ?? false
+        let parkEvidenceAvailable =
+            status != "blocked" && status != "scheduled"
+            || (validEvents && classified && (owner is NSNull || nonEmptyKanbanString(owner) != nil))
+        var episode: String?
+        if let (id, kind, payload) = transition {
+            if status == "blocked", kind == "blocked", task["created_by"] as? String == Self.tasksCreator,
+                payload["reason"] as? String == "initial_status", payload["status"] as? String == "blocked",
+                payload["actor"] as? String == Self.tasksCreator
+            {
+                episode = "blocked:\(id)"
+            }
+            if status == "scheduled", kind == "scheduled", payload["reason"] as? String == Self.parkedTaskReason {
+                episode = "scheduled:\(id)"
+            }
+        }
+        let assignee = nonEmptyKanbanString(task["assignee"])
+        if task["assignee"] == nil || (assignee == nil && !(task["assignee"] is NSNull)) { episode = nil }
+        return TasksDetailEvidence(
+            parents: parents, parkEpisode: episode, assignee: assignee, parkEvidenceAvailable: parkEvidenceAvailable)
+    }
+
     static func parseKanbanTaskDetail(_ output: String, fallback: KanbanTaskSummary, boardSlug: String? = nil)
         -> KanbanTaskDetail?
     {
         guard let data = output.data(using: .utf8),
-            let value = try? JSONSerialization.jsonObject(with: data),
-            let source = kanbanTaskDetailRow(from: value)
+            let value = try? JSONSerialization.jsonObject(with: data)
         else { return nil }
+        return parseKanbanTaskDetail(value, fallback: fallback, boardSlug: boardSlug)
+    }
+
+    static func parseKanbanTaskDetail(_ value: Any, fallback: KanbanTaskSummary, boardSlug: String?)
+        -> KanbanTaskDetail?
+    {
+        guard let source = kanbanTaskDetailRow(from: value) else { return nil }
         guard let id = (source["id"] as? String) ?? (source["task_id"] as? String) else { return nil }
         let resolvedBoardSlug = boardSlug ?? fallback.boardSlug
         var detail = KanbanTaskDetail(
@@ -1018,6 +1096,9 @@ extension ControlCenterModel {
         // arrive inline on the task row from relay transports.
         let history = kanbanShowEnvelope(from: value) ?? source
         detail.latestSummary = Self.nonEmpty(history["latest_summary"] as? String)
+        detail.handoff = KanbanHandoff.parse(
+            task: source, history: history,
+            identity: KanbanTaskIdentity(boardSlug: resolvedBoardSlug, taskID: fallback.id))
         detail.result = Self.nonEmpty(source["result"] as? String)
         detail.lastFailureError = Self.nonEmpty(source["last_failure_error"] as? String)
         detail.skills = kanbanStringList(source["skills"])
@@ -1034,11 +1115,12 @@ extension ControlCenterModel {
         detail.parents = kanbanStringList(history["parents"])
         detail.children = kanbanStringList(history["children"])
         detail.comments = ((history["comments"] as? [[String: Any]]) ?? []).enumerated().compactMap { index, row in
-            guard let body = Self.nonEmpty(row["body"] as? String) else { return nil }
+            guard let body = row["body"] as? String, Self.nonEmpty(body) != nil else { return nil }
+            let rawAuthor = (row["author"] as? String) ?? ""
             let createdAt = activityDate(row["created_at"])
             return KanbanCommentSummary(
                 id: Self.stringValue(row["id"]) ?? "comment-\(index)",
-                author: Self.nonEmpty(row["author"] as? String) ?? "Unknown",
+                author: Self.nonEmpty(rawAuthor) == nil ? "Unknown" : rawAuthor,
                 body: body,
                 createdAt: createdAt
             )

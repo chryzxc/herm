@@ -428,9 +428,9 @@ enum RepositoryService {
         -> RepositorySnapshot
     {
         let normalizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
+        async let directory = gitDirectory(path: normalizedPath)
         if existingChanges?.error != nil || existingChanges == nil {
-            let branchResult = await runGit(path: normalizedPath, arguments: ["branch", "--show-current"])
-            guard branchResult.exitCode == 0 else {
+            guard await directory != nil else {
                 return RepositorySnapshot(
                     path: normalizedPath, branch: "Not a Git repository", changedFiles: 0, latestCommit: "",
                     isGitRepository: false)
@@ -441,14 +441,14 @@ enum RepositoryService {
             path: normalizedPath, arguments: ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
         async let worktrees = runGit(path: normalizedPath, arguments: ["worktree", "list", "--porcelain"])
         async let stashes = runGit(path: normalizedPath, arguments: ["stash", "list"])
-        async let operation = operationState(path: normalizedPath)
+
         let result: RepositoryChangeSnapshot
         if let existingChanges { result = existingChanges } else { result = await changeSnapshot(path: normalizedPath) }
         let commitResult = await commit
         let upstreamResult = await upstream
         let worktreeResult = await worktrees
         let stashResult = await stashes
-        let currentOperation = await operation
+        let currentOperation = await directory.flatMap(operationState)
         let counts = upstreamCounts(upstreamResult)
         return RepositorySnapshot(
             path: normalizedPath,
@@ -1326,15 +1326,19 @@ enum RepositoryService {
         return (ahead, behind)
     }
 
-    private static func operationState(path: String) async -> String? {
+    /// Linked worktrees keep operation markers in their own Git directory.
+    private static func gitDirectory(path: String) async -> URL? {
+        let result = await runGit(path: path, arguments: ["rev-parse", "--absolute-git-dir"], trimOutput: false)
+        guard result.exitCode == 0, result.output.hasSuffix("\n") else { return nil }
+        return URL(fileURLWithPath: String(result.output.dropLast()), isDirectory: true)
+    }
+
+    private static func operationState(in directory: URL) -> String? {
         for (file, name) in [
             ("MERGE_HEAD", "Merge"), ("CHERRY_PICK_HEAD", "Cherry-pick"), ("REVERT_HEAD", "Revert"),
             ("rebase-merge", "Rebase"), ("rebase-apply", "Rebase"),
         ] {
-            let result = await runGit(path: path, arguments: ["rev-parse", "--git-path", file])
-            guard result.exitCode == 0, !result.output.isEmpty else { continue }
-            let resolved = URL(fileURLWithPath: path).appendingPathComponent(result.output).path
-            if FileManager.default.fileExists(atPath: resolved) { return name }
+            if FileManager.default.fileExists(atPath: directory.appendingPathComponent(file).path) { return name }
         }
         return nil
     }
@@ -1424,7 +1428,8 @@ enum RepositoryService {
 
     static func runGit(
         path: String, arguments: [String], trimOutput: Bool = true,
-        timeout: TimeInterval = 120, maxOutputBytes: Int = 2 * 1_024 * 1_024
+        timeout: TimeInterval = 120, maxOutputBytes: Int = 2 * 1_024 * 1_024,
+        pinnedReview: Bool = false
     ) async -> (output: String, exitCode: Int32) {
         guard !Task.isCancelled else { return ("", 1) }
         let cancellation = HermesLocalProcessCancellation()
@@ -1438,8 +1443,17 @@ enum RepositoryService {
                     defer { try? FileManager.default.removeItem(at: root) }
                     var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
                     environment["GIT_TERMINAL_PROMPT"] = "0"
+                    if pinnedReview {
+                        environment["GIT_NO_REPLACE_OBJECTS"] = "1"
+                        environment["GIT_NO_LAZY_FETCH"] = "1"
+                        environment["GIT_OPTIONAL_LOCKS"] = "0"
+                        // Also disallow every transport on versions predating GIT_NO_LAZY_FETCH.
+                        environment["GIT_ALLOW_PROTOCOL"] = ""
+                    }
+                    let options = pinnedReview ? ["--literal-pathspecs"] : []
                     let result = try HermesLocalProcess.run(
-                        "/usr/bin/git", arguments: ["-C", path] + arguments, environment: environment, root: root,
+                        "/usr/bin/git", arguments: options + ["-C", path] + arguments, environment: environment,
+                        root: root,
                         deadline: .now.addingTimeInterval(timeout), maxBytes: maxOutputBytes * 2,
                         cancellation: cancellation, maxOutputBytes: maxOutputBytes)
                     let raw = String(decoding: result.data, as: UTF8.self)

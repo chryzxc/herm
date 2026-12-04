@@ -39,10 +39,84 @@ struct RepositoryComparison {
     let partial: Bool
     var renameSources: [String: String] = [:]
     var blameSources: (old: RepositoryBlameSource?, new: RepositoryBlameSource?)?
+    var pinnedWorktree: String?
     var identity: String { revision + ":" + fingerprint + ":" + arguments.joined(separator: " ") }
 }
 
 enum RepositoryComparisonService {
+    static func loadPinned(project: String, workspace: String, range: TaskReviewRange) async throws
+        -> RepositoryComparison
+    {
+        let path = try await verifyPinnedWorktree(project: project, workspace: workspace)
+        for commit in [range.base, range.head] {
+            let type = await RepositoryService.runGit(
+                path: path, arguments: ["cat-file", "-t", commit], timeout: 10, pinnedReview: true)
+            guard type.exitCode == 0, type.output == "commit" else {
+                throw QuickDraftError.message("A submitted commit isn't available locally. No fetch was performed.")
+            }
+        }
+        let arguments = [
+            "diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--no-color", "--no-relative",
+            "--submodule=short", "--ignore-submodules=none", range.base, range.head,
+        ]
+        let list = await RepositoryService.runGit(
+            path: path, arguments: arguments + ["--name-status", "-z", "--"], trimOutput: false,
+            timeout: 30, pinnedReview: true)
+        guard list.exitCode == 0, list.output.isEmpty || list.output.hasSuffix("\0") else {
+            throw QuickDraftError.message("The submitted comparison couldn't be loaded locally.")
+        }
+        let changes = namedChanges(list.output)
+        let paths = Array(Set(changes.paths)).sorted()
+        let fields = list.output.split(separator: "\0", omittingEmptySubsequences: false)
+        let omitted = fields.count != paths.count * 2 + changes.renames.count + 1
+        let revision = range.base + ".." + range.head
+        return RepositoryComparison(
+            title: "Submitted revision", revision: revision, files: Array(paths.prefix(200)), arguments: arguments,
+            fingerprint: revision, partial: omitted || paths.count > 200,
+            renameSources: changes.renames, pinnedWorktree: path)
+    }
+
+    private static func verifyPinnedWorktree(project: String, workspace: String) async throws -> String {
+        let unavailable = QuickDraftError.message("The task workspace isn't a registered worktree of this project.")
+        guard project.hasPrefix("/"), workspace.hasPrefix("/") else { throw unavailable }
+        let root = pinnedPath(project)
+        let path = pinnedPath(workspace)
+        let list = await RepositoryService.runGit(
+            path: root, arguments: ["worktree", "list", "--porcelain", "-z"], trimOutput: false,
+            timeout: 10, pinnedReview: true)
+        let worktrees = list.output.split(separator: "\0").compactMap { field -> String? in
+            guard field.hasPrefix("worktree /") else { return nil }
+            return pinnedPath(String(field.dropFirst("worktree ".count)))
+        }
+        guard list.exitCode == 0, list.output.hasSuffix("\0\0"), worktrees.contains(root), worktrees.contains(path)
+        else { throw unavailable }
+        let commonDirectory = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+        async let source = RepositoryService.runGit(
+            path: root, arguments: commonDirectory, timeout: 10, pinnedReview: true)
+        async let target = RepositoryService.runGit(
+            path: path, arguments: commonDirectory, timeout: 10, pinnedReview: true)
+        let (a, b) = await (source, target)
+        guard a.exitCode == 0, b.exitCode == 0, a.output.hasPrefix("/"), b.output.hasPrefix("/"),
+            pinnedPath(a.output) == pinnedPath(b.output)
+        else { throw unavailable }
+        return path
+    }
+
+    private static func pinnedPath(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    static func lastReviewRange(_ route: TaskReviewRoute, priorHead: String) async -> TaskReviewRange? {
+        guard let range = TaskReviewRange(base: priorHead, head: route.evidence.range.head),
+            let path = try? await verifyPinnedWorktree(
+                project: route.projectPath, workspace: route.evidence.workspacePath)
+        else { return nil }
+        let result = await RepositoryService.runGit(
+            path: path, arguments: ["merge-base", "--is-ancestor", range.base, range.head],
+            timeout: 10, pinnedReview: true)
+        return result.exitCode == 0 ? range : nil
+    }
+
     static func blame(path: String, file: String, comparison: RepositoryComparison, document: DiffDocument)
         async -> DiffBlame
     {
@@ -181,10 +255,16 @@ enum RepositoryComparisonService {
         guard RepositoryService.isSafeRelativePath(file) else {
             throw QuickDraftError.message("Invalid repository-relative file.")
         }
+        if let worktree = comparison.pinnedWorktree {
+            guard pinnedPath(path) == worktree, comparison.files.contains(file) else {
+                throw QuickDraftError.message("This file isn't in the submitted comparison.")
+            }
+        }
         let result = await RepositoryService.runGit(
             path: path,
             arguments: comparison.arguments + ["--unified=3", "--"]
-                + [comparison.renameSources[file], file].compactMap { $0 }, trimOutput: false)
+                + [comparison.renameSources[file], file].compactMap { $0 }, trimOutput: false,
+            pinnedReview: comparison.pinnedWorktree != nil)
         guard result.exitCode == 0 else { throw QuickDraftError.message("The file comparison could not be read.") }
         var output = result.output
         if output.isEmpty, comparison.title == RepositoryComparison.Scope.working.rawValue {

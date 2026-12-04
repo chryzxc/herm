@@ -2,7 +2,7 @@ import Foundation
 
 /// Local navigation preferences, shared by floating and window presentations.
 enum DockRailDestination: String, CaseIterable, Identifiable {
-    case kanban, github, automations, calendar, integrations, artifacts, office, usage, quota, bots
+    case tasks, kanban, github, automations, calendar, integrations, artifacts, office, usage, quota, bots
 
     static let pinsKey = "herm.navigation.pinnedDestinations.v1"
     static let defaultPins = "automations,calendar"
@@ -10,6 +10,7 @@ enum DockRailDestination: String, CaseIterable, Identifiable {
 
     var tab: ControlTab? {
         switch self {
+        case .tasks: .tasks
         case .kanban: .kanban
         case .calendar: .calendar
         case .automations: .automations

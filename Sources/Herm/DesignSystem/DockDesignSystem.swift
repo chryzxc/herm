@@ -311,6 +311,9 @@ struct DockNavRow: View {
     let icon: Ph
     let isSelected: Bool
     var showsUpdateBadge = false
+    /// Category ink for the icon (for example, a project's identity color). Inverted selection
+    /// still wins so the icon stays readable on the solid fill.
+    var iconTint: Color? = nil
     let style: DockThemePalette
     let action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -325,7 +328,7 @@ struct DockNavRow: View {
                     icon, size: 15, weight: isSelected ? .fill : .regular,
                     color: inverted
                         ? style.background
-                        : isSelected || isHovering ? style.primaryText : style.secondaryText
+                        : iconTint ?? (isSelected || isHovering ? style.primaryText : style.secondaryText)
                 )
                 .scaleEffect(isSelected ? 1.08 : 1)
                 .frame(width: 18)

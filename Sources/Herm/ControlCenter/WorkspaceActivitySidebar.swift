@@ -43,6 +43,7 @@ struct WorkspaceActivitySidebar: View {
     var onOpenArtifacts: () -> Void = {}
     var onRestartDock: () -> Void = {}
     /// The host can route the exact project row to its owning conversation.
+    let onSessionOpened: (String) -> Void
     let onOpenProjectConversation: ((SessionSummary) -> Void)?
     /// Settings › Bots hands its chat buttons back to the host's Bots page.
     var onOpenBotChat: (BotSummary) -> Void = { _ in }
@@ -146,6 +147,10 @@ struct WorkspaceActivitySidebar: View {
     @State var kanbanChangeRequest: KanbanChangeRequest?
     @State var isShowingKanbanChangeConfirmation = false
     @State var selectedKanbanTask: KanbanTaskSummary?
+    @State var receiptSelectedTask: KanbanTaskIdentity?
+    @State var taskScope: TaskScope = .all
+    @State var taskReviewRoute: TaskReviewRoute?
+    @State var isShowingTaskComposer = false
     @State var kanbanInspectorTab: KanbanInspectorTab = .overview
     @State var kanbanMutationRequest: KanbanMutationRequest?
     @State var cronEditJob: CronSummary?
@@ -201,6 +206,32 @@ struct WorkspaceActivitySidebar: View {
     @State var isShowingProjectCreationConfirmation = false
     @State var projectsDisplayLimit = WorkspaceActivitySidebar.projectsPageSize
     @StateObject var commandCenterPreferences = CommandCenterPreferencesStore()
+    @StateObject var taskSources = TaskSourceModel()
+    struct SourcePlanKey: Hashable {
+        let binding: UInt64
+        let profile: String?
+        let itemID: String
+        let githubItemID: Int?
+    }
+
+    struct SourcePlanIntent {
+        let item: TaskSourceItem
+        let projectID: String?
+        let assignee: String?
+
+        func unavailableReason(projects: Set<String>, bots: Set<String>) -> String? {
+            if let projectID, !projects.contains(projectID) { return "The original project is unavailable." }
+            if let assignee, !bots.contains(assignee) { return "The original Bot is unavailable." }
+            return nil
+        }
+    }
+
+    @State var pendingSourcePlans: [SourcePlanKey: SourcePlanIntent] = [:]
+    @AppStorage(TaskSourcePreferences.storageKey) var disabledTaskSourcesRaw = ""
+    @AppStorage(TaskSuggestionMemory.hiddenKey) var hiddenTaskSuggestionsRaw = ""
+    @AppStorage(TaskSuggestionMemory.seenKey) var seenTaskSuggestionsRaw = ""
+    @State var isShowingTaskSources = false
+
     @AppStorage(DockPanel.hideFromScreenSharingKey) var hidesFromScreenSharing = false
     @AppStorage(OnDeviceAssist.explainApprovalsKey) var explainsApprovalsOnDevice = false
     @AppStorage(OnDeviceAssist.summarizeRepliesKey) var summarizesRepliesOnDevice = false
@@ -229,12 +260,14 @@ struct WorkspaceActivitySidebar: View {
         onRestartDock: @escaping () -> Void = {},
         onOpenArtifacts: @escaping () -> Void = {},
         onOpenProjectConversation: ((SessionSummary) -> Void)? = nil,
+        onSessionOpened: @escaping (String) -> Void = { _ in },
         onOpenBotChat: @escaping (BotSummary) -> Void = { _ in },
         onOpenRecentBotSession: @escaping (BotSummary, BotChatReference) -> Void = { _, _ in },
         onOpenOfficeTimeline: ((HermesSession) -> Void)? = nil,
         showsHeader: Bool = true,
         showsModePicker: Bool = true,
         initialMode: ControlTab = .kanban,
+        needsYouVisit: UUID? = nil,
         agentUpdateService: HermesUpdateService,
         integrationsWorkspace: IntegrationsWorkspaceState? = nil,
         integrationGateways: [IntegrationGatewaySource] = [],
@@ -262,6 +295,7 @@ struct WorkspaceActivitySidebar: View {
         self.onClose = onClose
         self.onRestartDock = onRestartDock
         self.onOpenArtifacts = onOpenArtifacts
+        self.onSessionOpened = onSessionOpened
         self.onOpenProjectConversation = onOpenProjectConversation
         self.onOpenBotChat = onOpenBotChat
         self.onOpenRecentBotSession = onOpenRecentBotSession
@@ -281,12 +315,14 @@ struct WorkspaceActivitySidebar: View {
         self.showsModePicker = showsModePicker
         self.agentUpdateService = agentUpdateService
         self.initialMode = initialMode
+        self.needsYouVisit = needsYouVisit
         _selectedMode = State(initialValue: initialMode)
     }
 
     /// The host's sidenav tab. Followed in place rather than by rebuilding the
     /// sidebar, which reset its state and re-ran its refresh task per switch.
     let initialMode: ControlTab
+    let needsYouVisit: UUID?
 
     enum ProjectMutation: String, Identifiable {
         case activate, archive, delete
@@ -310,6 +346,24 @@ struct WorkspaceActivitySidebar: View {
         observedSidebar
             .onChange(of: integrationGateways.map(\.option.id)) { _, ids in
                 if let integrationGatewayID, !ids.contains(integrationGatewayID) { self.integrationGatewayID = nil }
+            }
+            .onChange(of: needsYouVisit, initial: true) { _, visit in
+                guard visit != nil else { return }
+                taskScope = .inbox
+                selectedKanbanTask = nil
+                taskReviewRoute = nil
+            }
+            .onChange(of: selectedMode) { _, _ in
+                taskReviewRoute = nil
+                clearKanbanRequests()
+            }
+            .onChange(of: control.clientBindingGeneration) { _, _ in clearKanbanRequests() }
+            .onChange(of: combinedKanban) { _, _ in clearKanbanRequests() }
+            .onChange(of: control.projectProfileID) { _, _ in clearKanbanRequests() }
+            .onChange(of: control.selectedKanbanBoardSlug) { _, _ in clearKanbanRequests() }
+            .onChange(of: taskSourceScope, initial: true) { _, scope in
+                taskSources.updateScope(scope)
+                if selectedMode == .tasks && hostVisible { refreshTaskSources() }
             }
             .onReceive(pageModelChanges) { _ in
                 guard hostVisible else { return }
@@ -338,7 +392,8 @@ struct WorkspaceActivitySidebar: View {
                     request: request, assignees: control.kanbanAssignees,
                     isPending: control.isActionPending(control.kanbanActionID(request.kind, task: request.task))
                 ) { updated in
-                    control.mutateKanban(updated)
+                    guard let scope = request.scope, scope == kanbanConfirmationScope else { return }
+                    control.mutateKanban(updated, scoped: scope.surface == .tasks)
                 }
             }
             .dockSheet(isPresented: $isShowingKanbanBoardCreate) {
@@ -353,6 +408,19 @@ struct WorkspaceActivitySidebar: View {
             .dockSheet(isPresented: $isShowingAutomationComposer) {
                 automationComposer
             }
+    }
+
+    private func clearKanbanRequests() {
+        kanbanMutationRequest = nil
+        kanbanChangeRequest = nil
+        isShowingKanbanChangeConfirmation = false
+    }
+
+    var kanbanConfirmationScope: KanbanConfirmationScope {
+        KanbanConfirmationScope(
+            model: ObjectIdentifier(control), binding: control.clientBindingGeneration,
+            profile: control.projectProfileID, surface: selectedMode, board: control.selectedKanbanBoardSlug,
+            combined: combinedKanban)
     }
 
     private func schedulerAndBoardDialogs(_ content: some View) -> some View {
@@ -424,7 +492,8 @@ struct WorkspaceActivitySidebar: View {
             .confirmationDialog("Change Kanban Task?", isPresented: $isShowingKanbanChangeConfirmation) {
                 if let request = kanbanChangeRequest {
                     Button(kanbanActionTitle(for: request.action)) {
-                        control.updateKanbanTask(request.task, action: request.action)
+                        guard let scope = request.scope, scope == kanbanConfirmationScope else { return }
+                        control.updateKanbanTask(request.task, action: request.action, scoped: scope.surface == .tasks)
                     }
                 }
                 Button("Cancel", role: .cancel) {}
@@ -651,8 +720,5 @@ struct WorkspaceActivitySidebar: View {
         return Publishers.MergeMany(sources)
             .debounce(for: .milliseconds(1), scheduler: DispatchQueue.main).eraseToAnyPublisher()
     }
-
-    static let kanbanCardActionPrefixes: [String] =
-        KanbanTaskAction.allCases.map { "kanban.\($0.rawValue):" } + ["kanban.move:", "kanban.reassign:"]
 
 }

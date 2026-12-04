@@ -30,6 +30,7 @@ func switchProfileOnly(_ switchScope: () -> HermesSession?, open: (HermesSession
 final class DockPanelPresentation: ObservableObject {
     @Published var quotaRequest = 0
     @Published var kanbanRequest = 0
+    @Published var needsYouVisit: UUID?
     @Published var settingsRequest = 0
     @Published var isEdgeAttached = false
     /// Drives the notch-style grow/shrink of the edge-attached panel: false is the collapsed notch shape.

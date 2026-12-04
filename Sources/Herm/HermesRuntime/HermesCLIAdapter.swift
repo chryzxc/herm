@@ -363,13 +363,33 @@ final class HermesCLIAdapter {
         if let platform, !platform.isEmpty { words += ["--platform", platform] }
         return try await run(words)
     }
-    func kanbanCreate(boardSlug: String? = nil, title: String, body: String?) async throws -> HermesCLIResult {
+    func kanbanCreate(
+        boardSlug: String? = nil, title: String, body: String?, projectID: String? = nil, parentID: String? = nil,
+        assignee: String? = nil, idempotencyKey: String? = nil, initialStatus: String? = nil, createdBy: String? = nil
+    ) async throws
+        -> HermesCLIResult
+    {
         var words = kanbanWords(boardSlug: boardSlug, action: "create") + ["--json"]
+        // Blocked keeps a task out of Ready, where the dispatcher would pick it up, until it's parked.
+        if let initialStatus, !initialStatus.isEmpty { words.append("--initial-status=\(initialStatus)") }
+        if let createdBy, !createdBy.isEmpty { words.append("--created-by=\(createdBy)") }
+        // Hermes returns the existing task for a known key, so planning an item twice never duplicates it.
+        if let idempotencyKey, !idempotencyKey.isEmpty { words.append("--idempotency-key=\(idempotencyKey)") }
         // Free text goes after `--` or as `--opt=value`: argparse would
         // otherwise read a title/body starting with "-" as an option.
         if let body, !body.isEmpty { words.append("--body=\(body)") }
+        // Links the task to a Hermes project, anchoring its worktree in that project's repo.
+        if let projectID, !projectID.isEmpty { words.append("--project=\(projectID)") }
+        // The new task waits on its parent and starts once the parent is done.
+        if let parentID, !parentID.isEmpty { words.append("--parent=\(parentID)") }
+        if let assignee, !assignee.isEmpty { words.append("--assignee=\(assignee)") }
         words += ["--", title]
         return try await run(words)
+    }
+    /// The `origin` URL of a repository on the gateway's host, read through `shell.exec`, so a
+    /// remote or SSH gateway's project paths resolve where they actually live.
+    func gitOriginURL(path: String) async throws -> HermesCLIResult {
+        try await run(["git", "-C", path, "remote", "get-url", "origin"])
     }
     func kanbanAttributeSession(taskID: String, sessionID: String) async throws -> HermesCLIResult {
         defer { invalidateKanbanReads() }
@@ -398,6 +418,7 @@ final class HermesCLIAdapter {
     func kanbanComment(boardSlug: String? = nil, taskID: String, text: String) async throws -> HermesCLIResult {
         try await run(kanbanWords(boardSlug: boardSlug, action: "comment") + [taskID, "--", text])
     }
+
     func kanbanSchedule(boardSlug: String? = nil, taskID: String, reason: String) async throws -> HermesCLIResult {
         try await run(kanbanWords(boardSlug: boardSlug, action: "schedule") + [taskID, "--", reason])
     }
@@ -413,6 +434,18 @@ final class HermesCLIAdapter {
     /// PATCH the plugin task route, which applies the workflow-aware
     /// transition (unblock, reopen review) rather than a raw status write.
     func kanbanMove(boardSlug: String? = nil, taskID: String, status: String) async throws -> HermesCLIResult {
+        let path = try kanbanTaskPath(taskID, board: boardSlug)
+        defer { invalidateKanbanReads() }
+        _ = try await rpc.sendHTTP("PATCH", path: path, body: ["status": status])
+        return HermesCLIResult(stdout: "", stderr: "", succeeded: true)
+    }
+
+    func tasksDetail(_ identity: KanbanTaskIdentity) async throws -> [String: Any] {
+        guard let board = identity.boardSlug, !board.isEmpty else { throw HermesCLIError.invalidArgument }
+        return try await rpc.fetchHTTP(kanbanTaskPath(identity.taskID, board: board))
+    }
+
+    private func kanbanTaskPath(_ taskID: String, board boardSlug: String?) throws -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         guard let encodedID = taskID.addingPercentEncoding(withAllowedCharacters: allowed) else {
@@ -425,9 +458,7 @@ final class HermesCLIAdapter {
             }
             path += "?board=\(encodedBoard)"
         }
-        defer { invalidateKanbanReads() }
-        _ = try await rpc.sendHTTP("PATCH", path: path, body: ["status": status])
-        return HermesCLIResult(stdout: "", stderr: "", succeeded: true)
+        return path
     }
     func kanbanPromote(boardSlug: String? = nil, taskID: String, reason: String) async throws -> HermesCLIResult {
         try await run(kanbanWords(boardSlug: boardSlug, action: "promote") + [taskID, "--", reason])

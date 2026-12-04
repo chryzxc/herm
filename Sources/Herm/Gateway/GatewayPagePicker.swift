@@ -64,7 +64,7 @@ struct GatewayPagePicker: View {
 extension ControlTab {
     var usesGatewayScope: Bool {
         switch self {
-        case .usage, .quota, .automations, .kanban, .projects, .search, .calendar, .bots: true
+        case .usage, .quota, .automations, .kanban, .tasks, .projects, .search, .calendar, .bots: true
         case .changes, .officePreview, .core, .integrations: false
         }
     }

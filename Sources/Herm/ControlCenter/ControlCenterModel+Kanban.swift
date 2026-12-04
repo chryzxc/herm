@@ -687,9 +687,9 @@ extension ControlCenterModel {
         }
     }
 
-    func loadKanbanTask(_ task: KanbanTaskSummary) {
+    func loadKanbanTask(_ task: KanbanTaskSummary, scoped: Bool = false) {
         let generation = UUID()
-        let requestedBoardSlug = task.boardSlug ?? selectedKanbanBoardSlug
+        let requestedBoardSlug = scoped ? task.boardSlug : task.boardSlug ?? selectedKanbanBoardSlug
         let identity = KanbanTaskIdentity(boardSlug: requestedBoardSlug, taskID: task.id)
         kanbanDetailGeneration = generation
         kanbanDetailTaskIdentity = identity
@@ -698,7 +698,7 @@ extension ControlCenterModel {
         kanbanDetailError = nil
         kanbanAttachmentsGeneration = UUID()
         kanbanAttachments = []
-        refreshKanbanAttachments(for: task.id, boardSlug: requestedBoardSlug)
+        if !scoped { refreshKanbanAttachments(for: task.id, boardSlug: requestedBoardSlug) }
         guard let cli else {
             loadingKanbanDetailTaskID = nil
             kanbanDetailError = "Hermes task details are unavailable. Showing the board summary."
@@ -711,7 +711,13 @@ extension ControlCenterModel {
                 }
             }
             do {
-                let fetched = try await fetchKanbanTaskDetail(task, boardSlug: requestedBoardSlug, cli: cli)
+                let fetched: (detail: KanbanTaskDetail?, error: String?)
+                if scoped {
+                    let detail = try? await fetchTasksInspectorDetail(task, using: cli)
+                    fetched = (detail, detail == nil ? "Task details are unavailable. Showing the task summary." : nil)
+                } else {
+                    fetched = try await fetchKanbanTaskDetail(task, boardSlug: requestedBoardSlug, cli: cli)
+                }
                 guard generation == kanbanDetailGeneration else { return }
                 if let error = fetched.error {
                     kanbanDetailError = error
@@ -729,17 +735,34 @@ extension ControlCenterModel {
         }
     }
 
+    private func fetchTasksInspectorDetail(_ task: KanbanTaskSummary, using cli: HermesCLIAdapter) async throws
+        -> KanbanTaskDetail?
+    {
+        let key = task.taskIdentity
+        var response = try await cli.tasksDetail(key)
+        guard let evidence = Self.tasksDetailEvidence(response, for: key) else { return nil }
+        response["parents"] = evidence.parents
+        response["children"] = (response["links"] as? [String: Any])?["children"]
+        return Self.parseKanbanTaskDetail(response, fallback: task, boardSlug: key.boardSlug)
+    }
+
     /// Silent re-read of the open card for the live Activity tab: unlike
     /// `loadKanbanTask` it keeps the current detail on screen and drops errors.
-    func refreshKanbanTaskQuietly(_ task: KanbanTaskSummary) async {
+    func refreshKanbanTaskQuietly(_ task: KanbanTaskSummary, scoped: Bool = false) async {
         guard let cli else { return }
-        let boardSlug = task.boardSlug ?? selectedKanbanBoardSlug
+        let generation = kanbanDetailGeneration
+        let boardSlug = scoped ? task.boardSlug : task.boardSlug ?? selectedKanbanBoardSlug
         let identity = KanbanTaskIdentity(boardSlug: boardSlug, taskID: task.id)
-        guard kanbanDetailTaskIdentity == identity,
-            let detail = try? await fetchKanbanTaskDetail(task, boardSlug: boardSlug, cli: cli).detail,
+        guard kanbanDetailTaskIdentity == identity, loadingKanbanDetailTaskID == nil else { return }
+        let detail =
+            if scoped { try? await fetchTasksInspectorDetail(task, using: cli) } else {
+                try? await fetchKanbanTaskDetail(task, boardSlug: boardSlug, cli: cli).detail
+            }
+        guard generation == kanbanDetailGeneration, let detail,
             kanbanDetailTaskIdentity == identity, detail != kanbanDetail
         else { return }
         kanbanDetail = detail
+        if scoped { kanbanDetailError = nil }
     }
 
     /// Hermes posts only terminal kanban events to chat, so handoffs (picked
@@ -994,12 +1017,171 @@ extension ControlCenterModel {
         }
     }
 
+    func demandTasksDetail(_ task: KanbanTaskSummary, mounted: Bool) {
+        let key = task.taskIdentity
+        guard key.boardSlug != nil else { return }
+        taskLinks.mounted[key] = mounted ? task : nil
+        if mounted { drainTasksDetailDemand() }
+    }
+
+    func refreshTasksDetailDemand() {
+        taskLinks.revision &+= 1
+        taskLinks.attempted = []
+        drainTasksDetailDemand()
+    }
+
+    private func drainTasksDetailDemand() {
+        guard let cli else { return }
+        let binding = clientBindingGeneration
+        let revision = taskLinks.revision
+        for (key, task) in taskLinks.mounted {
+            guard taskLinks.inFlight.count < 4 else { break }
+            guard !taskLinks.inFlight.contains(key), taskLinks.attempted.insert(key).inserted else { continue }
+            if task.knownParentCount == 0 && !Self.tasksParkCandidate(task) {
+                if taskLinks.parentLinks[key] != [] { taskLinks.parentLinks[key] = [] }
+                if taskLinks.parks[key] != nil { taskLinks.parks.removeValue(forKey: key) }
+                if taskLinks.failures.contains(key) { taskLinks.failures.remove(key) }
+                continue
+            }
+            taskLinks.inFlight.insert(key)
+            Task {
+                let response = try? await cli.tasksDetail(key)
+                guard binding == clientBindingGeneration else { return }
+                taskLinks.inFlight.remove(key)
+                defer { drainTasksDetailDemand() }
+                guard revision == taskLinks.revision else { return }
+                guard let response, let evidence = Self.tasksDetailEvidence(response, for: key) else {
+                    if !taskLinks.failures.contains(key) { taskLinks.failures.insert(key) }
+                    return
+                }
+                if taskLinks.parentLinks[key] != evidence.parents { taskLinks.parentLinks[key] = evidence.parents }
+                guard evidence.parkEvidenceAvailable else {
+                    taskLinks.failures.insert(key)
+                    return
+                }
+                if taskLinks.parks[key] != evidence.parkEpisode { taskLinks.parks[key] = evidence.parkEpisode }
+                if taskLinks.failures.contains(key) { taskLinks.failures.remove(key) }
+            }
+        }
+    }
+
+    nonisolated static func tasksParkCandidate(_ task: KanbanTaskSummary) -> Bool {
+        task.status == "scheduled" || task.status == "blocked"
+    }
+
+    /// The GitHub repository behind a Hermes project path. Local gateways share this Mac's disk;
+    /// remote, SSH and cloud gateways are asked over `shell.exec`, and answer nil when they can't.
+    func projectGitHubRemote(path: String) async -> GitHubRepositoryReference? {
+        if usesMacSources { return await RepositoryService.githubRemote(path: path) }
+        guard let cli, let result = try? await cli.gitOriginURL(path: path), result.succeeded
+        else { return nil }
+        return GitHubRemoteParser.parse(result.stdout)
+    }
+
+    /// Parent IDs from `kanban show --json`, or nil when the output is not a task.
+    static func kanbanParentIDs(fromShowOutput output: String) -> [String]? {
+        guard let data = output.data(using: .utf8),
+            let value = try? JSONSerialization.jsonObject(with: data),
+            let envelope = kanbanShowEnvelope(from: value)
+        else { return nil }
+        return kanbanStringList(envelope["parents"])
+    }
+
+    struct TasksCreateReceipt: Equatable {
+        let id: String
+        let status: String
+        let board: String
+    }
+
+    enum TasksCreateOutcome: Equatable {
+        case confirmed(TasksCreateReceipt)
+        case uncertain
+        case rejected
+
+        var isConfirmed: Bool {
+            if case .confirmed = self { return true }
+            return false
+        }
+    }
+
+    var canCreateTasks: Bool {
+        cli != nil && !isCreatingKanbanTask && capabilityAvailable("kanban.create")
+            && capabilityAvailable("kanban.boardArgument")
+            && capabilityAvailable("kanban.create.idempotency")
+    }
+
+    func canCreateTasks(
+        body: String = "", projectID: String?, parent: KanbanTaskIdentity? = nil, assigned: Bool
+    ) -> Bool {
+        let hasBody = !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return canCreateTasks
+            && (!hasBody || capabilityAvailable("kanban.create.body"))
+            && (projectID == nil || capabilityAvailable("kanban.create.project"))
+            && (parent == nil || (parent?.boardSlug?.isEmpty == false && capabilityAvailable("kanban.create.parent")))
+            && capabilityAvailable(assigned ? "kanban.create.assignee" : "kanban.create.park")
+    }
+
+    func createProjectTask(
+        title: String, body: String, projectID: String?, parent: KanbanTaskIdentity? = nil, assignee: String? = nil,
+        idempotencyKey: String, expectedBinding: UInt64? = nil, expectedProfile: String? = nil
+    ) async -> TasksCreateOutcome {
+        guard
+            expectedBinding == nil
+                || (expectedBinding == clientBindingGeneration && expectedProfile == projectProfileID)
+        else { return .rejected }
+        guard !isCreatingKanbanTask else {
+            reportActionError(
+                "Could not create task", message: "Another task is being created. Try again when it finishes.")
+            return .rejected
+        }
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let board = parent == nil ? "default" : parent?.boardSlug
+        let parks = (assignee ?? "").isEmpty
+        guard let cli, let board, !title.isEmpty, !idempotencyKey.isEmpty,
+            canCreateTasks(body: body, projectID: projectID, parent: parent, assigned: !parks)
+        else {
+            reportActionError(
+                "Could not create task", message: "The board or required Kanban create options are unavailable.")
+            return .rejected
+        }
+        let binding = clientBindingGeneration
+        lastError = nil
+        isCreatingKanbanTask = true
+        defer { if binding == clientBindingGeneration { isCreatingKanbanTask = false } }
+        let result = try? await cli.kanbanCreate(
+            boardSlug: board, title: title, body: body, projectID: projectID, parentID: parent?.taskID,
+            assignee: assignee, idempotencyKey: idempotencyKey, initialStatus: parks ? "blocked" : nil,
+            createdBy: parks ? Self.tasksCreator : nil)
+        guard binding == clientBindingGeneration,
+            expectedBinding == nil || expectedProfile == projectProfileID
+        else { return .uncertain }
+        if let result, !result.succeeded {
+            let message = Self.safeUserDiagnostic(result.stderr)
+            reportActionError(
+                "Could not create task", message: message.isEmpty ? "Hermes could not create the task." : message)
+            return .rejected
+        }
+        refreshKanban()
+        refreshGlobalKanban()
+        guard let result, let receipt = Self.tasksCreateReceipt(result.stdout, board: board) else {
+            reportActionError(
+                "Task unconfirmed", message: "Hermes did not confirm the task; refresh before trying again.")
+            return .uncertain
+        }
+        return .confirmed(receipt)
+    }
+
     func createKanbanTask(title: String, body: String) async -> Bool {
         await createKanbanTask(title: title, body: body, boardSlug: selectedKanbanBoardSlug)
     }
 
     func createKanbanTask(title: String, body: String, boardSlug: String?) async -> Bool {
-        guard let cli, capabilityAvailable("kanban.create") else {
+        guard let cli, capabilityAvailable("kanban.create"), !isCreatingKanbanTask,
+            boardSlug == nil || capabilityAvailable("kanban.boardArgument"),
+            body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || capabilityAvailable("kanban.create.body")
+        else {
+
             reportActionError(
                 "Could not create task", message: "Kanban is unavailable because Hermes Control is not connected.")
             return false
@@ -1010,6 +1192,7 @@ extension ControlCenterModel {
             return false
         }
         let cleanBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+
         lastError = nil
         isCreatingKanbanTask = true
         defer { isCreatingKanbanTask = false }
@@ -1035,6 +1218,7 @@ extension ControlCenterModel {
             {
                 try? await cli.kanbanAttributeSession(taskID: taskID, sessionID: sessionID)
             }
+
             refreshKanban()
             refreshGlobalKanban()
             return true
@@ -1044,6 +1228,23 @@ extension ControlCenterModel {
                 message: HermesDiagnosticsService.safeSummary(Self.safeUserDiagnostic(error.localizedDescription)))
             return false
         }
+    }
+
+    nonisolated static let parkedTaskReason = "Planned in Herm. Assign a Bot to start."
+    nonisolated static let tasksCreator = "Herm Tasks"
+
+    nonisolated static func tasksCreateAcknowledged(_ output: String, board: String) -> Bool {
+        tasksCreateReceipt(output, board: board) != nil
+    }
+
+    nonisolated static func tasksCreateReceipt(_ output: String, board: String) -> TasksCreateReceipt? {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any],
+            let id = object["id"] as? String, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            let status = object["status"] as? String, !status.isEmpty
+        else { return nil }
+        guard ["board_slug", "board"].allSatisfy({ object[$0] == nil || object[$0] as? String == board })
+        else { return nil }
+        return TasksCreateReceipt(id: id, status: status, board: board)
     }
 
     static func kanbanTaskID(fromCreateOutput output: String) -> String? {
@@ -1059,9 +1260,11 @@ extension ControlCenterModel {
             }
     }
 
-    func updateKanbanTask(_ task: KanbanTaskSummary, action: KanbanTaskAction) {
-        guard let cli, canMutateKanbanTask(action) else { return }
-        let actionID = kanbanActionID(action, task: task)
+    func updateKanbanTask(_ task: KanbanTaskSummary, action: KanbanTaskAction, scoped: Bool = false) {
+        let board = task.boardSlug ?? selectedKanbanBoardSlug
+        guard let cli, canMutateKanbanTask(action, task: task, scoped: scoped) else { return }
+        let actionID = kanbanWriteID(task)
+        let binding = clientBindingGeneration
         guard beginAction(actionID) else { return }
         Task {
             defer { finishAction(actionID) }
@@ -1070,16 +1273,18 @@ extension ControlCenterModel {
                 switch action {
                 case .complete:
                     result = try await cli.kanbanComplete(
-                        boardSlug: task.boardSlug ?? selectedKanbanBoardSlug, taskID: task.id)
+                        boardSlug: board, taskID: task.id)
                 case .block:
                     result = try await cli.kanbanBlock(
-                        boardSlug: task.boardSlug ?? selectedKanbanBoardSlug, taskID: task.id)
+                        boardSlug: board, taskID: task.id)
                 case .unblock:
+                    guard await canReleaseKanbanTask(task, board: board, using: cli, binding: binding, cliWrite: true)
+                    else { return }
                     result = try await cli.kanbanUnblock(
-                        boardSlug: task.boardSlug ?? selectedKanbanBoardSlug, taskID: task.id)
+                        boardSlug: board, taskID: task.id)
                 case .archive:
                     result = try await cli.kanbanArchive(
-                        boardSlug: task.boardSlug ?? selectedKanbanBoardSlug, taskID: task.id)
+                        boardSlug: board, taskID: task.id)
                 }
                 guard result.succeeded else {
                     reportActionError(
@@ -1099,8 +1304,11 @@ extension ControlCenterModel {
         }
     }
 
-    func mutateKanban(_ request: KanbanMutationRequest) {
-        guard let cli, capabilityAvailable(request.kind.capabilityID) else {
+    func mutateKanban(_ request: KanbanMutationRequest, scoped: Bool = false) {
+        let board = request.task.boardSlug ?? selectedKanbanBoardSlug
+        guard let cli,
+            canRunKanbanMutation(request.kind, task: request.task, scoped: scoped, reclaimFirst: request.reclaimFirst)
+        else {
             reportActionError(
                 "Could not update task",
                 message: "\(request.kind.title.capitalized) is unavailable through the installed Hermes CLI.")
@@ -1111,7 +1319,8 @@ extension ControlCenterModel {
             reportActionError("Could not update task", message: "Enter a value before updating this Kanban task.")
             return
         }
-        let actionID = kanbanActionID(request.kind, task: request.task)
+        let actionID = kanbanWriteID(request.task)
+        let binding = clientBindingGeneration
         guard beginAction(actionID) else { return }
         Task {
             defer { finishAction(actionID) }
@@ -1120,27 +1329,34 @@ extension ControlCenterModel {
                 switch request.kind {
                 case .comment:
                     result = try await cli.kanbanComment(
-                        boardSlug: request.task.boardSlug ?? selectedKanbanBoardSlug, taskID: request.task.id,
+                        boardSlug: board, taskID: request.task.id,
                         text: value)
                 case .schedule:
                     result = try await cli.kanbanSchedule(
-                        boardSlug: request.task.boardSlug ?? selectedKanbanBoardSlug, taskID: request.task.id,
+                        boardSlug: board, taskID: request.task.id,
                         reason: value)
                 case .assign:
                     result = try await cli.kanbanAssign(
-                        boardSlug: request.task.boardSlug ?? selectedKanbanBoardSlug, taskID: request.task.id,
+                        boardSlug: board, taskID: request.task.id,
                         profile: value, reassign: false, reclaim: false)
                 case .reassign:
                     result = try await cli.kanbanAssign(
-                        boardSlug: request.task.boardSlug ?? selectedKanbanBoardSlug, taskID: request.task.id,
+                        boardSlug: board, taskID: request.task.id,
                         profile: value, reassign: true, reclaim: request.reclaimFirst)
                 case .promote:
+                    guard
+                        await canReleaseKanbanTask(
+                            request.task, board: board, using: cli, binding: binding, cliWrite: true
+                        )
+                    else {
+                        return
+                    }
                     result = try await cli.kanbanPromote(
-                        boardSlug: request.task.boardSlug ?? selectedKanbanBoardSlug, taskID: request.task.id,
+                        boardSlug: board, taskID: request.task.id,
                         reason: value)
                 case .reclaim:
                     result = try await cli.kanbanReclaim(
-                        boardSlug: request.task.boardSlug ?? selectedKanbanBoardSlug, taskID: request.task.id,
+                        boardSlug: board, taskID: request.task.id,
                         reason: value)
                 }
                 guard result.succeeded else {
@@ -1152,7 +1368,12 @@ extension ControlCenterModel {
                     return
                 }
                 refreshKanban()
-                loadKanbanTask(request.task)
+                let isCurrentDetail =
+                    binding == clientBindingGeneration
+                    && kanbanDetailTaskIdentity == request.task.taskIdentity
+                if !scoped || isCurrentDetail {
+                    loadKanbanTask(request.task, scoped: scoped)
+                }
                 refreshGlobalKanban()
             } catch {
                 reportActionError(
@@ -1162,14 +1383,61 @@ extension ControlCenterModel {
         }
     }
 
-    func kanbanMoveActionID(_ task: KanbanTaskSummary) -> String { "kanban.move:\(task.id)" }
+    func kanbanMoveActionID(_ task: KanbanTaskSummary) -> String { kanbanWriteID(task) }
 
-    /// Lane drops PATCH the same plugin route the board is read from, so the
-    /// board being loaded is the capability.
-    /// The capability probe runs through the gateway's shell, which can miss a
-    /// `hermes` the CLI adapter does reach. A loaded board proves the adapter works.
     func canMutateKanbanTask(_ action: KanbanTaskAction) -> Bool {
-        capabilityAvailable("kanban.\(action.rawValue)") || canMoveKanbanTasks
+        capabilityAvailable("kanban.\(action.rawValue)")
+    }
+
+    func canRunKanbanMutation(_ kind: KanbanMutationKind) -> Bool {
+        capabilityAvailable(kind.capabilityID)
+    }
+
+    private func canWriteKanbanTask(_ task: KanbanTaskSummary, scoped: Bool) -> Bool {
+        guard cli != nil else { return false }
+        if scoped { return task.boardSlug?.isEmpty == false && capabilityAvailable("kanban.boardArgument") }
+        return (task.boardSlug ?? selectedKanbanBoardSlug) == nil || capabilityAvailable("kanban.boardArgument")
+    }
+
+    private func canReleaseViaCLI(board: String?) -> Bool {
+        board?.isEmpty == false && capabilityAvailable("kanban.boardArgument")
+    }
+
+    func canMutateKanbanTask(_ action: KanbanTaskAction, task: KanbanTaskSummary, scoped: Bool = false) -> Bool {
+        canWriteKanbanTask(task, scoped: scoped) && canMutateKanbanTask(action)
+            && (action != .unblock
+                || (canReleaseViaCLI(board: scoped ? task.boardSlug : task.boardSlug ?? selectedKanbanBoardSlug)
+                    && !isTasksPark(task)))
+    }
+
+    func canRunKanbanMutation(
+        _ kind: KanbanMutationKind, task: KanbanTaskSummary, scoped: Bool, reclaimFirst: Bool = false
+    ) -> Bool {
+        canWriteKanbanTask(task, scoped: scoped) && canRunKanbanMutation(kind)
+            && (!reclaimFirst || capabilityAvailable("kanban.reassign.reclaim"))
+            && (kind != .promote
+                || (canReleaseViaCLI(board: scoped ? task.boardSlug : task.boardSlug ?? selectedKanbanBoardSlug)
+                    && !isTasksPark(task)))
+            && (![.assign, .reassign, .reclaim].contains(kind) || !tasksParkWriteUncertain(task, scoped: scoped))
+    }
+
+    func canAssignKanbanTask(_ task: KanbanTaskSummary, scoped: Bool = false) -> Bool {
+        canWriteKanbanTask(task, scoped: scoped) && capabilityAvailable("kanban.reassign.reclaim")
+            && !tasksParkWriteUncertain(task, scoped: scoped)
+    }
+
+    private func tasksParkWriteUncertain(_ task: KanbanTaskSummary, scoped: Bool) -> Bool {
+        let identity = task.taskIdentity
+        guard Self.tasksParkCandidate(task) else { return false }
+        let knownPark = taskLinks.parks[identity] != nil
+        guard scoped || knownPark else { return false }
+        return taskLinks.failures.contains(identity) || taskLinks.inFlight.contains(identity)
+            || (!knownPark && taskLinks.parentLinks[identity] == nil)
+    }
+
+    func canStartTasksPark(_ task: KanbanTaskSummary) -> Bool {
+        canWriteKanbanTask(task, scoped: true) && canStartTasksPark && isTasksPark(task)
+            && !tasksParkWriteUncertain(task, scoped: true)
     }
 
     var canMoveKanbanTasks: Bool {
@@ -1186,13 +1454,15 @@ extension ControlCenterModel {
             return
         }
         guard case .move = KanbanBoardPresentation.dropOutcome(taskStatus: task.status, target: lane) else { return }
-        let actionID = kanbanMoveActionID(task)
-        guard beginAction(actionID) else { return }
+        let actionID = kanbanWriteID(task)
+        let board = task.boardSlug ?? selectedKanbanBoardSlug
+        let binding = clientBindingGeneration
+        guard !isTasksPark(task), beginAction(actionID) else { return }
         Task {
             defer { finishAction(actionID) }
             do {
-                _ = try await cli.kanbanMove(
-                    boardSlug: task.boardSlug ?? selectedKanbanBoardSlug, taskID: task.id, status: lane.status)
+                guard await canReleaseKanbanTask(task, board: board, using: cli, binding: binding) else { return }
+                _ = try await cli.kanbanMove(boardSlug: board, taskID: task.id, status: lane.status)
             } catch {
                 reportActionError(
                     "Could not move task",
@@ -1206,22 +1476,22 @@ extension ControlCenterModel {
     /// One-step assignment, as in the Hermes desktop assignee menu: reassign
     /// and reclaim a live worker first so a running card can change hands.
     /// `nil` unassigns.
-    func assignKanbanTask(_ task: KanbanTaskSummary, to profile: String?) {
-        guard let cli, capabilityAvailable(HermesFeatureIDs.ID.kanbanReassign.rawValue) else {
+    func assignKanbanTask(_ task: KanbanTaskSummary, to profile: String?, scoped: Bool = false) {
+        let board = task.boardSlug ?? selectedKanbanBoardSlug
+        guard let cli, canAssignKanbanTask(task, scoped: scoped) else {
             reportActionError(
                 "Could not assign task",
                 message: "Assigning Kanban tasks is unavailable through the installed Hermes CLI.")
             return
         }
         guard task.assignee != profile else { return }
-        let actionID = kanbanActionID(.reassign, task: task)
+        let actionID = kanbanWriteID(task)
         guard beginAction(actionID) else { return }
-        setKanbanTask(task.id) { $0.assignee = profile }
         Task {
             defer { finishAction(actionID) }
             do {
                 let result = try await cli.kanbanAssign(
-                    boardSlug: task.boardSlug ?? selectedKanbanBoardSlug,
+                    boardSlug: board,
                     taskID: task.id,
                     profile: profile ?? "none",
                     reassign: true,
@@ -1243,8 +1513,118 @@ extension ControlCenterModel {
         }
     }
 
-    func setKanbanTask(_ id: String, _ change: (inout KanbanTaskSummary) -> Void) {
-        guard let index = kanbanTasks.firstIndex(where: { $0.id == id }) else { return }
-        change(&kanbanTasks[index])
+    func isTasksPark(_ task: KanbanTaskSummary) -> Bool {
+        Self.tasksParkCandidate(task) && taskLinks.parks[task.taskIdentity] != nil
+    }
+
+    var canStartTasksPark: Bool {
+        capabilityAvailable("kanban.boardArgument") && canRunKanbanMutation(.assign) && canMutateKanbanTask(.unblock)
+    }
+
+    func startTasksPark(_ task: KanbanTaskSummary, with profile: String) {
+        let key = task.taskIdentity
+        guard let cli, let board = key.boardSlug, canStartTasksPark(task), !profile.isEmpty,
+            let episode = taskLinks.parks[key]
+        else { return }
+        let binding = clientBindingGeneration
+        let action = kanbanWriteID(task)
+        guard beginAction(action) else { return }
+        Task {
+            defer {
+                if binding == clientBindingGeneration {
+                    finishAction(action)
+                    refreshKanban()
+                    refreshGlobalKanban()
+                }
+            }
+            var assigned = false
+            do {
+                let before = try await cli.tasksDetail(key)
+                guard binding == clientBindingGeneration else { return }
+                guard let evidence = Self.tasksDetailEvidence(before, for: key), evidence.parkEvidenceAvailable,
+                    evidence.parkEpisode == episode,
+                    evidence.assignee == nil || evidence.assignee == profile,
+                    task.assignee == nil || task.assignee == evidence.assignee, canStartTasksPark
+                else { throw HermesCLIError.invalidArgument }
+                if evidence.assignee != profile {
+                    let result = try await cli.kanbanAssign(
+                        boardSlug: board, taskID: key.taskID, profile: profile, reassign: false, reclaim: false)
+                    guard binding == clientBindingGeneration else { return }
+                    guard result.succeeded else { throw HermesCLIError.invalidArgument }
+                }
+                assigned = true
+                let after = try await cli.tasksDetail(key)
+                guard binding == clientBindingGeneration else { return }
+                guard let current = Self.tasksDetailEvidence(after, for: key), current.parkEvidenceAvailable,
+                    current.parkEpisode == episode,
+                    current.assignee == profile, canStartTasksPark
+                else { throw HermesCLIError.invalidArgument }
+                let started = try await cli.kanbanUnblock(
+                    boardSlug: board, taskID: key.taskID, reason: "Started in Herm")
+                guard started.succeeded else { throw HermesCLIError.invalidArgument }
+            } catch {
+                guard binding == clientBindingGeneration else { return }
+                reportActionError(
+                    assigned ? "Assigned but not started" : "Could not start task",
+                    message: "Refresh the task before trying Start again.")
+            }
+        }
+    }
+
+    func kanbanWriteID(_ task: KanbanTaskSummary) -> String {
+        let board = task.boardSlug ?? selectedKanbanBoardSlug ?? "default"
+        return "kanban.write:\(board.count):\(board):\(task.id)"
+    }
+
+    /// The single-board UI consumes its existing per-card action IDs.
+    func kanbanBoardPendingActionIDs(for tasks: [KanbanTaskSummary]) -> Set<String> {
+        Set(
+            tasks.filter { pendingActionIDs.contains(kanbanWriteID($0)) }.flatMap { task in
+                KanbanTaskAction.allCases.map { "kanban.\($0.rawValue):\(task.id)" }
+                    + ["kanban.reassign:\(task.id)"]
+            })
+    }
+
+    private func canReleaseKanbanTask(
+        _ task: KanbanTaskSummary, board: String?, using cli: HermesCLIAdapter, binding: UInt64,
+        cliWrite: Bool = false
+    ) async -> Bool {
+        guard binding == clientBindingGeneration else { return false }
+        // Both transports must use an explicit board; CLI commands additionally
+        // require support for pinning it with --board.
+        guard let board, !board.isEmpty, !cliWrite || canReleaseViaCLI(board: board) else {
+            reportActionError("Could not release task", message: "Select a supported Kanban board and try again.")
+            return false
+        }
+        let key = KanbanTaskIdentity(boardSlug: board, taskID: task.id)
+        var reply = try? await cli.tasksDetail(key)
+        let needsFallback = reply.flatMap { Self.tasksDetailEvidence($0, for: key) } == nil
+        if needsFallback, canReleaseViaCLI(board: board),
+            let output = try? await cli.kanbanShow(boardSlug: board, taskID: task.id), output.succeeded,
+            let data = output.stdout.data(using: .utf8),
+            var row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+            let parents = row["parents"] as? [String], let events = row["events"] as? [[String: Any]]
+        {
+            row["links"] = ["parents": parents]
+            row["events"] = events.enumerated().map { index, event in
+                var event = event
+                event["id"] = index
+                if let payload = event["payload"] as? String, let data = payload.data(using: .utf8),
+                    let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                {
+                    event["payload"] = parsed
+                }
+                return event
+            }
+            reply = row
+        }
+        guard binding == clientBindingGeneration else { return false }
+        guard let reply, let detail = Self.tasksDetailEvidence(reply, for: key), detail.parkEvidenceAvailable,
+            detail.parkEpisode == nil
+        else {
+            reportActionError("Could not release task", message: "Refresh the task, then use Start if it is parked.")
+            return false
+        }
+        return true
     }
 }

@@ -677,14 +677,26 @@ struct KanbanTaskSummary: Identifiable, Equatable {
     let workflowTemplateID: String?
     /// The directory the task ran in, usually a git worktree of the project.
     let workspacePath: String?
+    /// The Hermes project (`p_<hex>`) the task belongs to, when it has one.
+    let projectID: String?
+    let createdAt: Date?
+    /// Tasks this one depends on, from the board's `link_counts.parents`.
+    let parentCount: Int
+    let knownParentCount: Int?
+    var taskIdentity: KanbanTaskIdentity { KanbanTaskIdentity(boardSlug: boardSlug, taskID: id) }
 
     init(
         id: String, boardSlug: String? = nil, title: String, status: String, detail: String?, priority: String?,
         assignee: String?, sessionID: String? = nil, startedAt: Date? = nil, completedAt: Date? = nil,
         currentStepKey: String? = nil, latestEventKind: String? = nil, latestEventNote: String? = nil,
         latestEventAt: Date? = nil, modelOverride: String? = nil, providerOverride: String? = nil,
-        skills: [String] = [], workflowTemplateID: String? = nil, workspacePath: String? = nil
+        skills: [String] = [], workflowTemplateID: String? = nil, workspacePath: String? = nil,
+        projectID: String? = nil, createdAt: Date? = nil, parentCount: Int? = nil
     ) {
+        self.projectID = projectID
+        self.createdAt = createdAt
+        self.knownParentCount = parentCount
+        self.parentCount = parentCount ?? 0
         self.id = id
         self.boardSlug = boardSlug
         self.title = title
@@ -778,6 +790,7 @@ struct KanbanTaskDetail: Identifiable, Equatable {
     // Fields below come from `kanban show --json`; older Hermes versions and
     // the summary fallback leave them empty.
     var latestSummary: String?
+    var handoff: KanbanHandoff?
     var result: String?
     var lastFailureError: String?
     var skills: [String] = []
@@ -1260,17 +1273,33 @@ enum KanbanMutationKind: String, CaseIterable, Identifiable {
     }
 }
 
+struct KanbanSurfaceIdentity: Hashable {
+    let model: ObjectIdentifier
+    let combined: Bool
+}
+
+struct KanbanConfirmationScope: Equatable {
+    let model: ObjectIdentifier
+    let binding: UInt64
+    let profile: String?
+    let surface: ControlTab
+    let board: String?
+    var combined: Bool = false
+}
+
 struct KanbanMutationRequest: Identifiable {
     let task: KanbanTaskSummary
     let kind: KanbanMutationKind
     let value: String
     let reclaimFirst: Bool
+    var scope: KanbanConfirmationScope? = nil
     var id: String { "\(kind.rawValue):\(task.id)" }
 }
 
 struct KanbanChangeRequest: Identifiable {
     let task: KanbanTaskSummary
     let action: KanbanTaskAction
+    var scope: KanbanConfirmationScope? = nil
     var id: String { "\(action.rawValue):\(task.id)" }
 }
 
@@ -1404,9 +1433,12 @@ struct CronConfigurationDraft: Equatable {
     var workdir = ""
     var model = ""
     var provider = ""
+    /// The job's own toolsets; nil leaves the job on the gateway's cron default.
+    var toolsets: [String]?
 
     var parameters: [String: Any] {
         var result: [String: Any] = ["deliver": delivery.trimmingCharacters(in: .whitespacesAndNewlines)]
+        if let toolsets { result["enabled_toolsets"] = toolsets }
         for (key, value) in [("workdir", workdir), ("model", model), ("provider", provider)] {
             let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
             if !clean.isEmpty { result[key] = clean }
@@ -1878,6 +1910,7 @@ enum ControlTab: String, CaseIterable, Identifiable {
     case automations = "Automations"
     case projects = "Projects"
     case search = "Search"
+    case tasks = "Tasks"
     case kanban = "Kanban"
     case officePreview = "Office Preview"
     case core = "Core"
@@ -1894,7 +1927,7 @@ enum ControlTab: String, CaseIterable, Identifiable {
     /// Keep the high-frequency global destinations directly visible; supporting
     /// operational views remain available through the scrollable More menu.
     static let globalNavigation: [ControlTab] = [
-        .kanban, .projects, .integrations, .quota, .usage, .calendar, .bots,
+        .tasks, .kanban, .projects, .integrations, .quota, .usage, .calendar, .bots,
     ]
     static let sessionNavigation: [ControlTab] = [.changes]
     static let workspaceNavigation: [ControlTab] = [.projects]
@@ -1933,6 +1966,7 @@ enum ControlTab: String, CaseIterable, Identifiable {
         case .automations: .clockCounterClockwise
         case .projects: .folder
         case .search: .magnifyingGlass
+        case .tasks: .listChecks
         case .kanban: .kanban
         case .officePreview: .buildingOffice
         case .core: .gear
@@ -1961,6 +1995,7 @@ enum ControlTab: String, CaseIterable, Identifiable {
         case .automations: "Recurring work, visible at a glance"
         case .projects: "Repositories and connected sessions"
         case .search: "Search across connected Hermes sources"
+        case .tasks: "Plan, assign, and review project work"
         case .kanban: "Move work through the board"
         case .officePreview: "Live bot assignments in a simulated 3D office"
         case .core: "Runtime health, permissions, and session tools"
@@ -1983,7 +2018,8 @@ struct ControlTabBadgeState: Equatable {
     func count(for tab: ControlTab) -> Int {
         switch tab {
         case .changes: changeCount
-        case .automations, .projects, .search, .kanban, .officePreview, .core, .quota, .usage, .calendar, .integrations,
+        case .automations, .projects, .search, .tasks, .kanban, .officePreview, .core, .quota, .usage, .calendar,
+            .integrations,
             .bots:
             0
         }
@@ -1992,7 +2028,8 @@ struct ControlTabBadgeState: Equatable {
     func isUrgent(for tab: ControlTab) -> Bool {
         switch tab {
         case .changes: changeCount > 0
-        case .automations, .projects, .search, .kanban, .officePreview, .core, .quota, .usage, .calendar, .integrations,
+        case .automations, .projects, .search, .tasks, .kanban, .officePreview, .core, .quota, .usage, .calendar,
+            .integrations,
             .bots:
             false
         }

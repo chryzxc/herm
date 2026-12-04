@@ -325,11 +325,11 @@ extension ControlCenterModel {
     func cronActionID(_ action: String, job: CronSummary) -> String { "cron.\(action):\(job.id)" }
 
     func kanbanActionID(_ action: KanbanTaskAction, task: KanbanTaskSummary) -> String {
-        "kanban.\(action.rawValue):\(task.id)"
+        kanbanWriteID(task)
     }
 
     func kanbanActionID(_ action: KanbanMutationKind, task: KanbanTaskSummary) -> String {
-        "kanban.\(action.rawValue):\(task.id)"
+        kanbanWriteID(task)
     }
 
     func attentionActionID(_ action: AttentionAction, item: AttentionItem) -> String {

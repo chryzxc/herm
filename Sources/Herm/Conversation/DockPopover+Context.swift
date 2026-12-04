@@ -610,6 +610,11 @@ extension DockPopover {
                 }
                 controlCenter.openProjectSession(session)
                 sessionNavNavigation.openProjectSession(sessionID: session.storedSessionID ?? session.id)
+                fullscreenSurface = .conversation
+            },
+            onSessionOpened: { sessionID in
+                sessionPanes.focusWorkspaceConversation()
+                sessionNavNavigation.openProjectSession(sessionID: sessionID)
                 // Global surfaces (such as Projects) own discovery; after a
                 // session is chosen, return the user to the shared chat
                 // workspace where that session is visible.
@@ -631,6 +636,7 @@ extension DockPopover {
             showsHeader: false,
             showsModePicker: false,
             initialMode: fullscreenGlobalTab,
+            needsYouVisit: panelPresentation.needsYouVisit,
             agentUpdateService: agentUpdateService,
             integrationsWorkspace: sessionNavNavigation.integrations(
                 client: workspaceModel.controlRPCClient, store: workspaceStore),
@@ -650,7 +656,7 @@ extension DockPopover {
                 source.control.revealKanbanTask(task)
             }
         )
-        .id(combinedKanban ? "all-kanban" : gateway?.id ?? "")
+        .id(KanbanSurfaceIdentity(model: ObjectIdentifier(gateway?.control ?? controlCenter), combined: combinedKanban))
         .transformEnvironment(\.chatContextRouter) {
             if let gateway { $0 = chatContextRouter.scope(to: gateway, model: gateway.activeConversation) }
         }
@@ -1094,9 +1100,16 @@ extension DockPopover {
                                 agentUpdateService.restartDock()
                             },
                             onOpenArtifacts: { inspectorScope = .artifacts },
+                            onSessionOpened: { sessionID in
+                                sessionPanes.focusWorkspaceConversation()
+                                sessionNavNavigation.openProjectSession(sessionID: sessionID)
+                                fullscreenSurface = .conversation
+                                inspectorScope = .session
+                            },
                             onOpenOfficeTimeline: openOfficeTimeline,
                             showsHeader: false,
                             initialMode: fullscreenGlobalTab,
+                            needsYouVisit: panelPresentation.needsYouVisit,
                             agentUpdateService: agentUpdateService,
                             integrationsWorkspace: sessionNavNavigation.integrations(
                                 client: workspaceModel.controlRPCClient, store: workspaceStore),

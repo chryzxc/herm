@@ -107,6 +107,17 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     private func whenReady(_ action: @escaping () -> Void) {
         if ready { action() } else { launchActions.append(action) }
     }
+
+    func openNeedsYou() {
+        whenReady { [weak self] in
+            guard let self else { return }
+            if let dockWindow, dockWindow.isOpen {
+                dockWindow.showNeedsYou()
+            } else {
+                dockPanel?.showNeedsYou()
+            }
+        }
+    }
     private var dockPanel: DockPanelController?
     private var edgeDock: EdgeDockController?
     private var dockWindow: DockWindowController?
@@ -910,6 +921,11 @@ private final class DockPanelController: NSObject, NSWindowDelegate {
     func showQuota() {
         showFromNotification()
         panelPresentation.quotaRequest &+= 1
+    }
+
+    func showNeedsYou() {
+        showFromNotification()
+        panelPresentation.needsYouVisit = UUID()
     }
 
     func showSettings() {
