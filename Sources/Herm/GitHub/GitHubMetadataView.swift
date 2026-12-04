@@ -241,17 +241,21 @@ struct GitHubMetadataEditor: View {
     }
     var body: some View {
         DockModal(title: "Edit \(section.rawValue.lowercased())", subtitle: model.reference.title, width: 520) {
-            TextField("Filter choices", text: $search).textFieldStyle(.dockGlass)
+            if section != .milestone {
+                TextField("Filter \(section.rawValue.lowercased())", text: $search).textFieldStyle(.dockGlass)
+            }
             if busy && !loaded {
                 DockLoadingIndicator("Loading choices…")
                     .frame(maxWidth: .infinity, minHeight: 180)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 10) { choices }.disabled(busy)
+                    VStack(alignment: .leading, spacing: 8) { choices }.disabled(busy)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(minHeight: 180, maxHeight: 340)
+                }.frame(height: 180)
             }
             if section == .development {
+                Text("Link an \(model.reference.kind == .issue ? "existing pull request" : "existing issue")")
+                    .dockFont(.body, weight: .semibold)
                 HStack {
                     TextField(
                         "owner/repo#number or GitHub URL", text: $lookup
@@ -263,8 +267,9 @@ struct GitHubMetadataEditor: View {
                     }.buttonStyle(.dockCompact).disabled(busy || lookup.isEmpty)
                 }
             }
-            Text(error ?? " ").dockFont(.body).foregroundStyle(Color.dockWarning).frame(
-                minHeight: 34, alignment: .topLeading)
+            if let error {
+                Text(error).dockFont(.body).foregroundStyle(Color.dockWarning)
+            }
         } footer: {
             Button("Cancel") { dismiss() }.buttonStyle(.dockSecondary).disabled(busy)
             Spacer()
@@ -272,7 +277,7 @@ struct GitHubMetadataEditor: View {
                 confirm = true
             } label: {
                 GitHubActionLabel(title: saving ? "Saving…" : "Review changes", isBusy: saving)
-            }.buttonStyle(.dockPrimary).disabled(!loaded || busy)
+            }.buttonStyle(.dockPrimary).disabled(!loaded || busy || !hasChanges)
         }
         .confirmationDialog(
             "Save changes to \(model.reference.title)?", isPresented: $confirm, titleVisibility: .visible
@@ -288,46 +293,72 @@ struct GitHubMetadataEditor: View {
     @ViewBuilder private var choices: some View {
         if !loaded {
             Button("Retry loading choices") { Task { await loadChoices() } }.buttonStyle(.dockCompact)
-        }
-        switch section {
-        case .labels:
-            ForEach(labels.filter { matches($0.name) }) { label in
-                Toggle(isOn: selection(label.name)) {
-                    VStack(alignment: .leading) {
-                        DockMetadataPill(text: label.name, colorHex: label.color)
-                        if !label.description.isEmpty {
-                            Text(label.description).foregroundStyle(Color.dockSecondaryText)
+        } else {
+            switch section {
+            case .labels:
+                if labels.filter({ matches($0.name) }).isEmpty {
+                    emptyChoices(labels.isEmpty ? "No labels available." : "No labels match your search.")
+                }
+                ForEach(labels.filter { matches($0.name) }) { label in
+                    Toggle(isOn: selection(label.name)) {
+                        VStack(alignment: .leading) {
+                            DockMetadataPill(text: label.name, colorHex: label.color)
+                            if !label.description.isEmpty {
+                                Text(label.description).foregroundStyle(Color.dockSecondaryText)
+                            }
                         }
                     }
-                }.toggleStyle(.dockSwitch)
-            }
-        case .assignees:
-            ForEach(assignees.filter(matches), id: \.self) { name in
-                Toggle(name, isOn: selection(name)).toggleStyle(.dockSwitch)
-            }
-        case .milestone:
-            DockOptionPicker(
-                label: "Milestone", selection: $milestone,
-                options: [(0, "None")]
-                    + milestones.filter { matches($0.title) }.map {
-                        ($0.number, $0.title + ($0.state == "closed" ? " (closed)" : ""))
-                    })
-        case .development:
-            ForEach(links.filter { matches($0.title) }) { link in
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text((link.reference.map { $0.title + " · " } ?? "") + link.title)
-                        if !link.manuallyLinked {
-                            Text("Edit the PR description to change keyword links.").foregroundStyle(
-                                Color.dockSecondaryText)
+                    .toggleStyle(.dockCheckbox)
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                }
+            case .assignees:
+                if assignees.filter(matches).isEmpty {
+                    emptyChoices(assignees.isEmpty ? "No assignees available." : "No assignees match your search.")
+                }
+                ForEach(assignees.filter(matches), id: \.self) { name in
+                    Toggle(name, isOn: selection(name))
+                        .toggleStyle(.dockCheckbox)
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                }
+            case .milestone:
+                DockOptionPicker(
+                    label: "Milestone", selection: $milestone,
+                    options: [(0, "None")]
+                        + milestones.filter { matches($0.title) }.map {
+                            ($0.number, $0.title + ($0.state == "closed" ? " (closed)" : ""))
+                        })
+            case .development:
+                if links.filter({ matches($0.title) }).isEmpty {
+                    emptyChoices(links.isEmpty ? "No linked development work." : "No linked work matches your search.")
+                }
+                ForEach(links.filter { matches($0.title) }) { link in
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text((link.reference.map { $0.title + " · " } ?? "") + link.title)
+                            if !link.manuallyLinked {
+                                Text("Edit the PR description to change keyword links.").foregroundStyle(
+                                    Color.dockSecondaryText)
+                            }
                         }
-                    }
-                    Spacer()
-                    if link.manuallyLinked {
-                        Button("Remove") { links.removeAll { $0.id == link.id } }.buttonStyle(.dockCompact)
+                        Spacer()
+                        if link.manuallyLinked {
+                            Button("Remove") { links.removeAll { $0.id == link.id } }.buttonStyle(.dockCompact)
+                        }
                     }
                 }
             }
+        }
+    }
+    private func emptyChoices(_ message: String) -> some View {
+        Text(message).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+            .frame(maxWidth: .infinity, minHeight: 180, alignment: .center)
+    }
+    private var hasChanges: Bool {
+        switch section {
+        case .labels: names != Set(original.labels.map(\.name))
+        case .assignees: names != Set(original.assignees)
+        case .milestone: milestone != (original.milestone?.number ?? 0)
+        case .development: Set(links.map(\.id)) != Set(originalLinks.map(\.id))
         }
     }
     private func matches(_ value: String) -> Bool { search.isEmpty || value.localizedCaseInsensitiveContains(search) }
@@ -358,7 +389,7 @@ struct GitHubMetadataEditor: View {
             }
             loaded = true
             error = nil
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = HermesDiagnosticsService.safeSummary(error.localizedDescription) }
     }
     private func lookUp() async {
         guard !busy else { return }
@@ -376,7 +407,7 @@ struct GitHubMetadataEditor: View {
             if !links.contains(where: { $0.id == link.id }) { links.append(link) }
             lookup = ""
             error = nil
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = HermesDiagnosticsService.safeSummary(error.localizedDescription) }
     }
     private func save() async {
         guard !busy else { return }
@@ -418,7 +449,7 @@ struct GitHubMetadataEditor: View {
             await model.refresh()
             DockActionErrorCenter.shared.report("Could not save GitHub changes", error: error)
             self.error =
-                "Could not save all changes. Current GitHub values were refreshed; your choices are retained. \(error.localizedDescription)"
+                "Could not save all changes. Current GitHub values were refreshed; your choices are retained. \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
         }
     }
 }

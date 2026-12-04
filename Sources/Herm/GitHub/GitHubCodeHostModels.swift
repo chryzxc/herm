@@ -24,6 +24,16 @@ struct GitHubCheckSummary: Equatable, Identifiable, Sendable {
     let status: String
     let conclusion: String?
     let detailsURL: URL?
+
+    var statusIconState: DockStatusIconState {
+        if status.lowercased() == "in_progress" { return .running }
+        if isPending { return .pending }
+        switch conclusion?.lowercased() {
+        case "success": return .complete
+        case "failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale": return .failed
+        default: return .unknown
+        }
+    }
 }
 
 struct GitHubReviewSummary: Equatable, Identifiable, Sendable {

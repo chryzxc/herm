@@ -152,4 +152,31 @@ struct PullRequestDescriptionTests {
         let source = "![local](file:///tmp/image.png)\n![relative](image.png)"
         #expect(PullRequestDescriptionContent.parts(source) == [.markdown(source)])
     }
+
+    @Test func codexReviewActivityHidesMetadataAndRendersHTMLOutsideFences() {
+        let source = """
+            <!-- codex-pull-request-review-summary -->
+            <!-- codex-review-state:v1
+            {"status":"completed"}
+            -->
+            <details>
+            <summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>
+
+            | Review | Status |
+            | --- | --- |
+            | Code | ✅ Completed <relative-time datetime="2026-12-04">today</relative-time> |
+            </details>
+            ```html
+            <!-- literal -->
+            <relative-time>example</relative-time>
+            ```
+            """
+        let result = PullRequestDescriptionContent.markdownFromHTML(source)
+        #expect(!result.contains("codex-review-state"))
+        #expect(!result.contains("<summary>"))
+        #expect(result.contains("**Codex Review Summary**"))
+        #expect(result.contains("| Code | ✅ Completed today |"))
+        #expect(result.contains("<!-- literal -->"))
+        #expect(result.contains("<relative-time>example</relative-time>"))
+    }
 }

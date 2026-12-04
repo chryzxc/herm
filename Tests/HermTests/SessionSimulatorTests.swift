@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Darwin
 import Foundation
@@ -66,6 +67,36 @@ struct SessionSimulatorTests {
                 #expect(
                     SessionSimulatorGeometry.normalizedPoint(
                         CGPoint(x: rect.midX, y: rect.midY), imageRect: rect) == CGPoint(x: 0.5, y: 0.5))
+            }
+        }
+    }
+
+    @Test @MainActor func liveSimulatorPixelsDoNotCoverTheShellCorners() throws {
+        func bitmap(width: Int, height: Int) throws -> CGContext {
+            try #require(
+                CGContext(
+                    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        }
+        let source = try bitmap(width: 200, height: 400)
+        source.setFillColor(CGColor(gray: 1, alpha: 1))
+        source.fill(CGRect(x: 0, y: 0, width: 200, height: 400))
+        let frame = try #require(source.makeImage())
+
+        for platform in SessionSimulatorPlatform.allCases {
+            let canvas = SessionSimulatorCanvas.SimulatorCanvas(frame: CGRect(x: 0, y: 0, width: 220, height: 420))
+            canvas.platform = platform
+            canvas.show(frame, frozen: false)
+            canvas.layoutSubtreeIfNeeded()
+            let screen = try bitmap(width: 220, height: 420)
+            let layer = try #require(canvas.layer)
+            layer.render(in: screen)
+            let rendered = NSBitmapImageRep(cgImage: try #require(screen.makeImage()))
+            let center = try #require(rendered.colorAt(x: 110, y: 210)?.usingColorSpace(.deviceRGB))
+            #expect(center.redComponent > 0.95 && center.alphaComponent > 0.95)
+            for (x, y) in [(11, 11), (208, 11), (11, 408), (208, 408)] {
+                let corner = try #require(rendered.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB))
+                #expect(corner.alphaComponent < 0.1 || corner.redComponent < 0.1)
             }
         }
     }

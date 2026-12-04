@@ -473,6 +473,7 @@ and `DockComponentStyles.swift`.
 | Icon button | `DockIconButton(icon:label:isProminent:isBusy:size:style:action:)` | Icon-only actions in header bars (28pt) and section headers (24pt) |
 | Copy button | `DockCopyButton(_:label:accessibilityLabel:presentation:iconSize:color:confirmationColor:)` | Copy actions that confirm in place with a temporary check; use icon, text, or icon-and-text presentation to preserve the surrounding control treatment |
 | Status dot | `DockStatusDot(tone:size:pulses:)` | State beside a title; `pulses` only on live rows |
+| Status icon | `DockStatusIcon(state:size:)` | Compact, consistent workflow, check, and GitHub lifecycle marks. Running uses the shared loading indicator. |
 | Loading indicator | `DockLoadingIndicator` | Shared indeterminate loading mark for buttons, rows, and placeholders. The existing control size sets its footprint |
 | Activity mark | `DockActivityIndicator(state:role:)` | Running uses the shared loading indicator. Done, approval, question, and failed use status glyphs. `role` sets size: `.compact` 10pt, `.inline` 14pt, `.badge` 15pt on an avatar corner with a canvas ring, `.row` 20pt in the 34pt notch avatar column |
 | Status pill | `DockStatusPill(tone:text:symbol:)` | A standalone state, such as an inspector status or an offline marker |
@@ -3322,6 +3323,10 @@ device privileges for them.
 
 ### Kanban
 
+Lane headers use the shared status icon vocabulary for work states.
+Task cards show priority with a compact ascending-bars icon. Its tooltip and
+accessibility label retain the exact priority, with the existing high-priority tint.
+
 The session Activity panel and conversation handoffs use the same archived
 card read. Each shows cards attributed to its session and includes completed
 cards in Recent.
@@ -4891,9 +4896,18 @@ available. Line totals remain in the summary. Repository/number, status, title, 
 and base ← head branch direction sit above the content without an overview card.
 At 840pt and wider, description and Activity occupy the reading column while a
 280pt right column holds Changes, reviewers, checks, readiness, and metadata,
-separated by hairlines. The reviewer picker uses a searchable checkbox list with a stable list area and an explicit no-match state. Reviewer and metadata pickers center initial loading in the list area. Narrow panes stack these sections. File categories are
+separated by hairlines. The comment composer follows all summary sections, including in narrow stacked panes. The reviewer picker uses a searchable checkbox list with a stable list area and an explicit no-match state. Reviewer and metadata pickers center initial loading in the list area. Narrow panes stack these sections. File categories are
 available through the Changes disclosure. The shared metadata and breakdown views
 support an embedded presentation; Issues retains its existing card treatment.
+Metadata editors use aligned checkbox rows for labels and assignees, a stable
+scrolling list with explicit empty and no-match states, and a labeled development
+lookup. Review changes is available only after a selection changes.
+The Reviewers section includes requested reviewers and authors of submitted
+reviews, including bots, without duplicates. Incomplete review history is identified.
+Pull request lifecycle, checks, and lifecycle activity events use shared status
+icons; unrelated activity retains its actor avatar.
+Activity comments render supported GitHub HTML as Markdown, hide HTML comments,
+and retain literal HTML inside fenced code.
 The Merge toolbar dropdown opens the shared landing controls in a popover,
 retaining requirements, permissions, confirmations, expected-head checks, queue
 state, and merged-branch cleanup. More contains Generate review guide, using the
@@ -5254,6 +5268,9 @@ Chrome paints them where the screencast can't see. Frame capture follows the vis
 shows a page, the inspector expands to the Browser tab; Settings → Browser →
 Use Herm's browser (a switch, on by default) turns that off and sends shown
 pages to the default browser.
+With the Herm agent plugin enabled, the switch also blocks recognized terminal
+browser launches and desktop control calls targeting external browsers. The
+agent reports unavailable browser tooling rather than showing a substitute UI.
 While Hermes drives the page a tide runs at its edges: a steady 2.5pt accent
 line, backed by a canvas-colored hairline so it reads on any page color, and
 a 22pt inward glow that swells and ebbs every 3.2s, so a page it is
@@ -5679,6 +5696,8 @@ or the connection closes. Closing a tab, or quitting Herm, shuts down only devic
 or its Hermes tool booted (recorded in the bridge's `owned-devices.json`); leftovers from a
 crash shut down at the next launch. User-started devices are never shut down.
 
+Live frames and annotation snapshots clip to the rounded screen inside the device shell.
+
 Android uses authenticated loopback emulator gRPC. iOS uses an owned idb companion
 on a private Unix socket. A 30-second first-frame deadline, bounded packet decoding,
 and explicit disconnected/error states prevent stale images from looking live.
@@ -5956,15 +5975,16 @@ exits during discovery cannot terminate Herm when queued input is released.
 New bridge package installs use the bundled hash-checked wheel lock; existing
 importable environments and custom Python overrides are not audited.
 
-**Settings → Chat → Simulators → Open simulators in Herm** defaults on. At the
-Herm RPC boundary, each submitted message, redirect, and steer carries the current
-launch preference. When on, agents are instructed to use `herm_simulator`, report
-missing tooling instead of opening external windows, and use returned device IDs
-for app build/install commands. Successful local launch receipts automatically
-open the matching session tab only while this preference is on. Turning it off
-sends an explicit override of previous ON instructions on the next message and
-stops automatic tab opening; existing devices and manually opened tabs stay intact.
-This is agent guidance, not a terminal-command security boundary or runtime veto.
+**Settings → Chat → Simulators → Open simulators in Herm** defaults on. The
+Herm agent plugin uses Hermes' pre-tool hook to veto recognized external device
+launches and desktop control calls targeting Device Hub, Simulator, or Android
+Studio/Emulator. The agent uses `herm_simulator` to open the matching session tab
+and `herm_simulator_interact` to drive it. Normal build, install, and app launch
+commands use the returned device ID. If tools are missing, the agent reports
+that instead of generating a replacement device UI. Without the plugin, the
+local submission carries guidance only. Turning the setting off removes its
+guards and automatic tab opening without changing existing devices or tabs.
+The veto covers recognized calls, not arbitrary shell scripts or unrelated tools.
 
 The bot step begins with a required Hermes Bots callout. Enable Bots plugin and
 Check bot support stay inside it, with verified success, unavailable, disabled,

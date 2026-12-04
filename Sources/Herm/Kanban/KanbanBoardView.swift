@@ -225,8 +225,7 @@ struct KanbanBoardView: View, Equatable {
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
-                DockIcon(lane.icon, size: 13, color: Color.dockMetadataText)
-                    .foregroundStyle(lane.color)
+                DockStatusIcon(state: lane.statusIconState, size: 13, animates: false)
                 Text(lane.rawValue.uppercased())
                     .dockFont(.metadata, weight: .semibold)
                     .tracking(0.8)
@@ -357,8 +356,7 @@ private struct KanbanLaneRail: View {
     var body: some View {
         Button(action: onExpand) {
             VStack(spacing: 8) {
-                DockIcon(lane.icon, size: 13, color: Color.dockMetadataText)
-                    .foregroundStyle(lane.color)
+                DockStatusIcon(state: lane.statusIconState, size: 13, animates: false)
                     .frame(height: 20)
                 Text("\(count)")
                     .dockFont(.compactStatus, weight: .semibold, design: .monospaced)
@@ -579,13 +577,9 @@ private struct KanbanTaskCard: View, Equatable {
 
     private func priorityTag(_ priority: String) -> some View {
         let tint = (Int(priority) ?? 0) >= 80 ? Color.dockWarning : Color.dockSecondaryText
-        return Text("P\(priority)")
-            .dockFont(.compactStatus, weight: .semibold, design: .monospaced)
-            .foregroundStyle(tint)
-            .dockPadding(.horizontal, 5)
-            .dockPadding(.vertical, 2)
-            .background(tint.opacity(0.12))
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        return DockIcon(.chartBar, size: 13, weight: .fill, color: tint)
+            .help("Priority \(priority)")
+            .accessibilityLabel("Priority \(priority)")
     }
 
     private func assigneeLabel(_ assignee: String) -> some View {

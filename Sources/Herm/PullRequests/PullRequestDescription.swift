@@ -52,6 +52,7 @@ enum PullRequestDescriptionContent {
                 text = text.replacingOccurrences(
                     of: pattern, with: template, options: [.regularExpression, .caseInsensitive])
             }
+            replace(#"<!--[\s\S]*?-->"#, "")
             replace(#"<pre[^>]*>\s*(?:<code[^>]*>)?([\s\S]*?)(?:</code>)?\s*</pre>"#, "\n```\n$1\n```\n")
             replace(#"<summary[^>]*>([\s\S]*?)</summary>"#, "\n**$1**\n")
             for level in 1...6 {
@@ -67,7 +68,7 @@ enum PullRequestDescriptionContent {
             replace(#"<hr\s*/?>"#, "\n---\n")
             replace(#"</p>"#, "\n\n")
             replace(
-                #"</?(?:p|div|span|details|blockquote|ul|ol|li|table|thead|tbody|tr|td|th|sup|sub|picture|source|kbd)\b[^>]*>"#,
+                #"</?(?:p|div|span|details|blockquote|ul|ol|li|table|thead|tbody|tr|td|th|sup|sub|picture|source|kbd|relative-time)\b[^>]*>"#,
                 "")
             for (entity, character) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")]
             {

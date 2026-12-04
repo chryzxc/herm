@@ -75,15 +75,16 @@ and facebook/idb `proto/idb.proto` (MIT). Python bindings were generated with
 `grpcio-tools==1.78.0`; regenerate both when updating protocols. This is a local
 integration, not remote device forwarding.
 
-**Settings → Chat → Simulators → Open simulators in Herm** defaults on. At the
-Herm RPC boundary, each submitted message, redirect, and steer carries the current
-launch preference. When on, agents are instructed to use `herm_simulator`, report
-missing tooling instead of opening external windows, and use returned device IDs
-for app build/install commands. Successful local launch receipts automatically
-open the matching session tab only while this preference is on. Turning it off
-sends an explicit override of previous ON instructions on the next message and
-stops automatic tab opening; existing devices and manually opened tabs stay intact.
-This is agent guidance, not a terminal-command security boundary or runtime veto.
+**Settings → Chat → Simulators → Open simulators in Herm** defaults on. With
+the `herm` plugin enabled, Hermes vetoes recognized terminal launches and desktop
+control calls targeting Device Hub, Simulator, Android Studio, or Android Emulator.
+Agents launch or reuse the device through `herm_simulator`. A successful local
+receipt opens the matching session tab, and the agent uses its device ID for
+normal app build, install, and launch commands. The agent reports missing tools
+instead of opening a substitute. Without the `herm` plugin, submissions carry
+guidance only. Turning the setting off removes the vetoes and stops automatic
+tab opening without changing devices or manually opened tabs. The vetoes are
+targeted and do not restrict arbitrary scripts or unrelated tools.
 
 A compact banner at the top of the chat identifies a simulator launched through
 that session's tool flow once its direct display is connected. **Open tab** focuses

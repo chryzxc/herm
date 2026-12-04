@@ -1,6 +1,17 @@
 import SwiftUI
 
 extension KanbanLane {
+    var statusIconState: DockStatusIconState {
+        switch self {
+        case .triage: .unknown
+        case .todo, .ready: .pending
+        case .running: .running
+        case .review: .review
+        case .scheduled: .scheduled
+        case .blocked: .blocked
+        case .done: .complete
+        }
+    }
     var emptyTitle: String {
         switch self {
         case .triage: "Nothing awaiting triage"

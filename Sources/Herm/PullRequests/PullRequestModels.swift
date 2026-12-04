@@ -336,6 +336,15 @@ struct PullRequestRecord: Identifiable, Equatable, Sendable {
     /// separators (for example, render `4878`, never `4,878`).
     var displayNumber: String { String(number) }
 
+    var summaryReviewers: [String] {
+        var seen = Set<String>()
+        let submitted = reviews.filter {
+            $0.submittedAt != nil && !$0.author.isEmpty
+                && $0.author != "Unknown" && $0.author.caseInsensitiveCompare(author) != .orderedSame
+        }.map(\.author)
+        return (requestedReviewers + submitted).filter { seen.insert($0.lowercased()).inserted }
+    }
+
     var isOpenForWork: Bool { state == "open" && mergedAt == nil }
     var canAnalyzeConflicts: Bool {
         isOpenForWork && mergeability == .conflicting && headRevision != nil && baseRevision != nil
@@ -421,7 +430,7 @@ extension PullRequestRecord {
                 GitHubConversationItem(
                     id: "event:" + event.id, author: event.actor,
                     summary: String($0.text.dropFirst((event.actor + " ").count)), body: "", date: event.createdAt,
-                    url: nil, avatarURL: event.actorAvatarURL)
+                    url: nil, avatarURL: event.actorAvatarURL, status: .githubEvent(event.kind))
             }
         }
         return items.sorted { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }

@@ -154,6 +154,11 @@ struct PullRequestChangeBreakdownView: View {
 }
 
 extension PullRequestRecord {
+    var statusIconState: DockStatusIconState {
+        if mergedAt != nil { return .merged }
+        if state == "closed" { return .closed }
+        return isDraft ? .draft : .open
+    }
     var presentationIcon: Ph {
         if mergedAt != nil { return .gitMerge }
         if state == "closed" { return .xCircle }

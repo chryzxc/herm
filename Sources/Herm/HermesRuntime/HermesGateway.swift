@@ -273,7 +273,8 @@ final class HermesGateway: NSObject {
                 connectionIsCurrent: isCurrentConnection(connection))
         }
         let response = try await send(
-            method: method, params: HermesSimulatorPreference.applying(to: params, method: method))
+            method: method,
+            params: HermesSimulatorPreference.applying(to: params, method: method, includesBrowser: isLocal))
         return response.object
     }
 

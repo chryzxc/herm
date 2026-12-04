@@ -35,12 +35,16 @@ struct SessionSimulatorCanvas: NSViewRepresentable {
     }
 
     final class SimulatorCanvas: NSView {
-        var platform: SessionSimulatorPlatform = .ios
+        var platform: SessionSimulatorPlatform = .ios {
+            didSet {
+                if platform != oldValue { needsLayout = true }
+            }
+        }
         var annotate: (String) -> Bool = { _ in false }
         private var annotationPopover: NSPopover?
         weak var capture: SessionSimulatorCapture?
         private var image: CGImage?
-        private let screen = NSView()
+        private let pixels = CALayer()
         private weak var frames: SessionSimulatorCapture.Frames?
         private var frameObservation: AnyCancellable?
         private var frozen = false
@@ -52,13 +56,12 @@ struct SessionSimulatorCanvas: NSViewRepresentable {
         override init(frame: NSRect) {
             super.init(frame: frame)
             wantsLayer = true
-            let pixels = CALayer()
+            // AppKit manages backing-layer clipping. Keep the live pixels on an owned layer
+            // so the rounded mask survives view layout and resizing.
             pixels.contentsGravity = .resize
             pixels.masksToBounds = true
             pixels.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull()]
-            screen.layer = pixels
-            screen.wantsLayer = true
-            addSubview(screen)
+            layer?.addSublayer(pixels)
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -79,8 +82,8 @@ struct SessionSimulatorCanvas: NSViewRepresentable {
             let layoutChanged = image?.width != next?.width || image?.height != next?.height || self.frozen != frozen
             image = next
             self.frozen = frozen
-            screen.isHidden = frozen || next == nil
-            screen.layer?.contents = frozen ? nil : next
+            pixels.isHidden = frozen || next == nil
+            pixels.contents = frozen ? nil : next
             if layoutChanged {
                 needsLayout = true
                 needsDisplay = true
@@ -90,8 +93,8 @@ struct SessionSimulatorCanvas: NSViewRepresentable {
         override func layout() {
             super.layout()
             let rect = imageRect
-            screen.frame = rect
-            screen.layer?.cornerRadius = SessionSimulatorGeometry.screenRadius(rect: rect, platform: platform)
+            pixels.frame = rect
+            pixels.cornerRadius = SessionSimulatorGeometry.screenRadius(rect: rect, platform: platform)
         }
 
         override func updateTrackingAreas() {
@@ -143,7 +146,7 @@ struct SessionSimulatorCanvas: NSViewRepresentable {
             bezel.stroke()
             guard frozen else { return }
             NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(roundedRect: imageRect, xRadius: radius, yRadius: radius).addClip()
+            screenPath.addClip()
             NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)).draw(
                 in: imageRect, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
             drawSelection()

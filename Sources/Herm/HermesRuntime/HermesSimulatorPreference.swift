@@ -8,27 +8,36 @@ enum HermesSimulatorPreference {
         defaults.object(forKey: key) == nil || defaults.bool(forKey: key)
     }
 
+    private static let routingRules = """
+        Mobile devices: use the herm_simulator tool to launch or attach to the device before opening, showing, or testing a mobile app. This opens the owning chat's iOS Simulator or Android Emulator tab, including when reusing a running device. Infer the platform from the project or list devices and ask if ambiguous. Use the returned device ID with normal build, install, and app launch commands. Use herm_simulator_interact for device UI: Capture first, then tap/swipe/button/key and verify the returned capture. Do not substitute Device Hub, a generated device UI, Simulator.app, Android Studio, desktop computer_use, or a direct boot command. If the tool is unavailable, report what's missing instead. Do not claim the tab is connected merely because the device booted.
+        """
+
     /// Off removes the rules and guards; the plugin tells running sessions the rules changed.
     static func agentSurface(defaults: UserDefaults = .standard) -> HermAgentSurface? {
         guard isEnabled(defaults: defaults) else { return nil }
         let message =
-            "Blocked by Herm: Open simulators in Herm is on. Launch the device with the herm_simulator tool so it opens in this chat's tab, then use the returned device ID. The user can turn this off in Herm Settings → Chat → Simulators."
+            "Blocked by Herm: Open simulators in Herm is on. Open the device in this chat's tab with herm_simulator and use herm_simulator_interact with the returned device ID. The user can turn this off in Herm Settings → Chat → Simulators."
+        let deviceApp =
+            #"(?:device[ ._-]*hub|simulator(?:\.app)?|android[ ._-]*(?:studio|emulator)"#
+            + #"|com\.apple\.iphonesimulator|com\.android\.emulator)"#
         return HermAgentSurface(
             id: "herm.simulator",
-            rules: """
-                Mobile devices: to launch or open an iOS simulator or Android emulator, use the herm_simulator tool; Herm opens the device in this chat's tab. Infer the platform and device from the project and conversation; list devices or ask when ambiguous. Do not open Simulator.app or Android Studio, or boot a device directly. Build, install and run the app with normal project tools against the returned device ID. If herm_simulator is unavailable, report the missing Herm plugin instead of launching an external window. Never claim the display is connected merely because boot succeeded. To inspect and navigate that device, use herm_simulator_interact with its exact device_id: capture first, then tap/swipe/button/key, and verify the returned screenshot or hierarchy. If unavailable, report the missing plugin update. Desktop computer_use is not the direct device bridge.
-                """,
+            rules: routingRules,
             guards: [
-                #"\bopen\b[^;&|\n]*\bSimulator(\.app)?\b"#,
-                #"\bopen\b[^;&|\n]*\bAndroid Studio\b"#,
-                #"\bxcrun\s+simctl\s+boot\b"#,
-                #"\bemulator\b[^;&|\n]*\s-avd\b"#,
-            ].map { .init(tool: "terminal", argument: "command", pattern: $0, message: message) })
+                #"(^|[;&|(\n])\s*(?:/usr/bin/)?open\s[^;&|\n]*\b\#(deviceApp)\b"#,
+                #"\bsimctl\s+boot\b"#,
+                #"\bemulator["']?\s+(?:[^;&|\n]*\s)?(?:-avd\b|@\w)"#,
+                #"\badb["']?\s+(?:-e|-s\s+emulator-\d+)\s+shell\s+input\b"#,
+            ].map { .init(tool: "terminal", argument: "command", pattern: $0, message: message) }
+                + [
+                    .init(tool: "computer_use", argument: "app", pattern: #"\b\#(deviceApp)\b"#, message: message)
+                ])
     }
     /// Fallback for a Hermes without the `herm` plugin, whose rules and live guards replace this note.
+    @MainActor
     static func applying(
         to params: [String: Any], method: String, defaults: UserDefaults = .standard,
-        servedByPlugin: Bool = HermPlugin.isLoaded
+        servedByPlugin: Bool = HermPlugin.isLoaded, includesBrowser: Bool = true
     ) -> [String: Any] {
         guard !servedByPlugin,
             [
@@ -41,14 +50,7 @@ enum HermesSimulatorPreference {
         if isEnabled(defaults: defaults) {
             instruction = """
                 Herm setting — Open simulators in Herm: ON.
-                For requests to launch or open an iOS simulator or Android emulator, use the herm_simulator tool.
-                Infer the platform/device from the user's project and conversation; list devices or ask when ambiguous.
-                Do not bypass it with open -a Simulator, Android Studio, or a direct emulator launch command.
-                The tool boots the device and returns a receipt so Herm opens the matching session tab and connects directly.
-                If the tool is unavailable, report the missing Herm simulator plugin and ask for setup; do not launch an external window instead.
-                Build, install, and run the user's app using normal project tools against the returned device ID.
-                Use herm_simulator_interact to capture and navigate that exact device. Capture first; use normalized coordinates from the screenshot or hierarchy for tap/swipe, then verify the returned capture. If unavailable, report the missing plugin update. Desktop computer_use is not the direct device bridge.
-                This preference applies to launches requested from this Herm session; never claim a display is connected merely because boot succeeded.
+                \(routingRules)
                 """
         } else {
             instruction = """
@@ -58,7 +60,9 @@ enum HermesSimulatorPreference {
                 """
         }
         var result = params
-        result["text"] = text + "\n\n<herm-simulator-preference>\n" + instruction + "\n</herm-simulator-preference>"
+        let rules =
+            includesBrowser ? instruction + "\n\n" + AgentBrowser.agentSurface(defaults: defaults).rules : instruction
+        result["text"] = text + "\n\n<herm-simulator-preference>\n" + rules + "\n</herm-simulator-preference>"
         return result
     }
 }

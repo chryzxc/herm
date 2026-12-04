@@ -11,7 +11,7 @@ struct PullRequestRowView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            DockIcon(pullRequest.presentationIcon, size: 16, color: pullRequest.presentationColor)
+            DockStatusIcon(state: pullRequest.statusIconState, size: 16)
                 .frame(width: 30, height: 30)
                 .background(Circle().fill(pullRequest.presentationColor.opacity(0.12)))
                 .accessibilityHidden(true)

@@ -5,6 +5,34 @@ import Testing
 @testable import Herm
 
 struct PullRequestPresentationTests {
+    @Test func sharedStatusIconsFollowProviderStates() {
+        func check(_ status: String, _ conclusion: String?) -> DockStatusIconState {
+            GitHubCheckSummary(id: "1", name: "CI", status: status, conclusion: conclusion, detailsURL: nil)
+                .statusIconState
+        }
+        #expect(check("queued", nil) == .pending)
+        #expect(check("in_progress", nil) == .running)
+        #expect(check("completed", "success") == .complete)
+        #expect(check("completed", "failure") == .failed)
+        #expect(check("completed", "skipped") == .unknown)
+        #expect(DockStatusIconState.githubEvent("merged") == .merged)
+        #expect(DockStatusIconState.githubEvent("labeled") == nil)
+        #expect(KanbanLane.blocked.statusIconState == .blocked)
+        #expect(KanbanLane.review.statusIconState == .review)
+    }
+    @Test func summaryIncludesSubmittedBotReviewsAndDeduplicatesRequests() {
+        var pr = record()
+        pr.author = "author"
+        pr.requestedReviewers = ["Alice"]
+        pr.reviews = [
+            .init(id: "1", author: "alice", state: "APPROVED", submittedAt: .now, webURL: nil),
+            .init(id: "2", author: "chatgpt-codex-connector[bot]", state: "COMMENTED", submittedAt: .now, webURL: nil),
+            .init(id: "3", author: "author", state: "COMMENTED", submittedAt: .now, webURL: nil),
+            .init(id: "4", author: "pending", state: "PENDING", submittedAt: nil, webURL: nil),
+        ]
+        #expect(pr.summaryReviewers == ["Alice", "chatgpt-codex-connector[bot]"])
+    }
+
     private func record() -> PullRequestRecord {
         PullRequestCenterAPI().parse(
             [

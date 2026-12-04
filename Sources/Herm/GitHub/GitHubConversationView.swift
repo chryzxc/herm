@@ -9,6 +9,7 @@ struct GitHubConversationItem: Identifiable, Equatable, Sendable {
     let url: URL?
     var avatarURL: URL? = nil
     var commitSHA: String? = nil
+    var status: DockStatusIconState? = nil
 }
 struct GitHubConversationService: Sendable {
     let client: GitHubClient
@@ -79,7 +80,7 @@ struct GitHubConversationService: Sendable {
             date: date(row["created_at"] ?? row["submitted_at"] ?? row["committed_at"]),
             url: (row["html_url"] as? String).flatMap(URL.init),
             avatarURL: (((row["actor"] ?? row["user"] ?? row["author"]) as? [String: Any])?["avatar_url"] as? String)
-                .flatMap(URL.init))
+                .flatMap(URL.init), status: DockStatusIconState.githubEvent(event))
     }
     private static func date(_ value: Any?) -> Date? {
         (value as? String).flatMap { try? Date($0, strategy: .iso8601) }
@@ -151,18 +152,22 @@ struct GitHubTimelineView: View {
                 let avatarSize: CGFloat = isEvent ? 16 : 24
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .center, spacing: 8) {
-                        AsyncImage(url: item.avatarURL) { phase in
-                            if let image = phase.image {
-                                image.resizable().scaledToFill()
-                            } else {
-                                DockIcon(.user, size: avatarSize - 10, color: Color.dockMetadataText)
-                                    .frame(width: avatarSize, height: avatarSize)
-                                    .background(Circle().fill(Color.dockSurface2))
+                        if let status = item.status {
+                            DockStatusIcon(state: status, size: avatarSize)
+                        } else {
+                            AsyncImage(url: item.avatarURL) { phase in
+                                if let image = phase.image {
+                                    image.resizable().scaledToFill()
+                                } else {
+                                    DockIcon(.user, size: avatarSize - 10, color: Color.dockMetadataText)
+                                        .frame(width: avatarSize, height: avatarSize)
+                                        .background(Circle().fill(Color.dockSurface2))
+                                }
                             }
+                            .frame(width: avatarSize, height: avatarSize)
+                            .clipShape(Circle())
+                            .accessibilityHidden(true)
                         }
-                        .frame(width: avatarSize, height: avatarSize)
-                        .clipShape(Circle())
-                        .accessibilityHidden(true)
                         Text(item.author).fontWeight(.semibold)
                         Text(item.summary).foregroundStyle(Color.dockSecondaryText).lineLimit(2)
                         if let sha = item.commitSHA, let onOpenCommit {
@@ -191,7 +196,8 @@ struct GitHubTimelineView: View {
                     }
                     if !isEvent {
                         VStack(alignment: .leading, spacing: 8) {
-                            MarkdownMessageView(markdown: item.body).frame(maxWidth: .infinity, alignment: .leading)
+                            MarkdownMessageView(markdown: PullRequestDescriptionContent.markdownFromHTML(item.body))
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             AttachToChatMenu {
                                 ChatContext(
                                     id: reference.id + ":" + item.id, title: reference.title + " · " + item.author,

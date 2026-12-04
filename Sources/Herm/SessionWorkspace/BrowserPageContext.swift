@@ -49,11 +49,11 @@ extension AgentBrowser {
         return HermAgentSurface(
             id: "herm.browser",
             rules: """
-                Web pages: use the available Hermes browser tools to open, inspect and interact with pages. Herm shows that browser live in this chat's Browser tab, where the user can watch and take over. Do not open pages in an external browser (open <url>, open -a Safari or Chrome); Herm blocks it while its browser setting is on. A page or tab the user says they opened is in that same browser: inspect and act on it with the available browser tools, not computer_use or other desktop control.
+                Web pages: use the available Hermes browser tools to open, inspect and interact with pages, including pages the user already opened in Herm. Herm shows that browser live in this chat's Browser tab. If its browser tools are unavailable, report the limitation. Do not substitute an external browser, desktop computer_use, or a generated browser UI.
                 """ + "\n" + safetyRules,
             guards: [
-                #"(^|[;&|(]\s*)open\s[^;&|\n]*https?://"#,
-                #"(^|[;&|(]\s*)open\s[^;&|\n]*-a\s*["']?(safari|google chrome|chrome|chromium|firefox|arc|brave|microsoft edge|opera|vivaldi|orion)"#,
+                #"(^|[;&|(\n])\s*(?:/usr/bin/)?open\s[^;&|\n]*https?://"#,
+                #"(^|[;&|(\n])\s*(?:/usr/bin/)?open\s[^;&|\n]*-[ab]\s+[^;&|\n]*\b(safari|chrome|chromium|firefox|arc|brave|edge|opera|vivaldi|orion)\b"#,
             ].map { .init(tool: "terminal", argument: "command", pattern: $0, message: message) }
                 + [
                     .init(

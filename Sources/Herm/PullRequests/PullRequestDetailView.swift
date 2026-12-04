@@ -312,6 +312,7 @@ struct PullRequestDetailView: View {
                     .frame(width: wide ? 280 : nil)
                     .frame(maxWidth: wide ? 280 : .infinity, alignment: .leading)
             }
+            commentComposer(pr)
         }
         .dockPadding(.top, 24).dockPadding(.bottom, 28)
         .frame(maxWidth: 1240, alignment: .leading)
@@ -321,7 +322,7 @@ struct PullRequestDetailView: View {
     private func summaryIdentity(_ pr: PullRequestRecord) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                DockIcon(pr.presentationIcon, size: 14, color: pr.presentationColor)
+                DockStatusIcon(state: pr.statusIconState, size: 14)
                 Text(pr.repository.id).lineLimit(1).truncationMode(.middle)
                 Text("#\(pr.displayNumber)").foregroundStyle(Color.dockMetadataText).layoutPriority(1)
                 statusPicker(pr).layoutPriority(1)
@@ -386,7 +387,6 @@ struct PullRequestDetailView: View {
                     .transition(.dockPanelReveal)
                 }
             }
-            commentComposer(pr)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -411,12 +411,18 @@ struct PullRequestDetailView: View {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Reviewers").foregroundStyle(Color.dockMetadataText)
-                    Text(
-                        pr.requestedReviewers.isEmpty
-                            ? "No reviewers requested" : pr.requestedReviewers.joined(separator: ", ")
-                    )
-                    .foregroundStyle(pr.requestedReviewers.isEmpty ? Color.dockSecondaryText : Color.dockReview)
-                    .fixedSize(horizontal: false, vertical: true)
+                    if pr.summaryReviewers.isEmpty {
+                        Text(pr.reviewsAvailable ? "No reviewers" : "Reviewers unavailable")
+                            .foregroundStyle(Color.dockSecondaryText)
+                    } else {
+                        ForEach(pr.summaryReviewers, id: \.self) { reviewer in
+                            Text(reviewer).foregroundStyle(Color.dockReview)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if !pr.reviewsAvailable {
+                            Text("Review history unavailable or incomplete").foregroundStyle(Color.dockSecondaryText)
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
                 if pr.state == "open" {
@@ -489,7 +495,7 @@ struct PullRequestDetailView: View {
             VStack(spacing: 0) {
                 ForEach(pr.checks) { check in
                     HStack(spacing: 13) {
-                        DockIcon(checkIcon(for: check), size: 14, color: checkColor(for: check))
+                        DockStatusIcon(state: check.statusIconState, size: 14)
                             .frame(width: 22, height: 22)
                             .background(Circle().fill(checkColor(for: check).opacity(0.12)))
                         if let url = check.detailsURL {
@@ -544,10 +550,6 @@ struct PullRequestDetailView: View {
         )
     }
 
-    private func checkIcon(for check: GitHubCheckSummary) -> Ph {
-        checkColor(for: check) == Color.dockSuccess
-            ? .check : (checkColor(for: check) == Color.dockDestructive ? .x : .clock)
-    }
     private func checkColor(for check: GitHubCheckSummary) -> Color {
         let conclusion = check.conclusion?.lowercased()
         if ["neutral", "skipped"].contains(conclusion) { return Color.dockMetadataText }
