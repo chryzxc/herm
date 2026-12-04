@@ -37,7 +37,7 @@ struct ModelPickerCatalog: Equatable {
         return grouped.keys.sorted().compactMap { provider in
             guard
                 let models = grouped[provider]?.sorted(by: {
-                    $0.model.localizedStandardCompare($1.model) == .orderedAscending
+                    $0.model.localizedStandardCompare($1.model) == .orderedDescending
                 })
             else { return nil }
             return ModelPickerProviderGroup(provider: provider, models: models)

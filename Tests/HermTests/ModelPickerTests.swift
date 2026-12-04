@@ -48,6 +48,31 @@ private final class ModelPickerRefreshRPCClient: HermesRPCClientProtocol {
 
 struct ModelPickerTests {
     @Test
+    func modelsUseReverseNaturalOrderWithinProvidersAndSearch() throws {
+        let options = try DockModel.runtimeModelOptions(from: [
+            "providers": [
+                ["slug": "openai-codex", "models": ["gpt-5.6-luna", "gpt-7", "gpt-6-luna", "gpt-10"]],
+                ["slug": "anthropic", "models": ["model-2", "model-10"]],
+            ]
+        ])
+        let catalog = ModelPickerCatalog(options: options)
+        let groups = catalog.groups()
+        #expect(groups.map(\.provider) == ["anthropic", "openai-codex"])
+        #expect(groups[0].models.map(\.model) == ["model-10", "model-2"])
+        #expect(groups[1].models.map(\.model) == ["gpt-10", "gpt-7", "gpt-6-luna", "gpt-5.6-luna"])
+        #expect(options.map(\.model) == ["gpt-5.6-luna", "gpt-7", "gpt-6-luna", "gpt-10", "model-2", "model-10"])
+
+        let matches = catalog.groups(matching: " LUNA ")
+        #expect(matches.map(\.provider) == ["openai-codex"])
+        #expect(matches[0].models.map(\.model) == ["gpt-6-luna", "gpt-5.6-luna"])
+        #expect(catalog.groups(matching: "openai-codex") == [groups[1]])
+        #expect(catalog.groups() == groups)
+        let activeID = "openai-codex|gpt-5.6-luna"
+        let enabled = catalog.groups(matching: "luna", disabledIDs: [activeID], activeID: activeID)
+        #expect(enabled == matches)
+    }
+
+    @Test
     func groupsModelsByProviderAndFiltersWithoutLosingProviderContext() {
         let catalog = ModelPickerCatalog(options: [
             HermesModelOption(provider: "openai", model: "gpt-5"),
