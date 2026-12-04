@@ -1892,6 +1892,8 @@ Generated HTML previews inherit the selected text size and update without resett
 
 The model chip shows the provider mark, current thinking effort, and a lightning icon when Fast is enabled. Its picker groups models by provider, marks the active model with a check inside a matching circle, offers catalog search, and includes thinking effort and fast controls alongside model selection, with the selected effort marked by a check. The speed switch responds immediately while Hermes confirms the change; the icon reflects the confirmed setting. The picker stays open while changing models or refreshing the catalog.
 
+Within each provider, model names appear in descending natural order, including in search results and the model editor. This is name order, not a verified release-date order.
+
 Automation opens with a searchable schedule overview; select a schedule to inspect its history, configuration, and run output.
 
 The windowed session list offers Back and Forward buttons (⌘[ and ⌘]) for revisiting recent workspace destinations.
