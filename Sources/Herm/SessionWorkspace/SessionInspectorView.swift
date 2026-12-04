@@ -997,7 +997,7 @@ struct SessionInspector: View {
                 openPluginIDs[workspace]?.removeAll { $0 == plugin.id }
                 if selectedPluginIDs[workspace] == plugin.id {
                     deselectPlugin()
-                    if openSections.isEmpty { selectRemainingTab() }
+                    if !openSections.contains(selectedSection) { selectRemainingTab() }
                 }
             })
     }
