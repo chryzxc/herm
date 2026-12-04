@@ -72,12 +72,12 @@ final class SessionSimulatorCapture: ObservableObject {
         guard visible, awaitingDisplayRevision == nil else { return }
         frameRevision &+= 1
         let revision = frameRevision
-        let decoded = await Self.decodeFrame(data)
-        guard visible, frameRevision == revision else { return }
+        let decoded = await Task.detached(priority: .userInitiated) { Self.decodeFrame(data) }.value
+        guard !Task.isCancelled, visible, frameRevision == revision else { return }
         installFrame(decoded)
     }
 
-    nonisolated private static func decodeFrame(_ data: Data) async -> CGImage? {
+    nonisolated private static func decodeFrame(_ data: Data) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
@@ -182,11 +182,7 @@ final class SessionSimulatorCapture: ObservableObject {
     }
 
     func receive(kind: UInt8, data: Data) {
-        if kind == 73 {
-            guard visible, awaitingDisplayRevision == nil else { return }
-            let source = CGImageSourceCreateWithData(data as CFData, nil)
-            installFrame(source.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
-        } else if let update = try? JSONDecoder().decode(Update.self, from: data) {
+        if kind == 74, let update = try? JSONDecoder().decode(Update.self, from: data) {
             if let revision = update.displayReady, visible, revision == awaitingDisplayRevision {
                 awaitingDisplayRevision = nil
             }

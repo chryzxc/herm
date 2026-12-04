@@ -5666,7 +5666,9 @@ launch receipt selects its exact device ID in the owning session.
 The toolbar and recovery content use the shared workspace inset without a second
 outer gutter, leaving the device display the full available width.
 
-The display fits available space with aspect ratio preserved. Hiding its tab
+The display fits available space with aspect ratio preserved. Under load, Herm
+skips superseded frames so the device preview catches up to the latest image.
+Hiding its tab
 pauses the video stream. Returning resumes it on the connected device, and input
 stays disabled until a fresh frame arrives. Click to focus;
 click/drag sends touch events and typing sends device key events. Home and Power

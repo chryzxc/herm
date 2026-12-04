@@ -41,6 +41,8 @@ Click the display to focus, drag to swipe, and type to send keys. Home and Power
 are available on both platforms; Android has Back and Apps. Reconnect retries the
 selected device. Refresh discovers newly booted devices. Hidden/closed tabs stop
 the bridge and release held input without shutting down the virtual device.
+The display skips superseded frames when capture outpaces rendering. Connection
+and resume messages stay in order.
 
 ## Connections and limitations
 

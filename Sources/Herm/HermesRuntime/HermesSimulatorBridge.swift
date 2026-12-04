@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 /// Framing is bounded before allocation; subprocess output is never treated as shell text.
 struct HermesSimulatorPacketDecoder {
@@ -23,11 +24,29 @@ struct HermesSimulatorPacketDecoder {
     }
 }
 
+/// Keep the latest image between control packets. Control packets stay in wire order.
+struct HermesSimulatorDisplayBuffer: Sendable {
+    private var packets: [(UInt8, Data)] = []
+
+    mutating func append(_ packet: (UInt8, Data)) {
+        if packet.0 == 73, packets.last?.0 == 73 {
+            packets[packets.count - 1] = packet
+        } else {
+            packets.append(packet)
+        }
+    }
+
+    mutating func pop() -> (UInt8, Data)? {
+        packets.isEmpty ? nil : packets.removeFirst()
+    }
+}
+
 @MainActor
 final class HermesSimulatorBridge {
     private var process: Process?
     private var input: FileHandle?
     private var reader: Task<Void, Never>?
+    private var delivery: Task<Void, Never>?
     private let writes = DispatchQueue(label: "Herm.simulator.input")
 
     static var python: URL {
@@ -97,7 +116,21 @@ final class HermesSimulatorBridge {
         process = child
         input = inputPipe.fileHandleForWriting
         let handle = output.fileHandleForReading
+        let pending = OSAllocatedUnfairLock(initialState: HermesSimulatorDisplayBuffer())
+        let (signals, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        delivery = Task.detached {
+            for await _ in signals {
+                while !Task.isCancelled, let (kind, payload) = pending.withLock({ $0.pop() }) {
+                    await receive(kind, payload)
+                }
+            }
+            if !Task.isCancelled { await ended() }
+        }
         reader = Task.detached {
+            defer {
+                try? handle.close()
+                signal.finish()
+            }
             var decoder = HermesSimulatorPacketDecoder()
             var bytes = [UInt8](repeating: 0, count: 64 * 1024)
             do {
@@ -106,14 +139,14 @@ final class HermesSimulatorBridge {
                     let count = Darwin.read(handle.fileDescriptor, &bytes, bytes.count)
                     if count < 0 && errno == EINTR { continue }
                     guard count > 0 else { break }
-                    for (kind, payload) in try decoder.append(Data(bytes.prefix(count))) {
-                        guard !Task.isCancelled else { break }
-                        await receive(kind, payload)
+                    let packets = try decoder.append(Data(bytes.prefix(count)))
+                    guard !packets.isEmpty, !Task.isCancelled else { continue }
+                    pending.withLock { buffer in
+                        for packet in packets { buffer.append(packet) }
                     }
+                    signal.yield(())
                 }
             } catch {}
-            try? handle.close()
-            if !Task.isCancelled { await ended() }
         }
     }
 
@@ -152,6 +185,8 @@ final class HermesSimulatorBridge {
     func stop() {
         reader?.cancel()
         reader = nil
+        delivery?.cancel()
+        delivery = nil
         if let input {
             writes.async { try? input.close() }
         }

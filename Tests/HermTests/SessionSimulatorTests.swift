@@ -6,6 +6,26 @@ import Testing
 @testable import Herm
 
 struct SessionSimulatorTests {
+    @Test func busySimulatorDisplayKeepsOnlyTheLatestFrameBetweenControlPackets() {
+        var buffer = HermesSimulatorDisplayBuffer()
+        buffer.append((74, Data([1])))
+        for index in 0...119 { buffer.append((73, Data([UInt8(index)]))) }
+        buffer.append((74, Data([2])))
+        for index in 120...239 { buffer.append((73, Data([UInt8(index)]))) }
+        buffer.append((74, Data([3])))
+
+        for (kind, byte): (UInt8, UInt8) in [(74, 1), (73, 119), (74, 2), (73, 239), (74, 3)] {
+            let packet = buffer.pop()
+            #expect(packet?.0 == kind)
+            #expect(packet?.1 == Data([byte]))
+        }
+        #expect(buffer.pop() == nil)
+
+        // A static Android display may send a single image and then go quiet.
+        buffer.append((73, Data([42])))
+        #expect(buffer.pop()?.1 == Data([42]))
+    }
+
     @Test func letterboxingAndDragCoordinatesStayInsideDevice() throws {
         let rect = SessionSimulatorGeometry.fittedRect(
             source: CGSize(width: 400, height: 800), bounds: CGRect(x: 0, y: 0, width: 600, height: 600))
