@@ -109,22 +109,23 @@ struct BrowserFramePerformanceTests {
         let message = URLSessionWebSocketTask.Message.data(try JSONSerialization.data(withJSONObject: event))
         let discarded = CDPConnection.decode(message) { _ in false }?["params"] as? [String: Any]
         #expect(discarded?["data"] == nil)
-        #expect(discarded?["decodedFrame"] == nil)
+        #expect(discarded?["frameSource"] == nil)
         #expect(discarded?["sessionId"] as? Int == 12)
         let accepted = CDPConnection.decode(message) { $0 == "visible" }?["params"] as? [String: Any]
-        #expect((accepted?["decodedFrame"] as? CDPConnection.Frame)?.image.width == 32)
+        #expect((accepted?["frameSource"] as? CDPConnection.FrameSource)?.pixelSize.width == 32)
+        #expect(accepted?["decodedFrame"] == nil)
         #expect(
             AgentBrowser.screencastParameters(pixelSize: CGSize(width: 32, height: 16))["everyNthFrame"] as? Int == 1)
 
-        let decoded = await Task.detached { CDPConnection.decodeFrame(base64) }.value
+        let decoded = await Task.detached { CDPConnection.FrameSource(base64: base64)?.decode()?.image }.value
         let image = try #require(decoded)
         #expect(image.width == 32)
         #expect(image.height == 16)
         let pixel = try #require(NSBitmapImageRep(cgImage: image).colorAt(x: 0, y: 0))
         #expect(pixel.redComponent == 1)
         #expect(pixel.greenComponent == 0)
-        #expect(CDPConnection.decodeFrame("invalid base64") == nil)
-        #expect(CDPConnection.decodeFrame(Data("not an image".utf8).base64EncodedString()) == nil)
+        #expect(CDPConnection.FrameSource(base64: "invalid base64") == nil)
+        #expect(CDPConnection.FrameSource(base64: Data("not an image".utf8).base64EncodedString()) == nil)
     }
 
     @Test func frameCreditPrecedesPayloadHandling() throws {
@@ -145,7 +146,7 @@ struct BrowserFramePerformanceTests {
             return session == "visible"
         }
         let params = try #require(decoded?["params"] as? [String: Any])
-        #expect((params["decodedFrame"] as? CDPConnection.Frame)?.image.width == 32)
+        #expect((params["frameSource"] as? CDPConnection.FrameSource)?.pixelSize.width == 32)
         writer.write("Target.getTargets")
         expected.append(WireCommand(id: 3, method: "Target.getTargets", sessionId: nil, params: [:]))
         #expect(try commands() == expected)
@@ -154,7 +155,7 @@ struct BrowserFramePerformanceTests {
             let message = try frameMessage(session: session, frame: frame, payload: payload)
             let decoded = CDPConnection.decode(message, writer: writer) { $0 == "visible" }
             let params = try #require(decoded?["params"] as? [String: Any])
-            #expect(params["decodedFrame"] == nil)
+            #expect(params["frameSource"] == nil)
             expected.append(
                 WireCommand(
                     id: expected.count + 1, method: "Page.screencastFrameAck", sessionId: session,
@@ -237,8 +238,82 @@ struct BrowserFramePerformanceTests {
                 1, 2, 3,
             ])
 
-        try await waitUntil { pump.processed == 5 }
+        try await waitUntil { pump.processed == 4 }
         #expect(delivered == ["before.frame", "2", "after.frame"])
+    }
+
+    @Test func switchingCaptureBeforeDeliveryDiscardsTheOldSessionAndPreservesItsCredit() async throws {
+        let pump = ReceiveFixture()
+        let connection = pump.connection()
+        defer { connection.close() }
+        let payload = try losslessFramePayload()
+        var shown: [String] = []
+        connection.onEvent = { _, _, session in if let session { shown.append(session) } }
+        connection.fire("Page.startScreencast", session: "previous")
+        pump.completeInBackgroundAndWait(.success(try frameMessage(session: "previous", frame: 1, payload: payload)))
+        connection.fire("Page.stopScreencast", session: "previous")
+        connection.fire("Page.startScreencast", session: "current")
+        pump.completeInBackgroundAndWait(.success(try frameMessage(session: "current", frame: 2, payload: payload)))
+        try await waitUntil { pump.processed == 2 }
+        #expect(shown == ["current"])
+        #expect(
+            pump.commands().filter { $0.method == "Page.screencastFrameAck" }.map(\.sessionId) == [
+                "previous", "current",
+            ])
+    }
+
+    @Test func unawaitedInputReceiptsStayOffTheMainQueue() async throws {
+        let pump = ReceiveFixture()
+        let connection = pump.connection()
+        defer { connection.close() }
+        for _ in 0..<120 { connection.fire("Input.dispatchMouseEvent") }
+        let commands = pump.commands()
+        try #require(commands.count == 120)
+        for command in commands {
+            pump.complete(.success(.string("{\"id\":\(command.id),\"result\":{}}")))
+        }
+        var observed = false
+        connection.onEvent = { _, _, _ in observed = true }
+        pump.complete(.success(.string("{\"method\":\"after.receipts\"}")))
+        try await waitUntil { observed }
+        #expect(pump.registrations == 122)
+        #expect(pump.processed == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func anImmediateSocketReplyOrWriteFailureResolvesItsWaiter(fails: Bool) async throws {
+        let next = OSAllocatedUnfairLock<CDPConnection.ReceiveCompletion?>(initialState: nil)
+        let writer = CDPConnection.Writer { command, completion in
+            if fails {
+                completion(URLError(.networkConnectionLost))
+            } else if let message = try? JSONDecoder().decode(WireCommand.self, from: Data(command.utf8)) {
+                let read = next.withLock { slot in
+                    defer { slot = nil }
+                    return slot
+                }
+                read?(.success(.string("{\"id\":\(message.id),\"result\":{\"value\":42}}")))
+                completion(nil)
+            }
+        }
+        let connection = CDPConnection(receive: { read in next.withLock { $0 = read } }, writer: writer, cancel: {})
+        defer { connection.close() }
+        var outcome: Result<Int?, Error>?
+        let task = Task {
+            do { outcome = .success(try await connection.send("Page.enable")["value"] as? Int) } catch {
+                outcome = .failure(error)
+            }
+        }
+        defer { task.cancel() }
+        try await waitUntil { outcome != nil }
+        if fails {
+            guard case .failure(let error) = outcome else {
+                Issue.record("Expected write failure")
+                return
+            }
+            #expect((error as? URLError)?.code == .networkConnectionLost)
+        } else {
+            #expect(try outcome?.get() == 42)
+        }
     }
 
     @Test func receivePumpPreservesReplyAndCloseContracts() async throws {

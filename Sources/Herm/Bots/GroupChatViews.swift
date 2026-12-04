@@ -740,10 +740,7 @@ struct GroupChatView: View {
     @State private var speakingEventID: String?
     private var draft: String {
         get { store.composerDrafts[roomID]?.text ?? "" }
-        nonmutating set {
-            store.composerDrafts[roomID, default: GroupComposerDraft()].text = newValue
-            store.composerDrafts[roomID, default: GroupComposerDraft()].textRevision = UUID()
-        }
+        nonmutating set { store.setDraftText(newValue, in: roomID) }
     }
     private var replyQuote: ReplyQuote? {
         get { store.composerDrafts[roomID]?.quote }
@@ -792,30 +789,19 @@ struct GroupChatView: View {
 
     private var room: GroupRoom? { store.rooms.first { $0.id == roomID } }
     private var allEvents: [GroupRoomEvent] { store.events[roomID] ?? [] }
-    /// The selected thread plus room-wide notices. Events from before threads carry no id and stay in Main.
-    private var events: [GroupRoomEvent] {
-        allEvents.filter {
-            ($0.threadID ?? GroupChatStore.mainThreadID) == thread || ($0.threadID == nil && $0.kind == .notice)
-        }
-    }
+    private var roomHistory: GroupRoomTranscript { store.transcript(in: roomID) }
+    private var selectedHistory: GroupRoomTranscript.Selection { roomHistory.selection(thread) }
+    private var events: [GroupRoomEvent] { selectedHistory.events }
 
     /// Threads in first-seen order; Hermes has no thread names, so each is titled by its first message.
     private var threads: [(id: String, title: String)] {
-        var ids = [GroupChatStore.mainThreadID]
-        for id in allEvents.compactMap(\.threadID) + newThreads where !ids.contains(id) && !closedThreads.contains(id) {
-            ids.append(id)
-        }
-        return ids.map { id in
-            guard id != GroupChatStore.mainThreadID else { return (id, "Main") }
-            let first = allEvents.first { $0.threadID == id && $0.kind == .user }?.text ?? "New thread"
-            return (id, String(first.prefix(120)))
-        }
+        roomHistory.threads(adding: newThreads, hiding: closedThreads)
     }
     /// Threads newest-activity first, each labelled with its title and last activity (✓ marks the open one).
     private var recentThreads: [(id: String, label: String)] {
         var rows: [(id: String, label: String, last: Date)] = []
         for item in threads {
-            let last = allEvents.last { ($0.threadID ?? GroupChatStore.mainThreadID) == item.id }?.createdAt
+            let last = roomHistory.lastActivity[item.id]
             let when = last.map { " · " + $0.formatted(.relative(presentation: .named)) } ?? ""
             rows.append((item.id, (item.id == thread ? "✓ " : "") + item.title + when, last ?? .distantPast))
         }
@@ -825,9 +811,11 @@ struct GroupChatView: View {
 
     /// Members replying in the selected thread right now.
     private var thinkingMembers: [GroupRoom.Member] {
-        GroupReplying.memberIDs(
-            activity: store.memberActivity[roomID], events: events, thread: thread, isWorking: isWorking
-        ).compactMap { room?.member($0) }
+        let ids =
+            store.memberActivity[roomID].map {
+                GroupReplying.memberIDs(activity: $0, events: [], thread: thread, isWorking: isWorking)
+            } ?? (isWorking ? selectedHistory.openTurnMembers : [])
+        return ids.compactMap { room?.member($0) }
     }
 
     private var driver: GroupRoomDriverInfo? { store.driverInfo[roomID] }
@@ -853,18 +841,11 @@ struct GroupChatView: View {
     }
 
     private func lastReply(of memberID: String) -> GroupRoomEvent? {
-        allEvents.last { $0.kind == .member(memberID: memberID) }
+        roomHistory.lastReplies[memberID]
     }
 
     /// Newest member reply per thread.
-    private var latestReplySeq: [String: Int] {
-        var result: [String: Int] = [:]
-        for event in allEvents {
-            guard case .member = event.kind else { continue }
-            result[event.threadID ?? GroupChatStore.mainThreadID] = event.seq
-        }
-        return result
-    }
+    private var latestReplySeq: [String: Int] { roomHistory.latestReplySeq }
 
     private func insertMention(_ handle: String) {
         let separator = draft.isEmpty || draft.hasSuffix(" ") || draft.hasSuffix("\n") ? "" : " "
@@ -1151,7 +1132,7 @@ struct GroupChatView: View {
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     if events.isEmpty, store.events[roomID] != nil {
                         GroupWelcome(members: room?.members ?? [], bot: botInfo, onMention: insertMention)
                     }
@@ -1162,17 +1143,17 @@ struct GroupChatView: View {
                             .foregroundStyle(Color.dockAccent)
                             .frame(maxWidth: .infinity)
                     }
-                    let footers = roundFooters
-                    let receipts = GroupReadReceipts.anchors(
-                        events: events, signals: roomSignals, thread: thread,
-                        excluding: Set(thinkingMembers.map(\.memberID)))
-                    ForEach(events.filter { if case .started = $0.kind { false } else { true } }) { event in
+                    let history = selectedHistory
+                    let replying = Set(thinkingMembers.map(\.memberID))
+                    ForEach(history.rows) { event in
                         VStack(alignment: .leading, spacing: 8) {
                             row(event)
-                            if let seen = receipts[event.id]?.compactMap({ room?.member($0) }), !seen.isEmpty {
+                            if let seen = history.receipts[event.id]?.compactMap({
+                                replying.contains($0) ? nil : room?.member($0)
+                            }), !seen.isEmpty {
                                 GroupReadReceiptRow(members: seen, bot: botInfo)
                             }
-                            ForEach(footers[event.id] ?? [], id: \.discussionID) { summary in
+                            ForEach(history.footers[event.id] ?? [], id: \.discussionID) { summary in
                                 roundFooter(summary)
                             }
                         }
@@ -1334,7 +1315,8 @@ struct GroupChatView: View {
                         .foregroundStyle(Color.dockSecondaryText)
                     let tools = store.tools(for: event, in: roomID)
                     if !tools.isEmpty {
-                        TurnActivityView(activity: tools, runningSince: nil, duration: turnDuration(ending: event))
+                        TurnActivityView(
+                            activity: tools, runningSince: nil, duration: selectedHistory.durations[event.id])
                     }
                     GenerativeUIIntegration.renderReply(event.text)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1406,13 +1388,6 @@ struct GroupChatView: View {
         }
     }
 
-    /// Each finished message in this thread worth a footer, keyed by the row it follows.
-    private var roundFooters: [String: [GroupRoundSummary]] {
-        let all = GroupRoundSummary.summaries(events: allEvents, signals: roomSignals)
-            .filter { $0.threadID == thread && ($0.isNotable || canContinue($0)) }
-        return GroupRoundSummary.anchors(all, events: events)
-    }
-
     private func canContinue(_ summary: GroupRoundSummary) -> Bool {
         store.supportsContinue
             && summary.canContinue(signals: roomSignals, events: allEvents, maxContinues: driver?.maxContinues)
@@ -1480,13 +1455,6 @@ struct GroupChatView: View {
             parts.append("Round \(min(round + 1, cap)) of \(cap)")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    private func turnDuration(ending event: GroupRoomEvent) -> TimeInterval? {
-        guard case .member(let memberID) = event.kind,
-            let start = events.last(where: { $0.seq < event.seq && $0.kind == .started(memberID: memberID) })
-        else { return nil }
-        return event.createdAt.timeIntervalSince(start.createdAt)
     }
 
     private func banner<Actions: View>(icon: Ph, text: String, @ViewBuilder actions: () -> Actions) -> some View {

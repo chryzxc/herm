@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+import os
 
 @testable import Herm
 
@@ -17,37 +18,33 @@ struct BrowserPageRenderingReproductionTests {
         let window = NSWindow(contentRect: container.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = container
         defer { window.contentView = nil }
-        // Decoded frames arrive as CGImage-backed images; the layer shows that CGImage directly.
-        let cachedImage = try #require(try frame().cgImage(forProposedRect: nil, context: nil, hints: nil))
-        browser.receiveFrame(NSImage(cgImage: cachedImage, size: .zero), css: NSSize(width: 1280, height: 800))
+        let cachedImage = try frame()
+        browser.receiveFrame(cachedImage, css: NSSize(width: 1280, height: 800))
         browser.updatePointer(AgentPointer(kind: .down, point: CGPoint(x: 640, y: 400)))
         hidden.surfaceVisible = false
         let visibleLayer = try #require(canvas.subviews.first?.layer)
         let hiddenLayer = try #require(hidden.subviews.first?.layer)
-        #expect(ObjectIdentifier(try #require(hiddenLayer.contents) as CFTypeRef) == ObjectIdentifier(cachedImage))
+        #expect(hiddenLayer.contents == nil)
         let images = try (0..<8).map { _ in
-            try #require(try frame().cgImage(forProposedRect: nil, context: nil, hints: nil))
+            try frame()
         }
         var visibleChanges = 0
         var hiddenChanges = 0
         for image in images {
-            browser.receiveFrame(NSImage(cgImage: image, size: .zero), css: NSSize(width: 1280, height: 800))
+            browser.receiveFrame(image, css: NSSize(width: 1280, height: 800))
             if let shown = visibleLayer.contents, ObjectIdentifier(shown as CFTypeRef) == ObjectIdentifier(image) {
                 visibleChanges += 1
             }
-            let shown = try #require(hiddenLayer.contents)
-            if ObjectIdentifier(shown as CFTypeRef) != ObjectIdentifier(cachedImage) {
-                hiddenChanges += 1
-            }
+            if hiddenLayer.contents != nil { hiddenChanges += 1 }
         }
         print("FRAME WORK visible=\(visibleChanges) hidden=\(hiddenChanges)")
         #expect(visibleChanges == 8)
         #expect(hiddenChanges == 0)
         #expect(browser.viewers == 1)
-        let latest = try #require(browser.lastFrame?.image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let latest = try #require(browser.lastFrame?.image)
         #expect(ObjectIdentifier(latest) == ObjectIdentifier(images[7]))
-        let replayImage = try #require(try frame().cgImage(forProposedRect: nil, context: nil, hints: nil))
-        browser.receiveFrame(NSImage(cgImage: replayImage, size: .zero), css: NSSize(width: 1280, height: 2000))
+        let replayImage = try frame()
+        browser.receiveFrame(replayImage, css: NSSize(width: 1280, height: 2000))
         let replayPoint = CGPoint(x: 320, y: 1000)
         browser.updatePointer(AgentPointer(kind: .move, point: replayPoint))
         hidden.setFrameSize(NSSize(width: 500, height: 400))
@@ -67,13 +64,13 @@ struct BrowserPageRenderingReproductionTests {
                 == CGPoint(
                     x: hidden.pageRect.minX + 64 - AgentCursorView.tip.x,
                     y: hidden.pageRect.minY + 200 - AgentCursorView.tip.y))
-        let next = try #require(try frame().cgImage(forProposedRect: nil, context: nil, hints: nil))
-        browser.receiveFrame(NSImage(cgImage: next, size: .zero), css: NSSize(width: 1280, height: 800))
+        let next = try frame()
+        browser.receiveFrame(next, css: NSSize(width: 1280, height: 800))
         #expect(ObjectIdentifier(try #require(visibleLayer.contents) as CFTypeRef) == ObjectIdentifier(next))
         #expect(ObjectIdentifier(try #require(hiddenLayer.contents) as CFTypeRef) == ObjectIdentifier(next))
         hidden.isHidden = true
         let other = AgentBrowser(profileID: "hidden-rebind")
-        other.receiveFrame(NSImage(cgImage: cachedImage, size: .zero), css: NSSize(width: 1280, height: 800))
+        other.receiveFrame(cachedImage, css: NSSize(width: 1280, height: 800))
         hidden.browser = other
         #expect(hiddenLayer.contents == nil)
         #expect(other.viewers == 0)
@@ -166,10 +163,164 @@ struct BrowserPageRenderingReproductionTests {
         #expect(browser.panelSize == visible.bounds.size)
     }
 
+    @Test func unchangedCanvasUpdatesLeaveTheOtherWindowsViewportAlone() {
+        let browser = AgentBrowser(profileID: "shared-viewport")
+        let first = AgentBrowserCanvas(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let second = AgentBrowserCanvas(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        first.browser = browser
+        second.browser = browser
+        let firstWindow = NSWindow(contentRect: first.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let secondWindow = NSWindow(
+            contentRect: second.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        firstWindow.contentView = first
+        secondWindow.contentView = second
+        defer {
+            firstWindow.contentView = nil
+            secondWindow.contentView = nil
+        }
+        #expect(browser.viewers == 2)
+        for _ in 0..<30 {
+            first.surfaceVisible = true
+            first.setFrameSize(first.frame.size)
+        }
+        #expect(browser.panelSize == second.frame.size)
+        first.setFrameSize(CGSize(width: 630, height: 400))
+        #expect(browser.panelSize == first.frame.size)
+        first.surfaceVisible = false
+        first.setFrameSize(CGSize(width: 650, height: 400))
+        #expect(browser.panelSize.width == 630)
+        first.surfaceVisible = true
+        #expect(browser.panelSize.width == 650)
+    }
+
     @Test func liveChromiumFramesFillTheDesktopPreviewAfterResizing() async throws {
         try await withIsolatedChromium { cdp, session in
             try await verifyResizedPreview(cdp, session: session)
         }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HERM_BROWSER_SCROLL_PROFILE"] == "1"))
+    func scrollDensePageWithOtherTabsOpen() async throws {
+        try await withIsolatedChromium { cdp, sid in
+            let html = """
+                <style>body{margin:0;font:15px system-ui;background:#f8f9fb;color:#19324c}
+                header{position:sticky;top:0;background:#18364d;color:white;padding:12px}
+                article{display:grid;grid-template-columns:90px 2fr 1fr;gap:12px;padding:9px;border-bottom:1px solid #aaa}
+                code{color:#405d29}svg{width:88px;height:40px}</style><header>Build activity</header>
+                <main></main><script>
+                document.querySelector('main').innerHTML=Array.from({length:1800},(_,i)=>
+                  '<article><svg viewBox="0 0 88 40"><path fill="none" stroke="hsl('+i%360+' 60% 40%)" d="M0 30 Q18 '+
+                  i%35+' 30 24 T58 17 T88 7"/></svg><div><b>Build '+i+'</b><br>Checked files, comments and generated output.</div>'+
+                  '<code>change.'+i+'.swift &nbsp; +'+i%29+' &minus;'+i%11+'</code></article>').join('');
+                </script>
+                """
+            let url = "data:text/html;base64," + Data(html.utf8).base64EncodedString()
+            for _ in 0..<3 { _ = try await cdp.send("Target.createTarget", ["url": url, "background": true]) }
+            let size = CGSize(width: 960, height: 540)
+            let pixels = CGSize(width: 1920, height: 1080)
+            _ = try await cdp.send(
+                "Emulation.setDeviceMetricsOverride",
+                ["width": 960, "height": 540, "deviceScaleFactor": 2, "mobile": false], session: sid)
+            _ = try await cdp.send("Page.navigate", ["url": url], session: sid)
+            @MainActor func value(_ expression: String) async throws -> Double? {
+                let reply = try await cdp.send(
+                    "Runtime.evaluate", ["expression": expression, "returnByValue": true], session: sid)
+                return (reply["result"] as? [String: Any])?["value"] as? Double
+            }
+            for _ in 0..<100 {
+                if try await value("document.querySelectorAll('article').length") == 1800 { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try #require(try await value("document.querySelectorAll('article').length") == 1800)
+            let browser = AgentBrowser(profileID: "scroll-replay")
+            let canvas = AgentBrowserCanvas(frame: CGRect(origin: .zero, size: size))
+            let window = NSWindow(contentRect: canvas.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = canvas
+            canvas.browser = browser
+            defer { window.contentView = nil }
+            var arrivals: [TimeInterval] = []
+            var raster = CGSize.zero
+            cdp.onEvent = { method, params, session in
+                guard method == "Page.screencastFrame", session == sid,
+                    let frame = params["decodedFrame"] as? CDPConnection.Frame
+                else { return }
+                raster = CGSize(width: frame.image.width, height: frame.image.height)
+                browser.receiveFrame(frame.image, css: size)
+                arrivals.append(ProcessInfo.processInfo.systemUptime)
+            }
+            _ = try await cdp.send(
+                "Page.startScreencast", AgentBrowser.screencastParameters(pixelSize: pixels), session: sid)
+            defer { cdp.fire("Page.stopScreencast", session: sid) }
+            for _ in 0..<100 where arrivals.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(!arrivals.isEmpty)
+            arrivals.removeAll()
+            let wheelSteps = 240
+            for _ in 0..<wheelSteps {
+                cdp.fire(
+                    "Input.dispatchMouseEvent", ["type": "mouseWheel", "x": 480, "y": 270, "deltaX": 0, "deltaY": 24],
+                    session: sid)
+                try await Task.sleep(for: .milliseconds(8))
+            }
+            for _ in 0..<100 {
+                if try await value("scrollY") == Double(24 * wheelSteps) { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(try await value("scrollY") == Double(24 * wheelSteps))
+            try #require(arrivals.count > 2)
+            let gaps = zip(arrivals, arrivals.dropFirst()).map { ($1 - $0) * 1_000 }.sorted()
+            print(
+                "browser_scroll tabs=4 rows=1800 inputs=\(wheelSteps) frames=\(arrivals.count) raster=\(raster) gap_p50_ms=\(gaps[gaps.count / 2]) gap_p95_ms=\(gaps[Int(Double(gaps.count - 1) * 0.95)])"
+            )
+            _ = try await cdp.send("Page.stopScreencast", session: sid)
+            let screenshot = try await cdp.send(
+                "Page.captureScreenshot", ["format": "jpeg", "quality": 85], session: sid)
+            let jpeg = try #require(screenshot["data"] as? String)
+            try await replayFrameBurst(jpeg)
+        }
+    }
+
+    /// Hold the UI while the socket receives a burst, as happens during a busy window layout.
+    private func replayFrameBurst(_ jpeg: String) async throws {
+        let next = OSAllocatedUnfairLock<CDPConnection.ReceiveCompletion?>(initialState: nil)
+        var processed = 0
+        var displayed: [Int] = []
+        let connection = CDPConnection(
+            receive: { callback in next.withLock { $0 = callback } },
+            writer: .init { _, _ in }, cancel: {}, onReceiveProcessed: { processed += $0 })
+        defer { connection.close() }
+        connection.fire("Page.startScreencast", session: "scroll")
+        connection.onEvent = { _, params, _ in
+            if let id = params["sessionId"] as? Int { displayed.append(id) }
+        }
+        let messages = try (1...48).map { id in
+            let object: [String: Any] = [
+                "method": "Page.screencastFrame", "sessionId": "scroll", "params": ["sessionId": id, "data": jpeg],
+            ]
+            return URLSessionWebSocketTask.Message.data(try JSONSerialization.data(withJSONObject: object))
+        }
+        let finished = DispatchSemaphore(value: 0)
+        let start = ProcessInfo.processInfo.systemUptime
+        DispatchQueue.global(qos: .userInitiated).async {
+            for message in messages {
+                let callback = next.withLock { slot in
+                    defer { slot = nil }
+                    return slot
+                }
+                callback?(.success(message))
+            }
+            finished.signal()
+        }
+        func waitForSocket() throws {
+            try #require(finished.wait(timeout: .now() + 10) == .success)
+        }
+        try waitForSocket()
+        let ingress = (ProcessInfo.processInfo.systemUptime - start) * 1_000
+        for _ in 0..<200 where processed < messages.count { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(processed == messages.count)
+        #expect(displayed == [48])
+        print(
+            "browser_burst frames=\(messages.count) jpeg_base64_bytes=\(jpeg.utf8.count) ingress_ms=\(ingress) displayed=\(displayed.count)"
+        )
     }
 
     private func withIsolatedChromium(_ body: (CDPConnection, String) async throws -> Void) async throws {
@@ -185,6 +336,7 @@ struct BrowserPageRenderingReproductionTests {
         chrome.executableURL = executable
         chrome.arguments = [
             "--headless=new", "--remote-debugging-port=0", "--user-data-dir=\(root.path)",
+            "--force-device-scale-factor=2",
             "--no-first-run", "--no-default-browser-check", "about:blank",
         ]
         chrome.standardOutput = FileHandle.nullDevice
@@ -248,7 +400,7 @@ struct BrowserPageRenderingReproductionTests {
             reportedSize = css
             reportedPixels = pixels
             frames += 1
-            browser.frameUpdates.send((NSImage(cgImage: decoded.image, size: .zero), reportedSize))
+            browser.frameUpdates.send((decoded.image, reportedSize))
         }
         _ = try await cdp.send("Page.enable", session: session)
         _ = try await cdp.send(
@@ -296,7 +448,7 @@ struct BrowserPageRenderingReproductionTests {
         }
     }
 
-    private func frame() throws -> NSImage {
+    private func frame() throws -> CGImage {
         let bitmap = try #require(
             NSBitmapImageRep(
                 bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 20, bitsPerSample: 8,
@@ -312,6 +464,6 @@ struct BrowserPageRenderingReproductionTests {
                 pixels[offset + 3] = 255
             }
         }
-        return NSImage(cgImage: try #require(bitmap.cgImage), size: .zero)
+        return try #require(bitmap.cgImage)
     }
 }

@@ -3611,7 +3611,9 @@ The Bots destination is a Messenger-style page: the icon rail, a 360pt bot
 list, and the open chat: a bot's main chat (its canonical Bot Chat) with bot
 mode on, or a group room. It has no session sections and no inspector. The list
 mounts rows on demand and observes room list and preview changes. A group room
-releases loaded history and image previews when its last visible reader leaves.
+mounts message rows as they approach the viewport. Windows reading the same
+room share its thread index. The last visible reader releases the loaded history,
+thread projections and image previews.
 The header shows only the title; a search field above the list filters bots and
 rooms by name without changing the open chat. A + menu beside the search
 offers New Bot (when Hermes can create profiles), New Group Chat (when Hermes
@@ -5206,7 +5208,12 @@ streaming high-quality JPEG frames sized for the visible page. Large previews
 cap each frame at the pixel count of a 1920 × 1080 image. Every frame is eligible
 for capture so a single click or keystroke can repaint promptly. The socket
 callback enqueues Chromium's frame acknowledgment before checking eligibility or
-decoding the image. Frames are shown as layer contents. Unchanged navigation state
+reading image dimensions. A busy canvas decompresses the newest pending image
+and retains a candidate from the preceding size during a resize. Visible canvases
+share the decoded image as layer contents. Blank WebKit tabs keep the full page
+area available and create their native web view on navigation. Hidden canvases
+release their previous image and restore the browser's cached frame when shown.
+Unchanged navigation state
 does not publish workspace updates. Resizes coalesce metrics updates, request
 layout at the new size and restart capture. The preview keeps the last usable
 frame if Chromium briefly sends pixels from the previous layout. It retries

@@ -186,6 +186,10 @@ owning inactive shells and their scrollback.
 WebKit and the agent browser retain recent console lines and publish counts
 when a host displays them. The inspector reads tab changes from its own browser
 workspace. The browser store only broadcasts explicit presentation requests.
+The Chromium connection acknowledges screencast frames on receipt and keeps
+the newest compressed frame while the main thread is busy. Each connection
+decompresses one batch at a time for all its visible canvases. Replies to
+fire-and-forget commands finish on the socket reader.
 Saved inspector tabs restore addresses and shell layouts without opening hidden
 pages or starting unused shells. Live tabs retain their mounted state.
 Chat navigation never starts Chromium. Explicit Browser use or the first
@@ -333,7 +337,9 @@ No generated executor, output store, Hermes RPC or HTML host bridge is added.
 ## File and update safety
 
 Repository status read failures remain unavailable, including review baselines and
-clean-tree labels. Git commands share a bounded process-group runner with deadlines
+clean-tree labels. Repository inspection resolves the worktree's Git directory
+once and reads merge, rebase, revert and cherry-pick markers there.
+Git commands share a bounded process-group runner with deadlines
 and cancellation. Repository Watch registers each repository ID once and shares
 one status read between the summary and its fingerprint. The fingerprint reads
 index and working-tree identities in batches. The Changes page reuses those

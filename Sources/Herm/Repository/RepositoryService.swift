@@ -441,7 +441,6 @@ enum RepositoryService {
             path: normalizedPath, arguments: ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
         async let worktrees = runGit(path: normalizedPath, arguments: ["worktree", "list", "--porcelain"])
         async let stashes = runGit(path: normalizedPath, arguments: ["stash", "list"])
-
         let result: RepositoryChangeSnapshot
         if let existingChanges { result = existingChanges } else { result = await changeSnapshot(path: normalizedPath) }
         let commitResult = await commit

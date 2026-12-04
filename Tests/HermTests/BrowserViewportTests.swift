@@ -7,6 +7,13 @@ import WebKit
 
 @MainActor
 struct BrowserViewportTests {
+    private func framePixel() throws -> CGImage {
+        try #require(
+            CGContext(
+                data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
+    }
+
     @Test func mirroredPageCursorDistinguishesControlsTextAndWhitespace() async throws {
         let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         web.loadHTMLString(
@@ -107,7 +114,8 @@ struct BrowserViewportTests {
         #expect(web.frame.size == NSSize(width: 1100, height: 600))
     }
 
-    @Test func reusedCanvasMovesItsViewerToTheNewSessionBrowser() {
+    @Test func reusedCanvasMovesItsViewerToTheNewSessionBrowser() throws {
+        let image = try framePixel()
         let first = AgentBrowser(profileID: "canvas-first")
         let second = AgentBrowser(profileID: "canvas-second")
         let canvas = AgentBrowserCanvas(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
@@ -133,8 +141,8 @@ struct BrowserViewportTests {
         otherWindow.contentView = other
         defer { otherWindow.contentView = nil }
         #expect(first.viewers == 1)
-        first.frameUpdates.send((NSImage(size: NSSize(width: 1000, height: 800)), NSSize(width: 1000, height: 800)))
-        second.frameUpdates.send((NSImage(size: NSSize(width: 1280, height: 800)), NSSize(width: 1280, height: 800)))
+        first.frameUpdates.send((image, NSSize(width: 1000, height: 800)))
+        second.frameUpdates.send((image, NSSize(width: 1280, height: 800)))
         #expect(other.pageRect.width == 500)
         #expect(canvas.pageRect.width == 640)
         first.updatePointer(AgentPointer(kind: .move, point: CGPoint(x: 500, y: 400)))
@@ -143,7 +151,7 @@ struct BrowserViewportTests {
         let canvasCursor = canvas.subviews.compactMap { $0 as? AgentCursorView }.first
         #expect(otherCursor?.isHidden == false)
         #expect(canvasCursor?.isHidden == false)
-        first.frameUpdates.send((NSImage(size: NSSize(width: 800, height: 800)), NSSize(width: 800, height: 800)))
+        first.frameUpdates.send((image, NSSize(width: 800, height: 800)))
         #expect(other.pageRect.width == 400)
         #expect(canvas.pageRect.width == 640)
         canvas.browser = second
@@ -172,7 +180,8 @@ struct BrowserViewportTests {
         #expect(browser.panelSize == NSSize(width: 1280, height: 480))
     }
 
-    @Test func fractionalPanelBoundsKeepAutoAtOneCSSPixelPerPoint() {
+    @Test func fractionalPanelBoundsKeepAutoAtOneCSSPixelPerPoint() throws {
+        let image = try framePixel()
         let browser = AgentBrowser(profileID: "fractional-viewport")
         let canvas = AgentBrowserCanvas(frame: .zero)
         canvas.browser = browser
@@ -186,7 +195,7 @@ struct BrowserViewportTests {
             let viewport = browser.captureViewportSize
             #expect(viewport.width == size.width.rounded(.down))
             #expect(viewport.height == size.height.rounded(.down))
-            browser.frameUpdates.send((NSImage(size: viewport), viewport))
+            browser.frameUpdates.send((image, viewport))
             #expect(canvas.pageRect.size == viewport)
             #expect(canvas.pageRect.minX * 2 == (canvas.pageRect.minX * 2).rounded())
             #expect(canvas.bounds.contains(canvas.pageRect))
@@ -194,7 +203,7 @@ struct BrowserViewportTests {
         browser.presetWidth = 1280
         let viewport = browser.captureViewportSize
         #expect(viewport.width == 1280)
-        browser.frameUpdates.send((NSImage(size: viewport), viewport))
+        browser.frameUpdates.send((image, viewport))
         #expect(canvas.pageRect.width <= canvas.bounds.width)
         #expect(canvas.pageRect.height <= canvas.bounds.height)
     }
@@ -210,11 +219,16 @@ struct BrowserViewportTests {
     }
 
     @Test func agentCursorFollowsHermesWhileInputStaysWithTheCanvas() async throws {
+        let image = try framePixel()
         let browser = AgentBrowser(profileID: "agent-cursor")
         let canvas = AgentBrowserCanvas(frame: .zero)
         canvas.browser = browser
-        canvas.setFrameSize(NSSize(width: 640, height: 400))
-        browser.frameUpdates.send((NSImage(size: NSSize(width: 1280, height: 800)), CGSize(width: 1280, height: 800)))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 400), styleMask: [.borderless], backing: .buffered,
+            defer: false)
+        window.contentView = canvas
+        defer { window.contentView = nil }
+        browser.frameUpdates.send((image, CGSize(width: 1280, height: 800)))
         let cursor = try #require(canvas.subviews.compactMap { $0 as? AgentCursorView }.first)
         #expect(cursor.isHidden)
 
@@ -230,6 +244,7 @@ struct BrowserViewportTests {
         #expect(browser.lastPointer?.kind == .move)
         let remounted = AgentBrowserCanvas(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
         remounted.browser = browser
+        window.contentView = remounted
         let restored = try #require(remounted.subviews.compactMap { $0 as? AgentCursorView }.first)
         #expect(!restored.isHidden)
         remounted.setFrameSize(NSSize(width: 320, height: 200))

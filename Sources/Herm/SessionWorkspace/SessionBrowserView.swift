@@ -214,7 +214,7 @@ struct SessionBrowserView: View {
     let isPrimary: Bool
     @AppStorage("sessionInspector.browserViewport") private var viewport = BrowserViewport.fit
     @ObservedObject private var browser: BrowserController
-    @ObservedObject private var agent: AgentBrowser
+    private let agent: AgentBrowser
     @ObservedObject private var signOut = BrowserSignOutState.shared
     @State private var field = ""
     @State private var sendingPage = false
@@ -269,6 +269,14 @@ struct SessionBrowserView: View {
     }
 
     var body: some View {
+        if isPrimary {
+            ObservedAgentBrowser(browser: agent) { browserContent }
+        } else {
+            browserContent
+        }
+    }
+
+    private var browserContent: some View {
         VStack(spacing: 0) {
             toolbar
                 .dockPadding(.horizontal, DockSpacing.inspectorInset)
@@ -334,7 +342,7 @@ struct SessionBrowserView: View {
             presentation.browserURL = WorkspacePresentationStore.restorableBrowserURL(url)
             WorkspacePresentationStore.shared.saveBrowser(presentation, for: key)
         }
-        .onChange(of: agent.activePage, initial: true) { _, page in
+        .onChange(of: showsAgent ? agent.activePage : nil, initial: true) { _, page in
             guard showsAgent, let url = page?.url else { return }
             if !isEditingAddress { field = displayAddress(url) }  // never clobber what you're typing
             if url != "about:blank" { browser.address = url }
@@ -539,8 +547,8 @@ struct SessionBrowserView: View {
         ZStack {
             if showsAgent {
                 AgentBrowserPane(browser: agent, model: model)
-            } else {
-                BrowserWebView(web: browser.web, viewport: viewport)
+            } else if let web = browser.webView {
+                BrowserWebView(web: web, viewport: viewport)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if pageURL.isEmpty || pageURL == "about:blank", !navigation.isLoading,
@@ -556,6 +564,7 @@ struct SessionBrowserView: View {
                 }.dockPadding(20).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.dockCanvas)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.dockCanvas)
     }
 
@@ -583,8 +592,8 @@ struct SessionBrowserView: View {
 
     private func displayAddress(_ address: String) -> String { address == "about:blank" ? "" : address }
 
-    private var pageURL: String { showsAgent ? agent.activePage?.url ?? "" : browser.web.url?.absoluteString ?? "" }
-    private var pageTitle: String { showsAgent ? agent.activePage?.title ?? "" : browser.web.title ?? "" }
+    private var pageURL: String { showsAgent ? agent.activePage?.url ?? "" : browser.loadedURL?.absoluteString ?? "" }
+    private var pageTitle: String { showsAgent ? agent.activePage?.title ?? "" : browser.webView?.title ?? "" }
 
     private func sendPage() async {
         guard !sendingPage else { return }
@@ -637,12 +646,20 @@ private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
+/// Only the primary tab follows Chromium navigation. Other tabs own independent WebKit pages.
+private struct ObservedAgentBrowser<Content: View>: View {
+    @ObservedObject var browser: AgentBrowser
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
+}
+
 @MainActor
 final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavigationDelegate {
     let id = UUID()
     let key: SessionBrowserKey
     private let dataStore: WKWebsiteDataStore
-    private var webView: WKWebView?
+    @Published private(set) var webView: WKWebView?
     var web: WKWebView {
         if let webView { return webView }
         let created = makeWebView()
@@ -699,15 +716,16 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
         )
         .receive(on: RunLoop.main)
         .sink { [weak self] loading, back, forward in
-            self?.navigation.isLoading = loading
-            self?.navigation.canGoBack = back
-            self?.navigation.canGoForward = forward
+            self?.updateNavigation {
+                $0.isLoading = loading
+                $0.canGoBack = back
+                $0.canGoForward = forward
+            }
         }.store(in: &webObservations)
         web.publisher(for: \.url).receive(on: RunLoop.main)
             .sink { [weak self] url in
                 guard let self, let url else { return }
-                address = url.absoluteString
-                currentURL = url.absoluteString
+                setPageURL(url)
             }.store(in: &webObservations)
         web.publisher(for: \.title)
             .map { $0 ?? "" }
@@ -724,9 +742,21 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
         return web
     }
 
+    private func updateNavigation(_ update: (inout BrowserNavigationState) -> Void) {
+        var next = navigation
+        update(&next)
+        if next != navigation { navigation = next }
+    }
+
+    private func setPageURL(_ url: URL?) {
+        let value = url?.absoluteString
+        if let value { address = value }
+        if currentURL != value { currentURL = value }
+    }
+
     func open(_ url: URL) {
         address = url.absoluteString
-        navigation.start()
+        updateNavigation { $0.start() }
         guard let prepareLoad else { return load(url) }
         let token = UUID()
         pendingLoad = token
@@ -755,25 +785,25 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
         Task { [weak self] in
             let failure = await SSHPortForwards.shared.prepare(url)
             guard let self, self.address == url.absoluteString else { return }
-            if let failure { return self.navigation.fail(failure) }
+            if let failure { return self.updateNavigation { $0.fail(failure) } }
             self.activeNavigation = self.web.load(URLRequest(url: url))
         }
     }
 
     func reload() {
         if navigation.error != nil, let url = URL(string: address), !address.isEmpty { return open(url) }
-        activeNavigation = web.reload()
-        if activeNavigation != nil { navigation.start() }
+        activeNavigation = webView?.reload()
+        if activeNavigation != nil { updateNavigation { $0.start() } }
     }
 
     func stopLoading() {
         pendingLoad = nil
         webView?.stopLoading()
         activeNavigation = nil
-        navigation.finish()
+        updateNavigation { $0.finish() }
     }
 
-    func clearNavigationError() { navigation.error = nil }
+    func clearNavigationError() { updateNavigation { $0.error = nil } }
 
     func loadAddressIfNeeded() {
         guard !address.isEmpty, let url = URL(string: address), loadedURL == nil || currentURL != address else {
@@ -788,16 +818,17 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         activeNavigation = navigation
-        self.navigation.start()
+        updateNavigation { $0.start() }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard activeNavigation == nil || activeNavigation === navigation else { return }
-        self.navigation.finish()
-        self.navigation.canGoBack = webView.canGoBack
-        self.navigation.canGoForward = webView.canGoForward
-        if let url = webView.url { address = url.absoluteString }
-        currentURL = webView.url?.absoluteString
+        updateNavigation {
+            $0.finish()
+            $0.canGoBack = webView.canGoBack
+            $0.canGoForward = webView.canGoForward
+        }
+        setPageURL(webView.url)
         applyAnnotating()
         if let didLoad, let url = webView.url { Task { await didLoad(url) } }
     }
@@ -815,7 +846,7 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
         guard !(nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled),
             activeNavigation == nil || activeNavigation === navigation
         else { return }
-        self.navigation.fail(HermesDiagnosticsService.safeSummary(error.localizedDescription))
+        updateNavigation { $0.fail(HermesDiagnosticsService.safeSummary(error.localizedDescription)) }
     }
 
     func received(_ message: WKScriptMessage) {
@@ -881,7 +912,7 @@ struct BrowserWebView: NSViewRepresentable {
 /// Native bounds own the live page size; resizing never reloads its document.
 final class BrowserPageContainer: NSView {
     let web: WKWebView
-    var viewport: BrowserViewport { didSet { layoutPage() } }
+    var viewport: BrowserViewport { didSet { if viewport != oldValue { layoutPage() } } }
 
     init(web: WKWebView, viewport: BrowserViewport) {
         self.web = web
@@ -908,6 +939,7 @@ final class BrowserPageContainer: NSView {
         let width = viewport == .fit ? bounds.width : min(bounds.width, CGFloat(viewport.rawValue))
         let zoom = viewport == .fit ? 1 : min(1, width / CGFloat(viewport.rawValue))
         if web.pageZoom != zoom { web.pageZoom = zoom }
-        web.frame = CGRect(x: (bounds.width - width) / 2, y: 0, width: width, height: bounds.height)
+        let frame = CGRect(x: (bounds.width - width) / 2, y: 0, width: width, height: bounds.height)
+        if web.frame != frame { web.frame = frame }
     }
 }
