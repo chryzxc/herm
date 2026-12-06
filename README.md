@@ -7,7 +7,13 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-db61a2)](https://github.com/sponsors/chryzxc)
 
-**A native macOS companion for [Hermes Agent](https://github.com/NousResearch/hermes-agent), always within reach.**
+**Herm is a native macOS companion for [Hermes Agent](https://github.com/NousResearch/hermes-agent) and an agent development environment (ADE).**
+
+Use Herm when you want to work alongside an agent, whether or not there’s a repository involved:
+
+- **Build and review software.** Follow tool calls in the [execution timeline](#execution-timeline), inspect a [pull request](#pull-requests), or run an app in the [iOS Simulator or Android Emulator](#ios-simulator-and-android-emulator).
+- **Research and give feedback.** Watch the [agent browse](#agentic-browser), take over to point out a detail, then hand the page back. Explore results as [interactive charts](#generative-ui) alongside the conversation.
+- **Organize everyday work.** Bring tasks into the [workspace](#tasks-from-your-tools), see runs and reminders on the [calendar](#calendar), or check in through the [notch](#the-notch) without switching apps.
 
 *Named after the herms, the markers of Hermes that stood at doorways and crossroads, always in view and always within reach.*
 
