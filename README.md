@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-db61a2)](https://github.com/sponsors/chryzxc)
 
-**Herm is an agent development environment (ADE) for macOS, built around your existing [Hermes Agent](https://github.com/NousResearch/hermes-agent) runtime.**
+**Herm is a native macOS companion for [Hermes Agent](https://github.com/NousResearch/hermes-agent) and an agent development environment (ADE).**
 
 Use Herm when you want to work alongside an agent, whether or not there’s a repository involved:
 
