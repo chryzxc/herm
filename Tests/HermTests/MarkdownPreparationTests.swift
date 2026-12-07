@@ -30,8 +30,8 @@ struct MarkdownPreparationTests {
 
     @Test func backgroundMarkdownPreparationPreservesInlineSemantics() async {
         let source =
-            "# Heading\n\nText **bold**, 👩‍💻 and [safe](https://example.invalid) "
-            + "and [unsafe](file:///tmp/example).\n\n- item\n- second"
+            "# Heading\n\nText **bold**, 👩‍💻 and [web](https://example.invalid) "
+            + "and [local](sandbox:/workspace/report%20notes.txt), not [remote](file://other.host/report.txt).\n\n- item\n- second"
         let prepared = await Task.detached {
             MarkdownRenderDocumentBuilder.preparedBlocks(for: source)
         }.value
@@ -40,13 +40,13 @@ struct MarkdownPreparationTests {
         let cached = NativeMarkdownAttributedTextBuilder.document(source, palette: palette).string
         let withoutCache = NativeMarkdownAttributedTextBuilder.document(source + "\n", palette: palette).string
         #expect(cached.string == withoutCache.string)
-        let full = NSRange(location: 0, length: cached.length)
-        var links: [URL] = []
-        cached.enumerateAttribute(.link, in: full) { value, _, _ in
-            if let link = value as? URL { links.append(link) }
+        for rendered in [cached, withoutCache] {
+            var links: Set<String> = []
+            rendered.enumerateAttribute(.link, in: NSRange(location: 0, length: rendered.length)) { value, _, _ in
+                if let link = value as? URL { links.insert(link.absoluteString) }
+            }
+            #expect(links == ["https://example.invalid", "file:///workspace/report%20notes.txt"])
         }
-        #expect(links.allSatisfy { $0.scheme == "https" })
-        #expect(!links.isEmpty)
     }
 
     @Test func largeCodePreparationKeepsExactDimensionsAcrossRemount() {

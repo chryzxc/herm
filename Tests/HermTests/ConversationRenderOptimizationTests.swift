@@ -496,12 +496,12 @@ struct ConversationRenderOptimizationTests {
         }
     }
 
-    @Test func markdownKeepsOnlyWebAndMailLinksClickable() {
+    @Test func markdownKeepsWebMailAndLocalFileLinksClickable() {
         let parsed = NativeMarkdownAttributedTextBuilder.inlineMarkdown(
-            "[a](https://x.dev) [b](file:///Applications/Calculator.app) [c](vscode://x) [d](mailto:a@b.c)"
+            "[a](https://x.dev) [b](file:///workspace/report.pdf) [c](vscode://x) [d](mailto:a@b.c)"
         )
         let links = parsed.runs.compactMap(\.link).map(\.absoluteString)
-        #expect(links == ["https://x.dev", "mailto:a@b.c"])
-        #expect(String(parsed.characters).contains("b c"))
+        #expect(links == ["https://x.dev", "file:///workspace/report.pdf", "mailto:a@b.c"])
+        #expect(String(parsed.characters) == "a b c d")
     }
 }
