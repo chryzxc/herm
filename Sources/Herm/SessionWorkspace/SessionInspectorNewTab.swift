@@ -121,7 +121,7 @@ enum SessionInspectorNewTab: Hashable, Identifiable {
     case reopenClosed
     case conversation
     case section(Section)
-    case plugin(id: String, name: String)
+    case plugin(id: String, name: String, codicon: String? = nil)
 
     var id: Self { self }
 
@@ -130,8 +130,13 @@ enum SessionInspectorNewTab: Hashable, Identifiable {
         case .reopenClosed: "Reopen closed tab"
         case .conversation: "Conversation"
         case .section(let section): section.navigationTitle
-        case .plugin(_, let name): name
+        case .plugin(_, let name, _): name
         }
+    }
+
+    var pluginCodicon: String? {
+        if case .plugin(_, _, let codicon) = self { return codicon }
+        return nil
     }
 
     var icon: Ph {

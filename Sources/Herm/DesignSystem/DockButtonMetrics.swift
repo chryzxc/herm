@@ -13,6 +13,7 @@ enum DockButtonSize: CaseIterable {
         }
     }
     var horizontalPadding: CGFloat { self == .inline ? 7 : self == .compact ? 10 : 12 }
+    var verticalPadding: CGFloat { 4 }
 }
 
 extension EnvironmentValues {
@@ -57,7 +58,11 @@ private struct DockButtonMetrics: ViewModifier {
                 DockWorkspaceScale.spacing(
                     DockWorkspaceScale.points(size.horizontalPadding, scale: scale), scale: scale)
             )
-            .padding(.vertical, DockWorkspaceScale.spacing(DockWorkspaceScale.points(4, scale: scale), scale: scale))
+            .padding(
+                .vertical,
+                DockWorkspaceScale.spacing(
+                    DockWorkspaceScale.points(size.verticalPadding, scale: scale), scale: scale)
+            )
             .frame(minHeight: DockWorkspaceScale.points(size.height, scale: scale))
     }
 }

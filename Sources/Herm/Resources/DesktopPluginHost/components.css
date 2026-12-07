@@ -1,0 +1,185 @@
+/* Force the skin's paint and shape, not layout, semantics or hit testing. */
+:is(button, input[type="button"], input[type="submit"], input[type="reset"], [role="button"], [data-slot="button"], [data-herm-component="button"]):not([role]:not([role="button"])) {
+  border-radius: var(--herm-button-radius) !important;
+}
+
+:is(button, input[type="button"], input[type="submit"], input[type="reset"]):not([aria-label], [role], [data-slot], [data-herm-component]) {
+  box-shadow: inset 0 0 0 var(--herm-control-outline) var(--dt-border);
+}
+
+:is([data-slot="button"]:is([data-variant="outline"], [data-variant="secondary"]), [data-herm-component="button"]) {
+  border-width: var(--herm-control-outline);
+}
+
+:is([data-herm-component="button"], html[data-herm-plugin="hermes-osint-map"] :is(.hom-btn--primary, .hom-btn--ghost)) {
+  box-sizing: border-box;
+  height: auto;
+  min-height: var(--herm-button-min-height);
+  padding-inline: var(--herm-button-padding-inline);
+  padding-block: var(--herm-button-padding-block);
+  border: var(--herm-control-outline) solid var(--dt-border);
+  background-color: var(--dt-muted);
+  color: var(--ui-text-primary);
+}
+
+:is([data-herm-component="button"][data-herm-variant="primary"], [data-slot="button"][data-variant="default"], html[data-herm-plugin="hermes-osint-map"] .hom-btn--primary, html[data-herm-plugin="hermes-memory-pane"] .hmp button.primary) {
+  background-color: var(--herm-primary-fill) !important;
+  border-color: var(--dt-ring);
+  color: var(--herm-primary-ink) !important;
+  box-shadow: var(--herm-primary-edge);
+}
+
+:is([data-herm-component="button"], html[data-herm-plugin="hermes-osint-map"] :is(.hom-btn--primary, .hom-btn--ghost)):hover:not(:disabled) {
+  background-image: linear-gradient(var(--ui-control-hover-background), var(--ui-control-hover-background));
+}
+
+:is([data-herm-component="button"][data-herm-variant="primary"], html[data-herm-plugin="hermes-osint-map"] .hom-btn--primary):hover:not(:disabled) {
+  background-color: var(--herm-primary-fill);
+  color: var(--herm-primary-ink);
+  background-image: none;
+  border-color: var(--ui-stroke-primary);
+}
+
+[data-herm-component="button"]:disabled {
+  opacity: 0.42;
+}
+
+:is(
+  [data-herm-component="card"], [data-slot="card"], .card,
+  html[data-herm-plugin="hermes-osint-map"] .hom-panel,
+  html[data-herm-plugin="whiteboard"] :is(.wb-panel, .wb-handoff-card),
+  html[data-herm-plugin="hermes-canvas"] .hc-card,
+  html[data-herm-plugin="sheets"] :is(.sheets-chat-card, .sheets-source-card, .sheets-card)
+) {
+  box-sizing: border-box;
+  border: var(--herm-card-outline) solid var(--dt-border);
+  border-radius: var(--herm-card-radius) !important;
+  background-color: var(--herm-card-fill) !important;
+  box-shadow: var(--herm-component-shadow);
+}
+
+/* Keep Whiteboard's canvas card colors and completion rings intact. */
+html[data-herm-plugin="whiteboard"] .wb-card {
+  border-radius: var(--herm-card-radius) !important;
+}
+
+[data-herm-component="card"] {
+  padding: var(--herm-card-padding);
+  color: var(--ui-text-primary);
+}
+
+html[data-herm-plugin="hermes-osint-map"] .hom-panel {
+  /* Keep text readable when the map or live feeds move behind the floating rails. */
+  background-color: color-mix(in srgb, var(--herm-card-fill), var(--ui-bg-chrome) 82%) !important;
+  backdrop-filter: none;
+}
+
+:is([data-herm-component="tab-list"], [role="tablist"], [data-slot="tabs-list"], html[data-herm-plugin="hermes-osint-map"] :is(.hom-tabs, .hom-seg, .hom-recon-kinds)) {
+  border-radius: var(--herm-button-radius) !important;
+}
+
+[data-herm-component="tab-list"] {
+  display: flex;
+  background: var(--dt-muted);
+}
+
+:is([data-herm-component="tab"], [role="tab"], [data-slot="tabs-trigger"], html[data-herm-plugin="hermes-osint-map"] :is(.hom-tab, .hom-tag--button)) {
+  border-radius: max(0px, calc(var(--herm-button-radius) - 1px)) !important;
+}
+
+[data-herm-component="tab"] {
+  min-height: var(--herm-button-min-height);
+  padding-inline: var(--herm-button-padding-inline);
+  border: 0;
+  background: transparent;
+  color: var(--ui-text-secondary);
+}
+
+:is([data-herm-component="tab"], [role="tab"], [data-slot="tabs-trigger"]):is([aria-selected="true"], [data-state="active"]),
+html[data-herm-plugin="hermes-osint-map"] :is(.hom-seg .hom-btn, .hom-tag--button)[aria-pressed="true"] {
+  background-color: var(--herm-tab-fill) !important;
+  color: var(--herm-tab-ink) !important;
+  box-shadow: var(--herm-tab-edge) !important;
+}
+
+:is(button, [role="button"], [role="tab"], [data-herm-component="button"], [data-herm-component="tab"]):focus-visible {
+  outline: 2px solid var(--dt-ring);
+  outline-offset: 2px;
+}
+
+/* Wells and selectors. Compound fields paint the group, not the nested input. */
+:is(
+  input:not([type], [data-slot="command-input"]),
+  input:is([type="text"], [type="search"], [type="email"], [type="password"], [type="url"], [type="tel"], [type="number"], [type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"]):not([data-slot="command-input"]),
+  textarea, select
+):not([data-slot="input-group"] *, [data-slot="command-input-wrapper"] *),
+:is([data-slot="input-group"], [data-slot="select-trigger"]) {
+  border-radius: var(--herm-button-radius) !important;
+  background-color: var(--ui-bg-input) !important;
+  box-shadow: inset 0 0 0 var(--herm-control-outline) var(--dt-input);
+}
+
+/* Safari's native face ignores the author radius. Keep the select and replace only its face. */
+select:not([multiple], [size]:not([size="1"])) {
+  appearance: none;
+  padding-inline-end: 24px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ui-text-secondary) 50%),
+    linear-gradient(135deg, var(--ui-text-secondary) 50%, transparent 50%);
+  background-position: right 12px center, right 7px center;
+  background-repeat: no-repeat;
+  background-size: 5px 5px;
+}
+
+select:not([multiple], [size]:not([size="1"])):dir(rtl) {
+  background-position: left 7px center, left 12px center;
+}
+
+:is(input:not([type="hidden"]), textarea, select, [data-slot="select-trigger"], [data-slot="checkbox"], [data-slot="switch"]):focus-visible {
+  outline: 2px solid var(--dt-ring);
+  outline-offset: 2px;
+}
+
+:is(input, textarea, select, [data-slot="select-trigger"])[aria-invalid="true"] {
+  border-color: var(--dt-destructive);
+  outline-color: var(--dt-destructive);
+}
+
+:is(input[type="checkbox"], input[type="radio"], input[type="range"], progress, meter) {
+  accent-color: var(--dt-primary-solid);
+}
+
+[data-slot="checkbox"] {
+  border-radius: min(4px, var(--herm-button-radius)) !important;
+}
+
+/* Use an opaque surface for overlays so the content below cannot wash out their labels. */
+:is([data-slot="dialog-content"], [data-slot="sheet-content"], dialog) {
+  border-radius: var(--herm-card-radius) !important;
+  background-color: var(--ui-bg-chrome) !important;
+}
+
+:is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"], [data-slot="select-content"]) {
+  border-radius: var(--herm-button-radius) !important;
+  background-color: var(--ui-bg-chrome) !important;
+}
+
+:is(
+  [data-slot="select-item"], [data-slot="command-item"], [data-slot="dropdown-menu-item"],
+  [data-slot="dropdown-menu-checkbox-item"], [data-slot="dropdown-menu-radio-item"],
+  [data-slot="dropdown-menu-sub-trigger"], [data-slot="context-menu-item"],
+  [data-slot="context-menu-checkbox-item"], [data-slot="context-menu-sub-trigger"]
+):is([data-highlighted], [aria-selected="true"]):not([data-disabled], [aria-disabled="true"]) {
+  border-radius: var(--herm-button-radius);
+  background-color: var(--ui-row-active-background);
+  color: var(--ui-text-primary);
+}
+
+/* Identity and status colors remain the plugin's. Only the capsule shape is shared. */
+:is([data-slot="badge"], [data-slot="progress"], [data-slot="switch"], [data-slot="switch-thumb"]) {
+  border-radius: 999px;
+}
+
+:is([data-slot="separator"], [data-slot="select-separator"], [data-slot="dropdown-menu-separator"], [data-slot="context-menu-separator"], [data-slot="command-separator"]) {
+  background-color: var(--ui-stroke-secondary);
+}

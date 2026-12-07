@@ -74,8 +74,14 @@ struct KanbanRefreshTests {
         let commands = client.commands.filter {
             $0.contains("'show'") || $0.contains("'unblock'") || $0.contains("'promote'")
         }
-        #expect(commands.count == 4)
         #expect(commands.allSatisfy { $0.contains("'--board' 'work'") })
+        #expect(commands.filter { $0.contains("'unblock'") }.count == 1)
+        #expect(commands.filter { $0.contains("'promote'") }.count == 1)
+        let unblock = try #require(commands.firstIndex { $0.contains("'unblock'") })
+        let promote = try #require(commands.firstIndex { $0.contains("'promote'") })
+        try #require(unblock < promote)
+        #expect(commands.prefix(upTo: unblock).contains { $0.contains("'show'") })
+        #expect(commands[(unblock + 1)..<promote].contains { $0.contains("'show'") })
     }
 
     @Test func releaseRequiresBoardAndCLIBoardCapability() async throws {
@@ -184,6 +190,19 @@ struct KanbanRefreshTests {
         #expect(!client.commands.contains { $0.contains("'complete'") || $0.contains("'reassign'") })
     }
 
+    @Test func taskCreationBecomesAvailableWhenTheGatewayVerifiesTheSafeCreateOptions() {
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: SuspendedKanbanClient()))
+        #expect(control.taskCreationBlocker(needsBody: true, projectID: nil)?.contains("isn’t verified yet") == true)
+        let common = ["kanban.create", "kanban.boardArgument", "kanban.create.idempotency", "kanban.create.body"]
+        setCapabilities(common, on: control)
+        #expect(!control.canCreateTasks(body: "Source", projectID: nil, assigned: false))
+        #expect(
+            control.taskCreationBlocker(needsBody: true, projectID: nil)?.contains("without starting a Bot") == true)
+        setCapabilities(common + ["kanban.create.park"], on: control)
+        #expect(control.canCreateTasks(body: "Source", projectID: nil, assigned: false))
+        #expect(!control.canCreateTasks(body: "Source", projectID: "project", assigned: false))
+    }
+
     @Test func pendingCreateAndUnresolvedParkRejectOtherWrites() async throws {
         let client = SuspendedKanbanClient()
         client.holdCreate = true
@@ -269,6 +288,32 @@ struct KanbanRefreshTests {
         #expect(recovered == .confirmed(.init(id: "t_42", status: "review", board: "default")))
         let creates = client.commands.filter { $0.contains("'create'") }
         #expect(creates.count == 2 && creates.first == creates.last)
+    }
+
+    @Test(arguments: [true, false])
+    func truncatedCreateReceiptIsRecoveredOnlyByItsWriteKey(matchingKey: Bool) async {
+        let client = SuspendedKanbanClient()
+        client.holdInventory = false
+        client.createReply = #"an incomplete description", "status": "blocked"}"#
+        client.createdBoardRows = [
+            ["id": "other", "title": "Work", "status": "blocked", "idempotency_key": "another-key"],
+            [
+                "id": "t_confirmed", "title": "Work", "status": "blocked",
+                "idempotency_key": matchingKey ? "same-key" : "different-key",
+            ],
+        ]
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        setCapabilities(
+            ["kanban.create", "kanban.boardArgument", "kanban.create.idempotency", "kanban.create.park"], on: control)
+        let outcome = await control.createProjectTask(
+            title: "Work", body: "", projectID: nil, idempotencyKey: "same-key")
+
+        #expect(
+            outcome
+                == (matchingKey
+                    ? .confirmed(.init(id: "t_confirmed", status: "blocked", board: "default")) : .uncertain))
+        #expect(client.commands.filter { $0.contains("'create'") }.count == 1)
+        #expect(client.paths.contains("/api/plugins/kanban/board?board=default&include_archived=false"))
     }
 
     @Test func tasksCreateReusesKeyAfterUncertainReplyAndDropsTheReboundCompletion() async throws {
@@ -429,6 +474,7 @@ private final class SuspendedKanbanClient: HermesRPCClientProtocol {
     var unblockAttempts = 0
     var holdCreate = false
     var createReply: String?
+    var createdBoardRows: [[String: Any]]?
     var showReply: String?
     /// Inventory responses in request order; `laterInventory` answers the rest, or nil
     /// reports the dashboard API unavailable.
@@ -495,6 +541,9 @@ private final class SuspendedKanbanClient: HermesRPCClientProtocol {
                 throw URLError(.resourceUnavailable)
             }
             return ["boards": boards.map { ["slug": $0, "archived": false] }]
+        }
+        if let createdBoardRows, path == "/api/plugins/kanban/board?board=default&include_archived=false" {
+            return ["columns": [["tasks": createdBoardRows]]]
         }
         return [
             "columns": [

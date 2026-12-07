@@ -206,21 +206,22 @@ final class DiffCanvasContainer: NSView {
         let texts = stack.arrangedSubviews.compactMap { ($0 as? NSScrollView)?.documentView as? DiffSelectableTextView }
         guard texts.count == 2, texts.allSatisfy({ !$0.isHorizontallyResizable }) else { return }
         let base = CodeSyntaxHighlighter.baseAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
-        let font = codeFont
-        let heights = texts.map { text in
-            text.lines.map { line -> CGFloat in
-                let value = line.map(DiffDocument.source) ?? ""
-                let measured = (value.isEmpty ? " " : value) as NSString
-                return ceil(
-                    measured.boundingRect(
-                        with: NSSize(
-                            width: max(1, text.bounds.width - text.textContainerInset.width * 2 - 10),
-                            height: .greatestFiniteMagnitude),
-                        options: [.usesLineFragmentOrigin, .usesFontLeading],
-                        attributes: [.font: font, .paragraphStyle: base]
-                    ).height)
+        // Measure the same line fragments AppKit draws, including empty rows.
+        let heights = texts.compactMap { text -> [CGFloat]? in
+            guard let storage = text.textStorage, let manager = text.layoutManager,
+                let container = text.textContainer
+            else { return nil }
+            storage.addAttribute(.paragraphStyle, value: base, range: NSRange(location: 0, length: storage.length))
+            manager.ensureLayout(for: container)
+            let starts = text.lineOffsets.starts.map { offset in
+                manager.lineFragmentRect(
+                    forGlyphAt: manager.glyphIndexForCharacter(at: offset), effectiveRange: nil
+                ).minY
             }
+            let ends = starts.dropFirst() + [manager.extraLineFragmentRect.minY]
+            return zip(starts, ends).map { $1 - $0 }
         }
+        guard heights.count == 2 else { return }
         for (column, text) in texts.enumerated() {
             guard let storage = text.textStorage else { continue }
             var offset = 0
@@ -234,7 +235,9 @@ final class DiffCanvasContainer: NSView {
                 offset += length + 1
             }
             storage.endEditing()
+            let width = text.frame.width
             text.sizeToFit()
+            text.frame.size.width = width
         }
     }
     func update(
@@ -302,6 +305,7 @@ final class DiffCanvasContainer: NSView {
             viewport?.comparison = document.identity
             previousPath = document.path
             fingerprint = key
+            needsLayout = true
             alignmentKey = ""
             revealedID = nil
             for task in tasks { task.cancel() }
@@ -353,16 +357,18 @@ final class DiffCanvasContainer: NSView {
                     width: wraps
                         ? max(100, bounds.width / CGFloat(columns.count) - gutterWidth) : .greatestFiniteMagnitude,
                     height: .greatestFiniteMagnitude)
-                text.string = column.map { $0.map(DiffDocument.source) ?? "" }.joined(separator: "\n")
-                text.textStorage?.addAttributes(
-                    codeAttributes,
-                    range: NSRange(location: 0, length: (text.string as NSString).length))
-                text.applyNoteMarks()
                 let clip = DiffSyncedClipView()
                 clip.onScroll = { [weak viewport] point in viewport?.record(point, column: columnIndex) }
                 scroll.contentView = clip
                 scroll.documentView = text
-                scroll.hasVerticalScroller = !split || columnIndex == columns.count - 1
+                // Populate the text after mounting it in the flipped clip view so growth starts at the top.
+                let sourceText = column.map { $0.map(DiffDocument.source) ?? "" }.joined(separator: "\n")
+                text.string = split ? sourceText + "\n" : sourceText
+                text.textStorage?.addAttributes(
+                    codeAttributes,
+                    range: NSRange(location: 0, length: (text.string as NSString).length))
+                text.applyNoteMarks()
+                scroll.hasVerticalScroller = true
                 scroll.hasHorizontalScroller = !wraps
                 scroll.autohidesScrollers = true
                 scroll.drawsBackground = true
@@ -438,7 +444,6 @@ final class DiffCanvasContainer: NSView {
                             offset += length + 1
                         }
                         storage.endEditing()
-                        text.sizeToFit()
                         text.applyNoteMarks()
                     })
             }
@@ -772,6 +777,14 @@ private final class DiffSyncedClipView: NSClipView {
     weak var peer: DiffSyncedClipView?
     var onScroll: ((NSPoint) -> Void)?
     private var syncing = false
+    private var lastY: CGFloat = 0
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: self)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func constrainBoundsRect(_ proposed: NSRect) -> NSRect {
         var rect = super.constrainBoundsRect(proposed)
         if let own = documentView?.frame.height, let other = peer?.documentView?.frame.height, other > own {
@@ -779,12 +792,14 @@ private final class DiffSyncedClipView: NSClipView {
         }
         return rect
     }
-    override func scroll(to newOrigin: NSPoint) {
-        super.scroll(to: newOrigin)
+    @objc private func boundsChanged() {
         onScroll?(bounds.origin)
-        guard !syncing, let peer else { return }
+        let y = bounds.minY
+        let movedVertically = lastY != y
+        lastY = y
+        guard movedVertically, !syncing, let peer, peer.bounds.minY != y else { return }
         peer.syncing = true
-        peer.scroll(to: NSPoint(x: peer.bounds.minX, y: newOrigin.y))
+        peer.scroll(to: NSPoint(x: peer.bounds.minX, y: y))
         peer.enclosingScrollView?.reflectScrolledClipView(peer)
         peer.syncing = false
     }

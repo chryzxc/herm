@@ -6,6 +6,32 @@ import Testing
 
 @MainActor
 struct GatewayWorkspaceTests {
+    @Test func workspaceChatIdentityMatchesTheSelectedBotsMainChat() {
+        let model = DockModel(loadArchives: false, rpcClient: GatewayWorkspaceClient(label: "Remote"))
+        let bot = BotSummary(
+            id: "research", name: "Research Bot", title: nil, description: nil, model: nil,
+            isActive: false, chat: BotChatReference(sessionID: "stored-main-chat", profileID: "research"),
+            avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
+        let roster = [bot.id: bot]
+        model.sessionProfileID = bot.id
+        model.sessionID = "runtime-main-chat"
+        model.sessionStorageID = "stored-main-chat"
+        #expect(model.workspaceChatBot(in: roster)?.name == "Research Bot")
+
+        model.sessionProfileID = "another-profile"
+        #expect(model.workspaceChatBot(in: roster) == nil)
+
+        model.sessionProfileID = bot.id
+        model.sessionID = "ordinary-chat"
+        model.sessionStorageID = "ordinary-chat"
+        model.activeBotProfileID = bot.id
+        #expect(model.workspaceChatBot(in: roster) == nil)
+
+        model.sessionID = BotService.canonicalBotChatTitle
+        #expect(model.workspaceChatBot(in: roster) == bot)
+        #expect(model.workspaceChatBot(in: [:]) == nil)
+    }
+
     @Test func inspectorTabsRequireCapabilitiesFromTheirOwnGateway() async throws {
         let full = GatewayWorkspaceClient(label: "Full")
         let limited = GatewayWorkspaceClient(label: "Limited")
@@ -263,6 +289,23 @@ struct GatewayWorkspaceTests {
         #expect(conversation.messagePinStore.fileURL == sshPins.fileURL)
         #expect(conversation.messagePinStore.pins(profile: "default", sessionID: id).map(\.rowID) == [2])
         #expect(launch.messagePinStore.pins(profile: "default", sessionID: id).map(\.rowID) == [1])
+    }
+
+    @Test func remoteInlineWidgetReadsItsGatewayFileInTheReplyProfile() async throws {
+        let client = GatewayWorkspaceClient(label: "Remote")
+        let html = "<p>Job listings</p>"
+        let file = "/home/hermes/.hermes/profiles/jobs/cache/job listings + notes.html"
+        client.previewText = html
+        let rpc = HermesControlRPC(client: client)
+        #expect(await HermesInlinePreview.loadRemote(file, rpc: rpc, profileID: "jobs") == html)
+        let request = try #require(client.inspectorReads.first.flatMap { URLComponents(string: $0) })
+        #expect(request.path == "/api/files/read")
+        #expect(
+            request.queryItems == [
+                URLQueryItem(name: "path", value: file), URLQueryItem(name: "profile", value: "jobs"),
+            ])
+        client.previewText = nil
+        #expect(await HermesInlinePreview.loadRemote(file, rpc: rpc, profileID: "jobs") == nil)
     }
 
     @Test func remoteFileAndTerminalRoutesPreserveTheirPathAndProfile() throws {

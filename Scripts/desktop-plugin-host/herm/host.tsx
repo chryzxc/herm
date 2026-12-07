@@ -99,13 +99,36 @@ $gateway.set({
 // ── Host doors that would drive Desktop's own window ────────────────────────────
 type ProfileRoute = string | { profile?: string } | null | undefined
 const routeProfile = (route: ProfileRoute) => (typeof route === 'string' ? route : route?.profile) || undefined
+let newChatUntil = 0
 
 Object.assign(host, {
   requestProfile: (route: ProfileRoute, method: string, params: Record<string, unknown> = {}) =>
     call('request', { method, params, profile: routeProfile(route) }),
-  openSession: (storedSessionId: string) => call('openSession', { id: storedSessionId }),
+  openSession: (storedSessionId: string, options?: Parameters<typeof host.openSession>[1]) =>
+    call('openSession', {
+      id: storedSessionId, profile: options?.profile, hasRoute: Boolean(options?.route),
+      refreshInPlace: options?.refreshInPlace
+    }),
+  // Keep the page alive until the prompt arrives. Desktop's newChat() alone would navigate away.
+  newChat: (profile?: ProfileRoute, options?: Parameters<typeof host.newChat>[1]) => {
+    newChatUntil = !profile && !options?.workspaceMode && !window.__hermPaneContext && navigator.userActivation?.isActive
+      ? Date.now() + 5000 : 0
+  },
   navigate: (path: string) => {
     window.location.hash = `#${path.startsWith('#') ? path.slice(1) : path}`
+  }
+})
+Object.assign(host.composer, {
+  insertText: (id: string | null, text: string, options?: { mode?: string }) =>
+    call<boolean>('insertComposerText', { id, text, mode: options?.mode }).catch(() => false),
+  focus: (id: string | null = null) => {
+    void call('focusComposer', { id }).catch(() => undefined)
+  },
+  submit: (id: string | null, text: string) => {
+    if (id !== 'new' || Date.now() >= newChatUntil || !text.trim()) return false
+    newChatUntil = 0
+    void call('stageNewChatDraft', { text }).catch(error => host.notifyError(error, 'Herm could not open this draft'))
+    return true
   }
 })
 

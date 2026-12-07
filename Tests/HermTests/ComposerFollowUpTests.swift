@@ -6,7 +6,7 @@ import Testing
 
 @MainActor
 struct ComposerFollowUpTests {
-    @Test func contextUsesOnlyTheLatestExchangeAndKeepsTheConclusion() throws {
+    @Test func contextKeepsRecentMessagesInOrderAndPreservesTheConclusion() throws {
         let conclusion = " The receiving team must tell us who owns the handoff."
         let longReply = "The first detail. " + String(repeating: "x", count: 1_200) + conclusion
         let messages: [ChatMessage] = [
@@ -18,18 +18,35 @@ struct ComposerFollowUpTests {
             .init(role: .hermes, text: longReply),
             .init(role: .hermes, text: "Internal detail", systemEvent: .init(label: "Model switch")),
         ]
-        let exchange = try #require(ComposerFollowUp.exchange(in: messages))
-        #expect(exchange.userRequest == "What changed?")
-        #expect(exchange.assistantReply.hasPrefix("The first detail."))
-        #expect(exchange.assistantReply.hasSuffix(conclusion))
-        #expect(exchange.assistantReply.contains("\n…\n"))
-        #expect(!exchange.assistantReply.contains("Internal detail"))
-        #expect(exchange.assistantReply.count == 1_203)
-        #expect(ComposerFollowUp.exchange(in: [.init(role: .hermes, text: "Welcome")]) == nil)
-        #expect(ComposerFollowUp.exchange(in: messages + [.init(role: .user, text: "Still waiting")]) == nil)
-        #expect(ComposerFollowUp.exchange(in: messages + [.init(role: .hermes, text: "Error", isError: true)]) == nil)
+        let context = try #require(ComposerFollowUp.context(in: messages))
+        #expect(
+            context.messages.dropLast().map(\.text) == [
+                "Old question", "Old answer", "Earlier question", "Earlier answer", "What changed?",
+            ])
+        #expect(context.messages.map(\.isUser) == [true, false, true, false, true, false])
+        let reply = try #require(context.messages.last?.text)
+        #expect(reply.hasPrefix("The first detail."))
+        #expect(reply.hasSuffix(conclusion))
+        #expect(reply.contains("\n…\n"))
+        #expect(reply.count == 1_203)
+        #expect(ComposerFollowUp.context(in: [.init(role: .hermes, text: "Welcome")]) == nil)
+        #expect(ComposerFollowUp.context(in: messages + [.init(role: .user, text: "Still waiting")]) == nil)
+        #expect(ComposerFollowUp.context(in: messages + [.init(role: .hermes, text: "Error", isError: true)]) == nil)
         let handoff = ChatMessage(role: .hermes, text: "Bot status", isBotHandoffReply: true)
-        #expect(ComposerFollowUp.exchange(in: messages + [handoff]) == nil)
+        #expect(ComposerFollowUp.context(in: messages + [handoff]) == nil)
+    }
+
+    @Test func contextBoundsEarlierExcerptsWithoutDroppingTheLatestRequest() throws {
+        let intermediate = (0..<10).map { index in
+            ChatMessage(role: .hermes, text: "Update \(index). " + String(repeating: "a", count: 400))
+        }
+        let messages = [ChatMessage(role: .user, text: "Review invite expiry.")] + intermediate
+        let context = try #require(ComposerFollowUp.context(in: messages))
+        #expect(context.messages.count == 8)
+        #expect(context.messages.first?.text == "Review invite expiry.")
+        #expect(context.messages[1].text.hasPrefix("Update 3."))
+        #expect(context.messages[1].text.count == 323)
+        #expect(context.messages.last?.text == intermediate.last?.text)
     }
 
     @Test func attachmentOnlyRequestDoesNotReuseAnOlderRequest() {
@@ -39,22 +56,50 @@ struct ComposerFollowUpTests {
             .init(role: .user, text: "", attachmentURLs: [URL(fileURLWithPath: "/tmp/draft.pdf")]),
             .init(role: .hermes, text: "Please tell me what to check in the PDF."),
         ]
-        #expect(ComposerFollowUp.exchange(in: messages) == nil)
+        #expect(ComposerFollowUp.context(in: messages) == nil)
     }
 
-    @Test func outputMustBeAShortPlainDraftWithEvidenceFromTheReply() {
-        let reply = "The gutter moved. I can show the old and new positions."
-        let evidence = "show the old and new positions"
+    @Test func outputMustBeAShortPlainDraftWithEvidenceFromTheLatestReply() throws {
+        let evidence = "compare just that"
         let draft = "Show the old and new gutter positions."
-        #expect(OnDeviceAssist.cleanFollowUp("\n\(draft) ", evidence: evidence, in: reply) == draft)
-        #expect(OnDeviceAssist.cleanFollowUp(draft, evidence: "", in: reply) == nil)
-        #expect(OnDeviceAssist.cleanFollowUp(draft, evidence: "explain the entire layout", in: reply) == nil)
+        let context = try #require(
+            ComposerFollowUp.context(in: [
+                .init(role: .user, text: "Review the layout"),
+                .init(role: .hermes, text: "The gutter moved. I can show the old and new positions."),
+                .init(role: .user, text: "Keep it focused on the gutter."),
+                .init(role: .hermes, text: "Understood. We can \(evidence)."),
+            ]))
+        #expect(OnDeviceAssist.cleanFollowUp("\n\(draft) ", evidence: evidence, in: context) == draft)
+        #expect(OnDeviceAssist.cleanFollowUp(draft, evidence: "", in: context) == nil)
+        #expect(OnDeviceAssist.cleanFollowUp(draft, evidence: "explain the entire layout", in: context) == nil)
+        #expect(OnDeviceAssist.cleanFollowUp(draft, evidence: "Review the layout", in: context) == nil)
+        #expect(OnDeviceAssist.cleanFollowUp(draft, evidence: "show the old and new positions", in: context) == nil)
         for invalid in [
             "", "NO_SUGGESTION", "no_suggestion.", "One\nTwo", "/help", "@bot", "User: Show the gutter.",
             "\"Show the gutter.\"", "- Show the gutter.", String(repeating: "x", count: 121),
         ] {
-            #expect(OnDeviceAssist.cleanFollowUp(invalid, evidence: evidence, in: reply) == nil)
+            #expect(OnDeviceAssist.cleanFollowUp(invalid, evidence: evidence, in: context) == nil)
         }
+    }
+
+    @Test func copiedReplyOrExcerptIsRejectedEvenWithMatchingEvidence() throws {
+        let olderReply = "I can update bot and skill sync."
+        let reply =
+            "Parked, Christian. I won’t make any bot or skill sync changes."
+            + " Shared memory sync remains as it is."
+        let context = try #require(
+            ComposerFollowUp.context(in: [
+                .init(role: .user, text: "What are my options for sync?"),
+                .init(role: .hermes, text: olderReply),
+                .init(role: .user, text: "Park this for now."),
+                .init(role: .hermes, text: reply),
+            ]))
+        for echo in [reply, "PARKED CHRISTIAN. I won't make any bot or skill sync changes…", olderReply] {
+            #expect(OnDeviceAssist.cleanFollowUp(echo, evidence: "skill sync", in: context) == nil)
+        }
+        #expect(
+            OnDeviceAssist.cleanFollowUp(
+                "Update both sync settings.", evidence: olderReply, in: context) == nil)
     }
 
     @Test func focusedComposerInsertsSuggestionAndAppliesSettingImmediately() async throws {

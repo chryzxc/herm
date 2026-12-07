@@ -28,6 +28,7 @@ struct HermesInlinePreviewTests {
         #expect(HermesInlinePreview.htmlURL("a.html") == nil)
         #expect(HermesInlinePreview.htmlURL("/tmp/a.png") == nil)
         #expect(HermesInlinePreview.htmlURL("https://x.dev/a.html") == nil)
+        #expect(HermesInlinePreview.htmlURL("file://example.test/a.html") == nil)
         let doc = HermesInlinePreview.document("<p>x</p></BODY></html>")
         #expect(doc.hasPrefix("<style>") && doc.hasSuffix(HermesInlinePreview.script + "</BODY></html>"))
     }
@@ -50,7 +51,7 @@ struct HermesInlinePreviewTests {
 
         for height in [40, 300, 5000] { bridge.receive(["type": "hermes-inline-preview-size", "height": height]) }
         bridge.receive(["type": "hermes-inline-preview-size", "height": -1])
-        #expect(heights == [120, 300, 1200])
+        #expect(heights == [40, 300, 5000])
 
         bridge.receive(["type": "hermes-inline-preview-intent", "id": 1, "prompt": "  "])
         #expect(ack()?["error"] as? String == "invalid")
@@ -66,29 +67,32 @@ struct HermesInlinePreviewTests {
     }
 
     @Test func contentSizedFramesPassWheelEventsToTheTranscript() throws {
-        final class Catcher: NSResponder {
+        final class Catcher: NSScrollView {
             var wheels = 0
             override func scrollWheel(with event: NSEvent) { wheels += 1 }
         }
-        let catcher = Catcher()
+        let scroll = Catcher()
         let web = GeneratedHTMLWebKitView(frame: .zero)
-        web.nextResponder = catcher
+        scroll.documentView = web
+        web.nextResponder = NSResponder()
         let wheel = try #require(
             CGEvent(
                 scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -20, wheel2: 0, wheel3: 0
             ).flatMap(NSEvent.init(cgEvent:)))
         web.passesScroll = true
         web.scrollWheel(with: wheel)
-        #expect(catcher.wheels == 1)
+        #expect(scroll.wheels == 1)
     }
 
     @Test func realWebKitSizesTheFrameAndDeliversDataHermesSend() async throws {
         let widget = """
-            <div style="height:340px">rows</div>
-            <button id="b" data-hermes-send="apply job 7">Apply</button>
-            <script>
-            addEventListener('load', () => document.getElementById('b').click());
-            </script>
+            <!doctype html><html><body>
+            <form action="about:blank">
+              <button data-hermes-send="apply job 7"
+                onclick="document.querySelector('#rows').style.height='40px'">Apply</button>
+            </form>
+            <div id="rows" style="height:340px">rows</div>
+            </body></html>
             """
         let bridge = HermesPreviewBridge()
         var height: CGFloat?
@@ -108,17 +112,30 @@ struct HermesInlinePreviewTests {
             contentRect: NSRect(x: 0, y: 0, width: 380, height: 280), styleMask: [.borderless],
             backing: .buffered, defer: false)
         window.contentView = web
-        window.orderFrontRegardless()
+        window.makeKeyAndOrderFront(nil)
         defer {
             GeneratedHTMLWebView.dismantleNSView(web, coordinator: coordinator)
             window.orderOut(nil)
         }
         coordinator.load()
-        for _ in 0..<100 where state.error == nil && (prompts.isEmpty || (height ?? 0) < 340) {
-            try await Task.sleep(for: .milliseconds(100))
+        for _ in 0..<100 where state.error == nil && (state.loading || (height ?? 0) < 340) {
+            try await Task.sleep(for: .milliseconds(50))
         }
         #expect(state.error == nil)
         #expect((height ?? 0) >= 340)
+
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: 20, y: 270), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            window.sendEvent(event)
+        }
+        for _ in 0..<100 where prompts.isEmpty || (height ?? 0) >= 120 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         #expect(prompts == ["apply job 7"])
+        #expect((height ?? 0) < 120)
     }
 }

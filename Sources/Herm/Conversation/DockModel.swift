@@ -369,6 +369,7 @@ final class DockModel: ObservableObject {
     @Published var isCreatingSession = false
     @Published var currentSessionTitle: String?
     var autoTitleAttempts: Set<String> = []
+    var observedAutomaticTitle: (generation: Int, title: String)?
     var conversationActivityPhase: ConversationActivityPhase = .idle {
         didSet { if oldValue != conversationActivityPhase { scheduleActivityPresentation() } }
     }

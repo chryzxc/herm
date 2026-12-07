@@ -142,6 +142,7 @@ struct ConversationRepositoryBadgeAssociationProjection {
 struct SessionNavRail: View {
     let model: DockModel
     let controlCenter: ControlCenterModel
+    let pullRequestCenter: PullRequestCenterModel
     let workspaceStore: WorkspaceStore
     @ObservedObject var agentUpdateService: HermesUpdateService
     @ObservedObject var appUpdater = HermAppUpdater.shared
@@ -210,18 +211,15 @@ struct SessionNavRail: View {
                     }
                     ForEach(dragOrder ?? orderedPins) { item in
                         let isDragging = draggingItem == item
-                        destination(
-                            title(item), icon: icon(item), isSelected: isSelected(item),
-                            glyph: pluginGlyph(item, size: 17), style: style
-                        ) { open(item) }
-                        .contextMenu {
-                            Button("Unpin \(title(item)) from sidebar", icon: .pushPinSlash) { togglePin(item) }
-                        }
-                        .scaleEffect(isDragging && DockMotion.isEnabled(reduceMotion: reduceMotion) ? 1.045 : 1)
-                        .shadow(color: .black.opacity(isDragging ? 0.18 : 0), radius: 4, y: 2)
-                        .offset(y: isDragging ? dragOffset : 0)
-                        .zIndex(isDragging ? 1 : 0)
-                        .simultaneousGesture(reorderGesture(for: item))
+                        pinnedDestination(item, style: style)
+                            .contextMenu {
+                                Button("Unpin \(title(item)) from sidebar", icon: .pushPinSlash) { togglePin(item) }
+                            }
+                            .scaleEffect(isDragging && DockMotion.isEnabled(reduceMotion: reduceMotion) ? 1.045 : 1)
+                            .shadow(color: .black.opacity(isDragging ? 0.18 : 0), radius: 4, y: 2)
+                            .offset(y: isDragging ? dragOffset : 0)
+                            .zIndex(isDragging ? 1 : 0)
+                            .simultaneousGesture(reorderGesture(for: item))
                     }
                     destination(
                         "More destinations", icon: .dotsThree,
@@ -256,6 +254,21 @@ struct SessionNavRail: View {
                 }
                 .dockPopover(isPresented: $showsViewMenu, arrowEdge: .trailing) { viewMenu }
             }
+        }
+    }
+
+    @ViewBuilder private func pinnedDestination(_ item: DockRailItem, style: DockThemePalette) -> some View {
+        let label = title(item)
+        let button = destination(
+            label, icon: icon(item), isSelected: isSelected(item), glyph: pluginGlyph(item, size: 17), style: style
+        ) { open(item) }
+        switch item {
+        case .builtIn(.github), .builtIn(.tasks), .builtIn(.kanban):
+            RailActivityBadge(
+                item: item, title: label, control: controlCenter, pullRequests: pullRequestCenter, style: style
+            ) { button }
+        default:
+            button
         }
     }
 

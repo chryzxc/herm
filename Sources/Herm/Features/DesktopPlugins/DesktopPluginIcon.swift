@@ -42,6 +42,26 @@ enum DesktopPluginIcon {
     }()
 }
 
+struct DesktopPluginTabIcon: View {
+    @Environment(\.dockWorkspaceScale) private var scale
+    let codicon: String?
+    let fallback: Ph
+    let size: CGFloat
+    var weight: DockIcon.Weight = .regular
+    let color: Color
+
+    var body: some View {
+        let side = DockWorkspaceScale.points(size, scale: scale)
+        if let glyph = DesktopPluginIcon.glyph(codicon, size: side) {
+            glyph.foregroundStyle(color)
+                .frame(width: side, height: side)
+                .accessibilityHidden(true)
+        } else {
+            DockIcon(fallback, size: size, weight: weight, color: color)
+        }
+    }
+}
+
 /// The pill that marks a Hermes Desktop plugin page in menus and its page header.
 struct DesktopPluginBadge: View {
     var body: some View {

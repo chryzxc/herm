@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
+import WebKit
 
 @testable import Herm
 
@@ -11,6 +12,49 @@ struct GenerativeUIIsolationTests {
         {"version":1,"id":"example","title":"Example","fallback":"Readable result","kind":"html","html":"<script>throw new Error('must not run')</script>"}
         ```
         """
+
+    @Test func writtenReplyMountsItsInlineWidget() async throws {
+        let key = GenerativeUIIntegration.preferenceKey
+        let preference = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        defer { UserDefaults.standard.set(preference, forKey: key) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".html")
+        try "<p>Job listings</p>".write(to: file, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let host = NSHostingView(
+            rootView: GenerativeUIIntegration.renderReply("Here’s the table.\n\n::preview{file=\"\(file.path)\"}")
+                .environment(\.chatSharesMacFiles, true))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 400),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+
+        func hasWebView(_ view: NSView) -> Bool {
+            view is WKWebView || view.subviews.contains { hasWebView($0) }
+        }
+        for _ in 0..<100 {
+            host.layoutSubtreeIfNeeded()
+            if hasWebView(host) { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        Issue.record("The completed written reply did not mount the inline HTML widget.")
+    }
+
+    @Test func writtenPreviewProjectionOnlyFramesWidgetDirectives() {
+        let diagram = "```mermaid\ngraph TD; A-->B\n```"
+        let directive = #"::preview{file="/home/hermes/cache/job-listings.html"}"#
+        let text = "Here’s the table.\n" + surface + "\n" + directive + "\n" + diagram
+        #expect(
+            RichDocument(text).inlinePreviewDocument?.segments == [
+                .markdown("Here’s the table.\n\nExample\n\nReadable result"),
+                .preview("/home/hermes/cache/job-listings.html"),
+                .markdown(diagram),
+            ])
+        #expect(RichDocument(text, streaming: true).inlinePreviewDocument == nil)
+        #expect(RichDocument("```\n" + directive + "\n```").inlinePreviewDocument == nil)
+    }
 
     @Test func surfaceMarkerIsFoundAfterNonASCIIText() {
         #expect(RichDocument.mentionsSurface("é 👋\n" + surface))

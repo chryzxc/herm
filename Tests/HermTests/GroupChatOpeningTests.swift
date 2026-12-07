@@ -45,7 +45,14 @@ struct GroupChatOpeningTests {
                             actions
                         })
                 }, onDisbanded: {}
-            ).dockThemedRoot().environment(\.dockHostVisible, true))
+            )
+            .dockThemedRoot()
+            .environment(\.dockHostVisible, true)
+            // Read the settled badge, not an intermediate animation frame.
+            .transaction {
+                $0.animation = nil
+                $0.disablesAnimations = true
+            })
         host.frame = NSRect(x: 0, y: 0, width: 700, height: 650)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
@@ -87,15 +94,18 @@ struct GroupChatOpeningTests {
                 ("message.member", "main", "Latest bot reply"),
             ]
             await store.poll("existing")
-            try await Task.sleep(for: .milliseconds(200))
-            host.layoutSubtreeIfNeeded()
+            let unreadText = try await waitForVisibleText(["1 new message"], in: host)
             #expect(abs((try #require(controller.geometry)).visibleTop - readingTop) < 2)
-            #expect(try visibleText(in: host).contains("1 new message"))
+            #expect(unreadText.contains("1 new message"))
 
             controller.scrollToBottom()
-            try await Task.sleep(for: .milliseconds(200))
-            host.layoutSubtreeIfNeeded()
-            let latestText = try visibleText(in: host)
+            let latestText = try await waitForVisibleText(["Latest bot reply"], excluding: "1 new message", in: host)
+            let bottom = try #require(controller.geometry)
+            #expect(
+                ConversationScrollMetrics.isAtBottom(
+                    topMinY: -bottom.visibleTop, bottomMaxY: bottom.documentHeight - bottom.visibleTop,
+                    viewportHeight: bottom.visibleHeight, tolerance: ConversationScrollMetrics.pastEndTolerance),
+                "Native clip geometry at the end: \(bottom)")
             #expect(latestText.contains("Latest bot reply"))
             #expect(!latestText.contains("1 new message"))
         }
@@ -138,9 +148,7 @@ struct GroupChatOpeningTests {
             ("message.member", "main", "Fresh reply with enough words to wrap across the group transcript")
         ]
         await store.poll("existing")
-        try await Task.sleep(for: .milliseconds(200))
-        host.layoutSubtreeIfNeeded()
-        let stationary = try visibleText(in: host)
+        let stationary = try await waitForVisibleText(["Stored message 80", "Fresh reply"], in: host)
         #expect(stationary.contains("Stored message 80"))
         #expect(stationary.contains("Fresh reply"))
         for width: CGFloat in [420, 700] {
@@ -179,6 +187,20 @@ struct GroupChatOpeningTests {
             return scroll
         }
         return view.subviews.lazy.compactMap(scrollableTranscript).first
+    }
+
+    private func waitForVisibleText(_ expected: [String], excluding excluded: String? = nil, in host: NSView)
+        async throws -> String
+    {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while true {
+            host.layoutSubtreeIfNeeded()
+            let text = try visibleText(in: host)
+            let hasExcluded = excluded.map { text.contains($0) } ?? false
+            if (!hasExcluded && expected.allSatisfy { text.contains($0) }) || clock.now >= deadline { return text }
+            try await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     private func visibleText(in host: NSView) throws -> String {

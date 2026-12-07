@@ -688,7 +688,8 @@ extension WorkspaceActivitySidebar {
                     control.visibleSidebarTabs[sidebarVisibilityID] = hostVisible ? selectedMode : nil
                     guard hostVisible else { return }
                     control.bind(to: model)
-                    if selectedMode == .kanban {
+                    if selectedMode == .tasks { control.refreshTaskCreationCapabilities() }
+                    if selectedMode == .kanban || selectedMode == .tasks {
                         control.refreshSidebarCapabilities()
                     }
                     // The initial tab does not produce an `onChange` event. Load

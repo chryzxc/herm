@@ -186,14 +186,17 @@ Hermes tells models on the desktop surface to write an HTML file and put
 `::preview{file="path.html"}` alone on its own line. Herm follows the same contract as
 Hermes Desktop (`inline-preview-directive.tsx`):
 
-- Only finished replies and lines outside code fences count. Absolute local `.html`,
-  `.htm` and `.xhtml` paths up to 2 MiB render live and immediately; anything else (other
-  file types, relative paths, unreadable files) falls back to the attachment card.
+- With Generative UI on, finished written replies render widget directives outside
+  code fences. Local `.html`, `.htm` and `.xhtml` files up to 2 MiB render in place.
+  Remote files use the session's gateway and profile with the gateway text-preview
+  limit (256 KiB). Non-HTML targets and unreadable files fall back to the attachment
+  treatment.
 - The frame is the generated-HTML sandbox (offline, no storage). Herm injects
   `--foreground`, `--muted-foreground`, `--accent`, `--border` and `--card` from the
   current skin, zero margins, then the widget's own styles. The theme reloads the frame.
 - The widget reports its body height (`hermes-inline-preview-size`); Herm clamps it to
-  120–1200 pt, starting at 280. Width follows the transcript column.
+  120–1200 pt, starting at 280. Width follows the transcript column. Widgets that fit
+  hand vertical wheel gestures to the transcript, while overflow scrollbars follow the skin.
 - `window.hermes.send(prompt)` and `data-hermes-send="prompt"` request a normal
   user turn in the reply's session. Each request needs native confirmation; opening a view
   does not grant future actions. Prompts are trimmed, capped at 500 characters and

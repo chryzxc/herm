@@ -314,7 +314,7 @@ struct AttachToChatMenu: View {
                 .help("Attach to chat")
                 .accessibilityLabel("Attach to chat")
             } else if pill {
-                DockMenu {
+                DockMenu(outlined: true) {
                     items(router)
                 } label: {
                     HStack(spacing: 5) {
@@ -322,16 +322,7 @@ struct AttachToChatMenu: View {
                         Text("Attach to chat")
                         DockIcon(.caretDown, size: 10, color: Color.dockMetadataText)
                     }
-                    .dockFont(.body, weight: .medium)
-                    .foregroundStyle(Color.dockSecondaryText)
-                    .dockPadding(.horizontal, 10)
-                    .frame(height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: DockLayout.controlRadius - 1, style: .continuous)
-                            .dockSurfaceFill(Color.dockControlSurface.opacity(0.6))
-                    )
                 }
-                .buttonStyle(.dockHover)
                 .fixedSize()
             } else {
                 DockMenu("Attach to chat", icon: .chatCircleText) { items(router) }

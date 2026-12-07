@@ -5,6 +5,22 @@ import Testing
 
 @MainActor
 struct TaskPlanOutlineTests {
+    @Test func confirmationRevealsOnlyTheExactBoardRowAfterItLoads() {
+        let task = KanbanTaskSummary(
+            id: "same", boardSlug: "work", title: "Imported task", status: "done", detail: nil,
+            priority: nil, assignee: nil)
+        let other = KanbanTaskSummary(
+            id: "same", boardSlug: "other", title: "Other board", status: "todo", detail: nil,
+            priority: nil, assignee: nil)
+        func sections(_ tasks: [KanbanTaskSummary]) -> [TaskPlanSection] {
+            TaskPlanOutline.sections(tasks: tasks, allTasks: tasks, parents: [:], groupByProject: false, projects: [])
+        }
+        #expect(TaskPlanOutline.revealTarget(task.taskIdentity, in: sections([other])) == nil)
+        let target = TaskPlanOutline.revealTarget(task.taskIdentity, in: sections([other, task]))
+        #expect(target?.row == task.taskIdentity)
+        #expect(target?.finishedSection == "scope")
+    }
+
     private func key(_ id: String) -> KanbanTaskIdentity { KanbanTaskIdentity(boardSlug: nil, taskID: id) }
 
     private func task(
@@ -69,6 +85,10 @@ struct TaskPlanOutlineTests {
         let sections = TaskPlanOutline.sections(
             tasks: tasks, allTasks: tasks, parents: [:], groupByProject: true, projects: projects)
         #expect(sections.map(\.title) == ["beta", "alpha", "No project"])
+        let reordered = TaskPlanOutline.sections(
+            tasks: tasks, allTasks: tasks, parents: [:], groupByProject: true, projects: projects,
+            projectOrder: [.noProject, .project("p_a"), .project("p_b")])
+        #expect(reordered.map(\.title) == ["No project", "alpha", "beta"])
     }
 
     @Test func newLinesAttachToTheNearestLineOneLevelUp() {
@@ -80,6 +100,15 @@ struct TaskPlanOutlineTests {
         #expect(TaskPlanOutline.parentForNewLine(after: lines, depth: 0) == nil)
         #expect(TaskPlanOutline.parentForNewLine(after: lines, depth: 1)?.id == key("a"))
         #expect(TaskPlanOutline.parentForNewLine(after: lines, depth: 3)?.id == key("c"))
+    }
+
+    @Test func inlineBotPickerOnlyCompletesTheTrailingMention() throws {
+        for (draft, expected) in [("@", "@"), ("Fix login @Ne", "@Ne")] {
+            let range = try #require(TaskPlanOutline.draftMention(in: draft))
+            #expect(String(draft[range]) == expected)
+        }
+        #expect(TaskPlanOutline.draftMention(in: "Email name@example.com") == nil)
+        #expect(TaskPlanOutline.draftMention(in: "Fix login @nexus ") == nil)
     }
 
     @Test func draftAssigneeIsAKnownBotMention() {

@@ -3,16 +3,29 @@ import SwiftUI
 extension WorkspaceActivitySidebar {
     /// Tasks: Hermes Kanban tasks as a project tracker. It reads the same global
     /// projection as the notch and Office, and reuses the Kanban inspector.
-    var tasksContent: some View {
+    @ViewBuilder var tasksContent: some View {
+        if combinedTasks {
+            GatewayTaskOverview(
+                sources: reportSources, rosterSources: rosterSources, picker: pageGatewayPicker,
+                onOpen: onOpenGatewayTask, onNavigate: onOpenGatewayTaskScope)
+        } else {
+            singleGatewayTasksContent
+        }
+    }
+
+    private var singleGatewayTasksContent: some View {
         let planned = TaskSourcePresentation.plannedTasks(control.globalKanbanTasks)
         let hidden = TaskSuggestionMemory.hidden(from: hiddenTaskSuggestionsRaw)
-        let sourceItems = hasCurrentTaskSourceScope ? taskSources.items : []
+        let sourceItems = currentSourceItems
         let byRepository = taskProjectByRepository
         let snapshot = TaskWorkspacePresentation.make(
             tasks: control.globalKanbanTasks, projects: control.projects, scope: taskScope,
             toPlan: TaskSourcePresentation.toPlanByProject(
                 sourceItems, projectByRepository: byRepository, planned: planned, hidden: hidden))
         let scopeTitle = TaskWorkspacePresentation.title(for: taskScope, projects: control.projects)
+        let githubRetryAt =
+            selectedMode == .tasks && hostVisible && hasCurrentTaskSourceScope
+            ? taskSources.githubRetryAt : nil
         let toPlanIDs = TaskSourcePresentation.suggestions(
             sourceItems, in: .everything, projectByRepository: byRepository, planned: planned, hidden: hidden
         ).visible.map(\.id)
@@ -39,6 +52,8 @@ extension WorkspaceActivitySidebar {
                     TaskWorkspaceView(
                         snapshot: snapshot,
                         scope: $taskScope,
+                        projectOrder: store.taskProjectOrder,
+                        projectProfile: control.projectProfileID,
                         scopeTitle: scopeTitle,
                         loadState: tasksLoadState,
                         allTasks: control.globalKanbanTasks,
@@ -48,6 +63,10 @@ extension WorkspaceActivitySidebar {
                         visibleBots: botMode.visibleBots,
                         avatarImages: botMode.avatarImages,
                         selectedTaskID: selectedKanbanTask?.taskIdentity,
+                        revealTaskID: taskScope == .all ? receiptSelectedTask : nil,
+                        onRevealFinished: { id in
+                            if receiptSelectedTask == id { receiptSelectedTask = nil }
+                        },
                         canCreate: { control.canCreateTasks(projectID: $0, parent: $1, assigned: $2) },
                         canAssign: { control.canAssignKanbanTask($0, scoped: true) },
                         canStart: { control.canStartTasksPark($0) },
@@ -76,6 +95,7 @@ extension WorkspaceActivitySidebar {
                             ).isConfirmed
                         },
                         onDemand: { control.demandTasksDetail($0, mounted: $1) },
+                        showsTaskSources: control.usesMacSources,
                         toPlanCount: toPlanIDs.count,
                         toPlanHasNew: toPlanHasNew,
                         suggestions: place.map { place in
@@ -85,7 +105,9 @@ extension WorkspaceActivitySidebar {
                                     split: split ?? (visible: [], hidden: [])
                                 )
                                 .id(taskScope))
-                        }
+                        },
+                        gatewayBadge: reportSources.count > 1
+                            ? reportSources.first { $0.control === control }?.option : nil
                     )
                     .id(control.clientBindingGeneration)
                 }
@@ -101,6 +123,13 @@ extension WorkspaceActivitySidebar {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: control.requestedKanbanTask, initial: true) { _, task in
+            guard let task else { return }
+            control.requestedKanbanTask = nil
+            receiptSelectedTask = nil
+            taskScope = .all
+            selectKanbanTask(task)
+        }
         .onChange(of: control.refreshState(for: "kanban.global")?.lastSuccess) { _, _ in
             if selectedMode == .tasks { control.refreshTasksDetailDemand() }
         }
@@ -108,6 +137,7 @@ extension WorkspaceActivitySidebar {
             selectedKanbanTask = nil
             receiptSelectedTask = nil
             isShowingTaskComposer = false
+            if selectedMode == .tasks && hostVisible { control.refreshTaskCreationCapabilities() }
         }
         .onChange(of: control.globalKanbanTasks) { _, tasks in
             // Follow live changes in the open task; drop it once it leaves the list.
@@ -131,12 +161,20 @@ extension WorkspaceActivitySidebar {
             let raw = TaskSuggestionMemory.raw(seen: ids)
             if raw != seenTaskSuggestionsRaw { seenTaskSuggestionsRaw = raw }
         }
-        .task(id: selectedMode == .tasks && hostVisible) {
-            // Read GitHub once per visit (and at most every five minutes), so the row count is real.
-            guard selectedMode == .tasks && hostVisible else { return }
+        .task(id: selectedMode == .tasks && hostVisible && control.usesMacSources) {
+            guard selectedMode == .tasks && hostVisible && control.usesMacSources else { return }
             refreshTaskSources()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(300)) } catch { return }
+                refreshTaskSources()
+            }
+        }
+        .task(id: githubRetryAt) {
+            guard let githubRetryAt else { return }
+            await taskSources.resumeAfterRateLimit(githubRetryAt, resolve: resolveProjectRemote)
         }
         .onChange(of: taskScope) { _, _ in
+            if taskScope != .all { receiptSelectedTask = nil }
             if suggestionPlace != nil { refreshTaskSources() }
         }
         .onChange(of: control.projects.map(\.id)) { _, ids in
@@ -172,11 +210,31 @@ extension WorkspaceActivitySidebar {
                 failureReason: { control.lastError }
             )
         }
+        .sheet(item: $taskProviderTokenRequest) { request in
+            TaskProviderTokenSheet(
+                source: request.source, isChecking: taskSources.providers[request.source]?.state == .loading,
+                loadDetails: {
+                    try await taskSources.manualProviderDetails(request.source, namespace: request.namespace)
+                },
+                prefersSessionOnly: taskSources.providers[request.source]?.requiresKeychainAccess == true
+            ) { credential, sessionOnly in
+                guard taskSourceScope?.credentialNamespace == request.namespace,
+                    taskSources.scope?.credentialNamespace == request.namespace
+                else { return }
+                taskSources.connectProvider(
+                    request.source, credential: credential, keepSavedToken: credential.token.isEmpty,
+                    sessionOnly: sessionOnly)
+            }
+        }
+        .onChange(of: taskSourceScope?.credentialNamespace) { _, _ in
+            taskProviderTokenRequest = nil
+        }
     }
 
     /// Only To plan lists suggestions; every other view is tasks.
     private var suggestionPlace: TaskSuggestionPlace? {
-        switch taskScope {
+        guard control.usesMacSources else { return nil }
+        return switch taskScope {
         case .toPlan(nil): .everything
         case .toPlan(let id?): .project(id)
         case .inbox, .project, .all, .noProject: nil
@@ -184,7 +242,13 @@ extension WorkspaceActivitySidebar {
     }
 
     var hasCurrentTaskSourceScope: Bool {
-        githubEnabled && taskSources.scope == taskSourceScope
+        guard let scope = taskSourceScope else { return false }
+        return githubEnabled && taskSources.scope == scope
+    }
+
+    private var currentSourceItems: [TaskSourceItem] {
+        guard let scope = taskSourceScope, taskSources.scope == scope else { return [] }
+        return TaskSourcePresentation.merge([taskSources.items, taskSources.externalItems])
     }
 
     private var taskProjectByRepository: [String: String] {
@@ -193,6 +257,22 @@ extension WorkspaceActivitySidebar {
 
     private var taskSourceLoadState: TaskSourceModel.LoadState {
         hasCurrentTaskSourceScope ? taskSources.state : .idle
+    }
+
+    private var suggestionLoadState: TaskSourceModel.LoadState {
+        guard let scope = taskSourceScope, taskSources.scope == scope else { return .idle }
+        let states =
+            (githubEnabled ? [taskSources.state] : [])
+            + TaskSourceModel.externalSources.compactMap { taskSources.providers[$0]?.state }
+        if states.contains(.loading) { return .loading }
+        let failures = states.compactMap { state -> (String, Bool)? in
+            if case .failed(let message, let stale) = state { return (message, stale) }
+            return nil
+        }
+        if !failures.isEmpty {
+            return .failed(message: failures.map(\.0).joined(separator: " "), stale: failures.contains { $0.1 })
+        }
+        return states.contains(.loaded) || !githubEnabled ? .loaded : .idle
     }
 
     private func suggestionsSection(
@@ -208,8 +288,8 @@ extension WorkspaceActivitySidebar {
             groups: TaskSourcePresentation.groups(
                 split.visible, projectByRepository: byRepository, projectNames: names),
             hidden: split.hidden,
-            loadState: taskSourceLoadState,
-            githubEnabled: githubEnabled,
+            loadState: suggestionLoadState,
+            hasSources: githubEnabled || taskSources.hasExternalAccounts,
             planning: taskSources.planning,
             isRetry: { item in
                 guard let renderedScope else { return false }
@@ -228,19 +308,23 @@ extension WorkspaceActivitySidebar {
                 return sourcePlanUnavailableReason(prior, scope: renderedScope)
             },
             onCheckTasks: { taskScope = .all },
-            canPlan: { item, project, assigned in
-                guard let renderedScope, renderedScope == taskSourceScope, hasCurrentTaskSourceScope else {
-                    return false
+            planBlocker: { item, project, assigned in
+                guard let renderedScope, renderedScope == taskSourceScope, taskSources.scope == renderedScope else {
+                    return "The task source changed. Refresh suggestions and try again."
                 }
                 let prior = pendingSourcePlans[
                     .init(
                         binding: renderedScope.binding, profile: renderedScope.profile,
                         itemID: item.id, githubItemID: item.githubItemID)]
                 if let prior {
-                    return canSubmitSourcePlan(prior, item: item, scope: renderedScope)
+                    guard prior.item.githubItemID == item.githubItemID else {
+                        return "The source item changed. Refresh suggestions and try again."
+                    }
+                    return sourcePlanUnavailableReason(prior, scope: renderedScope)
+                        ?? control.taskCreationBlocker(
+                            needsBody: true, projectID: prior.projectID, assigned: prior.assignee != nil)
                 }
-                return control.canCreateTasks(
-                    body: TaskSourcePresentation.taskBody(for: item), projectID: project, assigned: assigned)
+                return control.taskCreationBlocker(needsBody: true, projectID: project, assigned: assigned)
             },
             bots: botMode.visibleBots,
             projectOf: { TaskSourcePresentation.project(of: $0, byRepository) },
@@ -257,10 +341,8 @@ extension WorkspaceActivitySidebar {
     }
 
     var taskSourceScope: TaskSourceModel.Scope? {
-        guard githubEnabled else { return nil }
-        return TaskSourceModel.Scope(
-            binding: control.clientBindingGeneration, profile: control.projectProfileID,
-            projects: control.projects.filter(\.isRenderableProject).map { .init(id: $0.id, path: $0.name) })
+        guard !combinedTasks else { return nil }
+        return .local(control: control, gateway: model.gatewaySettings, githubEnabled: githubEnabled)
     }
 
     private var taskSourcesButton: some View {
@@ -268,12 +350,18 @@ extension WorkspaceActivitySidebar {
             githubEnabled: githubEnabled,
             viewer: hasCurrentTaskSourceScope ? taskSources.viewer : nil,
             githubState: taskSourceLoadState,
+            githubSearchLimitReached: hasCurrentTaskSourceScope && taskSources.searchLimitReached,
+            githubCoolingDown: hasCurrentTaskSourceScope && taskSources.githubRetryAt != nil,
             isPresented: $isShowingTaskSources,
             onToggle: { enabled in
                 disabledTaskSourcesRaw = TaskSourcePreferences.toggled(
                     disabledTaskSourcesRaw, .github, enabled: enabled)
                 refreshTaskSources()
-            }, onRefresh: { refreshTaskSources(force: true) })
+            }, onRefresh: { refreshTaskSources(force: true) },
+            onEditToken: { source in
+                guard let namespace = taskSourceScope?.credentialNamespace else { return }
+                taskProviderTokenRequest = .init(source: source, namespace: namespace)
+            }, providerModel: taskSources)
     }
 
     private var resolveProjectRemote: TaskSourceModel.RemoteResolver {
@@ -285,7 +373,9 @@ extension WorkspaceActivitySidebar {
     }
 
     func refreshTaskSources(force: Bool = false) {
-        taskSources.updateScope(taskSourceScope)
+        guard let scope = taskSourceScope else { return }
+        taskSources.updateScope(scope)
+        taskSources.refreshProviders(force: force)
         if force {
             taskSources.refresh(resolve: resolveProjectRemote)
         } else {
@@ -296,8 +386,8 @@ extension WorkspaceActivitySidebar {
     private func planTaskSource(
         _ item: TaskSourceItem, projectID: String?, assignee: String?, renderedScope: TaskSourceModel.Scope?
     ) {
-        guard let renderedScope, hasCurrentTaskSourceScope, renderedScope == taskSourceScope,
-            taskSources.items.contains(item), taskSources.planning.insert(item.id).inserted
+        guard let renderedScope, taskSources.scope == renderedScope, renderedScope == taskSourceScope,
+            currentSourceItems.contains(item), taskSources.planning.insert(item.id).inserted
         else { return }
         let key = SourcePlanKey(
             binding: renderedScope.binding, profile: renderedScope.profile,
@@ -307,8 +397,8 @@ extension WorkspaceActivitySidebar {
         let generation = taskSources.generation
         Task {
             defer { if generation == taskSources.generation { taskSources.planning.remove(item.id) } }
-            guard renderedScope == taskSourceScope, hasCurrentTaskSourceScope,
-                generation == taskSources.generation, taskSources.items.contains(item),
+            guard renderedScope == taskSourceScope, taskSources.scope == renderedScope,
+                generation == taskSources.generation, currentSourceItems.contains(item),
                 intent.item.githubItemID == item.githubItemID,
                 sourcePlanDestinationAvailable(intent, scope: renderedScope)
             else { return }
@@ -320,28 +410,19 @@ extension WorkspaceActivitySidebar {
                 projectID: intent.projectID, assignee: intent.assignee,
                 idempotencyKey: intent.item.url.absoluteString, expectedBinding: renderedScope.binding,
                 expectedProfile: renderedScope.profile)
-            guard renderedScope == taskSourceScope, hasCurrentTaskSourceScope,
+            guard renderedScope == taskSourceScope, taskSources.scope == renderedScope,
                 generation == taskSources.generation, selectedMode == .tasks
             else { return }
             if result.isConfirmed || (result == .rejected && prior == nil) {
                 pendingSourcePlans[key] = nil
             }
-            guard case .confirmed(let receipt) = result else { return }
-            let task = KanbanTaskSummary(
-                id: receipt.id, boardSlug: receipt.board, title: intent.item.title, status: receipt.status,
-                detail: nil, priority: nil, assignee: nil)
-            receiptSelectedTask = task.taskIdentity
-            selectKanbanTask(task)
+            guard case .confirmed(let receipt) = result, taskScope.isToPlan else { return }
+            withAnimation(reduceMotion ? nil : .dockEase(duration: 0.22)) {
+                selectedKanbanTask = nil
+                receiptSelectedTask = KanbanTaskIdentity(boardSlug: receipt.board, taskID: receipt.id)
+                taskScope = .all
+            }
         }
-    }
-
-    private func canSubmitSourcePlan(
-        _ intent: SourcePlanIntent, item: TaskSourceItem, scope: TaskSourceModel.Scope
-    ) -> Bool {
-        intent.item.githubItemID == item.githubItemID && sourcePlanDestinationAvailable(intent, scope: scope)
-            && control.canCreateTasks(
-                body: TaskSourcePresentation.taskBody(for: intent.item), projectID: intent.projectID,
-                assigned: intent.assignee != nil)
     }
 
     private func sourcePlanDestinationAvailable(_ intent: SourcePlanIntent, scope: TaskSourceModel.Scope) -> Bool {
@@ -368,15 +449,17 @@ extension WorkspaceActivitySidebar {
         return DockPageHeader(
             title: title, subtitle: tasksHeaderSubtitle(snapshot, toPlan: toPlan, parked: parked),
             onRefresh: {
+                control.refreshTaskCreationCapabilities(force: true)
                 control.refreshGlobalKanban()
                 if taskScope.isToPlan { refreshTaskSources(force: true) }
             },
             isRefreshing: taskScope.isToPlan
-                ? taskSourceLoadState == .loading
+                ? suggestionLoadState == .loading
                 : control.refreshState(for: "kanban.global")?.isRefreshing == true,
             trailing: {
                 HStack(spacing: DockSpacing.control) {
-                    if taskScope.isToPlan { taskSourcesButton }
+                    pageGatewayPicker
+                    if taskScope.isToPlan && control.usesMacSources { taskSourcesButton }
                     Button {
                         isShowingTaskComposer = true
                     } label: {
@@ -385,7 +468,7 @@ extension WorkspaceActivitySidebar {
                     .buttonStyle(.dockPrimary)
                     .disabled(!canCreate)
                     .help(
-                        canCreate ? "Create a task in Hermes Kanban" : "This Hermes version cannot create Kanban tasks."
+                        control.taskCreationBlocker(projectID: nil) ?? "Create a task in Hermes Kanban"
                     )
                 }
                 .dockButtonSize(.compact)
@@ -396,11 +479,17 @@ extension WorkspaceActivitySidebar {
         _ snapshot: TaskWorkspaceSnapshot, toPlan: Int, parked: Set<KanbanTaskIdentity>
     ) -> String {
         if taskScope.isToPlan {
-            guard githubEnabled else { return "Choose sources" }
-            return switch taskSourceLoadState {
-            case .idle, .loading: "Checking GitHub…"
+            if toPlan > 0,
+                let blocker = control.taskCreationBlocker(needsBody: true, projectID: suggestionPlace?.projectID)
+            {
+                return blocker
+            }
+            if toPlan > 0 { return "\(toPlan) \(toPlan == 1 ? "suggestion" : "suggestions")" }
+            guard githubEnabled || taskSources.hasExternalAccounts else { return "Choose sources" }
+            return switch suggestionLoadState {
+            case .idle, .loading: "Checking sources…"
             case .loaded: toPlan == 0 ? "Nothing to plan" : "\(toPlan) \(toPlan == 1 ? "suggestion" : "suggestions")"
-            case .failed(_, let stale): stale ? "Showing last loaded suggestions" : "GitHub suggestions unavailable"
+            case .failed(_, let stale): stale ? "Showing last loaded suggestions" : "Some sources unavailable"
             }
         }
         return TaskWorkspacePresentation.listSubtitle(

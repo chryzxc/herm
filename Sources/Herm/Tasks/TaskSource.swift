@@ -5,6 +5,8 @@ enum TaskSourceKind: String, CaseIterable, Identifiable, Sendable {
     case github
     case gitlab
     case jira
+    case asana
+    case clickUp = "clickup"
 
     var id: String { rawValue }
 
@@ -13,6 +15,8 @@ enum TaskSourceKind: String, CaseIterable, Identifiable, Sendable {
         case .github: "GitHub"
         case .gitlab: "GitLab"
         case .jira: "Jira"
+        case .asana: "Asana"
+        case .clickUp: "ClickUp"
         }
     }
 }
@@ -20,9 +24,6 @@ enum TaskSourceKind: String, CaseIterable, Identifiable, Sendable {
 /// A local GitHub preference stored in the existing per-gateway opted-out set.
 enum TaskSourcePreferences {
     /// One choice per gateway: each gateway has its own projects.
-    /// Herm reads its gateway once per launch, so the key is fixed for the process.
-    static let storageKey = storageKey(for: GatewayConnectionStore.backendSettings)
-
     static func storageKey(for gateway: GatewayConnectionSettings) -> String {
         "herm.tasks.disabledSources." + gatewayScope(gateway)
     }
@@ -92,14 +93,13 @@ enum TaskSuggestionPlace: Equatable {
 /// Local, per-gateway memory for suggestions: what the person hid and what they have already seen.
 /// Hermes never sees it; GitHub items are not Hermes data.
 enum TaskSuggestionMemory {
-    static let hiddenKey =
-        "herm.tasks.hiddenSuggestions."
-        + TaskSourcePreferences.gatewayScope(
-            GatewayConnectionStore.backendSettings)
-    static let seenKey =
-        "herm.tasks.seenSuggestions."
-        + TaskSourcePreferences.gatewayScope(
-            GatewayConnectionStore.backendSettings)
+    static func hiddenKey(for gateway: GatewayConnectionSettings) -> String {
+        "herm.tasks.hiddenSuggestions." + TaskSourcePreferences.gatewayScope(gateway)
+    }
+
+    static func seenKey(for gateway: GatewayConnectionSettings) -> String {
+        "herm.tasks.seenSuggestions." + TaskSourcePreferences.gatewayScope(gateway)
+    }
     /// Oldest hides are forgotten past this, so the preference stays small.
     static let hiddenLimit = 300
 
@@ -230,9 +230,11 @@ struct TaskSourceItem: Identifiable, Equatable, Sendable {
     /// GitHub's own label colors (hex without `#`), keyed by label name.
     var labelColors: [String: String] = [:]
     var githubItemID: Int? = nil
+    var providerReference: String? = nil
+    var providerStatus: TaskSourceStatus? = nil
 
     var id: String { url.absoluteString }
-    var reference: String { "\(repository)#\(number)" }
+    var reference: String { providerReference ?? "\(repository)#\(number)" }
 }
 
 /// Task bodies are read on every render of the Tasks page (pills, planned-item matching); each
@@ -263,9 +265,8 @@ private let taskSourceStatusCache = TaskBodyParseCache<TaskSourceStatus>()
 
 /// A source link found in a task. The first `Source: <url>` line of the body is authoritative;
 /// planned tasks and older imports both write one.
-/// The item's own status in its tool (Jira's "In Review", a GitLab merge request's "Draft"), read
-/// from the task body's saved `Status:` line. It describes the
-/// work in the tool, not the Hermes task, so it never moves the task between lanes.
+/// The item's own status in its tool, live on a suggestion or saved on an imported task.
+/// It never moves the Hermes task between lanes.
 struct TaskSourceStatus: Equatable, Sendable {
     enum Category: Equatable, Sendable {
         case todo, inProgress, review, blocked, done
@@ -275,6 +276,13 @@ struct TaskSourceStatus: Equatable, Sendable {
     let category: Category
 
     static let marker = "Status:"
+
+    static func reported(_ raw: Any?, category: Category? = nil) -> TaskSourceStatus? {
+        guard let raw = raw as? String else { return nil }
+        let clean = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !clean.isEmpty else { return nil }
+        return .init(title: String(clean.prefix(80)), category: category ?? Self.category(for: clean))
+    }
 
     static func find(in body: String?) -> TaskSourceStatus? {
         guard let body else { return nil }
@@ -360,7 +368,9 @@ struct TaskSourceLink: Equatable, Sendable {
             }
             return TaskSourceLink(kind: .jira, url: url, label: key ?? host, githubPath: nil)
         }
-        return TaskSourceLink(kind: nil, url: url, label: host, githubPath: nil)
+        let kind: TaskSourceKind? = host == "app.asana.com" ? .asana : host == "app.clickup.com" ? .clickUp : nil
+        return TaskSourceLink(
+            kind: kind, url: url, label: kind.map { "\($0.title) #\(parts.last ?? "")" } ?? host, githubPath: nil)
     }
 }
 
@@ -384,16 +394,20 @@ enum TaskSourcePresentation {
         let since = calendar.date(byAdding: .day, value: -mentionWindowDays, to: now) ?? now
         let day = since.formatted(.iso8601.year().month().day().dateSeparator(.dash))
         let unassigned = "is:open is:issue archived:false no:assignee -author:\(viewer)"
+        let repositories = Set(projectRepositories.map { $0.lowercased() }).sorted()
         var queries: [(reason: TaskSourceReason, query: String)] = [
             (.assigned, "is:open archived:false assignee:\(viewer)"),
             (.reviewRequested, "is:open is:pr archived:false review-requested:\(viewer)"),
             (.newInRepository, "\(unassigned) user:\(viewer)"),
-            (.mentioned, "is:open archived:false mentions:\(viewer) updated:>=\(day)"),
         ]
+        if !repositories.isEmpty {
+            let mention = "is:open archived:false mentions:\(viewer) updated:>=\(day)"
+            let scoped = mention + repositories.map { " repo:\($0)" }.joined()
+            // The list only shows project mentions. Prefer one scoped search without adding extra batches.
+            queries.append((.mentioned, scoped.count <= maxSearchQueryLength ? scoped : mention))
+        }
         // Repositories under the person's own account are already covered by `user:`.
-        let others = Array(
-            Set(projectRepositories.map { $0.lowercased() }.filter { !$0.hasPrefix(viewer.lowercased() + "/") })
-        ).sorted()
+        let others = repositories.filter { !$0.hasPrefix(viewer.lowercased() + "/") }
         var batch = unassigned
         for repository in others {
             let term = " repo:\(repository)"
@@ -424,11 +438,20 @@ enum TaskSourcePresentation {
                 }
             },
             uniquingKeysWith: { first, _ in first })
+        let isPullRequest = row["pull_request"] != nil
+        let status: TaskSourceStatus? =
+            switch row["state"] as? String {
+            case "closed": .reported("Closed", category: .done)
+            case "open" where isPullRequest && row["draft"] as? Bool == true: .reported("Draft", category: .inProgress)
+            case "open": .reported("Open", category: .todo)
+            default: nil
+            }
         return TaskSourceItem(
-            kind: .github, repository: repository, number: number, isPullRequest: row["pull_request"] != nil,
+            kind: .github, repository: repository, number: number, isPullRequest: isPullRequest,
             title: title, body: (row["body"] as? String) ?? "", url: link.url,
             updatedAt: (row["updated_at"] as? String).flatMap { try? Date($0, strategy: .iso8601) },
-            reason: reason, labels: labels, labelColors: labelColors, githubItemID: row["id"] as? Int)
+            reason: reason, labels: labels, labelColors: labelColors, githubItemID: row["id"] as? Int,
+            providerStatus: status)
     }
 
     /// Merges the per-query results, keeping each item once with its most direct reason, newest first.
@@ -506,7 +529,7 @@ enum TaskSourcePresentation {
 
     /// The Hermes project an item's repository belongs to.
     static func project(of item: TaskSourceItem, _ projectByRepository: [String: String]) -> String? {
-        projectByRepository[item.repository.lowercased()]
+        item.kind == .github ? projectByRepository[item.repository.lowercased()] : nil
     }
 
     static func groups(
@@ -524,8 +547,7 @@ enum TaskSourcePresentation {
             Group(projectID: $0, title: projectNames[$0] ?? "Project", items: buckets[$0] ?? [])
         }
         if let other = buckets[nil], !other.isEmpty {
-            groups.append(
-                Group(projectID: nil, title: groups.isEmpty ? "Your GitHub work" : "Other repositories", items: other))
+            groups.append(Group(projectID: nil, title: "Others", items: other))
         }
         return groups
     }
@@ -540,7 +562,10 @@ enum TaskSourcePresentation {
         {
             body = tracked.header + "\n"
         }
-        let kind = item.isPullRequest ? "GitHub pull request" : "GitHub issue"
+        let kind =
+            item.kind == .github
+            ? (item.isPullRequest ? "GitHub pull request" : "GitHub issue")
+            : "\(item.kind.title) item"
         body += "\(kind) \(item.reference) (\(item.reason.title.lowercased()))\n"
         let text = item.body.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty {

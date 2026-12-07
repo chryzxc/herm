@@ -22,6 +22,8 @@ struct TaskPlanView: View {
     let visibleBots: [BotSummary]
     let avatarImages: [String: Data]
     let selectedTaskID: KanbanTaskIdentity?
+    var revealTaskID: KanbanTaskIdentity?
+    var onRevealFinished: (KanbanTaskIdentity) -> Void = { _ in }
     let parkedTasks: Set<KanbanTaskIdentity>
     let canCreate: (String?, KanbanTaskIdentity?, Bool) -> Bool
     let canAssign: (KanbanTaskSummary) -> Bool
@@ -42,11 +44,14 @@ struct TaskPlanView: View {
     var header: AnyView?
     /// Shown below the outline in the same scroll, such as the GitHub suggestions.
     var footer: AnyView?
+    var gatewayBadge: GatewayPagePicker.Option?
 
     @State private var draft: TaskPlanDraft?
     @State private var isSubmitting = false
     @State private var collapsedChains: Set<KanbanTaskIdentity> = []
     @State private var openFinished: Set<String> = []
+    @State private var highlight: KanbanTaskIdentity?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var draftFocused: Bool
 
     /// One indent step; also the width of the status column.
@@ -57,19 +62,35 @@ struct TaskPlanView: View {
         // Lazy, and each section's chains are direct children of the stack, so only the rows near
         // the viewport are built while scrolling.
         let botLookup = KanbanBoardPresentation.makeSnapshot(tasks: [], bots: bots, visibleBots: visibleBots)
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if let header { header }
-                ForEach(sections) { section in
-                    sectionView(section, botLookup: botLookup)
+        let target = TaskPlanOutline.revealTarget(revealTaskID, in: sections)
+        return ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let header { header }
+                    ForEach(sections) { section in
+                        sectionView(section, botLookup: botLookup)
+                    }
+                    if let footer { footer }
                 }
-                if let footer { footer }
+                .dockPadding(.top, 18)
+                .dockPadding(.bottom, 40)
+                .taskReadingColumn()
             }
-            .frame(maxWidth: Self.columnMaxWidth, alignment: .leading)
-            .dockPadding(.horizontal, 16)
-            .dockPadding(.top, 18)
-            .dockPadding(.bottom, 40)
-            .frame(maxWidth: .infinity)
+            .task(id: target) {
+                guard let target else { return }
+                collapsedChains.remove(target.chain)
+                if let section = target.finishedSection { openFinished.insert(section) }
+                // The new scope (or a just-expanded chain) must mount before scrolling.
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                withAnimation(reduceMotion ? nil : .dockEase(duration: 0.32)) {
+                    scroll.scrollTo(target.row, anchor: .center)
+                    highlight = target.row
+                }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                withAnimation(reduceMotion ? nil : .dockEase(duration: 0.28)) { highlight = nil }
+                onRevealFinished(target.row)
+            }
         }
     }
 
@@ -153,7 +174,7 @@ struct TaskPlanView: View {
                     !parkedTasks.contains(line.id) || line.task.assignee == nil || $0.id == line.task.assignee
                 } : [],
             isParked: parkedTasks.contains(line.id),
-            isSelected: line.id == selectedTaskID,
+            isSelected: line.id == selectedTaskID || line.id == highlight,
             canAddAfter: allowsWriting
                 && (canOpenDraft(projectID: line.task.projectID)
                     || canOpenDraft(projectID: line.task.projectID, parent: line.id)),
@@ -175,9 +196,11 @@ struct TaskPlanView: View {
                     TaskPlanDraft(
                         sectionID: section.id, projectID: section.projectID ?? line.task.projectID,
                         chainID: chain.id, anchorLineID: line.id, depth: line.depth + 1))
-            }
+            },
+            gatewayBadge: gatewayBadge
         )
         .equatable()
+        .id(line.id)
         .onAppear { onDemand(line.task, true) }
         .onDisappear { onDemand(line.task, false) }
         .onChange(of: line.task) { _, task in onDemand(task, true) }
@@ -248,6 +271,9 @@ struct TaskPlanView: View {
         let maxDepth = TaskPlanOutline.maxDepthForNewLine(after: context)
         let depth = min(draft?.depth ?? 0, maxDepth)
         let parent = TaskPlanOutline.parentForNewLine(after: context, depth: depth)
+        let mentionText = draft?.text ?? ""
+        let canAssign = canCreate(draft?.projectID, parent?.id, true)
+        let candidates = mentionCandidates(in: mentionText)
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Color.clear.frame(width: CGFloat(depth) * Self.indent, height: 1)
@@ -265,7 +291,15 @@ struct TaskPlanView: View {
                 .foregroundStyle(Color.dockPrimaryText)
                 .focused($draftFocused)
                 .disabled(isSubmitting)
-                .onSubmit { submit(context: context, depth: depth) }
+                .onSubmit {
+                    if canAssign, let candidate = candidates.first,
+                        TaskPlanOutline.parseDraft(mentionText, botIDs: visibleBots.map(\.id)).assignee == nil
+                    {
+                        pickMention(candidate)
+                    } else {
+                        submit(context: context, depth: depth)
+                    }
+                }
                 .onKeyPress(.tab, phases: .down) { press in
                     let next = press.modifiers.contains(.shift) ? depth - 1 : depth + 1
                     draft?.depth = max(0, min(next, maxDepth))
@@ -278,10 +312,50 @@ struct TaskPlanView: View {
             .frame(height: 34)
             .dockCard(padding: 0, isActive: true)
             .animation(.dockEase(duration: 0.14), value: depth)
+            if !candidates.isEmpty && !isSubmitting {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(candidates) { bot in
+                        Button {
+                            pickMention(bot)
+                        } label: {
+                            HStack(spacing: 8) {
+                                BotAvatarView(bot: bot, imageData: avatarImages[bot.id], size: 18, animated: false)
+                                Text(bot.name).lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.dockSecondary)
+                        .disabled(!canAssign)
+                    }
+                    if !canAssign {
+                        Text("Creating this task with a Bot is unavailable right now.")
+                            .dockFont(.metadata)
+                            .foregroundStyle(Color.dockMetadataText)
+                    }
+                }
+                .dockPadding(.leading, CGFloat(depth) * Self.indent + 32)
+            }
             hints(waitsOn: parent?.task.title)
                 .dockPadding(.leading, CGFloat(depth) * Self.indent + 32)
         }
         .dockPadding(.vertical, 4)
+    }
+
+    private func mentionCandidates(in text: String) -> [BotSummary] {
+        guard let range = TaskPlanOutline.draftMention(in: text) else { return [] }
+        let query = String(text[range].dropFirst())
+        return Array(
+            visibleBots.filter {
+                query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
+                    || $0.id.localizedCaseInsensitiveContains(query)
+            }.prefix(6))
+    }
+
+    private func pickMention(_ bot: BotSummary) {
+        guard let text = draft?.text, let range = TaskPlanOutline.draftMention(in: text) else { return }
+        draft?.text = text.replacingCharacters(in: range, with: "@\(bot.id) ")
+        draftFocused = true
     }
 
     private func hints(waitsOn title: String?) -> some View {
@@ -390,8 +464,10 @@ struct TaskPlanLineRow: View, Equatable {
     let onComplete: ((KanbanTaskSummary) -> Void)?
     let onToggle: () -> Void
     let onAddAfter: () -> Void
+    var gatewayBadge: GatewayPagePicker.Option?
 
     @State private var isHovered = false
+    @State private var isCompact = false
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.line == rhs.line && lhs.isHeading == rhs.isHeading && lhs.progress?.done == rhs.progress?.done
@@ -399,7 +475,7 @@ struct TaskPlanLineRow: View, Equatable {
             && lhs.projectName == rhs.projectName && lhs.bot == rhs.bot && lhs.avatarImage == rhs.avatarImage
             && lhs.assignableBots == rhs.assignableBots && lhs.isSelected == rhs.isSelected
             && lhs.canAddAfter == rhs.canAddAfter && lhs.isParked == rhs.isParked
-            && (lhs.onComplete == nil) == (rhs.onComplete == nil)
+            && (lhs.onComplete == nil) == (rhs.onComplete == nil) && lhs.gatewayBadge == rhs.gatewayBadge
     }
 
     private var task: KanbanTaskSummary { line.task }
@@ -421,7 +497,12 @@ struct TaskPlanLineRow: View, Equatable {
             trailing
         }
         .dockPadding(.horizontal, 8)
-        .frame(height: isHeading ? 34 : 30)
+        .frame(minHeight: isCompact && gatewayBadge != nil ? 46 : (isHeading ? 34 : 30))
+        .onGeometryChange(for: Bool.self) {
+            $0.size.width < 460
+        } action: {
+            isCompact = $0
+        }
         .dockSelectionBackground(
             shape, active: isSelected, fill: DockThemePalette(theme: DockThemeRuntime.current).selectedFill,
             allowsInvert: false
@@ -464,75 +545,80 @@ struct TaskPlanLineRow: View, Equatable {
         Button {
             onSelect(task)
         } label: {
-            HStack(spacing: 8) {
-                Text(task.title)
-                    .dockFont(isHeading ? .navigation : .body, weight: isHeading ? .semibold : .regular)
-                    .foregroundStyle(line.isDone ? Color.dockMetadataText : Color.dockPrimaryText)
-                    .strikethrough(line.isDone && !isHeading, color: Color.dockMetadataText.opacity(0.6))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if line.lane != .done, line.lane != .todo, line.lane != .ready {
-                    Text(statusTitle)
-                        .dockFont(.compactStatus, weight: .semibold)
-                        .foregroundStyle(
-                            isParked ? Color.dockMetadataText : line.lane.color
-                        )
-                        .fixedSize()
-                        .help(
-                            isParked
-                                ? "No Bot will start this until you assign one"
-                                : "Status in Hermes Kanban")
-                }
-                if line.otherOpenParents > 0 {
-                    Text(
-                        line.otherOpenParents == 1
-                            ? "also waits on 1 more" : "also waits on \(line.otherOpenParents) more"
-                    )
-                    .dockFont(.compactStatus, weight: .medium)
-                    .foregroundStyle(Color.dockMetadataText)
-                    .fixedSize()
-                    .help("This task also waits on tasks shown elsewhere in the plan")
-                }
-                if let source, let kind = source.kind {
-                    HStack(spacing: 4) {
-                        TaskSourceLogo(kind: kind, isOn: true, size: 11, tiled: false)
-                        Text(source.label).lineLimit(1).monospacedDigit()
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(task.title)
+                        .dockFont(isHeading ? .navigation : .body, weight: isHeading ? .semibold : .regular)
+                        .foregroundStyle(line.isDone ? Color.dockMetadataText : Color.dockPrimaryText)
+                        .strikethrough(line.isDone && !isHeading, color: Color.dockMetadataText.opacity(0.6))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(1)
+                    if line.lane != .done, line.lane != .todo, line.lane != .ready {
+                        Text(statusTitle)
+                            .dockFont(.compactStatus, weight: .semibold)
+                            .foregroundStyle(
+                                isParked ? Color.dockMetadataText : Color.dockPrimaryText
+                            )
+                            .dockPill(
+                                tint: isParked ? nil : line.lane.color, emphasized: !isParked && line.lane != .triage
+                            )
+                            .fixedSize()
+                            .help(
+                                isParked
+                                    ? "No Bot will start this until you assign one"
+                                    : "Status in Hermes Kanban")
                     }
-                    .dockFont(.compactStatus, weight: .medium)
-                    .foregroundStyle(Color.dockSecondaryText)
-                    .dockPill()
-                    .fixedSize()
-                    .help("From \(kind.title): \(source.url.absoluteString)")
-                    if let status = sourceStatus {
+                    if line.otherOpenParents > 0 {
+                        Text(
+                            line.otherOpenParents == 1
+                                ? "also waits on 1 more" : "also waits on \(line.otherOpenParents) more"
+                        )
+                        .dockFont(.compactStatus, weight: .medium)
+                        .foregroundStyle(Color.dockMetadataText)
+                        .fixedSize()
+                        .help("This task also waits on tasks shown elsewhere in the plan")
+                    }
+                    if let kind = source?.kind, let status = sourceStatus {
                         Text("\(status.title) · saved")
                             .dockFont(.compactStatus, weight: .medium)
                             .lineLimit(1)
-                            .dockPill(tint: status.category.tint)
+                            .dockPill(tint: status.category.tint, emphasized: status.category != .todo)
                             .fixedSize()
                             .help("Saved status from \(kind.title). It isn't updated automatically.")
                             .accessibilityLabel("Saved \(kind.title) status: \(status.title)")
                     }
-                }
-                if let projectName {
-                    HStack(spacing: 4) {
-                        DockIcon(
-                            .folder, size: 10,
-                            color: task.projectID.map { TaskAccent.project($0).color } ?? Color.dockMetadataText)
-                        Text(projectName).lineLimit(1)
+                    if let projectName {
+                        HStack(spacing: 4) {
+                            DockIcon(
+                                .folder, size: 10,
+                                color: task.projectID.map { TaskAccent.project($0).color } ?? Color.dockMetadataText)
+                            Text(projectName).lineLimit(1)
+                        }
+                        .dockFont(.compactStatus, weight: .medium)
+                        .foregroundStyle(Color.dockSecondaryText)
+                        .dockPill()
+                        .fixedSize()
+                        .help("Project")
                     }
-                    .dockFont(.compactStatus, weight: .medium)
-                    .foregroundStyle(Color.dockSecondaryText)
-                    .dockPill()
-                    .fixedSize()
-                    .help("Project")
+                    if !isCompact, let gatewayBadge {
+                        GatewaySessionPill(name: gatewayBadge.name, isLocal: gatewayBadge.isLocal)
+                            .fixedSize()
+                    }
+                    Spacer(minLength: 8)
                 }
-                Spacer(minLength: 8)
+                if isCompact, let gatewayBadge {
+                    GatewaySessionPill(name: gatewayBadge.name, isLocal: gatewayBadge.isLocal)
+                }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)
         .help("\(task.title)\nClick for details · \(task.id)")
-        .accessibilityLabel("\(task.title), \(statusTitle)")
+        .accessibilityLabel(
+            [task.title, statusTitle, gatewayBadge.map { "Gateway: \($0.name)" }].compactMap { $0 }.joined(
+                separator: ", ")
+        )
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
@@ -566,19 +652,48 @@ struct TaskPlanLineRow: View, Equatable {
                     .frame(width: 84, alignment: .trailing)
                     .help("Steps finished in this chain")
             }
+            Group {
+                if let source, let kind = source.kind {
+                    Link(destination: source.url) {
+                        HStack(spacing: DockSpacing.tight) {
+                            TaskSourceLogo(kind: kind, isOn: true, size: 13, tiled: false)
+                            Text(kind.title)
+                                .dockFont(.metadata)
+                        }
+                        .fixedSize()
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.dockLink)
+                    .help("Open \(source.label) in \(kind.title)")
+                    .accessibilityLabel("Open \(source.label) in \(kind.title)")
+                } else {
+                    Color.clear.frame(width: 22, height: 22).accessibilityHidden(true)
+                }
+            }
             assigneeControl
                 .frame(width: 124, alignment: .leading)
-            TaskPriorityBars(level: TaskWorkspacePresentation.priorityLevel(task.priority))
-                .help(task.priority.map { "Priority \($0)" } ?? "No priority")
+            TaskPriorityBars(priority: task.priority)
         }
     }
 
     @ViewBuilder private var assigneeControl: some View {
-        if assignableBots.isEmpty || line.isDone {
+        if line.isDone {
             assigneeLabel
                 .help(task.assignee.map { "Assigned to \($0)" } ?? "Not assigned to a Bot")
         } else {
             DockMenu {
+                if assignableBots.isEmpty {
+                    DockMenuSection("Assignment unavailable") {
+                        Text(
+                            isParked
+                                ? "Starting this task is unavailable right now." : "No Bots can be assigned right now."
+                        )
+                        .dockFont(.metadata)
+                        .foregroundStyle(Color.dockMetadataText)
+                        .dockPadding(.horizontal, 8)
+                        .dockPadding(.vertical, 4)
+                    }
+                }
                 ForEach(assignableBots) { candidate in
                     Button {
                         onAssign(task, candidate.id)
@@ -595,14 +710,18 @@ struct TaskPlanLineRow: View, Equatable {
                         isParked ? task.assignee != nil && task.assignee != candidate.id : task.assignee == candidate.id
                     )
                 }
-                if !isParked, let assignee = task.assignee, !assignee.isEmpty {
+                if !assignableBots.isEmpty, !isParked, let assignee = task.assignee, !assignee.isEmpty {
                     Divider()
                     Button("Unassign") { onAssign(task, nil) }
                 }
             } label: {
-                assigneeLabel
+                HStack(spacing: 4) {
+                    assigneeLabel
+                    DockIcon(.caretDown, size: 8, color: .dockMetadataText)
+                        .accessibilityHidden(true)
+                }
             }
-            .fixedSize()
+            .fixedSize(horizontal: false, vertical: true)
             .help(task.assignee.map { "Assigned to \($0). Click to change." } ?? "Assign a Bot to work on this")
         }
     }
@@ -641,18 +760,31 @@ struct TaskPlanElbow: Shape {
 
 /// Three ascending bars; filled bars mark the Hermes priority bucket.
 struct TaskPriorityBars: View {
-    let level: Int
+    let priority: String?
+    var showsValue = false
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 1.5) {
-            ForEach(1...3, id: \.self) { bar in
-                RoundedRectangle(cornerRadius: 1, style: .continuous)
-                    .fill(bar <= level ? Color.dockPrimaryText : Color.dockMetadataText.opacity(0.3))
-                    .frame(width: 3, height: CGFloat(4 + bar * 3))
+        let level = TaskWorkspacePresentation.priorityLevel(priority)
+        let tint: Color = level == 3 ? .dockWarning : .dockPrimaryText
+        let label = priority.map { "Priority \($0)" } ?? "No priority"
+        HStack(spacing: 3) {
+            HStack(alignment: .bottom, spacing: 1.5) {
+                ForEach(1...3, id: \.self) { bar in
+                    RoundedRectangle(cornerRadius: 1, style: .continuous)
+                        .fill(bar <= level ? tint : Color.dockMetadataText.opacity(0.3))
+                        .frame(width: 3, height: CGFloat(4 + bar * 3))
+                }
+            }
+            .frame(width: 14, height: 13, alignment: .bottom)
+            if showsValue, let priority {
+                Text(priority)
+                    .monospacedDigit()
+                    .foregroundStyle(level == 3 ? tint : Color.dockSecondaryText)
             }
         }
-        .frame(width: 14, height: 13, alignment: .bottom)
-        .accessibilityLabel(level == 0 ? "No priority" : "Priority \(level) of 3")
+        .help(label)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
 }
 

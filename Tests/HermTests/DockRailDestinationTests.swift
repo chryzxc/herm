@@ -5,14 +5,17 @@ import Testing
 struct DockRailDestinationTests {
     private typealias Item = DockRailItem
 
-    @Test func defaultPinsKeepTheRailCompact() {
-        #expect(Item.pins(DockRailDestination.defaultPins) == [.builtIn(.automations), .builtIn(.calendar)])
+    @Test func tasksStartsPinnedAndCanBeUnpinned() {
+        let defaults = DockRailDestination.defaultPins
+        #expect(Item.ordered(defaults) == [.builtIn(.automations), .builtIn(.calendar), .builtIn(.tasks)])
+        let unpinned = Item.toggling(.builtIn(.tasks), in: defaults)
+        #expect(Item.ordered(unpinned) == [.builtIn(.automations), .builtIn(.calendar)])
     }
 
     @Test func pinningAndUnpinningRoundTripsWithoutLosingOtherChoices() {
         let original = DockRailDestination.defaultPins
         let pinned = Item.toggling(.builtIn(.github), in: original)
-        #expect(Item.pins(pinned) == [.builtIn(.github), .builtIn(.automations), .builtIn(.calendar)])
+        #expect(Item.ordered(pinned) == Item.ordered(original) + [.builtIn(.github)])
         #expect(Item.toggling(.builtIn(.github), in: pinned) == original)
         #expect(Item.toggling(.builtIn(.artifacts), in: "") == "artifacts")
         #expect(Item.toggling(.builtIn(.artifacts), in: "artifacts") == "")
@@ -29,8 +32,8 @@ struct DockRailDestinationTests {
         #expect(Item.ordered("unknown,bots,github,bots") == [bots, .builtIn(.github)])
         #expect(!Item.pins(DockRailDestination.defaultPins).contains(bots))
         let pinned = Item.toggling(bots, in: DockRailDestination.defaultPins)
-        #expect(pinned == "automations,calendar,bots")
-        #expect(Item.raw(Item.moving(bots, to: 0, in: Item.ordered(pinned))) == "bots,automations,calendar")
+        #expect(pinned == "automations,calendar,tasks,bots")
+        #expect(Item.raw(Item.moving(bots, to: 0, in: Item.ordered(pinned))) == "bots,automations,calendar,tasks")
         #expect(Item.toggling(bots, in: pinned) == DockRailDestination.defaultPins)
         #expect(DockRailDestination.bots.tab?.rawValue == "Bots")
     }

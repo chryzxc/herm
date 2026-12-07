@@ -6,6 +6,17 @@ import Testing
 
 @MainActor
 struct StatusBarLayoutTests {
+    @Test func tasksSummaryShowsCountsWithoutNavigationAndHonorsTheToggle() throws {
+        var input = StatusBarInput()
+        #expect(!StatusBarLayout.make(input).trailing.contains { $0.item == .taskSummary })
+        input.taskSummary = .init(needsYou: 0, toPlan: 7, sourcesStale: true)
+        let entry = try #require(StatusBarLayout.make(input).trailing.first { $0.item == .taskSummary })
+        #expect(entry.action == .none)
+        #expect(entry.taskSummary == input.taskSummary)
+        input.enabled.remove(.taskSummary)
+        #expect(!StatusBarLayout.make(input).trailing.contains { $0.item == .taskSummary })
+    }
+
     private func task(
         _ id: String, _ phase: EdgeNotchTask.Phase, failure: Bool = false, current: Bool = true
     ) -> EdgeNotchTask {

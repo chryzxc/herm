@@ -25,7 +25,7 @@ build: plugin-host
 build-release:
 	. Scripts/appintents.sh && swift_build_with_appintents -c release --disable-automatic-resolution
 
-run: plugin-host
+run:
 	Scripts/run-debug-app.sh
 
 lint:

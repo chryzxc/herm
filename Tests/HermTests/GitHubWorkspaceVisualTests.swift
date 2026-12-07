@@ -270,7 +270,9 @@ struct GitHubWorkspaceVisualTests {
         row.reviewDecision = index == 1 ? "CHANGES_REQUESTED" : "REVIEW_REQUIRED"
         row.mergedAt = index == 3 ? Date(timeIntervalSince1970: 1) : nil
         row.state = index == 3 || index == 5 ? "closed" : "open"
-        if index == 4 {
+        if index == 0 {
+            row.checks = [.init(id: "running", name: "Tests", status: "in_progress", conclusion: nil, detailsURL: nil)]
+        } else if index == 4 {
             row.checks = [
                 .init(id: "failed", name: "Tests", status: "completed", conclusion: "failure", detailsURL: nil)
             ]

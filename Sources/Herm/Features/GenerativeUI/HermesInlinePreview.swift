@@ -8,25 +8,43 @@ enum HermesInlinePreview {
     static let maxPromptLength = 500
     static let maxFileBytes = 2 * 1_048_576
 
-    /// A local HTML file path, or nil when the target belongs on an attachment card.
+    /// An HTML file path on the conversation's host, or nil for non-widget targets.
     static func htmlURL(_ file: String) -> URL? {
         guard file.hasPrefix("/") || file.hasPrefix("~/") || file.hasPrefix("file://"),
             let url = ArtifactOpener.url(file), url.isFileURL,
+            url.host?.isEmpty != false,
             ["html", "htm", "xhtml"].contains(url.pathExtension.lowercased())
         else { return nil }
         return url
     }
 
     nonisolated static func load(_ url: URL) -> String? {
-        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= maxFileBytes,
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+            values.isRegularFile == true, let size = values.fileSize, size <= maxFileBytes,
             let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty
+        else { return nil }
+        return text
+    }
+
+    @MainActor
+    static func loadRemote(_ file: String, rpc: HermesControlRPC, profileID: String?) async -> String? {
+        guard let url = htmlURL(file) else { return nil }
+        let path = file.hasPrefix("file://") ? url.path : file
+        guard let text = try? await rpc.gatewayTextFile(path: path, profileID: profileID), !text.isEmpty
         else { return nil }
         return text
     }
 
     /// Hermes' frame defaults go first so the widget's own styles win; scripts run after its markup.
     static func document(_ html: String) -> String {
-        let prelude = "<style>html,body{margin:0;padding:0;color:var(--foreground,inherit);}</style>"
+        let prelude = """
+            <style>
+            html,body{margin:0;padding:0;color:var(--foreground,inherit);}
+            *{scrollbar-width:thin;scrollbar-color:var(--herm-secondary) transparent;}
+            ::-webkit-scrollbar{width:8px;height:8px;background:transparent;}
+            ::-webkit-scrollbar-thumb{border-radius:4px;background:var(--herm-secondary);}
+            </style>
+            """
         guard let close = html.range(of: "</body", options: [.caseInsensitive, .backwards]) else {
             return prelude + html + script
         }
@@ -35,11 +53,13 @@ enum HermesInlinePreview {
 
     /// Reports content height and exposes `window.hermes.send` / `data-hermes-send`, acked by Herm.
     static let script = """
-        <script>(function(){var last=0;function post(){var b=document.body,d=document.documentElement;\
-        var h=b?b.scrollHeight:(d?d.scrollHeight:0);if(Math.abs(h-last)>1){last=h;\
+        <script>(function(){var last=0;function post(force){var b=document.body,d=document.documentElement;\
+        var h=b?Math.max(b.scrollHeight,b.getBoundingClientRect().bottom+window.scrollY\
+        +(parseFloat(getComputedStyle(b).marginBottom)||0)):(d?d.scrollHeight:0);\
+        h=Math.ceil(h);if(force===true||Math.abs(h-last)>1){last=h;\
         parent.postMessage({type:'hermes-inline-preview-size',height:h},'*')}}\
         if(typeof ResizeObserver==='function'){var ro=new ResizeObserver(post);ro.observe(document.documentElement);\
-        if(document.body)ro.observe(document.body)}addEventListener('load',post);post();\
+        if(document.body)ro.observe(document.body)}addEventListener('load',function(){post(true)});post();\
         var n=0,w={};addEventListener('message',function(e){var d=e.data;\
         if(e.source!==parent||!d||d.type!=='hermes-inline-preview-intent-ack'||!w[d.id])return;\
         var r=w[d.id];delete w[d.id];r(d.ack)});\
@@ -49,7 +69,7 @@ enum HermesInlinePreview {
         parent.postMessage({type:'hermes-inline-preview-intent',id:id,prompt:p},'*')})}\
         window.hermes={send:send,maxLength:\(maxPromptLength)};\
         addEventListener('click',function(e){var el=e.target&&e.target.closest?e.target.closest('[data-hermes-send]'):null;\
-        if(el)send(el.getAttribute('data-hermes-send')||'')},true)})()</script>
+        if(el){e.preventDefault();send(el.getAttribute('data-hermes-send')||'')}},true)})()</script>
         """
 }
 
@@ -71,7 +91,7 @@ final class HermesPreviewBridge: GeneratedHTMLBridge {
         switch message["type"] as? String {
         case "hermes-inline-preview-size":
             if let height = (message["height"] as? NSNumber)?.doubleValue, height.isFinite, height > 0 {
-                resize?(min(max(CGFloat(height), HermesInlinePreview.minHeight), HermesInlinePreview.maxHeight))
+                resize?(CGFloat(height))
             }
         case "hermes-inline-preview-intent":
             guard let id = message["id"] as? Int else { return }
@@ -111,45 +131,60 @@ final class HermesPreviewBridge: GeneratedHTMLBridge {
 struct HermesInlinePreviewView: View {
     let file: String
     @Environment(\.richReplyContext) private var context
-    @State private var loadedFile: String?
+    @Environment(\.chatSharesMacFiles) private var sharesMacFiles
+    @State private var loadedRequest: [String]?
     @State private var html: String?
-    @State private var height: CGFloat = 280
+    @State private var contentHeight: CGFloat = 280
     @StateObject private var state = GeneratedHTMLLoadState()
 
     var body: some View {
+        let request = [context?.sourceKey ?? "", file]
+        let height = min(max(contentHeight, HermesInlinePreview.minHeight), HermesInlinePreview.maxHeight)
         if let url = HermesInlinePreview.htmlURL(file) {
             Group {
-                if loadedFile == file, let html, state.error == nil {
+                if loadedRequest == request, let html, state.error == nil {
                     GeneratedHTMLWebView(
                         html: html, state: state, bridge: bridge(),
-                        passesScroll: height < HermesInlinePreview.maxHeight
+                        passesScroll: contentHeight <= HermesInlinePreview.maxHeight
                     )
-                    .id("\(file):\(DockThemeRuntime.revision)")
+                    .id(request + [String(DockThemeRuntime.revision)])
                     .frame(height: height)
                     .clipShape(RoundedRectangle(cornerRadius: DockLayout.paneRadius, style: .continuous))
                     .accessibilityLabel(url.lastPathComponent)
-                } else if loadedFile == file {
+                } else if loadedRequest == request {
+                    if !(context?.model?.sharesMacWorkspace ?? sharesMacFiles) {
+                        Text("Inline preview unavailable").dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                    }
                     ChatMediaAttachmentCard(path: file)
                 } else {
                     Color.clear.frame(height: height)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .task(id: file) {
+            .task(id: request) {
                 state.error = nil
-                let result = await Task.detached(priority: .utility) { HermesInlinePreview.load(url) }.value
+                let result = await load(url)
                 guard !Task.isCancelled else { return }
                 html = result.map(HermesInlinePreview.document)
-                loadedFile = file
+                loadedRequest = request
             }
         } else {
             ChatMediaAttachmentCard(path: file)
         }
     }
 
+    private func load(_ url: URL) async -> String? {
+        if context?.model?.sharesMacWorkspace ?? sharesMacFiles {
+            return await Task.detached(priority: .utility) { HermesInlinePreview.load(url) }.value
+        }
+        guard let context, let model = context.model else { return nil }
+        return await HermesInlinePreview.loadRemote(
+            file, rpc: HermesControlRPC(client: model.controlRPCClient), profileID: context.destination.profileID)
+    }
+
     private func bridge() -> HermesPreviewBridge {
         let bridge = HermesPreviewBridge()
-        bridge.resize = { height = $0 }
+        bridge.resize = { contentHeight = $0 }
         let context = context
         bridge.destinationLabel = context?.destination.title ?? "Conversation"
         bridge.submit = { prompt in

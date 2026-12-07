@@ -46,6 +46,32 @@ struct ComposerTextTests {
         #expect(MarkdownMessageView.orderedListMarkers(in: "1. First\n2. Second\n3. Third") == ["1.", "2.", "3."])
     }
 
+    @Test func sentMarkdownShowsClickableFileIconsFromLinkDestinations() {
+        let markdown = """
+            - [Latest visual](/workspace/preview.png)
+            - [Editable mockup source](sandbox:/workspace/mockup%20source.html)
+            """
+        let rendered = InlineBotMentionText.attributedString(text: markdown, botMentions: [])
+        let range = NSRange(location: 0, length: rendered.length)
+        var icons: [String] = []
+        rendered.enumerateAttribute(.attachment, in: range) { attachment, run, _ in
+            if attachment != nil, let url = rendered.attribute(.link, at: run.location, effectiveRange: nil) as? URL {
+                icons.append(url.path)
+            }
+        }
+        #expect(icons == ["/workspace/preview.png", "/workspace/mockup source.html"])
+        #expect(rendered.string.contains("Latest visual") && rendered.string.contains("Editable mockup source"))
+        #expect(!rendered.string.contains("/workspace/"))
+    }
+
+    @Test func markdownFileLinksDoNotAcceptRemoteAuthoritiesOrRelativePaths() {
+        for destination in ["file://other.host/tmp/file.png", "//other.host/file.png", "docs/readme.md", "ssh:/tmp/x"] {
+            #expect(MarkdownInlineParser.parse("[File](\(destination))").runs.allSatisfy { $0.link == nil })
+        }
+        let local = MarkdownInlineParser.parse("[File](file:///tmp/file.png)")
+        #expect(local.runs.first?.link?.isFileURL == true)
+    }
+
     @Test func markdownOrderedListsPreserveMarkersAcrossParagraphs() {
         #expect(
             MarkdownMessageView.orderedListMarkers(in: "1. First\n\nContext paragraph.\n\n4. Fourth\n\n5. Fifth") == [

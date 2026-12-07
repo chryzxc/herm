@@ -295,7 +295,11 @@ and suppress repeat submission. See [the loading-state audit](docs/loading-state
 
 Written chats, including group chats and bot mentions, use ordinary Markdown. Saved
 generated replies show readable text in the transcript. You can still open their
-original cards from Artifacts.
+original cards from Artifacts. Hermes inline widgets in finished replies render
+in place when Generative UI is on, including HTML files the session's remote
+gateway can serve.
+Inline widgets scroll with the transcript when they fit. Larger widgets use a
+scrollbar that follows Herm’s theme.
 
 In **Voice mode** and **Talk**, Herm can show charts, tables, maps, and other
 read-only visuals alongside the spoken reply. Control visual previews in
@@ -583,7 +587,7 @@ Chats groups and sorts background session activity off the main thread.
 Focusing an already-loaded split column keeps both conversations live while
 the inspector follows the selected column.
 
-Talk, Pull requests and Issues open as inspector tabs from its **Open a new tab** grid.
+Talk, Pull requests and Issues open as inspector tabs from its **Open a new tab** grid. The grid shows the first six available tools initially; use **Show more** to see the rest.
 Voice runs while the Talk tab shows. Choose **Conversation** from the inspector’s
 **+** menu or empty grid to open another session, Bot chat, or group chat in split view.
 Opening the inspector in the floating desktop panel keeps the conversation visible beside it, with the inspector tab row matching the chat header. The three panes default to roughly 25% list, 40% conversation, and 35% inspector, with adjustable dividers and minimum readable widths.
@@ -703,7 +707,9 @@ unavailable items, and links to anchors or subpages retain the browser fallback.
 - **Action errors** appear in a popup with a red background at the bottom-right of the active Herm window or sheet. The close button accepts the first click while the workspace keeps keyboard focus. Session, model, group, Bot visibility, project, task, automation, memory, GitHub, source-control, and login-setting actions report failures with sanitized details. Background refreshes retain their inline unavailable or stale states.
 - **Bot and activity previews**: click a known bot mention pill, a bot dispatch pill, or an activity row to open its own closable third-panel tab. Inspect the available bot profile and model, full dispatched task/reply, or tool input, output, arguments, timing, and changes. The preview action stays in the message bubble’s More menu; inline previews use clickable names and rows. Existing tabs are selected and refreshed instead of duplicated; unloaded data is labelled as a captured preview.
 
+- **Images in replies** keep their aspect ratio and fit their actual height, with file actions directly underneath.
 - **Message reading tabs**: use a message bubble’s **Open message in new tab** action to keep a completed message visible in a closable third-panel tab while you work. Tabs support Markdown and attachments, stay scoped to their conversation, and last for the current app run. Reopening the same message selects its existing tab. No backend patch is required.
+- **Markdown file links** show a file-type icon next to the link label. Click to open the file in the chat inspector.
 
 - **Pinned messages**: pin or unpin saved user and assistant messages, then use **… → Pinned messages** to jump to them. Bubble actions refresh their session target when a conversation resumes under a new runtime ID. Accepted pins survive transcript-view replacement and remain scoped to the selected conversation. Pins live in Hermes and survive compression. They bookmark messages for navigation; they do not keep them in model context or protect them from deletion or rewind. Profiles and new branches have independent pin lists. Requires the message-pins backend patch in [docs/message-pins.md](docs/message-pins.md); stock runtimes show an unavailable notice.
   Hover over a pin in the popover or inspector to read its excerpt in a solid preview. Message pin updates open the pinned list after verification. Errors remain visible across refreshes until another attempt or conversation reset; an unavailable or mismatched reread leaves the saved state uncertain.
@@ -744,22 +750,26 @@ role, and description.
 Herm remembers the layout and shares the saved bot order with the picker.
 
 Chats has two layouts: **List** (one conversation beside your sessions) and **Tiles**
-(every session at once). Click **Chat tiles** in the Sessions header to open Tiles,
+(active and actionable sessions). Click **Chat tiles** in the Sessions header to open Tiles,
 or **Show chat list** in the Tiles header to return to List. **Settings → Chat → Layout → Default chat
 view** chooses which layout the Chats rail button opens. Tiles cover every bot's
-loaded recent, pinned, project, and active sessions in one board, with no bot picker;
+loaded sessions that need attention or review or are in progress, with no bot picker;
 with several bots each tile shows its bot avatar and name. It is not a complete historical archive.
 Opening a tile from another bot switches to that bot.
+Opening a tile shows its cached transcript when available, including the currently open
+conversation while it refreshes; actions become available after the session resumes.
 The **Ready to review** header has a **Mark all as read** button at its trailing edge that clears every tile listed there (respecting the search and project filters).
 
 Tiles are grouped into **Needs you** (approval, question, failure), **In progress**,
-**Ready to review**, and **Recent** (collapsed by default), using the same runtime and
+and **Ready to review**, using the same runtime and
 unread states as Chats. The status filter shows each group's count; you can also filter
-by project or search titles and previews. Large boards prepare updates and search results
+by project or search titles and previews. Settled chats remain available in the Chats list.
+Large boards prepare updates and search results
 in the background, keeping the previous tiles available while results load.
 
-Tiles lead with the chat title and age, followed by a compact line for status, bot and project,
-and a readable preview of the most recent saved reply (read from the latest eight
+Tiles lead with the chat title and age, followed by a compact line for status, bot and project;
+project folder icons use the same colors as the session list. Each tile shows
+a readable preview of the most recent saved reply (read from the latest eight
 messages without activating the session). Click anywhere on a tile to open its chat.
 Working tiles show the current tool and keep a steady order while they run.
 On wide boards the filters share one row. In narrow windows the status filters
@@ -815,7 +825,7 @@ stay visible with Reduce Motion.
 The composer’s **@** picker shows each bot’s actual name, with its description when available. Hover or click the context gauge to see usage, the estimated category breakdown, and the runtime’s compaction threshold with remaining tokens in a popover, without a separate hover tooltip. Older runtimes show when the threshold is unavailable.
 
 - **Autocorrect in chat** is on by default. Change it in **Settings → Chat → Typing**. Native macOS spelling correction and continuous spell checking follow the languages available on your Mac; the setting applies immediately without replacing your draft or selection. It works without Apple Intelligence.
-- **Suggested follow-ups** use Apple Intelligence on your Mac. When the latest exchange leaves a useful next step, a short suggestion can appear in the focused, empty composer. The **Tab** pill shows the shortcut to insert it as an editable draft without sending. Turn it off under **Settings → Chat → Typing**.
+- **Suggested follow-ups** use Apple Intelligence on your Mac. When recent messages point to a useful next step, a short draft in your voice can appear in the focused, empty composer. The **Tab** pill shows the shortcut to insert it as an editable draft without sending. Turn it off under **Settings → Chat → Typing**.
 - **Live dictation** inserts recognized words and corrections into the draft without sending. Retry or dismiss recognition warnings while keeping the words already captured.
 - **Removable context tray** keeps attached PRs, browser pages, files, and conversation excerpts beside the draft. Inspect or remove a chip before sending. **Send to chat → Bot chat** and **Attach to chat → Bot chat** let you search bots across connected gateways and stage a chip in the selected bot’s chat without sending or replacing its draft.
 - **Steering during a turn**: guidance you type while Herm is working is added to the running turn at the next tool boundary.
@@ -896,8 +906,10 @@ Selected pull request and issue cards use a themed fill and outline. Wide pull r
 - Metadata editors show clear empty and search states, aligned label and assignee selections, and a labeled development lookup. Review changes becomes available after editing.
 - The Reviewers section includes both pending requests and submitted review authors, including bots, with incomplete history marked.
 - Activity comments render supported GitHub HTML and hide embedded HTML metadata while preserving fenced code.
-- Pull request states, checks, lifecycle activity, and Kanban lanes share compact status icons. Running keeps the existing loading animation.
-- Kanban cards use an ascending-bars priority icon; hover or use VoiceOver to read its exact value.
+- Pull request states, checks, lifecycle activity, and Kanban lanes share compact status icons. The checks pill in the pull request list shows a static open ring for pending checks and a checkmark only when all checks pass.
+- Kanban cards show the exact priority beside ascending bars. Higher priorities fill more bars, and the highest tier uses the warning tint.
+- Task inspector actions share the compact button size as the workspace scales.
+- Select a task attachment to preview Markdown and text, or other local files in the native preview.
 - On the standalone Pull Requests page, a floating bottom-right **Chat** panel uses the session chat’s composer, message bubbles, activity, and reply actions. Minimized and expanded chat float over the page without reserving a bottom strip. PR content remains visible around the panel in Summary, Changes, and Reviews. Each PR links to its own Hermes session under the default bot profile; reopening the PR, including after restarting Herm, resumes that conversation. PR context accompanies messages, and the selected workspace conversation and attachments stay separate. Minimize the panel or open its linked conversation in the workspace.
 - Session **PRs** and **Issues** tabs appear when the session's local working directory belongs to a Git repository or worktree. They use the existing session chat instead of a floating panel. **Attach to chat** adds the PR as a removable context chip without sending, switching sessions, or replacing your draft. Reattaching refreshes the chip. On the standalone Pull Requests page and the repository overview, the **Attach to chat** icon offers a new chat or a recent one.
 - Session PR and issue lists clear the previous repository's rows and selection when switching repositories. If a refresh fails for the same repository, retained rows are labeled as last loaded and can be refreshed again.
@@ -920,7 +932,7 @@ Selected pull request and issue cards use a themed fill and outline. Wide pull r
 - Diff toolbars use a grouped layout switch and compact icon actions, with a visible wrap state and loading spinner for additional context.
 - Long lines wrap by default in pull request reviews and the repository code editor, matching shared diff views. Wrap controls remain available, and saved preferences are respected.
 - Every expanded page (Timeline, file diffs, local and observed reviews, pull request code review) shares one header that stays clear of the window controls, with Close and Esc to return. The pull request inspector’s Changes tab has an Expand button for full-window review.
-- Expanded reviews show explicit Unified/Split choices, and use the full width for added or deleted files.
+- Expanded reviews show explicit Unified/Split choices, keep corresponding lines aligned and scroll both split panes from either side, and use the full width for added or deleted files.
 - Review-option menus align labels to the left and show checked or unchecked boxes on the right.
 - The Code toolbar uses an ellipsis menu for review actions, including watching a pull request and generating a review guide.
 - The Pull requests page loads its list first, then fetches branch, check, and review details as rows come into view.
@@ -1232,7 +1244,7 @@ The forward-message composer keeps the insertion point with newly typed text whe
 - A **Bots page** that lists every bot's main chat and group room, Messenger-style: avatar (animating while the bot works, with an unread-reply count), name, role pill, last message and time, newest first. Click a bot to open its main chat beside the list. The page reopens the bot you last opened there, else the default bot. Main chats live only here; the Chats page lists a bot's other sessions.
   On the same uninterrupted connection, clicking the already-open, healthy Bot Chat with the same confirmed session pointer leaves it in place. After a reconnect, the next selection reloads it. Retry and Refresh still reload it.
 - **Folders** on the Bots page group bots and group chats: use the disclosure arrow or folder header to expand or collapse, drag rows in and out (folders open under a drag, spring open when collapsed and bounce as a row lands), drag folders to reorder, and use their menu to rename or delete them. Folders are Hermes Agent Desktop's bot sections: a bot's folder is saved on its profile and syncs with Hermes Agent Desktop and other clients, while folder order, collapse state and group-chat placement stay on this Mac. The **+** menu creates a bot, a group chat or a folder; **New Bot** opens a form in the chat area with a live face preview and a model picker. If a created bot's role cannot be confirmed, retrying finishes the role rather than creating another profile. If creation itself cannot be confirmed, check the Hermes roster before starting a new request.
-- On a bot's chat, the toolbar avatar stays aligned with the name while its expression animates. **Bot settings** in the toolbar ⋯ menu opens the bot's profile editor as a tab, with a full-height scrolling form and a compact save footer.
+- On a bot's main chat, the toolbar shows its avatar and name. On a remote gateway, the gateway badge stays beside them. **Bot settings** in the toolbar ⋯ menu opens the bot's profile editor as a tab, with a full-height scrolling form and a compact save footer.
 - **Bots** in the side rail's More menu manages the roster: avatar-led cards, readable activity previews, quiet model and capability details, and always-visible action menus. Selected profiles are distinct from live working status; hover the model for provider and fallback details. Manage routines in Automation.
 - Create, clone, edit, duplicate, hide, and permanently delete bots. **Delete Bot…** in More or the context menu confirms removal of the profile and its data; the default bot is protected. Deletion requires Hermes CLI support. Editable fields include avatar, title, model, `SOUL.md`, skills, toolsets, and MCP servers.
 - The bot editor keeps vertical space around model actions so Keep and Edit sit clear of the card border and dividers.
@@ -1260,29 +1272,45 @@ Dragging a card smoothly fades its source and highlights valid destination lanes
 
 - **Send to chat** in a card’s menu offers a new conversation or a bot on any connected gateway. The task attaches as a removable context chip, ready for your next message.
 - Reads and edits the **real Hermes board**: create, complete, block or unblock, archive, comment on, schedule, assign, promote, and reclaim tasks.
-- Drag cards between Triage, Todo, and Ready, or use **Move to** in the always-visible three-dot menu. Done and Blocked drops require their supported action and confirmation; Running, Review, and Scheduled are managed by Hermes. Details remains available from the loaded card summary.
+- Choose **Edit task** in the card inspector or three-dot menu to change its title, description, or priority. Saving does not move the card or restart a running worker.
+- Choose **Delete task…** in the card menu or inspector to permanently remove the task and its related Kanban data after confirmation. The card menu works in **All gateways** without opening the card first. Use **Archive** when you want to keep its history.
+- Drag eligible cards between Triage, Todo, and Ready, including in **All gateways**. A move stays on the card's original board and gateway. You can also use **Move to** in the three-dot menu. Done and Blocked drops require their supported action and confirmation on the gateway board. Running, Review, and Scheduled are managed by Hermes.
 - Dragging lifts the full card under your pointer and leaves a faint placeholder. If a drag is interrupted, the preview clears without moving the card and you can drag again. Confirmed lane updates ease into place.
 - Use the lane carets to collapse columns into labeled rails and expand them again. Select a card to read its description and activity in the inspector.
 - The board menu in the toolbar switches boards and offers **New board…**. Herm reads and creates boards through the Hermes Kanban dashboard API, the same one that loads the board, and falls back to the Hermes CLI. Herm derives the board's slug from its name, creates it with Hermes, and opens it. Hermes Agent shares boards across every profile, so the menu already lists every profile's boards.
 - Filters for status, assignee, "mine", and session are passed to Hermes.
-- While open, the board refreshes every five seconds with live work and every fifteen seconds otherwise. Board and filter changes made during a refresh load the latest selection automatically.
+- While open, the board refreshes every five seconds with live work and every fifteen seconds otherwise. Dragging works on a loaded board without opening a card, and a successful refresh restores it after a failed read. Board and filter changes made during a refresh load the latest selection automatically.
 - Large boards format card descriptions as cards become visible; refreshes update changed cards without rebuilding unchanged card content.
 
 ### Tasks from your tools
 
+Drag the grip on a row in the Tasks project sidebar to reorder it, including
+**No project**. The row follows your pointer and nearby rows slide aside to
+show where it will land. Quiet projects reorder within their group, and **All tasks**
+stays at the top of the project list. The plan outline follows that order. Herm remembers it for each gateway and profile.
+Pinned rail icons can show activity at a glance. GitHub counts updated pull requests, Tasks marks work that needs you, and Kanban marks running tasks.
+Type `@` in the inline task editor to pick a Bot, or click **Assign** on an existing task to open its assignment popover.
+
 Tasks suggests work from your tools where you already look, and nothing becomes a task until you choose it:
 
+- **Task gateways:** **All gateways** keeps the Tasks sidebar, groups projects by gateway, and shows the owning gateway on each task. Select a project folder to filter the list without leaving **All gateways**. Project folders keep their colors and open-task counts, and quiet projects are collapsed by default. Opening a task takes you to its owning gateway. **To plan** and **Sources** are available only for the local gateway.
 - **GitHub:** Herm reads open issues and pull requests that are assigned to you, request your review, or mention you.
   - **To plan** in the Tasks sidebar is the one place for items that aren't tasks yet, grouped by project: everything for your projects' repositories (recent mentions and unassigned issues others opened, organisation repositories included), plus what was asked of you anywhere else. A dot on To plan means new items arrived since you last looked.
-  - In **To plan**, expand a project heading to see its suggestions. Groups start collapsed, and their counts follow the selected filter.
-  - **Needs you**, **All tasks** and each project show only tasks. The work queues stay visible while you scroll projects. A project with items waiting links to them ("3 to plan from your tools").
+  - Click a suggestion’s title to open its GitHub issue or pull request in Herm without planning it. The row’s **More** menu offers **Open on GitHub**.
+  - In **To plan**, expand a project heading to see its suggestions. Groups start collapsed with prominent folder icons and full-width click targets. Use the **All** menu when it appears to filter by why a suggestion involves you. Group counts follow the selected filter.
+  - **Needs you**, **All tasks** and each project show only tasks. Blocker and review cards in Needs you use the same centered column as other Tasks views. A compact arrow marks a project's link to waiting suggestions ("3 to plan from your tools").
   - Select a task and choose **Attach to chat** to stage its details in a new or recent conversation. The same action is available from a task row’s context menu. Nothing is sent until you send the message.
   - For tasks in Review or Done, **Handoff** shows the report and revision from the matching run in both Tasks and Kanban. Worker-reported tests are separate from passing PR checks that Hermes recorded for that exact revision. **View activity** opens run history; when a local submission supports it, **Open Review** opens the pinned diff and gives access to the verified work session if available. Handoff does not change task status.
-  - Choose a project to write tasks inline in its **Plan outline**. **Needs you** and **To plan** stay below the project list, even when it scrolls. Switch to **Current work** to search by title or ID and filter by owner, status, and priority. **Pin view** saves those criteria on this Mac for reuse in the current scope.
-  - **Plan** without a Bot creates a **Not started** task. Choose **Assign and start** to release it. **Retry Plan** repeats the original request with the same source key. **✕** hides the suggestion until it asks more of you; **Hidden** puts it back.
+  - Choose a project to write tasks inline in its **Plan outline**. **Needs you** and **To plan** stay above the project list, even when it scrolls. The view switch stays in place when you open **Current work** to search by title or ID and filter by owner, status, and priority. **Pin view** saves those criteria on this Mac for reuse in the current scope.
+  - **Current work** groups tasks under status pills and shows a Bot's avatar beside its name in the owner column and filter. The Plan outline also uses pills for visible statuses. **Done** starts collapsed alongside open work. Right-click a row to copy its task ID.
+  - **Create task** saves a suggestion to Kanban as **Not started**. The small caret beside it opens **Create and assign** to hand it to a Bot immediately. For a task you already created, choose **Assign and start**. If the creation reply is incomplete, Herm checks the board for the original write before reporting it as uncertain. **Retry Plan** reuses the same key. Choose **Hide suggestion** (×) in **More** to dismiss a suggestion until it asks more of you. **Hidden** puts it back.
+  - When a suggestion is confirmed, Herm opens **All tasks** on that gateway, scrolls to the new row, and briefly highlights it. The provider icon and name on the right side of the Plan outline open the original item.
   - Imported descriptions open as plain text. **Check GitHub status** checks the linked item on request. Saved snapshots and unverified Kanban notes are separate from that check. Source reads never edit or close a task; completion remains an explicit Kanban action.
-- **Sources:** turn GitHub suggestions on or off for this gateway, refresh them without leaving the popover, or retry a failed read. Refreshing does not create tasks.
-- **GitLab, Jira and ClickUp:** authenticated read-only contracts are not verified; sync is unavailable. Tasks does not read or change scheduled jobs. Existing jobs may still run; manage them in **Automations**.
+- **Sources:** turn GitHub suggestions on or off for this gateway, refresh them without leaving the popover, or retry a failed read. Broad GitHub searches show up to the 1,000 most recently updated matches per search. Herm skips mention searches without project repositories and limits them to those repositories when they fit in one query. Herm reuses recent search pages in memory for the same credential and checks for changes without downloading unchanged pages when GitHub provides an ETag. When GitHub says its search allowance is empty, Herm pauses before the next request and resumes short waits from the same page. If throttling persists, Herm keeps the last suggestions and retries after the cooldown while Tasks is open.
+- **Jira Cloud, Asana, ClickUp and GitLab.com:** in **Tasks → To plan → Sources**, choose **Sign in** to approve access in your browser when a [Tasks sign-in service](docs/task-provider-browser-sign-in.md) is configured. Herm opens Chrome if installed, or the default browser otherwise. Jira sites are discovered after sign-in. **Use API token** opens a separate dialog that keeps your draft while you switch apps. These credentials are separate from **Integrations → Connectors** and stored in this Mac’s Keychain for the selected gateway and profile after validation.
+- New sources fetch open work assigned to you on entry, while Tasks remains visible, and on manual refresh. They use read requests only, never scheduled jobs. Their suggestions appear under **Others** and open at the provider. Status pills use the same colors across providers. They show Jira and ClickUp workflow statuses, the Asana section when unambiguous (otherwise completion state), or the state reported by GitHub or GitLab. **Disconnect** removes the saved credential from this Mac. Refreshes never open a Keychain prompt. If macOS blocks access, choose **Allow Keychain access** on the affected source.
+- The icon-only **Sources** button shows every provider. Dimmed marks are inactive or not configured.
+- For one Jira account with multiple Cloud sites, choose **Add site** in the API-token dialog. A scoped token needs a Cloud ID for each site. **Update token** restores saved account details, and leaving the token field blank keeps your current token.
 - **Gateways:** GitHub uses this Mac's GitHub sign-in. Project repositories live on the local, remote, SSH or cloud gateway. The GitHub preference and hidden items are saved per gateway.
 
 The optional GitHub watcher `Scripts/watch-task-source.py` is disabled by default; Herm does not install or schedule it. It requires Python 3, `gh` authenticated as the scheduler's OS user, and a running local Hermes dashboard with a currently valid session token supplied securely to `HERMES_DASHBOARD_SESSION_TOKEN`. Set `HERM_TASK_SOURCE_DASHBOARD` to its loopback HTTP origin, `HERM_TASK_SOURCE_BOARD` to the intended board, and `HERM_TASK_SOURCE_REPOS` to an explicit comma-separated `owner/repo` allowlist. Run `python3 -B Scripts/watch-task-source.py` with these variables in the scheduler's environment. Run only one instance for that board; if independently scheduled, use a 15-minute cadence, monitor its exit status, and arrange token renewal without exposing it in arguments or logs. It checks bounded, explicitly linked cards and writes only fixed-format comments, not workflow transitions. A nonzero exit means a partial or complete failure: the last recorded comments remain, and operators should investigate access and retry. A missing source means not found or inaccessible, not proven deletion. This dashboard-session prerequisite means unattended use is not established until the operator has a supported secure token mechanism; no token scraping or live scheduling is provided.
@@ -1357,6 +1385,13 @@ Integrations loads each category on first use and keeps its inventory in memory 
 Plugins and hub-installed skills show **New version available** when Hermes reports one. Plugins read `update_available` from `plugins.manage`, and **Check for update** asks Hermes directly. Skills are checked once per profile with `hermes skills check`, and Installed Skills has a **Check for updates** button. Updating shows an indeterminate progress card because Hermes reports no step progress. Plugin updates that request new capabilities ask for consent first, and updates blocked by Hermes' security scan say so. Locally edited skills are never overwritten. Hermes has no update path for toolsets, connectors or MCP servers. Detail panes close with an icon-only X in the top-right corner.
 
 **Hermes Desktop plugin pages and panes.** Compatible full-page plugins such as [hermes-whiteboard](https://github.com/Adolanium/hermes-whiteboard) appear in the **…** destinations menu and can be pinned to the side rail. Pane plugins such as **Memory** open from the **+** menu or the empty tab picker in a local chat’s inspector. Pane tabs are scoped to the chat, can be reordered and closed like other inspector tabs, and don’t create side-rail destinations on their own. Integrations → Plugins shows which surfaces Herm can open. The host uses Hermes Desktop’s SDK and components in an isolated web view with Herm’s skin. Plugins reach Hermes through Herm’s connection and their own `/api/plugins/<id>` routes, with no direct network access. Themes and composer slots aren’t hosted. A surface that fails to load offers Reload. Release builds bundle the host from a Hermes checkout using `Scripts/build-desktop-plugin-host.sh` (requires `bun`). See [the ADR](docs/adr/0001-desktop-plugin-pages.md).
+
+Plugin pages and panes follow Herm’s skin live wherever they use Desktop’s theme variables. Hard-coded plugin styles keep their original look. Plugins can open a linked local chat in Herm without leaving the plugin. Whiteboard’s linked-chat handoff adds text to that chat’s draft for review. A fresh-chat action such as OSINT Map’s **Brief me** opens a draft that you can review and send in Herm.
+
+Inspector plugin tabs and their pickers show the plugin’s declared Desktop icon when available, with a puzzle piece as the fallback.
+Full-page plugin content starts directly below Herm’s title bar.
+
+Standard controls and Desktop UI slots in plugin pages and panes follow Herm’s component styling. This includes buttons, cards, tabs, fields, selectors, menus, dialogs, and progress controls. Herm also maps known custom plugin surfaces, including OSINT Map. See the [plugin component coverage and CSS tokens](docs/desktop-plugin-styles.md).
 
 Settings groups navigation into **App**, **Agent**, **Tools & access**, and **Activity & maintenance**. Find startup and keyboard shortcuts in **General**; backend connections in **Gateway**; themes, sidebar visibility, notch display, and the companion in **Appearance**; alerts in **Notifications**; and app/agent updates in **Updates**. **Files & terminal** brings the working directory, execution backend, and shell settings together. Each page includes a short description, and compact windows use the same grouped category menu.
 
@@ -1490,6 +1525,11 @@ or in the rail’s gear menu under **Status bar**. The bar uses regular-weight l
 highlights work that needs attention with an amber count badge. It also shows the next
 meeting or routine if it starts within 30 minutes. Click the countdown to open the
 scheduled item. Calendar events appear when Herm already has Calendar access.
+The **Tasks summary** shows Needs you and To plan counts without opening Tasks.
+While the summary is visible, Herm refreshes Tasks and connected local sources every five minutes.
+GitHub automatic refresh reads up to 300 matches per search to reduce rate limit use. Manual refresh
+can read up to 1,000. When connecting an API token, choose **Use until Herm quits** to keep it in
+memory and avoid Keychain prompts for that connection.
 Hover over a status item for its own preview. Running work and items ready for review show Bot avatars
 when Herm can resolve the Bot’s identity. Running work includes active Bots from other profiles.
 Click the attention, held, or running count to keep that preview open.
@@ -1505,7 +1545,7 @@ model picker shows the selected model.
 
 ### Pinned navigation destinations
 
-The side rail keeps Chats and pinned destinations visible. Automation and Calendar start pinned;
+The side rail keeps Chats and pinned destinations visible. Automation, Calendar, and Tasks start pinned;
 Bots, Kanban and GitHub are available in the **…** menu. Existing explicit Bots pins are retained. The menu lists destinations with a separate pin/unpin button;
 opening a destination closes the menu, while pinning keeps it open. Right-click a pinned
 icon to unpin it. Pins persist locally and are shared by floating and window mode.
@@ -1561,8 +1601,8 @@ Generated summaries carry an Apple Intelligence badge with the info icon centere
 | **Activity summary** | Counts and bounded title samples from the selected day, week, or month; no transcripts or tool output. | A short Markdown overview and 2–3 bullets below the calendar, with bottom spacing from the window edge, labeled “Generated by Apple Intelligence,” with a tooltip explaining that it runs locally and can be inaccurate. Weeks crossing a month boundary include only the loaded month. |
 | **Explain approvals** | The approval's title and its first 800 characters of detail, for approval banners and voice prompts that need an explanation. | The banner keeps the original text and adds a labeled explanation. Voice reads a short explanation locally. Say “Yes, I allow it” for one-time approval. The exact action and scope stay in chat. |
 | **Summarize replies** | The first 3,000 characters of a finished reply longer than 200 characters, for the notch's "Latest update". | A one-line summary, titled "Latest update · Apple Intelligence summary". The full reply is unchanged in the chat. |
-| **Name new sessions** | The first message and first reply of a session Hermes left untitled (about 600 characters each). | A title of up to 6 words, saved to Hermes through its session title, so other Hermes apps show it too. Hermes' own title is never replaced. |
-| **Suggest follow-ups** | Bounded text from the latest user request and assistant reply, with more room for the reply’s conclusion. | One optional follow-up in the empty composer. On by default. The **Tab** pill shows how to insert it as a draft. The normal placeholder stays when there is no suggestion. |
+| **Name new sessions** | Short excerpts from the first request and reply. For a slash command, the model sees the task instead of the command name. | A short title about the work, saved to Hermes so other apps show it too. Herm names untitled chats and can improve an automatic title that just describes the command. Existing meaningful titles and manual renames are kept. |
+| **Suggest follow-ups** | Bounded excerpts from up to eight recent messages, with more room for the latest reply’s conclusion. | One optional follow-up in the empty composer. On by default. The **Tab** pill shows how to insert it as a draft. Copied transcript text is rejected. The normal placeholder stays when there is no suggestion. |
 
 - **Requirements.** macOS 26 or later, a Mac that supports Apple Intelligence, and Apple Intelligence turned on in System Settings. Settings shows whether it is available on your Mac, and the toggles say so when it isn't.
 - **Privacy.** The model runs locally. Summary and follow-up inputs stay on this Mac. Suggestions are not sent to Hermes unless you submit them as messages. Generated session titles are saved to Hermes, as described above.
@@ -1579,6 +1619,7 @@ Confirmed automation runs show Starting immediately, then Running only when Herm
 - The Quota page, chat composer, and notch Quota tab share one quota inventory, including provider names, readings, reset times, and the tightest remaining window. For pooled accounts, compact session readings use the account marked Active by Hermes; if its reading is unavailable, they do not substitute another account. Session model responses do not supply a separate quota reading.
 - **Quota**: remaining allowance for Codex, OpenCode Go, GLM Coding Plan, Claude, and Antigravity. All gateways shows one account inventory in two columns on wide windows and one on narrow windows. Its toolbar keeps the last update time visible and offers Refresh, Sync peak hours, and Add account. Controls stack in narrow windows. The toolbar’s options menu contains **Show in sidebar**, **Quota in chat**, **Auto-refresh**, and **Account rotation**. In Account rotation, choose a strategy per provider and hover its picker for an explanation. **Show in sidebar**, **Show quota beside the composer**, and **Quota drop banner** are on by default and can be toggled independently. The sidebar pins provider icons for reported limits and credit balances above Connection. Percentage windows have rings, and a short tick marks the daily budget when available. An accent dot marks the account Hermes is using. Hover an icon to see quota or credit details. Drag icons to reorder them and their matching Quota cards. The Add account dialog keeps provider names readable, shows readable sign-in instructions in a stable layout, and offers Done after Hermes confirms success.
   When enabled, the composer’s quota control opens the provider list in regular and group chats. A regular chat shows its selected provider’s remaining percentage when available.
+  The Quota page and sidebar hover popover show an orange warning with the amount over today's estimated budget when usage passes the daily marker.
 - To disconnect a local provider, select its Hermes profile and open **Settings → Providers**. Remote Quota cards also offer **Disconnect** when the reading belongs to the selected profile. If you change the gateway or profile after opening Disconnect, reopen it to confirm. Herm clears the affected Hermes readings after confirmation. Use **Remove Saved Quota Key** to remove a separate key saved in Herm on this Mac.
 - On a local backend, Quota can use keys from Herm’s launch environment for DeepSeek, OpenRouter, OpenCode Go, GLM, and Moonshot. OpenCode Go and GLM also support local account files. These fallbacks are read-only and appear as **Quota only**. Moonshot balances require an international platform key. Herm skips Kimi Code plan keys when choosing a balance credential.
 - With a remote backend, Herm shows quota reported by Hermes and, when the backend permits the supported usage command, OpenRouter credits. Claude Code and Antigravity readings remain local to this Mac. Backend device sign-in requires an advertised device-code flow; otherwise sign in on the backend host. Recorded Spend is not a remaining balance.
@@ -1628,6 +1669,10 @@ To build and open the signed debug app bundle with its icon, run:
 ```sh
 Scripts/run-debug-app.sh
 ```
+
+The debug launcher refreshes the Desktop plugin host before building the app when
+the host’s sources change. Building the host requires Bun and the Hermes Desktop
+checkout’s installed dependencies.
 
 > [!NOTE]
 > Any DMGs in `dist/` are local developer builds. They're ad-hoc signed and not notarized, so macOS Gatekeeper will warn you about them.
@@ -1752,16 +1797,13 @@ The debug launcher and packaging script accept `HERM_CODESIGN_IDENTITY`, passed
 as one quoted argument to `codesign`. Set it to the name or SHA-1 fingerprint of
 a valid code-signing certificate listed by `security find-identity -v -p codesigning`.
 Use the same certificate for successive builds. When the variable is unset, the
-debug launcher uses a certificate named `Herm Development` if one exists, otherwise
-the free `Apple Development` certificate Xcode creates under Settings → Accounts →
-Manage Certificates. If neither exists, it creates a self-signed `Herm Development`
-certificate in your login keychain on first launch (macOS asks once whether
-codesign may use it; choose Always Allow). This also stops repeated Keychain
-prompts for saved credentials. Signing failures stop the script;
-it never silently falls back from a configured certificate to ad-hoc signing.
+debug launcher prefers a valid `Herm Development` identity, then an
+`Apple Development` identity from Xcode’s Settings → Accounts → Manage Certificates.
+If no valid identity is available, the launcher uses ad-hoc signing and prints a
+warning. An explicitly configured identity still stops the script if it fails
+signing or verification.
 
-Without this variable, builds remain ad-hoc signed and print a warning. Their
-designated requirement is tied to the code hash, so an enabled Herm entry in
+The designated requirement for an ad-hoc build is tied to the code hash, so an enabled Herm entry in
 System Settings can refer to a previous build. This affects Screen Recording and
 Accessibility independently for features that use these permissions. Direct simulator
 tabs do not use these macOS grants.

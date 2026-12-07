@@ -271,6 +271,50 @@ struct DiffReviewStateTests {
         }
     }
 
+    @Test func scrollingEitherSplitPaneMovesBothWithoutChangingFocus() throws {
+        let canvas = DiffCanvasContainer(frame: NSRect(x: 0, y: 0, width: 1000, height: 200))
+        let window = NSWindow(contentRect: canvas.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = canvas
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        let lines = (1...100).map { " line \($0)" }.joined(separator: "\n")
+        let longLine = String(repeating: "long word ", count: 80)
+        let document = DiffDocument(path: "file.swift", patch: "@@ -1,101 +1,101 @@\n-old\n+\(longLine)\n" + lines)
+        let viewport = DiffViewportState()
+        canvas.update(
+            document, split: true, wraps: true, wordDiffs: false, findRequest: 0,
+            reveal: nil, viewport: viewport, onNote: nil, onComment: nil)
+        canvas.layoutSubtreeIfNeeded()
+        let stack = try #require(canvas.subviews.first as? NSStackView)
+        let scrolls = stack.arrangedSubviews.compactMap { $0 as? NSScrollView }
+        try #require(scrolls.count == 2)
+        let leftText = try #require(scrolls[0].documentView as? NSTextView)
+        let rowPositions = try scrolls.map { scroll in
+            let text = try #require(scroll.documentView as? NSTextView)
+            let manager = try #require(text.layoutManager)
+            let offset = (text.string as NSString).range(of: "line 1").location
+            try #require(offset != NSNotFound)
+            return manager.lineFragmentRect(
+                forGlyphAt: manager.glyphIndexForCharacter(at: offset), effectiveRange: nil
+            ).minY
+        }
+        #expect(rowPositions[0] == rowPositions[1])
+        #expect(scrolls.map(\.hasVerticalScroller) == [true, true])
+        #expect(window.makeFirstResponder(leftText))
+        let clips = scrolls.map(\.contentView)
+        let horizontalOffsets = clips.map { $0.bounds.minX }
+        // Exercise both native viewport paths while keyboard focus stays on the left.
+        for (index, y) in [120.0, 240.0].enumerated() {
+            let clip = clips[index]
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+            #expect(abs(clips[0].bounds.minY - y) < 0.5)
+            #expect(abs(clips[0].bounds.minY - clips[1].bounds.minY) < 0.5)
+            #expect(window.firstResponder === leftText)
+        }
+        #expect(clips.map { $0.bounds.minX } == horizontalOffsets)
+        #expect(viewport.origins.map(\.y) == clips.map { $0.bounds.minY })
+    }
+
     @Test func oneSidedSplitDiffUsesOneFullWidthPane() throws {
         let canvas = DiffCanvasContainer(frame: NSRect(x: 0, y: 0, width: 1000, height: 400))
         for patch in ["@@ -0,0 +1 @@\n+added", "@@ -1 +0,0 @@\n-deleted"] {

@@ -72,6 +72,16 @@
                 <string>public.data</string>
             </array>
         </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.chryzxc.Herm.task-project-row</string>
+            <key>UTTypeDescription</key>
+            <string>Herm task project row</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+        </dict>
     </array>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Herm shows your events beside Hermes' scheduled runs and can create calendar blocks you confirm by voice.</string>

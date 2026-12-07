@@ -221,8 +221,7 @@ struct ChatMediaAttachmentCard: View {
         let shape = RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
         if url.isFileURL || url.scheme == "data" {
             AttachmentThumbnailView(url: url)
-                .frame(maxWidth: 420)
-                .frame(height: 420)
+                .frame(maxWidth: 420, maxHeight: 420, alignment: .topLeading)
                 .clipShape(shape)
                 .dockTapAction { ArtifactOpener.open(path) }
         } else if RichResourcePolicy.url(url.absoluteString, image: true) == url {

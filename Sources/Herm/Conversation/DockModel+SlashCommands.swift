@@ -206,6 +206,7 @@ extension DockModel {
                             generation: generation, isError: true)
                     }
                 case "title" where !command.arg.isEmpty:
+                    observedAutomaticTitle = nil
                     _ = try await sessionRPCClient.request(
                         HermesFeatureIDs.ID.sessionTitle.rawValue,
                         params: scopedSessionParams(["session_id": sessionID, "title": command.arg])

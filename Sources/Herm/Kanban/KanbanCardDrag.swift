@@ -44,7 +44,6 @@ final class KanbanDragController {
         }
     }
     @ObservationIgnored private var rowsByLane: [KanbanLane: [String]] = [:]
-    @ObservationIgnored var actions = KanbanCardActionAvailability()
     @ObservationIgnored var pendingActionIDs: Set<String> = []
     @ObservationIgnored var motion: Animation?
     @ObservationIgnored var drop: (@MainActor (KanbanTaskSummary, KanbanLane) -> Void)?
@@ -53,7 +52,9 @@ final class KanbanDragController {
 
     func isPending(_ taskID: String) -> Bool { pendingActionIDs.contains { $0.hasSuffix(":\(taskID)") } }
 
-    func dragChanged(task: KanbanTaskSummary, lane: KanbanLane, start: CGPoint, location: CGPoint) {
+    func dragChanged(
+        task: KanbanTaskSummary, lane: KanbanLane, start: CGPoint, location: CGPoint, destinations: [KanbanLane]
+    ) {
         if session == nil {
             guard let frame = rowFrames[task.id] else { return }
             session = Session(
@@ -66,7 +67,7 @@ final class KanbanDragController {
         let hovered = laneFrames.first { $0.value.contains(location) }?.key
         let accepts =
             hovered.map {
-                $0 != session.source && !isPending(task.id) && actions.destinations(for: task.status).contains($0)
+                $0 != session.source && !isPending(task.id) && destinations.contains($0)
             }
             ?? false
         (hovered == nil || hovered == session.source || accepts ? NSCursor.closedHand : NSCursor.operationNotAllowed)

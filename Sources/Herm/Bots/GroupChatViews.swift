@@ -1132,7 +1132,8 @@ struct GroupChatView: View {
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                // Native tail-following and reading-position adjustments need the measured row heights.
+                VStack(alignment: .leading, spacing: 14) {
                     if events.isEmpty, store.events[roomID] != nil {
                         GroupWelcome(members: room?.members ?? [], bot: botInfo, onMention: insertMention)
                     }

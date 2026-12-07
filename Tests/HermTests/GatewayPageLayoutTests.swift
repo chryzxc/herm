@@ -6,6 +6,16 @@ import Testing
 
 @MainActor
 struct GatewayPageLayoutTests {
+    @Test func taskSourceMenuOnlyOffersTheLocalGateway() {
+        let (sources, runtimes) = Self.sources()
+        withExtendedLifetime(runtimes) {
+            let sidebar = GatewayTaskSidebar(
+                groups: sources.map { .init(source: $0, tasks: [], projects: []) }, scope: .constant(.all),
+                scopeTitle: "All tasks", attentionCount: 0, openCount: 0, onNavigate: { _, _ in })
+            #expect(sidebar.suggestionGroups.map(\.source.name) == ["Macbook"])
+        }
+    }
+
     @Test func allScopeCannotBeConfusedWithAGatewayCalledAll() {
         let namedAll = GatewayPagePicker.Option(id: nil, name: "All", isLocal: true)
         #expect(namedAll.title == "All")

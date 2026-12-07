@@ -5,7 +5,7 @@ enum DockRailDestination: String, CaseIterable, Identifiable {
     case tasks, kanban, github, automations, calendar, integrations, artifacts, office, usage, quota, bots
 
     static let pinsKey = "herm.navigation.pinnedDestinations.v1"
-    static let defaultPins = "automations,calendar"
+    static let defaultPins = "automations,calendar,tasks"
     var id: String { rawValue }
 
     var tab: ControlTab? {

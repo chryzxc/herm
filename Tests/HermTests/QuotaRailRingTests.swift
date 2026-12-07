@@ -120,7 +120,8 @@ struct QuotaRailRingTests {
         let control = ControlCenterModel()
         control.providerQuotas = [Self.snapshot("deepseek", [Self.window("balance", "Balance", nil, display: "$4.20")])]
         let rail = SessionNavRail(
-            model: model, controlCenter: control, workspaceStore: WorkspaceStore(fileURL: storeURL),
+            model: model, controlCenter: control, pullRequestCenter: PullRequestCenterModel(),
+            workspaceStore: WorkspaceStore(fileURL: storeURL),
             agentUpdateService: HermesUpdateService(), navigationState: SessionNavigationState(),
             dockThemeStore: DockThemeStore(defaults: defaults), isChatsActive: true, isGitHubActive: false,
             onOpenChats: {}, onOpenGlobal: { _ in }, onOpenArtifacts: {}, onOpenGitHub: { _ in },

@@ -53,14 +53,22 @@ struct QuotaForecastingTests {
             ) == nil)
     }
 
-    @Test func dailyAllowanceStopsOverBudgetUsage() {
-        #expect(
-            QuotaForecasting.dailyAllowance(
-                for: window(label: "Weekly", remaining: 70, resetAfter: 7 * 86_400)
-            ) == 0)
+    @Test func dailyBudgetBalanceShowsOverageForMultiDaySession() throws {
+        let quotaWindow = window(label: "Session", remaining: 68, resetAfter: 5 * 86_400 + 17 * 3_600)
+        let balance = try #require(QuotaForecasting.dailyBudgetBalance(for: quotaWindow))
+
+        #expect(abs(balance - (68 - 500.0 / 7)) < 0.01)
     }
 
-    @Test func dailyAllowanceCarriesUnusedBudgetForward() {
+    @Test(arguments: [0.0, -0.4, 0.4])
+    func dailyBudgetBalanceRetainsDirectionNearMarker(expected: Double) throws {
+        let quotaWindow = window(label: "Monthly", remaining: 50 + expected, resetAfter: 15.5 * 86_400)
+        let balance = try #require(QuotaForecasting.dailyBudgetBalance(for: quotaWindow))
+
+        #expect(abs(balance - expected) < 0.001)
+    }
+
+    @Test func dailyBudgetBalanceCarriesUnusedBudgetForward() throws {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let quotaWindow = ProviderQuotaWindow(
             id: "weekly",
@@ -75,15 +83,23 @@ struct QuotaForecastingTests {
         // At 4.5 days into a seven-day cycle, the balance target after
         // today's budget is 28.57%. The 60% remaining balance therefore
         // carries roughly 31% of quota into today's spendable budget.
-        #expect(QuotaForecasting.dailyAllowance(for: quotaWindow, now: now) == 31)
+        let balance = try #require(QuotaForecasting.dailyBudgetBalance(for: quotaWindow, now: now))
+        #expect(abs(balance - (60 - 200.0 / 7)) < 0.01)
         #expect(abs(QuotaForecasting.dailyBudgetMarker(for: quotaWindow, now: now)! - (2.0 / 7.0 * 100)) < 0.01)
     }
 
-    @Test func dailyAllowanceHiddenForShortWindows() {
+    @Test func dailyBudgetBalanceHiddenForShortWindows() {
         #expect(
-            QuotaForecasting.dailyAllowance(
+            QuotaForecasting.dailyBudgetBalance(
                 for: window(label: "Session", remaining: 70, resetAfter: 12 * 3_600)
             ) == nil)
+    }
+
+    @Test(arguments: [nil, 0.0] as [Double?])
+    func dailyBudgetBalanceHiddenWithoutPositiveQuota(remaining: Double?) {
+        let quotaWindow = window(label: "Weekly", remaining: remaining, resetAfter: 5 * 86_400)
+
+        #expect(QuotaForecasting.dailyBudgetBalance(for: quotaWindow) == nil)
     }
 
     @Test func multiDaySessionWindowGetsWeeklyBudget() {

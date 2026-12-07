@@ -136,7 +136,7 @@ extension ControlCenterModel {
     }
 
     func installCapabilities(_ states: [CapabilityState]) {
-        var next = states
+        var next = HermesCapabilityService.replacingCapabilities(states, with: taskCreationCapabilities)
         let available = verifiedProcessSessionID != nil && verifiedProcessSessionID == processSessionID
         let activity = HermesCapabilityService.activityCapability(available: available)
         if let index = next.firstIndex(where: { $0.id == activity.id }) {

@@ -220,10 +220,12 @@ extension WorkspaceActivitySidebar {
                 }.map(\.id)),
             actions: KanbanCardActionAvailability(
                 details: true,
+                edit: control.canMoveKanbanTasks,
                 complete: control.canMutateKanbanTask(.complete),
                 block: control.canMutateKanbanTask(.block),
                 unblock: control.canMutateKanbanTask(.unblock),
                 archive: control.canMutateKanbanTask(.archive),
+                delete: control.canMoveKanbanTasks,
                 move: control.canMoveKanbanTasks,
                 assign: control.capabilityAvailable("kanban.reassign.reclaim")
                     && control.capabilityAvailable("kanban.boardArgument")
@@ -233,7 +235,8 @@ extension WorkspaceActivitySidebar {
             onSelect: { selectKanbanTask($0) },
             onAction: { requestKanbanAction($0, action: $1) },
             onDrop: { dropKanbanTask($0, on: $1) },
-            onAssign: { control.assignKanbanTask($0, to: $1) }
+            onAssign: { control.assignKanbanTask($0, to: $1) },
+            onEdit: requestKanbanEdit
         )
         .equatable()
     }
@@ -667,6 +670,15 @@ extension WorkspaceActivitySidebar {
         control.loadKanbanTask(task, scoped: selectedMode == .tasks)
     }
 
+    private func requestKanbanEdit(_ task: KanbanTaskSummary) {
+        guard selectedMode == .kanban, !combinedKanban, control.canMoveKanbanTasks,
+            let board = task.boardSlug ?? control.selectedKanbanBoardSlug, !board.isEmpty,
+            !control.isActionPending(control.kanbanWriteID(task))
+        else { return }
+        kanbanTaskEditRequest = .init(
+            id: KanbanTaskIdentity(boardSlug: board, taskID: task.id), binding: control.clientBindingGeneration)
+    }
+
     /// Done and Blocked release a worker claim, so a drop there goes through
     /// the same confirmation as the card menu; other lanes move immediately.
     func dropKanbanTask(_ task: KanbanTaskSummary, on lane: KanbanLane) {
@@ -777,7 +789,15 @@ extension WorkspaceActivitySidebar {
                         kanbanCopyButton(detail.id, help: "Copy task ID")
                     }
                     .dockFont(.metadata, weight: .medium)
-                    AttachToChatMenu(pill: true) { ChatContext(kanbanTask: task) }
+                    HStack(spacing: 6) {
+                        if !scoped, let board, !board.isEmpty {
+                            Button("Edit task", icon: .pencilSimple) { requestKanbanEdit(task) }
+                                .buttonStyle(.dockSecondary)
+                                .disabled(
+                                    !control.canMoveKanbanTasks || control.isActionPending(control.kanbanWriteID(task)))
+                        }
+                        AttachToChatMenu(pill: true) { ChatContext(kanbanTask: task) }
+                    }
                 }
                 Spacer(minLength: 8)
                 HStack(spacing: 2) {
@@ -894,18 +914,26 @@ extension WorkspaceActivitySidebar {
                     .foregroundStyle(Color.dockMetadataText)
             } else {
                 ForEach(control.kanbanAttachments) { attachment in
-                    HStack(spacing: 7) {
-                        DockIcon(.paperclip)
-                        Text(attachment.name).lineLimit(1)
-                        Spacer(minLength: 4)
-                        if let kind = attachment.kind { Text(kind) }
-                        if let size = attachment.sizeBytes {
-                            Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                    Button {
+                        kanbanAttachmentPreview = attachment
+                    } label: {
+                        HStack(spacing: 7) {
+                            DockIcon(.paperclip)
+                            Text(attachment.name).underline().lineLimit(1)
+                            Spacer(minLength: 4)
+                            if let kind = attachment.kind { Text(kind) }
+                            if let size = attachment.sizeBytes {
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .dockFont(.metadata)
+                        .foregroundStyle(Color.dockSecondaryText)
+                        .dockPadding(.vertical, 5)
+                        .contentShape(Rectangle())
                     }
-                    .dockFont(.metadata)
-                    .foregroundStyle(Color.dockSecondaryText)
-                    .dockPadding(.vertical, 5)
+                    .buttonStyle(.dockHover)
+                    .help("Preview \(attachment.name)")
                     .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
                 }
             }
@@ -1112,6 +1140,7 @@ extension WorkspaceActivitySidebar {
         case .block: "Block"
         case .unblock: "Unblock"
         case .archive: "Archive"
+        case .delete: "Delete task"
         }
     }
 
@@ -1121,6 +1150,7 @@ extension WorkspaceActivitySidebar {
         case .block: .pause
         case .unblock: .arrowUUpLeft
         case .archive: .archive
+        case .delete: .trash
         }
     }
 }

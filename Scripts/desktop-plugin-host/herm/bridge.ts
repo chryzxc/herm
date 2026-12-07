@@ -4,6 +4,7 @@
 // any Desktop module reads it.
 import { BROWSER_BRIDGE_STUBS } from '@/lib/browser-bridge-stubs'
 import type { HermesApiRequest } from '@/global'
+import { hermTheme } from './theme'
 
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void }
 type GatewayEvent = { type: string; payload?: unknown; session_id?: string }
@@ -11,10 +12,11 @@ type GatewayEvent = { type: string; payload?: unknown; session_id?: string }
 declare global {
   interface Window {
     __hermPluginID: string
+    __hermInitialTheme?: { vars: Record<string, string>; name: string }
     __herm: {
       reply(id: number, ok: boolean, value: unknown): void
       event(event: GatewayEvent): void
-      theme(vars: Record<string, string>): void
+      theme(vars: Record<string, string>, name: string): void
     }
     webkit: { messageHandlers: { herm: { postMessage(message: string): void } } }
   }
@@ -73,7 +75,7 @@ window.__herm = {
   },
   // Herm's skin as `!important` custom properties: they outlast Desktop's ThemeProvider, which
   // repaints its own seeds inline whenever its mode resolves.
-  theme(vars) {
+  theme(vars, name) {
     let style = document.getElementById('herm-theme')
     if (!style) {
       style = document.createElement('style')
@@ -82,8 +84,17 @@ window.__herm = {
     }
     const rules = Object.entries(vars).map(([name, value]) => `${name}:${value} !important;`)
     style.textContent = `:root{${rules.join('')}}`
+    const mode = vars['color-scheme'] === 'dark' ? 'dark' : 'light'
+    const previous = hermTheme.get()
+    if (previous?.name !== name || previous.mode !== mode) hermTheme.set({ name, mode })
   }
 }
+
+if (window.__hermInitialTheme) {
+  const { vars, name } = window.__hermInitialTheme
+  window.__herm.theme(vars, name)
+}
+document.documentElement.dataset.hermPlugin = window.__hermPluginID
 
 /** The plugin's own REST namespace, `/api/plugins/<id>/…`; Herm re-confines the suffix natively. */
 function api(request: HermesApiRequest): Promise<unknown> {

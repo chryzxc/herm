@@ -16,7 +16,7 @@ extension ControlCenterModel {
         // do not make the initial load (or an explicit retry) silently fail
         // just because that separate probe has not completed yet.
         guard let cli else {
-            recordProjectionUnavailable("kanban.board")
+            if !scope.isAggregate || selectedKanbanBoardSlug == nil { recordProjectionUnavailable("kanban.board") }
             if scope.isAggregate { recordProjectionUnavailable("kanban.global") }
             if scope.isAggregate { globalKanbanIsCurrent = false }
             return
@@ -37,8 +37,9 @@ extension ControlCenterModel {
             guard !pendingActionIDs.contains(actionID) else { return }
             guard kanbanRefreshInFlight.insert(scope).inserted else { return }
         }
-        let hasProjectionState = projectionRefreshStates["kanban.board"] != nil
-        let shouldPublishRefreshState = trigger == .user || !hasProjectionState
+        let shouldPublishRefreshState =
+            (!scope.isAggregate || selectedKanbanBoardSlug == nil)
+            && (trigger == .user || projectionRefreshStates["kanban.board"] == nil)
         if shouldPublishRefreshState {
             beginProjectionRefresh("kanban.board")
         }
@@ -113,7 +114,9 @@ extension ControlCenterModel {
                     let message =
                         Self.safeUserDiagnostic(result.stderr).isEmpty
                         ? "Hermes Kanban is unavailable." : Self.safeUserDiagnostic(result.stderr)
-                    recordProjectionFailure("kanban.board", error: message)
+                    if !scope.isAggregate || selectedKanbanBoardSlug == nil {
+                        recordProjectionFailure("kanban.board", error: message)
+                    }
                     if scope.isAggregate { recordProjectionFailure("kanban.global", error: message) }
                     lastError = message
                     return
@@ -121,7 +124,9 @@ extension ControlCenterModel {
                 guard isCurrentKanbanRefresh(generation, scope: scope, boardSlug: requestedBoardSlug) else { return }
                 guard let parsedTasks = parsed else {
                     let message = "Hermes returned malformed Kanban data."
-                    recordProjectionFailure("kanban.board", error: message)
+                    if !scope.isAggregate || selectedKanbanBoardSlug == nil {
+                        recordProjectionFailure("kanban.board", error: message)
+                    }
                     if scope.isAggregate { recordProjectionFailure("kanban.global", error: message) }
                     lastError = message
                     return
@@ -178,8 +183,13 @@ extension ControlCenterModel {
                     taskDataChanged = true
                 }
                 if scope.isAggregate { lastAggregateKanbanStdout = result.stdout }
-                if shouldPublishRefreshState || taskDataChanged {
-                    recordProjectionSuccess("kanban.board")
+                if !scope.isAggregate || selectedKanbanBoardSlug == nil {
+                    let boardState = projectionRefreshStates["kanban.board"]
+                    if taskDataChanged || boardState?.lastSuccess == nil || boardState?.isStale == true
+                        || boardState?.isRefreshing == true
+                    {
+                        recordProjectionSuccess("kanban.board")
+                    }
                 }
                 if scope.isAggregate, !quietAggregate || taskDataChanged { recordProjectionSuccess("kanban.global") }
                 if trigger == .user {
@@ -188,7 +198,9 @@ extension ControlCenterModel {
             } catch {
                 guard isCurrentKanbanRefresh(generation, scope: scope, boardSlug: requestedBoardSlug) else { return }
                 let message = HermesDiagnosticsService.safeSummary(Self.safeUserDiagnostic(error.localizedDescription))
-                recordProjectionFailure("kanban.board", error: message)
+                if !scope.isAggregate || selectedKanbanBoardSlug == nil {
+                    recordProjectionFailure("kanban.board", error: message)
+                }
                 if scope.isAggregate { recordProjectionFailure("kanban.global", error: message) }
                 lastError = message
             }
@@ -1104,21 +1116,74 @@ extension ControlCenterModel {
         }
     }
 
-    var canCreateTasks: Bool {
-        cli != nil && !isCreatingKanbanTask && capabilityAvailable("kanban.create")
-            && capabilityAvailable("kanban.boardArgument")
-            && capabilityAvailable("kanban.create.idempotency")
-    }
-
     func canCreateTasks(
         body: String = "", projectID: String?, parent: KanbanTaskIdentity? = nil, assigned: Bool
     ) -> Bool {
-        let hasBody = !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return canCreateTasks
-            && (!hasBody || capabilityAvailable("kanban.create.body"))
-            && (projectID == nil || capabilityAvailable("kanban.create.project"))
-            && (parent == nil || (parent?.boardSlug?.isEmpty == false && capabilityAvailable("kanban.create.parent")))
-            && capabilityAvailable(assigned ? "kanban.create.assignee" : "kanban.create.park")
+        taskCreationBlocker(
+            needsBody: !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            projectID: projectID, parent: parent, assigned: assigned) == nil
+    }
+
+    /// This read is independent of the broad gateway capability sweep.
+    func refreshTaskCreationCapabilities(force: Bool = false) {
+        guard let rpc, taskCreationProbe == nil else { return }
+        let key = "kanban.create"
+        if !force, let state = refreshState(for: key), state.error == nil,
+            let checkedAt = state.lastSuccess, Date.now.timeIntervalSince(checkedAt) < 60
+        {
+            return
+        }
+        let binding = clientBindingGeneration
+        beginProjectionRefresh(key)
+        taskCreationProbe = Task { [weak self] in
+            guard let self else { return }
+            defer { if clientBindingGeneration == binding { taskCreationProbe = nil } }
+            do {
+                let states = try await capabilityService.probeKanbanCreation(rpc: rpc)
+                guard !Task.isCancelled, clientBindingGeneration == binding else { return }
+                taskCreationCapabilities = states
+                installCapabilities(capabilities)
+                recordProjectionSuccess(key, count: states.filter(\.isAvailable).count)
+            } catch {
+                guard !Task.isCancelled, clientBindingGeneration == binding else { return }
+                recordProjectionFailure(key, error: HermesDiagnosticsService.safeSummary(error.localizedDescription))
+            }
+        }
+    }
+
+    func taskCreationBlocker(
+        needsBody: Bool = false, projectID: String?, parent: KanbanTaskIdentity? = nil, assigned: Bool = false
+    ) -> String? {
+        guard cli != nil else { return "Connect to Hermes to create tasks." }
+        guard !isCreatingKanbanTask else { return "Another task is being created." }
+        let verification = refreshState(for: "kanban.create")
+        if verification?.error != nil {
+            return "Couldn’t verify Kanban task creation on this gateway. Use Refresh to check again."
+        }
+        guard capabilities.contains(where: { $0.id == "kanban.create" }) else {
+            if verification?.isRefreshing == true { return "Checking Kanban task creation…" }
+            return "Kanban access isn’t verified yet. Use Refresh to check again."
+        }
+        guard capabilityAvailable("kanban.create"), capabilityAvailable("kanban.boardArgument") else {
+            return "Couldn’t verify Kanban task creation on this gateway. Use Refresh to check again."
+        }
+        guard capabilityAvailable("kanban.create.idempotency") else {
+            return "This gateway doesn’t support creating tasks with a safe retry key."
+        }
+        if needsBody, !capabilityAvailable("kanban.create.body") {
+            return "This gateway can’t add a description or source link to a new task."
+        }
+        if projectID != nil, !capabilityAvailable("kanban.create.project") {
+            return "This gateway can’t link a new task to a project."
+        }
+        if let parent, parent.boardSlug?.isEmpty != false || !capabilityAvailable("kanban.create.parent") {
+            return "The parent task’s board or the dependency option is unavailable."
+        }
+        if assigned {
+            return capabilityAvailable("kanban.create.assignee") ? nil : "This gateway can’t assign a Bot on creation."
+        }
+        return capabilityAvailable("kanban.create.park")
+            ? nil : "This gateway can’t create a task without starting a Bot."
     }
 
     func createProjectTask(
@@ -1162,9 +1227,16 @@ extension ControlCenterModel {
                 "Could not create task", message: message.isEmpty ? "Hermes could not create the task." : message)
             return .rejected
         }
+        var receipt = result.flatMap { Self.tasksCreateReceipt($0.stdout, board: board) }
+        if receipt == nil, let row = try? await cli.kanbanTaskForCreateKey(boardSlug: board, key: idempotencyKey) {
+            receipt = Self.tasksCreateReceipt(row, board: board)
+        }
+        guard binding == clientBindingGeneration,
+            expectedBinding == nil || expectedProfile == projectProfileID
+        else { return .uncertain }
         refreshKanban()
         refreshGlobalKanban()
-        guard let result, let receipt = Self.tasksCreateReceipt(result.stdout, board: board) else {
+        guard let receipt else {
             reportActionError(
                 "Task unconfirmed", message: "Hermes did not confirm the task; refresh before trying again.")
             return .uncertain
@@ -1238,8 +1310,14 @@ extension ControlCenterModel {
     }
 
     nonisolated static func tasksCreateReceipt(_ output: String, board: String) -> TasksCreateReceipt? {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any],
-            let id = object["id"] as? String, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        guard let object = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any] else {
+            return nil
+        }
+        return tasksCreateReceipt(object, board: board)
+    }
+
+    private nonisolated static func tasksCreateReceipt(_ object: [String: Any], board: String) -> TasksCreateReceipt? {
+        guard let id = object["id"] as? String, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             let status = object["status"] as? String, !status.isEmpty
         else { return nil }
         guard ["board_slug", "board"].allSatisfy({ object[$0] == nil || object[$0] as? String == board })
@@ -1285,7 +1363,10 @@ extension ControlCenterModel {
                 case .archive:
                     result = try await cli.kanbanArchive(
                         boardSlug: board, taskID: task.id)
+                case .delete:
+                    result = try await cli.kanbanDelete(.init(boardSlug: board, taskID: task.id))
                 }
+                guard binding == clientBindingGeneration else { return }
                 guard result.succeeded else {
                     reportActionError(
                         "Could not update task",
@@ -1297,6 +1378,11 @@ extension ControlCenterModel {
                 refreshKanban()
                 refreshGlobalKanban()
             } catch {
+                guard binding == clientBindingGeneration else { return }
+                if action == .delete {
+                    refreshKanban()
+                    refreshGlobalKanban()
+                }
                 reportActionError(
                     "Could not update task",
                     message: HermesDiagnosticsService.safeSummary(Self.safeUserDiagnostic(error.localizedDescription)))
@@ -1404,7 +1490,12 @@ extension ControlCenterModel {
     }
 
     func canMutateKanbanTask(_ action: KanbanTaskAction, task: KanbanTaskSummary, scoped: Bool = false) -> Bool {
-        canWriteKanbanTask(task, scoped: scoped) && canMutateKanbanTask(action)
+        if action == .delete {
+            let board = scoped ? task.boardSlug : task.boardSlug ?? selectedKanbanBoardSlug
+            return cli != nil && board?.isEmpty == false
+                && Self.kanbanMoveReady(refreshState(for: scoped ? "kanban.global" : "kanban.board"))
+        }
+        return canWriteKanbanTask(task, scoped: scoped) && canMutateKanbanTask(action)
             && (action != .unblock
                 || (canReleaseViaCLI(board: scoped ? task.boardSlug : task.boardSlug ?? selectedKanbanBoardSlug)
                     && !isTasksPark(task)))
@@ -1441,21 +1532,62 @@ extension ControlCenterModel {
     }
 
     var canMoveKanbanTasks: Bool {
-        guard cli != nil, let state = refreshState(for: "kanban.board") else { return false }
-        return state.lastSuccess != nil && !state.isStale
+        cli != nil && Self.kanbanMoveReady(refreshState(for: "kanban.board"))
+    }
+
+    static func kanbanMoveReady(_ state: ProjectionRefreshState?) -> Bool {
+        // Refreshing a loaded board does not invalidate its task routes. A failed read still blocks writes.
+        state?.lastSuccess != nil && state?.error == nil
+    }
+
+    func loadKanbanTaskContent(_ identity: KanbanTaskIdentity, binding: UInt64) async throws -> KanbanTaskContent {
+        guard let cli, binding == clientBindingGeneration else {
+            throw HermesCLIError.failed("The Kanban gateway changed. Reopen the task to edit it.")
+        }
+        return try await cli.kanbanTaskContent(identity)
+    }
+
+    func editKanbanTask(
+        _ identity: KanbanTaskIdentity, binding: UInt64, content: KanbanTaskContent, original: KanbanTaskContent
+    ) async -> String? {
+        guard let cli, binding == clientBindingGeneration, canMoveKanbanTasks else {
+            return "Task editing is unavailable. Refresh the board and try again."
+        }
+        let action = kanbanWriteID(identity)
+        guard beginAction(action) else { return "Another change is in progress. Try again when it finishes." }
+        defer { if binding == clientBindingGeneration { finishAction(action) } }
+        do {
+            let response = try await cli.kanbanEdit(identity, content: content, original: original)
+            guard binding == clientBindingGeneration else { return "The Kanban gateway changed during the save." }
+            refreshKanban()
+            refreshGlobalKanban()
+            if kanbanDetailTaskIdentity == identity, let row = response["task"] as? [String: Any],
+                let task = Self.parseKanbanTaskSummary(row, boardSlug: identity.boardSlug)
+            {
+                loadKanbanTask(task)
+            }
+            return nil
+        } catch {
+            return "Could not confirm the save. \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
+        }
     }
 
     /// Drag-to-move for Triage/Todo/Ready. Keep the current card in place until
     /// Hermes accepts the transition, then refresh the authoritative board.
-    func moveKanbanTask(_ task: KanbanTaskSummary, to lane: KanbanLane) {
-        guard let cli, canMoveKanbanTasks else {
+    func moveKanbanTask(_ task: KanbanTaskSummary, to lane: KanbanLane, scope: KanbanRefreshScope = .visible) {
+        let board = scope.isAggregate ? task.boardSlug : task.boardSlug ?? selectedKanbanBoardSlug
+        let ready =
+            scope.isAggregate
+            ? Self.kanbanMoveReady(refreshState(for: "kanban.global")) && board?.isEmpty == false
+                && globalKanbanTasks.contains { $0.taskIdentity == task.taskIdentity && $0.status == task.status }
+            : canMoveKanbanTasks
+        guard let cli, ready else {
             reportActionError(
                 "Could not move task", message: "Moving Kanban tasks is unavailable through the installed Hermes.")
             return
         }
         guard case .move = KanbanBoardPresentation.dropOutcome(taskStatus: task.status, target: lane) else { return }
         let actionID = kanbanWriteID(task)
-        let board = task.boardSlug ?? selectedKanbanBoardSlug
         let binding = clientBindingGeneration
         guard !isTasksPark(task), beginAction(actionID) else { return }
         Task {
@@ -1468,7 +1600,7 @@ extension ControlCenterModel {
                     "Could not move task",
                     message: HermesDiagnosticsService.safeSummary(Self.safeUserDiagnostic(error.localizedDescription)))
             }
-            refreshKanban()
+            if !scope.isAggregate { refreshKanban() }
             refreshGlobalKanban()
         }
     }
@@ -1572,8 +1704,12 @@ extension ControlCenterModel {
     }
 
     func kanbanWriteID(_ task: KanbanTaskSummary) -> String {
-        let board = task.boardSlug ?? selectedKanbanBoardSlug ?? "default"
-        return "kanban.write:\(board.count):\(board):\(task.id)"
+        kanbanWriteID(.init(boardSlug: task.boardSlug ?? selectedKanbanBoardSlug, taskID: task.id))
+    }
+
+    private func kanbanWriteID(_ identity: KanbanTaskIdentity) -> String {
+        let board = identity.boardSlug ?? "default"
+        return "kanban.write:\(board.count):\(board):\(identity.taskID)"
     }
 
     /// The single-board UI consumes its existing per-card action IDs.

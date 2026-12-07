@@ -6,7 +6,7 @@ extension DockPopover {
         if let status = panelPresentation.islandStatus {
             WorkspaceStatusBar(
                 status: statusModel, edgeState: status, interruptions: status.interruptions,
-                isFloating: !usesWindowChrome, isCompact: isNarrowLayout,
+                isFloating: !usesWindowChrome, isCompact: isNarrowLayout, hostIsVisible: hostPresentation.isVisible,
                 terminalScope: statusTerminalScope, workflow: developerWorkflow,
                 repositoryDetailPath: activeSessionRepositoryPath,
                 requestRepositoryDetails: {

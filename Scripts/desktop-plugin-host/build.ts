@@ -27,7 +27,7 @@ const wrap = (mod: string) => {
 writeFileSync(path.join(entries, 'react.ts'), wrap('react'))
 writeFileSync(path.join(entries, 'jsx-runtime.ts'), wrap('react/jsx-runtime'))
 writeFileSync(path.join(entries, 'react-dom-client.ts'), wrap('react-dom/client'))
-writeFileSync(path.join(entries, 'sdk.ts'), `export * from '@/sdk'\n`)
+writeFileSync(path.join(entries, 'sdk.ts'), `export * from '@/sdk'\nexport { useTheme } from './theme'\n`)
 cpSync(path.join(import.meta.dir, 'herm'), entries, { recursive: true })
 
 // ── Bundle with Desktop's own Vite and resolve aliases ──────────────────────────

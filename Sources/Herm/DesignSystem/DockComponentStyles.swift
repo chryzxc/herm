@@ -1540,6 +1540,7 @@ struct DockExpandedPage<Trailing: View, Content: View>: View {
     var sidebarCollapsed: Binding<Bool>? = nil
     var onShowList: (() -> Void)? = nil
     var titleAccessory: AnyView? = nil
+    let windowBottomPadding: CGFloat
     var showsClose = true
     var close: (() -> Void)? = nil
     @ViewBuilder var trailing: () -> Trailing
@@ -1549,7 +1550,7 @@ struct DockExpandedPage<Trailing: View, Content: View>: View {
     init(
         title: String, subtitle: String, help: String? = nil, onRefresh: (() -> Void)? = nil,
         isRefreshing: Bool = false, sidebarCollapsed: Binding<Bool>? = nil, onShowList: (() -> Void)? = nil,
-        titleAccessory: AnyView? = nil, showsClose: Bool = true,
+        titleAccessory: AnyView? = nil, windowBottomPadding: CGFloat = 10, showsClose: Bool = true,
         close: @escaping () -> Void,
         @ViewBuilder trailing: @escaping () -> Trailing, @ViewBuilder content: @escaping () -> Content
     ) {
@@ -1561,6 +1562,7 @@ struct DockExpandedPage<Trailing: View, Content: View>: View {
         self.sidebarCollapsed = sidebarCollapsed
         self.onShowList = onShowList
         self.titleAccessory = titleAccessory
+        self.windowBottomPadding = windowBottomPadding
         self.showsClose = showsClose
         self.close = close
         self.trailing = trailing
@@ -1571,7 +1573,8 @@ struct DockExpandedPage<Trailing: View, Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             DockPageHeader(
                 title: title, subtitle: subtitle, titleAccessory: titleAccessory, onRefresh: onRefresh,
-                isRefreshing: isRefreshing, sidebarCollapsed: sidebarCollapsed, onShowList: onShowList
+                isRefreshing: isRefreshing, sidebarCollapsed: sidebarCollapsed, onShowList: onShowList,
+                windowBottomPadding: windowBottomPadding
             ) {
                 HStack(spacing: 8) {
                     trailing()
@@ -2215,7 +2218,9 @@ extension View {
     /// `isSolid` is for cards drawn over other content (canvas nodes over wires, panels
     /// floating over a scroll view): typographic skins then keep a canvas fill and rule
     /// instead of their usual open, boxless grouping.
-    func dockCard(padding: CGFloat = 12, isActive: Bool = false, tint: Color? = nil, isSolid: Bool = false)
+    func dockCard(
+        padding: CGFloat = DockSpacing.group, isActive: Bool = false, tint: Color? = nil, isSolid: Bool = false
+    )
         -> some View
     {
         modifier(DockCardModifier(padding: padding, isActive: isActive, tint: tint, isSolid: isSolid))
@@ -2294,14 +2299,19 @@ extension View {
     /// become frosted chips: white lift, light wash, and a tinted (or neutral) rim.
     @MainActor
     /// `outline` rims a solid pill drawn in another skin's colors (an appearance specimen).
-    func dockPill(tint: Color? = nil, solid: Bool = false, compact: Bool = false, outline: Color? = nil) -> some View {
+    func dockPill(
+        tint: Color? = nil, solid: Bool = false, compact: Bool = false, outline: Color? = nil, emphasized: Bool = false
+    ) -> some View {
         dockChrome { view, theme in
-            view.dockPill(tint: tint, solid: solid, compact: compact, outline: outline, theme: theme)
+            view.dockPill(
+                tint: tint, solid: solid, compact: compact, outline: outline, emphasized: emphasized, theme: theme)
         }
     }
 
     @MainActor
-    private func dockPill(tint: Color?, solid: Bool, compact: Bool, outline: Color?, theme: DockThemeID) -> some View {
+    private func dockPill(
+        tint: Color?, solid: Bool, compact: Bool, outline: Color?, emphasized: Bool, theme: DockThemeID
+    ) -> some View {
         let glassChip = !solid && theme.usesNativeMaterial
         return dockPadding(.horizontal, compact ? 4 : 6).dockPadding(.vertical, compact ? 1 : 2)
             .background {
@@ -2309,10 +2319,12 @@ extension View {
                     // Neutral pills share the chip so tinted and neutral pills match side by side.
                     let rim = tint ?? Color.dockSecondaryText
                     Capsule().fill(Color.dockLightGlassLift)
-                        .overlay(Capsule().fill(rim.opacity(tint == nil ? 0.05 : 0.10)))
-                        .overlay(Capsule().strokeBorder(rim.opacity(tint == nil ? 0.16 : 0.22), lineWidth: 0.75))
+                        .overlay(Capsule().fill(rim.opacity(tint == nil ? 0.05 : emphasized ? 0.24 : 0.10)))
+                        .overlay(
+                            Capsule().strokeBorder(
+                                rim.opacity(tint == nil ? 0.16 : emphasized ? 0.42 : 0.22), lineWidth: 0.75))
                 } else {
-                    Capsule().fill(tint.map { solid ? $0 : $0.opacity(0.14) } ?? Color.dockSurface4)
+                    Capsule().fill(tint.map { solid ? $0 : $0.opacity(emphasized ? 0.28 : 0.14) } ?? Color.dockSurface4)
                         .overlay {
                             if let outline { Capsule().strokeBorder(outline, lineWidth: DockLayout.hairline) }
                         }

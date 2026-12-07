@@ -141,6 +141,8 @@ private struct GenerativeReply<Content: View>: View {
                     RichDocumentView(
                         document: document ?? .preparing, enhancesMarkdown: !streaming, visualsOnly: visualsOnly,
                         readOnlySurfaces: streaming || (document != nil && parsedRequest?.streaming == true))
+                } else if override == nil, enabled, !streaming, let previews = document?.inlinePreviewDocument {
+                    RichDocumentView(document: previews, enhancesMarkdown: false)
                 } else {
                     MarkdownMessageView(markdown: document?.plainText ?? GenerativeUIIntegration.plainText(text))
                 }

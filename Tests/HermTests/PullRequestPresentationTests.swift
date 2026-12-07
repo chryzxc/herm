@@ -175,6 +175,15 @@ struct PullRequestPresentationTests {
         #expect(pr.checkStatus == .unknown)
     }
 
+    @Test func onlyPassedChecksUseTheCheckmarkInTheProgressPill() {
+        #expect(PullRequestRecord.CheckStatus.pending.progressIcon == .circleNotch)
+        #expect(PullRequestRecord.CheckStatus.success.progressIcon == .checkCircle)
+        #expect(PullRequestRecord.CheckStatus.failure.progressIcon == .xCircle)
+        #expect(PullRequestRecord.CheckStatus.neutral.progressIcon == .minusCircle)
+        #expect(PullRequestRecord.CheckStatus.empty.progressIcon == nil)
+        #expect(PullRequestRecord.CheckStatus.unknown.progressIcon == nil)
+    }
+
     @Test func activityCountIncludesReviewsWithoutPhantomItemsOrRepeatedActor() {
         var pr = record()
         #expect(pr.activityItems(comments: [], commits: [], events: []).isEmpty)

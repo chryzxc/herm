@@ -1,32 +1,54 @@
 import Foundation
 
 struct ComposerFollowUp {
-    struct Exchange: Equatable, Sendable {
-        let userRequest: String
-        let assistantReply: String
+    struct Context: Equatable, Sendable {
+        struct Message: Equatable, Sendable {
+            let isUser: Bool
+            let text: String
+        }
+
+        let messages: [Message]
     }
 
     struct Request: Equatable {
         let owner: SessionComposerDraft.Key
-        let exchange: Exchange
+        let context: Context
     }
 
     let request: Request
     let text: String
 
-    static func exchange(in messages: [ChatMessage]) -> Exchange? {
+    static func context(in messages: [ChatMessage]) -> Context? {
         let recent = messages.suffix(16).filter {
             $0.systemEvent == nil && $0.kanbanNotice == nil
                 && ($0.hasBodyText || $0.isError || $0.hasImages || !$0.attachmentURLs.isEmpty)
         }
-        guard let reply = recent.last, reply.role == .hermes, reply.hasBodyText, !reply.isError,
+        guard let replyIndex = recent.indices.last,
+            let requestIndex = recent.lastIndex(where: { $0.role == .user })
+        else { return nil }
+        let reply = recent[replyIndex]
+        let request = recent[requestIndex]
+        guard reply.role == .hermes, reply.hasBodyText, !reply.isError,
             !reply.isBotHandoffReply,
-            let request = recent.last(where: { $0.role == .user }), request.hasBodyText, !request.isError
+            request.hasBodyText, !request.isError
         else { return nil }
 
-        return Exchange(
-            userRequest: excerpt(request.text, head: 350, tail: 250),
-            assistantReply: excerpt(reply.text, head: 350, tail: 850))
+        let background = recent.indices.dropLast().filter { index in
+            let message = recent[index]
+            return index != requestIndex && message.hasBodyText && !message.isError && !message.isBotHandoffReply
+        }.suffix(6)
+        let indices = (Array(background) + [requestIndex, replyIndex]).sorted()
+        return Context(
+            messages: indices.map { index in
+                let message = recent[index]
+                let text: String
+                switch index {
+                case replyIndex: text = excerpt(message.text, head: 350, tail: 850)
+                case requestIndex: text = excerpt(message.text, head: 350, tail: 250)
+                default: text = excerpt(message.text, head: 80, tail: 240)
+                }
+                return Context.Message(isUser: message.role == .user, text: text)
+            })
     }
 
     private static func excerpt(_ text: String, head: Int, tail: Int) -> String {

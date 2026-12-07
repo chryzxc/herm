@@ -40,11 +40,30 @@ struct TaskPlanSection: Identifiable, Equatable {
 }
 
 enum TaskPlanOutline {
+    struct RevealTarget: Hashable {
+        let row: KanbanTaskIdentity
+        let chain: KanbanTaskIdentity
+        let finishedSection: String?
+    }
+
+    static func revealTarget(_ identity: KanbanTaskIdentity?, in sections: [TaskPlanSection]) -> RevealTarget? {
+        guard let identity else { return nil }
+        for section in sections {
+            for chain in section.chains where chain.lines.contains(where: { $0.id == identity }) {
+                return RevealTarget(row: identity, chain: chain.id, finishedSection: nil)
+            }
+            for chain in section.finished where chain.lines.contains(where: { $0.id == identity }) {
+                return RevealTarget(row: identity, chain: chain.id, finishedSection: section.id)
+            }
+        }
+        return nil
+    }
+
     /// Builds the outline. `tasks` is the scoped list; `allTasks` resolves
     /// parents outside it; `parents` maps task IDs to the IDs they wait on.
     static func sections(
         tasks: [KanbanTaskSummary], allTasks: [KanbanTaskSummary], parents: [KanbanTaskIdentity: [String]],
-        groupByProject: Bool, projects: [TaskProjectEntry]
+        groupByProject: Bool, projects: [TaskProjectEntry], projectOrder: [TaskProjectOrder.Row]? = nil
     ) -> [TaskPlanSection] {
         let everywhere = taskIndex(allTasks)
         guard groupByProject else {
@@ -55,7 +74,7 @@ enum TaskPlanOutline {
         let known = Set(projects.map(\.id))
         // Busiest projects first, matching the section panel; tasks from
         // another profile's project and unlinked tasks come last.
-        let order =
+        let defaultOrder =
             projects.sorted {
                 ($0.openCount, $1.name.lowercased()) > ($1.openCount, $0.name.lowercased())
             }.map { ($0.id, Optional($0.name)) }
@@ -63,6 +82,17 @@ enum TaskPlanOutline {
                 ($0, Optional("Other project"))
             }
             + [("", Optional("No project"))]
+        let names = Dictionary(defaultOrder, uniquingKeysWith: { first, _ in first })
+        let preferred = (projectOrder ?? []).map { row in
+            switch row {
+            case .project(let id): id
+            case .noProject: ""
+            }
+        }
+        let preferredSet = Set(preferred)
+        let order =
+            preferred.compactMap { id in names[id].map { (id, $0) } }
+            + defaultOrder.filter { !preferredSet.contains($0.0) }
         return order.compactMap { id, title in
             guard let group = byProject[id], !group.isEmpty else { return nil }
             let (open, finished) = chains(tasks: group, everywhere: everywhere, parents: parents)
@@ -140,6 +170,13 @@ enum TaskPlanOutline {
 
     /// Splits "@forge Fix login" into the bot to assign and the title. Only a
     /// known bot name counts; any other "@word" stays in the title.
+    static func draftMention(in text: String) -> Range<String.Index>? {
+        guard let last = text.last, !last.isWhitespace else { return nil }
+        let start = text.lastIndex(where: \.isWhitespace).map { text.index(after: $0) } ?? text.startIndex
+        guard text[start] == "@" else { return nil }
+        return start..<text.endIndex
+    }
+
     static func parseDraft(_ text: String, botIDs: [String]) -> (title: String, assignee: String?) {
         var assignee: String?
         var words: [Substring] = []

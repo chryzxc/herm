@@ -56,6 +56,12 @@ struct GitHubModuleTests {
         let limited = try await GitHubClient(transport: capped).pages("/search/issues", key: "items", search: true)
         #expect(limited.rows.count == 1000)
         #expect(limited.coverage.partial)
+        let before = await capped.recorded().count
+        let automatic = try await GitHubClient(transport: capped).pages(
+            "/search/issues", key: "items", search: true, serial: true, searchPageLimit: 3)
+        #expect(automatic.rows.count == 300)
+        #expect(automatic.searchLimitReached)
+        #expect(await capped.recorded().count - before == 3)
     }
     @Test func paginationRetainsLoadedRowsAfterDeniedPage() async throws {
         let transport = ModuleTransport { request in
