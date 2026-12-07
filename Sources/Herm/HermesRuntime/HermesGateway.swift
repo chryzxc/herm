@@ -65,7 +65,7 @@ final class HermesGateway: NSObject {
             if oldValue !== socket { connectionIdentity = UUID() }
         }
     }
-    private var connectionIdentity = UUID()
+    private(set) var connectionIdentity = UUID()
     var prepareBrowserForPrompt: ((String?, UUID, Bool) async -> (AgentBrowser, UUID)?)?
     private var port: Int?
     private var token = ""

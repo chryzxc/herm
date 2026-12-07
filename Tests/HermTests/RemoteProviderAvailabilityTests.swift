@@ -30,20 +30,21 @@ struct RemoteProviderAvailabilityTests {
         }
     }
 
-    @Test(arguments: [false, true])
-    func remoteDisconnectUsesExactProviderAndOnlyClearsQuotaAfterSuccess(fails: Bool) async throws {
+    @Test(arguments: [false, true], [nil, "work"] as [String?])
+    func remoteDisconnectUsesExactProviderAndOnlyClearsQuotaAfterSuccess(fails: Bool, profile: String?) async throws {
         let client = ShareFailureClient()
         client.disconnectFails = fails
         let suite = "RemoteProviderAvailabilityTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var gateway = GatewayConnectionSettings()
-        gateway.mode = .remote
+        gateway.mode = .ssh
         let dock = DockModel(
             defaults: defaults, loadArchives: false, rpcClient: client, secondaryGatewaySettings: gateway)
+        defer { dock.shutdown() }
+        dock.profileScopeID = profile
         let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
         control.dockModel = dock
-        let profile = dock.profileScopeID
         control.hermesProviderRows = HermesProviderRow.rows(from: [
             "providers": [["slug": "opencode-go"], ["slug": "opencode-zen"]]
         ])
@@ -69,11 +70,38 @@ struct RemoteProviderAvailabilityTests {
         }
         #expect(client.disconnected)
         #expect(client.disconnectedSlug == "opencode-zen")
-        #expect(client.disconnectedProfile == HermesRemoteProviderService.profileName(profile))
+        #expect(client.disconnectKeys == ["profile", "session_id", "slug"])
+        #expect(client.disconnectProfile == HermesRemoteProviderService.profileName(profile))
+        #expect(client.disconnectSession == "credential-scope")
+        #expect(client.scopeProfile == HermesRemoteProviderService.profileName(profile))
+        #expect(client.closedScope == "credential-scope")
         #expect(!client.saved)
         #expect(client.profileReads == 0)
         #expect(control.reportedProviderQuotas == (fails ? snapshots : [snapshots[0]]))
         #expect((control.providerQuotaFreshness.checkedAt[snapshots[1].provider] != nil) == fails)
+    }
+
+    @Test(arguments: ["scope-owner", "profile-change"])
+    func sshDisconnectRefusesAnUnconfirmedSessionScope(reason: String) async throws {
+        let client = ShareFailureClient()
+        var gateway = GatewayConnectionSettings()
+        gateway.mode = .ssh
+        let dock = DockModel(loadArchives: false, rpcClient: client, secondaryGatewaySettings: gateway)
+        defer { dock.shutdown() }
+        dock.profileScopeID = "work"
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        control.dockModel = dock
+        let row = try #require(HermesProviderRow.rows(from: ["providers": [["slug": "openrouter"]]]).first)
+        let target = try #require(control.providerDisconnect(for: row))
+        if reason == "scope-owner" {
+            client.scopeOwnerOverride = "default"
+        } else {
+            client.duringScopeCreation = { dock.profileScopeID = "another-profile" }
+        }
+
+        await #expect(throws: (any Error).self) { try await control.disconnectHermesProvider(target) }
+        #expect(!client.disconnected)
+        #expect(client.closedScope == "credential-scope")
     }
 
     @Test func openRouterBalanceDisconnectMatchesTheSelectedProfile() {
@@ -367,7 +395,13 @@ private final class ShareFailureClient: HermesRPCClientProtocol {
     var saved = false
     var disconnected = false
     var disconnectedSlug: String?
-    var disconnectedProfile: String?
+    var disconnectKeys: Set<String> = []
+    var disconnectSession: String?
+    var disconnectProfile: String?
+    var scopeProfile: String?
+    var scopeOwnerOverride: String?
+    var duringScopeCreation: (() -> Void)?
+    var closedScope: String?
     var disconnectFails = false
     var catalogReads = 0
     var profileReads = 0
@@ -380,11 +414,26 @@ private final class ShareFailureClient: HermesRPCClientProtocol {
             return [:]
         }
         if method == HermesFeatureIDs.ID.modelDisconnect.rawValue {
+            let keys = Set(params.keys)
+            guard keys.isSubset(of: ["slug", "session_id"]) else { throw HermesGateway.GatewayError.malformedResponse }
             disconnected = true
             disconnectedSlug = params["slug"] as? String
-            disconnectedProfile = params["profile"] as? String
+            disconnectKeys = keys
+            disconnectSession = params["session_id"] as? String
+            disconnectProfile = params["profile"] as? String
             if disconnectFails { throw URLError(.cannotConnectToHost) }
-            return [:]
+            return ["slug": disconnectedSlug ?? "", "disconnected": true]
+        }
+        if method == HermesFeatureIDs.ID.sessionCreate.rawValue {
+            scopeProfile = params["profile"] as? String
+            duringScopeCreation?()
+            return [
+                "session_id": "credential-scope", "info": ["profile_name": scopeOwnerOverride ?? scopeProfile ?? ""],
+            ]
+        }
+        if method == HermesFeatureIDs.ID.sessionClose.rawValue {
+            closedScope = params["session_id"] as? String
+            return ["closed": true]
         }
         if method == HermesFeatureIDs.ID.profilesList.rawValue {
             profileReads += 1

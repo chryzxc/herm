@@ -414,10 +414,11 @@ extension ControlCenterModel {
         let profile = dockModel.profileScopeID
         let binding = clientBindingGeneration
         let identity = ObjectIdentifier(client)
-        if key == nil {
-            guard let confirmedDisconnect, !dockModel.profileScopeUnavailable,
-                confirmedDisconnect.client == identity, confirmedDisconnect.binding == binding,
-                confirmedDisconnect.profile == profile
+        func confirmDisconnectScope() throws {
+            guard let confirmedDisconnect, let current = self.dockModel, !current.profileScopeUnavailable,
+                confirmedDisconnect.client == ObjectIdentifier(current.quickWorkflowClient),
+                confirmedDisconnect.binding == clientBindingGeneration,
+                confirmedDisconnect.profile == current.profileScopeID
             else {
                 throw NSError(
                     domain: "HermesControl", code: 409,
@@ -425,22 +426,22 @@ extension ControlCenterModel {
                 )
             }
         }
-        var params: [String: Any] = key.map { ["slug": row.slug, "api_key": $0] } ?? ["slug": row.slug]
-        if !usesMacSources {
-            params["profile"] = HermesRemoteProviderService.profileName(profile)
-        } else if let profile {
-            params["profile"] = profile
+        let scopedProfile = usesMacSources ? profile : HermesRemoteProviderService.profileName(profile)
+        if let key {
+            var params: [String: Any] = ["slug": row.slug, "api_key": key]
+            if let scopedProfile { params["profile"] = scopedProfile }
+            _ = try await client.request(HermesFeatureIDs.ID.modelSaveKey.rawValue, params: params)
+        } else {
+            try confirmDisconnectScope()
+            try await HermesProviderDisconnectService.disconnect(
+                row.slug, profile: scopedProfile, client: client, beforeDisconnect: confirmDisconnectScope)
         }
-        _ = try await client.request(
-            (key == nil ? HermesFeatureIDs.ID.modelDisconnect : .modelSaveKey).rawValue,
-            params: params
-        )
         guard isCurrentClient(identity, bindingGeneration: binding), self.dockModel?.profileScopeID == profile else {
             throw NSError(
                 domain: "HermesControl", code: 409,
                 userInfo: [
                     NSLocalizedDescriptionKey:
-                        "The backend or profile changed while saving. Check the original profile."
+                        "The backend or profile changed during the action. Check the original profile."
                 ])
         }
         var failures: [String] = []

@@ -2,6 +2,72 @@ import CoreFoundation
 import Foundation
 
 @MainActor
+enum HermesProviderDisconnectService {
+    /// Bind the credential request to the verified profile and its temporary live session.
+    static func disconnect(
+        _ slug: String, profile: String?, client: HermesRPCClientProtocol, beforeDisconnect: () throws -> Void
+    ) async throws {
+        func remove(sessionID: String?) async throws {
+            try Task.checkCancellation()
+            try beforeDisconnect()
+            var params: [String: Any] = ["slug": slug]
+            // A reclaimed session must not make Hermes fall back to the connection profile.
+            if let profile { params["profile"] = profile }
+            if let sessionID { params["session_id"] = sessionID }
+            let result = try await client.request(HermesFeatureIDs.ID.modelDisconnect.rawValue, params: params)
+            guard result["disconnected"] as? Bool == true, result["slug"] as? String == slug else {
+                throw QuickDraftError.message(
+                    "Hermes did not confirm the disconnect. Check the provider before retrying.")
+            }
+        }
+
+        guard let profile else {
+            try await remove(sessionID: nil)
+            return
+        }
+
+        try await client.connect()
+        let gateway = client as? HermesGateway
+        let connection = gateway?.connectionIdentity
+        let scope = try await client.request(
+            HermesFeatureIDs.ID.sessionCreate.rawValue,
+            params: [
+                "profile": profile, "source": HermesFeatureIDs.sessionSource, "hidden": true,
+                "close_on_disconnect": true,
+            ])
+        guard let sessionID = scope["session_id"] as? String, !sessionID.isEmpty else {
+            throw HermesGateway.GatewayError.malformedResponse
+        }
+
+        func isCurrentConnection() -> Bool {
+            guard let gateway, let connection else { return true }
+            return gateway.isCurrentConnection(connection)
+        }
+
+        let result: Result<Void, Error>
+        do {
+            let info = scope["info"] as? [String: Any]
+            let owner = info?["profile_name"] as? String ?? scope["profile"] as? String
+            guard owner == profile, isCurrentConnection() else {
+                throw QuickDraftError.message(
+                    "Hermes could not confirm the selected profile. Reopen Disconnect to retry.")
+            }
+            try await remove(sessionID: sessionID)
+            result = .success(())
+        } catch {
+            result = .failure(error)
+        }
+
+        // A canceled UI task still owes the live connection cleanup. No prompt creates a stored chat.
+        await Task { @MainActor in
+            guard isCurrentConnection() else { return }
+            _ = try? await client.request(HermesFeatureIDs.ID.sessionClose.rawValue, params: ["session_id": sessionID])
+        }.value
+        try result.get()
+    }
+}
+
+@MainActor
 enum HermesRemoteProviderService {
     static let readerID = "remote-backend"
     static let balanceReaderID = "remote-openrouter-balance"

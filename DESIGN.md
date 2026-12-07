@@ -2697,7 +2697,8 @@ windows the actions wrap below the status.
 - **Disconnect.** Local providers offer Disconnect in Settings → Providers. A remote Quota
   card can also offer it when its reading identifies the selected profile and provider.
   The confirmation stays bound to its original profile and gateway. If either changes,
-  reopen the action. Herm's Mac-wide quota key has a separate removal action. Readings
+  reopen the action. Remote Disconnect uses a verified session for that profile and
+  does not open a conversation. Herm's Mac-wide quota key has a separate removal action. Readings
   backed by legacy external credentials are quota-only and offer no Hermes removal action.
 - **Overview.** One `dockCard` row with three measured figures: Most headroom
   (the provider whose tightest window has the most left), Needs attention
