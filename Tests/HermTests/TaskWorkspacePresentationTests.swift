@@ -34,8 +34,11 @@ struct TaskWorkspacePresentationTests {
             contentsOf: root.appendingPathComponent("Sources/Herm/ControlCenter/WorkspaceActivitySidebar+Tasks.swift"),
             encoding: .utf8)
         #expect(plan.contains("if line.isDone {"))
-        #expect(plan.contains("if assignableBots.isEmpty {"))
-        #expect(plan.contains("if !assignableBots.isEmpty, !isParked, let assignee = task.assignee"))
+        #expect(plan.contains("task: task, bots: assignableBots, isParked: isParked, showsGuidance: true"))
+        let options = try #require(plan.range(of: "struct TaskAssignmentOptions: View"))
+        let assignmentOptions = plan[options.upperBound...]
+        #expect(assignmentOptions.contains("if bots.isEmpty {"))
+        #expect(assignmentOptions.contains("if !bots.isEmpty, !isParked, let assignee = task.assignee"))
         #expect(plan.contains("assignableBots: !isPending(line.task)"))
         #expect(plan.contains("parkedTasks.contains(line.id) ? canStart(line.task) : canAssign(line.task)"))
         #expect(plan.contains("line.task.assignee == nil || $0.id == line.task.assignee"))
