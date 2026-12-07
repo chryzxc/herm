@@ -4426,6 +4426,9 @@ steering prompt's status sits in sentence case beside its timestamp. The prompt'
 40pt leading clearance is applied as an inset, so scrolling does not ask a
 horizontal stack to measure both a spacer and the message. Fenced
 code blocks carry a quiet header with the lowercase language and a Copy action.
+Long lines wrap at the conversation width, and the block grows vertically to show
+all of its text. Copy preserves the original line breaks. The block's fill,
+border, and divider follow the same window appearance as its text.
 User image attachments sit above the text bubble. Single images fit within 220pt
 in each dimension and retain their aspect ratio without transparent square padding;
 multiple images fill square grid tiles. History prepares thumbnails in the background as it loads images.

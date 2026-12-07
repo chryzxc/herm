@@ -121,34 +121,56 @@ import Testing
             })
     }
 
-    /// Moving the transcript marks nested scroll views for layout. Re-tiling
-    /// them when nothing they depend on changed was the largest scroll cost.
-    @Test func outerScrollTickDoesNotRetileCodeScrollView() throws {
-        let fixture = makeFixture(codeSource)
-        let codeScroll = try #require(
-            descendants(of: fixture.container, as: NativeMarkdownHorizontalScrollView.self).first)
-        let tiles = codeScroll.tileCount
+    @Test func fencedTextWrapsInsideTheBlockWhenResized() throws {
+        let body =
+            "Hello,\n\n" + String(repeating: "A sentence that needs room to wrap. ", count: 10)
+            + "\n" + String(repeating: "x", count: 100)
+        let fixture = makeFixture("```text\n\(body)\n```")
+        let document = fixture.container
+        #expect(descendants(of: document, as: NSScrollView.self).isEmpty)
 
-        for offset in stride(from: 4, through: 40, by: 4) {
-            fixture.scroll.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(offset)))
-            fixture.window.contentView?.layoutSubtreeIfNeeded()
-            fixture.window.displayIfNeeded()
+        let narrowHeight = document.measuredHeight(forWidth: 240)
+        #expect(narrowHeight > fixture.height)
+        for (width, height) in [(CGFloat(620), fixture.height), (240, narrowHeight)] {
+            document.frame = NSRect(x: 0, y: 0, width: width, height: height)
+            document.layoutSubtreeIfNeeded()
+            let text = try #require(descendants(of: document, as: NSTextView.self).first)
+            #expect(text.string == body)
+            let container = try #require(text.textContainer)
+            let layout = try #require(text.layoutManager)
+            layout.ensureLayout(for: container)
+            let used = layout.usedRect(for: container)
+            #expect(used.maxX <= text.bounds.width)
+            #expect(used.maxY <= text.bounds.height)
+            #expect(layout.firstUnlaidCharacterIndex() == text.textStorage?.length)
         }
-
-        #expect(codeScroll.tileCount == tiles)
     }
 
-    /// A real size change must still tile, or the scrollers go stale.
-    @Test func codeScrollViewStillTilesWhenResized() throws {
+    @Test func fencedBlockLayerColorsFollowItsEffectiveAppearance() throws {
+        let previousTheme = DockThemeRuntime.current
+        DockThemeRuntime.current = .clean
+        defer { DockThemeRuntime.current = previousTheme }
+
+        let light = try #require(NSAppearance(named: .aqua))
+        let dark = try #require(NSAppearance(named: .darkAqua))
         let fixture = makeFixture(codeSource)
-        let codeScroll = try #require(
-            descendants(of: fixture.container, as: NativeMarkdownHorizontalScrollView.self).first)
-        let tiles = codeScroll.tileCount
+        let code = try #require(descendants(of: fixture.container, as: NativeMarkdownCodeView.self).first)
+        fixture.window.appearance = dark
+        light.performAsCurrentDrawingAppearance {
+            code.update(code: "```text\nExample\n```", language: "text")
+        }
 
-        codeScroll.setFrameSize(NSSize(width: codeScroll.frame.width - 40, height: codeScroll.frame.height))
-        codeScroll.layoutSubtreeIfNeeded()
-
-        #expect(codeScroll.tileCount > tiles)
+        let darkFill = try #require(code.layer?.backgroundColor)
+        dark.performAsCurrentDrawingAppearance {
+            #expect(darkFill == NativeMarkdownPalette().surface.cgColor)
+            #expect(code.layer?.borderColor == NativeMarkdownPalette().border.cgColor)
+            fixture.window.appearance = light
+        }
+        light.performAsCurrentDrawingAppearance {
+            #expect(code.layer?.backgroundColor == NativeMarkdownPalette().surface.cgColor)
+            #expect(code.layer?.borderColor == NativeMarkdownPalette().border.cgColor)
+        }
+        #expect(code.layer?.backgroundColor != darkFill)
     }
 
     @Test func copyButtonCopiesAndShowsConfirmationUntilCleared() {

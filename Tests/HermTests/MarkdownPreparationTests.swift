@@ -49,26 +49,23 @@ struct MarkdownPreparationTests {
         }
     }
 
-    @Test func largeCodePreparationKeepsExactDimensionsAcrossRemount() {
+    @Test func largeCodePreparationMatchesForegroundHeightAtWrappedWidth() {
         let source = "```swift\n" + String(repeating: "let value = 42 // a complete line\n", count: 6_000) + "```"
         let reference = NativeMarkdownCodeView()
         reference.update(code: source, language: "swift")
         let incremental = NativeMarkdownCodeView()
-        incremental.update(code: source, language: "swift", deferMeasurement: true)
-        incremental.beginIncrementalLayout()
+        incremental.update(code: source, language: "swift")
+        incremental.beginIncrementalLayout(forWidth: 200)
         var offset = 0
         var slices = 0
         while offset < incremental.incrementalTextLength {
             offset = incremental.advanceIncrementalLayout(from: offset)
             slices += 1
         }
-        incremental.finishIncrementalLayout()
+        let height = incremental.finishIncrementalLayout(forWidth: 200)
         #expect(slices > 1)
-        #expect(incremental.contentSize == reference.contentSize)
-        #expect(incremental.measuredHeight(forWidth: 640) == reference.measuredHeight(forWidth: 640))
-        let remounted = NativeMarkdownCodeView()
-        remounted.update(code: source, language: "swift", preparedSize: incremental.contentSize)
-        #expect(remounted.contentSize == reference.contentSize)
+        #expect(height == reference.measuredHeight(forWidth: 200))
+        #expect(height > reference.measuredHeight(forWidth: 640))
     }
 
     @Test func incrementalTextLayoutMatchesFullTextKitMeasurement() {
@@ -88,7 +85,7 @@ struct MarkdownPreparationTests {
         #expect(measured.height == expected)
     }
 
-    @Test func adjacentLargeCodeBecomesReadyWithExactCachedDimensions() async throws {
+    @Test func adjacentLargeCodeBecomesReadyWithExactCachedHeight() async throws {
         _ = NSApplication.shared
         NativeMarkdownCompletedHeightCache.removeAll()
         let window = NSWindow(
@@ -125,10 +122,8 @@ struct MarkdownPreparationTests {
             MarkdownRenderDocumentCache.cached(source: source, key: MarkdownMessageView.renderKey(for: source)))
         let section = try #require(document.sections.first)
         let key = NativeMarkdownDocumentContainerView.measurementKey(for: section, context: context)
-        let measuredSize = try #require(NativeMarkdownCompletedHeightCache.codeSize(for: key))
         let reference = NativeMarkdownCodeView()
         reference.update(code: source, language: "swift")
-        #expect(measuredSize == reference.contentSize)
         #expect(NativeMarkdownCompletedHeightCache.height(for: key) == reference.measuredHeight(forWidth: 620))
         controller.preparedPage = try #require(prefetch.preparedPage)
         NativeMarkdownCompletedHeightCache.removeAll()
@@ -367,15 +362,19 @@ struct MarkdownPreparationTests {
         #expect(height == reference.measuredHeight(forWidth: context.width))
     }
 
-    @Test func completedCodeHeightIsReusedAtDifferentWidths() {
+    @Test func completedCodeHeightIsCachedForEachWidth() {
         NativeMarkdownCompletedHeightCache.removeAll()
         let source = "```swift\nlet value = \(UUID().uuidString)\n```"
         let key = MarkdownMessageView.renderKey(for: source)
         let container = NativeMarkdownDocumentContainerView()
         container.apply(document: MarkdownRenderDocumentBuilder.build(source: source, key: key))
-        let height = container.measuredHeight(forWidth: 640)
+        let wideHeight = container.measuredHeight(forWidth: 640)
+        let narrowHeight = container.measuredHeight(forWidth: 320)
+        #expect(narrowHeight > wideHeight)
+
         let count = container.sectionMeasurementCount
-        #expect(container.measuredHeight(forWidth: 320) == height)
+        #expect(container.measuredHeight(forWidth: 640) == wideHeight)
+        #expect(container.measuredHeight(forWidth: 320) == narrowHeight)
         #expect(container.sectionMeasurementCount == count)
     }
     @Test func idleMeasurementPopulatesTheExactCompletedHeightCache() throws {

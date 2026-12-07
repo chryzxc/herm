@@ -147,17 +147,16 @@ final class ConversationMarkdownPrefetch {
                 if case .code(let language) = section.kind {
                     let code = measurers.code
                     code.update(
-                        code: section.source, language: language, bodySize: context.bodySize, deferMeasurement: true)
-                    code.beginIncrementalLayout()
+                        code: section.source, language: language, bodySize: context.bodySize)
+                    code.beginIncrementalLayout(forWidth: context.width)
                     var offset = 0
                     while offset < code.incrementalTextLength {
                         guard await resumePreparation() else { return nil }
                         offset = code.advanceIncrementalLayout(from: offset)
                     }
-                    code.finishIncrementalLayout()
+                    let height = code.finishIncrementalLayout(forWidth: context.width)
                     guard controller.markdownMeasurementContext == context, currentStyle() else { break }
-                    NativeMarkdownCompletedHeightCache.store(
-                        code.measuredHeight(forWidth: context.width), for: measurement, codeSize: code.contentSize)
+                    NativeMarkdownCompletedHeightCache.store(height, for: measurement)
                 } else {
                     let text = measurers.text
                     text.update(
@@ -447,17 +446,16 @@ final class ConversationMarkdownPrefetch {
             let codeMeasurer = measurers.code
             if job.offset == nil {
                 codeMeasurer.update(
-                    code: section.source, language: language, bodySize: context.bodySize, deferMeasurement: true)
-                codeMeasurer.beginIncrementalLayout()
+                    code: section.source, language: language, bodySize: context.bodySize)
+                codeMeasurer.beginIncrementalLayout(forWidth: context.width)
             }
             let offset = codeMeasurer.advanceIncrementalLayout(from: job.offset ?? 0)
             job.offset = offset
             if offset >= codeMeasurer.incrementalTextLength {
-                codeMeasurer.finishIncrementalLayout()
-                let height = codeMeasurer.measuredHeight(forWidth: context.width)
-                NativeMarkdownCompletedHeightCache.store(height, for: key, codeSize: codeMeasurer.contentSize)
+                let height = codeMeasurer.finishIncrementalLayout(forWidth: context.width)
+                NativeMarkdownCompletedHeightCache.store(height, for: key)
                 if isRequested(job.input) {
-                    requestedMeasurements[key] = .init(height: height, codeSize: codeMeasurer.contentSize)
+                    requestedMeasurements[key] = .init(height: height)
                 }
                 job.index += 1
                 job.offset = nil
@@ -476,7 +474,7 @@ final class ConversationMarkdownPrefetch {
                 let size = textMeasurer.finishIncrementalLayout(forWidth: context.width)
                 NativeMarkdownCompletedHeightCache.store(size.height, for: key)
                 if isRequested(job.input) {
-                    requestedMeasurements[key] = .init(height: size.height, codeSize: nil)
+                    requestedMeasurements[key] = .init(height: size.height)
                 }
                 job.index += 1
                 job.offset = nil

@@ -21,7 +21,6 @@ enum NativeMarkdownCompletedHeightCache {
     }
     struct Measurement {
         let height: CGFloat
-        let codeSize: NSSize?
     }
     private final class MeasurementBox {
         let value: Measurement
@@ -45,12 +44,11 @@ enum NativeMarkdownCompletedHeightCache {
         return value.value
     }
     static func height(for key: Key) -> CGFloat? { measurement(for: key)?.height }
-    static func codeSize(for key: Key) -> NSSize? { cache.object(forKey: Box(key))?.value.codeSize }
 
-    static func store(_ height: CGFloat, for key: Key, codeSize: NSSize? = nil) {
+    static func store(_ height: CGFloat, for key: Key) {
         guard height.isFinite, height >= 0, key.width.isFinite else { return }
         cache.setObject(
-            MeasurementBox(Measurement(height: height, codeSize: codeSize)),
+            MeasurementBox(Measurement(height: height)),
             forKey: Box(key), cost: key.source.utf8.count + 128)
     }
     static func removeAll() {
