@@ -51,6 +51,7 @@ final class WorkspaceStatusModel: ObservableObject {
     private let preferences: StatusBarPreferences
     private weak var edge: EdgeNotchState?
     private weak var model: DockModel?
+    private weak var control: ControlCenterModel?
 
     init(preferences: StatusBarPreferences = .shared, now: @escaping () -> Date = Date.init) {
         self.preferences = preferences
@@ -66,6 +67,22 @@ final class WorkspaceStatusModel: ObservableObject {
         clock = nil
         self.edge = edge
         self.model = model
+        self.control = control
+        let sources = control.taskSuggestionSources
+        Publishers.MergeMany([
+            control.$globalKanbanTasks.map { _ in () }.eraseToAnyPublisher(),
+            control.$globalKanbanIsCurrent.map { _ in () }.eraseToAnyPublisher(),
+            control.taskLinks.$parks.map { _ in () }.eraseToAnyPublisher(),
+            control.taskLinks.$failures.map { _ in () }.eraseToAnyPublisher(),
+            sources.$items.map { _ in () }.eraseToAnyPublisher(),
+            sources.$state.map { _ in () }.eraseToAnyPublisher(),
+            sources.$providers.map { _ in () }.eraseToAnyPublisher(),
+            NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in () }
+                .eraseToAnyPublisher(),
+        ])
+        .debounce(for: .milliseconds(150), scheduler: DispatchQueue.main)
+        .sink { [weak self] _ in self?.updateTaskSummary() }
+        .store(in: &subscriptions)
         model.$status.map { $0 == .offline }.removeDuplicates()
             .sink { [weak self] in self?.update(\.isOffline, $0) }.store(in: &subscriptions)
         edge.$tasks.sink { [weak self] in self?.observe($0) }
@@ -199,6 +216,66 @@ final class WorkspaceStatusModel: ObservableObject {
     private func update<Value>(_ path: WritableKeyPath<StatusBarInput, Value>, _ value: Value) {
         input[keyPath: path] = value
         rebuild()
+    }
+
+    func monitorTasks() async {
+        while !Task.isCancelled {
+            if let control {
+                control.refreshGlobalKanban(trigger: .background)
+                if let scope = taskSourceScope(for: control) {
+                    let sources = control.taskSuggestionSources
+                    sources.updateScope(scope)
+                    sources.refreshProviders(force: false)
+                    sources.refreshIfStale(resolve: { [weak control] path in
+                        await control?.projectGitHubRemote(path: path)
+                    })
+                }
+                updateTaskSummary()
+            }
+            do { try await Task.sleep(for: .seconds(300)) } catch { return }
+        }
+    }
+
+    private func taskSourceScope(for control: ControlCenterModel) -> TaskSourceModel.Scope? {
+        guard let gateway = model?.gatewaySettings else { return nil }
+        let disabled = UserDefaults.standard.string(forKey: TaskSourcePreferences.storageKey(for: gateway)) ?? ""
+        return .local(
+            control: control, gateway: gateway,
+            githubEnabled: !TaskSourcePreferences.disabled(from: disabled).contains(.github))
+    }
+
+    private func updateTaskSummary() {
+        guard preferences.isEnabled, preferences.isOn(.taskSummary), let control else { return }
+        var counts = TaskStatusCounts()
+        let tasks = control.globalKanbanTasks
+        if control.globalKanbanIsCurrent {
+            let parked = Set(control.taskLinks.parks.keys).subtracting(control.taskLinks.failures)
+            counts.needsYou = tasks.count {
+                !parked.contains($0.taskIdentity) && TaskWorkspacePresentation.includes($0, in: .inbox)
+            }
+        }
+        let sources = control.taskSuggestionSources
+        if let scope = taskSourceScope(for: control), scope == sources.scope, let gateway = model?.gatewaySettings {
+            let states =
+                (scope.githubEnabled ? [sources.state] : []) + sources.providers.values.filter(\.connected).map(\.state)
+            let items = TaskSourcePresentation.merge([sources.items, sources.externalItems])
+            if states.contains(.loaded) || !items.isEmpty {
+                let hidden = UserDefaults.standard.string(forKey: TaskSuggestionMemory.hiddenKey(for: gateway)) ?? ""
+                counts.toPlan =
+                    TaskSourcePresentation.suggestions(
+                        items, in: .everything, projectByRepository: sources.projectByRepository,
+                        planned: TaskSourcePresentation.plannedTasks(tasks),
+                        hidden: TaskSuggestionMemory.hidden(from: hidden)
+                    ).visible.count
+            }
+            counts.sourcesStale =
+                states.contains {
+                    if case .failed = $0 { return true }
+                    return false
+                }
+                || sources.providers.values.contains(where: \.requiresKeychainAccess)
+        }
+        if counts != input.taskSummary { update(\.taskSummary, counts) }
     }
 
     private func observe(_ tasks: [EdgeNotchTask]) {

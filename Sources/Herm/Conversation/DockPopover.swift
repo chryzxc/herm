@@ -178,6 +178,8 @@ struct DockPopover: View {
     @ObservedObject var gatewayWorkspaces = GatewayWorkspaces.shared
     @State var gatewaySessionSelection: GatewaySessionReference?
     @State var groupedGatewayID: String?
+    @State var taskGatewayID: String?
+    @State var taskGatewayInitialScope: TaskScope = .all
     @State var botListGatewayID: String?
     @State var gatewayPageSelection: String?
 
@@ -362,6 +364,7 @@ struct DockPopover: View {
                     self.gatewayPageSelection = nil
                 }
                 if let groupedGatewayID, !enabledIDs.contains(groupedGatewayID) { self.groupedGatewayID = nil }
+                if let taskGatewayID, !enabledIDs.contains(taskGatewayID) { self.taskGatewayID = nil }
                 if let botListGatewayID, !enabledIDs.contains(botListGatewayID) { self.botListGatewayID = nil }
             }
             .onReceive(ConversationWindowStore.shared.$detachedSessionIDs) { detached in

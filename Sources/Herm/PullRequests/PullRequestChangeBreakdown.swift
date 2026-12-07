@@ -153,6 +153,18 @@ struct PullRequestChangeBreakdownView: View {
     }
 }
 
+extension PullRequestRecord.CheckStatus {
+    var progressIcon: Ph? {
+        switch self {
+        case .pending: .circleNotch
+        case .failure: .xCircle
+        case .success: .checkCircle
+        case .neutral: .minusCircle
+        case .empty, .unknown: nil
+        }
+    }
+}
+
 extension PullRequestRecord {
     var statusIconState: DockStatusIconState {
         if mergedAt != nil { return .merged }

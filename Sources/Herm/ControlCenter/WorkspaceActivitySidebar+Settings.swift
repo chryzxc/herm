@@ -1056,7 +1056,7 @@ extension WorkspaceActivitySidebar {
                 SettingsPreferenceRow(
                     title: "Name new sessions with Apple Intelligence",
                     detail: OnDeviceAssist.isAvailable
-                        ? "Apple Intelligence is available on this Mac. After the first reply, a session Hermes left untitled gets a short title from Apple's on-device model, using only that first message and reply. The title is saved to Hermes so other apps show it too. Nothing is sent to Apple."
+                        ? "After the first reply, Apple Intelligence can name an untitled chat or replace an automatic title that just describes a slash command. It names the topic using the first request and reply on this Mac. The title is saved to Hermes so other apps show it too. Nothing is sent to Apple."
                         : "Unavailable. Needs macOS 26 or later on a Mac with Apple Intelligence turned on in System Settings."
                 ) {
                     settingsSwitch(isOn: $namesSessionsOnDevice)

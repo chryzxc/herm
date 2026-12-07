@@ -110,7 +110,16 @@ enum ArtifactFileIcon {
 
     /// Fixed-size icon for inline text, or nil when `text` isn't a file.
     static func inlineImage(forPath text: String, size: CGFloat) -> NSImage? {
-        guard let key = mappedName(forPath: text), let base = image(named: key) else { return nil }
+        guard let key = mappedName(forPath: text) else { return nil }
+        return inlineImage(named: key, size: size)
+    }
+
+    static func inlineImage(forFileName fileName: String, size: CGFloat) -> NSImage? {
+        inlineImage(named: name(for: fileName), size: size)
+    }
+
+    private static func inlineImage(named key: String, size: CGFloat) -> NSImage? {
+        guard let base = image(named: key) else { return nil }
         let cacheKey = "\(key)@\(size)" as NSString
         if let cached = cache.object(forKey: cacheKey) { return cached }
         guard let sized = base.copy() as? NSImage else { return nil }

@@ -1354,11 +1354,17 @@ struct QuotaWindowCell: View {
                     "Estimated from the average consumption so far this cycle; the provider does not report a depletion time."
                 )
             }
-            if let daily = QuotaForecasting.dailyAllowance(for: window, now: now) {
-                insight("\(daily)% available today", color: .dockSecondaryText)
-                    .help(
-                        "Even-use budget through today, including unused days carried forward. The marker shows where it ends."
-                    )
+            if let daily = QuotaForecasting.dailyBudgetBalance(for: window, now: now) {
+                let exceeded = daily < 0
+                let amount = Int(abs(daily))
+                let overage = amount == 0 ? "Less than 1%" : "\(amount)%"
+                insight(
+                    exceeded ? "\(overage) over today's budget" : "\(amount)% available today",
+                    color: exceeded ? .dockWarning : .dockSecondaryText
+                )
+                .help(
+                    "Even-use budget through today, including unused days carried forward. The marker shows where it ends."
+                )
             } else if let delta = QuotaWorkspacePresentation.paceDelta(for: window, now: now), abs(delta) >= 3 {
                 insight(
                     delta < 0

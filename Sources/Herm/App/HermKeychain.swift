@@ -8,8 +8,8 @@ enum HermKeychain {
         try await perform { try replaceHelperTrust(serviceItems(service), label: service) }
     }
 
-    static func read(service: String, account: String) async throws -> String? {
-        try await perform {
+    static func read(service: String, account: String, allowInteraction: Bool = true) async throws -> String? {
+        try await perform(allowInteraction: allowInteraction) {
             var query = item(service: service, account: account)
             query[kSecReturnData as String] = true
             query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -25,8 +25,8 @@ enum HermKeychain {
         }
     }
 
-    static func write(service: String, account: String, value: String) async throws {
-        try await perform {
+    static func write(service: String, account: String, value: String, allowInteraction: Bool = true) async throws {
+        try await perform(allowInteraction: allowInteraction) {
             let query = item(service: service, account: account)
             let attributes: [String: Any] = [
                 kSecValueData as String: Data(value.utf8), kSecAttrAccess as String: try access(service),
@@ -109,11 +109,30 @@ enum HermKeychain {
         }
     }
 
+    static func requiresUserAccess(_ error: Error) -> Bool {
+        let error = error as NSError
+        return error.domain == NSOSStatusErrorDomain
+            && [errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled].contains(
+                OSStatus(clamping: error.code))
+    }
+
     private static func perform<Value: Sendable>(
+        allowInteraction: Bool = true,
         _ operation: @escaping @Sendable () throws -> Value
     ) async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
-            queue.async { continuation.resume(with: Result(catching: operation)) }
+            queue.async {
+                continuation.resume(
+                    with: Result {
+                        guard !allowInteraction else { return try operation() }
+                        // These legacy login-keychain ACLs use process-wide interaction policy.
+                        var previous: DarwinBoolean = false
+                        try check(SecKeychainGetUserInteractionAllowed(&previous))
+                        try check(SecKeychainSetUserInteractionAllowed(false))
+                        defer { _ = SecKeychainSetUserInteractionAllowed(previous.boolValue) }
+                        return try operation()
+                    })
+            }
         }
     }
 }

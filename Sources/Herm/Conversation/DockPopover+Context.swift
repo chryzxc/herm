@@ -315,7 +315,9 @@ extension DockPopover {
     }
 
     /// Starts a chat with the selected bot from the sidebar or title picker.
-    func startNewConversation() {
+    func startNewConversation() { startNewConversation(prepare: { _ in }) }
+
+    private func startNewConversation(prepare: @escaping (DockModel) -> Void) {
         leaveIntegrations {
             gatewayPageSelection = nil
             pendingIssueChatInsets = false
@@ -325,6 +327,7 @@ extension DockPopover {
             inspectorScope = .session
             sessionPanes.focusWorkspaceConversation()
             workspaceModel.newChat()
+            prepare(workspaceModel)
             workspaceModel.requestComposerFocus()
         }
     }
@@ -525,18 +528,30 @@ extension DockPopover {
     var fullscreenGlobalControlSurface: some View {
         let sources = gatewayReportSources
         let hasKanbanFilter = fullscreenGlobalTab == .kanban && sources.count > 1
-        let selectedID = sources.first { $0.id == groupedGatewayID }?.id
+        let hasTasksFilter = fullscreenGlobalTab == .tasks && sources.count > 1
+        let groupedSelection = hasTasksFilter ? $taskGatewayID : $groupedGatewayID
+        let selectedID = sources.first { $0.id == groupedSelection.wrappedValue }?.id
         let gateway =
-            hasKanbanFilter
+            hasKanbanFilter || hasTasksFilter
             ? selectedID.flatMap(gatewayWorkspaces.workspace)
             : (fullscreenGlobalTab.usesGatewayScope && fullscreenGlobalTab != .bots ? selectedGatewayWorkspace : nil)
         let picker =
-            hasKanbanFilter
+            hasKanbanFilter || hasTasksFilter
             ? GatewayPagePicker(
                 options: [.all] + sources.map(\.option),
-                selection: Binding(get: { selectedID }, set: { groupedGatewayID = $0 }))
+                selection: Binding(
+                    get: { selectedID },
+                    set: { id in
+                        if hasTasksFilter {
+                            taskGatewayInitialScope = .all
+                            panelPresentation.needsYouVisit = nil
+                        }
+                        groupedSelection.wrappedValue = id
+                    }))
             : gatewayPagePicker
-        return gatewayControlSurface(gateway, picker: picker, combinedKanban: hasKanbanFilter && selectedID == nil)
+        return gatewayControlSurface(
+            gateway, picker: picker, combinedKanban: hasKanbanFilter && selectedID == nil,
+            combinedTasks: hasTasksFilter && selectedID == nil)
     }
 
     private var botRosterSources: [BotRosterSource] {
@@ -584,7 +599,7 @@ extension DockPopover {
     }
 
     private func gatewayControlSurface(
-        _ gateway: SecondaryGatewayWorkspace?, picker: GatewayPagePicker?, combinedKanban: Bool
+        _ gateway: SecondaryGatewayWorkspace?, picker: GatewayPagePicker?, combinedKanban: Bool, combinedTasks: Bool
     ) -> some View {
         WorkspaceActivitySidebar(
             model: gateway?.model ?? workspaceModel,
@@ -636,6 +651,7 @@ extension DockPopover {
             showsHeader: false,
             showsModePicker: false,
             initialMode: fullscreenGlobalTab,
+            initialTaskScope: fullscreenGlobalTab == .tasks ? taskGatewayInitialScope : .all,
             needsYouVisit: panelPresentation.needsYouVisit,
             agentUpdateService: agentUpdateService,
             integrationsWorkspace: sessionNavNavigation.integrations(
@@ -651,12 +667,29 @@ extension DockPopover {
             gatewayPicker: fullscreenGlobalTab.usesGatewayScope ? picker : nil,
             reportSources: gatewayReportSources,
             combinedKanban: combinedKanban,
+            combinedTasks: combinedTasks,
             onOpenGatewayTask: { source, task in
-                groupedGatewayID = source.id
-                source.control.revealKanbanTask(task)
+                if combinedTasks {
+                    taskGatewayInitialScope = .all
+                    taskGatewayID = source.id
+                    source.control.requestedKanbanTask = task
+                } else {
+                    groupedGatewayID = source.id
+                    source.control.revealKanbanTask(task)
+                }
+            },
+            onOpenGatewayTaskScope: { source, scope in
+                guard !scope.isToPlan || source.control.usesMacSources,
+                    gatewayReportSources.contains(where: { $0.id == source.id && $0.control === source.control })
+                else { return }
+                panelPresentation.needsYouVisit = nil
+                taskGatewayInitialScope = scope
+                taskGatewayID = source.id
             }
         )
         .id(KanbanSurfaceIdentity(model: ObjectIdentifier(gateway?.control ?? controlCenter), combined: combinedKanban))
+        .id(combinedTasks)
+        .environment(\.openGitHubItem, openGitHubReference)
         .transformEnvironment(\.chatContextRouter) {
             if let gateway { $0 = chatContextRouter.scope(to: gateway, model: gateway.activeConversation) }
         }
@@ -678,12 +711,71 @@ extension DockPopover {
     var desktopPluginHost: DesktopPluginBridge.Host { desktopPluginHost(for: workspaceModel) }
 
     /// Bind the bridge to the model that owns the rendered surface.
-    private func desktopPluginHost(for conversation: DockModel) -> DesktopPluginBridge.Host {
-        DesktopPluginBridge.Host(client: conversation.controlRPCClient, events: conversation.eventRouter) { id in
-            guard workspaceModel.sessions.contains(where: { $0.id == id }) else { return false }
-            navigate(to: NavigationDestination(surface: .conversation, tab: nil, sessionID: id))
-            return true
-        }
+    private func desktopPluginHost(for conversation: DockModel, inPane: Bool = false) -> DesktopPluginBridge.Host {
+        let windows = ConversationWindowStore.shared
+        let client = conversation.controlRPCClient
+        var openedChat: QuickDestination?
+        return DesktopPluginBridge.Host(
+            client: client, events: conversation.eventRouter,
+            openSession: { id, profile in
+                let currentProfile = inPane ? conversation.sessionProfileID : conversation.profileScopeID
+                let owner = DockModel.normalizedProfileID(profile) ?? currentProfile ?? "default"
+                if inPane, conversation.navigationSessionID == id,
+                    (conversation.sessionProfileID ?? "default") == owner
+                {
+                    openedChat = nil
+                    return true
+                }
+                let session: HermesSession?
+                if let listed = workspaceModel.sessions.first(where: {
+                    $0.id == id && ($0.profileID ?? "default") == owner
+                }) {
+                    session = listed
+                } else {
+                    session = try await HermesControlRPC(client: client).storedSessionDetail(id: id, profileID: owner)
+                }
+                guard let session else { return false }
+                let target = QuickDestination(profileID: owner, sessionID: id, title: session.displayTitle)
+                // Navigating the main workspace would tear down the plugin before it can stage its draft.
+                windows.open(target)
+                guard let window = windows.window(for: target) else { return false }
+                openedChat = target
+                _ = await window.attachmentModel?.sessionResumeTask?.value
+                return true
+            },
+            composer: { id, action in
+                let window = openedChat.flatMap { windows.window(for: $0) }
+                let openedModel = window?.attachmentModel
+                let target: DockModel
+                if let openedChat, let openedModel, openedModel.navigationSessionID == openedChat.sessionID,
+                    (openedModel.sessionProfileID ?? "default") == openedChat.profileID,
+                    id == nil || id == openedChat.sessionID || id == openedModel.sessionID
+                {
+                    target = openedModel
+                } else if inPane, conversation.navigationSessionID != nil,
+                    (id == nil && openedChat == nil) || id == conversation.navigationSessionID
+                        || id == conversation.sessionID
+                {
+                    target = conversation
+                } else {
+                    return false
+                }
+                guard target.sessionActionsReady, !target.isRestoringSession else { return false }
+                if case .insertBlock(let text) = action {
+                    target.draft += (target.draft.isEmpty ? "" : "\n\n") + text
+                }
+                target.requestComposerFocus()
+                return true
+            },
+            stageNewChatDraft: { text in
+                guard !inPane, case .plugin = fullscreenSurface, workspaceModel.sharesMacWorkspace,
+                    ComposerSlashCommand(text) == nil
+                else {
+                    return false
+                }
+                startNewConversation { $0.stageDraft(text) }
+                return true
+            })
     }
 
     var fullscreenGlobalSurface: some View {
@@ -753,6 +845,8 @@ extension DockPopover {
                     OpenURLAction { url in
                         if let reference = GitHubMarkdownLink.reference(for: url) {
                             openGitHubReference(reference)
+                        } else if url.isFileURL {
+                            ExternalOpen.reveal([url])
                         } else {
                             ExternalOpen.open(url)
                         }
@@ -776,7 +870,7 @@ extension DockPopover {
     }
 
     func openMarkdownURL(_ url: URL, in conversation: DockModel) -> OpenURLAction.Result {
-        if url.isFileURL, !conversation.sharesMacWorkspace {
+        if url.isFileURL {
             SessionMessageTabs.shared.open(.file(url), in: WorkspaceIdentity.session(conversation))
             ensureInspectorPanelVisible()
             return .handled
@@ -920,15 +1014,8 @@ extension DockPopover {
     @ViewBuilder
     func toolbarIdentity(style: DockThemePalette) -> some View {
         if fullscreenSurface == .bots, let bot = botMode.botsByID[model.activeBotProfileID ?? ""] {
-            HStack(spacing: 8) {
-                // Like group headers, animate the expression without moving the toolbar avatar.
-                BotAvatarView(bot: bot, imageData: botMode.avatarImages[bot.id], size: 30, statusMotion: false)
-                Text(bot.name)
-                    .dockFont(.navigation, weight: .semibold)
-                    .foregroundStyle(style.primaryText)
-                    .lineLimit(1)
-            }
-            .dockPadding(.horizontal, 8)
+            BotChatToolbarIdentity(bot: bot, imageData: botMode.avatarImages[bot.id], style: style)
+                .dockPadding(.horizontal, 8)
         } else {
             sessionIdentity(style: style)
         }
@@ -1123,6 +1210,7 @@ extension DockPopover {
                             onOpenRosterSession: openRosterSession,
                             reportSources: gatewayReportSources
                         )
+                        .environment(\.openGitHubItem, openGitHubReference)
                     case .session:
                         sessionInspector()
                     case .artifacts:
@@ -1606,7 +1694,7 @@ extension DockPopover {
             tabRequest: $sessionInspectorTabRequest,
             conversationPanes: panes ?? sessionPanes,
             desktopPluginHost: gateway == nil && conversation.sharesMacWorkspace
-                ? desktopPluginHost(for: conversation) : nil,
+                ? desktopPluginHost(for: conversation, inPane: true) : nil,
             workspaceSections: sections,
             workspaceContent: inspectorWorkspaceTab,
             onWorkspaceSection: { if !talkPanel && usesWorkspaceFeatures { showInspectorWorkspaceSection($0) } },

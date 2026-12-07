@@ -263,6 +263,36 @@ struct RichDocument: Equatable, Sendable {
             return true
         }
     }
+
+    /// Written chat keeps generated cards and diagrams as readable Markdown, but frames inline widgets.
+    var inlinePreviewDocument: Self? {
+        guard
+            segments.contains(where: {
+                if case .preview = $0 { return true }
+                return false
+            })
+        else { return nil }
+        var result: [Segment] = []
+        var prose: [Segment] = []
+        func flush() {
+            if !prose.isEmpty {
+                let text = Self(segments: prose).plainText.trimmingCharacters(in: .newlines)
+                if !text.isEmpty { result.append(.markdown(text)) }
+                prose.removeAll()
+            }
+        }
+        for segment in segments {
+            if case .preview = segment {
+                flush()
+                result.append(segment)
+            } else {
+                prose.append(segment)
+            }
+        }
+        flush()
+        return Self(segments: result)
+    }
+
     var plainText: String {
         segments.compactMap { segment in
             switch segment {

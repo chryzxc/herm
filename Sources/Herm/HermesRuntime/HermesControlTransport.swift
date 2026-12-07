@@ -310,15 +310,18 @@ final class HermesControlRPC {
         return try HermesGatewayFileRoutes.textPreview(await client.fetchHTTP(route))
     }
 
-    /// Callers compare the returned ID and owner; older servers may resolve prefixes or titles.
-    func taskReviewSession(id: String, profileID: String) async throws -> [String: Any] {
+    /// Unlike the session list, this can resolve a chat that was just created or promoted.
+    func storedSessionDetail(id: String, profileID: String) async throws -> HermesSession? {
         let allowed = CharacterSet(charactersIn: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_")
         guard !id.isEmpty, id.unicodeScalars.allSatisfy(allowed.contains),
             var path = URLComponents(string: "/api/sessions/\(id)")
         else { throw HermesCLIError.invalidArgument }
         path.queryItems = [URLQueryItem(name: "profile", value: profileID)]
         guard let url = path.string else { throw HermesCLIError.invalidArgument }
-        return try await client.fetchHTTP(url)
+        let row = try await client.fetchHTTP(url)
+        // The endpoint also accepts titles and prefixes. A plugin open is an exact address.
+        guard row["id"] as? String == id, row["profile"] as? String == profileID else { return nil }
+        return DockModel.parseSession(row, profileID: profileID)
     }
     func sessions(limit: Int = 50, profileID: String? = nil) async throws -> [String: Any] {
         try await client.request(

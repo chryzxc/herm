@@ -17,6 +17,7 @@ struct SessionInspectorTabItem: Identifiable {
     var sessionID: String?
     /// Set for a tab that shows one file; a known file type replaces `icon` with its type icon.
     var fileName: String?
+    var pluginCodicon: String?
 }
 
 struct SessionInspectorTabDrag: Codable, Transferable {
@@ -139,8 +140,8 @@ struct SessionInspectorTab: View {
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
                     .frame(width: 12, height: 12).accessibilityHidden(true)
             } else {
-                DockIcon(
-                    tab.icon, size: 12, weight: tab.isSelected ? .fill : .regular,
+                DesktopPluginTabIcon(
+                    codicon: tab.pluginCodicon, fallback: tab.icon, size: 12, weight: tab.isSelected ? .fill : .regular,
                     color: tab.isSelected ? .dockPrimaryText : .dockSecondaryText)
             }
             if showsTitle {

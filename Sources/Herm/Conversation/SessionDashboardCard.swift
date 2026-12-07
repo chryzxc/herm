@@ -158,7 +158,8 @@ struct SessionDashboardCard: View, Equatable {
                     .accessibilityElement(children: .combine)
                 }
                 if let project = row.project {
-                    DockIconLabel(project, icon: .folder).lineLimit(1)
+                    DockIconLabel(project, icon: .folder, iconColor: DockAccentColor.identity(for: project).color)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }

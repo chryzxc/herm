@@ -48,9 +48,10 @@ struct PullRequestRowView: View {
                         .dockFont(.metadata)
                         .foregroundStyle(pullRequest.readinessColor)
                         .dockPill(tint: pullRequest.readinessColor)
-                    if let progress = pullRequest.checkProgress {
+                    if let progress = pullRequest.checkProgress, let icon = pullRequest.checkStatus.progressIcon {
                         HStack(spacing: 4) {
-                            DockIcon(.checkCircle, size: 12, color: pullRequest.checkColor)
+                            DockIcon(icon, size: 12, color: pullRequest.checkColor)
+                                .accessibilityHidden(true)
                             Text(progress).monospacedDigit()
                         }
                         .dockFont(.metadata, weight: .medium)

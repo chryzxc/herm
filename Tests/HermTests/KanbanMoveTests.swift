@@ -41,9 +41,139 @@ struct KanbanMoveTests {
         #expect(control.lastError != nil)
 
         client.failRead = true
-        control.refreshGlobalKanban()
+        control.refreshVisibleKanban()
         try await settle(control)
         #expect(!control.canMoveKanbanTasks)
+    }
+
+    @Test func unchangedBoardRecoversMovesWithoutOpeningCardAndAggregateFailureDoesNotDisableThem() async throws {
+        let client = KanbanMoveClient()
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        control.selectedKanbanBoardSlug = "main"
+        control.refreshVisibleKanban(trigger: .background)
+        try await settle(control)
+        let tasks = control.kanbanTasks
+        #expect(!tasks.isEmpty)
+        #expect(control.canMoveKanbanTasks)
+
+        control.beginProjectionRefresh("kanban.board")
+        #expect(control.canMoveKanbanTasks)
+        client.failRead = true
+        control.refreshVisibleKanban()
+        try await settle(control)
+        #expect(!control.canMoveKanbanTasks)
+
+        client.failRead = false
+        control.refreshVisibleKanban(trigger: .background)
+        try await settle(control)
+        #expect(control.kanbanTasks == tasks)
+        #expect(control.canMoveKanbanTasks)
+        #expect(control.refreshState(for: "kanban.board")?.isRefreshing == false)
+
+        client.failRead = true
+        control.refreshGlobalKanban()
+        try await settle(control)
+        #expect(control.refreshState(for: "kanban.global")?.error != nil)
+        #expect(control.canMoveKanbanTasks)
+        #expect(client.detailPaths.isEmpty)
+    }
+
+    @Test func combinedMoveUsesTheOriginalBoardWithoutOpeningTheCard() async throws {
+        let client = KanbanMoveClient()
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        control.selectedKanbanBoardSlug = "unrelated"
+        control.refreshGlobalKanban(trigger: .background)
+        try await settle(control)
+        #expect(!control.canMoveKanbanTasks)
+        let task = try #require(control.globalKanbanTasks.first)
+        #expect(GatewayKanbanBoard.canMove(task, ready: true))
+        #expect(!GatewayKanbanBoard.canMove(task, ready: false))
+
+        control.moveKanbanTask(task.forCombinedBoard(id: "gateway:main:task"), to: .ready, scope: .aggregate)
+        #expect(client.writes == 0)
+        control.moveKanbanTask(task, to: .ready, scope: .aggregate)
+        try await settle(control)
+        #expect(client.writes == 1)
+        #expect(client.lastPath == "/api/plugins/kanban/tasks/task?board=main")
+    }
+
+    @Test(arguments: [true, false])
+    func deletingUsesTheTaskBoardAndWaitsForAConfirmedReceipt(validReceipt: Bool) async throws {
+        let client = KanbanMoveClient()
+        client.confirmDelete = validReceipt
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        control.selectedKanbanBoardSlug = "unrelated"
+        control.refreshGlobalKanban(trigger: .background)
+        try await settle(control)
+        let task = try #require(control.globalKanbanTasks.first)
+        let withoutBoard = KanbanTaskSummary(
+            id: task.id, title: task.title, status: task.status, detail: nil, priority: nil, assignee: nil)
+        #expect(!control.canMutateKanbanTask(.delete, task: withoutBoard, scoped: true))
+        #expect(control.canMutateKanbanTask(.delete, task: task, scoped: true))
+
+        control.updateKanbanTask(task, action: .delete, scoped: true)
+        control.updateKanbanTask(task, action: .delete, scoped: true)
+        #expect(control.globalKanbanTasks.contains { $0.taskIdentity == task.taskIdentity })
+        try await settle(control)
+        #expect(client.writes == 1)
+        #expect(client.lastPath == "/api/plugins/kanban/tasks/task?board=main")
+        #expect(client.lastMethod == "DELETE")
+        #expect(control.globalKanbanTasks.isEmpty == validReceipt)
+        #expect((control.lastError != nil) == !validReceipt)
+    }
+
+    @Test func combinedCardOffersDeleteAndConfirmationStaysOnTheOriginalGateway() async throws {
+        let client = KanbanMoveClient()
+        let owner = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        let other = ControlCenterModel(rpc: HermesControlRPC(client: KanbanMoveClient()))
+        owner.refreshGlobalKanban(trigger: .background)
+        other.refreshGlobalKanban(trigger: .background)
+        try await settle(owner)
+        try await settle(other)
+        let source = GatewayReportSource(id: "mac", name: "Mac", control: owner)
+        let second = GatewayReportSource(id: "remote", name: "Remote", control: other)
+        let task = try #require(owner.globalKanbanTasks.first)
+        let combined = task.forCombinedBoard(id: GatewayKanbanBoard.scopedID(source: source, task: task))
+        let board = KanbanBoardView(
+            tasks: [combined], bots: [], visibleBots: [], avatarImages: [:], selectedTaskID: nil,
+            actions: .init(details: true), pendingActionIDs: [], loadingDetailTaskID: nil,
+            onSelect: { _ in }, onAction: { _, _ in }, onDrop: { _, _ in }, onAssign: { _, _ in },
+            verifiedTaskRoutes: [combined.id])
+        #expect(board.cardActions(for: combined).delete)
+        #expect(!board.cardActions(for: task).delete)
+
+        let confirmation = GatewayKanbanBoard.DeleteRequest(source: source, task: task)
+        #expect(confirmation.destination(in: [second, source]) === owner)
+        #expect(confirmation.destination(in: [.init(id: source.id, name: source.name, control: other)]) == nil)
+        confirmation.destination(in: [second, source])?.updateKanbanTask(task, action: .delete, scoped: true)
+        try await settle(owner)
+        #expect(client.writes == 1)
+        #expect(client.lastPath == "/api/plugins/kanban/tasks/task?board=main")
+        #expect(other.globalKanbanTasks.count == 1)
+        owner.clientBindingGeneration += 1
+        #expect(confirmation.destination(in: [source]) == nil)
+    }
+
+    @Test func editingRequiresTheCurrentHTTPBoardAndRefreshesConfirmedContent() async throws {
+        let client = KanbanMoveClient()
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        let identity = KanbanTaskIdentity(boardSlug: "main", taskID: "task")
+        let binding = control.clientBindingGeneration
+        let original = KanbanTaskContent(title: "Work", body: "", priority: 0)
+        var edited = original
+        edited.title = "Revised"
+        #expect(await control.editKanbanTask(identity, binding: binding, content: edited, original: original) != nil)
+        control.refreshGlobalKanban()
+        try await settle(control)
+        let staleResult = await control.editKanbanTask(
+            identity, binding: binding + 1, content: edited, original: original)
+        #expect(staleResult != nil)
+        #expect(client.writes == 0)
+        #expect(await control.editKanbanTask(identity, binding: binding, content: edited, original: original) == nil)
+        try await settle(control)
+        #expect(client.writes == 1)
+        #expect(control.kanbanTasks.first?.title == "Revised")
+        #expect(control.kanbanTasks.first?.status == "todo")
     }
 
     @Test func ambiguousBoardCannotMoveWithoutCLICapability() async throws {
@@ -66,7 +196,7 @@ struct KanbanMoveTests {
     private func settle(_ control: ControlCenterModel) async throws {
         for _ in 0..<200 {
             try await Task.sleep(for: .milliseconds(10))
-            if control.pendingActionIDs.isEmpty { return }
+            if control.pendingActionIDs.isEmpty && !control.hasKanbanReadInFlight { return }
         }
         Issue.record("Kanban operations did not settle")
     }
@@ -76,10 +206,14 @@ struct KanbanMoveTests {
 private final class KanbanMoveClient: HermesRPCClientProtocol {
     var onEvent: ((String, [String: Any]) -> Void)?
     var status = "todo"
+    var title = "Work"
     var rejectMove = false
     var failRead = false
     var writes = 0
     var lastPath: String?
+    var lastMethod: String?
+    var confirmDelete = true
+    var deleted = false
     var detailPaths: [String] = []
 
     func connect() async throws {}
@@ -92,17 +226,27 @@ private final class KanbanMoveClient: HermesRPCClientProtocol {
         }
         if path.hasPrefix("/api/plugins/kanban/tasks/") {
             detailPaths.append(path)
-            return ["task": ["id": "task", "status": status], "links": ["parents": [String]()]]
+            return ["task": task, "links": ["parents": [String]()]]
         }
-        return ["columns": [["tasks": [["id": "task", "title": "Work", "status": status]]]]]
+        return ["columns": [["tasks": deleted ? [] : [task]]]]
     }
 
     func sendHTTP(_ method: String, path: String, body: [String: Any]) async throws -> [String: Any] {
         writes += 1
         lastPath = path
+        lastMethod = method
+        if method == "DELETE" {
+            deleted = confirmDelete
+            return ["deleted": true, "task_id": confirmDelete ? "task" : "other-task"]
+        }
         if rejectMove { throw URLError(.cannotConnectToHost) }
         status = body["status"] as? String ?? status
-        return [:]
+        title = body["title"] as? String ?? title
+        return ["task": task]
+    }
+
+    private var task: [String: Any] {
+        ["id": "task", "title": title, "status": status, "body": NSNull(), "priority": 0]
     }
 
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {

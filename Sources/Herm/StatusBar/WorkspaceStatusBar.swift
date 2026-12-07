@@ -14,6 +14,7 @@ struct WorkspaceStatusBar: View {
     @State private var pinnedItem: PreviewItem?
     var isFloating = false
     var isCompact = false
+    var hostIsVisible = true
     var terminalScope: WorkspaceStatusModel.TerminalScope?
     var workflow: DeveloperWorkflowModel?
     var repositoryDetailPath: String?
@@ -83,6 +84,10 @@ struct WorkspaceStatusBar: View {
             pinnedItem = nil
             status.isTrayPresented = false
             status.updateTerminalScope(nil, tests: false)
+        }
+        .task(id: isVisible && hostIsVisible && preferences.isOn(.taskSummary)) {
+            guard isVisible, hostIsVisible, preferences.isOn(.taskSummary) else { return }
+            await status.monitorTasks()
         }
         .onReceive(
             workflow?.$changeRevision.map { $0?.fingerprint }.removeDuplicates()
@@ -160,13 +165,15 @@ struct WorkspaceStatusBar: View {
     private func quiet(_ layout: StatusBarLayout) -> some View {
         let attention = layout.chips.filter { $0.item == .needsYou }
         let held = interruptions.entries.count + interruptions.overflow
+        let tasks = layout.trailing.first { $0.item == .taskSummary }
         return ViewThatFits(in: .horizontal) {
+            if let tasks { quietRow(attention, held: held > 0 ? held : nil, tasks: tasks) }
             if held > 0 { quietRow(attention, held: held) }
             quietRow(attention, held: nil)
         }
     }
 
-    private func quietRow(_ attention: [StatusBarEntry], held: Int?) -> some View {
+    private func quietRow(_ attention: [StatusBarEntry], held: Int?, tasks: StatusBarEntry? = nil) -> some View {
         let quietLabel = interruptions.expiry.map { "Quiet until \(StatusBarLayout.clock($0))" }
         return HStack(spacing: 4) {
             HStack(spacing: 6) {
@@ -196,6 +203,7 @@ struct WorkspaceStatusBar: View {
                     })
             }
             Spacer(minLength: 8)
+            if let tasks { segment(tasks) }
             Button {
                 interruptions.end()
             } label: {
@@ -312,6 +320,40 @@ struct WorkspaceStatusBar: View {
 
     /// Right-zone context with an affordance for navigation or a pinned preview.
     @ViewBuilder private func segment(_ entry: StatusBarEntry) -> some View {
+        if let counts = entry.taskSummary {
+            HStack(spacing: 8) {
+                if let count = counts.needsYou {
+                    taskCount(
+                        count, title: "Needs you", icon: .tray, color: count > 0 ? .dockWarning : .dockSecondaryText)
+                }
+                if let count = counts.toPlan {
+                    taskCount(count, title: "To plan", icon: .trayArrowDown, color: .dockSecondaryText)
+                }
+                if counts.sourcesStale {
+                    DockIcon(.warning, size: 11, color: .dockWarning)
+                        .accessibilityLabel("Some sources couldn’t refresh")
+                }
+            }
+            .dockPadding(.horizontal, 6)
+            .fixedSize()
+            .help(entry.help.isEmpty ? "Tasks that need you and source suggestions to plan" : entry.help)
+        } else {
+            standardSegment(entry)
+        }
+    }
+
+    private func taskCount(_ count: Int, title: String, icon: Ph, color: Color) -> some View {
+        HStack(spacing: 4) {
+            DockIcon(icon, size: 12, color: color).accessibilityHidden(true)
+            Text(count.formatted()).monospacedDigit()
+            if !isCompact { Text(title) }
+        }
+        .foregroundStyle(color)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title), \(count)")
+    }
+
+    @ViewBuilder private func standardSegment(_ entry: StatusBarEntry) -> some View {
         let label = HStack(spacing: 5) {
             if let icon = entry.icon {
                 DockIcon(icon, size: 12, color: iconColor(for: entry.tone)).accessibilityHidden(true)

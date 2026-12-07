@@ -462,6 +462,11 @@ extension WorkspaceActivitySidebar {
         }
         Button("Copy task ID", icon: .copy) { copyToPasteboard(task.id) }
         Button("Refresh details", icon: .arrowsClockwise) { loadSelectedKanbanDetail(task) }
+        if control.canMutateKanbanTask(.delete, task: task, scoped: scoped) {
+            Divider()
+            Button("Delete task…", icon: .trash, role: .destructive) { requestKanbanAction(task, action: .delete) }
+                .disabled(pending)
+        }
     }
 
     func copyToPasteboard(_ text: String) {

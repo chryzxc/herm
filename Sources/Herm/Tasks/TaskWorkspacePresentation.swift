@@ -71,6 +71,12 @@ struct TaskWorkspaceSnapshot: Equatable {
 /// Pure projection from the global Kanban list to the Tasks page. Hermes owns
 /// every task and project; this only filters, groups, and orders them.
 enum TaskWorkspacePresentation {
+    static func isWorkSectionFolded(
+        _ lane: KanbanLane, override: Bool?, hasOpenMatches: Bool, isFiltered: Bool
+    ) -> Bool {
+        override ?? (lane == .done && hasOpenMatches && !isFiltered)
+    }
+
     static func listSubtitle(
         _ snapshot: TaskWorkspaceSnapshot, scope: TaskScope, loadState: TaskListLoadState,
         parked: Set<KanbanTaskIdentity>

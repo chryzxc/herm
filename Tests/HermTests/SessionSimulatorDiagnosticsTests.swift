@@ -152,7 +152,7 @@ struct SessionSimulatorDiagnosticsTests {
         view.scene = nil
     }
 
-    @Test func previewPausesInputAndLeavingRestoresInteractiveDisplay() throws {
+    @Test func previewPausesInputAndLeavingRestoresInteractiveDisplay() async throws {
         let capture = SessionSimulatorCapture()
         capture.setPreviewing(true)
         #expect(!capture.isPreviewing)
@@ -162,7 +162,7 @@ struct SessionSimulatorDiagnosticsTests {
                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         let image = try #require(context.makeImage())
         let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
-        capture.receive(kind: 73, data: png)
+        await capture.receiveFrame(png)
         #expect(capture.deviceInputAllowed)
         capture.inspect()
         #expect(!capture.deviceInputAllowed)
@@ -181,7 +181,7 @@ struct SessionSimulatorDiagnosticsTests {
         #expect(!capture.deviceInputAllowed)
     }
 
-    @Test func rebuildingTabRetainsConnectionAndItsDiagnostics() throws {
+    @Test func rebuildingTabRetainsConnectionAndItsDiagnostics() async throws {
         let capture = SessionSimulatorCapture()
         let context = try #require(
             CGContext(
@@ -190,7 +190,7 @@ struct SessionSimulatorDiagnosticsTests {
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         let image = try #require(context.makeImage())
         let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
-        capture.receive(kind: 73, data: png)
+        await capture.receiveFrame(png)
         let root = SessionSimulatorView(platform: .ios, sessionKey: "fixture", isActive: false, capture: capture)
         let host = NSHostingView(rootView: root)
         host.frame = CGRect(x: 0, y: 0, width: 600, height: 700)
@@ -199,11 +199,11 @@ struct SessionSimulatorDiagnosticsTests {
         window.contentView = host
         defer { window.close() }
         window.display()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        try await Task.sleep(for: .milliseconds(50))
         host.layoutSubtreeIfNeeded()
         // Parent updates recreate the view value with a fresh default capture argument.
         host.rootView = SessionSimulatorView(platform: .ios, sessionKey: "fixture", isActive: false)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        try await Task.sleep(for: .milliseconds(50))
         host.layoutSubtreeIfNeeded()
         func canvas(in view: NSView) -> SessionSimulatorCanvas.SimulatorCanvas? {
             if let result = view as? SessionSimulatorCanvas.SimulatorCanvas { return result }
@@ -214,7 +214,7 @@ struct SessionSimulatorDiagnosticsTests {
         #expect(display.diagnostics === capture.diagnostics)
         let request = try #require(capture.diagnostics.begin("inspect", image: image))
         capture.diagnostics.receive(.init(request: request, elements: [element()]))
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        try await Task.sleep(for: .milliseconds(50))
         #expect(display.diagnostics?.snapshot != nil)
         #expect(display.diagnostics?.elements.count == 1)
     }

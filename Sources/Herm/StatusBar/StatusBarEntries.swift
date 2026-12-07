@@ -33,6 +33,13 @@ struct StatusBarInput {
     var pullRequests: [PullRequestRecord] = []
     var viewerLogin: String?
     var bootedSimulator: String?
+    var taskSummary = TaskStatusCounts()
+}
+
+struct TaskStatusCounts: Equatable {
+    var needsYou: Int?
+    var toPlan: Int?
+    var sourcesStale = false
 }
 
 struct StatusBarEntry: Identifiable, Equatable {
@@ -59,6 +66,7 @@ struct StatusBarEntry: Identifiable, Equatable {
     var action: Action
     var help: String = ""
     var compactText: String? = nil
+    var taskSummary: TaskStatusCounts? = nil
 
     var id: StatusBarItem { item }
 }
@@ -258,6 +266,15 @@ struct StatusBarLayout: Equatable {
                     tone: .decision, action: .preview))
         }
         var context: [StatusBarEntry] = []
+        if on(.taskSummary), input.taskSummary.needsYou != nil || input.taskSummary.toPlan != nil {
+            context.append(
+                StatusBarEntry(
+                    item: .taskSummary, icon: .listChecks, text: "Tasks summary",
+                    tone: .context, action: .none,
+                    help: input.taskSummary.sourcesStale
+                        ? "Some sources couldn’t refresh. Counts may be incomplete." : "",
+                    taskSummary: input.taskSummary))
+        }
         if let upcoming = Self.upcoming(input) { context.append(upcoming) }
         if on(.verification), let failedTest = input.failedTest {
             context.append(

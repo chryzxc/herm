@@ -145,7 +145,9 @@ struct SessionInspector: View {
     }
     private var closedPluginEntries: [SessionInspectorNewTab] {
         let open = Set(openPlugins.map(\.id))
-        return availablePlugins.filter { !open.contains($0.id) }.map { .plugin(id: $0.id, name: $0.name) }
+        return availablePlugins.filter { !open.contains($0.id) }.map {
+            .plugin(id: $0.id, name: $0.name, codicon: $0.codicon)
+        }
     }
     private var selectedPlugin: HermesDesktopPlugin? {
         guard selectedExtraID == nil, selectedPreview == nil else { return nil }
@@ -861,8 +863,8 @@ struct SessionInspector: View {
                         newTabRow(entry.title, icon: entry.icon) { reopenLastClosed() }
                     case .conversation:
                         conversationMenu { newTabLabel(entry.title, icon: entry.icon, hasSubmenu: true) }
-                    case .plugin(let id, let name):
-                        newTabRow(name, icon: .puzzlePiece) { openPlugin(id) }
+                    case .plugin(let id, let name, let codicon):
+                        newTabRow(name, icon: entry.icon, codicon: codicon) { openPlugin(id) }
                     case .section(let section):
                         newTabRow(newTabTitle(entry, section: section), icon: entry.icon) {
                             if entry.opensAdditionalInstance { openNew(section) } else { reopen(section) }
@@ -911,19 +913,20 @@ struct SessionInspector: View {
         }
     }
 
-    private func newTabRow(_ title: String, icon: Ph, action: @escaping () -> Void) -> some View {
+    private func newTabRow(_ title: String, icon: Ph, codicon: String? = nil, action: @escaping () -> Void) -> some View
+    {
         Button {
             isShowingNewTab = false
             action()
         } label: {
-            newTabLabel(title, icon: icon)
+            newTabLabel(title, icon: icon, codicon: codicon)
         }
         .buttonStyle(.dockHover)
     }
 
-    private func newTabLabel(_ title: String, icon: Ph, hasSubmenu: Bool = false) -> some View {
+    private func newTabLabel(_ title: String, icon: Ph, hasSubmenu: Bool = false, codicon: String? = nil) -> some View {
         HStack(spacing: 8) {
-            DockIcon(icon, size: 14, color: Color.dockSecondaryText)
+            DesktopPluginTabIcon(codicon: codicon, fallback: icon, size: 14, color: .dockSecondaryText)
             Text(title).dockFont(.body, weight: .medium)
             Spacer(minLength: 0)
             if hasSubmenu {
@@ -999,7 +1002,7 @@ struct SessionInspector: View {
                     deselectPlugin()
                     if !openSections.contains(selectedSection) { selectRemainingTab() }
                 }
-            })
+            }, pluginCodicon: plugin.codicon)
     }
 
     private func sectionTab(_ section: Section) -> SessionInspectorTabItem {

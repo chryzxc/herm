@@ -679,6 +679,10 @@ of parent view rendering and transcript deltas. Publish only changed aggregates.
 Composite the loading mark in its own layer, and skip session
 polls while the workspace is hidden or disconnected; do not refresh immediately
 on every navigation remount.
+Pinned GitHub, Tasks, and Kanban icons reuse their existing data feeds. GitHub
+counts changed pull requests until opened. Tasks shows an amber Needs you dot,
+and Kanban shows a static blue dot while tasks are running. These badges start
+no polling and update only when the displayed count or status changes.
 
 **Iconography.** Chrome uses only the vendored Lucide catalog
 (`LucideIconName` and `LucideIcon` in `PullRequestCenter.swift`) at a 1.8pt
@@ -950,6 +954,9 @@ New Git revisions and terminal verification events recheck test evidence without
   and underline. The Activity shortcut follows the action label in secondary ink. Compact layouts
   show the Activity pulse icon and keep the shortcut available.
 - With default item settings, the visible bar shows the attention count and the trailing Activity button.
+  The optional Tasks summary is on by default and shows read-only Needs you and To plan counts
+  when those reads are available. Source counts belong to the local gateway and share
+  the Tasks cache. The visible summary refreshes automatically every five minutes.
   Needs attention has a dedicated preview of approvals, questions, blocked cards, failures, and
   failing checks on the user's pull requests. The Activity snapshot uses the same attention inventory.
   Queued Bot work does not count as running.
@@ -2703,11 +2710,13 @@ windows the actions wrap below the status.
   label and `Resets in` countdown, remaining percent
   in the metric role, a 6pt meter with the daily-budget marker, and up to two
   insight lines (exhausted-until, run-out forecast, today's budget, or pace
-  against even use). Countdowns re-render each minute.
+  against even use). The daily line shows the amount over today's budget in
+  warning ink when the remaining balance falls below the marker, including
+  overages below 1%. Countdowns re-render each minute.
 - **Color discipline.** Healthy is neutral: figures in `primaryText`, meters
   in `secondaryText`, the budget marker and forecasts in neutral text. Warning
-  and destructive hues appear only on a window or figure that is low or
-  exhausted, so the page is calm until something needs attention. The refresh
+  and destructive hues flag low or exhausted quota and the daily-budget
+  warning, so the page is calm until something needs attention. The refresh
   control is a 28pt `DockIconButton`.
 - **Rename.** Double-click the name or choose Rename. The field edits inline;
   Return or losing focus saves, Escape cancels, and an empty name restores the
@@ -2864,7 +2873,9 @@ if even the icons cannot all fit, horizontal scrolling remains available. The
 content below the title row does not move.
 
 Compatible Hermes Desktop plugin panes appear by plugin name in the local
-inspector’s + menu and empty tab picker. Opening one adds a closeable plugin tab
+inspector’s + menu and empty tab picker. Both pickers and the resulting tab use
+the plugin’s declared Desktop icon, or the puzzle piece if Herm can’t render it.
+Opening one adds a closeable plugin tab
 to that chat and renders the plugin without a second page header. The host loads
 the first visible pane, passes the focused chat context, and offers Reload in
 place if it cannot render. Remote and secondary gateway inspectors do not offer
@@ -3180,6 +3191,7 @@ reply content must not replace or restyle this activity presentation.
 Written chats, including bot and group chats, use ordinary Markdown. Existing
 generated surfaces project their readable text in the transcript without changing
 canonical Hermes records. The original artifacts remain accessible separately.
+Hermes inline widget directives in finished replies are the exception.
 
 Settings → Chat → Replies has a Generative UI toggle, on by default. Voice mode
 and Talk keep their generated visual previews. The dedicated review guide and
@@ -3279,8 +3291,13 @@ security level and SVG-only labels; the PNG result is cached per source and appe
 A Hermes inline widget line (`::preview{file="….html"}`) renders the file live in
 place, without a card or header, clipped to the pane radius, full column width, and
 sized by the widget's height reports within 120–1200 pt (280 pt before the first
-report). Below the cap, wheel events scroll the transcript rather than the frame.
-Non-HTML targets and unreadable files use the standard attachment card.
+report). When the widget fits, vertical wheel gestures scroll the transcript.
+Wide content can still scroll horizontally, and previews taller than the cap
+keep a theme-colored scrollbar.
+Non-HTML targets and unreadable files use the standard attachment treatment.
+For remote sessions, read HTML through the owning gateway under the reply's
+profile. If the gateway cannot serve the file, show “Inline preview unavailable”
+with the existing file link when available.
 Widget message requests show a native per-action review with the complete prompt and
 conversation; Cancel denies the request. Rendering is not authorization.
 
@@ -3333,16 +3350,27 @@ device privileges for them.
 ### Kanban
 
 Lane headers use the shared status icon vocabulary for work states.
-Task cards show priority with a compact ascending-bars icon. Its tooltip and
-accessibility label retain the exact priority, with the existing high-priority tint.
+Task cards show the exact priority next to the same ascending bars as the Tasks
+outline. Zero or negative values fill no bars, 1–39 fills one, 40–79 fills two,
+and 80 or higher fills all three with the warning tint. The tooltip and
+accessibility label name the exact value, not its bucket.
 
 The session Activity panel and conversation handoffs use the same archived
 card read. Each shows cards attributed to its session and includes completed
 cards in Recent.
 
-Kanban’s All filter uses the existing board with one lane per status. Each card
-uses the same gateway pill as Chats. Opening a card selects its gateway and board before loading
-its details. Task mutations are available in the gateway’s own board.
+Kanban’s All gateways filter uses the existing board with one lane per status.
+Eligible cards can move between Triage, Todo, and Ready without opening them.
+Such moves stay on the card's original board and gateway. Each card uses the
+same gateway pill as Chats. **Delete task** also works directly from the card
+menu when that board supports deletion. Confirmation stays bound to the card's
+original gateway and board. Opening a card selects its gateway and board before
+loading details. Other mutations are available in the gateway's own board.
+**Edit task** is visible in the Kanban inspector and in the card’s More and
+context menus. A `DockModal` loads the full Hermes title, description, and
+integer priority before enabling edits. Save sends only changed fields on the
+source board and never changes status, assignment, or the running worker.
+Unconfirmed saves keep the draft and show an in-form error.
 Projects, Calendar, Automations and Work Activity use one full-width gateway
 workspace selected from the shared picker in the normal page header. When one
 remote gateway is enabled, the header names it without a redundant picker.
@@ -3354,6 +3382,11 @@ active-filter count/Clear, and Add Task available in loaded, loading, and empty
 states; filter visibility is not gated by an optional capability when the
 board adapter can apply the filters. Updated, Created, Priority, and Title
 sorts are readable labels backed by stable adapter ordering.
+
+Cards with a known board route can be dragged as soon as the board loads,
+without opening the inspector. A refresh keeps previously verified routes
+usable while it runs. A failed visible-board read disables moves until that
+board reads successfully again, even if the cards come back unchanged.
 
 The board menu stays enabled whenever it has boards to list or can create one;
 a single board still opens the menu. The inventory loads from the Kanban
@@ -3381,8 +3414,10 @@ context menu. Send to chat offers a new conversation or the shared Bot chat
 picker, and stages the card’s context without submitting a prompt. In All,
 the context names the source gateway and uses the task’s original ID. The More control stays visible at rest, and Details always opens
 the available board summary even when CLI detail enrichment is unavailable. Health diagnostics stay behind a compact disclosure above the
-board. Apart from the lane-drop move described below, the board and its
-toolbar are presentation-only.
+board. Card mutations go through the existing model and verified Hermes routes.
+The card's More menu and inspector include **Delete task…** on a known board.
+The destructive confirmation names the task and explains that its related
+Kanban data is removed. Herm refreshes the authoritative board after deletion.
 
 Kanban cards are essential-compact: a two-line title first, up to two summary
 lines, then a single footer with priority, assignee avatar/name, and compact
@@ -3442,7 +3477,20 @@ Tasks is a project tracker over the same Hermes Kanban tasks as the board. It
 owns no data: every row is a Kanban task, and projects are the active profile's
 Hermes projects, the same ones that group chats in the sidebar.
 
-A 204pt project rail starts with All tasks and an independently scrolling project list. Needs you and To plan stay fixed at the foot of the rail. At narrow widths a scope menu replaces the rail, with a direct Needs you action beside it.
+When more than one gateway is active, the header offers **All gateways** and
+each gateway. All gateways keeps the Tasks rail, with combined All tasks and
+Needs you, a gateway menu for To plan, and projects grouped under their
+owning gateways. Project folders use the same identity colors and open-task
+counts as the single-gateway rail. Each gateway shows projects with open work
+first and folds its quiet projects independently. The same choices are in the
+compact scope menu. Selecting a project filters tasks by both project and
+gateway without leaving All gateways. Opening a task selects its owning
+gateway. Task rows show their gateway pill when multiple gateways are
+available. To plan and Sources are local-only, and the combined rail only
+offers To plan when a local gateway is available. Task creation stays scoped
+to a single gateway.
+
+A 204pt project rail fixes Needs you and To plan at the top, above All tasks and the independently scrolling project list. At narrow widths a scope menu replaces the rail with the same ordering, with a direct Needs you action beside it.
 The shared Tasks and Kanban inspector offers **Attach to chat**, with a choice of a new
 or recent conversation. It stages a task attachment without sending a message.
 The queues list Needs you (blocked and review tasks: work
@@ -3451,15 +3499,28 @@ All tasks, projects with open work (busiest first), and No project. Every row
 but To plan shows only Kanban tasks.
 Projects with nothing open fold under a "N quiet projects" toggle, which opens
 by itself when the selected project is quiet. Counts are open (not done) tasks.
+Drag a project's grip onto another row to give it that spot in the rail.
+The full row follows the pointer. The target opens a marked slot above or below
+it, and surrounding rows slide aside before the drop. Rows spring into place
+on drop unless Reduce Motion is enabled.
+No project can move with the main project rows. Quiet projects reorder within
+their disclosure. All tasks stays fixed at the top. Move up and Move down are
+also available from the row menu and VoiceOver actions. The order is a local
+preference per gateway and profile, also reflected in the compact scope menu.
+The plan outline follows the same project order, including No project.
 A project shows its repository folder name, plus the parent folder when two
 projects share one; the tooltip shows the full path. A task linked to another
 profile's project appears under All tasks only. The page header names the
 scope, its subtitle reports open and done counts, and its trailing primary
 action is **New task**.
 
-All tasks and project scopes offer a Plan outline / Current work switch. Current work uses a continuous list with collapsible status headings and matching counts rather than separate cards. Task, Owner and Latest update align on wide surfaces and stack in narrow ones. Both presentations use the same scoped tasks and inspector. Needs you separates blockers from reviews; To plan keeps its reason filters in a compact menu.
+All tasks and project scopes offer a Plan outline / Current work switch. Current work uses a continuous list with collapsible status headings and matching counts rather than separate cards. A single Task / Owner / Updated header aligns the wide list. Omit the Updated column if the scope has no reported update timestamps. At narrow widths, owner and any timestamp sit below the title and update summary. Show reported activity beneath the task title, with no placeholder when nothing was reported. IDs remain searchable and available in the tooltip and Copy task ID menu action. Done starts collapsed alongside open work in an unfiltered list, unless the person has already opened it. Both presentations use the same scoped tasks and inspector. Needs you separates blockers from reviews; To plan keeps its reason filters in a compact menu.
 
-Current work keeps its themed search and filter controls above the scrolling results, using the shared Dock search, menu, segmented picker, and selection treatments. Controls stack when horizontal space is tight. An empty filtered result offers Clear filters. Local pins store only the criteria, reusable in the current scope; counts reflect matching rows. Clear resets the view without removing a pin. Needs you uses theme-aware cards with status icons and an explicit detail action.
+The Plan outline / Current work switch stays at the leading edge of the same centered reading column in both views, with the same top inset. Current work adds search and filter on the right, or below the switch when space is tight. An empty filtered result offers Clear filters. Local pins store only the criteria, reusable in the current scope; counts reflect matching rows. Clear resets the view without removing a pin. Needs you uses theme-aware cards with status icons and an explicit detail action.
+
+Current work status headings use compact lane pills and keep their counts
+separate. A Bot owner is named with its avatar first in both the list and the
+owner filter, including when the narrow layout puts ownership below the title.
 
 The default List content area is a plan outline, not a status board: it is organised by
 what waits on what, never by stage. A chain is a task and the tasks that wait
@@ -3473,8 +3534,14 @@ bottom; fully done chains fold under "N finished tasks", newest first. All
 tasks groups chains under project headings, busiest first, then No project.
 The column stops at 900pt.
 
+Linked tasks show the provider mark and name in the trailing controls, before
+the owner. The link opens the original item and names its reference on hover
+and for VoiceOver. When creating a task from To plan succeeds, switch to
+**All tasks** on that gateway, reveal the confirmed row as soon as it loads,
+and briefly highlight it. Respect Reduce Motion for the scope change and scroll.
+
 A line shows the lane icon, the title (struck through when done), the stage
-name only for stages that need a look (Triage, Scheduled, In progress,
+name in a compact pill only for stages that need a look (Triage, Scheduled, In progress,
 Blocked, In review), then fixed trailing columns: an assign menu (avatar and
 name, or Assign; it lists visible Bots and Unassign, gated on
 `kanban.reassign`), and priority bars (Hermes integer priority bucketed into
@@ -3486,7 +3553,9 @@ Writing happens in place. "Add a task…" under a section, or the + that
 appears on hover at the end of a line, opens one inline editor line: a dashed
 status ring, a text field, and a hint row (return adds, tab waits on the line
 above, shift-tab outdents, @name assigns a Bot, esc closes) that states what
-the new line will wait on. Tab can indent at most one level deeper than the
+the new line will wait on. Typing @ offers matching Bot names. The outline row's
+Assign control opens a popover with available Bots or an unavailable message.
+Tab can indent at most one level deeper than the
 line above. Return creates a standalone task on `default` or a child on its
 parent's board. Unassigned tasks are created parked and release through
 **Assign and start** or **Start**. An unconfirmed submission keeps its draft
@@ -3502,10 +3571,10 @@ use the full content height without a fixed status footer. The header's
 
 Suggestions from the person's tools have one page, **To plan**, kept apart from
 tasks so every other view answers one question: what tasks are there. Nothing
-becomes a task until they press **Plan**. A task is planned work (Kanban); a
+becomes a task until they choose **Create task** or explicitly assign a Bot. A task is planned work (Kanban); a
 suggestion is an open GitHub item that involves them.
 
-- **To plan** lists, grouped by project with "Not in a Hermes project" last. In the combined list each project starts collapsed and its disclosure shows the filtered count. A single project's list shows its rows directly:
+- **To plan** lists, grouped by project with "Others" last. In the combined list each project starts collapsed and its disclosure shows the filtered count. A single project's list shows its rows directly:
   everything for each project's repositories (mentions included, since a mention
   is context about the project, and unassigned issues others opened, searched in
   every project repository, organisation ones included, batched as `repo:` terms
@@ -3516,21 +3585,48 @@ suggestion is an open GitHub item that involves them.
   at To plan marks them seen and clears the dot (a per-gateway local list of
   seen item URLs). The page subtitle says they aren't tasks yet. Group headings
   and individual suggestions are entries in one lazy scroll stack; a project
-  group is not a layout container.
+  group is not a layout container. Collapsed headings use 15pt folder marks
+  and full-width 34pt click targets without extra gaps. Add separation only
+  after the visible items of an expanded group.
+  GitHub searches read one page at a time, up to 300 of the most recently
+  updated matches per automatic search or 1,000 per manual search.
+  API tokens can stay in memory until Herm quits when Keychain is unavailable.
+  Reuse fresh authenticated search pages from a
+  bounded, credential-scoped memory cache. Revalidate older pages and manual
+  refreshes with GitHub's ETag when provided. Do not cache partial search pages.
+  When a search reaches that cap with no read errors, Sources explains it in
+  metadata ink without a warning dot. Incomplete reads still warn. When GitHub
+  reports no search allowance left, pause before the next request. Resume
+  short waits at the requested page instead of restarting the refresh. During
+  longer or repeated throttling, keep existing suggestions and retry after the
+  cooldown while Tasks stays visible. Other sources can still refresh.
 - **A project** shows only its tasks, ending with an "N to plan from your tools"
   link that opens To plan filtered to that project, with **Show every project**
-  to go back. A quiet project with something to plan counts as active.
+  to go back. The link uses a compact 10pt arrow, matching the Tasks scope,
+  reason filter, and Pinned menu carets. A quiet project with something to plan counts as active.
 - **Needs you** has only tasks: blocked and in review, with a quiet line when
-  there are none. Its count is orange when non-zero.
-- Mentions count only with activity in the last 30 days.
+  there are none. Its count is orange when non-zero. Its cards use the same
+  centered reading column and side gutters as To plan and Current work.
+- Mentions count only with activity in the last 30 days. Skip mention searches
+  when no project repository is known. Scope the search to project repositories
+  when it fits in one query, otherwise filter the results of one broad search.
 
 A suggestions section header is a fold caret, the GitHub mark, the title and a
 count, a fixed spinner slot, then the reason filter (All, Assigned, Review, plus
 Mentioned in a project; empty reasons hidden, and no filter when only one reason
-is present). A row is the open-state icon, the title (selectable, not a link),
-then the reference, a colored reason pill, the relative update time and up to
-two GitHub-colored labels; on the right, an open-on-GitHub icon, **Plan**, the
-**Plan and assign** Bot menu and **✕** Hide. If Hermes doesn't confirm a Plan,
+is present). The filter keeps the compact button height and uses a 10pt caret
+so the selected reason reads first. A row starts with the open-state icon and
+an underlined title that opens the issue or pull request details in Herm,
+then padded reference, workflow status, and reason pills, the relative update
+time and up to two GitHub-colored labels. Status colors are shared across
+providers and match the Kanban lanes. In progress, review, blocked, and done
+use stronger fills, while To do and unknown workflow names stay neutral.
+On the right, **Create task** pairs with an 8pt caret
+in a full-size compact square for **Create and assign**. The separate **More**
+menu contains **Open on GitHub** and **Hide suggestion**. The hide action uses
+an 11pt X centered in the standard menu icon slot. If the CLI reply is
+incomplete, Herm checks the target board for the same write key before treating
+the outcome as uncertain. If Hermes still doesn't confirm a Plan,
 **Retry Plan** reuses the original project and Bot choice. If that project or Bot
 is unavailable, the row explains why and links to All tasks without claiming the
 card is absent. A confirmed receipt opens the scoped task inspector with its
@@ -3539,6 +3635,12 @@ hidden through ordinary activity and returns only when its reason becomes more
 direct (mentioned → review requested → assigned). **Hidden (n)** at the end of
 the section lists hidden items with **Show**. Hidden items are a local,
 per-gateway preference capped at 300.
+
+Opening Tasks verifies Kanban create and board options after binding the
+gateway, using a dedicated check independent of the broader capability sweep.
+The Tasks refresh action retries that check.
+If creation is unavailable, the To plan subtitle and each disabled Create
+task button explain the relevant blocker.
 
 A task created from a tool shows the tool's logo and reference as a pill after
 its title (`compaliance#1`, `PROJ-123`). Suggestion rows carry the same source pill.
@@ -3557,18 +3659,49 @@ auto-decomposed; the dispatcher does not pick up the parked Blocked task. Assign
 parked task unblocks it, which is the request to start.
 
 The header pairs **Sources** and **New task** at the compact button height.
-Source marks use the same workspace-scaled icon size as the **New task** label.
-Refresh remains a quiet icon-only action. **Sources** shows GitHub's monochrome
-mark when enabled and a warning dot when GitHub can't be read. The popover has
+The icon-only **Sources** button shows five compact, workspace-scaled provider marks.
+Unconfigured or inactive marks are desaturated and dimmed without disabling
+the button. Refresh remains a quiet icon-only action. A warning dot marks
+source read problems. The popover has
 one local switch on the GitHub row, on by default and kept per gateway. The row
 names the source, so the switch has an accessibility label but no separate
 visible label, leaving room for account details. Refresh is available while GitHub is on;
-it is disabled while loading and becomes Retry beside a failure. GitLab, Jira and
-ClickUp share an availability note without switches. Existing jobs may still
-run and stay in **Automations**; Tasks never reads their reports or controls them.
+it is disabled while loading and becomes Retry beside a failure. Jira Cloud,
+Asana, ClickUp and GitLab.com offer browser sign-in when the HTTPS sign-in
+service is configured. Pending browser consent keeps a Cancel sign-in action
+on the same row. The account menu holds Sign in again and Use API token.
+Connected accounts show a separate outlined **Disconnect** button with
+destructive ink. Disconnect clears both the saved credential for this account
+and any session-only override. A failed removal leaves the account connected
+and explains how to retry. Use API token closes Sources and opens a workspace-owned
+modal whose drafts survive switching apps and are discarded on dismissal or account
+scope change. Update token restores the saved account details without
+displaying the token. Leaving the token field blank keeps the saved one.
+Jira uses one account and token for the entered Cloud sites. A scoped token
+requires the Cloud ID for each site. Builds without an OAuth service offer
+the secure token form only.
+Credentials are validated by a read before saving to this Mac's Keychain,
+scoped to the gateway and profile, and never travel through Hermes. Refreshing
+does not open a system password prompt. If access is blocked, the affected
+source offers **Allow Keychain access** to retry with macOS authorization. Sources
+fetch incomplete work assigned to the account on entry, at
+five-minute intervals while visible, and on refresh. Each source retains the
+last successful read on failure and reports source health separately. Suggestion
+rows show the provider's status in a pill beside the source reference. Jira and
+ClickUp use the reported workflow name, Asana uses an unambiguous project section
+or completion state, and GitLab shows its issue state. These are read-only
+labels, separate from Kanban status. Non-GitHub suggestions stay ungrouped by
+Hermes project and their titles open at the provider. Tasks does not read or
+control scheduled jobs.
 GitHub uses this Mac's sign-in, but project paths belong to the gateway. Herm
 reads `origin` over the gateway's `shell.exec` for remote, SSH and cloud projects;
 projects it can't read stay unmatched.
+
+The task inspector's Edit task and Attach to chat actions share the compact
+button size, including workspace scaling.
+Attachment names open a resizable preview sheet. Markdown and text render in a
+scrolling reader; local files of other types use the native file preview. Missing
+or unsupported files show an unavailable state.
 
 The task inspector is the Kanban inspector, shared by Tasks and the board, so
 both show the same panel. The header holds the title, the monospaced task ID
@@ -3739,7 +3872,9 @@ scrolling above the compact footer; the modal retains its bounded form height.
 
 In conversations, the author header beside a bot reply uses a 32pt avatar (group
 rooms too) and the Bots toolbar identity a 30pt one. Main bot chat toolbar avatars
-animate their expressions without moving out of the title row. Mention avatars inside
+animate their expressions without moving out of the title row. A gateway bot's main
+chat uses the owning roster's avatar and display name in place of the canonical
+session title, with the gateway pill beside it. Mention avatars inside
 bubbles stay 16pt. A bot's name never appears without its avatar: rows, drag
 cards, and bot choices in menus and pickers (18pt) all show it.
 
@@ -3876,6 +4011,9 @@ or bottom of the avatar list during a drag to reach offscreen bots.
 New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
+
+Markdown links to absolute file paths show the destination’s file-type icon
+beside the author’s label. Clicking opens the file in the owning chat’s inspector.
 
 When a pane switches conversations, reuse its native scroll view. Replace its
 session-scoped rows and restore the saved reading position or live tail after
@@ -4272,6 +4410,8 @@ code blocks carry a quiet header with the lowercase language and a Copy action.
 User image attachments sit above the text bubble. Single images fit within 220pt
 in each dimension and retain their aspect ratio without transparent square padding;
 multiple images fill square grid tiles. History prepares thumbnails in the background as it loads images.
+Assistant image previews fit within 420pt in each dimension. The preview
+uses the fitted image height so surrounding text and file actions stay close.
 Clicking a thumbnail opens the full preview. Sent documents show file-type labels inside the message bubble, and composer attachment chips align to the leading edge. PDFs are submitted as original files. Several PDFs (up to 25 MB each) can be dropped or picked together; each gets its own removable chip, and a rejected PDF is named in the attachment error while the rest still stage.
 Completed assistant
 responses keep a compact action rail permanently visible beneath the content.
@@ -4286,15 +4426,21 @@ The shared editor stays compact for short drafts, grows for wrapped or explicit
 lines, and shrinks when lines are removed, including after restoring or sending a draft.
 Typing a leading `/` immediately opens the command menu with a loading status until
 Hermes returns the available commands; the forward composer behaves the same way.
+When automatic session naming is enabled, Apple Intelligence reads excerpts from
+the opening request and reply after the first turn. For a slash command, it names
+the work rather than the workflow. Herm only replaces an existing title if it
+observed Hermes generate that command title and verifies it is still current.
 There is no dedicated Writing Tools button. All shared chat composers use native
 macOS spelling correction by default, controlled by Autocorrect in chat under
 Settings → Chat → Typing. Changes apply to open composers without replacing
 the draft or moving its selection. This setting does not require Apple Intelligence.
 
 After a completed exchange, Apple Intelligence can suggest one short follow-up
-in the focused, empty shared composer. The model uses bounded excerpts from the
-latest request and reply, with more room for the reply’s conclusion. It can leave
-the placeholder in place when there is no specific next step for the assistant.
+in the focused, empty shared composer. The model reads up to eight recent user
+and assistant messages in order, with more room for the latest reply’s conclusion.
+It drafts a specific next request in the user’s voice, honoring newer decisions
+over older offers. Copied transcript text is rejected. The normal placeholder
+stays when there is no grounded next step, including when the work is parked.
 The suggestion uses the placeholder’s baseline and secondary text. A compact
 neutral “Tab” pill stays visible beside it when the suggestion truncates, with
 no change to editor height. Tab inserts ordinary editable text without sending.
@@ -4880,6 +5026,10 @@ events, and main-agent tool activity.
 
 ### Pull requests and Issues metadata
 
+The checks pill on pull request rows uses a static open ring for pending checks.
+A checkmark indicates success, an X indicates failure, and a dash indicates
+a neutral result. The count and status description stay available.
+
 When repository open-PR pagination is incomplete, session and attached-repository
 fallback lists retain retrieved rows and show a warning in their existing status
 area. A complete refresh clears the warning; other diagnostics remain visible.
@@ -5108,6 +5258,8 @@ Conversation, Terminal, Browser, Explorer, Source Control, Pull requests, Issues
 Diff, GitHub, Artifacts, Timeline, then the simulators. Every card reserves two
 detail lines so the grid's rows share one height. Cards use existing section icons, theme
 surfaces, and 12pt title/detail text; they adapt to one column in narrow panes.
+Show the first six available choices initially; Show more reveals the remaining
+choices, including plugin panes, and Show less collapses them again.
 The tab strip, + menu, and panel toggle keep their positions. The Conversation
 card and the + menu’s Conversation row share the split-view picker for sessions,
 Bot chats, and group chats. `SessionInspectorNewTab` defines the choices for
@@ -5119,7 +5271,7 @@ Command-Shift-T reopening continue to apply. Empty state persists on restoration
 
 Shared diffs use the existing Dock canvas and code tokenizer. Newly opened files start at horizontal offset zero after the line-number gutter is laid out. File navigation remains
 flat, with a 220–360pt expanded navigator and a compact picker in narrow contexts.
-Split presentation falls back to unified below 680pt without changing the preference.
+Split presentation falls back to unified below 680pt without changing the preference. Both split panes scroll vertically together without requiring focus. Split rows use the taller rendered line so corresponding old and new lines stay aligned when code wraps. Horizontal positions remain independent.
 Full-width expanded review headers reserve the navigation rail plus traffic-light
 clearance. File titles show the filename with its parent path as supporting text.
 Diff toolbars use the standard Unified/Split tab treatment and 28pt shared
@@ -5616,8 +5768,8 @@ Explicit session links and sidebar New chat open the conversation workspace
 without overwriting the preferred layout. The grid's page title is Chats, with New chat
 control and no modal Close action. There is no bot picker: tiles show every bot's chats at once. Use `DockExpandedPage`
 for the title row and a full-width adaptive grid (320pt minimum card width, no maximum so
-columns always fill the row; 16pt gaps) under collapsible `DockSectionHeader` groups with counts;
-Recent starts collapsed. The toolbar aligns search and project selection on the left and status filters on the right.
+columns always fill the row; 16pt gaps) under collapsible `DockSectionHeader` groups with counts.
+The toolbar aligns search and project selection on the left and status filters on the right.
 At narrower widths, the status filters move below search. Status filters scroll horizontally when the full set cannot fit.
 Keep the toolbar in place while the first tile set prepares. Show loading inside the grid area and keep
 the existing tiles visible while an updated inventory or search result is prepared.
@@ -5633,7 +5785,8 @@ navigation remain available. Other windows retain their own pointer feedback.
 
 Cards lead with a two-line semibold conversation title and a trailing relative age.
 A compact metadata row groups the unread badge or activity indicator, actionable status,
-current tool, bot and project. Recent sessions omit passive idle labels. A fixed 64pt update slot shows up to four lines of the latest
+current tool, bot and project. Project folder icons use the same name-based identity color as the session list.
+Recent sessions omit passive idle labels. A fixed 64pt update slot shows up to four lines of the latest
 reply as inline Markdown (links kept), with full text on hover and no nested scroll.
 A pending `DockModel.sessionAttention` request grows this area so answer buttons
 are never clipped (first choice `.dockPrimary`, others `.dockSecondary`, Deny
@@ -5668,15 +5821,16 @@ footer; generated replies use their readable text projection.
 The title subtitle owns loading and stale notices, keeping content geometry stable.
 
 Order the continuous grid by Needs you (approval, clarification, failure),
-Ready to review (unread completed work), In progress, and Recent. Do not synthesize
+Ready to review (unread completed work), and In progress. Settled chats remain available in the Chats list. Do not synthesize
 completion or mark all historical sessions unread. Use the shared sidebar status
 resolver and profile-scoped seen timestamps. Search and project filters affect
 only the list, never the selected conversation or draft. The bot picker changes
 the existing profile scope and clears dashboard selection.
 
 Selection resumes through the existing ownership-checked session loader. While
-loading, retain the list and selected title with a loading state in the conversation
-container. A failed or superseded load must not expose another session's composer.
+loading, show the matching cached transcript or the already open conversation's messages
+when available; otherwise show a loading state in the conversation container.
+Keep actions unavailable until ownership is confirmed. A failed or superseded load must not expose another session's composer.
 The selected conversation reuses the existing transcript, approvals, clarification,
 composer, attachment, steering, and stop handlers; no parallel mutation path or
 session store is introduced. Open workspace returns to the full chat tools.
@@ -5777,7 +5931,7 @@ Repository browsing uses a compact filter toolbar and one detail tab bar. Overvi
 
 ### Pinned navigation destinations
 
-The side rail keeps Chats and pinned destinations visible. Automation and Calendar start pinned;
+The side rail keeps Chats and pinned destinations visible. Automation, Calendar, and Tasks start pinned;
 Bots, Kanban and GitHub are available in the **…** menu. Existing explicit Bots pins are retained. The menu lists destinations with a separate pin/unpin button;
 opening a destination closes the menu, while pinning keeps it open. Right-click a pinned
 icon to unpin it. Pins persist locally and are shared by floating and window mode.
@@ -5791,18 +5945,41 @@ pin control. Rows and pinned rail buttons draw the codicon the plugin declares f
 sidebar entry, using the codicon font bundled with the plugin host; a plugin without one, or a
 build without the host, uses the puzzle piece. A plugin page opens as a `DockExpandedPage`
 that shows the same **Plugin** pill right after the plugin name. Its header subtitle holds only loading
-state and plugin notices, and is empty once the page is ready. Load or run failures stay in the same container, with a Reload
+state and plugin notices, and is empty once the page is ready. The plugin canvas
+starts directly below the native title row with no extra top inset.
+Load or run failures stay in the same container, with a Reload
 action; a page that never reports ready fails after 20 seconds instead of loading forever.
 Pins of uninstalled plugins stay stored but are hidden.
+
+A plugin handoff to a linked local chat opens or focuses a Herm conversation
+window without replacing the plugin surface. If the plugin is already in that
+chat’s inspector, keep the current conversation. Supported draft handoffs append
+to that chat’s composer and focus it without sending or changing the plugin layout.
+A full-page plugin can also open a fresh-chat draft in Herm’s normal composer.
+The user reviews the draft and sends it using Herm’s Send action.
 
 The page runs Hermes Desktop's own components, restyled through the same CSS variables a
 Desktop theme paints: the color seeds and shadcn tokens (text, accent, on-accent ink, canvas,
 surfaces, controls, borders, inputs, focus rings, destructive, success), the sans font for
 rounded, serif and monospaced skins, and `--radius-scalar` so Desktop's corners match the skin's
-control radius. Herm repaints them, with Light or Dark appearance, when the skin or the system appearance changes. Set
-only variables. Never target Desktop's classes or elements, which change between Hermes
-releases. CSS a plugin ships for its own markup keeps its look. Glass stays a native material
-and does not carry into the page.
+control radius. Pages and panes also bridge the text, surface, border, hover, selection,
+and status roles used by custom plugin markup. Apply the skin before the plugin starts and
+repaint it in place when the skin or system appearance changes, without moving focus or
+reloading plugin state. Enforce component styling on standard buttons, semantic
+tabs, and recognizable cards. Plugin-specific aliases map existing custom
+components without editing bundles or changing event handlers. Do not infer
+components from generic wrappers, or change layout or hit testing to restyle them.
+Glass stays in Herm’s native chrome and the
+web canvas uses the skin’s opaque base color.
+
+Standard/plugin-SDK fields and selectors use the skin’s well and focus paint.
+Menus and dialogs use opaque surfaces, and enabled menu items retain a distinct
+highlight. Checkbox and range inputs retain native interaction and use the
+skin accent. Badges and meters keep their semantic colors and capsule shape.
+
+Custom plugin buttons and cards can opt into Herm’s native compact sizing, padding,
+and skin radii through the [plugin CSS tokens](docs/desktop-plugin-styles.md).
+Use the documented data attributes when custom markup needs an explicit role.
 
 ### Generative visualization refinements
 

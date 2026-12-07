@@ -113,11 +113,66 @@ struct DockButtonSizingTests {
                 #expect(abs(fittingSize(control, scale: scale).height - expected) <= 1)
             }
 
-            let sourcesOnly = fittingSize(taskSources(false), scale: scale).width
-            let withLogo = fittingSize(taskSources(true), scale: scale).width
-            let iconAndGap = DockWorkspaceScale.points(DockIconLabel.iconSize, scale: scale) + DockSpacing.tight
-            #expect(abs(withLogo - sourcesOnly - iconAndGap) <= 1)
+            let inactiveWidth = fittingSize(taskSources(false), scale: scale).width
+            let activeWidth = fittingSize(taskSources(true), scale: scale).width
+            #expect(abs(activeWidth - inactiveWidth) <= 1)
         }
+    }
+
+    @Test func suggestionActionsStayCompactWithAssignmentAvailable() {
+        for scale: CGFloat in [1, 1.25] {
+            let ready = fittingSize(suggestionRow(0).actions, scale: scale)
+            let blocked = fittingSize(suggestionRow(1).actions, scale: scale)
+            let retry = fittingSize(suggestionRow(2).actions, scale: scale)
+            let height = DockWorkspaceScale.points(DockControlMetrics.compactHeight, scale: scale)
+            #expect(abs(ready.height - height) <= 1)
+            #expect(abs(blocked.height - height) <= 1)
+            #expect(abs(ready.width - blocked.width) <= 1)
+            #expect(ready.width < 172 * scale)
+            #expect(retry.width < ready.width)
+        }
+    }
+
+    @Test func renderSuggestionActionsAtRegularAndNarrowWidths() throws {
+        let previous = DockThemeRuntime.current
+        defer { DockThemeRuntime.current = previous }
+        let directory = URL(fileURLWithPath: "/tmp/herm-suggestion-actions")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (theme, dark, width): (DockThemeID, Bool, CGFloat) in [
+            (.clean, true, 900), (.clean, false, 420), (.glass, true, 900), (.mono, true, 420),
+        ] {
+            DockThemeRuntime.current = theme
+            let height: CGFloat = width < 600 ? 285 : 205
+            let rows = VStack(spacing: 0) {
+                suggestionRow(0, providerStatus: .reported("In progress"))
+                suggestionRow(1, providerStatus: .reported("In Review"), kind: .jira)
+                suggestionRow(2, providerStatus: .reported("Blocked"), kind: .clickUp)
+            }
+            .padding(.horizontal, 16)
+            .frame(width: width, height: height, alignment: .topLeading)
+            .background(Color.dockCanvas)
+            .environment(\.colorScheme, dark ? .dark : .light)
+            let host = NSHostingView(rootView: rows)
+            host.frame = CGRect(x: 0, y: 0, width: width, height: height)
+            host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            host.layoutSubtreeIfNeeded()
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let png = try #require(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: directory.appendingPathComponent("\(theme.rawValue)-\(Int(width)).png"))
+        }
+    }
+
+    @Test func taskSourceMarksReflectTheAccountStateAndUseBundledArtwork() {
+        let model = TaskSourceModel()
+        model.providers[.jira] = TaskProviderSnapshot(connected: true)
+        let button = taskSources(true, model: model)
+        #expect(button.isSourceActive(.github))
+        #expect(button.isSourceActive(.jira))
+        #expect(!button.isSourceActive(.asana))
+        #expect(!taskSources(false, model: model).isSourceActive(.github))
+        #expect(ProviderMark.image(named: "asana-color") != nil)
+        #expect(ProviderMark.image(named: "clickup-color") != nil)
     }
 
     @Test func renderButtonSizeReference() throws {
@@ -209,10 +264,30 @@ struct DockButtonSizingTests {
         ).fittingSize
     }
 
-    private func taskSources(_ enabled: Bool) -> some View {
+    private func taskSources(_ enabled: Bool, model: TaskSourceModel? = nil) -> TaskSourcesButton {
         TaskSourcesButton(
-            githubEnabled: enabled, viewer: nil, githubState: .failed(message: "Unavailable", stale: false),
-            isPresented: .constant(false), onToggle: { _ in }, onRefresh: {})
+            githubEnabled: enabled, viewer: "viewer", githubState: .failed(message: "Unavailable", stale: false),
+            isPresented: .constant(false), onToggle: { _ in }, onRefresh: {}, onEditToken: { _ in },
+            providerModel: model)
+    }
+
+    private func suggestionRow(
+        _ state: Int, providerStatus: TaskSourceStatus? = nil, kind: TaskSourceKind = .github
+    ) -> TaskSourceRow {
+        let item = TaskSourceItem(
+            kind: kind, repository: "example/workbench", number: 42, isPullRequest: false,
+            title: "Keep the review history visible when switching between workspaces", body: "",
+            url: URL(string: "https://github.com/example/workbench/issues/42")!, updatedAt: nil,
+            reason: .newInRepository, labels: ["enhancement"],
+            providerStatus: providerStatus)
+        let bot = BotSummary(
+            id: "reviewer", name: "Reviewer", title: nil, description: nil, model: nil,
+            isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil, isHidden: false,
+            hasAvatar: false, isDefault: false)
+        return TaskSourceRow(
+            item: item, projectID: nil, isPlanning: false, isRetry: state == 2, retryReason: nil, onCheckTasks: {},
+            planBlocker: { _, _, assigned in state == 1 && !assigned ? "Checking Kanban task creation…" : nil },
+            bots: [bot], isHidden: false, onPlan: { _, _, _ in }, onHide: {}, onShow: {})
     }
 
     @ViewBuilder private func action(_ style: Int, pending: Bool = false) -> some View {

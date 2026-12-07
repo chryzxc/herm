@@ -4,6 +4,24 @@ import Testing
 @testable import Herm
 
 struct TaskWorkspacePresentationTests {
+    @Test func currentWorkFoldsDoneOnlyAlongsideUnfilteredOpenWorkByDefault() {
+        #expect(
+            TaskWorkspacePresentation.isWorkSectionFolded(.done, override: nil, hasOpenMatches: true, isFiltered: false)
+        )
+        #expect(
+            !TaskWorkspacePresentation.isWorkSectionFolded(
+                .done, override: nil, hasOpenMatches: false, isFiltered: false))
+        #expect(
+            !TaskWorkspacePresentation.isWorkSectionFolded(.done, override: nil, hasOpenMatches: true, isFiltered: true)
+        )
+        #expect(
+            !TaskWorkspacePresentation.isWorkSectionFolded(
+                .done, override: false, hasOpenMatches: true, isFiltered: false))
+        #expect(
+            TaskWorkspacePresentation.isWorkSectionFolded(
+                .blocked, override: true, hasOpenMatches: true, isFiltered: false))
+    }
+
     @Test func taskControlsGuardPendingCapabilitiesAndParkOwner() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -15,7 +33,9 @@ struct TaskWorkspacePresentationTests {
         let sidebar = try String(
             contentsOf: root.appendingPathComponent("Sources/Herm/ControlCenter/WorkspaceActivitySidebar+Tasks.swift"),
             encoding: .utf8)
-        #expect(plan.contains("assignableBots.isEmpty || line.isDone"))
+        #expect(plan.contains("if line.isDone {"))
+        #expect(plan.contains("if assignableBots.isEmpty {"))
+        #expect(plan.contains("if !assignableBots.isEmpty, !isParked, let assignee = task.assignee"))
         #expect(plan.contains("assignableBots: !isPending(line.task)"))
         #expect(plan.contains("parkedTasks.contains(line.id) ? canStart(line.task) : canAssign(line.task)"))
         #expect(plan.contains("line.task.assignee == nil || $0.id == line.task.assignee"))
@@ -24,12 +44,12 @@ struct TaskWorkspacePresentationTests {
         #expect(inspector.contains(".disabled(pending)"))
         let planWiring = sidebar.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let entryGuard = [
-            "guard let renderedScope, hasCurrentTaskSourceScope, renderedScope == taskSourceScope,",
-            "taskSources.items.contains(item), taskSources.planning.insert(item.id).inserted else { return }",
+            "guard let renderedScope, taskSources.scope == renderedScope, renderedScope == taskSourceScope,",
+            "currentSourceItems.contains(item), taskSources.planning.insert(item.id).inserted else { return }",
         ].joined(separator: " ")
         let queuedGuard = [
-            "guard renderedScope == taskSourceScope, hasCurrentTaskSourceScope,",
-            "generation == taskSources.generation, taskSources.items.contains(item),",
+            "guard renderedScope == taskSourceScope, taskSources.scope == renderedScope,",
+            "generation == taskSources.generation, currentSourceItems.contains(item),",
             "intent.item.githubItemID == item.githubItemID,",
             "sourcePlanDestinationAvailable(intent, scope: renderedScope) else { return }",
         ].joined(separator: " ")
@@ -203,10 +223,13 @@ struct TaskWorkspacePresentationTests {
 
     @Test func priorityBucketsIntoThreeBars() {
         #expect(TaskWorkspacePresentation.priorityLevel(nil) == 0)
+        #expect(TaskWorkspacePresentation.priorityLevel("-1") == 0)
         #expect(TaskWorkspacePresentation.priorityLevel("0") == 0)
-        #expect(TaskWorkspacePresentation.priorityLevel("20") == 1)
-        #expect(TaskWorkspacePresentation.priorityLevel("50") == 2)
-        #expect(TaskWorkspacePresentation.priorityLevel("95") == 3)
+        #expect(TaskWorkspacePresentation.priorityLevel("2") == 1)
+        #expect(TaskWorkspacePresentation.priorityLevel("39") == 1)
+        #expect(TaskWorkspacePresentation.priorityLevel("40") == 2)
+        #expect(TaskWorkspacePresentation.priorityLevel("79") == 2)
+        #expect(TaskWorkspacePresentation.priorityLevel("80") == 3)
         #expect(TaskWorkspacePresentation.priorityLevel("high") == 0)
     }
 

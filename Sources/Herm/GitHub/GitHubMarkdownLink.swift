@@ -41,7 +41,7 @@ func openMarkdownLink(_ url: URL, from view: NSView) {
         }
         ancestor = current.superview
     }
-    ExternalOpen.open(url)
+    if url.isFileURL { ExternalOpen.reveal([url]) } else { ExternalOpen.open(url) }
 }
 
 private struct MarkdownOpenURLKey: EnvironmentKey {
@@ -53,7 +53,7 @@ extension EnvironmentValues {
         get {
             self[MarkdownOpenURLKey.self]
                 ?? OpenURLAction {
-                    ExternalOpen.open($0)
+                    if $0.isFileURL { ExternalOpen.reveal([$0]) } else { ExternalOpen.open($0) }
                     return .handled
                 }
         }

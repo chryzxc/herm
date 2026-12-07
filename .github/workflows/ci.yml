@@ -29,6 +29,9 @@ jobs:
       - name: Guard
         run: make guard
 
+      - name: Test Tasks sign-in service
+        run: node --test Scripts/task-oauth/broker.test.mjs
+
       - name: Check launcher scripts
         run: |
           sh -n Scripts/run-debug-app.sh

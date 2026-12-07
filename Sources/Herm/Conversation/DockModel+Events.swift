@@ -96,6 +96,7 @@ extension DockModel {
                 return owner
             } : nil
         guard acceptGatewayEvent(type: type, params: params) else { return }
+        if type == "session.title", !recoveryOnly { observeAutomaticTitle(event) }
         if matchesSelection == true, let eventSessionID,
             Self.eventBelongsToSession(
                 type: type, envelopeSessionID: params["session_id"] as? String, eventSessionID: eventSessionID,
@@ -303,7 +304,6 @@ extension DockModel {
         if type == "message.complete" || type == "sessions.changed" {
             refreshSessionIndexAfterActivity()
         }
-        if type == "message.complete", !failed, let eventSessionID { nameSessionIfUntitled(eventSessionID) }
         if Self.isUnreadUpdateEvent(type) {
             markUnreadUpdate()
             if let eventSessionID {
@@ -492,6 +492,7 @@ extension DockModel {
             epoch != gatewayReplayEpoch
         {
             gatewayReplayEpoch = epoch
+            observedAutomaticTitle = nil
             pendingAttachedEvents.removeAll()
             gatewayReplayHistory = GatewayReplayHistory()
             if sessionID != nil { refreshDelegationStatus() }
@@ -906,9 +907,6 @@ extension DockModel {
             if let owner, owner == sessionID, Self.isUnreadUpdateEvent(type) {
                 updateSessionActivity(sessionID: owner, unread: false)
                 markVisibleSessionSeen(owner)
-            }
-            if type == "message.complete", let owner, Self.messageCompletionError(from: payload) == nil {
-                nameSessionIfUntitled(owner)
             }
             captureObservedKanbanTaskIDs(type: type, params: params)
             let receipt = (params["persisted_turn"] ?? payload["persisted_turn"]) as? [String: Any]
@@ -1370,6 +1368,9 @@ extension DockModel {
                 Task { await refreshMessagePins() }
                 updateInFlightBotActivity(
                     for: eventSessionID, state: wasInterrupting ? .canceled : .completed, result: completionReply?.text)
+                if !wasInterrupting, let eventSessionID, let reply = completedText ?? completionReply?.text {
+                    nameSessionAfterReply(eventSessionID, reply: reply)
+                }
             }
             if wasInterrupting {
                 updateInFlightBotActivity(for: eventSessionID, state: .canceled)

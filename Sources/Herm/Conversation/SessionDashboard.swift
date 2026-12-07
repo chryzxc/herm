@@ -76,7 +76,7 @@ struct SessionDashboard<Conversation: View>: View {
         .dockSheet(isPresented: $showsConversation) {
             DockExpandedPage(
                 title: conversationTitle,
-                subtitle: isNewConversation ? "Start a conversation" : "Respond to this session",
+                subtitle: isNewConversation ? "Start a conversation" : "",
                 close: { showsConversation = false }
             ) {
                 Button {
@@ -161,10 +161,10 @@ struct SessionDashboard<Conversation: View>: View {
     }
 
     private var showsStoredSelection: Bool {
-        model.hasReadableStoredTranscript
-            && selection.matches(
-                activeSessionID: model.navigationSessionID, activeProfileID: model.sessionProfileID,
-                profileID: model.profileScopeID)
+        selection.canShowTranscript(
+            activeSessionID: model.navigationSessionID, activeProfileID: model.sessionProfileID,
+            profileID: model.profileScopeID, hasStoredTranscript: model.hasReadableStoredTranscript,
+            hasCurrentMessages: !model.messages.isEmpty)
     }
 
     private func emptyState(_ title: String, detail: String) -> some View {

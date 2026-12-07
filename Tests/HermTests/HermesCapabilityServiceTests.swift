@@ -100,6 +100,31 @@ struct HermesCapabilityServiceTests {
         client.release()
     }
 
+    @Test func taskCreationIsVerifiedEvenWhenAnUnrelatedProbeNeverAnswers() async {
+        let client = EarlyKanbanCapabilityProbeClient()
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        let service = HermesCapabilityService(probeTimeout: .milliseconds(500))
+        let broad = Task {
+            await service.probe(client: client, remindersAvailable: false)
+        }
+        await Task.yield()
+        control.refreshTaskCreationCapabilities()
+        await control.taskCreationProbe?.value
+        #expect(control.canCreateTasks(body: "Source link", projectID: "project", assigned: false))
+        #expect(client.helpReads == 2)
+        control.installCapabilities(await broad.value)
+        #expect(control.canCreateTasks(body: "Source link", projectID: "project", assigned: false))
+        #expect(!control.capabilityAvailable("profiles.list"))
+    }
+
+    @Test func taskCreationDoesNotTreatBodyFileAsBody() async throws {
+        let client = EarlyKanbanCapabilityProbeClient()
+        client.descriptionOption = "--body-file"
+        let states = try await HermesCapabilityService().probeKanbanCreation(rpc: HermesControlRPC(client: client))
+        #expect(states.first { $0.id == "kanban.create" }?.isAvailable == true)
+        #expect(states.first { $0.id == "kanban.create.body" }?.isAvailable == false)
+    }
+
     @Test func concurrentTimedOutProbesDoNotStartUnboundedRequests() async {
         let client = HangingCapabilityProbeClient(delay: .milliseconds(1))
         let service = HermesCapabilityService(probeTimeout: .milliseconds(20))
@@ -293,6 +318,31 @@ private class CapabilityProbeClient: HermesRPCClientProtocol {
     }
 
     func close() {}
+}
+
+@MainActor
+private final class EarlyKanbanCapabilityProbeClient: CapabilityProbeClient {
+    var helpReads = 0
+    var descriptionOption = "--body"
+
+    override func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
+        if method == "session.active_list" {
+            try await Task.sleep(for: .seconds(5))
+        }
+        if params["command"] as? String == "'hermes' 'kanban' '--help'" {
+            helpReads += 1
+            return ["code": 0, "stdout": "--board"]
+        }
+        if params["command"] as? String == "'hermes' 'kanban' 'create' '--help'" {
+            helpReads += 1
+            return [
+                "code": 0,
+                "stdout":
+                    "title --json \(descriptionOption) --project --idempotency-key --initial-status blocked --created-by",
+            ]
+        }
+        return try await super.request(method, params: params)
+    }
 }
 
 @MainActor

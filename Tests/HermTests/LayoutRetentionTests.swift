@@ -7,6 +7,7 @@ import Testing
 @MainActor
 struct LayoutRetentionTests {
     @Test func adaptiveSplitOpensCompactInspectorAndKeepsNarrowFallback() async throws {
+        var inspectorWidth: CGFloat?
         let host = NSHostingView(
             rootView: AdaptiveSplit(
                 breakpoint: 981, primaryMinWidth: 620, secondaryMinWidth: 360, secondaryIdealWidth: 420,
@@ -14,27 +15,28 @@ struct LayoutRetentionTests {
             ) {
                 Text("Tasks")
             } secondary: {
-                Text("Details")
+                Color.clear.onGeometryChange(for: CGFloat.self) {
+                    $0.size.width
+                } action: {
+                    inspectorWidth = $0
+                }
             })
         host.sizingOptions = []
         let frame = NSRect(x: 0, y: 0, width: 1400, height: 600)
+        host.frame = frame
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
 
-        func findSplit(_ view: NSView) -> NSSplitView? {
-            (view as? NSSplitView) ?? view.subviews.lazy.compactMap { findSplit($0) }.first
-        }
-
         try await settle(host)
-        let split = try #require(findSplit(host))
-        let inspector = try #require(split.arrangedSubviews.last)
-        #expect(abs(inspector.frame.width - 420) <= split.dividerThickness)
+        let wideWidth = try #require(inspectorWidth)
+        #expect(abs(wideWidth - 420) <= DockLayout.hairline)
 
         window.setContentSize(NSSize(width: 650, height: 600))
         try await settle(host)
-        #expect(abs(inspector.frame.width - 650) <= split.dividerThickness)
+        let narrowWidth = try #require(inspectorWidth)
+        #expect(abs(narrowWidth - 650) <= DockLayout.hairline)
     }
 
     @Test func adaptivePanesRetainStateAcrossCollapseAndWidthChanges() async throws {

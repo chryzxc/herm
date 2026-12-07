@@ -149,6 +149,7 @@ jobs:
           HERM_BUILD_CHANNEL: ${{ steps.version.outputs.tag == 'nightly' && 'nightly' || '' }}
           HERM_BUILD_COMMIT: ${{ steps.version.outputs.source_sha }}
           HERM_PREBUILT_APP: ${{ steps.app.outputs.path }}
+          HERM_TASK_OAUTH_BROKER_URL: ${{ vars.HERM_TASK_OAUTH_BROKER_URL }}
         run: Scripts/package-app.sh "$VERSION"
 
       - name: Verify DMG

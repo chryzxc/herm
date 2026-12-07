@@ -50,6 +50,12 @@ else
     embed_appintents_metadata "$BIN_DIR" "$APP_DIR/Contents/Resources"
 fi
 
+if [ -n "${HERM_TASK_OAUTH_BROKER_URL:-}" ]; then
+    PLIST="$APP_DIR/Contents/Info.plist"
+    plutil -replace HermTaskOAuthBrokerURL -string "$HERM_TASK_OAUTH_BROKER_URL" "$PLIST" 2>/dev/null || \
+        plutil -insert HermTaskOAuthBrokerURL -string "$HERM_TASK_OAUTH_BROKER_URL" "$PLIST"
+fi
+
 echo "==> Validating bundle metadata…"
 plutil -lint "$APP_DIR/Contents/Info.plist"
 test -x "$APP_DIR/Contents/MacOS/$APP_NAME"

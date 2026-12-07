@@ -24,10 +24,12 @@ import SwiftUI
 /// board can skip re-rendering when unrelated control-center state publishes.
 struct KanbanCardActionAvailability: Equatable {
     var details = true
+    var edit = false
     var complete = false
     var block = false
     var unblock = false
     var archive = false
+    var delete = false
     /// Triage/Todo/Ready lane drops.
     var move = false
     /// One-step assign/reassign to a bot profile.
@@ -69,8 +71,10 @@ struct KanbanBoardView: View, Equatable {
     let onDrop: @MainActor (KanbanTaskSummary, KanbanLane) -> Void
     /// `nil` unassigns.
     let onAssign: (KanbanTaskSummary, String?) -> Void
+    var onEdit: (KanbanTaskSummary) -> Void = { _ in }
     var gateways: [String: GatewayPagePicker.Option] = [:]
     var originalTaskIDs: [String: String] = [:]
+    var verifiedTaskRoutes: Set<String> = []
 
     @MainActor private final class BoardCache {
         var inputs: ([KanbanTaskSummary], [BotSummary], [BotSummary])?
@@ -104,6 +108,7 @@ struct KanbanBoardView: View, Equatable {
             && lhs.avatarImages == rhs.avatarImages
             && lhs.gateways == rhs.gateways
             && lhs.originalTaskIDs == rhs.originalTaskIDs
+            && lhs.verifiedTaskRoutes == rhs.verifiedTaskRoutes
     }
 
     var body: some View {
@@ -170,7 +175,7 @@ struct KanbanBoardView: View, Equatable {
                 if drag.placement == placement { withAnimation(motion) { drag.placement = nil } }
             }
         }
-        .onChange(of: actions) { syncDrag() }
+        .onChange(of: verifiedTaskRoutes) { syncDrag() }
         .onChange(of: reduceMotion) { syncDrag() }
     }
 
@@ -180,7 +185,6 @@ struct KanbanBoardView: View, Equatable {
 
     private func syncDrag() {
         drag.tasks = tasks
-        drag.actions = actions
         drag.pendingActionIDs = pendingActionIDs
         drag.motion = motion
         drag.drop = onDrop
@@ -212,7 +216,7 @@ struct KanbanBoardView: View, Equatable {
             onSelect: onSelect,
             onAction: onAction,
             onMove: onDrop,
-            onAssign: onAssign, gateway: gateways[task.id], originalID: originalTaskIDs[task.id]
+            onAssign: onAssign, onEdit: onEdit, gateway: gateways[task.id], originalID: originalTaskIDs[task.id]
         )
         .equatable()
     }
@@ -314,8 +318,13 @@ struct KanbanBoardView: View, Equatable {
             draggable: Self.hasBoardRoute(task, selectedBoardSlug: selectedBoardSlug), isLifted: isLifted)
     }
 
-    private func cardActions(for task: KanbanTaskSummary) -> KanbanCardActionAvailability {
+    func cardActions(for task: KanbanTaskSummary) -> KanbanCardActionAvailability {
         var value = actions
+        let hasRoute = Self.hasBoardRoute(task, selectedBoardSlug: selectedBoardSlug)
+        let verified = verifiedTaskRoutes.contains(task.id)
+        value.edit = value.edit && hasRoute
+        value.delete = (value.delete || verified) && hasRoute
+        value.move = value.move || verified
         value.unblock = value.unblock && unblockTaskIDs.contains(task.id)
         return value
     }
@@ -415,6 +424,7 @@ private struct KanbanTaskCard: View, Equatable {
     let onAction: (KanbanTaskSummary, KanbanTaskAction) -> Void
     let onMove: @MainActor (KanbanTaskSummary, KanbanLane) -> Void
     let onAssign: (KanbanTaskSummary, String?) -> Void
+    let onEdit: (KanbanTaskSummary) -> Void
 
     var gateway: GatewayPagePicker.Option?
     var originalID: String?
@@ -432,6 +442,7 @@ private struct KanbanTaskCard: View, Equatable {
         lhs.isSelected == rhs.isSelected
             && lhs.isLoadingDetail == rhs.isLoadingDetail
             && lhs.isLifted == rhs.isLifted
+            && lhs.drag === rhs.drag
             && lhs.activityLabel == rhs.activityLabel
             && lhs.actions == rhs.actions
             && lhs.pendingActionIDs == rhs.pendingActionIDs
@@ -448,7 +459,8 @@ private struct KanbanTaskCard: View, Equatable {
         #if DEBUG
             let _ = evaluations.map { $0.counts[task.id, default: 0] += 1 }
         #endif
-        let isDraggable = !actions.destinations(for: task.status).isEmpty && !isMutationPending
+        let destinations = actions.destinations(for: task.status)
+        let isDraggable = drag != nil && !destinations.isEmpty && !isMutationPending
         VStack(alignment: .leading, spacing: 6) {
             Text(task.title)
                 .dockFont(.body, weight: .semibold)
@@ -473,7 +485,7 @@ private struct KanbanTaskCard: View, Equatable {
 
             HStack(spacing: 6) {
                 if let priority = nonEmpty(task.priority) {
-                    priorityTag(priority)
+                    TaskPriorityBars(priority: priority, showsValue: true)
                 }
                 if let assignee = nonEmpty(task.assignee) {
                     assigneeLabel(assignee)
@@ -512,10 +524,12 @@ private struct KanbanTaskCard: View, Equatable {
             DragGesture(minimumDistance: 4, coordinateSpace: .named(KanbanDragController.space))
                 .updating($isDragging) { _, active, _ in active = true }
                 .onChanged { [drag] in
-                    drag?.dragChanged(task: task, lane: lane, start: $0.startLocation, location: $0.location)
+                    drag?.dragChanged(
+                        task: task, lane: lane, start: $0.startLocation, location: $0.location,
+                        destinations: destinations)
                 }
                 .onEnded { [drag] _ in drag?.dragEnded(taskID: task.id) },
-            including: isDraggable && drag != nil ? .all : .subviews
+            including: isDraggable ? .all : .subviews
         )
         .onChange(of: isDragging) { _, active in
             if !active { cancelInterruptedDrag() }
@@ -555,7 +569,7 @@ private struct KanbanTaskCard: View, Equatable {
         .onHover { isHovered = $0 }
         .modifier(
             DockDragCursor(
-                isEnabled: isDraggable && drag != nil,
+                isEnabled: isDraggable,
                 isDragging: false
             )
         )
@@ -575,13 +589,6 @@ private struct KanbanTaskCard: View, Equatable {
     private var isMutationPending: Bool { pendingActionIDs.contains { $0.hasSuffix(":\(task.id)") } }
     private var isAssignPending: Bool { pendingActionIDs.contains("kanban.reassign:\(task.id)") }
 
-    private func priorityTag(_ priority: String) -> some View {
-        let tint = (Int(priority) ?? 0) >= 80 ? Color.dockWarning : Color.dockSecondaryText
-        return DockIcon(.chartBar, size: 13, weight: .fill, color: tint)
-            .help("Priority \(priority)")
-            .accessibilityLabel("Priority \(priority)")
-    }
-
     private func assigneeLabel(_ assignee: String) -> some View {
         HStack(spacing: 4) {
             if let bot {
@@ -600,6 +607,10 @@ private struct KanbanTaskCard: View, Equatable {
         if actions.details {
             Button("Details", icon: .fileText) { onSelect(task) }
                 .disabled(isLoadingDetail)
+        }
+        if actions.edit {
+            Button("Edit task…", icon: .pencilSimple) { onEdit(task) }
+                .disabled(isMutationPending)
         }
         if let chatRouter {
             SendToChatButton(defaultTitle: "New chat", primary: false) { destination in
@@ -650,6 +661,11 @@ private struct KanbanTaskCard: View, Equatable {
                 }
             }
             .disabled(isAssignPending)
+        }
+        if actions.delete {
+            Divider()
+            Button("Delete task…", icon: .trash, role: .destructive) { onAction(task, .delete) }
+                .disabled(isMutationPending)
         }
     }
 
@@ -720,11 +736,42 @@ struct KanbanAssigneeInitialAvatar: View {
     }
 }
 
-/// A single set of lanes for reading tasks across gateways. Opening a card hands the original task to its owner.
+/// A single set of lanes across gateways. Writes use the original task and gateway, not the combined row ID.
 struct GatewayKanbanBoard: View {
     let sources: [GatewayReportSource]
     let onOpen: (GatewayReportSource, KanbanTaskSummary) -> Void
-    @State private var tasksByGateway: [String: [KanbanTaskSummary]] = [:]
+    @State private var boards: [String: GatewayBoard] = [:]
+    @State private var isConfirmingDelete = false
+    @State private var pendingDelete: DeleteRequest?
+
+    struct DeleteRequest {
+        let task: KanbanTaskSummary
+        private let gatewayID: String
+        private let owner: ObjectIdentifier
+        private let binding: UInt64
+
+        @MainActor init(source: GatewayReportSource, task: KanbanTaskSummary) {
+            self.task = task
+            gatewayID = source.id
+            owner = ObjectIdentifier(source.control)
+            binding = source.control.clientBindingGeneration
+        }
+
+        @MainActor func destination(in sources: [GatewayReportSource]) -> ControlCenterModel? {
+            guard let model = sources.first(where: { $0.id == gatewayID })?.control,
+                ObjectIdentifier(model) == owner, model.clientBindingGeneration == binding,
+                model.canMutateKanbanTask(.delete, task: task, scoped: true),
+                model.globalKanbanTasks.contains(where: { $0.taskIdentity == task.taskIdentity })
+            else { return nil }
+            return model
+        }
+    }
+
+    private struct GatewayBoard: Equatable {
+        let tasks: [KanbanTaskSummary]
+        let moveReady: Bool
+        let pending: Set<String>
+    }
 
     static func scopedID(source: GatewayReportSource, task: KanbanTaskSummary) -> String {
         source.id + ":" + (task.boardSlug ?? "") + ":" + task.id
@@ -732,7 +779,7 @@ struct GatewayKanbanBoard: View {
 
     var body: some View {
         let rows = sources.flatMap { source in
-            (tasksByGateway[source.id] ?? source.control.globalKanbanTasks).map { (source, $0) }
+            (boards[source.id]?.tasks ?? source.control.globalKanbanTasks).map { (source, $0) }
         }
         let routes = Dictionary(
             rows.map { (Self.scopedID(source: $0.0, task: $0.1), $0) },
@@ -742,23 +789,68 @@ struct GatewayKanbanBoard: View {
             let right = $1.latestEventAt ?? $1.startedAt ?? .distantPast
             return left == right ? $0.id < $1.id : left > right
         }
+        let verified = Set(
+            routes.compactMap { id, route in
+                let (source, task) = route
+                guard Self.canMove(task, ready: boards[source.id]?.moveReady == true) else { return nil as String? }
+                return id
+            })
+        let pending = Set(
+            routes.compactMap { id, route in
+                let (source, task) = route
+                return boards[source.id]?.pending.contains(source.control.kanbanWriteID(task)) == true
+                    ? "kanban.move:\(id)" : nil
+            })
         KanbanBoardView(
             tasks: tasks, bots: [], visibleBots: [], avatarImages: [:], selectedTaskID: nil,
-            actions: .init(details: true), pendingActionIDs: [], loadingDetailTaskID: nil,
+            actions: .init(details: true), pendingActionIDs: pending, loadingDetailTaskID: nil,
             onSelect: { task in
                 if let (source, original) = routes[task.id] { onOpen(source, original) }
             },
-            onAction: { _, _ in }, onDrop: { _, _ in }, onAssign: { _, _ in },
-            gateways: routes.mapValues { $0.0.option }, originalTaskIDs: routes.mapValues { $0.1.id }
+            onAction: { task, action in
+                guard action == .delete, let (source, original) = routes[task.id],
+                    source.control.canMutateKanbanTask(.delete, task: original, scoped: true)
+                else { return }
+                pendingDelete = DeleteRequest(source: source, task: original)
+                isConfirmingDelete = true
+            },
+            onDrop: { task, lane in
+                guard let (source, original) = routes[task.id] else { return }
+                source.control.moveKanbanTask(original, to: lane, scope: .aggregate)
+            },
+            onAssign: { _, _ in },
+            gateways: routes.mapValues { $0.0.option }, originalTaskIDs: routes.mapValues { $0.1.id },
+            verifiedTaskRoutes: verified
         )
         .equatable()
+        .confirmationDialog("Delete this Kanban task?", isPresented: $isConfirmingDelete, presenting: pendingDelete) {
+            request in
+            Button("Delete task", role: .destructive) {
+                request.destination(in: sources)?.updateKanbanTask(request.task, action: .delete, scoped: true)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { request in
+            Text(KanbanTaskAction.deleteWarning(for: request.task.title))
+        }
         .onReceive(
             Publishers.MergeMany(
                 sources.map { source in
-                    source.control.$globalKanbanTasks.map { (source.id, $0) }
+                    Publishers.CombineLatest3(
+                        source.control.$globalKanbanTasks,
+                        source.control.$projectionRefreshStates.map {
+                            ControlCenterModel.kanbanMoveReady($0["kanban.global"])
+                        }.removeDuplicates(),
+                        source.control.$pendingActionIDs
+                    ).map { tasks, ready, pending in
+                        (source.id, GatewayBoard(tasks: tasks, moveReady: ready, pending: pending))
+                    }
                 })
-        ) { id, tasks in
-            if tasksByGateway[id] != tasks { tasksByGateway[id] = tasks }
+        ) { id, board in
+            if boards[id] != board { boards[id] = board }
         }
+    }
+
+    static func canMove(_ task: KanbanTaskSummary, ready: Bool) -> Bool {
+        ready && KanbanBoardView.hasBoardRoute(task, selectedBoardSlug: nil)
     }
 }

@@ -144,6 +144,9 @@ extension ControlCenterModel {
             projectNavigationRefreshIDs = []
             selectedProjectID = nil
             selectedProject = nil
+            taskCreationProbe?.cancel()
+            taskCreationProbe = nil
+            taskCreationCapabilities = []
             capabilities = []
             capabilitySnapshotGeneratedAt = .distantPast
             diagnostics = []
@@ -271,9 +274,9 @@ extension ControlCenterModel {
 
     private static let sidebarCapabilityMaxAge: TimeInterval = 60
 
-    func refreshSidebarCapabilities(now: Date = .now) {
+    func refreshSidebarCapabilities(force: Bool = false, now: Date = .now) {
         guard !isRefreshing, sidebarCapabilityTask == nil,
-            !(0..<Self.sidebarCapabilityMaxAge).contains(now.timeIntervalSince(capabilitySnapshotGeneratedAt)),
+            force || !(0..<Self.sidebarCapabilityMaxAge).contains(now.timeIntervalSince(capabilitySnapshotGeneratedAt)),
             let dockModel
         else { return }
         let binding = clientBindingGeneration
@@ -284,7 +287,8 @@ extension ControlCenterModel {
             guard let self else { return }
             defer { if clientBindingGeneration == binding { sidebarCapabilityTask = nil } }
             let states = await capabilityService.probe(
-                client: client, remindersAvailable: remindersAvailable, cacheMaxAge: Self.sidebarCapabilityMaxAge)
+                client: client, remindersAvailable: remindersAvailable, forceRefresh: force,
+                cacheMaxAge: Self.sidebarCapabilityMaxAge)
             guard !Task.isCancelled, isCurrentClient(ObjectIdentifier(client), bindingGeneration: binding)
             else { return }
             installCapabilities(states)

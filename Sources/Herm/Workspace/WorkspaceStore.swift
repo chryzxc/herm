@@ -130,6 +130,7 @@ final class WorkspaceStore: ObservableObject {
 
     let profilePickerOrder: DockProfilePickerOrder
     let pinnedSessionOrder: PinnedSessionOrder
+    let taskProjectOrder: TaskProjectOrder
     private let fileURL: URL
     private let allowsPersistence: Bool
     private static var launchedStore: WorkspaceStore?
@@ -160,6 +161,7 @@ final class WorkspaceStore: ObservableObject {
     private init(url: URL, defaults: UserDefaults, state: WorkspaceStatePersistence.LoadResult) {
         self.profilePickerOrder = DockProfilePickerOrder(defaults: defaults)
         self.pinnedSessionOrder = PinnedSessionOrder(defaults: defaults)
+        self.taskProjectOrder = TaskProjectOrder(defaults: defaults)
         self.fileURL = url
         if case .unavailable = state { self.allowsPersistence = false } else { self.allowsPersistence = true }
         if case .loaded(let snapshot) = state { apply(snapshot) }

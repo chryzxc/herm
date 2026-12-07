@@ -13,6 +13,13 @@ struct PeerBotDelivery: Equatable {
 }
 
 extension DockModel {
+    func workspaceChatBot(in roster: [String: BotSummary]) -> BotSummary? {
+        guard let bot = roster[sessionProfileID ?? "default"] else { return nil }
+        let sessionIDs = currentSessionIDs
+        if sessionIDs.contains(BotService.canonicalBotChatTitle) { return bot }
+        return bot.chat.map { sessionIDs.contains($0.sessionID) } == true ? bot : nil
+    }
+
     func resumeBotChat(_ bot: BotSummary) {
         let target = botChatSession(bot)
         resumeSession(target.session, profileID: target.profileID, isBotChatOpen: true)

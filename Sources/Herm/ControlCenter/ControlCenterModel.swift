@@ -69,6 +69,7 @@ final class ControlCenterModel: ObservableObject {
     @Published var globalKanbanIsCurrent = false
     /// Parent links for the Tasks plan outline, observed only by the Tasks page.
     let taskLinks = TaskLinkStore()
+    lazy var taskSuggestionSources = TaskSourceModel()
     @Published var requestedKanbanTask: KanbanTaskSummary?
     @Published var sessionKanbanTasks: [KanbanTaskSummary] = []
     @Published var sessionKanbanSessionID: String?
@@ -213,6 +214,8 @@ final class ControlCenterModel: ObservableObject {
     var cli: HermesCLIAdapter?
     var refreshTask: Task<Void, Never>?
     var sidebarCapabilityTask: Task<Void, Never>?
+    var taskCreationProbe: Task<Void, Never>?
+    var taskCreationCapabilities: [CapabilityState] = []
     var verifiedProcessSessionID: String?
     var latestActivityRefreshTask: Task<Void, Never>?
     var latestActivityRefreshID: UUID?

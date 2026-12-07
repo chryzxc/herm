@@ -19,11 +19,28 @@ struct TaskSourceTests {
         ] {
             #expect(!sidebar.contains(forbidden), "Tasks must not use \(forbidden)")
         }
-        for forbidden in ["Start syncing", "Run now", "Stop syncing"] {
+        for forbidden in ["Start syncing", "Run now", "Stop syncing", "Open Automations"] {
             #expect(!settings.contains(forbidden), "Tasks must not offer \(forbidden)")
         }
-        #expect(settings.contains("Read-only sync unavailable"))
-        #expect(settings.contains("Automations"))
+        #expect(settings.contains("TaskProviderAccountSettings(model: providerModel, onEditToken: onEditToken)"))
+    }
+
+    @Test func tokenDraftIsHostedByTheTasksSheetRatherThanTheSourcesPopover() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let sidebar = try String(
+            contentsOf: root.appendingPathComponent("Sources/Herm/ControlCenter/WorkspaceActivitySidebar+Tasks.swift"),
+            encoding: .utf8)
+        let accounts = try String(
+            contentsOf: root.appendingPathComponent("Sources/Herm/Tasks/TaskProviderAccountSettings.swift"),
+            encoding: .utf8)
+        let sheet = try String(
+            contentsOf: root.appendingPathComponent("Sources/Herm/Tasks/TaskProviderTokenSheet.swift"),
+            encoding: .utf8)
+        #expect(sidebar.contains(".sheet(item: $taskProviderTokenRequest)"))
+        #expect(sidebar.contains("taskSources.scope?.credentialNamespace == request.namespace"))
+        #expect(!accounts.contains("SecureField("))
+        #expect(sheet.contains("SecureField("))
     }
 
     @Test func parsesGitHubGitLabAndJiraLinks() throws {
@@ -87,6 +104,20 @@ struct TaskSourceTests {
         #expect(merged.last?.reason == .assigned)
     }
 
+    @Test func githubSuggestionsKeepReportedStateWithoutGuessingReviewStatus() {
+        var row: [String: Any] = [
+            "number": 4, "title": "Fix it", "html_url": "https://github.com/o/r/pull/4",
+            "pull_request": [:], "state": "open",
+        ]
+        #expect(TaskSourcePresentation.item(from: row, reason: .reviewRequested)?.providerStatus == .reported("Open"))
+        row["draft"] = true
+        #expect(TaskSourcePresentation.item(from: row, reason: .assigned)?.providerStatus == .reported("Draft"))
+        row["state"] = "closed"
+        #expect(TaskSourcePresentation.item(from: row, reason: .assigned)?.providerStatus == .reported("Closed"))
+        row.removeValue(forKey: "state")
+        #expect(TaskSourcePresentation.item(from: row, reason: .assigned)?.providerStatus == nil)
+    }
+
     @Test func itemParsingSkipsRowsWithoutAUsableURL() {
         let good: [String: Any] = [
             "id": 637, "number": 4, "title": "Fix it", "html_url": "https://github.com/o/r/pull/4", "pull_request": [:],
@@ -108,7 +139,7 @@ struct TaskSourceTests {
         let items = [makeItem(number: 1, repository: "Acme/App"), makeItem(number: 2, repository: "x/y")]
         let groups = TaskSourcePresentation.groups(
             items, projectByRepository: ["acme/app": "p1"], projectNames: ["p1": "app"])
-        #expect(groups.map(\.title) == ["app", "Other repositories"])
+        #expect(groups.map(\.title) == ["app", "Others"])
         #expect(groups.first?.projectID == "p1")
     }
 
@@ -124,12 +155,22 @@ struct TaskSourceTests {
         #expect(groups.last?.items.map(\.number) == [3])
     }
 
-    @Test func mentionSearchOnlyAsksForRecentActivity() {
+    @Test func mentionSearchSkipsWorkspacesWithoutRepositoriesAndScopesSmallProjectSets() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)  // 2027-01-15 UTC
-        let queries = TaskSourcePresentation.searchQueries(viewer: "me", now: now)
+        let unscoped = TaskSourcePresentation.searchQueries(viewer: "me", now: now)
+        #expect(!unscoped.contains { $0.reason == .mentioned })
+        let queries = TaskSourcePresentation.searchQueries(
+            viewer: "me", projectRepositories: ["Me/App", "org/tool", "me/app"], now: now)
         let mention = queries.first { $0.reason == .mentioned }?.query
-        #expect(mention == "is:open archived:false mentions:me updated:>=2026-12-16")
+        #expect(mention == "is:open archived:false mentions:me updated:>=2026-12-16 repo:me/app repo:org/tool")
         #expect(queries.first { $0.reason == .assigned }?.query.contains("updated") == false)
+
+        let wide = TaskSourcePresentation.searchQueries(
+            viewer: "me", projectRepositories: (1...30).map { "org/project-\($0)" }, now: now)
+        #expect(
+            wide.filter { $0.reason == .mentioned }.map(\.query) == [
+                "is:open archived:false mentions:me updated:>=2026-12-16"
+            ])
     }
 
     @Test func inboxGetsDirectAsksAndProjectsGetEverythingForTheirRepository() {
@@ -214,7 +255,7 @@ struct TaskSourceTests {
         let searched = repoQueries.flatMap { $0.split(separator: " ").filter { $0.hasPrefix("repo:") } }
         #expect(searched.count == 30)
         #expect(!searched.contains("repo:octo/app"))
-        #expect(TaskSourcePresentation.searchQueries(viewer: "octo").count == 4)
+        #expect(TaskSourcePresentation.searchQueries(viewer: "octo").count == 3)
     }
 
     @Test func sourceStatusIsReadFromTheBodyAndCategorized() {
@@ -291,6 +332,11 @@ struct TaskSourceTests {
 
         let keys = [local, remote, cloud, ssh, sshOtherProfile].map(TaskSourcePreferences.storageKey(for:))
         #expect(Set(keys).count == keys.count)
+        for key in [TaskSuggestionMemory.hiddenKey(for:), TaskSuggestionMemory.seenKey(for:)] {
+            #expect(key(local) == key(otherLocal))
+            let scopes = [local, remote, cloud, ssh, sshOtherProfile].map(key)
+            #expect(Set(scopes).count == scopes.count)
+        }
         #expect(TaskSourcePreferences.gatewayScope(remote) == "remote:https://hermes.example.com")
         #expect(TaskSourcePreferences.gatewayScope(ssh) == "ssh:me@box:22")
     }
@@ -330,6 +376,27 @@ struct TaskSourceTests {
         }
     }
 
+    @MainActor @Test func readsLaterGitHubSearchPagesWithoutShowingThePartialWarning() async {
+        let transport = PaginatedTaskSearchTransport()
+        let model = TaskSourceModel(client: GitHubClient(transport: transport))
+        model.updateScope(.init(binding: 1, profile: nil, projects: []))
+        await model.refresh(resolve: { _ in nil })?.value
+        #expect(model.state == .loaded)
+        #expect(model.items.count == 101)
+        #expect(model.items.contains { $0.number == 101 })
+    }
+
+    @MainActor @Test func aFullyReadGitHubSearchCapIsInformational() async {
+        let transport = PaginatedTaskSearchTransport(total: 20_000)
+        let model = TaskSourceModel(client: GitHubClient(transport: transport))
+        model.updateScope(.init(binding: 1, profile: nil, projects: []))
+        await model.refresh(resolve: { _ in nil })?.value
+        #expect(model.state == .loaded)
+        #expect(model.items.count == 1_000)
+        #expect(model.searchLimitReached)
+        #expect(await transport.peak == 1)
+    }
+
     @MainActor @Test func refreshRevalidatesProjectOrigins() async {
         let transport = TaskSearchTransport(payload: "{\"items\":[],\"incomplete_results\":false}")
         let model = TaskSourceModel(client: GitHubClient(transport: transport))
@@ -356,6 +423,34 @@ struct TaskSourceTests {
         await model.refresh(resolve: { _ in nil })?.value
         #expect(model.items.count == 1)
         #expect(model.state == .failed(message: "GitHub returned an unreadable response.", stale: true))
+    }
+
+    @MainActor @Test func throttledRefreshKeepsSuggestionsAndResumesAfterCooldown() async throws {
+        let transport = PartialSearchTransport()
+        let model = TaskSourceModel(client: GitHubClient(transport: transport))
+        model.updateScope(.init(binding: 1, profile: nil, projects: []))
+        await model.refresh(resolve: { _ in nil })?.value
+        let lastItems = model.items
+        #expect(lastItems.count == 1)
+
+        await transport.throttleSearches()
+        await model.refresh(resolve: { _ in nil })?.value
+        #expect(model.items == lastItems)
+        #expect(model.viewer == "test")
+        guard case .failed(let message, stale: true) = model.state else {
+            Issue.record("Expected the previous suggestions to be marked stale")
+            return
+        }
+        #expect(message.hasPrefix("GitHub rate limit reached. Retrying automatically after"))
+        let deadline = try #require(model.githubRetryAt)
+        #expect(model.refresh(resolve: { _ in nil }) == nil)
+        await transport.allowSearches()
+        await model.resumeAfterRateLimit(deadline, resolve: { _ in nil })
+        #expect(model.githubRetryAt == nil)
+        #expect(model.items == lastItems)
+        #expect(
+            model.state
+                == .failed(message: "Some GitHub search results may be incomplete or unavailable.", stale: false))
     }
 
     @MainActor @Test func disablingGitHubDiscardsAnInFlightStatusRead() async throws {
@@ -444,24 +539,68 @@ struct TaskSourceTests {
     }
 }
 
+private actor PaginatedTaskSearchTransport: GitHubIssueTransport {
+    var total: Int
+    private var inFlight = 0
+    private(set) var peak = 0
+    init(total: Int = 101) { self.total = total }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        inFlight += 1
+        peak = max(peak, inFlight)
+        defer { inFlight -= 1 }
+        try await Task.sleep(for: .milliseconds(4))
+        let url = try #require(request.url)
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let payload: [String: Any]
+        if url.path == "/user" {
+            payload = ["login": "test"]
+        } else if query.first(where: { $0.name == "q" })?.value?.contains("assignee:test") == true {
+            let page = query.first(where: { $0.name == "page" })?.value.flatMap(Int.init) ?? 1
+            let items = ((page - 1) * 100 + 1...min(page * 100, total)).map { number -> [String: Any] in
+                [
+                    "id": number, "number": number, "title": "Work",
+                    "html_url": "https://github.com/o/r/issues/\(number)",
+                ]
+            }
+            payload = ["items": items, "total_count": total, "incomplete_results": false]
+        } else {
+            payload = ["items": [], "total_count": 0, "incomplete_results": false]
+        }
+        let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        return (try JSONSerialization.data(withJSONObject: payload), response)
+    }
+}
+
 private actor PartialSearchTransport: GitHubIssueTransport {
     private var failing = false
+    private var throttled = false
     func failSearches() { failing = true }
+    func throttleSearches() { throttled = true }
+    func allowSearches() { throttled = false }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         let url = try #require(request.url)
         let body: String
-        if url.path == "/user" {
-            body = #"{"login":"test"}"#
-        } else if failing {
-            body = "{}"
+        let status: Int
+        if url.path != "/user" && throttled {
+            body = #"{"message":"You have exceeded a secondary rate limit."}"#
+            status = 403
         } else {
-            body =
-                #"{"items":[{"id":42,"number":1,"title":"Work","#
-                + #""html_url":"https://github.com/o/r/issues/1"}],"incomplete_results":true}"#
+            status = 200
+            body = bodyForSuccessfulResponse(path: url.path)
         }
-        let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        let headers = status == 403 ? ["Retry-After": "0.5"] : nil
+        let response = try #require(
+            HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers))
         return (Data(body.utf8), response)
+    }
+
+    private func bodyForSuccessfulResponse(path: String) -> String {
+        if path == "/user" { return #"{"login":"test"}"# }
+        if failing { return "{}" }
+        return #"{"items":[{"id":42,"number":1,"title":"Work","#
+            + #""html_url":"https://github.com/o/r/issues/1"}],"incomplete_results":true}"#
     }
 }
 

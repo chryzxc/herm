@@ -4,6 +4,12 @@ import Testing
 @testable import Herm
 
 struct DesktopPluginBridgeTests {
+    @Test func pluginBridgeDoesNotAcceptAnImmediateSend() {
+        #expect(throws: DesktopPluginBridgeError.unsupported("submitNewChat")) {
+            try DesktopPluginMessage.parse(#"{"id":1,"op":"submitNewChat","args":{"text":"Brief me"}}"#)
+        }
+    }
+
     @Test func parsesRequestsAndRejectsUnknownOps() throws {
         let message = try DesktopPluginMessage.parse(
             #"{"id":3,"op":"request","args":{"method":"session.history","params":{"session_id":"s1"},"profile":"work"}}"#
@@ -65,6 +71,48 @@ struct DesktopPluginBridgeTests {
         #expect(extensions == ["md"])
     }
 
+    @Test func draftHandoffRejectsAnInvalidAddressOrUnsupportedMode() {
+        for args in [
+            #"{"id":42,"text":"A draft"}"#,
+            #"{"id":"","text":"A draft"}"#,
+            #"{"id":"linked","text":"A draft","mode":"prefix"}"#,
+            #"{"id":"linked","text":"   "}"#,
+        ] {
+            #expect(throws: DesktopPluginBridgeError.malformed) {
+                try DesktopPluginMessage.parse(#"{"id":1,"op":"insertComposerText","args":\#(args)}"#)
+            }
+        }
+    }
+
+    @MainActor
+    @Test func storedChatFallbackRequiresExactIdentityAndProfile() async throws {
+        let client = DesktopPluginSessionRPC()
+        let rpc = HermesControlRPC(client: client)
+        #expect(try await rpc.storedSessionDetail(id: "linked-chat", profileID: "work")?.id == "linked-chat")
+        #expect(client.path == "/api/sessions/linked-chat?profile=work")
+        #expect(try await rpc.storedSessionDetail(id: "linked", profileID: "work") == nil)
+        #expect(try await rpc.storedSessionDetail(id: "linked-chat", profileID: "default") == nil)
+    }
+
+    @MainActor
+    @Test func freshChatDraftUsesTheHostAndRejectsEmptyText() async {
+        var drafts: [String] = []
+        var results: [Bool] = []
+        let host = DesktopPluginBridge.Host(
+            client: DesktopPluginSessionRPC(), events: HermesEventRouter(),
+            openSession: { _, _ in false },
+            stageNewChatDraft: {
+                drafts.append($0)
+                return true
+            })
+        let bridge = DesktopPluginBridge(pluginID: "fixture", host: host)
+        bridge.reply = { _, ok, _ in results.append(ok) }
+        await bridge.receive(#"{"id":1,"op":"stageNewChatDraft","args":{"text":"Brief me"}}"#)
+        await bridge.receive(#"{"id":2,"op":"stageNewChatDraft","args":{"text":"  "}}"#)
+        #expect(drafts == ["Brief me"])
+        #expect(results == [true, false])
+    }
+
     @Test func schemeServesOnlyHostAndPluginFiles() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -103,4 +151,17 @@ struct DesktopPluginBridgeTests {
         #expect(DesktopPluginFiles.origin(for: "my_plugin") == "x.6d795f706c7567696e")
         #expect(spelled.allSatisfy { URL(string: "herm-plugin://\($0)/host.html")?.host == $0 })
     }
+}
+
+@MainActor
+private final class DesktopPluginSessionRPC: HermesRPCClientProtocol {
+    var onEvent: ((String, [String: Any]) -> Void)?
+    var path: String?
+    func connect() async throws {}
+    func request(_ method: String, params: [String: Any]) async throws -> [String: Any] { [:] }
+    func fetchHTTP(_ path: String) async throws -> [String: Any] {
+        self.path = path
+        return ["id": "linked-chat", "profile": "work"]
+    }
+    func close() {}
 }

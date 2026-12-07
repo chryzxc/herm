@@ -7,14 +7,14 @@ struct TaskSuggestionsSection: View {
     let groups: [TaskSourcePresentation.Group]
     let hidden: [TaskSourceItem]
     let loadState: TaskSourceModel.LoadState
-    let githubEnabled: Bool
+    let hasSources: Bool
     /// The project a hidden item would be planned into, where the list spans projects.
     let projectOf: (TaskSourceItem) -> String?
     let planning: Set<String>
     let isRetry: (TaskSourceItem) -> Bool
     let retryReason: (TaskSourceItem) -> String?
     let onCheckTasks: () -> Void
-    let canPlan: (TaskSourceItem, String?, Bool) -> Bool
+    let planBlocker: (TaskSourceItem, String?, Bool) -> String?
     let bots: [BotSummary]
     let onPlan: (_ item: TaskSourceItem, _ projectID: String?, _ assignee: String?) -> Void
     let onHide: (TaskSourceItem) -> Void
@@ -29,10 +29,10 @@ struct TaskSuggestionsSection: View {
 
     init(
         title: String, place: TaskSuggestionPlace, groups: [TaskSourcePresentation.Group], hidden: [TaskSourceItem],
-        loadState: TaskSourceModel.LoadState, githubEnabled: Bool, planning: Set<String>,
+        loadState: TaskSourceModel.LoadState, hasSources: Bool, planning: Set<String>,
         isRetry: @escaping (TaskSourceItem) -> Bool,
         retryReason: @escaping (TaskSourceItem) -> String?, onCheckTasks: @escaping () -> Void,
-        canPlan: @escaping (TaskSourceItem, String?, Bool) -> Bool,
+        planBlocker: @escaping (TaskSourceItem, String?, Bool) -> String?,
         bots: [BotSummary], startsCollapsed: Bool = false,
         projectOf: @escaping (TaskSourceItem) -> String? = { _ in nil },
         onPlan: @escaping (TaskSourceItem, String?, String?) -> Void, onHide: @escaping (TaskSourceItem) -> Void,
@@ -44,12 +44,12 @@ struct TaskSuggestionsSection: View {
         self.groups = groups
         self.hidden = hidden
         self.loadState = loadState
-        self.githubEnabled = githubEnabled
+        self.hasSources = hasSources
         self.planning = planning
         self.isRetry = isRetry
         self.retryReason = retryReason
         self.onCheckTasks = onCheckTasks
-        self.canPlan = canPlan
+        self.planBlocker = planBlocker
         self.bots = bots
         self.projectOf = projectOf
         self.onPlan = onPlan
@@ -80,10 +80,8 @@ struct TaskSuggestionsSection: View {
                     content
                 }
             }
-            .frame(maxWidth: TaskPlanView.columnMaxWidth, alignment: .leading)
-            .dockPadding(.horizontal, 16)
             .dockPadding(.bottom, 40)
-            .frame(maxWidth: .infinity)
+            .taskReadingColumn()
         }
     }
 
@@ -95,7 +93,7 @@ struct TaskSuggestionsSection: View {
                 HStack(spacing: 7) {
                     DockIcon(isCollapsed ? .caretRight : .caretDown, size: 9, color: Color.dockMetadataText)
                         .frame(width: 10)
-                    TaskSourceLogo(kind: .github, isOn: githubEnabled, size: 16, tiled: false)
+                    DockIcon(.tray, size: 14, color: Color.dockMetadataText)
                     Text(title)
                         .dockFont(.navigation, weight: .semibold)
                         .foregroundStyle(Color.dockPrimaryText)
@@ -114,7 +112,7 @@ struct TaskSuggestionsSection: View {
             // A fixed slot, so the spinner never moves the row.
             DockLoadingIndicator()
                 .controlSize(.mini)
-                .opacity(githubEnabled && loadState == .loading && !items.isEmpty ? 1 : 0)
+                .opacity(hasSources && loadState == .loading && !items.isEmpty ? 1 : 0)
                 .frame(width: 14)
             Spacer(minLength: 8)
             if !isCollapsed, !items.isEmpty { filterPicker }
@@ -134,7 +132,10 @@ struct TaskSuggestionsSection: View {
                     DockMenuCheckRow(title: option.1, isSelected: filter == option.0) { filter = option.0 }
                 }
             } label: {
-                DockIconLabel(filter.title, icon: .caretDown)
+                HStack(spacing: DockSpacing.tight) {
+                    DockIcon(.caretDown, size: 10)
+                    Text(filter.title)
+                }
             }
             .dockButtonSize(.compact)
             .fixedSize()
@@ -143,13 +144,13 @@ struct TaskSuggestionsSection: View {
     }
 
     @ViewBuilder private var content: some View {
-        if !githubEnabled {
-            line("GitHub is off.", action: ("Choose sources", onChooseSources))
+        if !hasSources {
+            line("No suggestion sources are connected.", action: ("Choose sources", onChooseSources))
         } else {
             if case .failed(let message, let stale) = loadState {
                 HStack(alignment: .top, spacing: 8) {
                     DockIcon(.warning)
-                    Text(stale ? "Showing the last GitHub read. \(message)" : message)
+                    Text(stale ? "Some suggestions are from the last successful read. \(message)" : message)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .dockFont(.metadata)
@@ -161,7 +162,7 @@ struct TaskSuggestionsSection: View {
             if items.isEmpty, isLoading {
                 HStack(spacing: 8) {
                     DockLoadingIndicator().controlSize(.small)
-                    Text("Reading GitHub…")
+                    Text("Reading sources…")
                 }
                 .dockFont(.metadata)
                 .foregroundStyle(Color.dockMetadataText)
@@ -180,9 +181,9 @@ struct TaskSuggestionsSection: View {
                 } else {
                     ForEach(visible) { entry in
                         switch entry {
-                        case .heading(let projectID, let title, let count):
+                        case .heading(let projectID, let title, let count, let followsItems):
                             groupHeader(projectID: projectID, title: title, count: count)
-                                .dockPadding(.top, entry.id == visible.first?.id ? 0 : 24)
+                                .dockPadding(.top, followsItems ? DockSpacing.group : 0)
                         case .item(let item, let projectID):
                             row(item, projectID: projectID, isHidden: false)
                         }
@@ -199,12 +200,12 @@ struct TaskSuggestionsSection: View {
             case item(String)
         }
 
-        case heading(projectID: String?, title: String, count: Int)
+        case heading(projectID: String?, title: String, count: Int, followsItems: Bool)
         case item(TaskSourceItem, projectID: String?)
 
         var id: ID {
             switch self {
-            case .heading(let projectID, _, _): .heading(projectID)
+            case .heading(let projectID, _, _, _): .heading(projectID)
             case .item(let item, _): .item(item.id)
             }
         }
@@ -217,7 +218,11 @@ struct TaskSuggestionsSection: View {
             let matching = group.items.filter(filter.matches)
             guard !matching.isEmpty else { continue }
             if place.projectID == nil {
-                entries.append(.heading(projectID: group.projectID, title: group.title, count: matching.count))
+                let followsItems = if case .item? = entries.last { true } else { false }
+                entries.append(
+                    .heading(
+                        projectID: group.projectID, title: group.title, count: matching.count,
+                        followsItems: followsItems))
                 guard expandedProjects.contains(group.projectID) else { continue }
             }
             entries.append(contentsOf: matching.map { .item($0, projectID: group.projectID) })
@@ -227,37 +232,35 @@ struct TaskSuggestionsSection: View {
 
     private func groupHeader(projectID: String?, title: String, count: Int) -> some View {
         let expanded = expandedProjects.contains(projectID)
-        let name = projectID == nil ? "Not in a Hermes project" : title
         return Button {
             if expanded { expandedProjects.remove(projectID) } else { expandedProjects.insert(projectID) }
         } label: {
             HStack(spacing: 6) {
                 DockIcon(expanded ? .caretDown : .caretRight, size: 9, color: Color.dockMetadataText)
                 DockIcon(
-                    projectID == nil ? .folderDashed : .folder, size: 11,
+                    projectID == nil ? .folderDashed : .folder, size: 15,
                     color: projectID.map { TaskAccent.project($0).color } ?? Color.dockMetadataText)
-                Text(name)
-                    .dockFont(.metadata, weight: .semibold)
+                Text(title)
+                    .dockFont(.body, weight: .semibold)
                     .foregroundStyle(Color.dockSecondaryText)
                 Text("\(count)")
                     .dockFont(.compactStatus).monospacedDigit()
                     .foregroundStyle(Color.dockMetadataText)
             }
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)
-        .accessibilityLabel("\(name), \(count) suggestions")
+        .accessibilityLabel("\(title), \(count) suggestions")
         .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-        .help(expanded ? "Collapse \(name)" : "Expand \(name)")
-        .dockPadding(.bottom, 6)
+        .help(expanded ? "Collapse \(title)" : "Expand \(title)")
     }
 
     private func row(_ item: TaskSourceItem, projectID: String?, isHidden: Bool) -> some View {
         TaskSourceRow(
             item: item, projectID: projectID, isPlanning: planning.contains(item.id), isRetry: isRetry(item),
             retryReason: retryReason(item), onCheckTasks: onCheckTasks,
-            canPlan: canPlan, bots: bots,
+            planBlocker: planBlocker, bots: bots,
             isHidden: isHidden, onPlan: onPlan, onHide: { onHide(item) }, onShow: { onShow(item) })
     }
 
@@ -304,26 +307,43 @@ struct TaskSourcesButton: View {
     let githubEnabled: Bool
     let viewer: String?
     let githubState: TaskSourceModel.LoadState
+    var githubSearchLimitReached = false
+    var githubCoolingDown = false
     @Binding var isPresented: Bool
     let onToggle: (Bool) -> Void
     let onRefresh: () -> Void
+    let onEditToken: (TaskSourceKind) -> Void
+    var providerModel: TaskSourceModel? = nil
 
     private var needsAttention: Bool {
-        if githubEnabled, case .failed = githubState { return true }
-        return false
+        githubState.isFailure || providerModel?.providers.values.contains { $0.state.isFailure } == true
+    }
+
+    private var sources: [TaskSourceKind] { [.github] + TaskSourceModel.externalSources }
+
+    func isSourceActive(_ source: TaskSourceKind) -> Bool {
+        if source == .github { return githubEnabled && viewer != nil }
+        return providerModel?.providers[source]?.connected == true
+    }
+
+    private var sourceAccessibilityStatus: String {
+        var statuses = sources.map { source in
+            isSourceActive(source) ? "\(source.title) active" : "\(source.title) inactive"
+        }
+        if needsAttention { statuses.append("Needs attention") }
+        return statuses.joined(separator: ", ")
     }
 
     var body: some View {
         Button {
             isPresented.toggle()
         } label: {
-            HStack(spacing: DockSpacing.tight) {
-                if githubEnabled {
+            HStack(spacing: 4) {
+                ForEach(sources) { source in
                     TaskSourceLogo(
-                        kind: .github, isOn: true,
-                        size: DockWorkspaceScale.points(DockIconLabel.iconSize, scale: workspaceScale), tiled: false)
+                        kind: source, isOn: isSourceActive(source),
+                        size: DockWorkspaceScale.points(13, scale: workspaceScale), tiled: false)
                 }
-                Text("Sources")
             }
             .overlay(alignment: .topTrailing) {
                 if needsAttention {
@@ -334,14 +354,21 @@ struct TaskSourcesButton: View {
         .buttonStyle(.dockSecondary)
         .help(
             needsAttention
-                ? "GitHub needs attention. Open source settings."
-                : "Manage GitHub reads and see source availability"
+                ? "A suggestion source needs attention."
+                : "Manage suggestion sources"
         )
-        .accessibilityValue(needsAttention ? "Needs attention" : "")
+        .accessibilityLabel("Sources")
+        .accessibilityValue(sourceAccessibilityStatus)
         .dockPopover(isPresented: $isPresented, arrowEdge: .bottom) {
             TaskSourceSettings(
-                githubEnabled: githubEnabled, viewer: viewer, githubState: githubState, warns: needsAttention,
-                onToggle: onToggle, onRefresh: onRefresh)
+                githubEnabled: githubEnabled, viewer: viewer, githubState: githubState,
+                githubSearchLimitReached: githubSearchLimitReached, githubCoolingDown: githubCoolingDown,
+                warns: needsAttention,
+                onToggle: onToggle, onRefresh: onRefresh,
+                onEditToken: { source in
+                    isPresented = false
+                    onEditToken(source)
+                }, providerModel: providerModel)
         }
     }
 }
@@ -381,6 +408,8 @@ struct TaskSourceLogo: View {
         case .github: "github"
         case .gitlab: "gitlab-color"
         case .jira: "jira-color"
+        case .asana: "asana-color"
+        case .clickUp: "clickup-color"
         }
     }
 }
@@ -395,14 +424,18 @@ private struct LogoTile: ViewModifier {
 }
 
 /// One issue, pull request or merge request with its plan action.
-private struct TaskSourceRow: View {
+struct TaskSourceRow: View {
+    @Environment(\.openGitHubItem) private var openGitHubItem
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dockWorkspaceScale) private var workspaceScale
+
     let item: TaskSourceItem
     let projectID: String?
     let isPlanning: Bool
     let isRetry: Bool
     let retryReason: String?
     let onCheckTasks: () -> Void
-    let canPlan: (TaskSourceItem, String?, Bool) -> Bool
+    let planBlocker: (TaskSourceItem, String?, Bool) -> String?
     let bots: [BotSummary]
     /// Rows listed under Hidden offer Show instead of Plan.
     let isHidden: Bool
@@ -419,25 +452,31 @@ private struct TaskSourceRow: View {
                 )
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.title)
-                    .help(item.title)
-                    .dockFont(.body, weight: .medium)
-                    .foregroundStyle(isHidden ? Color.dockSecondaryText : Color.dockPrimaryText)
+                titleLink
                     .multilineTextAlignment(.leading)
                     .lineLimit(2)
-                    .textSelection(.enabled)
-                HStack(spacing: 6) {
+                    .fixedSize(horizontal: false, vertical: true)
+                DockChipFlow(spacing: 6) {
                     // Source pill: which tool this comes from, matching the pill on planned tasks.
                     HStack(spacing: 4) {
                         TaskSourceLogo(kind: item.kind, isOn: true, size: 11, tiled: false)
                         Text(item.reference).monospacedDigit()
                     }
-                    .dockPill(compact: true)
+                    .dockPill()
                     .help("From \(item.kind.title): \(item.reference)")
+                    if let status = item.providerStatus {
+                        Text(verbatim: status.title)
+                            .dockFont(.compactStatus, weight: .semibold)
+                            .foregroundStyle(Color.dockPrimaryText)
+                            .dockPill(tint: status.category.tint, emphasized: status.category != .todo)
+                            .help(
+                                item.kind == .asana
+                                    ? "Asana section or completion state" : "Status in \(item.kind.title)")
+                    }
                     Text(item.reason.title)
                         .dockFont(.compactStatus, weight: .semibold)
                         .foregroundStyle(TaskAccent.reason(item.reason).color)
-                        .dockPill(tint: TaskAccent.reason(item.reason).color, compact: true)
+                        .dockPill(tint: TaskAccent.reason(item.reason).color)
                         .help("\(item.reason.help) in \(item.kind.title)")
 
                     if let updated = item.updatedAt {
@@ -464,20 +503,34 @@ private struct TaskSourceRow: View {
                 }
             }
             Spacer(minLength: 8)
-            HStack(spacing: 4) {
-                Link(destination: item.url) { DockIconButtonLabel(icon: .arrowSquareOut, hasBackground: false) }
-                    .buttonStyle(.dockHover)
-                    .help("Open \(item.reference) in \(item.kind.title)")
-                    .accessibilityLabel("Open \(item.reference) in \(item.kind.title)")
-                action
-            }
-            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            actions
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
         }
         .dockPadding(.vertical, 10)
         .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
     }
 
-    @ViewBuilder private var action: some View {
+    @ViewBuilder private var titleLink: some View {
+        if let reference = GitHubMarkdownLink.reference(for: item.url) {
+            Button(item.title) { openGitHubItem(reference) }
+                .buttonStyle(.dockLink)
+                .help(item.isPullRequest ? "Open pull request details in Herm" : "Open issue details in Herm")
+        } else {
+            Link(item.title, destination: item.url)
+                .buttonStyle(.dockLink)
+        }
+    }
+
+    var actions: some View {
+        HStack(spacing: DockSpacing.control) {
+            planAction
+            if item.kind == .github || (!isHidden && !isPlanning) { moreActions }
+        }
+        .dockButtonSize(.compact)
+        .fixedSize()
+    }
+
+    @ViewBuilder private var planAction: some View {
         if isHidden {
             Button("Show", action: onShow)
                 .buttonStyle(.dockSecondary)
@@ -490,37 +543,69 @@ private struct TaskSourceRow: View {
             .dockFont(.metadata)
             .foregroundStyle(Color.dockMetadataText)
         } else {
-            HStack(spacing: 4) {
-                Button(isRetry ? "Retry Plan" : "Plan") { onPlan(item, projectID, nil) }
+            HStack(spacing: DockSpacing.micro) {
+                let blocker = planBlocker(item, projectID, false)
+                Button(isRetry ? "Retry Plan" : "Create task") { onPlan(item, projectID, nil) }
                     .buttonStyle(.dockPrimary)
-                    .disabled(!canPlan(item, projectID, false))
-                    .help(isRetry ? "Repeat the original project and Bot choice." : "Plan without starting a Bot.")
-                if !isRetry, !bots.isEmpty, canPlan(item, projectID, true) {
-                    DockMenu {
-                        ForEach(bots) { bot in
-                            Button {
-                                onPlan(item, projectID, bot.id)
-                            } label: {
-                                HStack(spacing: 8) {
-                                    BotMenuAvatar(bot: bot)
-                                    Text("Plan for \(bot.name)")
-                                }
-                            }
-                        }
-                    } label: {
-                        DockIconLabel("Plan and assign", icon: .caretDown)
-                    }
-                    .fixedSize()
-                    .help("Plan and assign to a Bot")
-                    .accessibilityLabel("Plan and assign to a Bot")
+                    .disabled(blocker != nil)
+                    .help(blocker ?? createHelp)
+                if !isRetry, !bots.isEmpty, planBlocker(item, projectID, true) == nil {
+                    assignMenu
                 }
             }
-
-            Button(action: onHide) { DockIconButtonLabel(icon: .x, hasBackground: false) }
-                .buttonStyle(.dockHover)
-                .help("Hide. It comes back if you're later assigned or asked to review it.")
-                .accessibilityLabel("Hide \(item.reference)")
         }
+    }
+
+    private var assignMenu: some View {
+        DockMenu(outlined: true) {
+            DockMenuSection("Create and assign") {
+                ForEach(bots) { bot in
+                    Button {
+                        onPlan(item, projectID, bot.id)
+                    } label: {
+                        HStack(spacing: DockSpacing.control) {
+                            BotMenuAvatar(bot: bot)
+                            Text(bot.name)
+                        }
+                    }
+                }
+            }
+        } label: {
+            DockIcon(.caretDown, size: 8)
+        }
+        .dockIconOnlyAction()
+        .help("Create a task and assign it to a Bot")
+        .accessibilityLabel("Create and assign \(item.reference)")
+    }
+
+    private var moreActions: some View {
+        DockMenu {
+            if item.kind == .github {
+                Button {
+                    openURL(item.url)
+                } label: {
+                    DockIconLabel("Open on GitHub", icon: .arrowSquareOut)
+                }
+            }
+            if !isHidden && !isPlanning {
+                Button(action: onHide) {
+                    HStack(spacing: DockSpacing.tight) {
+                        DockIcon(.x, size: 11)
+                            .frame(width: DockWorkspaceScale.points(DockIconLabel.iconSize, scale: workspaceScale))
+                        Text("Hide suggestion")
+                    }
+                }
+                .help("It comes back if you're later assigned or asked to review it.")
+            }
+        } label: {
+            DockIconButtonLabel(icon: .dotsThree, hasBackground: false)
+        }
+        .help("More suggestion actions")
+        .accessibilityLabel("More actions for \(item.reference)")
+    }
+
+    private var createHelp: String {
+        isRetry ? "Repeat the original project and Bot choice." : "Create a Kanban task without starting a Bot."
     }
 }
 
@@ -528,9 +613,13 @@ private struct TaskSourceSettings: View {
     let githubEnabled: Bool
     let viewer: String?
     let githubState: TaskSourceModel.LoadState
+    let githubSearchLimitReached: Bool
+    let githubCoolingDown: Bool
     let warns: Bool
     let onToggle: (Bool) -> Void
     let onRefresh: () -> Void
+    let onEditToken: (TaskSourceKind) -> Void
+    let providerModel: TaskSourceModel?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -544,31 +633,30 @@ private struct TaskSourceSettings: View {
                 .dockPadding(.top, 2)
                 .dockPadding(.bottom, 10)
             githubRow
-            if githubEnabled {
+            if githubEnabled || providerModel?.hasExternalAccounts == true {
                 VStack(alignment: .leading, spacing: 6) {
                     if case .failed(let message, let stale) = githubState {
                         Text(message).foregroundStyle(Color.dockWarning)
                         if stale { Text("Suggestions may be incomplete or out of date.") }
                     }
+                    if githubEnabled && githubSearchLimitReached {
+                        Text(
+                            "Automatic searches show up to 300 recent matches per search. Refresh to check up to 1,000."
+                        )
+                        .foregroundStyle(Color.dockMetadataText)
+                    }
                     Button(refreshTitle, action: onRefresh)
                         .buttonStyle(.dockSecondary)
-                        .disabled(githubState == .loading)
+                        .disabled(githubState == .loading || (githubCoolingDown && !canRefreshOtherSources))
                 }
                 .dockFont(.metadata)
                 .fixedSize(horizontal: false, vertical: true)
                 .dockPadding(.leading, 38)
             }
-            Divider().dockPadding(.vertical, 10)
-            Text("GitLab, Jira and ClickUp").dockFont(.body, weight: .medium)
-            Text(
-                "Read-only sync unavailable. GitLab has no approved instance or account. "
-                    + "Jira's read path is not configured. ClickUp has no reader. "
-                    + "Manage existing scheduled jobs in Automations."
-            )
-            .dockFont(.metadata)
-            .foregroundStyle(Color.dockMetadataText)
-            .fixedSize(horizontal: false, vertical: true)
-            .dockPadding(.top, 2)
+            if let providerModel {
+                Divider().dockPadding(.vertical, 10)
+                TaskProviderAccountSettings(model: providerModel, onEditToken: onEditToken)
+            }
         }
         .dockPadding(16)
         .frame(width: 380)
@@ -598,8 +686,13 @@ private struct TaskSourceSettings: View {
 
     private var refreshTitle: String {
         if githubState == .loading { return "Refreshing…" }
-        return warns ? "Retry GitHub" : "Refresh suggestions"
+        if githubCoolingDown {
+            return canRefreshOtherSources ? "Refresh other sources" : "Waiting for GitHub…"
+        }
+        return warns ? "Retry sources" : "Refresh suggestions"
     }
+
+    private var canRefreshOtherSources: Bool { providerModel?.hasExternalAccounts == true }
 
     private var githubDetail: String {
         guard githubEnabled else { return "Off for this gateway" }

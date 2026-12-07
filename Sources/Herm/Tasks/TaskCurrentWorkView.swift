@@ -1,12 +1,35 @@
+import AppKit
 import SwiftUI
+
+struct TaskViewModePicker: View {
+    @Binding var showsCurrentWork: Bool
+
+    var body: some View {
+        DockSegmentedPicker(
+            selection: $showsCurrentWork, options: [(false, "Plan outline"), (true, "Current work")]
+        )
+        .accessibilityLabel("Task view")
+        .fixedSize()
+    }
+}
 
 struct TaskCurrentWorkView: View {
     let sections: [TaskStatusSection]
     let selected: KanbanTaskIdentity?
+    @Binding var showsCurrentWork: Bool
     let onSelect: (KanbanTaskSummary) -> Void
-    @State private var folded: Set<KanbanLane> = []
+    var bots: [BotSummary] = []
+    var avatarImages: [String: Data] = [:]
+    var gatewayRows: [String: GatewayTaskOverview.Row]? = nil
+    var gatewayBadge: GatewayPagePicker.Option?
+    @State private var foldOverrides: [KanbanLane: Bool] = [:]
     @State private var filter = TaskWorkFilter()
     @AppStorage("herm.tasks.currentWork.filterPins.v1") private var pinData = Data()
+    @Environment(\.dockWorkspaceScale) private var scale
+    @DockChromeTheme private var theme
+
+    private var ownerWidth: CGFloat { 112 * scale }
+    private var updatedWidth: CGFloat { 124 * scale }
 
     private var pins: [TaskWorkFilter] {
         (try? JSONDecoder().decode([TaskWorkFilter].self, from: pinData)) ?? []
@@ -17,24 +40,31 @@ struct TaskCurrentWorkView: View {
         return sections.compactMap { section in
             let tasks = section.tasks.filter {
                 criteria.matches(
-                    title: $0.title, id: $0.id, assignee: $0.assignee, lane: section.lane.rawValue, rank: $0.priority)
+                    title: $0.title, id: gatewayRows?[$0.id]?.original.id ?? $0.id, assignee: $0.assignee,
+                    lane: section.lane.rawValue, rank: $0.priority)
             }
             return tasks.isEmpty ? nil : TaskStatusSection(lane: section.lane, tasks: tasks)
         }
     }
 
-    private var filterBar: some View {
+    private func toolbar(inline: Bool, owners: KanbanBoardPresentation.Snapshot) -> some View {
         let tasks = sections.flatMap(\.tasks)
         let criteria = filter.normalized
-        return VStack(alignment: .leading, spacing: 4) {
-            ViewThatFits(in: .horizontal) {
+        let layout =
+            inline
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+        return VStack(alignment: .leading, spacing: 8) {
+            layout {
+                if gatewayRows == nil { TaskViewModePicker(showsCurrentWork: $showsCurrentWork) }
+                if inline { Spacer(minLength: 0) }
                 HStack(spacing: 8) {
-                    DockSearchField(placeholder: "Search title or ID", text: $filter.query)
-                    filterMenus(tasks: tasks)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    DockSearchField(placeholder: "Search title or ID", text: $filter.query)
-                    HStack(spacing: 8) { filterMenus(tasks: tasks) }
+                    DockSearchField(
+                        placeholder: "Search tasks", text: $filter.query,
+                        accessibilityDescription: "Search task titles or IDs"
+                    )
+                    .frame(maxWidth: inline ? 284 * scale : .infinity)
+                    filterMenus(tasks: tasks, owners: owners)
                 }
             }
             if criteria != TaskWorkFilter() {
@@ -51,12 +81,12 @@ struct TaskCurrentWorkView: View {
                 }.dockFont(.metadata)
             }
         }
-        .dockButtonSize(.compact)
-        .dockPadding(10)
-        .background(Color.dockCanvas)
+        .taskViewToolbar()
     }
 
-    @ViewBuilder private func filterMenus(tasks: [KanbanTaskSummary]) -> some View {
+    @ViewBuilder private func filterMenus(
+        tasks: [KanbanTaskSummary], owners: KanbanBoardPresentation.Snapshot
+    ) -> some View {
         DockMenu(outlined: true) {
             DockMenu("Owner") {
                 Button("Any owner") {
@@ -68,9 +98,11 @@ struct TaskCurrentWorkView: View {
                     filter.unassigned = true
                 }
                 ForEach(Set(tasks.compactMap(\.assignee)).sorted(), id: \.self) { owner in
-                    Button(owner) {
+                    Button {
                         filter.owner = owner
                         filter.unassigned = false
+                    } label: {
+                        ownerLabel(owner, bot: owners.bot(for: owner))
                     }
                 }
             }
@@ -87,7 +119,7 @@ struct TaskCurrentWorkView: View {
                 }
             }
         } label: {
-            DockIconLabel("Filter", icon: .caretDown)
+            DockIconLabel("Filter", icon: .funnel)
         }
         .fixedSize()
         if !pins.isEmpty {
@@ -96,7 +128,10 @@ struct TaskCurrentWorkView: View {
                     Button(pin.label) { filter = pin }
                 }
             } label: {
-                DockIconLabel("Pinned", icon: .caretDown)
+                HStack(spacing: DockSpacing.tight) {
+                    DockIcon(.caretDown, size: 10)
+                    Text("Pinned")
+                }
             }
             .fixedSize()
         }
@@ -104,119 +139,235 @@ struct TaskCurrentWorkView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let wide = geometry.size.width >= 580
+            let wide = geometry.size.width >= 540 * scale
+            let showUpdated = sections.contains { $0.tasks.contains { $0.latestEventAt != nil } }
+            let owners = KanbanBoardPresentation.makeSnapshot(tasks: [], bots: bots)
             VStack(spacing: 0) {
-                filterBar
-                Divider()
-                resultList(wide: wide)
+                toolbar(inline: geometry.size.width >= 620 * scale, owners: owners)
+                Divider().overlay(Color.dockBorderLight)
+                resultList(wide: wide, showUpdated: showUpdated, owners: owners)
             }
         }
     }
 
-    private func resultList(wide: Bool) -> some View {
+    private func resultList(wide: Bool, showUpdated: Bool, owners: KanbanBoardPresentation.Snapshot) -> some View {
         let matches = matchingSections
+        let isFiltered = filter.normalized != TaskWorkFilter()
+        let hasOpenMatches = matches.contains { $0.lane != .done }
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if matches.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(filter.normalized == TaskWorkFilter() ? "No tasks in this scope" : "No matching tasks")
-                            .dockFont(.body, weight: .semibold).foregroundStyle(Color.dockPrimaryText)
-                        if filter.normalized != TaskWorkFilter() {
-                            Button("Clear filters") { filter = TaskWorkFilter() }.buttonStyle(.dockLink)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading).dockPadding(.vertical, 12)
-                }
-                ForEach(matches) { section in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Button {
-                            if !folded.insert(section.lane).inserted { folded.remove(section.lane) }
-                        } label: {
-                            HStack(spacing: 6) {
-                                DockIcon(
-                                    folded.contains(section.lane) ? .caretRight : .caretDown, size: 10,
-                                    color: Color.dockMetadataText
-                                )
-                                .frame(width: 12)
-                                Circle().fill(section.lane.color).frame(width: 7, height: 7)
-                                Text(section.title).dockFont(.body, weight: .semibold)
-                                Text("\(section.tasks.count)").monospacedDigit().foregroundStyle(
-                                    Color.dockSecondaryText)
-                                Spacer()
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.dockHover)
-                        .accessibilityValue(folded.contains(section.lane) ? "Collapsed" : "Expanded")
-                        if !folded.contains(section.lane) {
-                            if wide {
-                                HStack(spacing: 8) {
-                                    Text("Task").frame(maxWidth: .infinity, alignment: .leading)
-                                    Text("Owner").frame(width: 100, alignment: .leading)
-                                    Text("Latest update").frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                            }
+                    emptyState(isFiltered: isFiltered)
+                        .dockPadding(.vertical, 24)
+                        .dockPadding(.horizontal, 8)
+                } else {
+                    if wide { columnHeader(showUpdated: showUpdated) }
+                    ForEach(matches) { section in
+                        let isFolded = TaskWorkspacePresentation.isWorkSectionFolded(
+                            section.lane, override: foldOverrides[section.lane],
+                            hasOpenMatches: hasOpenMatches, isFiltered: isFiltered)
+                        sectionHeading(section, isFolded: isFolded)
+                        if !isFolded {
                             ForEach(section.tasks, id: \.taskIdentity) { task in
-                                Divider()
-                                Button {
-                                    onSelect(task)
-                                } label: {
-                                    let layout =
-                                        wide
-                                        ? AnyLayout(HStackLayout(alignment: .top, spacing: 8))
-                                        : AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
-                                    layout {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(verbatim: task.title).dockFont(.body, weight: .medium)
-                                            Text(verbatim: task.id).dockFont(.metadata).foregroundStyle(
-                                                Color.dockSecondaryText)
-                                        }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        Text(verbatim: task.assignee ?? "Unassigned").dockFont(.metadata)
-                                            .frame(width: wide ? 100 : nil, alignment: .leading)
-                                        update(task, lane: section.lane)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                    .lineLimit(2).dockPadding(.horizontal, 8).dockPadding(.vertical, 8)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.dockHover)
-                                .dockSelectionBackground(
-                                    RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous),
-                                    active: selected == task.taskIdentity,
-                                    fill: DockThemePalette(theme: DockThemeRuntime.current).selectedFill,
-                                    allowsInvert: false
-                                )
-                                .accessibilityAddTraits(selected == task.taskIdentity ? .isSelected : [])
+                                taskRow(
+                                    task, lane: section.lane, wide: wide, showUpdated: showUpdated,
+                                    bot: gatewayRows?[task.id]?.bot ?? owners.bot(for: task.assignee))
                             }
                         }
                     }
-                    .dockPadding(.vertical, 6)
                 }
             }
-            .frame(maxWidth: TaskPlanView.columnMaxWidth, alignment: .leading)
-            .dockPadding(16)
-            .frame(maxWidth: .infinity)
+            .dockPadding(.top, 8)
+            .dockPadding(.bottom, 20)
+            .taskReadingColumn()
         }
     }
 
-    private func update(_ task: KanbanTaskSummary, lane: KanbanLane) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if lane == .running, let step = task.currentStepKey, !step.isEmpty {
-                Text("Step: \(HermesDiagnosticsService.safeSummary(step))")
+    @ViewBuilder private func emptyState(isFiltered: Bool) -> some View {
+        if isFiltered {
+            DockEmptyState(
+                title: "No matching tasks", detail: "Try a different search or clear the filters.",
+                icon: .magnifyingGlass
+            ) {
+                Button("Clear filters") { filter = TaskWorkFilter() }.buttonStyle(.dockLink)
             }
-            if let note = task.latestEventNote, !note.isEmpty {
-                Text(verbatim: HermesDiagnosticsService.safeSummary(note))
-            } else if let kind = task.latestEventKind, !kind.isEmpty {
-                Text(verbatim: HermesDiagnosticsService.safeSummary(kind))
-            } else if task.latestEventAt == nil, lane != .running || (task.currentStepKey ?? "").isEmpty {
-                Text("—").accessibilityLabel("No update reported")
-            }
-            if let date = task.latestEventAt {
-                Text(date, format: .dateTime.month(.abbreviated).day().hour().minute())
-                    .foregroundStyle(Color.dockSecondaryText)
-            }
+        } else {
+            DockEmptyState(
+                title: "No tasks in this scope",
+                detail: gatewayRows == nil
+                    ? "Create a task or choose another project." : "Choose a gateway to create a task.",
+                icon: .listChecks)
+        }
+    }
+
+    private func columnHeader(showUpdated: Bool) -> some View {
+        HStack(spacing: 12) {
+            Text("Task").frame(maxWidth: .infinity, alignment: .leading)
+            Text("Owner").frame(width: ownerWidth, alignment: .leading)
+            if showUpdated { Text("Updated").frame(width: updatedWidth, alignment: .trailing) }
         }
         .dockFont(.metadata)
+        .foregroundStyle(Color.dockMetadataText)
+        .dockPadding(.horizontal, 8)
+        .dockPadding(.vertical, 6)
+        .accessibilityHidden(true)
+    }
+
+    private func sectionHeading(_ section: TaskStatusSection, isFolded: Bool) -> some View {
+        Button {
+            foldOverrides[section.lane] = !isFolded
+        } label: {
+            HStack(spacing: 8) {
+                DockIcon(isFolded ? .caretRight : .caretDown, size: 10, color: .dockMetadataText)
+                    .frame(width: 12)
+                    .accessibilityHidden(true)
+                DockIcon(section.lane.icon, size: 14, color: section.lane.color)
+                    .accessibilityHidden(true)
+                Text(section.title)
+                    .dockFont(.metadata, weight: .semibold)
+                    .dockPill(
+                        tint: section.lane.color, emphasized: section.lane != .triage && section.lane != .todo)
+                Text("\(section.tasks.count)")
+                    .dockFont(.compactStatus, weight: .semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(Color.dockMetadataText)
+                Spacer(minLength: 0)
+            }
+            .dockPadding(.horizontal, 8)
+            .frame(minHeight: DockControlMetrics.denseRowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.dockHover)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(isFolded ? "Collapsed" : "Expanded")
+        .overlay(alignment: .bottom) { Divider().overlay(Color.dockBorderLight) }
+        .dockPadding(.top, 8)
+    }
+
+    private func taskRow(
+        _ task: KanbanTaskSummary, lane: KanbanLane, wide: Bool, showUpdated: Bool, bot: BotSummary?
+    ) -> some View {
+        let isSelected = selected == task.taskIdentity
+        let shape = DockThemeShape(cornerRadius: DockControlMetrics.cornerRadius)
+        return Button {
+            onSelect(task)
+        } label: {
+            let layout =
+                wide
+                ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            layout {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: task.title)
+                        .dockFont(.body, weight: .medium)
+                        .foregroundStyle(Color.dockPrimaryText)
+                        .lineLimit(2)
+                    activity(task, lane: lane)
+                    if let option = gatewayRows?[task.id]?.gateway ?? gatewayBadge {
+                        GatewaySessionPill(name: option.name, isLocal: option.isLocal)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if wide {
+                    owner(task, bot: bot).frame(width: ownerWidth, alignment: .leading)
+                    if showUpdated {
+                        updated(task).frame(width: updatedWidth, alignment: .trailing)
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        owner(task, bot: bot)
+                        Spacer(minLength: 4)
+                        updated(task)
+                    }
+                }
+            }
+            .dockPadding(.horizontal, 8)
+            .dockPadding(.vertical, 6)
+            .frame(minHeight: DockControlMetrics.denseRowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.dockHover)
+        .dockSelectionBackground(
+            shape, active: isSelected, fill: DockThemePalette(theme: theme).selectedFill, allowsInvert: false,
+            theme: theme
+        )
+        .overlay {
+            if isSelected {
+                shape.stroke(Color.dockBorder, lineWidth: 1).allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if !isSelected { Divider().overlay(Color.dockBorderLight).allowsHitTesting(false) }
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .help(gatewayRows?[task.id]?.original.id ?? task.id)
+        .contextMenu {
+            Button("Copy task ID", icon: .copy) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(gatewayRows?[task.id]?.original.id ?? task.id, forType: .string)
+            }
+        }
+    }
+
+    private func owner(_ task: KanbanTaskSummary, bot: BotSummary?) -> some View {
+        ownerLabel(task.assignee ?? "Unassigned", bot: bot, image: gatewayRows?[task.id]?.avatarImage)
+            .dockFont(.metadata)
+            .foregroundStyle(task.assignee == nil ? Color.dockMetadataText : Color.dockSecondaryText)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Owner: \(bot?.name ?? task.assignee ?? "Unassigned")")
+    }
+
+    private func ownerLabel(_ fallback: String, bot: BotSummary?, image: Data? = nil) -> some View {
+        HStack(spacing: DockSpacing.tight) {
+            if let bot {
+                BotAvatarView(bot: bot, imageData: image ?? avatarImages[bot.id], size: 16, animated: false)
+                    .accessibilityHidden(true)
+            }
+            Text(verbatim: bot?.name ?? fallback).lineLimit(1)
+        }
+    }
+
+    @ViewBuilder private func updated(_ task: KanbanTaskSummary) -> some View {
+        if let date = task.latestEventAt {
+            Text(date, format: .dateTime.month(.abbreviated).day().hour().minute())
+                .dockFont(.metadata)
+                .foregroundStyle(Color.dockMetadataText)
+                .lineLimit(1)
+                .accessibilityLabel(Text("Updated \(date, format: .dateTime.month().day().hour().minute())"))
+        } else {
+            Color.clear.frame(height: 0).accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private func activity(_ task: KanbanTaskSummary, lane: KanbanLane) -> some View {
+        if lane == .running, let step = task.currentStepKey, !step.isEmpty {
+            activityLine("Step: \(HermesDiagnosticsService.safeSummary(step))")
+        }
+        if let note = task.latestEventNote, !note.isEmpty {
+            activityLine(HermesDiagnosticsService.safeSummary(note))
+        } else if let kind = task.latestEventKind, !kind.isEmpty {
+            activityLine(HermesDiagnosticsService.safeSummary(kind))
+        }
+    }
+
+    private func activityLine(_ text: String) -> some View {
+        Text(verbatim: text)
+            .dockFont(.metadata)
+            .foregroundStyle(Color.dockSecondaryText)
+            .lineLimit(1)
+    }
+}
+
+extension View {
+    func taskViewToolbar() -> some View {
+        dockButtonSize(.compact)
+            .dockPadding(.vertical, 10)
+            .taskReadingColumn()
+    }
+
+    func taskReadingColumn() -> some View {
+        frame(maxWidth: TaskPlanView.columnMaxWidth, alignment: .leading)
+            .dockPadding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
     }
 }

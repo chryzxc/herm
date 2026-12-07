@@ -304,10 +304,12 @@ struct ConversationScrollObserverTests {
         try await Task.sleep(for: .milliseconds(160))
         #expect(abs((controller.geometry?.visibleTop ?? 0) - readingTop) < 1)
         #expect(!presentation.isAtBottom)
+        presentation.unseenMessageCount = 1
 
         let bottom = document.isFlipped ? document.bounds.height - clip.bounds.height : 0
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: bottom))
         #expect(presentation.isAtBottom, "Returning to the bottom must resume follow before another delta arrives")
+        #expect(presentation.unseenMessageCount == 0)
         content.tailHeight += 400
         try await waitForLayout("Follow after returning to bottom") {
             controller.geometry.map { $0.documentHeight > 3_800 && $0.distanceToBottom < 1 } ?? false

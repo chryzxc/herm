@@ -666,6 +666,7 @@ extension DockModel {
         do {
             try await sessionRPCClient.connect()
             if session.id == navigationSessionID, owner == (sessionProfileID ?? profileScopeID), let sessionID {
+                observedAutomaticTitle = nil
                 _ = try await sessionRPCClient.request(
                     HermesFeatureIDs.ID.sessionTitle.rawValue, params: ["session_id": sessionID, "title": cleanTitle])
                 currentSessionTitle = cleanTitle

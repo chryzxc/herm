@@ -52,7 +52,9 @@ struct WorkspaceActivitySidebar: View {
     let gatewayName: String?
     let reportSources: [GatewayReportSource]
     let combinedKanban: Bool
+    let combinedTasks: Bool
     let onOpenGatewayTask: (GatewayReportSource, KanbanTaskSummary) -> Void
+    let onOpenGatewayTaskScope: (GatewayReportSource, TaskScope) -> Void
     @State private var reportGatewayIDs: [ControlTab: String] = [:]
     var reportGatewayID: String? {
         get { reportGatewayIDs[selectedMode] }
@@ -143,6 +145,8 @@ struct WorkspaceActivitySidebar: View {
     @State var kanbanBody = ""
     @State var isShowingKanbanComposer = false
     @State var isShowingKanbanBoardCreate = false
+    @State var kanbanTaskEditRequest: KanbanTaskEditSheet.Request?
+    @State var kanbanAttachmentPreview: KanbanAttachmentSummary?
     @State var isShowingKanbanConfirmation = false
     @State var kanbanChangeRequest: KanbanChangeRequest?
     @State var isShowingKanbanChangeConfirmation = false
@@ -206,7 +210,7 @@ struct WorkspaceActivitySidebar: View {
     @State var isShowingProjectCreationConfirmation = false
     @State var projectsDisplayLimit = WorkspaceActivitySidebar.projectsPageSize
     @StateObject var commandCenterPreferences = CommandCenterPreferencesStore()
-    @StateObject var taskSources = TaskSourceModel()
+    @StateObject var taskSources: TaskSourceModel
     struct SourcePlanKey: Hashable {
         let binding: UInt64
         let profile: String?
@@ -227,10 +231,11 @@ struct WorkspaceActivitySidebar: View {
     }
 
     @State var pendingSourcePlans: [SourcePlanKey: SourcePlanIntent] = [:]
-    @AppStorage(TaskSourcePreferences.storageKey) var disabledTaskSourcesRaw = ""
-    @AppStorage(TaskSuggestionMemory.hiddenKey) var hiddenTaskSuggestionsRaw = ""
-    @AppStorage(TaskSuggestionMemory.seenKey) var seenTaskSuggestionsRaw = ""
+    @AppStorage var disabledTaskSourcesRaw: String
+    @AppStorage var hiddenTaskSuggestionsRaw: String
+    @AppStorage var seenTaskSuggestionsRaw: String
     @State var isShowingTaskSources = false
+    @State var taskProviderTokenRequest: TaskProviderTokenSheet.Request?
 
     @AppStorage(DockPanel.hideFromScreenSharingKey) var hidesFromScreenSharing = false
     @AppStorage(OnDeviceAssist.explainApprovalsKey) var explainsApprovalsOnDevice = false
@@ -267,6 +272,7 @@ struct WorkspaceActivitySidebar: View {
         showsHeader: Bool = true,
         showsModePicker: Bool = true,
         initialMode: ControlTab = .kanban,
+        initialTaskScope: TaskScope = .all,
         needsYouVisit: UUID? = nil,
         agentUpdateService: HermesUpdateService,
         integrationsWorkspace: IntegrationsWorkspaceState? = nil,
@@ -280,8 +286,15 @@ struct WorkspaceActivitySidebar: View {
         gatewayPicker: GatewayPagePicker? = nil,
         reportSources: [GatewayReportSource] = [],
         combinedKanban: Bool = false,
-        onOpenGatewayTask: @escaping (GatewayReportSource, KanbanTaskSummary) -> Void = { _, _ in }
+        combinedTasks: Bool = false,
+        onOpenGatewayTask: @escaping (GatewayReportSource, KanbanTaskSummary) -> Void = { _, _ in },
+        onOpenGatewayTaskScope: @escaping (GatewayReportSource, TaskScope) -> Void = { _, _ in }
     ) {
+        let gateway = model.gatewaySettings
+        _taskSources = StateObject(wrappedValue: control.taskSuggestionSources)
+        _disabledTaskSourcesRaw = AppStorage(wrappedValue: "", TaskSourcePreferences.storageKey(for: gateway))
+        _hiddenTaskSuggestionsRaw = AppStorage(wrappedValue: "", TaskSuggestionMemory.hiddenKey(for: gateway))
+        _seenTaskSuggestionsRaw = AppStorage(wrappedValue: "", TaskSuggestionMemory.seenKey(for: gateway))
         _integrationsWorkspace = StateObject(
             wrappedValue: integrationsWorkspace
                 ?? IntegrationsWorkspaceState(client: model.controlRPCClient, store: store))
@@ -310,13 +323,16 @@ struct WorkspaceActivitySidebar: View {
         self.gatewayPicker = gatewayPicker
         self.reportSources = reportSources
         self.combinedKanban = combinedKanban
+        self.combinedTasks = combinedTasks
         self.onOpenGatewayTask = onOpenGatewayTask
+        self.onOpenGatewayTaskScope = onOpenGatewayTaskScope
         self.showsHeader = showsHeader
         self.showsModePicker = showsModePicker
         self.agentUpdateService = agentUpdateService
         self.initialMode = initialMode
         self.needsYouVisit = needsYouVisit
         _selectedMode = State(initialValue: initialMode)
+        _taskScope = State(initialValue: initialTaskScope.isToPlan && !control.usesMacSources ? .all : initialTaskScope)
     }
 
     /// The host's sidenav tab. Followed in place rather than by rebuilding the
@@ -362,6 +378,11 @@ struct WorkspaceActivitySidebar: View {
             .onChange(of: control.projectProfileID) { _, _ in clearKanbanRequests() }
             .onChange(of: control.selectedKanbanBoardSlug) { _, _ in clearKanbanRequests() }
             .onChange(of: taskSourceScope, initial: true) { _, scope in
+                guard scope != nil else {
+                    if !combinedTasks && taskScope.isToPlan { taskScope = .all }
+                    isShowingTaskSources = false
+                    return
+                }
                 taskSources.updateScope(scope)
                 if selectedMode == .tasks && hostVisible { refreshTaskSources() }
             }
@@ -399,6 +420,12 @@ struct WorkspaceActivitySidebar: View {
             .dockSheet(isPresented: $isShowingKanbanBoardCreate) {
                 KanbanBoardCreateSheet(control: control)
             }
+            .dockSheet(item: $kanbanTaskEditRequest) { request in
+                KanbanTaskEditSheet(request: request, control: control)
+            }
+            .dockSheet(item: $kanbanAttachmentPreview) { attachment in
+                KanbanAttachmentPreview(attachment: attachment, model: model)
+            }
             .dockSheet(item: $cronEditJob) { job in
                 CronEditEditor(job: job, control: control)
             }
@@ -411,6 +438,7 @@ struct WorkspaceActivitySidebar: View {
     }
 
     private func clearKanbanRequests() {
+        kanbanTaskEditRequest = nil
         kanbanMutationRequest = nil
         kanbanChangeRequest = nil
         isShowingKanbanChangeConfirmation = false
@@ -489,9 +517,13 @@ struct WorkspaceActivitySidebar: View {
             } message: {
                 Text("Hermes will create this task in the authoritative Kanban board through its CLI.")
             }
-            .confirmationDialog("Change Kanban Task?", isPresented: $isShowingKanbanChangeConfirmation) {
+            .confirmationDialog(
+                kanbanChangeRequest?.action == .delete ? "Delete this Kanban task?" : "Change Kanban Task?",
+                isPresented: $isShowingKanbanChangeConfirmation
+            ) {
                 if let request = kanbanChangeRequest {
-                    Button(kanbanActionTitle(for: request.action)) {
+                    Button(kanbanActionTitle(for: request.action), role: request.action == .delete ? .destructive : nil)
+                    {
                         guard let scope = request.scope, scope == kanbanConfirmationScope else { return }
                         control.updateKanbanTask(request.task, action: request.action, scoped: scope.surface == .tasks)
                     }
@@ -499,9 +531,14 @@ struct WorkspaceActivitySidebar: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 if let request = kanbanChangeRequest {
-                    let action = request.action.rawValue
-                    let title = request.task.title
-                    Text(verbatim: "Hermes will " + action + " ‘" + title + "’ on the authoritative Kanban board.")
+                    if request.action == .delete {
+                        Text(KanbanTaskAction.deleteWarning(for: request.task.title))
+                    } else {
+                        Text(
+                            verbatim:
+                                "Hermes will \(request.action.rawValue) ‘\(request.task.title)’ on the authoritative Kanban board."
+                        )
+                    }
                 }
             }
     }

@@ -45,6 +45,16 @@ struct HermesCLIResult: Equatable, Sendable {
     let succeeded: Bool
 }
 
+extension KanbanTaskContent {
+    fileprivate init(response: [String: Any], taskID: String) throws {
+        guard let task = response["task"] as? [String: Any], task["id"] as? String == taskID,
+            let title = task["title"] as? String, let priority = task["priority"] as? Int,
+            let body = task["body"], body is String || body is NSNull
+        else { throw HermesCLIError.failed("Hermes did not return the full task fields.") }
+        self.init(title: title, body: body as? String ?? "", priority: priority)
+    }
+}
+
 /// The only CLI projection boundary used by the Dock. It deliberately exposes
 /// named Hermes operations rather than a public arbitrary-command API.
 @MainActor
@@ -77,6 +87,16 @@ final class HermesCLIAdapter {
             return try await kanbanList(forBoardSlugs: [boardSlug], filter: filter, background: background)
         }
         return try await kanbanListAggregate(filter: filter, background: background)
+    }
+
+    /// A long CLI receipt can be truncated by the shell relay. Confirm by the exact write key.
+    func kanbanTaskForCreateKey(boardSlug: String, key: String) async throws -> [String: Any]? {
+        let board = try await fetchKanbanBoardRows(
+            index: 0, boardSlug: boardSlug, includeArchived: false, background: false)
+        let matches = board.rows.filter {
+            ($0["idempotency_key"] as? String) == key && ($0["status"] as? String) != "archived"
+        }
+        return matches.count == 1 ? matches.first : nil
     }
 
     /// The global Control Kanban projection. This intentionally enumerates all
@@ -443,6 +463,47 @@ final class HermesCLIAdapter {
     func tasksDetail(_ identity: KanbanTaskIdentity) async throws -> [String: Any] {
         guard let board = identity.boardSlug, !board.isEmpty else { throw HermesCLIError.invalidArgument }
         return try await rpc.fetchHTTP(kanbanTaskPath(identity.taskID, board: board))
+    }
+
+    func kanbanDelete(_ identity: KanbanTaskIdentity) async throws -> HermesCLIResult {
+        guard let board = identity.boardSlug, !board.isEmpty, !identity.taskID.isEmpty else {
+            throw HermesCLIError.invalidArgument
+        }
+        let path = try kanbanTaskPath(identity.taskID, board: board)
+        defer { invalidateKanbanReads() }
+        let receipt = try await rpc.sendHTTP("DELETE", path: path, body: [:])
+        guard receipt["deleted"] as? Bool == true, receipt["task_id"] as? String == identity.taskID else {
+            throw HermesCLIError.failed("Hermes did not confirm this deletion. Refresh the board before retrying.")
+        }
+        return HermesCLIResult(stdout: "", stderr: "", succeeded: true)
+    }
+
+    func kanbanTaskContent(_ identity: KanbanTaskIdentity) async throws -> KanbanTaskContent {
+        let response = try await tasksDetail(identity)
+        return try KanbanTaskContent(response: response, taskID: identity.taskID)
+    }
+
+    func kanbanEdit(
+        _ identity: KanbanTaskIdentity, content: KanbanTaskContent, original: KanbanTaskContent
+    ) async throws -> [String: Any] {
+        let title = content.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let board = identity.boardSlug, !board.isEmpty, !title.isEmpty else {
+            throw HermesCLIError.failed("A board and task title are required.")
+        }
+        var changes: [String: Any] = [:]
+        if content.title != original.title { changes["title"] = title }
+        if content.body != original.body { changes["body"] = content.body }
+        if content.priority != original.priority { changes["priority"] = content.priority }
+        guard !changes.isEmpty else { throw HermesCLIError.failed("No task fields changed.") }
+        let path = try kanbanTaskPath(identity.taskID, board: board)
+        defer { invalidateKanbanReads() }
+        let response = try await rpc.sendHTTP("PATCH", path: path, body: changes)
+        let saved = try KanbanTaskContent(response: response, taskID: identity.taskID)
+        guard changes["title"] == nil || saved.title == title,
+            changes["body"] == nil || saved.body == content.body,
+            changes["priority"] == nil || saved.priority == content.priority
+        else { throw HermesCLIError.failed("Hermes returned different task fields. Refresh the card before retrying.") }
+        return response
     }
 
     private func kanbanTaskPath(_ taskID: String, board boardSlug: String?) throws -> String {

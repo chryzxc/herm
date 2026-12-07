@@ -41,6 +41,106 @@ private actor GitHubPageTransport: GitHubIssueTransport {
 }
 
 struct GitHubPageLoadingTests {
+    @Test(arguments: [true, false])
+    func suggestionPaginationContinuesAtTheWaitingPage(advertisesExhaustion: Bool) async throws {
+        let transport = SuggestionBudgetTransport(advertisesExhaustion: advertisesExhaustion)
+        let client = GitHubClient(transport: transport, cacheSuggestions: true, tokenReader: { "fixture" })
+        let result = try await client.pages(
+            "/search/issues", key: "items", search: true, serial: true,
+            waitForSearchBudgetUntil: .now.addingTimeInterval(10))
+        #expect(result.rows.count == 101)
+        #expect(!result.coverage.partial)
+        #expect(await transport.requestedPages == (advertisesExhaustion ? [1, 2] : [1, 2, 2]))
+    }
+
+    @Test func exhaustedSearchBudgetKeepsTheSuccessfulPageWithoutSendingAnotherRequest() async throws {
+        let transport = SuggestionBudgetTransport(advertisesExhaustion: true, cooldown: 120)
+        let client = GitHubClient(transport: transport, cacheSuggestions: true, tokenReader: { "fixture" })
+        let result = try await client.pages(
+            "/search/issues", key: "items", search: true, serial: true,
+            waitForSearchBudgetUntil: .now.addingTimeInterval(10))
+        #expect(result.rows.count == 100)
+        #expect(result.coverage.partial)
+        #expect(await transport.requestedPages == [1])
+        guard case .rateLimited? = result.readError else {
+            Issue.record("Expected the search reset to be reported with the partial page")
+            return
+        }
+    }
+
+    @Test func suggestionCacheReusesFreshPagesAndRevalidatesManualRefreshesWithoutSharingAccounts() async throws {
+        let transport = SuggestionCacheTransport()
+        let client = GitHubClient(
+            transport: transport, cacheSuggestions: true, tokenReader: { await transport.account })
+        let query = ["q": "is:open"]
+        let initial = try await client.pages("/search/issues", query: query, key: "items", search: true)
+        let cached = try await client.pages(
+            "/search/issues", query: query, key: "items", search: true, allowCachedSearch: true)
+        #expect(await transport.validators.count == 1)
+        #expect(cached.rows.first?["id"] as? Int == initial.rows.first?["id"] as? Int)
+
+        let revalidated = try await client.pages("/search/issues", query: query, key: "items", search: true)
+        #expect(await transport.validators == [nil, "\"fixture-page\""])
+        #expect(revalidated.rows.first?["id"] as? Int == 1)
+
+        await transport.changeAccount()
+        let switched = try await client.pages(
+            "/search/issues", query: query, key: "items", search: true, allowCachedSearch: true)
+        #expect(await transport.validators == [nil, "\"fixture-page\"", nil])
+        #expect(switched.rows.first?["id"] as? Int == 2)
+    }
+
+    @Test func suggestionCacheHonorsNoStore() async throws {
+        let transport = SuggestionCacheTransport(cacheControl: "no-store")
+        let client = GitHubClient(
+            transport: transport, cacheSuggestions: true, tokenReader: { await transport.account })
+        for _ in 0..<2 {
+            _ = try await client.pages("/search/issues", key: "items", search: true, allowCachedSearch: true)
+        }
+        #expect(await transport.validators == [nil, nil])
+    }
+
+    @Test func suggestionCacheEvictsPageWhenGitHubAddsNoStoreOnRevalidation() async throws {
+        let transport = SuggestionCacheTransport(revalidationCacheControl: "no-store")
+        let client = GitHubClient(
+            transport: transport, cacheSuggestions: true, tokenReader: { await transport.account })
+        _ = try await client.pages("/search/issues", key: "items", search: true)
+        _ = try await client.pages("/search/issues", key: "items", search: true)
+        _ = try await client.pages("/search/issues", key: "items", search: true, allowCachedSearch: true)
+        #expect(await transport.validators == [nil, "\"fixture-page\"", nil])
+    }
+
+    @Test func headerlessSecondaryLimitUsesABackoffInsteadOfReportingForbidden() async throws {
+        let transport = GitHubSearchLimitTransport(
+            message: "You have exceeded a secondary rate limit.", headers: ["X-RateLimit-Remaining": "25"])
+        let client = GitHubClient(transport: transport)
+        let start = Date.now
+        do {
+            _ = try await client.request("/search/issues")
+            Issue.record("Expected a secondary rate limit")
+        } catch GitHubRequestError.rateLimited(let date) {
+            let retry = try #require(date)
+            #expect(retry >= start.addingTimeInterval(60))
+            #expect(await client.viewerLogin() == .failure(.rateLimited(retry)))
+        }
+    }
+
+    @Test func primarySearchLimitDoesNotBlockViewerAndRealDenialsStayForbidden() async throws {
+        let transport = GitHubSearchLimitTransport(
+            message: "API rate limit exceeded", headers: ["X-RateLimit-Remaining": "0"])
+        let client = GitHubClient(transport: transport)
+        do {
+            _ = try await client.request("/search/issues")
+            Issue.record("Expected a primary search rate limit")
+        } catch GitHubRequestError.rateLimited {
+            #expect(await client.viewerLogin() == .success("ada"))
+        }
+
+        let denied = GitHubClient(
+            transport: GitHubSearchLimitTransport(message: "Resource not accessible", headers: [:]))
+        await #expect(throws: GitHubRequestError.forbidden) { _ = try await denied.request("/search/issues") }
+    }
+
     @Test func mergedLookbackUsesInclusiveFourteenDayBoundary() async throws {
         let now = try Date("2026-03-01T00:00:00Z", strategy: .iso8601)
         let transport = try GitHubPageTransport(responses: [
@@ -418,6 +518,95 @@ struct GitHubPageLoadingTests {
         #expect(center.records.isEmpty)
         #expect(!center.isRefreshing)
         #expect(center.errorMessage == nil)
+    }
+}
+
+private actor SuggestionBudgetTransport: GitHubIssueTransport {
+    let advertisesExhaustion: Bool
+    let cooldown: TimeInterval
+    private var reset: Date?
+    private(set) var requestedPages: [Int] = []
+
+    init(advertisesExhaustion: Bool, cooldown: TimeInterval = 0.25) {
+        self.advertisesExhaustion = advertisesExhaustion
+        self.cooldown = cooldown
+    }
+
+    func data(for request: URLRequest) throws -> (Data, URLResponse) {
+        let url = try #require(request.url)
+        let pageValue = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .first { $0.name == "page" }?.value
+        let page = try #require(pageValue.flatMap(Int.init))
+        requestedPages.append(page)
+        let headers: [String: String]
+        let status: Int
+        let payload: [String: Any]
+        if page == 1 {
+            let deadline = Date.now.addingTimeInterval(cooldown)
+            reset = deadline
+            headers =
+                advertisesExhaustion
+                ? ["X-RateLimit-Remaining": "0", "X-RateLimit-Reset": String(deadline.timeIntervalSince1970)] : [:]
+            status = 200
+            payload = ["items": (1...100).map { ["id": $0] }, "total_count": 101]
+        } else if let reset, advertisesExhaustion ? Date.now < reset : requestedPages.count == 2 {
+            headers = [
+                "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": String(reset.timeIntervalSince1970),
+                "Retry-After": "0.05",
+            ]
+            status = 429
+            payload = ["message": "API rate limit exceeded"]
+        } else {
+            headers = [:]
+            status = 200
+            payload = ["items": [["id": 101]], "total_count": 101]
+        }
+        let response = try #require(
+            HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers))
+        return (try JSONSerialization.data(withJSONObject: payload), response)
+    }
+}
+
+private actor SuggestionCacheTransport: GitHubIssueTransport {
+    private(set) var account = "first-fixture"
+    private(set) var validators: [String?] = []
+    let cacheControl: String
+    let revalidationCacheControl: String?
+
+    init(cacheControl: String = "private, max-age=60", revalidationCacheControl: String? = nil) {
+        self.cacheControl = cacheControl
+        self.revalidationCacheControl = revalidationCacheControl
+    }
+
+    func changeAccount() { account = "second-fixture" }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = try #require(request.url)
+        let validator = request.value(forHTTPHeaderField: "If-None-Match")
+        validators.append(validator)
+        let headers = [
+            "ETag": "\"fixture-page\"",
+            "Cache-Control": validator == nil ? cacheControl : revalidationCacheControl ?? cacheControl,
+        ]
+        let response = try #require(
+            HTTPURLResponse(url: url, statusCode: validator == nil ? 200 : 304, httpVersion: nil, headerFields: headers)
+        )
+        let id = account == "first-fixture" ? 1 : 2
+        return (validator == nil ? Data("{\"items\":[{\"id\":\(id)}],\"total_count\":1}".utf8) : Data(), response)
+    }
+}
+
+private struct GitHubSearchLimitTransport: GitHubIssueTransport {
+    let message: String
+    let headers: [String: String]
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = try #require(request.url)
+        let isSearch = url.path == "/search/issues"
+        let payload = isSearch ? ["message": message] : ["login": "ada"]
+        let response = try #require(
+            HTTPURLResponse(url: url, statusCode: isSearch ? 403 : 200, httpVersion: nil, headerFields: headers))
+        return (try JSONSerialization.data(withJSONObject: payload), response)
     }
 }
 

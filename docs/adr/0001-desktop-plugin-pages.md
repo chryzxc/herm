@@ -38,7 +38,9 @@ provider tree and stylesheet, built from a Hermes checkout rather than re-implem
 - **A page that cannot start says so.** Errors before the page reports ready (including a module that
   fails to link) post a failed status, and Herm fails a page that stays silent for 20 seconds.
 - **Herm's bridge is a closed set of ops.** The page can only post the ops in `DesktopPluginOp`: RPC
-  request, REST, open session, save panel, notify and status. Anything else gets an error reply.
+  request, REST, open session, append a draft block, focus the addressed composer, open a fresh-chat
+  draft, save panel, notify and status. Anything else gets an error reply. The composer handoff
+  never submits a draft; the user sends it from Herm.
 - **Plugins are trusted like Desktop plugins.** The RPC `request` op forwards any Hermes method on
   Herm's connection, exactly as Desktop's `host.request` does. Installing a plugin trusts its code;
   the ops bound what the page can reach outside Hermes, not which Hermes methods it calls.
@@ -63,9 +65,9 @@ provider tree and stylesheet, built from a Hermes checkout rather than re-implem
 - Requests go to Herm's current connection; `host.requestProfile` passes the profile through.
 - `GatewayHTTP` wraps bare-array REST responses as `{ "items": [...] }`. Plugins that expect a raw
   array need their own handling.
-- Herm themes the page only through the CSS variables Desktop's `applyTheme` paints (seeds, shadcn
-  tokens, `--dt-font-sans`, `--radius-scalar`), never with selectors. A renamed variable stops
-  applying instead of breaking layout.
+- Herm maps its skin to Desktop’s CSS variables for both pages and panes, never to plugin
+  selectors. The SDK theme hook also reports the active skin and mode so a plugin that
+  paints its own canvas can re-read those variables when the skin changes.
 - The page has no network, so web fonts and remote images a plugin requests are refused.
 - The host is built, not checked in. Release builds rebuild it from the Hermes revision in
   `Scripts/desktop-plugin-host/HERMES_REVISION`; a build without it lists plugin pages as unavailable

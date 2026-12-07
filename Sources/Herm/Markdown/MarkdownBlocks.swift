@@ -22,9 +22,23 @@ enum MarkdownInlineParser {
             )) ?? AttributedString(value)
         for run in parsed.runs {
             guard let link = run.link else { continue }
-            if !safeLinkSchemes.contains(link.scheme?.lowercased() ?? "") { parsed[run.range].link = nil }
+            if !safeLinkSchemes.contains(link.scheme?.lowercased() ?? "") {
+                parsed[run.range].link = fileDestination(link)
+            }
         }
         return parsed
+    }
+
+    private static func fileDestination(_ url: URL) -> URL? {
+        guard url.baseURL == nil,
+            let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+            [nil, "file", "sandbox"].contains(parts.scheme?.lowercased()),
+            parts.host?.isEmpty != false, parts.user == nil, parts.password == nil, parts.port == nil,
+            parts.query == nil, parts.fragment == nil,
+            parts.path.hasPrefix("/"), !parts.path.hasPrefix("//"), parts.path != "/",
+            parts.path.rangeOfCharacter(from: .controlCharacters) == nil
+        else { return nil }
+        return URL(fileURLWithPath: parts.path)
     }
 }
 

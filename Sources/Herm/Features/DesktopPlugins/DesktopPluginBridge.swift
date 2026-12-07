@@ -8,11 +8,18 @@ import UniformTypeIdentifiers
 enum DesktopPluginOp {
     case request(method: String, params: [String: Any], profile: String?)
     case rest(path: String, method: String, body: [String: Any]?)
-    case openSession(String)
+    case openSession(String, profile: String?)
+    case composer(String?, DesktopPluginComposerAction)
+    case stageNewChatDraft(String)
     case pickSavePath(defaultPath: String?, title: String?, extensions: [String])
     case notify(String, isError: Bool)
     case ready
     case failed(String)
+}
+
+enum DesktopPluginComposerAction: Equatable {
+    case insertBlock(String)
+    case focus
 }
 
 enum DesktopPluginBridgeError: LocalizedError, Equatable {
@@ -26,7 +33,7 @@ enum DesktopPluginBridgeError: LocalizedError, Equatable {
         case .malformed: "Herm could not read this plugin request."
         case .unsupported(let op): "\(op) is not available in Herm yet."
         case .illegalPath(let path): "The plugin path \"\(path)\" is not allowed."
-        case .sessionNotFound: "That chat is not in Herm's session list."
+        case .sessionNotFound: "Herm could not find that chat in the selected profile."
         }
     }
 }
@@ -45,6 +52,13 @@ struct DesktopPluginMessage {
         else { throw DesktopPluginBridgeError.malformed }
         let args = object["args"] as? [String: Any] ?? [:]
         func string(_ key: String) -> String? { (args[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        func composerID() throws -> String? {
+            guard let value = args["id"], !(value is NSNull) else { return nil }
+            guard let id = value as? String, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw DesktopPluginBridgeError.malformed
+            }
+            return id.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         let op: DesktopPluginOp
         switch name {
         case "request":
@@ -61,7 +75,22 @@ struct DesktopPluginMessage {
             op = .rest(path: try restSuffix(path), method: method, body: args["body"] as? [String: Any])
         case "openSession":
             guard let id = string("id") else { throw DesktopPluginBridgeError.malformed }
-            op = .openSession(id)
+            guard args["hasRoute"] as? Bool != true, args["refreshInPlace"] as? Bool != true else {
+                throw DesktopPluginBridgeError.unsupported("This chat route")
+            }
+            op = .openSession(id, profile: string("profile"))
+        case "insertComposerText":
+            guard let text = string("text"), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                args["mode"] == nil || args["mode"] as? String == "block"
+            else { throw DesktopPluginBridgeError.malformed }
+            op = .composer(try composerID(), .insertBlock(text))
+        case "focusComposer":
+            op = .composer(try composerID(), .focus)
+        case "stageNewChatDraft":
+            guard let text = string("text")?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+                throw DesktopPluginBridgeError.malformed
+            }
+            op = .stageNewChatDraft(text)
         case "pickSavePath":
             let filters = args["filters"] as? [[String: Any]] ?? []
             op = .pickSavePath(
@@ -108,8 +137,9 @@ final class DesktopPluginBridge {
     struct Host {
         let client: HermesRPCClientProtocol
         let events: HermesEventRouter
-        /// Opens a stored session in Herm; false when Herm does not list it.
-        let openSession: (String) -> Bool
+        let openSession: (_ id: String, _ profile: String?) async throws -> Bool
+        var composer: (_ id: String?, _ action: DesktopPluginComposerAction) -> Bool = { _, _ in false }
+        var stageNewChatDraft: (String) -> Bool = { _ in false }
     }
 
     let pluginID: String
@@ -176,9 +206,18 @@ final class DesktopPluginBridge {
             return method == "GET"
                 ? try await host.client.fetchHTTP(path)
                 : try await host.client.sendHTTP(method, path: path, body: body ?? [:])
-        case .openSession(let id):
-            guard host.openSession(id) else { throw DesktopPluginBridgeError.sessionNotFound }
+        case .openSession(let id, let profile):
+            guard try await host.openSession(id, profile ?? paneProfile) else {
+                throw DesktopPluginBridgeError.sessionNotFound
+            }
             return NSNull()
+        case .composer(let id, let action):
+            return host.composer(id, action)
+        case .stageNewChatDraft(let text):
+            guard host.stageNewChatDraft(text) else {
+                throw DesktopPluginBridgeError.unsupported("Opening a chat draft from this plugin surface")
+            }
+            return true
         case .pickSavePath(let defaultPath, let title, let extensions):
             let panel = NSSavePanel()
             panel.title = title ?? ""

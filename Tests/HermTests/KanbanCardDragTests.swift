@@ -52,7 +52,6 @@ struct KanbanCardDragTests {
             id: "second", title: "Second", status: "todo", detail: nil, priority: nil, assignee: nil)
         let drag = KanbanDragController()
         drag.tasks = [first, second]
-        drag.actions.move = true
         drag.laneFrames = [.ready: CGRect(x: 100, y: 0, width: 100, height: 200)]
         drag.rowFrames = [
             first.id: CGRect(x: 0, y: 0, width: 80, height: 30),
@@ -61,7 +60,9 @@ struct KanbanCardDragTests {
         var dropped: [String] = []
         drag.drop = { task, _ in dropped.append(task.id) }
 
-        drag.dragChanged(task: first, lane: .todo, start: CGPoint(x: 10, y: 10), location: CGPoint(x: 110, y: 10))
+        drag.dragChanged(
+            task: first, lane: .todo, start: CGPoint(x: 10, y: 10), location: CGPoint(x: 110, y: 10),
+            destinations: [.ready])
         let interrupted = try #require(drag.session?.id)
         #expect(drag.target == .ready)
         drag.cancelDrag(interrupted)
@@ -70,7 +71,9 @@ struct KanbanCardDragTests {
         #expect(drag.placement == nil)
         #expect(dropped.isEmpty)
 
-        drag.dragChanged(task: second, lane: .todo, start: CGPoint(x: 10, y: 50), location: CGPoint(x: 110, y: 50))
+        drag.dragChanged(
+            task: second, lane: .todo, start: CGPoint(x: 10, y: 50), location: CGPoint(x: 110, y: 50),
+            destinations: [.ready])
         drag.cancelDrag(interrupted)
         drag.dragEnded(taskID: first.id)
         #expect(drag.session?.task.id == second.id)

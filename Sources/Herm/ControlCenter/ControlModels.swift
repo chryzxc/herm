@@ -852,6 +852,12 @@ struct KanbanTaskIdentity: Hashable, Equatable {
     let taskID: String
 }
 
+struct KanbanTaskContent: Equatable {
+    var title: String
+    var body: String
+    var priority: Int
+}
+
 /// A cached task inspection. `detail` starts as the card summary and is
 /// replaced by `kanban show`; it stays visible while a refresh is in flight.
 struct KanbanTaskInspection: Equatable {
@@ -1256,6 +1262,11 @@ enum KanbanTaskAction: String, CaseIterable {
     case block
     case unblock
     case archive
+    case delete
+
+    static func deleteWarning(for title: String) -> String {
+        "This permanently deletes “\(title)”, its Kanban history, and its dependency links. This can’t be undone."
+    }
 }
 
 enum KanbanMutationKind: String, CaseIterable, Identifiable {

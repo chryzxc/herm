@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 enum GitHubRequestError: Error, LocalizedError, Equatable {
@@ -38,23 +39,104 @@ struct GitHubPage<Item: Sendable>: Sendable {
 struct GitHubRawPage {
     var rows: [[String: Any]]
     var coverage: GitHubCoverage
+    var searchLimitReached = false
+    var readError: GitHubRequestError? = nil
+}
+
+private enum GitHubRateLimitBucket: Hashable {
+    case core, search, graphql, global
+
+    init(path: String) {
+        if path.hasPrefix("/search/") {
+            self = .search
+        } else if path == "/graphql" {
+            self = .graphql
+        } else {
+            self = .core
+        }
+    }
 }
 
 private actor GitHubRateLimitGate {
-    private var retryAt: Date?
-    func check() throws {
-        if let retryAt, retryAt > .now { throw GitHubRequestError.rateLimited(retryAt) }
-        retryAt = nil
+    private var deadlines: [GitHubRateLimitBucket: Date] = [:]
+
+    func check(_ bucket: GitHubRateLimitBucket) throws {
+        if let retryAt = [deadlines[bucket], deadlines[.global]].compactMap({ $0 }).max(), retryAt > .now {
+            throw GitHubRequestError.rateLimited(retryAt)
+        }
     }
-    func deferRequests(until date: Date?) { retryAt = date ?? .now.addingTimeInterval(60) }
+
+    func deferRequests(_ bucket: GitHubRateLimitBucket, until date: Date) {
+        deadlines[bucket] = max(deadlines[bucket] ?? date, date)
+    }
+}
+
+/// Bounded memory-only cache. Credentials themselves never become cache keys.
+private actor GitHubSuggestionCache {
+    struct Key: Hashable, Sendable {
+        let url: URL
+        let credential: Data
+    }
+
+    struct Page: Sendable {
+        let data: Data
+        let http: HTTPURLResponse
+        let etag: String?
+        let cacheControl: String?
+        let maxAge: TimeInterval
+        let validatedAt = Date.now
+
+        var isFresh: Bool { Date.now.timeIntervalSince(validatedAt) < maxAge }
+
+        init?(data: Data, http: HTTPURLResponse, previous: Page? = nil) {
+            let cacheControl = http.value(forHTTPHeaderField: "Cache-Control") ?? previous?.cacheControl
+            let directives = (cacheControl ?? "").lowercased()
+                .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard !directives.contains("no-store"), data.count <= 4 * 1_024 * 1_024 else { return nil }
+            self.data = data
+            self.http = previous?.http ?? http
+            self.cacheControl = cacheControl
+            etag = http.value(forHTTPHeaderField: "ETag") ?? previous?.etag
+            let age = directives.first { $0.hasPrefix("max-age=") }.flatMap { Int($0.dropFirst(8)) }
+            maxAge = directives.contains("no-cache") ? 0 : TimeInterval(max(0, min(60, age ?? 60)))
+        }
+    }
+
+    private var pages: [Key: Page] = [:]
+    private var bytes = 0
+
+    func page(for key: Key) -> Page? { pages[key] }
+
+    func store(_ page: Page?, for key: Key) {
+        bytes -= pages.removeValue(forKey: key)?.data.count ?? 0
+        guard let page else { return }
+        pages[key] = page
+        bytes += page.data.count
+        while pages.count > 64 || bytes > 24 * 1_024 * 1_024 {
+            guard let oldest = pages.min(by: { $0.value.validatedAt < $1.value.validatedAt })?.key else { break }
+            bytes -= pages.removeValue(forKey: oldest)?.data.count ?? 0
+        }
+    }
 }
 
 struct GitHubClient: Sendable {
     private let rateLimit = GitHubRateLimitGate()
+    private let suggestionCache: GitHubSuggestionCache?
+    private let tokenReader: @Sendable () async -> String?
     let transport: any GitHubIssueTransport
     /// One session for every client so GitHub requests reuse warm TLS connections.
     static let sharedSession = URLSession(configuration: .ephemeral)
-    init(transport: any GitHubIssueTransport = GitHubClient.sharedSession) { self.transport = transport }
+    static let taskSuggestions = GitHubClient(cacheSuggestions: true)
+
+    init(
+        transport: any GitHubIssueTransport = GitHubClient.sharedSession,
+        cacheSuggestions: Bool = false,
+        tokenReader: @escaping @Sendable () async -> String? = { await GitHubCodeHostService.localGitHubToken() }
+    ) {
+        self.transport = transport
+        suggestionCache = cacheSuggestions ? GitHubSuggestionCache() : nil
+        self.tokenReader = tokenReader
+    }
 
     func request(
         _ path: String, query: [String: String] = [:], method: String = "GET", body: [String: Any]? = nil,
@@ -65,10 +147,10 @@ struct GitHubClient: Sendable {
 
     private func response(
         _ path: String, query: [String: String] = [:], method: String = "GET", body: [String: Any]? = nil,
-        accept: String = "application/vnd.github+json"
+        accept: String = "application/vnd.github+json", allowCachedSearch: Bool = false
     ) async throws -> (payload: Any, http: HTTPURLResponse) {
         try Task.checkCancellation()
-        try await rateLimit.check()
+        let bucket = GitHubRateLimitBucket(path: path)
         // Compare routes contain `...`; reject traversal segments rather than filename punctuation.
         guard path.hasPrefix("/"), !path.hasPrefix("//"), !path.contains("?"), !path.contains("#"),
             let decoded = path.removingPercentEncoding, !decoded.contains("\\"),
@@ -82,9 +164,28 @@ struct GitHubClient: Sendable {
         request.timeoutInterval = GitHubCodeHostService.requestTimeout
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
-        if let token = await GitHubCodeHostService.localGitHubToken() {
+        let token = await tokenReader()
+        if let token {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
+        let cacheKey: GitHubSuggestionCache.Key?
+        let cached: GitHubSuggestionCache.Page?
+        if let suggestionCache, let token, path == "/search/issues", method == "GET", body == nil,
+            accept == "application/vnd.github+json"
+        {
+            let key = GitHubSuggestionCache.Key(url: url, credential: Data(SHA256.hash(data: Data(token.utf8))))
+            cacheKey = key
+            cached = await suggestionCache.page(for: key)
+            if allowCachedSearch, let cached, cached.isFresh {
+                return (try JSONSerialization.jsonObject(with: cached.data), cached.http)
+            }
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            if let etag = cached?.etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        } else {
+            cacheKey = nil
+            cached = nil
+        }
+        try await rateLimit.check(bucket)
         if let body {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -93,18 +194,23 @@ struct GitHubClient: Sendable {
         let (data, response) = try await transport.data(for: request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw GitHubRequestError.unavailable }
-        if http.statusCode == 429
-            || ((http.statusCode == 403)
-                && (http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0"
-                    || http.value(forHTTPHeaderField: "Retry-After") != nil))
+        if suggestionCache != nil, bucket == .search, (200...304).contains(http.statusCode),
+            http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0",
+            let reset = Self.rateLimitReset(http), reset > .now
         {
-            let retry = http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init).map {
-                Date.now.addingTimeInterval($0)
-            }
-            let reset = http.value(forHTTPHeaderField: "X-RateLimit-Reset").flatMap(Double.init).map(
-                Date.init(timeIntervalSince1970:))
-            await rateLimit.deferRequests(until: retry ?? reset)
-            throw GitHubRequestError.rateLimited(retry ?? reset)
+            // This page succeeded. Wait before sending the next one, not after a rejected request.
+            await rateLimit.deferRequests(bucket, until: reset)
+        }
+        if http.statusCode == 304, let suggestionCache, let cacheKey, let cached, cached.etag != nil {
+            await suggestionCache.store(.init(data: cached.data, http: http, previous: cached), for: cacheKey)
+            return (try JSONSerialization.jsonObject(with: cached.data), cached.http)
+        }
+        if let limit = Self.rateLimitResponse(http, data: data, bucket: bucket) {
+            await rateLimit.deferRequests(limit.bucket, until: limit.date)
+            throw GitHubRequestError.rateLimited(limit.date)
+        }
+        if let suggestionCache, let cacheKey, [401, 403, 404].contains(http.statusCode) {
+            await suggestionCache.store(nil, for: cacheKey)
         }
         switch http.statusCode {
         case 200..<300: break
@@ -116,7 +222,41 @@ struct GitHubClient: Sendable {
         }
         if data.isEmpty { return ([String: Any](), http) }
         guard data.count <= 16 * 1_024 * 1_024 else { throw GitHubRequestError.malformed }
-        return (try JSONSerialization.jsonObject(with: data), http)
+        let payload = try JSONSerialization.jsonObject(with: data)
+        if let suggestionCache, let cacheKey, http.statusCode == 200 {
+            let search = payload as? [String: Any]
+            let complete = search?["items"] is [[String: Any]] && search?["incomplete_results"] as? Bool != true
+            await suggestionCache.store(complete ? .init(data: data, http: http) : nil, for: cacheKey)
+        }
+        return (payload, http)
+    }
+
+    private static func rateLimitResponse(_ http: HTTPURLResponse, data: Data, bucket: GitHubRateLimitBucket)
+        -> (bucket: GitHubRateLimitBucket, date: Date)?
+    {
+        guard http.statusCode == 403 || http.statusCode == 429 else { return nil }
+        let now = Date.now
+        let remaining = http.value(forHTTPHeaderField: "X-RateLimit-Remaining")
+        let retryHeader = http.value(forHTTPHeaderField: "Retry-After")
+        let message =
+            data.count <= 16_384
+            ? ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["message"] as? String : nil
+        let primary = remaining == "0" || message?.localizedCaseInsensitiveContains("API rate limit exceeded") == true
+        guard
+            primary || http.statusCode == 429 || retryHeader != nil
+                || message?.localizedCaseInsensitiveContains("secondary rate limit") == true
+        else { return nil }
+        let retry = retryHeader.flatMap(Double.init).flatMap {
+            $0.isFinite && $0 > 0 ? now.addingTimeInterval($0) : nil
+        }
+        let reset = primary ? rateLimitReset(http).flatMap { $0 > now ? $0 : nil } : nil
+        return (primary ? bucket : .global, [retry, reset].compactMap { $0 }.max() ?? now.addingTimeInterval(60))
+    }
+
+    private static func rateLimitReset(_ http: HTTPURLResponse) -> Date? {
+        http.value(forHTTPHeaderField: "X-RateLimit-Reset").flatMap(Double.init).flatMap {
+            $0.isFinite ? Date(timeIntervalSince1970: $0) : nil
+        }
     }
 
     func viewerLogin() async -> Result<String, GitHubRequestError> {
@@ -135,7 +275,7 @@ struct GitHubClient: Sendable {
         else { throw GitHubRequestError.malformed }
         if let errors = payload["errors"] as? [[String: Any]], !errors.isEmpty {
             if errors.contains(where: { ($0["type"] as? String) == "RATE_LIMITED" }) {
-                await rateLimit.deferRequests(until: nil)
+                await rateLimit.deferRequests(.graphql, until: .now.addingTimeInterval(60))
                 throw GitHubRequestError.rateLimited(nil)
             }
             if errors.contains(where: { ($0["type"] as? String) == "INSUFFICIENT_SCOPES" }) {
@@ -148,12 +288,13 @@ struct GitHubClient: Sendable {
         return data
     }
 
-    func pages(_ path: String, query: [String: String] = [:], key: String? = nil, search: Bool = false) async throws
-        -> GitHubRawPage
-    {
+    func pages(
+        _ path: String, query: [String: String] = [:], key: String? = nil, search: Bool = false, serial: Bool = false,
+        allowCachedSearch: Bool = false, waitForSearchBudgetUntil: Date? = nil, searchPageLimit: Int = 10
+    ) async throws -> GitHubRawPage {
         var rows: [[String: Any]] = []
         var coverage = GitHubCoverage()
-        let limit = search ? 10 : 30
+        let limit = search ? min(10, max(1, searchPageLimit)) : 30
         func parameters(page: Int) -> [String: String] {
             var parameters = query
             parameters["per_page"] = "100"
@@ -185,16 +326,33 @@ struct GitHubClient: Sendable {
             guard !rows.isEmpty else { throw error }
             coverage.partial = true
             coverage.message = "Some results could not be loaded. \(error.localizedDescription)"
-            return GitHubRawPage(rows: rows, coverage: coverage)
+            return GitHubRawPage(rows: rows, coverage: coverage, readError: error as? GitHubRequestError)
         }
 
-        let first = try await response(path, query: parameters(page: 1))
+        func readPage(_ number: Int) async throws -> (payload: Any, http: HTTPURLResponse) {
+            let query = parameters(page: number)
+            do {
+                return try await response(path, query: query, allowCachedSearch: allowCachedSearch)
+            } catch GitHubRequestError.rateLimited(let retryAt) {
+                guard suggestionCache != nil, search, serial, let retryAt, let waitForSearchBudgetUntil,
+                    retryAt <= waitForSearchBudgetUntil
+                else { throw GitHubRequestError.rateLimited(retryAt) }
+                try await Task.sleep(for: .seconds(max(0, retryAt.timeIntervalSinceNow)))
+                return try await response(path, query: query, allowCachedSearch: allowCachedSearch)
+            }
+        }
+
+        let first = try await readPage(1)
         guard try append(first.payload) else { return GitHubRawPage(rows: rows, coverage: coverage) }
         // Once page 1 states the page count, fetch the rest concurrently instead of one round trip at a time.
-        if let last = Self.lastPage(first.http, total: coverage.total, search: search), last > 1 {
+        let lastPage = Self.lastPage(first.http, total: coverage.total, search: search)
+        if !serial, let last = lastPage, last > 1 {
             let pageNumbers = Array(2...min(last, limit))
             let fetch: @Sendable (Int, [String: String]) async -> PageResult = { [self] page, query in
-                do { return PageResult(page: page, result: .success(try await request(path, query: query))) } catch {
+                do {
+                    let pageData = try await response(path, query: query, allowCachedSearch: allowCachedSearch)
+                    return PageResult(page: page, result: .success(pageData.payload))
+                } catch {
                     return PageResult(page: page, result: .failure(error))
                 }
             }
@@ -222,16 +380,20 @@ struct GitHubClient: Sendable {
                 return GitHubRawPage(rows: rows, coverage: coverage)
             }
         } else {
-            for page in 2...limit {
+            for page in 2..<(max(1, min(lastPage ?? limit, limit)) + 1) {
                 do {
-                    guard try append(try await request(path, query: parameters(page: page))) else {
+                    let next = try await readPage(page)
+                    guard try append(next.payload) else {
                         return GitHubRawPage(rows: rows, coverage: coverage)
                     }
                 } catch { return try keepPartial(after: error) }
             }
         }
+        let searchLimitReached =
+            search && !coverage.partial && rows.count == limit * 100
+            && (coverage.total ?? 0) > rows.count
         coverage.partial = coverage.partial || (coverage.total.map { $0 > rows.count } ?? true)
-        return GitHubRawPage(rows: rows, coverage: coverage)
+        return GitHubRawPage(rows: rows, coverage: coverage, searchLimitReached: searchLimitReached)
     }
 
     /// Freshly parsed JSON owned by one page fetch; it is never mutated after parsing.

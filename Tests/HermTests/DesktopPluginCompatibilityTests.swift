@@ -96,6 +96,16 @@ struct DesktopPluginCompatibilityTests {
         #expect(DesktopPluginIcon.codepoints(json: Data(json.utf8)) == ["compass": "\u{ebd5}", "x": "\u{ea76}"])
     }
 
+    @Test func inspectorPickerKeepsThePluginIconAndItsPuzzleFallback() {
+        let shell = SessionInspectorNewTab.plugin(id: "shell", name: "Shell", codicon: "layout")
+        let memory = SessionInspectorNewTab.plugin(id: "memory", name: "Memory")
+        #expect(shell.pluginCodicon == "layout")
+        #expect(shell.icon == .puzzlePiece)
+        #expect(memory.pluginCodicon == nil)
+        #expect(memory.icon == .puzzlePiece)
+        #expect(DesktopPluginIcon.glyph("not-a-bundled-codicon", size: 12) == nil)
+    }
+
     @Test func skinShapeMapsOntoDesktopThemeVariables() {
         // Desktop's rounded-md is scalar × 10px; its own default scalar 0.2 is a 2px corner.
         #expect(DesktopPluginTheme.radiusScalar(8) == "0.800")

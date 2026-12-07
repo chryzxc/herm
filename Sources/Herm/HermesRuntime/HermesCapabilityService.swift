@@ -321,7 +321,6 @@ final class HermesCapabilityService {
         let kanbanAssignees = kanbanHelp["assignees"]
         let kanbanBoards = kanbanHelp["boards_list"]
         let kanbanBoardCreate = kanbanHelp["boards_create"]
-        let kanbanCreate = kanbanHelp["create"]
         let kanbanComplete = kanbanHelp["complete"]
         let kanbanBlock = kanbanHelp["block"]
         let kanbanUnblock = kanbanHelp["unblock"]
@@ -574,21 +573,6 @@ final class HermesCapabilityService {
                 recovery: "This Hermes version does not expose Kanban board creation.", access: .confirmedMutation,
                 requiredHelpTerms: ["slug", "--name"]),
             cliCapability(
-                id: HermesFeatureIDs.ID.kanbanCreate.rawValue, title: "Create Kanban task", commandResult: kanbanCreate,
-                recovery: "This Hermes version does not expose Kanban task creation.", access: .confirmedMutation,
-                requiredHelpTerms: ["title", "--json"]),
-            cliCapability(
-                id: HermesFeatureIDs.ID.kanbanBoardArgument.rawValue, title: "Choose Kanban board",
-                commandResult: kanbanHelp["root"], recovery: "This Hermes version cannot pin the Kanban board.",
-                access: .confirmedMutation, requiredHelpTerms: ["--board"]),
-            kanbanCreateCapability(.kanbanCreateBody, "Task description", kanbanCreate, ["--body"]),
-            kanbanCreateCapability(.kanbanCreateProject, "Task project", kanbanCreate, ["--project"]),
-            kanbanCreateCapability(.kanbanCreateParent, "Parent task", kanbanCreate, ["--parent"]),
-            kanbanCreateCapability(.kanbanCreateAssignee, "Task assignee", kanbanCreate, ["--assignee"]),
-            kanbanCreateCapability(.kanbanCreateIdempotency, "Task retry key", kanbanCreate, ["--idempotency-key"]),
-            kanbanCreateCapability(
-                .kanbanCreatePark, "Park new task", kanbanCreate, ["--initial-status", "blocked", "--created-by"]),
-            cliCapability(
                 id: HermesFeatureIDs.ID.kanbanComplete.rawValue, title: "Complete Kanban task",
                 commandResult: kanbanComplete, recovery: "This Hermes version does not expose Kanban completion.",
                 access: .confirmedMutation, requiredHelpTerms: ["task_id", "--summary"]),
@@ -707,7 +691,7 @@ final class HermesCapabilityService {
             ),
         ]
 
-        let states = rawStates.map(Self.productionMetadata)
+        let states = (rawStates + kanbanCreationCapabilities(kanbanHelp)).map(Self.productionMetadata)
         guard generation == probeGeneration, !timedOutGenerations.contains(generation), !Task.isCancelled else {
             return latestPublishedSnapshots[ObjectIdentifier(client)]?.client === client
                 ? latestPublishedSnapshots[ObjectIdentifier(client)]!.snapshot.states
@@ -797,6 +781,53 @@ final class HermesCapabilityService {
             recovery: "Bot deletion requires Hermes profile delete support.",
             access: .confirmedMutation, requiredHelpTerms: ["profile_name", "--yes", "delete"]
         ).isAvailable
+    }
+
+    /// Tasks verifies only its exact write flags, without waiting for unrelated probes.
+    func probeKanbanCreation(rpc: HermesControlRPC) async throws -> [CapabilityState] {
+        let root = try await rpc.runCommand(HermesCLICommand(["hermes", "kanban", "--help"]))
+        try Task.checkCancellation()
+        let create = try await rpc.runCommand(HermesCLICommand(["hermes", "kanban", "create", "--help"]))
+        return kanbanCreationCapabilities(["root": Self.tokenizedHelp(root), "create": Self.tokenizedHelp(create)])
+            .map(Self.productionMetadata)
+    }
+
+    private static func tokenizedHelp(_ response: [String: Any]) -> [String: Any] {
+        var result = response
+        let stdout = response["stdout"] as? String ?? ""
+        let words = stdout.prefix(64 * 1_024).lowercased().split {
+            !($0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_"))
+        }
+        result["helpTokens"] = Set(words.map(String.init))
+        return result
+    }
+
+    static func replacingCapabilities(_ current: [CapabilityState], with updates: [CapabilityState])
+        -> [CapabilityState]
+    {
+        let ids = Set(updates.map(\.id))
+        return current.filter { !ids.contains($0.id) } + updates
+    }
+
+    private func kanbanCreationCapabilities(_ help: [String: [String: Any]]) -> [CapabilityState] {
+        let kanbanCreate = help["create"]
+        return [
+            cliCapability(
+                id: HermesFeatureIDs.ID.kanbanCreate.rawValue, title: "Create Kanban task", commandResult: kanbanCreate,
+                recovery: "This Hermes version does not expose Kanban task creation.", access: .confirmedMutation,
+                requiredHelpTerms: ["title", "--json"]),
+            cliCapability(
+                id: HermesFeatureIDs.ID.kanbanBoardArgument.rawValue, title: "Choose Kanban board",
+                commandResult: help["root"], recovery: "This Hermes version cannot pin the Kanban board.",
+                access: .confirmedMutation, requiredHelpTerms: ["--board"]),
+            kanbanCreateCapability(.kanbanCreateBody, "Task description", kanbanCreate, ["--body"]),
+            kanbanCreateCapability(.kanbanCreateProject, "Task project", kanbanCreate, ["--project"]),
+            kanbanCreateCapability(.kanbanCreateParent, "Parent task", kanbanCreate, ["--parent"]),
+            kanbanCreateCapability(.kanbanCreateAssignee, "Task assignee", kanbanCreate, ["--assignee"]),
+            kanbanCreateCapability(.kanbanCreateIdempotency, "Task retry key", kanbanCreate, ["--idempotency-key"]),
+            kanbanCreateCapability(
+                .kanbanCreatePark, "Park new task", kanbanCreate, ["--initial-status", "blocked", "--created-by"]),
+        ]
     }
 
     private func kanbanCreateCapability(

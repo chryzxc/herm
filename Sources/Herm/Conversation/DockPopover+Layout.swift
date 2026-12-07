@@ -297,6 +297,8 @@ extension DockPopover {
         }
         .onChange(of: panelPresentation.needsYouVisit, initial: true) { _, visit in
             guard visit != nil else { return }
+            taskGatewayID = workspaceModel.gatewaySettings.id
+            taskGatewayInitialScope = .inbox
             sessionNavNavigation.selectGlobal(.tasks)
             fullscreenGlobalTab = .tasks
             fullscreenSurface = .global
@@ -502,6 +504,7 @@ extension DockPopover {
         SessionNavRail(
             model: workspaceModel,
             controlCenter: controlCenter,
+            pullRequestCenter: pullRequestCenter,
             workspaceStore: workspaceStore,
             agentUpdateService: agentUpdateService,
             navigationState: sessionNavNavigation,
@@ -860,7 +863,10 @@ extension DockPopover {
                                 if usesLaunchFeatures {
                                     toolbarIdentity(style: style)
                                 } else {
-                                    WorkspaceChatTitle(conversation: conversation, fallback: destination?.title)
+                                    WorkspaceChatTitle(
+                                        conversation: ownerID == nil || owner != nil ? conversation : nil,
+                                        fallback: destination?.title,
+                                        bots: owner?.bots ?? botMode, style: style)
                                 }
                             }
                             if let owner {
@@ -1070,6 +1076,7 @@ private struct ScopedToolbarRefresh<Content: View>: View {
         if let conversation {
             changes += [
                 DockModel.change(conversation.$sessionID), DockModel.change(conversation.$sessionStorageID),
+                DockModel.change(conversation.$sessionProfileID),
                 DockModel.change(conversation.$sessionTranscriptLoadState), DockModel.change(conversation.$status),
                 DockModel.change(conversation.$renamingSessionID), DockModel.change(conversation.$sessionWorkspace),
                 conversation.$messages.map { !$0.isEmpty }.removeDuplicates().dropFirst()
@@ -1092,18 +1099,46 @@ private struct ScopedToolbarRefresh<Content: View>: View {
     }
 }
 
+struct BotChatToolbarIdentity: View {
+    let bot: BotSummary
+    let imageData: Data?
+    let style: DockThemePalette
+
+    var body: some View {
+        HStack(spacing: 8) {
+            // Animate the expression without moving the toolbar avatar.
+            BotAvatarView(bot: bot, imageData: imageData, size: 30, statusMotion: false)
+                .accessibilityHidden(true)
+            Text(bot.name)
+                .dockFont(.navigation, weight: .semibold)
+                .foregroundStyle(style.primaryText)
+                .lineLimit(1)
+        }
+    }
+}
+
 private struct WorkspaceChatTitle: View {
     let conversation: DockModel?
     let fallback: String?
+    @ObservedObject var bots: BotModeModel
+    let style: DockThemePalette
     @State private var title: String?
 
     var body: some View {
-        Text(title ?? fallback ?? "New chat")
-            .dockFont(.navigation, weight: .semibold).lineLimit(1)
-            .onReceive(
-                conversation?.$currentSessionTitle.removeDuplicates().eraseToAnyPublisher()
-                    ?? Empty().eraseToAnyPublisher()
-            ) { title = $0 }
+        Group {
+            if let bot = conversation?.workspaceChatBot(in: bots.botsByID) {
+                BotChatToolbarIdentity(bot: bot, imageData: bots.avatarImages[bot.id], style: style)
+                    .environment(\.botActivityPresentation, bots.activityPresentation)
+            } else {
+                let name = title ?? fallback ?? "New chat"
+                Text(name == BotService.canonicalBotChatTitle ? "Conversation" : name)
+                    .dockFont(.navigation, weight: .semibold).lineLimit(1)
+            }
+        }
+        .onReceive(
+            conversation?.$currentSessionTitle.removeDuplicates().eraseToAnyPublisher()
+                ?? Empty().eraseToAnyPublisher()
+        ) { title = $0 }
     }
 }
 

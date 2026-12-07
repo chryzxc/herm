@@ -224,4 +224,12 @@ struct SessionDashboardSelection: Equatable {
         return session.id == activeSessionID
             && (session.profileID ?? profileID ?? "default") == (activeProfileID ?? "default")
     }
+
+    func canShowTranscript(
+        activeSessionID: String?, activeProfileID: String?, profileID: String?,
+        hasStoredTranscript: Bool, hasCurrentMessages: Bool
+    ) -> Bool {
+        matches(activeSessionID: activeSessionID, activeProfileID: activeProfileID, profileID: profileID)
+            && (hasStoredTranscript || (isLoading && hasCurrentMessages))
+    }
 }

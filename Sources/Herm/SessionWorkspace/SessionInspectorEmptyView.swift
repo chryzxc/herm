@@ -5,6 +5,9 @@ struct SessionInspectorEmptyView<ConversationCard: View>: View {
     let onOpen: (SessionInspector.Section) -> Void
     var onOpenPlugin: (String) -> Void = { _ in }
     @ViewBuilder let conversationCard: (SessionInspectorNewTab) -> ConversationCard
+    @State private var showsAll = false
+
+    private let initialCount = 6
 
     var body: some View {
         ScrollView {
@@ -18,14 +21,18 @@ struct SessionInspectorEmptyView<ConversationCard: View>: View {
                         .foregroundStyle(Color.dockSecondaryText)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 8)], spacing: 8) {
-                    ForEach(entries) { entry in
+                    ForEach(showsAll ? entries : Array(entries.prefix(initialCount))) { entry in
                         switch entry {
                         case .conversation: conversationCard(entry)
                         case .section(let section): card(entry) { onOpen(section) }
-                        case .plugin(let id, _): card(entry) { onOpenPlugin(id) }
+                        case .plugin(let id, _, _): card(entry) { onOpenPlugin(id) }
                         case .reopenClosed: EmptyView()
                         }
                     }
+                }
+                if entries.count > initialCount {
+                    Button(showsAll ? "Show less" : "Show more") { showsAll.toggle() }
+                        .buttonStyle(.dockSecondary)
                 }
             }
             .frame(maxWidth: 480)
@@ -49,7 +56,8 @@ struct SessionInspectorTabCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                DockIcon(entry.icon, size: 16, color: .dockSecondaryText)
+                DesktopPluginTabIcon(
+                    codicon: entry.pluginCodicon, fallback: entry.icon, size: 16, color: .dockSecondaryText)
                 Text(entry.title)
                     .dockFont(.body, weight: .semibold)
                 Spacer(minLength: 0)

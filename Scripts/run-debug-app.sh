@@ -9,34 +9,18 @@ PROJECT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 APP_IDENTIFIER="io.github.chryzxc.Herm"
 PROCESS_NAME="Herm"
 # Use the same certificate across rebuilds so macOS privacy grants retain identity.
-# A local "Herm Development" certificate, else Xcode's free "Apple Development"
-# one, is picked up automatically so Keychain "Always Allow" grants survive
-# rebuilds without exporting the variable. Debug launches only; packaging is unaffected.
-if [ -z "${HERM_CODESIGN_IDENTITY:-}" ]; then
-    # No -v: a self-signed "Herm Development" certificate is untrusted but still signs.
-    identities=$(security find-identity -p codesigning 2>/dev/null || true)
-    if printf '%s\n' "$identities" | grep -q '"Herm Development"'; then
-        HERM_CODESIGN_IDENTITY="Herm Development"
-    else
-        # Pin by fingerprint: several "Apple Development" certificates can coexist.
-        HERM_CODESIGN_IDENTITY=$(printf '%s\n' "$identities" | awk '/"Apple Development:/ { print $2; exit }')
-    fi
-    if [ -z "$HERM_CODESIGN_IDENTITY" ]; then
-        # Neither exists: make a local self-signed one once, so ad-hoc rebuilds stop re-prompting.
-        cert_dir=$(mktemp -d)
-        if /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=Herm Development" \
-            -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning" \
-            -keyout "$cert_dir/key.pem" -out "$cert_dir/cert.pem" >/dev/null 2>&1 &&
-            /usr/bin/openssl pkcs12 -export -inkey "$cert_dir/key.pem" -in "$cert_dir/cert.pem" \
-                -passout pass:herm -out "$cert_dir/herm.p12" >/dev/null 2>&1 &&
-            security import "$cert_dir/herm.p12" -k "$HOME/Library/Keychains/login.keychain-db" \
-                -P herm -T /usr/bin/codesign >/dev/null 2>&1; then
-            HERM_CODESIGN_IDENTITY="Herm Development"
-        fi
-        rm -rf "$cert_dir"
-    fi
+# A self-signed certificate can appear in the identity list and sign the app
+# while still failing strict verification. Select only valid identities.
+SIGNING_IDENTITY="${HERM_CODESIGN_IDENTITY:-}"
+if [ -z "$SIGNING_IDENTITY" ]; then
+    identities=$(security find-identity -v -p codesigning 2>/dev/null || true)
+    SIGNING_IDENTITY=$(printf '%s\n' "$identities" | awk '
+        /"Herm Development"$/ { print $2; herm = 1; exit }
+        /"Apple Development:/ && !apple { apple = $2 }
+        END { if (!herm && apple) print apple }
+    ')
+    SIGNING_IDENTITY="${SIGNING_IDENTITY:--}"
 fi
-SIGNING_IDENTITY="${HERM_CODESIGN_IDENTITY:--}"
 
 cd "$PROJECT_DIR"
 . "$PROJECT_DIR/Scripts/appintents.sh"
@@ -69,6 +53,7 @@ trap 'exit 1' INT TERM
 # graph (including generated sources and package metadata), unlike a shell
 # timestamp probe that can incorrectly reuse an old executable after edits.
 echo "[1/4] Building Herm..."
+make plugin-host
 swift_build_with_appintents \
     --disable-automatic-resolution \
     --disable-sandbox \

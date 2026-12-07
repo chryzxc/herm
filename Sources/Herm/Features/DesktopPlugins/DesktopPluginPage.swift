@@ -17,7 +17,8 @@ struct DesktopPluginPage: View {
         DockExpandedPage(
             title: plugin?.name ?? pluginID, subtitle: canOpen ? state.subtitle : "",
             onRefresh: canOpen ? { state.reload() } : nil, isRefreshing: canOpen && state.phase == .loading,
-            titleAccessory: AnyView(DesktopPluginBadge()), showsClose: false, close: {}, trailing: { EmptyView() }
+            titleAccessory: AnyView(DesktopPluginBadge()), windowBottomPadding: 0, showsClose: false,
+            close: {}, trailing: { EmptyView() }
         ) {
             if let plugin, plugin.canOpenPage {
                 DesktopPluginContent(plugin: plugin, host: host, state: state)
@@ -218,17 +219,34 @@ enum DesktopPluginFiles {
 /// does not derive, the sans font, and the radius scale. Only variables, never selectors, so
 /// Desktop's components restyle themselves and an unknown variable is simply ignored.
 enum DesktopPluginTheme {
-    static func variables() -> [String: String] {
+    @MainActor static func variables() -> [String: String] {
+        var vars: [String: String] = [:]
+        let dark = isDark
+        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            vars = resolvedVariables()
+        }
+        vars["color-scheme"] = dark ? "dark" : "light"
+        return vars
+    }
+
+    private static func resolvedVariables() -> [String: String] {
+        let palette = DockThemePalette(theme: DockThemeRuntime.current)
         let accent = Color.dockAccent.cssValue
         let onAccent = Color.dockOnAccentText.cssValue
         let border = Color.dockBorder.cssValue
+        let text = Color.dockPrimaryText.cssValue
+        let control = Color.dockControlSurface.cssValue
+        let selected = palette.selectedFill.cssValue
+        let button = DockButtonSize.compact
+        let style = DockThemeStyle.current
+        func px(_ points: CGFloat) -> String { "\(points)px" }
         var vars = [
             // Seeds
-            "--theme-foreground": Color.dockPrimaryText.cssValue,
+            "--theme-foreground": text,
             "--theme-primary": accent,
             "--theme-warm": accent,
             "--theme-midground": accent,
-            "--theme-secondary": Color.dockControlSurface.cssValue,
+            "--theme-secondary": control,
             "--theme-accent-soft": Color.dockAccentMuted.cssValue,
             "--theme-background-seed": Color.dockCanvas.cssValue,
             "--theme-sidebar-seed": Color.dockCanvas.cssValue,
@@ -240,9 +258,9 @@ enum DesktopPluginTheme {
             "--dt-primary-solid": accent,
             "--dt-primary-solid-foreground": onAccent,
             "--dt-midground-foreground": onAccent,
-            "--dt-secondary-foreground": Color.dockPrimaryText.cssValue,
-            "--dt-accent-foreground": Color.dockPrimaryText.cssValue,
-            "--dt-muted": Color.dockControlSurface.cssValue,
+            "--dt-secondary-foreground": text,
+            "--dt-accent-foreground": text,
+            "--dt-muted": control,
             "--dt-border": border,
             "--dt-input": border,
             "--dt-sidebar-border": border,
@@ -250,10 +268,72 @@ enum DesktopPluginTheme {
             "--dt-ring": accent,
             "--dt-composer-ring": accent,
             "--dt-destructive": Color.dockDestructive.cssValue,
+            // Custom markup (such as Memory) also uses Desktop's lower-level UI roles.
+            "--ui-bg-chrome": Color.dockOpaqueCanvas.cssValue,
+            "--ui-bg-editor": palette.surface.cssValue,
+            "--ui-bg-input": control,
+            "--ui-accent": accent,
+            "--ui-accent-secondary": accent,
+            "--ui-base": text,
+            "--ui-text-primary": text,
+            "--ui-text-secondary": Color.dockSecondaryText.cssValue,
+            "--ui-text-tertiary": Color.dockMetadataText.cssValue,
+            "--ui-stroke-primary": Color.dockBorderStrong.cssValue,
+            "--ui-stroke-secondary": border,
+            "--ui-row-hover-background": Color.dockSurface8.cssValue,
+            "--ui-control-hover-background": Color.dockSurface6.cssValue,
+            "--ui-row-active-background": selected,
+            "--ui-control-active-background": selected,
+            "--ui-selection-background": selected,
             "--ui-success": Color.dockSuccess.cssValue,
+            "--ui-success-foreground": Color.dockSuccess.cssValue,
+            "--ui-error-foreground": Color.dockDestructive.cssValue,
             "--radius-scalar": radiusScalar(DockControlMetrics.cornerRadius),
+            // Opt-in CSS dimensions for plugins that provide their own markup.
+            "--herm-button-min-height": px(button.height),
+            "--herm-button-padding-inline": px(button.horizontalPadding),
+            "--herm-button-padding-block": px(button.verticalPadding),
+            "--herm-button-radius": px(DockControlMetrics.cornerRadius),
+            "--herm-card-padding": px(DockSpacing.group),
+            "--herm-card-radius": px(DockControlMetrics.paneRadius),
         ]
-        vars["--dt-font-sans"] = fontFamily(DockThemeStyle.current.fontDesign)
+        vars["--dt-font-sans"] = fontFamily(style.fontDesign)
+        let sticker = px(style.stickerShadow)
+        let divider = palette.divider.cssValue
+        vars["--herm-control-outline"] = px(max(DockLayout.hairline, style.outlineWidth))
+        vars["--herm-card-outline"] = px(style.chrome == .open ? 0 : style.outlineWidth)
+        vars["--herm-component-shadow"] =
+            style.stickerShadow > 0 ? "\(sticker) \(sticker) 0 \(divider)" : "none"
+        vars["--herm-card-fill"] =
+            style.chrome == .open && !palette.theme.usesNativeMaterial
+            ? Color.dockOpaqueCanvas.cssValue : palette.surface.opacity(style.cardFill).cssValue
+        vars["--herm-primary-fill"] =
+            style.actionFace == .ink
+            ? (style.backdrop == .scanlines ? accent : text) : Color.dockAccentMuted.cssValue
+        vars["--herm-primary-ink"] =
+            style.actionFace == .ink
+            ? (style.backdrop == .scanlines ? onAccent : Color.dockOpaqueCanvas.cssValue) : text
+        let mark = "inset 0 -2px 0 \(accent)"
+        vars["--herm-primary-edge"] =
+            switch style.actionFace {
+            case .keycap: "inset 0 -2px 0 \(divider)"
+            case .rule, .marker: mark
+            default: "none"
+            }
+        vars["--herm-tab-fill"] =
+            switch style.selection {
+            case .invert: text
+            case .highlight: Color.dockMarker.opacity(0.55).cssValue
+            case .underline: "transparent"
+            default: selected
+            }
+        vars["--herm-tab-ink"] = style.selection == .invert ? Color.dockOpaqueCanvas.cssValue : text
+        vars["--herm-tab-edge"] =
+            switch style.selection {
+            case .underline: mark
+            case .bar: "inset 2px 0 0 \(accent)"
+            default: "none"
+            }
         return vars
     }
 
@@ -273,7 +353,7 @@ enum DesktopPluginTheme {
         }
     }
 
-    static var isDark: Bool {
+    @MainActor static var isDark: Bool {
         switch DockThemeRuntime.current.appearance {
         case .dark: true
         case .light: false
@@ -340,9 +420,17 @@ struct DesktopPluginWebView: NSViewRepresentable {
             let id =
                 (try? JSONSerialization.data(withJSONObject: [plugin.id])).flatMap { String(data: $0, encoding: .utf8) }
                 ?? "[]"
+            let theme =
+                (try? JSONSerialization.data(withJSONObject: [
+                    "vars": DesktopPluginTheme.variables(), "name": DockThemeRuntime.current.rawValue,
+                ])).map { String(decoding: $0, as: UTF8.self) } ?? "null"
             configuration.userContentController.addUserScript(
                 WKUserScript(
-                    source: "window.__hermPluginID = \(id)[0]; window.__hermPaneContext = \(paneContextJSON)",
+                    source: """
+                        window.__hermPluginID = \(id)[0];
+                        window.__hermPaneContext = \(paneContextJSON);
+                        window.__hermInitialTheme = \(theme);
+                        """,
                     injectionTime: .atDocumentStart, forMainFrameOnly: true)
             )
             let view = DesktopPluginWebKitView(frame: .zero, configuration: configuration)
@@ -408,7 +496,7 @@ struct DesktopPluginWebView: NSViewRepresentable {
             themeKey = key
             // Desktop resolves light/dark from the system appearance it is shown in.
             web?.appearance = NSAppearance(named: DesktopPluginTheme.isDark ? .darkAqua : .aqua)
-            call("window.__herm.theme(vars)", ["vars": DesktopPluginTheme.variables()])
+            call("window.__herm.theme(vars, name)", ["vars": DesktopPluginTheme.variables(), "name": theme.rawValue])
         }
 
         private func call(_ script: String, _ arguments: [String: Any]) {

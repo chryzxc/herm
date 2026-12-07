@@ -123,11 +123,12 @@ struct SessionDashboardList: View, Equatable {
     @State private var query = ""
     @State private var project: String?
     @State private var section: SessionDashboardSection?
-    @State private var collapsed: Set<SessionDashboardSection> = [.recent]
+    @State private var collapsed: Set<SessionDashboardSection> = []
     @StateObject private var projection: SessionDashboardBoardModel
     private var board: SessionDashboardBoard { projection.board }
     private var visible: SessionDashboardVisibleRows { projection.visible }
     private var style: DockThemePalette { DockThemePalette(theme: DockThemeRuntime.current) }
+    private let displayedSections: [SessionDashboardSection] = [.attention, .review, .working]
 
     init(
         sidebar: SessionNavSidebarModel, selection: SessionDashboardSelection, isCurrent: Bool,
@@ -151,7 +152,7 @@ struct SessionDashboardList: View, Equatable {
 
     var body: some View {
         let counts = visible.counts
-        let groups = SessionDashboardSection.allCases.filter { section == nil || $0 == section }
+        let groups = displayedSections.filter { section == nil || $0 == section }
         let isEmpty = groups.allSatisfy { visible.members($0).isEmpty }
         return VStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
@@ -181,7 +182,7 @@ struct SessionDashboardList: View, Equatable {
                     emptyState(
                         query.isEmpty && project == nil ? "No sessions to show" : "No matching sessions",
                         detail: isCurrent
-                            ? "Choose another bot or refresh the session list."
+                            ? "There are no chats needing attention, review, or in progress."
                             : "Activity is not current. Refresh to retry.")
                 }
                 // One grid keeps every card in the same container. A card that changes
@@ -265,7 +266,7 @@ struct SessionDashboardList: View, Equatable {
         DockSegmentedPicker(
             selection: $section,
             options: [(nil, "All")]
-                + SessionDashboardSection.allCases.map { group in
+                + displayedSections.map { group in
                     (Optional(group), counts[group].map { "\(group.rawValue) \($0)" } ?? group.rawValue)
                 })
     }

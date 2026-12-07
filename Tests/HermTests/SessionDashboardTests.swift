@@ -96,6 +96,60 @@ struct SessionDashboardTests {
         #expect(SessionDashboardSection.section(for: .none) == .recent)
     }
 
+    @Test func loadingSelectionShowsOnlyItsOwnAvailableTranscript() {
+        var selection = SessionDashboardSelection()
+        let generation = selection.begin(session("one", profile: "bot"))
+        #expect(
+            selection.canShowTranscript(
+                activeSessionID: "one", activeProfileID: "bot", profileID: nil,
+                hasStoredTranscript: false, hasCurrentMessages: true))
+        #expect(
+            selection.canShowTranscript(
+                activeSessionID: "one", activeProfileID: "bot", profileID: nil,
+                hasStoredTranscript: true, hasCurrentMessages: false))
+        #expect(
+            !selection.canShowTranscript(
+                activeSessionID: "other", activeProfileID: "bot", profileID: nil,
+                hasStoredTranscript: true, hasCurrentMessages: true))
+        #expect(
+            !selection.canShowTranscript(
+                activeSessionID: "one", activeProfileID: "other", profileID: nil,
+                hasStoredTranscript: true, hasCurrentMessages: true))
+        #expect(!selection.canRespond(activeSessionID: "one", activeProfileID: "bot", profileID: nil))
+        selection.finish(generation, loaded: false)
+        #expect(
+            !selection.canShowTranscript(
+                activeSessionID: "one", activeProfileID: "bot", profileID: nil,
+                hasStoredTranscript: false, hasCurrentMessages: true))
+    }
+
+    @Test @MainActor func activeBlockersTakePrecedenceOverWorking() {
+        let model = DockModel()
+        defer { model.shutdown() }
+        model.sessions = ["approval", "clarification"].map {
+            HermesSession(
+                id: $0, title: $0, preview: "", startedAt: nil, messageCount: 1,
+                source: "conversation", isWorking: true)
+        }
+        var inputs = SessionNavSidebarSnapshot.inputs(model: model, control: ControlCenterModel())
+        let blockers: [(AttentionKind, String)] = [(.approval, "approval"), (.clarification, "clarification")]
+        inputs.attention = blockers.map { kind, id in
+            AttentionItem(
+                id: id, reference: ControlReference(source: .hermesApproval, sourceID: id, sessionID: id),
+                kind: kind, title: id, detail: "", createdAt: .now, state: .open, actions: [])
+        }
+        let blocked = SessionDashboardBoard(snapshot: SessionNavSidebarSnapshot(inputs: inputs))
+            .visibleRows(query: "", project: nil)
+        #expect(Set(blocked.members(.attention).map(\.id)) == ["approval", "clarification"])
+        #expect(blocked.members(.working).isEmpty)
+
+        inputs.attention = []
+        let resumed = SessionDashboardBoard(snapshot: SessionNavSidebarSnapshot(inputs: inputs))
+            .visibleRows(query: "", project: nil)
+        #expect(resumed.members(.attention).isEmpty)
+        #expect(Set(resumed.members(.working).map(\.id)) == ["approval", "clarification"])
+    }
+
     @Test func keepsEveryBotsSessionsAndFiltersHiddenAndDuplicatesWithStableOrdering() {
         let rows = SessionDashboardProjection.rows(
             sessions: [

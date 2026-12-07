@@ -5,7 +5,7 @@ import Foundation
 enum StatusBarItem: String, CaseIterable, Identifiable {
     case agentActivity, processes, nextSchedule, simulator
     case needsYou, stalled, readyToReview, unpushed, reviewRequested
-    case nextMeeting, verification, planProgress, queued
+    case nextMeeting, verification, planProgress, queued, taskSummary
 
     enum Group: String, CaseIterable {
         case liveWork = "Live work"
@@ -30,6 +30,7 @@ enum StatusBarItem: String, CaseIterable, Identifiable {
         case .verification: "Verification"
         case .planProgress: "Plan progress"
         case .queued: "Queued prompts"
+        case .taskSummary: "Tasks summary"
         }
     }
 
@@ -48,6 +49,7 @@ enum StatusBarItem: String, CaseIterable, Identifiable {
         case .verification: "A failed test run for the current repository state"
         case .planProgress: "Current step in a planned session"
         case .queued: "Prompts waiting for a busy agent"
+        case .taskSummary: "Tasks that need you and suggestions from connected sources"
         }
     }
 
@@ -55,14 +57,14 @@ enum StatusBarItem: String, CaseIterable, Identifiable {
         switch self {
         case .agentActivity, .processes, .nextSchedule, .simulator: .liveWork
         case .needsYou, .stalled, .readyToReview, .unpushed, .reviewRequested: .decisions
-        case .nextMeeting, .verification, .planProgress, .queued: .context
+        case .nextMeeting, .verification, .planProgress, .queued, .taskSummary: .context
         }
     }
 
     /// The attention queue always appears when it has work.
     var isLocked: Bool { self == .needsYou }
 
-    var isOnByDefault: Bool { isLocked || self == .nextSchedule || self == .nextMeeting }
+    var isOnByDefault: Bool { isLocked || self == .nextSchedule || self == .nextMeeting || self == .taskSummary }
 
     /// Where the item's data comes from, so the gateway decides whether it can show.
     var resource: BackendReach.Resource {

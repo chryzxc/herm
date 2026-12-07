@@ -21,21 +21,15 @@ enum QuotaForecasting {
         return forecast < reset ? forecast : nil
     }
 
-    /// Amount of quota that can be spent today while staying on the original
-    /// even-use budget for the current cycle. Any balance above the cumulative
-    /// budget line is carried forward, so an unused day increases today's
-    /// available budget.
-    ///
-    /// A provider may call a multi-day window “Session” (Codex does this for
-    /// its account-wide allowance). Only suppress the daily notice for
-    /// genuinely short rolling windows.
-    static func dailyAllowance(for window: ProviderQuotaWindow, now: Date = .now) -> Int? {
+    /// Balance relative to the even-use budget through today, in percentage
+    /// points of the full window. Unused budget carries forward; a negative
+    /// balance is how far today's budget has been exceeded.
+    static func dailyBudgetBalance(for window: ProviderQuotaWindow, now: Date = .now) -> Double? {
         guard let remaining = window.remainingPercent,
-            remaining > 0,
-            let marker = dailyBudgetMarker(for: window, now: now)
+            let marker = visibleDailyBudgetMarker(for: window, now: now)
         else { return nil }
 
-        return max(0, Int(floor(remaining - marker)))
+        return remaining - marker
     }
 
     /// Remaining balance that should be left after spending the cumulative
@@ -57,7 +51,8 @@ enum QuotaForecasting {
     /// The daily-budget marker to draw on a meter, or nil when the window has
     /// no daily budget to show (short rolling windows, or nothing left).
     static func visibleDailyBudgetMarker(for window: ProviderQuotaWindow, now: Date = .now) -> Double? {
-        dailyAllowance(for: window, now: now) == nil ? nil : dailyBudgetMarker(for: window, now: now)
+        guard let remaining = window.remainingPercent, remaining > 0 else { return nil }
+        return dailyBudgetMarker(for: window, now: now)
     }
 
     /// Expected remaining percentage if the window's allowance were consumed

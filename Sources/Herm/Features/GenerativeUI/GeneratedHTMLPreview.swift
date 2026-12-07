@@ -94,7 +94,7 @@ enum GeneratedHTMLPolicy {
             .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
         }
         let document =
-            "<meta http-equiv=\"Content-Security-Policy\" content=\"\(contentPolicy)\"><meta http-equiv=\"x-dns-prefetch-control\" content=\"off\"><style>\(theme)</style>"
+            "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"\(contentPolicy)\"><meta http-equiv=\"x-dns-prefetch-control\" content=\"off\"><style>\(theme)</style>"
             + html
         return """
             <!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; frame-src 'self' about:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><meta http-equiv="x-dns-prefetch-control" content="off"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100%}</style></head><body><iframe sandbox="allow-scripts" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'; usb 'none'" referrerpolicy="no-referrer" title="Generated interactive view" srcdoc="\(attribute(document))"></iframe></body></html>
@@ -311,6 +311,7 @@ struct GeneratedHTMLWebView: NSViewRepresentable {
         var cancelled = false
         var timeout: Task<Void, Never>?
         var bridge: (any GeneratedHTMLBridge)?
+        private var admittedInitialFrame = false
         let approval = GeneratedHTMLActionApproval()
         init(html: String, state: GeneratedHTMLLoadState) {
             self.html = html
@@ -339,7 +340,8 @@ struct GeneratedHTMLWebView: NSViewRepresentable {
                 configuration.userContentController.add(self, contentWorld: world, name: "hermBridge")
                 configuration.userContentController.addUserScript(
                     WKUserScript(
-                        source: GeneratedHTMLPolicy.bridgeRelay, injectionTime: .atDocumentEnd, forMainFrameOnly: true,
+                        source: GeneratedHTMLPolicy.bridgeRelay, injectionTime: .atDocumentStart,
+                        forMainFrameOnly: true,
                         in: world))
                 bridge.send = { [weak self] message in
                     self?.web?.callAsyncJavaScript(
@@ -414,7 +416,13 @@ struct GeneratedHTMLWebView: NSViewRepresentable {
             decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
         ) {
             let allowed = GeneratedHTMLPolicy.allowsNavigation(navigationAction.request.url, initialURL: initialURL)
-            if allowed && (!navigationAction.sourceFrame.isMainFrame || !state.loading) {
+            // WebKit can report the initial srcdoc from the child itself, including after the parent loads.
+            let initialFrame =
+                !admittedInitialFrame && navigationAction.targetFrame?.isMainFrame == false
+                && navigationAction.request.url?.absoluteString == "about:srcdoc"
+            if initialFrame {
+                admittedInitialFrame = true
+            } else if allowed && (!navigationAction.sourceFrame.isMainFrame || !state.loading) {
                 approval.invalidate()
                 bridge?.invalidate()
             }
@@ -465,12 +473,18 @@ struct GeneratedHTMLWebView: NSViewRepresentable {
 }
 
 @MainActor
-/// WebKit consumes every wheel event, even with nothing to scroll. A content-sized frame hands them to
-/// the transcript instead.
+/// A content-sized widget hands vertical gestures to the transcript while wide tables keep horizontal scrolling.
 final class GeneratedHTMLWebKitView: WKWebView {
     var passesScroll = false
+    private var forwardsGesture = false
+
     override func scrollWheel(with event: NSEvent) {
-        if passesScroll, let next = nextResponder {
+        if event.phase.contains(.began) || event.phase.contains(.mayBegin)
+            || (event.phase.isEmpty && event.momentumPhase.isEmpty)
+        {
+            forwardsGesture = passesScroll && abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX)
+        }
+        if forwardsGesture, let next = enclosingScrollView ?? nextResponder {
             next.scrollWheel(with: event)
         } else {
             super.scrollWheel(with: event)

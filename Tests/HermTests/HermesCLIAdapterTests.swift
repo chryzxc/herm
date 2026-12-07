@@ -364,6 +364,48 @@ struct HermesCLIAdapterTests {
         #expect(client.commands.isEmpty)
     }
 
+    @Test func kanbanEditReadsFullContentAndSendsOnlyChangedFields() async throws {
+        let client = CLITestRPCClient()
+        let adapter = HermesCLIAdapter(rpc: HermesControlRPC(client: client))
+        let identity = KanbanTaskIdentity(boardSlug: "client board", taskID: "t_1")
+        let body = "# Full brief\n" + String(repeating: "line\n", count: 100)
+        client.taskDetail = ["task": ["id": "t_1", "title": "Original", "body": body, "priority": 3]]
+        let original = try await adapter.kanbanTaskContent(identity)
+        #expect(original.body == body)
+        var edited = original
+        edited.body = ""
+        edited.priority = 8
+        client.taskDetail = ["task": ["id": "t_1", "title": "Original", "body": "", "priority": 8]]
+        _ = try await adapter.kanbanEdit(identity, content: edited, original: original)
+        #expect(client.httpPaths == ["/api/plugins/kanban/tasks/t_1?board=client%20board"])
+        let write = try #require(client.httpWrites.last)
+        #expect(write.method == "PATCH")
+        #expect(write.path == client.httpPaths.last)
+        #expect(Set(write.body.keys) == ["body", "priority"])
+        #expect(write.body["body"] as? String == "")
+        #expect(write.body["priority"] as? Int == 8)
+        #expect(client.commands.isEmpty)
+    }
+
+    @Test func kanbanEditRejectsMissingFieldsMismatchedIdentityAndInvalidDrafts() async throws {
+        let client = CLITestRPCClient()
+        let adapter = HermesCLIAdapter(rpc: HermesControlRPC(client: client))
+        let identity = KanbanTaskIdentity(boardSlug: "default", taskID: "t_1")
+        client.taskDetail = ["task": ["id": "t_1", "title": "Task", "priority": 0]]
+        await #expect(throws: HermesCLIError.self) { try await adapter.kanbanTaskContent(identity) }
+        client.taskDetail = ["task": ["id": "t_2", "title": "Task", "body": NSNull(), "priority": 0]]
+        await #expect(throws: HermesCLIError.self) { try await adapter.kanbanTaskContent(identity) }
+        let original = KanbanTaskContent(title: "Task", body: "", priority: 0)
+        await #expect(throws: HermesCLIError.self) {
+            _ = try await adapter.kanbanEdit(identity, content: original, original: original)
+        }
+        let invalid = KanbanTaskContent(title: "  ", body: "", priority: 0)
+        await #expect(throws: HermesCLIError.self) {
+            _ = try await adapter.kanbanEdit(identity, content: invalid, original: original)
+        }
+        #expect(client.httpWrites.isEmpty)
+    }
+
     @Test func enabledSkillsUsesTheVerifiedDisplayOnlyContract() async throws {
         let client = CLITestRPCClient()
         let adapter = HermesCLIAdapter(rpc: HermesControlRPC(client: client))
@@ -381,12 +423,14 @@ private final class CLITestRPCClient: HermesRPCClientProtocol {
     private(set) var httpPaths: [String] = []
     var result: [String: Any] = ["code": 0, "stdout": "ok"]
     var boardTasks: [[String: Any]]?
+    var taskDetail: [String: Any]?
 
     func connect() async throws {}
     func close() {}
 
     func fetchHTTP(_ path: String) async throws -> [String: Any] {
         httpPaths.append(path)
+        if path.hasPrefix("/api/plugins/kanban/tasks/"), let taskDetail { return taskDetail }
         if path == "/api/plugins/kanban/boards" || path == "/api/plugins/kanban/boards?include_archived=true" {
             return [
                 "boards": [
@@ -435,7 +479,7 @@ private final class CLITestRPCClient: HermesRPCClientProtocol {
 
     func sendHTTP(_ method: String, path: String, body: [String: Any]) async throws -> [String: Any] {
         httpWrites.append((method, path, body))
-        return [:]
+        return taskDetail ?? [:]
     }
 
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {

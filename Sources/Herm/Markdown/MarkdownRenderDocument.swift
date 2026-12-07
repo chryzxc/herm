@@ -1432,10 +1432,16 @@ enum NativeMarkdownAttributedTextBuilder {
                 inlineAttachment = MarkdownWebsiteIcon.attachment(
                     for: link, size: baseFont.pointSize - 1, color: palette.primary)
             }
-            if inlineAttachment == nil, run.link.flatMap(MarkdownWebsiteIcon.host(for:)) == nil,
-                run.link != nil || intent.contains(.code),
-                let icon = ArtifactFileIcon.inlineImage(forPath: text, size: baseFont.pointSize - 1)
-            {
+            let fileIcon: NSImage?
+            if let link = run.link, link.isFileURL, link != previousLink {
+                fileIcon = ArtifactFileIcon.inlineImage(
+                    forFileName: link.lastPathComponent, size: baseFont.pointSize - 1)
+            } else if run.link == nil, intent.contains(.code) {
+                fileIcon = ArtifactFileIcon.inlineImage(forPath: text, size: baseFont.pointSize - 1)
+            } else {
+                fileIcon = nil
+            }
+            if inlineAttachment == nil, let icon = fileIcon {
                 let attachment = NSTextAttachment()
                 attachment.image = icon
                 attachment.bounds = CGRect(x: 0, y: -2, width: icon.size.width, height: icon.size.height)
