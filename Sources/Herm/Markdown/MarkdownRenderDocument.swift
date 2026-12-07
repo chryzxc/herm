@@ -321,7 +321,6 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
         var view: (any NativeMarkdownMeasurableSection)?
         var spacingBefore: CGFloat
         var heights = NativeMarkdownHeightCache()
-        var horizontalOffset: CGFloat = 0
         let estimatedCost: Int
 
         init(section: MarkdownRenderSection, view: (any NativeMarkdownMeasurableSection)?, spacingBefore: CGFloat) {
@@ -557,9 +556,7 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
         for entry in entries.dropFirst(frames.count) {
             let sharesHeight = !isStreamingDocument || (retainsStreamingMeasurements && entry.section.id >= 0)
             let height: CGFloat
-            let measurementWidth: CGFloat
-            if case .code = entry.section.kind { measurementWidth = 0 } else { measurementWidth = width }
-            if let cached = entry.heights.height(forWidth: measurementWidth) {
+            if let cached = entry.heights.height(forWidth: width) {
                 height = cached
             } else {
                 let key = Self.measurementKey(for: entry.section, context: context)
@@ -581,11 +578,10 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
                     sectionMeasurementCount += 1
                     if Self.tracksPerformance { Self.totalForegroundMeasurements += 1 }
                     if sharesHeight {
-                        NativeMarkdownCompletedHeightCache.store(
-                            height, for: key, codeSize: (measuringView as? NativeMarkdownCodeView)?.contentSize)
+                        NativeMarkdownCompletedHeightCache.store(height, for: key)
                     }
                 }
-                entry.heights.store(height, forWidth: measurementWidth)
+                entry.heights.store(height, forWidth: width)
             }
             frames.append(
                 NativeMarkdownPreparedLayout.frame(
@@ -709,7 +705,6 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
         if !framesChanged, desired == previouslyMounted { return }
         for index in mountedIndices.subtracting(desired) {
             guard let view = entries[index].view else { continue }
-            if let code = view as? NativeMarkdownCodeView { entries[index].horizontalOffset = code.horizontalOffset }
             // Hide rather than remove: a pooled view keeps its drawn layer, so
             // scrolling back shows it without a re-add, window attach, or redraw.
             // Hidden views skip hit testing, cursor rects, display and accessibility.
@@ -732,7 +727,6 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
             let entry = entries[index]
             let frame = cachedFrames[index]
             let view: any NativeMarkdownMeasurableSection
-            var created = false
             if let existing = entry.view {
                 view = existing
             } else {
@@ -740,19 +734,6 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
                     view = NativeMarkdownCodeTiming.measure(.creation) { Self.makeView(for: entry.section) }
                 } else {
                     view = Self.makeView(for: entry.section)
-                }
-                let preparedSize: NSSize?
-                if !isStreamingDocument, case .code = entry.section.kind {
-                    let context = MeasurementContext(
-                        width: bounds.width, bodySize: bodySize, bodyWeight: bodyWeight,
-                        themeRevision: DockThemeRuntime.revision, mentionRevision: BotMentions.revision,
-                        themeID: DockThemeRuntime.current)
-                    let key = Self.measurementKey(for: entry.section, context: context)
-                    preparedSize =
-                        scrollController?.preparedPage?.measurements[key]?.codeSize
-                        ?? NativeMarkdownCompletedHeightCache.codeSize(for: key)
-                } else {
-                    preparedSize = nil
                 }
                 if !isStreamingDocument, case .table = entry.section.kind {
                     let context = MeasurementContext(
@@ -766,15 +747,12 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
                             themeRevision: context.themeRevision, bodySize: bodySize, bodyWeight: bodyWeight)
                     }
                 }
-                Self.update(
-                    view, with: entry.section, bodySize: bodySize, bodyWeight: bodyWeight,
-                    preparedCodeSize: preparedSize)
+                Self.update(view, with: entry.section, bodySize: bodySize, bodyWeight: bodyWeight)
                 entry.view = view
                 viewIndices[ObjectIdentifier(view)] = index
                 if let code = view as? NativeMarkdownCodeView {
                     code.onInteractionEnded = { [weak self] in self?.trimInactiveSections() }
                 }
-                created = true
             }
             // Give TextKit its final width before AppKit registers the section for layout and tracking.
             if view.isHidden != (frame.height <= 0) { view.isHidden = frame.height <= 0 }
@@ -789,9 +767,6 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
                 if Self.tracksPerformance { Self.totalViewportMountChanges += 1 }
             }
             nextMounted = view
-            if created, let code = view as? NativeMarkdownCodeView {
-                code.restoreHorizontalOffset(entry.horizontalOffset)
-            }
         }
         if !keepAll { trimInactiveSections() }
     }
@@ -898,7 +873,6 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
                 let view = existing?.view.flatMap { Self.isCompatible($0, with: section) ? $0 : nil }
                 if let view { Self.update(view, with: section, bodySize: bodySize, bodyWeight: bodyWeight) }
                 entry = Entry(section: section, view: view, spacingBefore: spacing)
-                entry.horizontalOffset = existing?.horizontalOffset ?? 0
             }
             next.append(entry)
             previousSource = section.source
@@ -943,7 +917,6 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
             if let view = old.view { Self.update(view, with: section, bodySize: bodySize, bodyWeight: bodyWeight) }
             let spacing = retained > 0 ? Self.spacing(after: entries[retained - 1].section.source, before: section) : 0
             let entry = Entry(section: section, view: old.view, spacingBefore: spacing)
-            entry.horizontalOffset = old.horizontalOffset
             entries[retained] = entry
             renderedSections = sections
             if cachedFrames.count > retained { cachedFrames.removeLast() }
@@ -1025,13 +998,12 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
 
     private static func update(
         _ view: any NativeMarkdownMeasurableSection, with section: MarkdownRenderSection, bodySize: CGFloat,
-        bodyWeight: NSFont.Weight, preparedCodeSize: NSSize? = nil
+        bodyWeight: NSFont.Weight
     ) {
         switch view {
         case let codeView as NativeMarkdownCodeView:
             if case .code(let language) = section.kind {
-                codeView.update(
-                    code: section.source, language: language, bodySize: bodySize, preparedSize: preparedCodeSize)
+                codeView.update(code: section.source, language: language, bodySize: bodySize)
             }
         case let textView as NativeMarkdownTextSectionView:
             textView.update(markdown: section.source, kind: section.kind, bodySize: bodySize, bodyWeight: bodyWeight)
@@ -1049,18 +1021,14 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
         let view: any NativeMarkdownMeasurableSection
         if case .code = section.kind { view = codeMeasurer } else { view = textMeasurer }
         update(view, with: section, bodySize: context.bodySize, bodyWeight: context.bodyWeight)
-        NativeMarkdownCompletedHeightCache.store(
-            view.measuredHeight(forWidth: context.width), for: key,
-            codeSize: (view as? NativeMarkdownCodeView)?.contentSize)
+        NativeMarkdownCompletedHeightCache.store(view.measuredHeight(forWidth: context.width), for: key)
     }
 
     static func measurementKey(for section: MarkdownRenderSection, context: MeasurementContext)
         -> NativeMarkdownCompletedHeightCache.Key
     {
-        let width: CGFloat
-        if case .code = section.kind { width = 0 } else { width = context.width }
         return NativeMarkdownCompletedHeightCache.Key(
-            source: section.source, kind: section.kind, width: width,
+            source: section.source, kind: section.kind, width: context.width,
             bodySize: context.bodySize, bodyWeight: context.bodyWeight.rawValue,
             themeRevision: context.themeRevision, mentionRevision: context.mentionRevision, themeID: context.themeID)
     }
@@ -1601,9 +1569,6 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
     private var isMeasuringHeight = false
     private var quoteRanges: [NSRange] = []
     private var quoteBarColor: NSColor = .separatorColor
-    /// Code presentation keeps its natural line width and scrolls
-    /// horizontally inside `NativeMarkdownCodeView`.
-    var wrapsToWidth = true
 
     init() {
         let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
@@ -1786,9 +1751,9 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
         isMeasuringHeight = true
         defer {
             isMeasuringHeight = false
-            if wrapsToWidth, displayedWidth > 1 { setContainerWidth(displayedWidth) }
+            if displayedWidth > 0 { setContainerWidth(displayedWidth) }
         }
-        if wrapsToWidth { setContainerWidth(width) }
+        setContainerWidth(width)
         layoutManager.ensureLayout(for: textContainer)
         let height = ceil(layoutManager.usedRect(for: textContainer).height)
         heights.store(height, forWidth: width)
@@ -1798,7 +1763,7 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
     /// A preparation view keeps its TextKit state between slices; displayed views never use this path.
     func beginIncrementalLayout(forWidth width: CGFloat) {
         isMeasuringHeight = true
-        if wrapsToWidth { setContainerWidth(width) }
+        setContainerWidth(width)
     }
 
     func advanceIncrementalLayout(from offset: Int, limit: Int = 2_048) -> Int {
@@ -1815,21 +1780,13 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
     func finishIncrementalLayout(forWidth width: CGFloat) -> NSSize {
         defer {
             isMeasuringHeight = false
-            if wrapsToWidth, bounds.width > 1 { setContainerWidth(bounds.width) }
+            if bounds.width > 0 { setContainerWidth(bounds.width) }
         }
         guard let textContainer, let layoutManager else { return .zero }
         let used = layoutManager.usedRect(for: textContainer)
         let size = NSSize(width: ceil(used.width), height: ceil(used.height))
         heights.store(size.height, forWidth: width)
         return size
-    }
-
-    /// The unwrapped text extent, used by horizontally scrolling code.
-    func naturalContentSize() -> NSSize {
-        guard let textContainer, let layoutManager, (textStorage?.length ?? 0) > 0 else { return .zero }
-        layoutManager.ensureLayout(for: textContainer)
-        let used = layoutManager.usedRect(for: textContainer)
-        return NSSize(width: ceil(used.width), height: ceil(used.height))
     }
 
     /// Tight width of the text when wrapped at `width`. `usedRect` can report
@@ -1851,7 +1808,7 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         // TextKit calls back here while measuring; keep the trial width intact.
-        if !isMeasuringHeight, wrapsToWidth, newSize.width > 1 { setContainerWidth(newSize.width) }
+        if !isMeasuringHeight, newSize.width > 0 { setContainerWidth(newSize.width) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -1870,66 +1827,6 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
     private func setContainerWidth(_ width: CGFloat) {
         guard let textContainer, textContainer.containerSize.width != width else { return }
         textContainer.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
-    }
-}
-
-/// Code keeps its line structure and scrolls horizontally. Vertical wheel
-/// gestures always belong to the transcript, so a pointer resting on a code
-/// block never stalls conversation scrolling.
-@MainActor
-final class NativeMarkdownHorizontalScrollView: NSScrollView {
-    /// What a tile depends on. AppKit marks every nested scroll view for
-    /// layout when its position in the window moves, so each transcript scroll
-    /// tick re-tiled every code block although none of these had changed.
-    struct TileInputs: Equatable {
-        var size: NSSize
-        var documentSize: NSSize
-        var scrollerStyle: NSScroller.Style
-        var insetTop: CGFloat
-        var insetLeft: CGFloat
-        var insetBottom: CGFloat
-        var insetRight: CGFloat
-        var inWindow: Bool
-    }
-
-    private var forwardsCurrentGesture = false
-    private var tiledInputs: TileInputs?
-    private(set) var tileCount = 0
-
-    private var tileInputs: TileInputs {
-        TileInputs(
-            size: bounds.size, documentSize: documentView?.frame.size ?? .zero, scrollerStyle: scrollerStyle,
-            insetTop: contentInsets.top, insetLeft: contentInsets.left, insetBottom: contentInsets.bottom,
-            insetRight: contentInsets.right, inWindow: window != nil)
-    }
-
-    override func layout() {
-        let inputs = tileInputs
-        guard inputs != tiledInputs else { return }
-        super.layout()
-        tiledInputs = tileInputs
-    }
-
-    override func tile() {
-        tileCount += 1
-        super.tile()
-        tiledInputs = nil
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        let beginsGesture = event.phase.contains(.began) || event.phase.contains(.mayBegin)
-        let isDiscreteWheel = event.phase.isEmpty && event.momentumPhase.isEmpty
-        if beginsGesture || isDiscreteWheel {
-            let canScrollHorizontally = (documentView?.frame.width ?? 0) > contentSize.width + 0.5
-            forwardsCurrentGesture =
-                !canScrollHorizontally
-                || abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX)
-        }
-        if forwardsCurrentGesture {
-            nextResponder?.scrollWheel(with: event)
-        } else {
-            super.scrollWheel(with: event)
-        }
     }
 }
 
@@ -1974,22 +1871,14 @@ final class NativeMarkdownCodeView: NSView, NativeMarkdownMeasurableSection {
     private let languageLabel = NSTextField(labelWithString: "")
     private let copyButton = NativeMarkdownCopyButton()
     private let headerDivider = NSView()
-    private let scrollView = NativeMarkdownHorizontalScrollView()
     private let textView = NativeMarkdownTextSectionView()
     private var renderedCode: String?
     private var renderedLanguage: String?
     private var renderedThemeRevision: Int?
-    private(set) var contentSize: NSSize = .zero
     private var copyResetTask: Task<Void, Never>?
     var onInteractionEnded: (() -> Void)?
-    private var pendingHorizontalOffset: CGFloat?
-    var horizontalOffset: CGFloat { scrollView.contentView.bounds.origin.x }
     var hasActiveInteraction: Bool { copyResetTask != nil || textView.selectedRange().length > 0 }
 
-    func restoreHorizontalOffset(_ offset: CGFloat) {
-        pendingHorizontalOffset = offset
-        needsLayout = true
-    }
     /// Code without its fences, used when the block is copied.
     private(set) var codeBody = ""
     /// False for a streaming continuation of a block opened by an earlier section.
@@ -2011,24 +1900,10 @@ final class NativeMarkdownCodeView: NSView, NativeMarkdownMeasurableSection {
             iconSize: 13, color: NativeMarkdownPalette().secondary, confirmationColor: NSColor(Color.dockSuccess))
         copyButton.onCopy = { [weak self] in self?.copyCode(nil) }
         headerDivider.wantsLayer = true
-        // Safe-area insets track window geometry, so every outer scroll tick
-        // would re-tile this nested scroll view.
-        scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.drawsBackground = false
-        scrollView.hasHorizontalScroller = true
-        scrollView.hasVerticalScroller = false
-        scrollView.autohidesScrollers = true
-        scrollView.scrollerStyle = .overlay
-        scrollView.verticalScrollElasticity = .none
-        textView.wrapsToWidth = false
-        textView.textContainerInset = NSSize(width: Self.horizontalPadding, height: Self.verticalPadding)
-        textView.textContainer?.containerSize = NSSize(
-            width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        scrollView.documentView = textView
         addSubview(languageLabel)
         addSubview(copyButton)
         addSubview(headerDivider)
-        addSubview(scrollView)
+        addSubview(textView)
         setHeaderHidden(true)
     }
 
@@ -2048,13 +1923,31 @@ final class NativeMarkdownCodeView: NSView, NativeMarkdownMeasurableSection {
         headerDivider.isHidden = hidden
     }
 
-    func measuredHeight(forWidth width: CGFloat) -> CGFloat {
-        // Code does not wrap, so its height is independent of the width.
-        ceil(max(24, headerHeight + contentSize.height + Self.verticalPadding * 2))
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyLayerColors(NativeMarkdownPalette())
     }
 
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: measuredHeight(forWidth: bounds.width))
+    private func applyLayerColors(_ palette: NativeMarkdownPalette) {
+        // Core Animation keeps concrete colors, so resolve them in this view's appearance.
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let border = palette.border.cgColor
+            layer?.backgroundColor = palette.surface.cgColor
+            layer?.borderColor = border
+            headerDivider.layer?.backgroundColor = border
+        }
+    }
+
+    private func textWidth(forWidth width: CGFloat) -> CGFloat {
+        max(1, width - Self.horizontalPadding * 2)
+    }
+
+    private func blockHeight(forTextHeight height: CGFloat) -> CGFloat {
+        ceil(max(24, headerHeight + height + Self.verticalPadding * 2))
+    }
+
+    func measuredHeight(forWidth width: CGFloat) -> CGFloat {
+        blockHeight(forTextHeight: textView.measuredHeight(forWidth: textWidth(forWidth: width)))
     }
 
     override func layout() {
@@ -2079,21 +1972,13 @@ final class NativeMarkdownCodeView: NSView, NativeMarkdownMeasurableSection {
             )
             headerDivider.frame = NSRect(x: 0, y: header - 0.5, width: bounds.width, height: 0.5)
         }
-        let scrollFrame = NSRect(x: 0, y: header, width: bounds.width, height: max(0, bounds.height - header))
-        if scrollView.frame != scrollFrame { scrollView.frame = scrollFrame }
-        let documentFrame = NSRect(
-            x: 0,
-            y: 0,
-            width: max(scrollFrame.width, contentSize.width + Self.horizontalPadding * 2),
-            height: contentSize.height + Self.verticalPadding * 2
+        let textFrame = NSRect(
+            x: Self.horizontalPadding,
+            y: header + Self.verticalPadding,
+            width: textWidth(forWidth: bounds.width),
+            height: max(0, bounds.height - header - Self.verticalPadding * 2)
         )
-        if textView.frame != documentFrame { textView.frame = documentFrame }
-        if let offset = pendingHorizontalOffset {
-            pendingHorizontalOffset = nil
-            scrollView.contentView.scroll(
-                to: NSPoint(x: min(max(0, offset), max(0, documentFrame.width - scrollFrame.width)), y: 0))
-            scrollView.reflectScrolledClipView(scrollView.contentView)
-        }
+        if textView.frame != textFrame { textView.frame = textFrame }
     }
 
     private static func isBareFence(_ line: String) -> Bool {
@@ -2118,8 +2003,7 @@ final class NativeMarkdownCodeView: NSView, NativeMarkdownMeasurableSection {
     }
 
     func update(
-        code: String, language: String?, bodySize: CGFloat = DockTypography.size(.conversation),
-        preparedSize: NSSize? = nil, deferMeasurement: Bool = false
+        code: String, language: String?, bodySize: CGFloat = DockTypography.size(.conversation)
     ) {
         let sizeChanged = self.bodySize != bodySize
         self.bodySize = bodySize
@@ -2134,9 +2018,7 @@ final class NativeMarkdownCodeView: NSView, NativeMarkdownMeasurableSection {
         renderedLanguage = language
         renderedThemeRevision = themeRevision
         let palette = NativeMarkdownPalette()
-        layer?.backgroundColor = palette.surface.cgColor
-        layer?.borderColor = palette.border.cgColor
-        headerDivider.layer?.backgroundColor = palette.border.cgColor
+        applyLayerColors(palette)
         languageLabel.textColor = palette.metadata
         copyButton.configure(iconSize: 13, color: palette.secondary, confirmationColor: NSColor(Color.dockSuccess))
         let (body, opensBlock) = Self.parsedCode(code)
@@ -2145,16 +2027,17 @@ final class NativeMarkdownCodeView: NSView, NativeMarkdownMeasurableSection {
         languageLabel.stringValue = opensBlock ? (language ?? "").lowercased() : ""
         setHeaderHidden(!opensBlock)
         textView.update(markdown: body, kind: .code(language: language), bodySize: bodySize)
-        contentSize = preparedSize ?? (deferMeasurement ? .zero : textView.naturalContentSize())
         needsLayout = true
-        invalidateIntrinsicContentSize()
     }
 
-    func beginIncrementalLayout() { textView.beginIncrementalLayout(forWidth: 0) }
+    func beginIncrementalLayout(forWidth width: CGFloat) {
+        textView.beginIncrementalLayout(forWidth: textWidth(forWidth: width))
+    }
+
     var incrementalTextLength: Int { textView.incrementalTextLength }
     func advanceIncrementalLayout(from offset: Int) -> Int { textView.advanceIncrementalLayout(from: offset) }
-    func finishIncrementalLayout() {
-        contentSize = textView.finishIncrementalLayout(forWidth: 0)
+    func finishIncrementalLayout(forWidth width: CGFloat) -> CGFloat {
+        blockHeight(forTextHeight: textView.finishIncrementalLayout(forWidth: textWidth(forWidth: width)).height)
     }
 
     static func parsedCode(_ code: String) -> (body: String, opensBlock: Bool) {

@@ -63,8 +63,7 @@ struct GitHubMarkdownPipelineTests {
         let view = NativeMarkdownCodeView()
         for size in [CGFloat(14), CGFloat(16), CGFloat(14)] {
             view.update(code: "```swift\nlet value = 1\n```", language: "swift", bodySize: size)
-            let text = view.subviews.flatMap { $0.subviews }.flatMap { $0.subviews }.compactMap { $0 as? NSTextView }
-                .first
+            let text = view.subviews.compactMap { $0 as? NSTextView }.first
             #expect(text != nil)
             #expect(
                 (text?.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize

@@ -908,17 +908,20 @@ title row, `Color.dockSidebar`) around one rounded content card painted with
 - Use `.dockShellPane()` for panes inside the card and `.dockShellChrome()` for rail and title rows.
   `make shell-contract` (part of `make guard`) rejects raw `dockSidebar` and `sidebarBackground` in pages.
 
-#### Sessions sidebar gateway scope
+#### Chats sidebar gateway scope
 
-Keep the Bots and Sessions switch, profile header, full-width search and existing
-section controls. Add the labeled gateway filter and its clear action below
-search when multiple gateways are enabled. Scope changes affect the list, not
-the active chat, open tabs or inspector. Show gateway badges in the combined
-list and omit them in a single-gateway filter. The compose button beside search
-asks for a destination when unfiltered. The gateway actions menu is only for
-refresh and reconnect. Both buttons match the 24pt section actions. The menu
-trigger stays neutral during gateway outages. The inline notice and connection
-indicator carry the warning.
+Keep the Bots and Sessions switch at the top. With multiple gateways, put the
+same labeled gateway control and clear action directly below it on both tabs,
+outside the scroll view. The Sessions bot picker comes next, then full-width
+search and compose. The picker lists only bots on the chosen gateway and offers
+All bots within that gateway. In All gateways, it lists all visible bots grouped
+by gateway. Picking a bot also selects its owning gateway. The optional avatar rail remains
+available on the primary gateway. Selecting a gateway filters the lists without
+changing the active chat, open tabs or inspector. Show gateway badges in the
+combined list and omit them in a single-gateway filter. Compose asks for a
+destination in All gateways and uses the selected remote bot when scoped to one.
+Refresh stays with the section actions. The inline notice and connection popover
+offer Reconnect when a gateway is unavailable.
 Keep Unread, Needs you, Running
 and Archived in the existing section order and disclose unavailable remote
 status rather than displaying a misleading zero. Pinned messages appear directly
@@ -2239,6 +2242,10 @@ the column and line up on rows with or without a mark. A wide `99+` badge can ex
 leading inset. Opening the session acknowledges
 the history warning while retaining error details in the transcript.
 
+Canonical Bot Chats belong to Bots and do not appear in Sessions, even if a
+gateway reports them as visible or pinned. Ordinary sessions owned by bots remain
+in Sessions. Match roster chat IDs within the owning gateway and profile.
+
 A fixed Search sessions field below the Bot header filters loaded session titles,
 previews, and project names case-insensitively in the selected Bot scope. Nonempty
 search replaces the normal sections with deduplicated results in newest-first order,
@@ -2690,7 +2697,8 @@ windows the actions wrap below the status.
 - **Disconnect.** Local providers offer Disconnect in Settings → Providers. A remote Quota
   card can also offer it when its reading identifies the selected profile and provider.
   The confirmation stays bound to its original profile and gateway. If either changes,
-  reopen the action. Herm's Mac-wide quota key has a separate removal action. Readings
+  reopen the action. Remote Disconnect uses a verified session for that profile and
+  does not open a conversation. Herm's Mac-wide quota key has a separate removal action. Readings
   backed by legacy external credentials are quota-only and offer no Hermes removal action.
 - **Overview.** One `dockCard` row with three measured figures: Most headroom
   (the provider whose tightest window has the most left), Needs attention
@@ -3484,11 +3492,14 @@ owning gateways. Project folders use the same identity colors and open-task
 counts as the single-gateway rail. Each gateway shows projects with open work
 first and folds its quiet projects independently. The same choices are in the
 compact scope menu. Selecting a project filters tasks by both project and
-gateway without leaving All gateways. Opening a task selects its owning
-gateway. Task rows show their gateway pill when multiple gateways are
-available. To plan and Sources are local-only, and the combined rail only
-offers To plan when a local gateway is available. Task creation stays scoped
-to a single gateway.
+gateway without leaving All gateways. Opening a task uses the shared Kanban
+inspector without changing the selected gateway. The Owner control uses the
+shared Bot picker, scoped to the task's gateway. The Current work row menu
+offers the same moves as the inspector, including Move to Ready when available.
+New task uses the shared composer. In All tasks and Needs you it asks which
+gateway to use, and in a project it uses the project's gateway. Task rows show
+their gateway pill when multiple gateways are available. To plan and Sources
+remain local-only.
 
 A 204pt project rail fixes Needs you and To plan at the top, above All tasks and the independently scrolling project list. At narrow widths a scope menu replaces the rail with the same ordering, with a direct Needs you action beside it.
 The shared Tasks and Kanban inspector offers **Attach to chat**, with a choice of a new
@@ -3567,7 +3578,9 @@ Parent links and park evidence come from the board-scoped task endpoint. Herm
 reads mounted rows, at most four at a time, and refreshes mounted rows before
 unmounted ones. Failed refreshes retain prior links. The outline and suggestion list
 use the full content height without a fixed status footer. The header's
-**New task** opens the full composer for a task with a description.
+**New task** opens the full composer for a parked task with an optional
+description and project. The outline row’s context menu offers available
+assignment, start, and move actions.
 
 Suggestions from the person's tools have one page, **To plan**, kept apart from
 tasks so every other view answers one question: what tasks are there. Nothing
@@ -3636,7 +3649,7 @@ direct (mentioned → review requested → assigned). **Hidden (n)** at the end 
 the section lists hidden items with **Show**. Hidden items are a local,
 per-gateway preference capped at 300.
 
-Opening Tasks verifies Kanban create and board options after binding the
+Opening Tasks verifies Kanban creation, assignment, and board options after binding the
 gateway, using a dedicated check independent of the broader capability sweep.
 The Tasks refresh action retries that check.
 If creation is unavailable, the To plan subtitle and each disabled Create
@@ -3697,8 +3710,9 @@ GitHub uses this Mac's sign-in, but project paths belong to the gateway. Herm
 reads `origin` over the gateway's `shell.exec` for remote, SSH and cloud projects;
 projects it can't read stay unmatched.
 
-The task inspector's Edit task and Attach to chat actions share the compact
-button size, including workspace scaling.
+The task inspector’s Edit task, Attach to chat, and Move to actions share
+the compact button size, including workspace scaling. The action row wraps
+on narrow inspectors.
 Attachment names open a resizable preview sheet. Markdown and text render in a
 scrolling reader; local files of other types use the native file preview. Missing
 or unsupported files show an unavailable state.
@@ -3730,9 +3744,9 @@ Bots shows each enabled gateway's roster in one scrollable list. The active
 gateway and its peers use the same collapsible section header with an icon and
 count. Disclosure follows the gateway when a different bot opens. Search matches
 bots across gateways and keeps results visible even in previously collapsed
-sections. The gateway filter is an icon-only button beside search. The menu
-shows All gateways and the individual gateways, with a check on the current
-scope. Selecting a bot opens its owning gateway. Folder and group-chat editing targets the selected
+sections. The labeled gateway picker above search shares its selection with
+Sessions. Its menu shows All gateways and the individual gateways, with a check
+on the current scope. Selecting a bot opens its owning gateway. Folder and group-chat editing targets the selected
 gateway and does not move records between gateways.
 
 The expanded Bots management page uses one card grid across enabled gateways,
@@ -3761,6 +3775,11 @@ mounts rows on demand and observes room list and preview changes. A group room
 mounts message rows as they approach the viewport. Windows reading the same
 room share its thread index. The last visible reader releases the loaded history,
 thread projections and image previews.
+Opening a bot with no canonical conversation creates its hidden Bot Chat on its
+own gateway so the user can send the first message from the ordinary composer.
+No greeting is sent on open. A failed open of a known conversation remains a
+load error and does not silently create a replacement.
+
 The header shows only the title; a search field above the list filters bots and
 rooms by name without changing the open chat. A + menu beside the search
 offers New Bot (when Hermes can create profiles), New Group Chat (when Hermes
@@ -4407,6 +4426,9 @@ steering prompt's status sits in sentence case beside its timestamp. The prompt'
 40pt leading clearance is applied as an inset, so scrolling does not ask a
 horizontal stack to measure both a spacer and the message. Fenced
 code blocks carry a quiet header with the lowercase language and a Copy action.
+Long lines wrap at the conversation width, and the block grows vertically to show
+all of its text. Copy preserves the original line breaks. The block's fill,
+border, and divider follow the same window appearance as its text.
 User image attachments sit above the text bubble. Single images fit within 220pt
 in each dimension and retain their aspect ratio without transparent square padding;
 multiple images fill square grid tiles. History prepares thumbnails in the background as it loads images.

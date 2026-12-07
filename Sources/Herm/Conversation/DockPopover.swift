@@ -180,7 +180,6 @@ struct DockPopover: View {
     @State var groupedGatewayID: String?
     @State var taskGatewayID: String?
     @State var taskGatewayInitialScope: TaskScope = .all
-    @State var botListGatewayID: String?
     @State var gatewayPageSelection: String?
 
     enum FullscreenSurface: Equatable {
@@ -365,7 +364,9 @@ struct DockPopover: View {
                 }
                 if let groupedGatewayID, !enabledIDs.contains(groupedGatewayID) { self.groupedGatewayID = nil }
                 if let taskGatewayID, !enabledIDs.contains(taskGatewayID) { self.taskGatewayID = nil }
-                if let botListGatewayID, !enabledIDs.contains(botListGatewayID) { self.botListGatewayID = nil }
+                if let sidebarID = sessionNavNavigation.sidebarGatewayID, !enabledIDs.contains(sidebarID) {
+                    sessionNavNavigation.sidebarGatewayID = nil
+                }
             }
             .onReceive(ConversationWindowStore.shared.$detachedSessionIDs) { detached in
                 // A room lives in one place: popping out the shown room leaves the Bots page on its list.

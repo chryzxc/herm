@@ -17,6 +17,11 @@ extension DockModel {
         guard let bot = roster[sessionProfileID ?? "default"] else { return nil }
         let sessionIDs = currentSessionIDs
         if sessionIDs.contains(BotService.canonicalBotChatTitle) { return bot }
+        if let confirmed = confirmedBotSelection, confirmed.generation == sessionResumeGeneration,
+            confirmed.profileID == bot.id, confirmed.runtimeID == sessionID, confirmed.pointer == sessionStorageID
+        {
+            return bot
+        }
         return bot.chat.map { sessionIDs.contains($0.sessionID) } == true ? bot : nil
     }
 
@@ -26,8 +31,8 @@ extension DockModel {
     }
 
     /// A bot's canonical, persistent chat. When the roster row has no canonical
-    /// session pointer yet, Hermes resolves (and lazily creates) the chat by its
-    /// exact title during profile-scoped resume.
+    /// session pointer yet, try the exact title before creating the registered
+    /// chat on an explicit not-found response.
     func botChatSession(_ bot: BotSummary) -> (session: HermesSession, profileID: String) {
         let chat = bot.chat ?? BotChatReference(sessionID: BotService.canonicalBotChatTitle, profileID: bot.id)
         return (

@@ -124,6 +124,13 @@ final class SessionNavigationState: ObservableObject {
     private(set) var integrationsWorkspace: IntegrationsWorkspaceState?
     /// A browsing preference only. Selecting a gateway here never selects a conversation.
     @Published var sidebarGatewayID: String?
+    /// Remote profile IDs are only meaningful within their owning gateway.
+    @Published var sidebarGatewayProfiles: [String: String] = [:]
+
+    func sidebarProfile(on gatewayID: String) -> String? {
+        guard sidebarGatewayID == gatewayID else { return nil }
+        return sidebarGatewayProfiles[gatewayID]
+    }
 
     func integrations(client: HermesRPCClientProtocol, store: WorkspaceStore) -> IntegrationsWorkspaceState {
         if let integrationsWorkspace { return integrationsWorkspace }

@@ -7,7 +7,7 @@ extension WorkspaceActivitySidebar {
         if combinedTasks {
             GatewayTaskOverview(
                 sources: reportSources, rosterSources: rosterSources, picker: pageGatewayPicker,
-                onOpen: onOpenGatewayTask, onNavigate: onOpenGatewayTaskScope)
+                onOpen: onOpenGatewayTask, onNavigate: onOpenGatewayTaskScope, inspector: gatewayTaskInspector)
         } else {
             singleGatewayTasksContent
         }
@@ -95,6 +95,8 @@ extension WorkspaceActivitySidebar {
                             ).isConfirmed
                         },
                         onDemand: { control.demandTasksDetail($0, mounted: $1) },
+                        moveTargets: kanbanInspectorMoveTargets,
+                        onMove: { moveFromTaskInspector($0, to: $1) },
                         showsTaskSources: control.usesMacSources,
                         toPlanCount: toPlanIDs.count,
                         toPlanHasNew: toPlanHasNew,
@@ -196,18 +198,12 @@ extension WorkspaceActivitySidebar {
             }
         }
         .sheet(isPresented: $isShowingTaskComposer) {
-            TaskComposerSheet(
-                projects: snapshot.projects,
-                initialProjectID: {
+            GatewayTaskComposer(
+                destination: TaskComposerDestination(control: control), projects: snapshot.projects,
+                projectID: {
                     if case .project(let id) = taskScope { return id }
                     return nil
-                }(),
-                canCreate: { control.canCreateTasks(body: $0, projectID: $1, assigned: false) },
-                onCreate: { title, body, projectID, key in
-                    await control.createProjectTask(title: title, body: body, projectID: projectID, idempotencyKey: key)
-                        .isConfirmed
-                },
-                failureReason: { control.lastError }
+                }()
             )
         }
         .sheet(item: $taskProviderTokenRequest) { request in

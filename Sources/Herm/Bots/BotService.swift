@@ -14,7 +14,7 @@ final class BotService {
     /// Hermes identifies a profile's forever-chat by its exact session title;
     /// `session.resume` resolves (and lazily creates) it by that title when a
     /// roster row carries no canonical session pointer yet.
-    static let canonicalBotChatTitle = "Bot Chat"
+    nonisolated static let canonicalBotChatTitle = "Bot Chat"
 
     private let client: HermesRPCClientProtocol
     private var metadataWriters: Set<String> = []

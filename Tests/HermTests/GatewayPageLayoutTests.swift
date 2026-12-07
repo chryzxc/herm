@@ -332,9 +332,12 @@ struct GatewayPageLayoutTests {
             defaults: defaults, loadArchives: false, rpcClient: SettingsLayoutGatewayRPC(),
             messagePinStore: MessagePinStore(fileURL: root.appendingPathComponent("pins.json")))
         primary.messagePinStore.save([.init(rowID: 12, uid: nil, role: "user")], profile: nil, sessionID: "fixture")
+        let remoteClient = SettingsLayoutGatewayRPC(
+            hasSavedChat: true, botNames: ["Scout", "Forge"], projectPath: "/srv/Agent setup", savedChatProfile: "scout"
+        )
         let workspaces = GatewayWorkspaces { config in
             let gateway = SecondaryGatewayWorkspace(
-                settings: config, client: SettingsLayoutGatewayRPC(hasSavedChat: true, projectPath: "/srv/Agent setup"))
+                settings: config, client: remoteClient)
             gateway.model.isHermesConnected = true
             return gateway
         }
@@ -344,6 +347,9 @@ struct GatewayPageLayoutTests {
             primary.shutdown()
         }
         let workspace = try #require(workspaces.workspace(remote.id))
+        workspace.bots.bind(to: remoteClient, capabilityAvailable: true)
+        await workspace.bots.refreshNow(force: true)
+        let scout = try #require(workspace.bots.visibleBots.first { $0.name == "Scout" })
         let deadline = ContinuousClock.now + .seconds(3)
         while workspace.isRefreshing && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
@@ -372,6 +378,9 @@ struct GatewayPageLayoutTests {
         navigation.sidebarGatewayID = remote.id
         #expect(navigation.selectedSessionID == "fixture")
         try await Self.capture(sidebar, width: 340, file: "sessions-home-linux", directory: directory, light: true)
+        themes.selectedThemeID = .slate
+        navigation.sidebarGatewayProfiles[remote.id] = scout.id
+        try await Self.capture(sidebar, width: 300, file: "sessions-home-linux-scout", directory: directory)
         navigation.sidebarGatewayID = nil
         workspace.model.isHermesConnected = false
         #expect(workspace.issue != nil)
@@ -520,15 +529,17 @@ private final class SettingsLayoutGatewayRPC: HermesRPCClientProtocol {
     private let botNames: [String]
     private let advertisesAPIServer: Bool
     private let projectPath: String?
+    private let savedChatProfile: String
 
     init(
         hasSavedChat: Bool = false, botNames: [String] = [], advertisesAPIServer: Bool = false,
-        projectPath: String? = nil
+        projectPath: String? = nil, savedChatProfile: String = "default"
     ) {
         self.hasSavedChat = hasSavedChat
         self.botNames = botNames
         self.advertisesAPIServer = advertisesAPIServer
         self.projectPath = projectPath
+        self.savedChatProfile = savedChatProfile
     }
     func connect() async throws {}
     func close() {}
@@ -568,7 +579,8 @@ private final class SettingsLayoutGatewayRPC: HermesRPCClientProtocol {
                 hasSavedChat
                 ? [
                     [
-                        "id": "sample-session", "profile": "default", "title": "Set up SSH and share project notes",
+                        "id": "sample-session", "profile": savedChatProfile,
+                        "title": "Set up SSH and share project notes",
                         "preview": "Continue the Linux setup.", "message_count": 1, "source": "desktop",
                     ]
                 ] : []

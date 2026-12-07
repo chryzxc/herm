@@ -168,6 +168,8 @@ struct TaskWorkspaceView: View {
     var onComplete: ((KanbanTaskSummary) -> Void)?
     let onCreate: (String, String?, KanbanTaskIdentity?, String?, String) async -> Bool
     let onDemand: (KanbanTaskSummary, Bool) -> Void
+    var moveTargets: (KanbanTaskSummary) -> [KanbanLane] = { _ in [] }
+    var onMove: (KanbanTaskSummary, KanbanLane) -> Void = { _, _ in }
     var showsTaskSources = true
     /// Items from the tools that aren't tasks yet, for the To plan row.
     var toPlanCount = 0
@@ -272,7 +274,8 @@ struct TaskWorkspaceView: View {
         } else if showsCurrentWork, revealTaskID == nil {
             TaskCurrentWorkView(
                 sections: snapshot.sections, selected: selectedTaskID, showsCurrentWork: $showsCurrentWork,
-                onSelect: onSelect, bots: bots, avatarImages: avatarImages, gatewayBadge: gatewayBadge
+                onSelect: onSelect, bots: bots, avatarImages: avatarImages, gatewayBadge: gatewayBadge,
+                moveTargets: moveTargets, onMove: onMove
             )
             .id(scope)
 
@@ -305,6 +308,8 @@ struct TaskWorkspaceView: View {
                 onComplete: onComplete,
                 onCreate: onCreate,
                 onDemand: onDemand,
+                moveTargets: moveTargets,
+                onMove: onMove,
                 footer: projectToPlanLink, gatewayBadge: gatewayBadge
             )
             // Each scope keeps its own editor and folds.

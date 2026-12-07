@@ -580,10 +580,7 @@ final class HermesCapabilityService {
                 id: HermesFeatureIDs.ID.kanbanBlock.rawValue, title: "Block Kanban task", commandResult: kanbanBlock,
                 recovery: "This Hermes version does not expose Kanban blocking.", access: .confirmedMutation,
                 requiredHelpTerms: ["task_id", "reason"]),
-            cliCapability(
-                id: HermesFeatureIDs.ID.kanbanUnblock.rawValue, title: "Unblock Kanban task",
-                commandResult: kanbanUnblock, recovery: "This Hermes version does not expose Kanban unblocking.",
-                access: .confirmedMutation, requiredHelpTerms: ["task_id", "--reason"]),
+            kanbanUnblockCapability(kanbanUnblock),
             cliCapability(
                 id: HermesFeatureIDs.ID.kanbanArchive.rawValue, title: "Archive Kanban task",
                 commandResult: kanbanArchive, recovery: "This Hermes version does not expose Kanban archiving.",
@@ -783,13 +780,47 @@ final class HermesCapabilityService {
         ).isAvailable
     }
 
-    /// Tasks verifies only its exact write flags, without waiting for unrelated probes.
+    /// Tasks verifies its write flags without waiting for unrelated probes.
     func probeKanbanCreation(rpc: HermesControlRPC) async throws -> [CapabilityState] {
         let root = try await rpc.runCommand(HermesCLICommand(["hermes", "kanban", "--help"]))
         try Task.checkCancellation()
         let create = try await rpc.runCommand(HermesCLICommand(["hermes", "kanban", "create", "--help"]))
-        return kanbanCreationCapabilities(["root": Self.tokenizedHelp(root), "create": Self.tokenizedHelp(create)])
-            .map(Self.productionMetadata)
+        var states = kanbanCreationCapabilities([
+            "root": Self.tokenizedHelp(root), "create": Self.tokenizedHelp(create),
+        ])
+        let assignmentChecks: [(String, HermesFeatureIDs.ID, String, [String])] = [
+            ("assign", .kanbanAssign, "Assign Kanban task", ["task_id", "profile"]),
+            (
+                "reassign", .kanbanReassignReclaim, "Reassign and reclaim Kanban task",
+                ["task_id", "profile", "--reclaim"]
+            ),
+        ]
+        for (command, id, title, terms) in assignmentChecks {
+            try Task.checkCancellation()
+            // A failed transport read does not discard the verified creation flags or prior assignment evidence.
+            guard let help = try? await rpc.runCommand(HermesCLICommand(["hermes", "kanban", command, "--help"]))
+            else { continue }
+            states.append(
+                cliCapability(
+                    id: id.rawValue, title: title, commandResult: Self.tokenizedHelp(help),
+                    recovery: "This Hermes version does not expose the options needed to \(command) tasks.",
+                    access: .confirmedMutation, requiredHelpTerms: terms))
+        }
+        try Task.checkCancellation()
+        if let unblock = try? await rpc.runCommand(HermesCLICommand(["hermes", "kanban", "unblock", "--help"])) {
+            states.append(kanbanUnblockCapability(Self.tokenizedHelp(unblock)))
+        }
+        try Task.checkCancellation()
+        return states.map(Self.productionMetadata)
+    }
+
+    private func kanbanUnblockCapability(_ help: [String: Any]?) -> CapabilityState {
+        let tokens = help?["helpTokens"] as? Set<String>
+        let taskArgument = tokens?.contains("task_ids") == true ? "task_ids" : "task_id"
+        return cliCapability(
+            id: HermesFeatureIDs.ID.kanbanUnblock.rawValue, title: "Unblock Kanban task",
+            commandResult: help, recovery: "This Hermes version does not expose Kanban unblocking.",
+            access: .confirmedMutation, requiredHelpTerms: [taskArgument, "--reason"])
     }
 
     private static func tokenizedHelp(_ response: [String: Any]) -> [String: Any] {
@@ -921,7 +952,7 @@ final class HermesCapabilityService {
             "title --json --body --project --parent --assignee --idempotency-key --initial-status blocked --created-by"
         ),
         ("complete", "complete", "task_id --summary"), ("block", "block", "task_id reason"),
-        ("unblock", "unblock", "task_id --reason"), ("archive", "archive", "task_id"),
+        ("unblock", "unblock", "task_id task_ids --reason"), ("archive", "archive", "task_id"),
         ("comment", "comment", "task_id text"), ("schedule", "schedule", "task_id reason"),
         ("assign", "assign", "task_id profile"), ("reassign", "reassign", "task_id profile --reclaim"),
         ("promote", "promote", "task_id reason"), ("reclaim", "reclaim", "task_id --reason"),

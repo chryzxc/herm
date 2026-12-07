@@ -345,6 +345,38 @@ final class HermesControlRPC {
             id: id, profileID: profileID, title: title, preview: "", startedAt: nil,
             messageCount: row["message_count"] as? Int ?? 0, source: row["source"] as? String ?? "hermes-bot")
     }
+
+    /// Mint and materialize the canonical row without submitting a prompt.
+    func createMissingBotChat(profileID: String) async throws -> String {
+        if let existing = try await existingBotChat(profileID: profileID) { return existing.id }
+        try Task.checkCancellation()
+        let title = BotService.canonicalBotChatTitle
+        let created = try await client.request(
+            HermesFeatureIDs.ID.sessionCreate.rawValue,
+            params: [
+                "profile": profileID, "source": HermesFeatureIDs.sessionSource, "title": title,
+                "hidden": true, "follow_profile_config": true,
+            ])
+        let info = created["info"] as? [String: Any]
+        let owner = created["profile"] as? String ?? info?["profile_name"] as? String
+        guard let runtimeID = created["session_id"] as? String, !runtimeID.isEmpty,
+            let storedID = DockModel.stableSessionID(from: created), storedID != title,
+            owner == nil || owner == profileID
+        else { throw HermesGateway.GatewayError.malformedResponse }
+        try Task.checkCancellation()
+        do {
+            let renamed = try await setSessionTitle(sessionID: runtimeID, title: title)
+            guard renamed["title"] as? String == title, renamed["pending"] as? Bool != true else {
+                throw HermesGateway.GatewayError.malformedResponse
+            }
+            return storedID
+        } catch {
+            // Another client may have claimed the unique title after our lookup.
+            try Task.checkCancellation()
+            if let winner = try? await existingBotChat(profileID: profileID) { return winner.id }
+            throw error
+        }
+    }
     func sessionPages(limit: Int = 100, offset: Int = 0, order: String? = nil, timeout: TimeInterval? = nil)
         async throws -> [String: Any]
     {

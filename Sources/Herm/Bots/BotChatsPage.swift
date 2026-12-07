@@ -70,6 +70,7 @@ struct BotChatsPage: View, Equatable {
     private var gatewayID: String? { activeGateway?.gatewayID }
     var peerGateways: [GatewayBotListSource] = []
     var groupPeerGateways: [GatewayBotListSource] = []
+    var showsActiveGateway = true
     var onOpenPeer: (GatewayBotListSource, BotSummary) -> Void = { _, _ in }
     @State private var query = ""
     @State private var collapsedGatewayIDs: Set<String> = []
@@ -100,6 +101,7 @@ struct BotChatsPage: View, Equatable {
             lhs.bots === rhs.bots && lhs.gatewayPicker?.options == rhs.gatewayPicker?.options
                 && lhs.activeGateway == rhs.activeGateway && lhs.peerGateways == rhs.peerGateways
                 && lhs.groupPeerGateways == rhs.groupPeerGateways
+                && lhs.showsActiveGateway == rhs.showsActiveGateway
                 && lhs.activeBotID == rhs.activeBotID && lhs.style.theme == rhs.style.theme
                 && lhs.usesWindowChrome == rhs.usesWindowChrome && lhs.openRoomID == rhs.openRoomID
                 && lhs.isCollapsed == rhs.isCollapsed && lhs.isCreatingBot == rhs.isCreatingBot
@@ -142,9 +144,12 @@ struct BotChatsPage: View, Equatable {
             DockChatsScopeSwitch(showsBots: true, onShowSessions: onShowSessions, onShowBots: {})
                 .dockPadding(.horizontal, 12)
                 .dockPadding(.top, 8)
+            if let gatewayPicker {
+                GatewaySidebarScopeBar(picker: gatewayPicker, style: style)
+                    .dockPadding(.top, 4)
+            }
             HStack(spacing: 6) {
                 searchField
-                gatewayPicker?.filterButton
                 addMenu
             }
             .dockPadding(.horizontal, 12)
@@ -153,6 +158,7 @@ struct BotChatsPage: View, Equatable {
             botList
         }
         .dockShellPane()
+        .environment(\.botActivityPresentation, bots.activityPresentation)
         .onReceive(groups.sidebarInventoryChanges) { _ in roomInventoryRevision &+= 1 }
         .dockSheet(isPresented: $isShowingNewGroupChat) {
             NewGroupChatSheet(
@@ -161,7 +167,7 @@ struct BotChatsPage: View, Equatable {
             )
             .id(ObjectIdentifier(groups))
         }
-        .task(id: hostVisible) {
+        .task(id: hostVisible ? ObjectIdentifier(groups) : nil) {
             // ponytail: 15s room-list poll for unread dots and previews; Hermes has no room push events.
             guard hostVisible else { return }
             while !Task.isCancelled {
@@ -171,7 +177,7 @@ struct BotChatsPage: View, Equatable {
         }
         .task(id: visibleBots.map(\.id)) {
             // Waits for the roster: an empty list opens nothing.
-            if !isCreatingBot,
+            if showsActiveGateway, !isCreatingBot, openRoomID.isEmpty,
                 let bot = BotChatsOrdering.initialBot(
                     visibleBots, activeID: activeBotID,
                     lastID: bots.defaults.string(forKey: BotChatsOrdering.lastBotKey))
@@ -179,10 +185,11 @@ struct BotChatsPage: View, Equatable {
                 open(bot)
             }
         }
-        .task(id: hostVisible) {
+        .task(id: hostVisible ? ObjectIdentifier(bots) : nil) {
             // ponytail: 10s roster poll while the page is on screen, as on the Sessions rail; Hermes has
             // no roster push event. Share recent inventory with the other Bot surfaces.
             guard hostVisible else { return }
+            await bots.refreshNow(probeCapability: true, minimumInterval: 10)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
                 guard !Task.isCancelled else { return }

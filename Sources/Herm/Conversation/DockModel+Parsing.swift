@@ -77,7 +77,8 @@ extension DockModel {
             source: row["source"] as? String ?? "",
             isHidden: row["hidden"] as? Bool ?? false,
             isPinned: row["pinned"] as? Bool ?? false,
-            modelName: row["model"] as? String
+            modelName: row["model"] as? String,
+            hasBotChatRoot: row["root_title"] as? String == BotService.canonicalBotChatTitle
         )
     }
 

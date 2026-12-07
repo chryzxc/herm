@@ -153,7 +153,8 @@ struct PinnedSessionPresentation: Equatable {
                         id: row.id, profileID: owner, title: pin.title, preview: row.preview, startedAt: row.startedAt,
                         updatedAt: row.updatedAt, messageCount: row.messageCount, source: row.source,
                         isHidden: row.isHidden, isWorking: row.isWorking, hasUnreadUpdate: row.hasUnreadUpdate,
-                        isPinned: row.isPinned, modelName: row.modelName)
+                        isPinned: row.isPinned, modelName: row.modelName,
+                        hasBotChatRoot: row.hasBotChatRoot || pin.hasBotChatRoot)
                 }.sorted {
                     ($0.lastUpdatedAt ?? .distantPast) > ($1.lastUpdatedAt ?? .distantPast)
                 }
@@ -179,6 +180,12 @@ struct PinnedSessionPresentation: Equatable {
 
     func withInitialRequestPending() -> Self {
         status == .empty ? Self(sessions: sessions, status: .loading) : self
+    }
+
+    func filtering(_ includes: (HermesSession) -> Bool) -> Self {
+        let visible = sessions.filter(includes)
+        return Self(
+            sessions: visible, status: !sessions.isEmpty && visible.isEmpty && status == .ready ? .empty : status)
     }
 
     private init(sessions: [HermesSession], status: PinnedSessionPresentationStatus) {

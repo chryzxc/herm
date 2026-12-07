@@ -1136,8 +1136,22 @@ extension DockModel {
             let workspaceRevision = sessionWorkspaceRevision
             let reasoningRevision = sessionReasoningRevision
             let resumeConnectionEpoch = isHermesConnected ? botSelectionConnectionEpoch : nil
+            var requestedID = session.id
             let result: [String: Any]
             do {
+                result = try await sessionRPCClient.request(
+                    HermesFeatureIDs.ID.sessionResume.rawValue, params: resumeParams)
+            } catch let error as NSError
+                where context.isBotChatOpen && session.id == BotService.canonicalBotChatTitle
+                && error.domain == "Hermes" && (error.userInfo["HermesRPCCode"] as? Int) == 4007
+            {
+                try Task.checkCancellation()
+                guard resumeGeneration == sessionResumeGeneration, let owningProfileID else { return false }
+                requestedID = try await HermesControlRPC(client: sessionRPCClient)
+                    .createMissingBotChat(profileID: owningProfileID)
+                try Task.checkCancellation()
+                guard resumeGeneration == sessionResumeGeneration else { return false }
+                resumeParams["session_id"] = requestedID
                 result = try await sessionRPCClient.request(
                     HermesFeatureIDs.ID.sessionResume.rawValue, params: resumeParams)
             } catch let timeout as NSError where timeout.domain == "Hermes" && timeout.code == 408 {
@@ -1164,12 +1178,31 @@ extension DockModel {
             guard resumeGeneration == sessionResumeGeneration, sessionID == session.id else { return false }
             let reportedSessionID = (result["session_id"] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let resolvedSessionID = (reportedSessionID?.isEmpty == false) ? reportedSessionID! : session.id
+            let resolvedSessionID = (reportedSessionID?.isEmpty == false) ? reportedSessionID! : requestedID
             let info = result["info"] as? [String: Any] ?? result
             let reportedProfileID = Self.normalizedProfileID(
                 result["profile"] as? String ?? info["profile_name"] as? String ?? info["profile"] as? String)
             let profileMatches =
                 profileID == nil || reportedProfileID == nil || owningProfileID == reportedProfileID
+            if context.isBotChatOpen, profileMatches, requestedID == BotService.canonicalBotChatTitle,
+                let owningProfileID,
+                !Self.resumeResponseProvesSessionOwnership(
+                    requestedSessionID: requestedID, resolvedSessionID: resolvedSessionID, result: result)
+            {
+                // A stale roster may still only know the title after another client created the chat.
+                // The registry must independently identify a title-based response's stored conversation.
+                let registered = try? await HermesControlRPC(client: sessionRPCClient)
+                    .existingBotChat(profileID: owningProfileID)
+                try Task.checkCancellation()
+                guard resumeGeneration == sessionResumeGeneration else { return false }
+                if let registered,
+                    Self.resumeResponseProvesSessionOwnership(
+                        requestedSessionID: registered.id, resolvedSessionID: resolvedSessionID, result: result)
+                {
+                    requestedID = registered.id
+                    resumeParams["session_id"] = registered.id
+                }
+            }
             // The response must prove it belongs to the conversation the user
             // opened. While another session is responding, the gateway can
             // resolve `session.resume` to that active session; adopting its
@@ -1178,7 +1211,7 @@ extension DockModel {
             guard
                 profileMatches,
                 Self.resumeResponseProvesSessionOwnership(
-                    requestedSessionID: session.id,
+                    requestedSessionID: requestedID,
                     resolvedSessionID: resolvedSessionID,
                     result: result
                 )
@@ -1206,10 +1239,11 @@ extension DockModel {
             if voiceSessionID == sessionID { voiceSessionID = resolvedSessionID }
             sessionID = resolvedSessionID
             kanbanAttributionSessionID = Self.kanbanAttributionAfterResume(
-                requestedSessionID: session.id,
+                requestedSessionID: requestedID,
                 resolvedSessionID: resolvedSessionID
             )
-            sessionStorageID = Self.stableSessionID(from: result) ?? context.storageID
+            sessionStorageID =
+                Self.stableSessionID(from: result) ?? (requestedID == session.id ? context.storageID : requestedID)
             storageIDsByRuntimeID[resolvedSessionID] = sessionStorageID
             if workspaceRevision == sessionWorkspaceRevision {
                 applySessionWorkspace(result, owner: resolvedSessionID)
@@ -1371,12 +1405,12 @@ extension DockModel {
             if context.isBotChatOpen, !usedInlineFallback, let resumeConnectionEpoch,
                 isHermesConnected, resumeConnectionEpoch == botSelectionConnectionEpoch,
                 let owningProfileID, reportedSessionID == resolvedSessionID,
-                !session.id.isEmpty, session.id != BotService.canonicalBotChatTitle
+                !requestedID.isEmpty, requestedID != BotService.canonicalBotChatTitle
             {
                 let storagePointers = [result["session_key"], result["stored_session_id"]].compactMap { $0 }
-                if !storagePointers.isEmpty, storagePointers.allSatisfy({ ($0 as? String) == session.id }) {
+                if !storagePointers.isEmpty, storagePointers.allSatisfy({ ($0 as? String) == requestedID }) {
                     confirmedBotSelection = (
-                        resumeGeneration, resumeConnectionEpoch, owningProfileID, resolvedSessionID, session.id
+                        resumeGeneration, resumeConnectionEpoch, owningProfileID, resolvedSessionID, requestedID
                     )
                 }
             }

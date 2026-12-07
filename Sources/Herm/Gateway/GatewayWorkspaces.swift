@@ -177,6 +177,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
     @ObservationIgnored lazy var integrationsWorkspace = IntegrationsWorkspaceState(
         client: model.controlRPCClient, store: workspaceStore)
     var bots: BotModeModel { model.botMode }
+    private(set) var sidebarBotChats = SessionSidebarBotChats()
     let panes = SessionPaneStore()
     var activeConversation: DockModel { panes.focusedProjection ?? model }
     private let rpc: HermesControlRPC
@@ -243,6 +244,8 @@ final class SecondaryGatewayWorkspace: Identifiable {
 
     var sessions: [HermesSession] { indexedSessions.filter { !$0.isHidden } }
 
+    var sidebarSessions: [HermesSession] { sessions.filter { sidebarBotChats.includes($0) } }
+
     private var indexedSessions: [HermesSession] {
         switch index {
         case .ready(let rows), .stale(let rows, _): rows
@@ -281,6 +284,9 @@ final class SecondaryGatewayWorkspace: Identifiable {
 
     func start() {
         guard connectionObservation == nil, !stopped else { return }
+        bots.$inventory.map { SessionSidebarBotChats($0.bots) }.removeDuplicates()
+            .sink { [weak self] in self?.sidebarBotChats = $0 }
+            .store(in: &paneObservations)
         connectionObservation = model.$isHermesConnected.removeDuplicates().sink { [weak self] connected in
             guard let self, !stopped, connected != isConnected else { return }
             isConnected = connected
@@ -581,7 +587,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var seen = Set<ProfileScopedID>()
         return (sessions + projects.flatMap { sessions(in: $0) }).filter { session in
-            guard seen.insert(session.scopedID).inserted else { return false }
+            guard sidebarBotChats.includes(session), seen.insert(session.scopedID).inserted else { return false }
             return session.displayTitle.localizedCaseInsensitiveContains(query)
                 || session.displayPreview?.localizedCaseInsensitiveContains(query) == true
                 || projectName(for: session)?.localizedCaseInsensitiveContains(query) == true
@@ -627,9 +633,9 @@ final class SecondaryGatewayWorkspace: Identifiable {
         }
     }
 
-    func newChat(in project: GatewayProject? = nil) {
+    func newChat(in project: GatewayProject? = nil, profileID: String? = nil) {
         guard canStartChat else { return }
-        let profileID = project?.profileID ?? activeConversation.sessionProfileID
+        let profileID = project?.profileID ?? profileID ?? activeConversation.sessionProfileID
         panes.focusWorkspaceConversation()
         model.newChat(projectPath: project?.name, profileID: profileID)
         model.requestComposerFocus()

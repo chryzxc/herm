@@ -111,7 +111,12 @@ struct HermesCapabilityServiceTests {
         control.refreshTaskCreationCapabilities()
         await control.taskCreationProbe?.value
         #expect(control.canCreateTasks(body: "Source link", projectID: "project", assigned: false))
-        #expect(client.helpReads == 2)
+        #expect(client.helpReads == 5)
+        let task = KanbanTaskSummary(
+            id: "triage", boardSlug: "default", title: "Review", status: "triage", detail: nil, priority: nil,
+            assignee: nil)
+        #expect(control.canAssignKanbanTask(task, scoped: true))
+        #expect(control.canStartTasksPark)
         control.installCapabilities(await broad.value)
         #expect(control.canCreateTasks(body: "Source link", projectID: "project", assigned: false))
         #expect(!control.capabilityAvailable("profiles.list"))
@@ -243,6 +248,7 @@ struct HermesCapabilityServiceTests {
         #expect(byID["kanban.boardCreate"]?.access == .confirmedMutation)
         // Read from the one parallel help probe, not a probe per command.
         #expect(byID["kanban.complete"]?.isAvailable == true)
+        #expect(byID["kanban.unblock"]?.isAvailable == true)
         #expect(byID["kanban.create"]?.isAvailable == true)
         #expect(byID["kanban.archive"]?.isAvailable == false)
         #expect(byID["rpc-sessions"]?.source == .gateway)
@@ -306,6 +312,7 @@ private class CapabilityProbeClient: HermesRPCClientProtocol {
                 @@KANBAN boards_list 0 list --json @@END
                 @@KANBAN boards_create 0 slug --name @@END
                 @@KANBAN complete 0 task_id --summary @@END
+                @@KANBAN unblock 0 task_ids --reason @@END
                 @@KANBAN create 0 title --json @@END
                 @@KANBAN comment 0 @@END
                 """,
@@ -340,6 +347,16 @@ private final class EarlyKanbanCapabilityProbeClient: CapabilityProbeClient {
                 "stdout":
                     "title --json \(descriptionOption) --project --idempotency-key --initial-status blocked --created-by",
             ]
+        }
+        let help = [
+            "'hermes' 'kanban' 'assign' '--help'": "task_id profile",
+            "'hermes' 'kanban' 'reassign' '--help'": "task_id profile --reclaim",
+            "'hermes' 'kanban' 'unblock' '--help'":
+                "usage: hermes kanban unblock [-h] [--reason REASON] task_ids [task_ids ...]",
+        ]
+        if let command = params["command"] as? String, let stdout = help[command] {
+            helpReads += 1
+            return ["code": 0, "stdout": stdout]
         }
         return try await super.request(method, params: params)
     }

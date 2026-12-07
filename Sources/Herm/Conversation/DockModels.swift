@@ -958,6 +958,7 @@ struct HermesSession: Identifiable, Equatable, Sendable {
     let messageCount: Int
     let source: String
     let isHidden: Bool
+    let hasBotChatRoot: Bool
     /// True while a turn or background task is actively running for this
     /// session, even when it is not the one currently open.
     let isWorking: Bool
@@ -1007,14 +1008,14 @@ struct HermesSession: Identifiable, Equatable, Sendable {
         HermesSession(
             id: id, profileID: profileID, title: title, preview: preview, startedAt: startedAt, updatedAt: updatedAt,
             messageCount: messageCount, source: source, isHidden: isHidden, isWorking: isWorking,
-            hasUnreadUpdate: hasUnreadUpdate, isPinned: pinned, modelName: modelName)
+            hasUnreadUpdate: hasUnreadUpdate, isPinned: pinned, modelName: modelName, hasBotChatRoot: hasBotChatRoot)
     }
 
     func withModelName(_ name: String?) -> HermesSession {
         HermesSession(
             id: id, profileID: profileID, title: title, preview: preview, startedAt: startedAt, updatedAt: updatedAt,
             messageCount: messageCount, source: source, isHidden: isHidden, isWorking: isWorking,
-            hasUnreadUpdate: hasUnreadUpdate, isPinned: isPinned, modelName: name)
+            hasUnreadUpdate: hasUnreadUpdate, isPinned: isPinned, modelName: name, hasBotChatRoot: hasBotChatRoot)
     }
 
     init(
@@ -1030,7 +1031,8 @@ struct HermesSession: Identifiable, Equatable, Sendable {
         isWorking: Bool = false,
         hasUnreadUpdate: Bool = false,
         isPinned: Bool = false,
-        modelName: String? = nil
+        modelName: String? = nil,
+        hasBotChatRoot: Bool = false
     ) {
         self.id = id
         self.profileID = profileID
@@ -1041,6 +1043,7 @@ struct HermesSession: Identifiable, Equatable, Sendable {
         self.messageCount = messageCount
         self.source = source
         self.isHidden = isHidden
+        self.hasBotChatRoot = hasBotChatRoot
         self.isWorking = isWorking
         self.hasUnreadUpdate = hasUnreadUpdate
         self.isPinned = isPinned

@@ -205,30 +205,6 @@ struct ConversationManualScrollTests {
         #expect(text.selectedRange() == range)
     }
 
-    @Test func evictedCodeRestoresItsHorizontalPosition() throws {
-        let source =
-            "```swift\n" + String(repeating: "wideCode ", count: 200) + "\n```\n\n"
-            + (0..<160).map { "Paragraph \($0) has enough content to scroll.\n\n" }.joined()
-        let fixture = NativeFixture(source: source, keepsAllSections: false)
-        defer { fixture.window.orderOut(nil) }
-        guard !NSApp.isFullKeyboardAccessEnabled else { return }
-        let code = try #require(fixture.document.mountedSectionViews.compactMap { $0 as? NativeMarkdownCodeView }.first)
-        code.layoutSubtreeIfNeeded()
-        let scroll = try #require(code.subviews.compactMap { $0 as? NativeMarkdownHorizontalScrollView }.first)
-        scroll.contentView.scroll(to: NSPoint(x: 120, y: 0))
-        scroll.reflectScrolledClipView(scroll.contentView)
-        #expect(code.horizontalOffset > 0)
-        let offset = code.horizontalOffset
-        let maxY = fixture.document.intrinsicContentSize.height - fixture.scroll.contentView.bounds.height
-        for step in 1...10 { fixture.scroll(to: maxY * CGFloat(step) / 10) }
-        fixture.scroll(to: 0)
-        let restored = try #require(
-            fixture.document.mountedSectionViews.compactMap { $0 as? NativeMarkdownCodeView }.first)
-        #expect(restored !== code)
-        restored.layoutSubtreeIfNeeded()
-        #expect(abs(restored.horizontalOffset - offset) < 1)
-    }
-
     @Test func viewportResizeMountsNewlyVisibleSections() {
         let fixture = NativeFixture()
         defer { fixture.window.orderOut(nil) }

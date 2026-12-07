@@ -151,6 +151,44 @@ struct GatewayWorkspaceTests {
         #expect(all.last?.session.id == "local-only")
     }
 
+    @Test func sidebarKeepsBotFiltersOnTheirOwningGatewayWithoutSelectingAChat() {
+        let navigation = SessionNavigationState()
+        navigation.selectSession("open-chat")
+        navigation.sidebarGatewayProfiles = ["linux": "scout", "build": "default"]
+
+        navigation.sidebarGatewayID = "linux"
+        let linux = GatewaySidebarProfileScope(profileID: navigation.sidebarProfile(on: "linux"))
+        #expect(linux.includes("scout"))
+        #expect(!linux.includes("default"))
+        #expect(navigation.sidebarProfile(on: "build") == nil)
+
+        navigation.sidebarGatewayID = "build"
+        let build = GatewaySidebarProfileScope(profileID: navigation.sidebarProfile(on: "build"))
+        #expect(build.includes(nil))
+        #expect(!build.includes("scout"))
+
+        navigation.sidebarGatewayID = nil
+        #expect(navigation.sidebarProfile(on: "linux") == nil)
+        #expect(navigation.sidebarProfile(on: "build") == nil)
+        navigation.sidebarGatewayID = "linux"
+        #expect(navigation.sidebarProfile(on: "linux") == "scout")
+        #expect(navigation.selectedSessionID == "open-chat")
+    }
+
+    @Test func remoteBotChatIsRoutableButDoesNotAppearInSessions() async throws {
+        let client = GatewayWorkspaceClient(label: "Scout continued")
+        client.savedChatRootTitle = "Bot Chat"
+        let gateway = SecondaryGatewayWorkspace(settings: sshSettings(), client: client)
+        defer { gateway.stop() }
+        gateway.model.isHermesConnected = true
+        gateway.start()
+        try await waitUntil { gateway.canStartChat }
+
+        #expect(gateway.sessions.map(\.id) == ["identical"])
+        #expect(gateway.sidebarSessions.isEmpty)
+        #expect(gateway.matchingSessions("Scout").isEmpty)
+    }
+
     @Test func splitPanesResumeOnlyThroughTheirOwningGateway() async throws {
         let local = GatewayWorkspaceClient(label: "local")
         let remote = GatewayWorkspaceClient(label: "remote")
@@ -925,6 +963,23 @@ struct GatewayWorkspaceTests {
         #expect(workspace.model.sessionWorkspace?.repositoryPath == nil)
     }
 
+    @Test func newSidebarChatUsesTheFilteredRemoteProfile() async throws {
+        let client = GatewayWorkspaceClient(label: "remote")
+        let workspace = SecondaryGatewayWorkspace(settings: sshSettings(), client: client)
+        defer { workspace.stop() }
+        workspace.model.isHermesConnected = true
+        workspace.start()
+        try await waitUntil { workspace.canStartChat }
+        workspace.model.sessionProfileID = "default"
+
+        workspace.newChat(profileID: "scout")
+        workspace.model.draft = "Check the brief"
+        workspace.model.send()
+        try await waitUntil { client.requests.contains { $0.method == "session.create" } }
+        let request = try #require(client.requests.first { $0.method == "session.create" })
+        #expect(request.params["profile"] as? String == "scout")
+    }
+
     private func settings(_ name: String, host: String) -> GatewayConnectionSettings {
         var value = GatewayConnectionSettings()
         value.name = name
@@ -1009,6 +1064,7 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
     var sessionReadsFail = false
     var projectSessionReadsFail = false
     var savedChatIsHidden = false
+    var savedChatRootTitle = ""
     var onBotResume: (() -> Void)?
     var botResumeProfile = "default"
     private(set) var inspectorReads = [String]()
@@ -1100,7 +1156,7 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
                     "sessions": [
                         [
                             "id": "identical", "profile": "default", "title": label, "message_count": 1,
-                            "source": "desktop", "hidden": savedChatIsHidden,
+                            "source": "desktop", "hidden": savedChatIsHidden, "root_title": savedChatRootTitle,
                         ]
                     ]
                 ]
