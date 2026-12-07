@@ -366,7 +366,9 @@ struct WorkspaceActivitySidebar: View {
         let _ = activityRevision
         if let task = inspectedGatewayTask,
             inspectedGatewayBinding == control.clientBindingGeneration,
-            let current = control.globalKanbanTasks.first(where: { $0.taskIdentity == task.taskIdentity })
+            let current = control.globalKanbanTasks.first(where: {
+                $0.taskIdentity == (selectedKanbanTask ?? task).taskIdentity
+            })
         {
             workspaceDialogs(
                 sessionDialogs(
