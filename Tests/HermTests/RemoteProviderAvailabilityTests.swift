@@ -415,7 +415,8 @@ private final class ShareFailureClient: HermesRPCClientProtocol {
         }
         if method == HermesFeatureIDs.ID.modelDisconnect.rawValue {
             let keys = Set(params.keys)
-            guard keys.isSubset(of: ["slug", "session_id"]) else { throw HermesGateway.GatewayError.malformedResponse }
+            guard keys.isSubset(of: ["profile", "slug", "session_id"])
+            else { throw HermesGateway.GatewayError.malformedResponse }
             disconnected = true
             disconnectedSlug = params["slug"] as? String
             disconnectKeys = keys
