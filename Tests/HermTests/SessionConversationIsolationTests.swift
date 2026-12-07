@@ -13,6 +13,9 @@ private final class SessionIsolationRPCClient: HermesRPCClientProtocol {
     var onEvent: ((String, [String: Any]) -> Void)?
     private(set) var requests: [(method: String, params: [String: Any])] = []
     var resumeResponses: [[String: Any]] = []
+    var missingResumeIDs: Set<String> = []
+    var canonicalCreationResponse: [String: Any]?
+    var canonicalRegistryRows: [[String: Any]]?
     /// Closure invoked during the `session.resume` await, before its response resolves.
     var duringResume: (() -> Void)?
     var duringReceipt: (() -> Void)?
@@ -25,9 +28,19 @@ private final class SessionIsolationRPCClient: HermesRPCClientProtocol {
         switch method {
         case "session.resume":
             duringResume?()
+            if let id = params["session_id"] as? String, missingResumeIDs.contains(id) {
+                throw NSError(
+                    domain: "Hermes", code: 1,
+                    userInfo: ["HermesRPCCode": 4007, NSLocalizedDescriptionKey: "session not found"])
+            }
             let index = requests.filter { $0.method == "session.resume" }.count - 1
             return index < resumeResponses.count
                 ? resumeResponses[index] : ["session_id": params["session_id"] as? String ?? "", "messages": []]
+        case "session.list" where params["title"] as? String == BotService.canonicalBotChatTitle:
+            return ["sessions": canonicalRegistryRows ?? []]
+        case "session.create" where canonicalCreationResponse != nil: return canonicalCreationResponse ?? [:]
+        case "session.title" where canonicalCreationResponse != nil:
+            return ["title": BotService.canonicalBotChatTitle, "pending": false]
         case "prompt.receipt":
             duringReceipt?()
             return promptReceipt
@@ -1132,6 +1145,84 @@ struct SessionConversationIsolationTests {
         #expect(parsed.messages.map(\.text) == ["check", "All green."])
         #expect(parsed.messages[1].activity.map(\.name) == [ActiveToolCall.thinkingName, "terminal"])
         #expect(parsed.messages[1].activity[1].context == "swift test")
+    }
+
+    @Test(arguments: [false, true])
+    func firstBotChatCreatesTheCanonicalSessionBeforeTheUserSends(remote: Bool) async throws {
+        let rpc = SessionIsolationRPCClient()
+        rpc.missingResumeIDs = [BotService.canonicalBotChatTitle]
+        rpc.canonicalCreationResponse = [
+            "session_id": "fresh-runtime", "stored_session_id": "fresh-chat", "info": ["profile_name": "scout"],
+        ]
+        rpc.resumeResponses = [
+            [:],
+            ["session_id": "fresh-runtime", "session_key": "fresh-chat", "profile": "scout", "messages": []],
+        ]
+        var gateway = GatewayConnectionSettings()
+        gateway.mode = .ssh
+        let model = DockModel(loadArchives: false, rpcClient: rpc, secondaryGatewaySettings: remote ? gateway : nil)
+        defer { model.shutdown() }
+        model.isHermesConnected = true
+        let scout = BotSummary(
+            id: "scout", name: "Scout", title: nil, description: nil, model: nil, isActive: false, chat: nil,
+            avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
+
+        model.resumeBotChat(scout)
+        let opening = try #require(model.sessionResumeTask)
+        #expect(await opening.value)
+        #expect(model.messages.isEmpty)
+        #expect(model.sessionActionsReady)
+        #expect(model.sessionStorageID == "fresh-chat")
+        #expect(model.activeBotProfileID == "scout")
+        #expect(model.workspaceChatBot(in: [scout.id: scout])?.id == scout.id)
+        let create = try #require(rpc.requests.first { $0.method == "session.create" })
+        #expect(create.params["profile"] as? String == "scout")
+        #expect(create.params["title"] as? String == "Bot Chat")
+        #expect(create.params["hidden"] as? Bool == true)
+        #expect(create.params["follow_profile_config"] as? Bool == true)
+        let title = try #require(rpc.requests.first { $0.method == "session.title" })
+        #expect(title.params["session_id"] as? String == "fresh-runtime")
+        #expect(!rpc.requests.contains { $0.method == "prompt.submit" })
+
+        model.draft = "Hello, Scout"
+        model.send()
+        try await waitUntil { rpc.requests.contains { $0.method == "prompt.submit" } }
+        let send = try #require(rpc.requests.first { $0.method == "prompt.submit" })
+        #expect(send.params["session_id"] as? String == "fresh-runtime")
+        #expect(send.params["profile"] as? String == "scout")
+        #expect(send.params["text"] as? String == "Hello, Scout")
+    }
+
+    @Test func missingStoredBotChatDoesNotSilentlyCreateAnotherConversation() async throws {
+        let rpc = SessionIsolationRPCClient()
+        let bot = approvalFixtureBot()
+        rpc.missingResumeIDs = [try #require(bot.chat?.sessionID)]
+        let model = DockModel(loadArchives: false, rpcClient: rpc)
+        defer { model.shutdown() }
+        model.resumeBotChat(bot)
+        let opening = try #require(model.sessionResumeTask)
+        #expect(!(await opening.value))
+        #expect(!model.sessionActionsReady)
+        #expect(!rpc.requests.contains { $0.method == "session.create" })
+    }
+
+    @Test func aStaleRosterCanOpenTheCanonicalChatWithoutCreatingAnother() async throws {
+        let rpc = SessionIsolationRPCClient()
+        rpc.canonicalRegistryRows = [["title": "Bot Chat", "id": "registered-chat"]]
+        rpc.resumeResponses = [
+            ["session_id": "bot-runtime", "session_key": "registered-chat", "profile": "scout", "messages": []]
+        ]
+        let model = DockModel(loadArchives: false, rpcClient: rpc)
+        defer { model.shutdown() }
+        let scout = BotSummary(
+            id: "scout", name: "Scout", title: nil, description: nil, model: nil, isActive: false, chat: nil,
+            avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
+
+        model.resumeBotChat(scout)
+        let opening = try #require(model.sessionResumeTask)
+        #expect(await opening.value)
+        #expect(model.sessionStorageID == "registered-chat")
+        #expect(!rpc.requests.contains { $0.method == "session.create" })
     }
 
     @Test func canonicalBotChatDoesNotAdoptAnUnrelatedResumeResponse() async throws {

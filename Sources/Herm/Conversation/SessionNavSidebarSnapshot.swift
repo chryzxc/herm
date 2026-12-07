@@ -438,7 +438,8 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
                     isHidden: savedSession?.isHidden ?? false,
                     isWorking: savedSession?.isWorking ?? false,
                     hasUnreadUpdate: savedSession?.hasUnreadUpdate ?? false,
-                    isPinned: savedSession?.isPinned ?? false, modelName: savedSession?.modelName
+                    isPinned: savedSession?.isPinned ?? false, modelName: savedSession?.modelName,
+                    hasBotChatRoot: savedSession?.hasBotChatRoot ?? false
                 )
                 assigned.insert(summary.id)
             }
@@ -480,7 +481,8 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
                     isHidden: savedSession?.isHidden ?? false,
                     isWorking: savedSession?.isWorking ?? false,
                     hasUnreadUpdate: savedSession?.hasUnreadUpdate ?? false,
-                    isPinned: savedSession?.isPinned ?? false, modelName: savedSession?.modelName
+                    isPinned: savedSession?.isPinned ?? false, modelName: savedSession?.modelName,
+                    hasBotChatRoot: savedSession?.hasBotChatRoot ?? false
                 )
             }
         }

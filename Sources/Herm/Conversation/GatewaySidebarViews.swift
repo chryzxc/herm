@@ -1,5 +1,47 @@
 import SwiftUI
 
+struct GatewaySidebarScopeBar: View {
+    let picker: GatewayPagePicker
+    let style: DockThemePalette
+
+    var body: some View {
+        HStack(spacing: DockSpacing.tight) {
+            picker
+            if picker.selection != nil {
+                DockIconButton(icon: .x, label: "Clear gateway filter", hasBackground: false, style: style) {
+                    picker.selection = nil
+                }
+            }
+            Spacer(minLength: 4)
+        }
+        .dockPadding(.horizontal, 12)
+        .dockPadding(.vertical, 4)
+    }
+}
+
+struct GatewaySidebarProfileScope {
+    let profileID: String?
+
+    func includes(_ ownerID: String?) -> Bool {
+        profileID == nil || profileID == (ownerID ?? "default")
+    }
+}
+
+struct GatewaySidebarBotRoster<Content: View>: View {
+    @ObservedObject var bots: BotModeModel
+    @Environment(\.dockHostVisible) private var hostVisible
+    @ViewBuilder let content: (BotModeModel) -> Content
+
+    var body: some View {
+        content(bots)
+            .environment(\.botActivityPresentation, bots.activityPresentation)
+            .task(id: hostVisible ? ObjectIdentifier(bots) : nil) {
+                guard hostVisible else { return }
+                await bots.refreshNow(probeCapability: true, minimumInterval: 10)
+            }
+    }
+}
+
 struct GatewaySessionPill: View {
     let name: String
     let isLocal: Bool
@@ -33,6 +75,7 @@ struct GatewaySidebarRows: View {
     let onOpen: (SecondaryGatewayWorkspace, HermesSession) -> Void
     let onNew: (SecondaryGatewayWorkspace, GatewayProject?) -> Void
     var showsGatewayBadge = true
+    var profileScope = GatewaySidebarProfileScope(profileID: nil)
     @State private var isExpanded = true
     @State private var showsMore = false
     @State private var statuses: [String: DockModel.SessionAttention] = [:]
@@ -49,10 +92,10 @@ struct GatewaySidebarRows: View {
                     GatewayConnectionBanner(workspace: gateway)
                         .dockPadding(.horizontal, 12)
                 }
-                if isExpanded { sessionRows(gateway.sessions, showEmpty: true) }
+                if isExpanded { sessionRows(gateway.sidebarSessions, showEmpty: true) }
             } header: {
                 DockSectionHeader(
-                    title: gateway.settings.name, count: gateway.sessions.count, isExpanded: $isExpanded,
+                    title: gateway.settings.name, count: gateway.sidebarSessions.count, isExpanded: $isExpanded,
                     style: style, icon: gateway.settings.mode == .local ? .desktop : .globe
                 ) {
                     DockIconButton(
@@ -75,7 +118,7 @@ struct GatewaySidebarRows: View {
                 .accessibilityAddTraits(.isHeader)
             }
         case .pinned:
-            sessionRows(gateway.sessions.filter(\.isPinned))
+            sessionRows(gateway.sidebarSessions.filter { $0.isPinned && profileScope.includes($0.profileID) })
         case .projects:
             projectRows
         case .session(let session):
@@ -105,13 +148,20 @@ struct GatewaySidebarRows: View {
     }
 
     private var projectRows: some View {
-        Group {
+        let projects = gateway.projects.filter { profileScope.includes($0.profileID) }
+        return Group {
             if let issue = gateway.projectsIssue {
                 statusText("\(gateway.settings.name) · \(issue)")
-            } else if gateway.projects.isEmpty, !showsGatewayBadge {
-                statusText(gateway.isRefreshing ? "Loading projects…" : "No projects on \(gateway.settings.name)")
+            } else if projects.isEmpty, !showsGatewayBadge {
+                if gateway.isRefreshing {
+                    statusText("Loading projects…")
+                } else {
+                    statusText(
+                        profileScope.profileID == nil
+                            ? "No projects on \(gateway.settings.name)" : "No projects for this bot")
+                }
             }
-            ForEach(gateway.projects) { project in projectRow(project) }
+            ForEach(projects) { project in projectRow(project) }
         }
         .dockPadding(.leading, 12)
     }
@@ -119,7 +169,7 @@ struct GatewaySidebarRows: View {
     private func projectRow(_ project: GatewayProject) -> some View {
         DisclosureGroup {
             Group {
-                let sessions = gateway.sessions(in: project)
+                let sessions = gateway.sessions(in: project).filter { gateway.sidebarBotChats.includes($0) }
                 ForEach(sessions, id: \.scopedID) { sessionRow($0) }
                 switch gateway.projectSessions[project.id] {
                 case .stale(_, let message), .failed(let message), .unavailable(let message):
@@ -175,7 +225,9 @@ struct GatewaySidebarRows: View {
             session: session, summary: nil, activeSessionID: isActive ? session.id : nil,
             activeStatus: isActive ? activeStatus : nil, attention: owningStatus, seenAt: nil, isProfileBaselined: false
         )
-        let owner = SidebarAgentGrouping.ownerBot(session, scopeProfileID: nil, bots: bots.bots)
+        let owner =
+            profileScope.profileID == nil
+            ? SidebarAgentGrouping.ownerBot(session, scopeProfileID: nil, bots: bots.bots) : nil
         return SessionNavSidebarSessionRow(
             session: session, selectedSessionID: selected ? session.id : nil, sessionStatus: status,
             style: style, repositoryName: gateway.projectName(for: session), isPinned: session.isPinned,

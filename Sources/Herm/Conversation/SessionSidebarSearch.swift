@@ -1,5 +1,27 @@
 import Foundation
 
+/// Compare roster identities only within the gateway that supplied them.
+struct SessionSidebarBotChats: Equatable, Sendable {
+    private let mainChats: Set<ProfileScopedID>
+
+    init(_ bots: [BotSummary] = []) {
+        mainChats = Set(
+            bots.compactMap { bot in
+                bot.chat.map { ProfileScopedID(profileID: $0.profileID, resourceID: $0.sessionID) }
+            })
+    }
+
+    func excludes(id: String, profileID: String?) -> Bool {
+        id == BotService.canonicalBotChatTitle
+            || mainChats.contains(.init(profileID: profileID ?? "default", resourceID: id))
+    }
+
+    func includes(_ session: HermesSession, fallbackProfileID: String? = nil) -> Bool {
+        !session.hasBotChatRoot && session.title != BotService.canonicalBotChatTitle
+            && !excludes(id: session.id, profileID: session.profileID ?? fallbackProfileID)
+    }
+}
+
 enum SessionSidebarSearch {
     struct Scope: Equatable, Sendable {
         let mainChatIDs: Set<String>
@@ -7,9 +29,11 @@ enum SessionSidebarSearch {
         let selectedBotID: String?
         let visibleBots: [BotSummary]
         var profileScopeID: String? = nil
+        var botChats = SessionSidebarBotChats()
 
         func includes(_ session: HermesSession) -> Bool {
-            guard !mainChatIDs.contains(session.id) else { return false }
+            guard !mainChatIDs.contains(session.id), botChats.includes(session, fallbackProfileID: profileScopeID)
+            else { return false }
             if showsAllProfiles || session.source != "hermes-bot" { return true }
             let bot =
                 visibleBots.first { $0.id == session.profileID }

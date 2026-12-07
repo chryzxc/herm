@@ -524,12 +524,18 @@ beside refresh in the **Recents** header to clear unread updates across the sele
 bot’s loaded Recents, including conversations under Show more. Badge calculations are
 cached independently of transcript updates; status polling pauses while the
 workspace is hidden or Hermes is disconnected.
-The sidebar stacks enabled sections for the selected bot under its bot header.
+The **Bots** and **Sessions** tabs share the gateway picker at the top of the
+sidebar. In **Sessions**, choose a gateway to narrow the bot picker and the list.
+Choose **All gateways** to browse sessions across gateways, or **All bots** to
+browse the selected gateway without a bot filter. In **All gateways**, the bot
+picker lists every visible bot under its gateway name. Changing gateways in the picker
+does not switch the open chat. The sidebar stacks enabled session sections below
+search for the current scope.
 Recents, Projects, and Automations use a 6pt gap between
 header action buttons. In the bot picker, drag a profile's handle to reorder it,
 or focus the handle and use the arrow keys. Drag it to the top or bottom edge and hold
 there to scroll through a long list's hidden profiles in the same drag. The order is saved locally across restarts without changing the
-selected profile or its conversations. Choose **All** at the top of the
+selected profile or its conversations. Choose **All bots** at the top of the
 bot picker to merge every bot's pinned and recent conversations into one list; each
 row then shows a pill with its bot's avatar and name, and opening it switches to
 that bot. The sidebar reuses its Recents and Automations groups and unread inventory while you hover, scroll, or search. Each section header stays at the top of the scrolling
@@ -719,6 +725,8 @@ unavailable items, and links to anchors or subpages retain the browser fallback.
   Covered conversation windows suspend transcript snapshot updates and Markdown prefetch until they are visible again. Hermes Agent continues the turn while the window is covered.
 
 ### Chat views
+
+Main Bot Chats appear in **Bots** only. Ordinary bot-owned conversations remain in **Sessions**.
 
 The chat sidebar has a **Search sessions** field for loaded session titles, previews,
 and project names in the selected bot scope. Results include pinned and project
@@ -1244,7 +1252,7 @@ The forward-message composer keeps the insertion point with newly typed text whe
 - A **Bots page** that lists every bot's main chat and group room, Messenger-style: avatar (animating while the bot works, with an unread-reply count), name, role pill, last message and time, newest first. Click a bot to open its main chat beside the list. The page reopens the bot you last opened there, else the default bot. Main chats live only here; the Chats page lists a bot's other sessions.
   On the same uninterrupted connection, clicking the already-open, healthy Bot Chat with the same confirmed session pointer leaves it in place. After a reconnect, the next selection reloads it. Retry and Refresh still reload it.
 - **Folders** on the Bots page group bots and group chats: use the disclosure arrow or folder header to expand or collapse, drag rows in and out (folders open under a drag, spring open when collapsed and bounce as a row lands), drag folders to reorder, and use their menu to rename or delete them. Folders are Hermes Agent Desktop's bot sections: a bot's folder is saved on its profile and syncs with Hermes Agent Desktop and other clients, while folder order, collapse state and group-chat placement stay on this Mac. The **+** menu creates a bot, a group chat or a folder; **New Bot** opens a form in the chat area with a live face preview and a model picker. If a created bot's role cannot be confirmed, retrying finishes the role rather than creating another profile. If creation itself cannot be confirmed, check the Hermes roster before starting a new request.
-- On a bot's main chat, the toolbar shows its avatar and name. On a remote gateway, the gateway badge stays beside them. **Bot settings** in the toolbar ⋯ menu opens the bot's profile editor as a tab, with a full-height scrolling form and a compact save footer.
+- On a bot's main chat, the toolbar shows its avatar and name. On a remote gateway, the gateway badge stays beside them. If the bot has no chat yet, opening it prepares an empty chat on its gateway so you can send the first message. **Bot settings** in the toolbar ⋯ menu opens the bot's profile editor as a tab, with a full-height scrolling form and a compact save footer.
 - **Bots** in the side rail's More menu manages the roster: avatar-led cards, readable activity previews, quiet model and capability details, and always-visible action menus. Selected profiles are distinct from live working status; hover the model for provider and fallback details. Manage routines in Automation.
 - Create, clone, edit, duplicate, hide, and permanently delete bots. **Delete Bot…** in More or the context menu confirms removal of the profile and its data; the default bot is protected. Deletion requires Hermes CLI support. Editable fields include avatar, title, model, `SOUL.md`, skills, toolsets, and MCP servers.
 - The bot editor keeps vertical space around model actions so Keep and Edit sit clear of the card border and dividers.
