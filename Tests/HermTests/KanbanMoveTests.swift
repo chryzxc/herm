@@ -5,6 +5,22 @@ import Testing
 
 @MainActor
 struct KanbanMoveTests {
+    @Test func newTaskKeepsItsGatewayAndRejectsAChangedProfileOrBinding() {
+        let mac = ControlCenterModel()
+        let remote = ControlCenterModel()
+        remote.projectProfileID = "work"
+        let destination = TaskComposerDestination(control: remote)
+        #expect(destination.control === remote)
+        #expect(destination.isCurrent)
+        mac.clientBindingGeneration += 1
+        #expect(destination.isCurrent)
+        remote.projectProfileID = "different"
+        #expect(!destination.isCurrent)
+        remote.projectProfileID = "work"
+        remote.clientBindingGeneration += 1
+        #expect(!destination.isCurrent)
+    }
+
     @Test func loadedHTTPBoardEnablesMovesWithoutCLICapabilities() async throws {
         let client = KanbanMoveClient()
         let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
@@ -91,10 +107,19 @@ struct KanbanMoveTests {
 
         control.moveKanbanTask(task.forCombinedBoard(id: "gateway:main:task"), to: .ready, scope: .aggregate)
         #expect(client.writes == 0)
-        control.moveKanbanTask(task, to: .ready, scope: .aggregate)
+        let source = GatewayReportSource(id: "mac", name: "Macbook", control: control)
+        let row = GatewayTaskOverview.Row(source: source, task: task)
+        #expect(row.moveTargets.contains(.ready))
+        #expect(!row.moveTargets.contains(.running))
+        row.move(to: .ready)
         try await settle(control)
         #expect(client.writes == 1)
         #expect(client.lastPath == "/api/plugins/kanban/tasks/task?board=main")
+
+        control.clientBindingGeneration += 1
+        #expect(row.moveTargets.isEmpty)
+        row.move(to: .todo)
+        #expect(client.writes == 1)
     }
 
     @Test(arguments: [true, false])

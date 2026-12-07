@@ -3491,11 +3491,14 @@ owning gateways. Project folders use the same identity colors and open-task
 counts as the single-gateway rail. Each gateway shows projects with open work
 first and folds its quiet projects independently. The same choices are in the
 compact scope menu. Selecting a project filters tasks by both project and
-gateway without leaving All gateways. Opening a task selects its owning
-gateway. Task rows show their gateway pill when multiple gateways are
-available. To plan and Sources are local-only, and the combined rail only
-offers To plan when a local gateway is available. Task creation stays scoped
-to a single gateway.
+gateway without leaving All gateways. Opening a task uses the shared Kanban
+inspector without changing the selected gateway. The Owner control uses the
+shared Bot picker, scoped to the task's gateway. The Current work row menu
+offers the same moves as the inspector, including Move to Ready when available.
+New task uses the shared composer. In All tasks and Needs you it asks which
+gateway to use, and in a project it uses the project's gateway. Task rows show
+their gateway pill when multiple gateways are available. To plan and Sources
+remain local-only.
 
 A 204pt project rail fixes Needs you and To plan at the top, above All tasks and the independently scrolling project list. At narrow widths a scope menu replaces the rail with the same ordering, with a direct Needs you action beside it.
 The shared Tasks and Kanban inspector offers **Attach to chat**, with a choice of a new
@@ -3574,7 +3577,9 @@ Parent links and park evidence come from the board-scoped task endpoint. Herm
 reads mounted rows, at most four at a time, and refreshes mounted rows before
 unmounted ones. Failed refreshes retain prior links. The outline and suggestion list
 use the full content height without a fixed status footer. The header's
-**New task** opens the full composer for a task with a description.
+**New task** opens the full composer for a parked task with an optional
+description and project. The outline row’s context menu offers available
+assignment, start, and move actions.
 
 Suggestions from the person's tools have one page, **To plan**, kept apart from
 tasks so every other view answers one question: what tasks are there. Nothing
@@ -3643,7 +3648,7 @@ direct (mentioned → review requested → assigned). **Hidden (n)** at the end 
 the section lists hidden items with **Show**. Hidden items are a local,
 per-gateway preference capped at 300.
 
-Opening Tasks verifies Kanban create and board options after binding the
+Opening Tasks verifies Kanban creation, assignment, and board options after binding the
 gateway, using a dedicated check independent of the broader capability sweep.
 The Tasks refresh action retries that check.
 If creation is unavailable, the To plan subtitle and each disabled Create
@@ -3704,8 +3709,9 @@ GitHub uses this Mac's sign-in, but project paths belong to the gateway. Herm
 reads `origin` over the gateway's `shell.exec` for remote, SSH and cloud projects;
 projects it can't read stay unmatched.
 
-The task inspector's Edit task and Attach to chat actions share the compact
-button size, including workspace scaling.
+The task inspector’s Edit task, Attach to chat, and Move to actions share
+the compact button size, including workspace scaling. The action row wraps
+on narrow inspectors.
 Attachment names open a resizable preview sheet. Markdown and text render in a
 scrolling reader; local files of other types use the native file preview. Missing
 or unsupported files show an unavailable state.

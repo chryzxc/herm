@@ -152,9 +152,21 @@ extension WorkspaceActivitySidebar {
                 if control.canStartTasksPark(task),
                     botMode.visibleBots.contains(where: { task.assignee == nil || $0.id == task.assignee })
                 {
-                    Menu(task.assignee == nil ? "Assign and start" : "Start") {
+                    DockMenu(outlined: true) {
                         ForEach(botMode.visibleBots.filter { task.assignee == nil || $0.id == task.assignee }) { bot in
-                            Button(bot.id) { control.startTasksPark(task, with: bot.id) }
+                            Button {
+                                control.startTasksPark(task, with: bot.id)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    BotMenuAvatar(bot: bot)
+                                    Text(bot.name)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(task.assignee == nil ? "Assign and start" : "Start")
+                            DockIcon(.caretDown, size: 9, color: .dockMetadataText)
                         }
                     }
                 }
@@ -401,21 +413,42 @@ extension WorkspaceActivitySidebar {
 
     // MARK: Menu
 
-    /// Everything Hermes can do to this task from here, grouped: status, edits, moves, then
+    func kanbanInspectorMoveTargets(_ task: KanbanTaskSummary) -> [KanbanLane] {
+        control.kanbanTaskMoveTargets(task, scope: selectedMode == .tasks ? .aggregate : .visible)
+    }
+
+    func moveFromTaskInspector(_ task: KanbanTaskSummary, to lane: KanbanLane) {
+        control.moveKanbanTask(task, to: lane, scope: selectedMode == .tasks ? .aggregate : .visible)
+    }
+
+    @ViewBuilder
+    func kanbanInspectorMoveMenu(_ task: KanbanTaskSummary) -> some View {
+        let moves = kanbanInspectorMoveTargets(task)
+        if !moves.isEmpty {
+            DockMenu(outlined: true) {
+                TaskMoveOptions(targets: moves) { moveFromTaskInspector(task, to: $0) }
+            } label: {
+                HStack(spacing: 5) {
+                    DockIcon(.arrowRight, size: 12, color: .dockSecondaryText)
+                    Text("Move to")
+                    DockIcon(.caretDown, size: 10, color: .dockMetadataText)
+                }
+            }
+            .fixedSize()
+        }
+    }
+
+    /// Additional actions for this task, grouped by status, edits, then
     /// utilities that never need Hermes. Copy always works, so the menu is never empty.
     @ViewBuilder
     func kanbanDetailActions(_ task: KanbanTaskSummary, detail: KanbanTaskDetail, lane: KanbanLane) -> some View {
         let hasAssignee = task.assignee != nil
-        let parked = control.isTasksPark(task)
         let scoped = selectedMode == .tasks
         let pending = control.isActionPending(control.kanbanWriteID(task))
         let status = KanbanInspectorPresentation.statusActions(for: lane)
             .filter { control.canMutateKanbanTask($0, task: task, scoped: scoped) }
         let edits = KanbanInspectorPresentation.mutationKinds(lane: lane, hasAssignee: hasAssignee)
             .filter { control.canRunKanbanMutation($0, task: task, scoped: scoped) }
-        let moves =
-            control.canMoveKanbanTasks && !parked && (!scoped || task.boardSlug?.isEmpty == false)
-            ? KanbanInspectorPresentation.moveTargets(from: task.status) : []
         let session = detail.sessionID ?? task.sessionID
 
         ForEach(status, id: \.self) { action in
@@ -434,15 +467,6 @@ extension WorkspaceActivitySidebar {
                 }
             }
             .disabled(pending)
-        }
-        if !moves.isEmpty {
-            Divider()
-            ForEach(moves) { lane in
-                Button("Move to \(TaskWorkspacePresentation.title(for: lane))", icon: .arrowRight) {
-                    control.moveKanbanTask(task, to: lane)
-                }
-                .disabled(control.isActionPending(control.kanbanMoveActionID(task)))
-            }
         }
         Divider()
         if let session, kanbanSession(session) != nil {

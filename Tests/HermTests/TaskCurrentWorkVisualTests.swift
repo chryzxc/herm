@@ -123,6 +123,13 @@ struct TaskCurrentWorkVisualTests {
         #expect(remoteRow.original.taskIdentity == card.taskIdentity)
         #expect(remoteRow.source.control === remote.control)
         #expect(remoteRow.gateway.name == "Remote")
+        local.control.globalKanbanTasks = [task("same", "Mac task", projectID: "shared")]
+        remote.control.globalKanbanTasks = [task("same", "Remote task", projectID: "shared")]
+        #expect(localRow.currentTask()?.title == "Mac task")
+        #expect(remoteRow.currentTask()?.title == "Remote task")
+        remote.control.clientBindingGeneration += 1
+        #expect(remoteRow.currentTask() == nil)
+        #expect(localRow.currentTask()?.title == "Mac task")
     }
 
     @Test func renderWideAndCompactLists() async throws {

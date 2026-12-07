@@ -12,24 +12,37 @@ enum GatewayTaskScope: Equatable {
     }
 }
 
-/// The combined list is a projection only. Opening a row hands the original task to its gateway.
+/// Combined task actions use the owning gateway without changing the page's scope.
 struct GatewayTaskOverview: View {
     let sources: [GatewayReportSource]
     let rosterSources: [BotRosterSource]
     let picker: GatewayPagePicker?
     let onOpen: (GatewayReportSource, KanbanTaskSummary) -> Void
     let onNavigate: (GatewayReportSource, TaskScope) -> Void
+    var inspector: ((Row, KanbanTaskSummary, @escaping () -> Void) -> AnyView)? = nil
     @Environment(\.dockHostVisible) private var hostVisible
     @State private var projections: [ObjectIdentifier: Projection] = [:]
     @State private var scope: GatewayTaskScope = .all
+    @State private var selectedRow: Row?
+    @State private var newTask: NewTask?
 
-    struct Row {
+    private struct NewTask: Identifiable {
+        let id: String
+        let gatewayName: String
+        let destination: TaskComposerDestination
+        let projects: [TaskProjectEntry]
+        let projectID: String?
+    }
+
+    struct Row: Identifiable {
         let source: GatewayReportSource
         let original: KanbanTaskSummary
         let gateway: GatewayPagePicker.Option
         let binding: UInt64
         var bot: BotSummary?
         var avatarImage: Data?
+        var roster: BotModeModel?
+        var id: String { scopedID }
 
         @MainActor init(source: GatewayReportSource, task: KanbanTaskSummary) {
             self.source = source
@@ -41,6 +54,23 @@ struct GatewayTaskOverview: View {
         var scopedID: String {
             // Length-prefix arbitrary IDs before combining with an opaque board/task identity.
             "\(source.id.utf8.count):\(source.id)\(original.boardSlug?.utf8.count ?? -1):\(original.boardSlug ?? "")\(original.id)"
+        }
+
+        @MainActor func currentTask() -> KanbanTaskSummary? {
+            guard binding == source.control.clientBindingGeneration else { return nil }
+            return source.control.globalKanbanTasks.first { $0.taskIdentity == original.taskIdentity }
+        }
+
+        @MainActor var moveTargets: [KanbanLane] {
+            guard let task = currentTask() else { return [] }
+            return source.control.kanbanTaskMoveTargets(task, scope: .aggregate)
+        }
+
+        @MainActor func move(to lane: KanbanLane) {
+            let control = source.control
+            guard let task = currentTask(), control.kanbanTaskMoveTargets(task, scope: .aggregate).contains(lane)
+            else { return }
+            control.moveKanbanTask(task, to: lane, scope: .aggregate)
         }
     }
 
@@ -65,6 +95,7 @@ struct GatewayTaskOverview: View {
             let lookup = KanbanBoardPresentation.makeSnapshot(tasks: [], bots: roster?.bots ?? [])
             return projection.tasks.map { task in
                 var row = Row(source: source, task: task)
+                row.roster = roster
                 row.bot = lookup.bot(for: task.assignee)
                 if let bot = row.bot { row.avatarImage = roster?.avatarImages[bot.id] }
                 return row
@@ -125,7 +156,32 @@ struct GatewayTaskOverview: View {
                     : "Couldn’t refresh \(failures.joined(separator: ", "))",
                 onRefresh: { refresh(trigger: .user) },
                 isRefreshing: pending,
-                trailing: { picker }
+                trailing: {
+                    HStack(spacing: DockSpacing.control) {
+                        picker
+                        if case .project(_, let projectID) = scope, let projectGroup {
+                            Button {
+                                openNewTask(in: projectGroup, projectID: projectID)
+                            } label: {
+                                DockIconLabel("New task", icon: .plus)
+                            }
+                            .buttonStyle(.dockPrimary)
+                        } else if !groups.isEmpty {
+                            DockMenu(primary: true) {
+                                ForEach(groups) { group in
+                                    Button(group.source.name) { openNewTask(in: group, projectID: nil) }
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    DockIconLabel("New task", icon: .plus)
+                                    DockIcon(.caretDown, size: 8)
+                                }
+                            }
+                            .help("Choose the gateway for the new task")
+                        }
+                    }
+                    .dockButtonSize(.compact)
+                }
             )
             TaskScopeLayout(rail: { sidebar }, compactPicker: { sidebar.compactPicker }) {
                 if visibleCount == 0 && (pending || !failures.isEmpty) {
@@ -150,18 +206,23 @@ struct GatewayTaskOverview: View {
                         sections: sections, selected: nil,
                         showsCurrentWork: .constant(true),
                         onSelect: { task in
-                            guard let row = byID[task.id],
-                                row.binding == row.source.control.clientBindingGeneration,
-                                let current = row.source.control.globalKanbanTasks.first(where: {
-                                    $0.taskIdentity == row.original.taskIdentity
-                                })
-                            else { return }
-                            onOpen(row.source, current)
+                            guard let row = byID[task.id], let current = row.currentTask() else { return }
+                            if inspector != nil { selectedRow = row } else { onOpen(row.source, current) }
                         },
                         gatewayRows: byID
                     )
                 }
             }
+        }
+        .sheet(item: $selectedRow) { row in
+            if let inspector {
+                inspector(row, row.original) { selectedRow = nil }
+            }
+        }
+        .sheet(item: $newTask) { request in
+            GatewayTaskComposer(
+                destination: request.destination, projects: request.projects, projectID: request.projectID,
+                gatewayName: request.gatewayName)
         }
         .onReceive(
             Publishers.MergeMany(
@@ -203,6 +264,12 @@ struct GatewayTaskOverview: View {
 
     private func refresh(trigger: ControlCenterModel.KanbanRefreshTrigger) {
         for source in sources { source.control.refreshGlobalKanban(trigger: trigger) }
+    }
+
+    private func openNewTask(in group: GatewayTaskSidebar.Group, projectID: String?) {
+        newTask = NewTask(
+            id: group.id, gatewayName: group.source.name, destination: .init(control: group.source.control),
+            projects: group.activeProjects + group.quietProjects, projectID: projectID)
     }
 }
 

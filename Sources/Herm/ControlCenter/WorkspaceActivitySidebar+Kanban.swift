@@ -789,7 +789,7 @@ extension WorkspaceActivitySidebar {
                         kanbanCopyButton(detail.id, help: "Copy task ID")
                     }
                     .dockFont(.metadata, weight: .medium)
-                    HStack(spacing: 6) {
+                    DockChipFlow(spacing: 6) {
                         if !scoped, let board, !board.isEmpty {
                             Button("Edit task", icon: .pencilSimple) { requestKanbanEdit(task) }
                                 .buttonStyle(.dockSecondary)
@@ -797,6 +797,7 @@ extension WorkspaceActivitySidebar {
                                     !control.canMoveKanbanTasks || control.isActionPending(control.kanbanWriteID(task)))
                         }
                         AttachToChatMenu(pill: true) { ChatContext(kanbanTask: task) }
+                        kanbanInspectorMoveMenu(task)
                     }
                 }
                 Spacer(minLength: 8)
@@ -812,7 +813,7 @@ extension WorkspaceActivitySidebar {
                     .help("Task actions")
                     .accessibilityLabel("Task actions")
                     Button {
-                        selectedKanbanTask = nil
+                        if inspectedGatewayTask != nil { onClose() } else { selectedKanbanTask = nil }
                     } label: {
                         kanbanDetailHeaderIcon(.x)
                     }

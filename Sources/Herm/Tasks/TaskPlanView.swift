@@ -39,6 +39,8 @@ struct TaskPlanView: View {
     var onComplete: ((KanbanTaskSummary) -> Void)?
     let onCreate: (String, String?, KanbanTaskIdentity?, String?, String) async -> Bool
     let onDemand: (KanbanTaskSummary, Bool) -> Void
+    var moveTargets: (KanbanTaskSummary) -> [KanbanLane] = { _ in [] }
+    var onMove: (KanbanTaskSummary, KanbanLane) -> Void = { _, _ in }
     @State private var retry = TaskCreateRetry()
     /// Shown above the outline in the same scroll, such as Inbox's Needs you heading.
     var header: AnyView?
@@ -197,7 +199,7 @@ struct TaskPlanView: View {
                         sectionID: section.id, projectID: section.projectID ?? line.task.projectID,
                         chainID: chain.id, anchorLineID: line.id, depth: line.depth + 1))
             },
-            gatewayBadge: gatewayBadge
+            gatewayBadge: gatewayBadge, moveTargets: moveTargets(line.task), onMove: onMove
         )
         .equatable()
         .id(line.id)
@@ -465,6 +467,8 @@ struct TaskPlanLineRow: View, Equatable {
     let onToggle: () -> Void
     let onAddAfter: () -> Void
     var gatewayBadge: GatewayPagePicker.Option?
+    var moveTargets: [KanbanLane] = []
+    var onMove: (KanbanTaskSummary, KanbanLane) -> Void = { _, _ in }
 
     @State private var isHovered = false
     @State private var isCompact = false
@@ -476,6 +480,7 @@ struct TaskPlanLineRow: View, Equatable {
             && lhs.assignableBots == rhs.assignableBots && lhs.isSelected == rhs.isSelected
             && lhs.canAddAfter == rhs.canAddAfter && lhs.isParked == rhs.isParked
             && (lhs.onComplete == nil) == (rhs.onComplete == nil) && lhs.gatewayBadge == rhs.gatewayBadge
+            && lhs.moveTargets == rhs.moveTargets
     }
 
     private var task: KanbanTaskSummary { line.task }
@@ -508,8 +513,16 @@ struct TaskPlanLineRow: View, Equatable {
             allowsInvert: false
         )
         .onHover { isHovered = $0 }
-        .contextMenu {
+        .dockContextMenu {
             Button("Details", icon: .fileText) { onSelect(task) }
+            if !line.isDone, !assignableBots.isEmpty {
+                DockMenu(assignmentTitle) { assignmentOptions }
+            }
+            if !moveTargets.isEmpty {
+                DockMenu("Move to", icon: .arrowRight) {
+                    TaskMoveOptions(targets: moveTargets, showsVerb: false) { onMove(task, $0) }
+                }
+            }
             if canAddAfter { Button("Add a step after this", icon: .plus) { onAddAfter() } }
             AttachToChatMenu { ChatContext(kanbanTask: task) }
             Divider()
@@ -671,7 +684,7 @@ struct TaskPlanLineRow: View, Equatable {
                 }
             }
             assigneeControl
-                .frame(width: 124, alignment: .leading)
+                .frame(width: isCompact ? 124 : 144, alignment: .leading)
             TaskPriorityBars(priority: task.priority)
         }
     }
@@ -682,38 +695,8 @@ struct TaskPlanLineRow: View, Equatable {
                 .help(task.assignee.map { "Assigned to \($0)" } ?? "Not assigned to a Bot")
         } else {
             DockMenu {
-                if assignableBots.isEmpty {
-                    DockMenuSection("Assignment unavailable") {
-                        Text(
-                            isParked
-                                ? "Starting this task is unavailable right now." : "No Bots can be assigned right now."
-                        )
-                        .dockFont(.metadata)
-                        .foregroundStyle(Color.dockMetadataText)
-                        .dockPadding(.horizontal, 8)
-                        .dockPadding(.vertical, 4)
-                    }
-                }
-                ForEach(assignableBots) { candidate in
-                    Button {
-                        onAssign(task, candidate.id)
-                    } label: {
-                        HStack(spacing: 8) {
-                            BotMenuAvatar(bot: candidate)
-                            Text(
-                                isParked
-                                    ? (task.assignee == nil ? "Assign and start: \(candidate.name)" : "Start")
-                                    : candidate.name)
-                        }
-                    }
-                    .disabled(
-                        isParked ? task.assignee != nil && task.assignee != candidate.id : task.assignee == candidate.id
-                    )
-                }
-                if !assignableBots.isEmpty, !isParked, let assignee = task.assignee, !assignee.isEmpty {
-                    Divider()
-                    Button("Unassign") { onAssign(task, nil) }
-                }
+                TaskAssignmentOptions(
+                    task: task, bots: assignableBots, isParked: isParked, showsGuidance: true, onAssign: onAssign)
             } label: {
                 HStack(spacing: 4) {
                     assigneeLabel
@@ -724,6 +707,15 @@ struct TaskPlanLineRow: View, Equatable {
             .fixedSize(horizontal: false, vertical: true)
             .help(task.assignee.map { "Assigned to \($0). Click to change." } ?? "Assign a Bot to work on this")
         }
+    }
+
+    private var assignmentTitle: String {
+        if isParked { return task.assignee == nil ? "Assign and start" : "Start" }
+        return task.assignee == nil ? "Assign" : "Reassign"
+    }
+
+    private var assignmentOptions: some View {
+        TaskAssignmentOptions(task: task, bots: assignableBots, isParked: isParked, onAssign: onAssign)
     }
 
     private var assigneeLabel: some View {
@@ -797,6 +789,74 @@ extension TaskSourceStatus.Category {
         case .review: KanbanLane.review.color
         case .blocked: KanbanLane.blocked.color
         case .done: KanbanLane.done.color
+        }
+    }
+}
+
+struct TaskMoveOptions: View {
+    let targets: [KanbanLane]
+    var showsVerb = true
+    let onMove: (KanbanLane) -> Void
+
+    var body: some View {
+        ForEach(targets) { lane in
+            let title = TaskWorkspacePresentation.title(for: lane)
+            Button(showsVerb ? "Move to \(title)" : title, icon: .arrowRight) { onMove(lane) }
+        }
+    }
+}
+
+/// The shared Bot choices in the outline, context menu, and combined task list.
+struct TaskAssignmentOptions: View {
+    let task: KanbanTaskSummary
+    let bots: [BotSummary]
+    let isParked: Bool
+    var showsGuidance = false
+    let onAssign: (KanbanTaskSummary, String?) -> Void
+
+    @ViewBuilder var body: some View {
+        if showsGuidance {
+            if bots.isEmpty {
+                DockMenuSection("Assignment unavailable") {
+                    Text(
+                        isParked
+                            ? "Starting this task is unavailable right now." : "No Bots can be assigned right now."
+                    )
+                    .dockFont(.metadata)
+                    .foregroundStyle(Color.dockMetadataText)
+                    .dockPadding(.horizontal, 8)
+                    .dockPadding(.vertical, 4)
+                }
+            }
+            if isParked, !bots.isEmpty {
+                DockMenuSection("Start task") {
+                    Text("The Bot starts when the task is ready.")
+                        .dockFont(.metadata)
+                        .foregroundStyle(Color.dockMetadataText)
+                        .dockPadding(.horizontal, 8)
+                }
+            }
+        }
+        ForEach(bots) { candidate in
+            Button {
+                onAssign(task, candidate.id)
+            } label: {
+                HStack(spacing: 8) {
+                    BotMenuAvatar(bot: candidate)
+                    Text(
+                        isParked
+                            ? (task.assignee == nil
+                                ? "Assign and start: \(candidate.name)" : "Start: \(candidate.name)")
+                            : candidate.name)
+                }
+            }
+            .disabled(
+                isParked ? task.assignee != nil && task.assignee != candidate.id : task.assignee == candidate.id
+            )
+        }
+        if !bots.isEmpty, !isParked, let assignee = task.assignee, !assignee.isEmpty {
+            Divider()
+            Button("Unassign") { onAssign(task, nil) }
         }
     }
 }

@@ -55,6 +55,9 @@ struct WorkspaceActivitySidebar: View {
     let combinedTasks: Bool
     let onOpenGatewayTask: (GatewayReportSource, KanbanTaskSummary) -> Void
     let onOpenGatewayTaskScope: (GatewayReportSource, TaskScope) -> Void
+    let gatewayTaskInspector: ((GatewayTaskOverview.Row, KanbanTaskSummary, @escaping () -> Void) -> AnyView)?
+    let inspectedGatewayTask: KanbanTaskSummary?
+    let inspectedGatewayBinding: UInt64?
     @State private var reportGatewayIDs: [ControlTab: String] = [:]
     var reportGatewayID: String? {
         get { reportGatewayIDs[selectedMode] }
@@ -288,7 +291,10 @@ struct WorkspaceActivitySidebar: View {
         combinedKanban: Bool = false,
         combinedTasks: Bool = false,
         onOpenGatewayTask: @escaping (GatewayReportSource, KanbanTaskSummary) -> Void = { _, _ in },
-        onOpenGatewayTaskScope: @escaping (GatewayReportSource, TaskScope) -> Void = { _, _ in }
+        onOpenGatewayTaskScope: @escaping (GatewayReportSource, TaskScope) -> Void = { _, _ in },
+        gatewayTaskInspector: ((GatewayTaskOverview.Row, KanbanTaskSummary, @escaping () -> Void) -> AnyView)? = nil,
+        inspectedGatewayTask: KanbanTaskSummary? = nil,
+        inspectedGatewayBinding: UInt64? = nil
     ) {
         let gateway = model.gatewaySettings
         _taskSources = StateObject(wrappedValue: control.taskSuggestionSources)
@@ -326,6 +332,9 @@ struct WorkspaceActivitySidebar: View {
         self.combinedTasks = combinedTasks
         self.onOpenGatewayTask = onOpenGatewayTask
         self.onOpenGatewayTaskScope = onOpenGatewayTaskScope
+        self.gatewayTaskInspector = gatewayTaskInspector
+        self.inspectedGatewayTask = inspectedGatewayTask
+        self.inspectedGatewayBinding = inspectedGatewayBinding
         self.showsHeader = showsHeader
         self.showsModePicker = showsModePicker
         self.agentUpdateService = agentUpdateService
@@ -353,9 +362,35 @@ struct WorkspaceActivitySidebar: View {
     @State private var activityRevision = 0
     @State var sidebarVisibilityID = UUID()
 
-    var body: some View {
+    @ViewBuilder var body: some View {
         let _ = activityRevision
-        return workspaceDialogs(sessionDialogs(schedulerAndBoardDialogs(sidebarPresentation)))
+        if let task = inspectedGatewayTask,
+            inspectedGatewayBinding == control.clientBindingGeneration,
+            let current = control.globalKanbanTasks.first(where: { $0.taskIdentity == task.taskIdentity })
+        {
+            workspaceDialogs(
+                sessionDialogs(
+                    schedulerAndBoardDialogs(
+                        kanbanDetailPanel(
+                            current,
+                            presentation: KanbanBoardPresentation.makeSnapshot(
+                                tasks: [], bots: botMode.bots, visibleBots: botMode.visibleBots)
+                        )
+                        .task(id: task.taskIdentity) {
+                            control.refreshTaskCreationCapabilities()
+                            selectKanbanTask(current)
+                        }
+                    )))
+        } else if inspectedGatewayTask != nil {
+            VStack(spacing: 12) {
+                DockEmptyState(
+                    title: "Task unavailable", detail: "Refresh Tasks and reopen the task.", icon: .listChecks)
+                Button("Close", action: onClose).buttonStyle(.dockSecondary)
+            }
+            .dockPadding(16)
+        } else {
+            workspaceDialogs(sessionDialogs(schedulerAndBoardDialogs(sidebarPresentation)))
+        }
     }
 
     private var sidebarPresentation: some View {

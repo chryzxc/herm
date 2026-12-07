@@ -1,6 +1,68 @@
 import AppKit
 import SwiftUI
 
+/// Resolve the live task on the owning gateway, even if the list changed while the menu was open.
+private struct GatewayTaskMoveOptions: View {
+    let row: GatewayTaskOverview.Row
+    @ObservedObject var control: ControlCenterModel
+
+    var body: some View {
+        TaskLinksReader(store: control.taskLinks) { _ in
+            TaskMoveOptions(targets: row.moveTargets, onMove: row.move)
+        }
+    }
+}
+
+/// Only the open owner menu observes its gateway and roster.
+private struct GatewayTaskOwnerOptions: View {
+    let row: GatewayTaskOverview.Row
+    @ObservedObject var control: ControlCenterModel
+    @ObservedObject var roster: BotModeModel
+    @ObservedObject private var links: TaskLinkStore
+
+    init(row: GatewayTaskOverview.Row, control: ControlCenterModel, roster: BotModeModel) {
+        self.row = row
+        self.control = control
+        self.roster = roster
+        _links = ObservedObject(wrappedValue: control.taskLinks)
+    }
+
+    var body: some View {
+        Group {
+            if let task = row.currentTask() {
+                let parked = control.isTasksPark(task)
+                let canAssign =
+                    !control.isActionPending(control.kanbanWriteID(task))
+                    && (parked ? control.canStartTasksPark(task) : control.canAssignKanbanTask(task, scoped: true))
+                let bots =
+                    canAssign
+                    ? roster.visibleBots.filter { !parked || task.assignee == nil || $0.id == task.assignee } : []
+                TaskAssignmentOptions(task: task, bots: bots, isParked: parked, showsGuidance: true) { _, bot in
+                    guard let current = row.currentTask(), control.isTasksPark(current) == parked else { return }
+                    if parked, let bot {
+                        control.startTasksPark(current, with: bot)
+                    } else {
+                        control.assignKanbanTask(current, to: bot, scoped: true)
+                    }
+                }
+            } else {
+                TaskAssignmentOptions(task: row.original, bots: [], isParked: false, showsGuidance: true) { _, _ in }
+            }
+        }
+        .onAppear {
+            control.refreshTaskCreationCapabilities()
+            if let task = row.currentTask(), ControlCenterModel.tasksParkCandidate(task) {
+                control.demandTasksDetail(task, mounted: true)
+            }
+        }
+        .onDisappear {
+            if row.binding == control.clientBindingGeneration {
+                control.demandTasksDetail(row.original, mounted: false)
+            }
+        }
+    }
+}
+
 struct TaskViewModePicker: View {
     @Binding var showsCurrentWork: Bool
 
@@ -22,6 +84,8 @@ struct TaskCurrentWorkView: View {
     var avatarImages: [String: Data] = [:]
     var gatewayRows: [String: GatewayTaskOverview.Row]? = nil
     var gatewayBadge: GatewayPagePicker.Option?
+    var moveTargets: ((KanbanTaskSummary) -> [KanbanLane])? = nil
+    var onMove: (KanbanTaskSummary, KanbanLane) -> Void = { _, _ in }
     @State private var foldOverrides: [KanbanLane: Bool] = [:]
     @State private var filter = TaskWorkFilter()
     @AppStorage("herm.tasks.currentWork.filterPins.v1") private var pinData = Data()
@@ -30,6 +94,7 @@ struct TaskCurrentWorkView: View {
 
     private var ownerWidth: CGFloat { 112 * scale }
     private var updatedWidth: CGFloat { 124 * scale }
+    private var showsTaskActions: Bool { gatewayRows != nil || moveTargets != nil }
 
     private var pins: [TaskWorkFilter] {
         (try? JSONDecoder().decode([TaskWorkFilter].self, from: pinData)) ?? []
@@ -205,6 +270,7 @@ struct TaskCurrentWorkView: View {
             Text("Task").frame(maxWidth: .infinity, alignment: .leading)
             Text("Owner").frame(width: ownerWidth, alignment: .leading)
             if showUpdated { Text("Updated").frame(width: updatedWidth, alignment: .trailing) }
+            if showsTaskActions { Color.clear.frame(width: 22).accessibilityHidden(true) }
         }
         .dockFont(.metadata)
         .foregroundStyle(Color.dockMetadataText)
@@ -249,35 +315,41 @@ struct TaskCurrentWorkView: View {
     ) -> some View {
         let isSelected = selected == task.taskIdentity
         let shape = DockThemeShape(cornerRadius: DockControlMetrics.cornerRadius)
-        return Button {
-            onSelect(task)
-        } label: {
+        return Group {
             let layout =
                 wide
                 ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
                 : AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             layout {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: task.title)
-                        .dockFont(.body, weight: .medium)
-                        .foregroundStyle(Color.dockPrimaryText)
-                        .lineLimit(2)
-                    activity(task, lane: lane)
-                    if let option = gatewayRows?[task.id]?.gateway ?? gatewayBadge {
-                        GatewaySessionPill(name: option.name, isLocal: option.isLocal)
+                Button {
+                    onSelect(task)
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: task.title)
+                            .dockFont(.body, weight: .medium)
+                            .foregroundStyle(Color.dockPrimaryText)
+                            .lineLimit(2)
+                        activity(task, lane: lane)
+                        if let option = gatewayRows?[task.id]?.gateway ?? gatewayBadge {
+                            GatewaySessionPill(name: option.name, isLocal: option.isLocal)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .buttonStyle(.dockHover)
                 if wide {
                     owner(task, bot: bot).frame(width: ownerWidth, alignment: .leading)
                     if showUpdated {
                         updated(task).frame(width: updatedWidth, alignment: .trailing)
                     }
+                    taskActions(task)
                 } else {
                     HStack(spacing: 8) {
                         owner(task, bot: bot)
                         Spacer(minLength: 4)
                         updated(task)
+                        taskActions(task)
                     }
                 }
             }
@@ -286,7 +358,6 @@ struct TaskCurrentWorkView: View {
             .frame(minHeight: DockControlMetrics.denseRowHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.dockHover)
         .dockSelectionBackground(
             shape, active: isSelected, fill: DockThemePalette(theme: theme).selectedFill, allowsInvert: false,
             theme: theme
@@ -301,20 +372,57 @@ struct TaskCurrentWorkView: View {
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .help(gatewayRows?[task.id]?.original.id ?? task.id)
-        .contextMenu {
-            Button("Copy task ID", icon: .copy) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(gatewayRows?[task.id]?.original.id ?? task.id, forType: .string)
+        .dockContextMenu { taskActionOptions(task) }
+    }
+
+    @ViewBuilder private func taskActions(_ task: KanbanTaskSummary) -> some View {
+        if showsTaskActions {
+            DockMenu {
+                taskActionOptions(task)
+            } label: {
+                DockIcon(.dotsThree, size: 15, color: .dockSecondaryText)
+                    .frame(width: 22)
             }
+            .help("Task actions")
+            .accessibilityLabel("Actions for \(task.title)")
         }
     }
 
-    private func owner(_ task: KanbanTaskSummary, bot: BotSummary?) -> some View {
-        ownerLabel(task.assignee ?? "Unassigned", bot: bot, image: gatewayRows?[task.id]?.avatarImage)
+    @ViewBuilder private func taskActionOptions(_ task: KanbanTaskSummary) -> some View {
+        Button("Details", icon: .fileText) { onSelect(task) }
+        if let row = gatewayRows?[task.id] {
+            GatewayTaskMoveOptions(row: row, control: row.source.control)
+        } else if let moveTargets {
+            TaskMoveOptions(targets: moveTargets(task)) { onMove(task, $0) }
+        }
+        Divider()
+        Button("Copy task ID", icon: .copy) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(gatewayRows?[task.id]?.original.id ?? task.id, forType: .string)
+        }
+    }
+
+    @ViewBuilder private func owner(_ task: KanbanTaskSummary, bot: BotSummary?) -> some View {
+        let label = ownerLabel(task.assignee ?? "Unassigned", bot: bot, image: gatewayRows?[task.id]?.avatarImage)
             .dockFont(.metadata)
             .foregroundStyle(task.assignee == nil ? Color.dockMetadataText : Color.dockSecondaryText)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Owner: \(bot?.name ?? task.assignee ?? "Unassigned")")
+        if let row = gatewayRows?[task.id], let roster = row.roster,
+            KanbanBoardPresentation.lane(for: task.status) != .done
+        {
+            DockMenu {
+                GatewayTaskOwnerOptions(row: row, control: row.source.control, roster: roster)
+            } label: {
+                HStack(spacing: 4) {
+                    label
+                    DockIcon(.caretDown, size: 8, color: .dockMetadataText).accessibilityHidden(true)
+                }
+            }
+            .help(task.assignee == nil ? "Assign a Bot" : "Reassign this task")
+        } else {
+            label
+        }
     }
 
     private func ownerLabel(_ fallback: String, bot: BotSummary?, image: Data? = nil) -> some View {

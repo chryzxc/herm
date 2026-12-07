@@ -1574,6 +1574,17 @@ extension ControlCenterModel {
 
     /// Drag-to-move for Triage/Todo/Ready. Keep the current card in place until
     /// Hermes accepts the transition, then refresh the authoritative board.
+    func kanbanTaskMoveTargets(_ task: KanbanTaskSummary, scope: KanbanRefreshScope) -> [KanbanLane] {
+        guard !isTasksPark(task), !isActionPending(kanbanMoveActionID(task)) else { return [] }
+        if scope.isAggregate {
+            guard task.boardSlug?.isEmpty == false, Self.kanbanMoveReady(refreshState(for: "kanban.global"))
+            else { return [] }
+        } else if !canMoveKanbanTasks {
+            return []
+        }
+        return KanbanInspectorPresentation.moveTargets(from: task.status)
+    }
+
     func moveKanbanTask(_ task: KanbanTaskSummary, to lane: KanbanLane, scope: KanbanRefreshScope = .visible) {
         let board = scope.isAggregate ? task.boardSlug : task.boardSlug ?? selectedKanbanBoardSlug
         let ready =

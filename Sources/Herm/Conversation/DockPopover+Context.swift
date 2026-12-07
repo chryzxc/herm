@@ -675,14 +675,8 @@ extension DockPopover {
             combinedKanban: combinedKanban,
             combinedTasks: combinedTasks,
             onOpenGatewayTask: { source, task in
-                if combinedTasks {
-                    taskGatewayInitialScope = .all
-                    taskGatewayID = source.id
-                    source.control.requestedKanbanTask = task
-                } else {
-                    groupedGatewayID = source.id
-                    source.control.revealKanbanTask(task)
-                }
+                groupedGatewayID = source.id
+                source.control.revealKanbanTask(task)
             },
             onOpenGatewayTaskScope: { source, scope in
                 guard !scope.isToPlan || source.control.usesMacSources,
@@ -691,6 +685,9 @@ extension DockPopover {
                 panelPresentation.needsYouVisit = nil
                 taskGatewayInitialScope = scope
                 taskGatewayID = source.id
+            },
+            gatewayTaskInspector: { row, task, close in
+                gatewayTaskDetails(row, task: task, close: close)
             }
         )
         .id(KanbanSurfaceIdentity(model: ObjectIdentifier(gateway?.control ?? controlCenter), combined: combinedKanban))
@@ -699,6 +696,34 @@ extension DockPopover {
         .transformEnvironment(\.chatContextRouter) {
             if let gateway { $0 = chatContextRouter.scope(to: gateway, model: gateway.activeConversation) }
         }
+    }
+
+    private func gatewayTaskDetails(
+        _ row: GatewayTaskOverview.Row, task: KanbanTaskSummary, close: @escaping () -> Void
+    ) -> AnyView {
+        let gateway = gatewayWorkspaces.workspace(row.source.id)
+        let control = gateway?.control ?? controlCenter
+        guard control === row.source.control, row.binding == control.clientBindingGeneration else {
+            return AnyView(
+                DockEmptyState(
+                    title: "Task unavailable", detail: "Its gateway changed. Reopen the task to try again.",
+                    icon: .listChecks
+                ).frame(width: 440, height: 140))
+        }
+        return AnyView(
+            WorkspaceActivitySidebar(
+                model: gateway?.model ?? workspaceModel, botMode: gateway?.bots ?? botMode,
+                store: gateway?.workspaceStore ?? workspaceStore, control: control, workflow: developerWorkflow,
+                dockThemeStore: dockThemeStore, onClose: close, showsHeader: false, showsModePicker: false,
+                initialMode: .tasks, agentUpdateService: agentUpdateService, inspectedGatewayTask: task,
+                inspectedGatewayBinding: row.binding
+            )
+            .environment(\.openGitHubItem, openGitHubReference)
+            .transformEnvironment(\.chatContextRouter) {
+                if let gateway { $0 = chatContextRouter.scope(to: gateway, model: gateway.activeConversation) }
+            }
+            .frame(idealWidth: 540, minHeight: 360, idealHeight: 600)
+        )
     }
 
     private func openScopedSession(

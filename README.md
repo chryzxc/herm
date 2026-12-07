@@ -1298,10 +1298,13 @@ show where it will land. Quiet projects reorder within their group, and **All ta
 stays at the top of the project list. The plan outline follows that order. Herm remembers it for each gateway and profile.
 Pinned rail icons can show activity at a glance. GitHub counts updated pull requests, Tasks marks work that needs you, and Kanban marks running tasks.
 Type `@` in the inline task editor to pick a Bot, or click **Assign** on an existing task to open its assignment popover.
+Tasks checks the gateway’s assignment support when it opens and when you refresh.
+Right-click an outline task to see its available assignment, start, and move actions.
+The task inspector also puts **Move to** beside **Attach to chat**.
 
 Tasks suggests work from your tools where you already look, and nothing becomes a task until you choose it:
 
-- **Task gateways:** **All gateways** keeps the Tasks sidebar, groups projects by gateway, and shows the owning gateway on each task. Select a project folder to filter the list without leaving **All gateways**. Project folders keep their colors and open-task counts, and quiet projects are collapsed by default. Opening a task takes you to its owning gateway. **To plan** and **Sources** are available only for the local gateway.
+- **Task gateways:** **All gateways** keeps the Tasks sidebar, groups projects by gateway, and shows the owning gateway on each task. Select a project folder to filter the list without leaving **All gateways**. Project folders keep their colors and open-task counts, and quiet projects are collapsed by default. Open a task or use its **Owner** control without leaving **All gateways**. The picker shows Bots from that task’s gateway. The row’s actions menu offers **Move to Ready** when available. **New task** uses the selected project’s gateway or lets you choose one. **To plan** and **Sources** are available only for the local gateway.
 - **GitHub:** Herm reads open issues and pull requests that are assigned to you, request your review, or mention you.
   - **To plan** in the Tasks sidebar is the one place for items that aren't tasks yet, grouped by project: everything for your projects' repositories (recent mentions and unassigned issues others opened, organisation repositories included), plus what was asked of you anywhere else. A dot on To plan means new items arrived since you last looked.
   - Click a suggestion’s title to open its GitHub issue or pull request in Herm without planning it. The row’s **More** menu offers **Open on GitHub**.
