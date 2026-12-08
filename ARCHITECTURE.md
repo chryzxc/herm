@@ -274,6 +274,7 @@ gateways. Project scope and connection generations reject superseded results.
 
 ## Contracts
 
+- Local mode discovers the running gateway through `hermes gateway attach` and verifies the profile, instance, and session capabilities before publishing a connection. One ticket process per connection supplies fresh, purpose-scoped grants without restarting Python for each native HTTP request. Only explicit absence or a supported compatibility result permits the managed loopback backend on first connect.
 - TUI Gateway JSON-RPC: `session.create`, `prompt.submit`, `session.interrupt`, `approval.respond`, `clarify.respond`, streamed message events, `profiles.*`, `projects.tree`, `cron.manage`, `voice.*`, attachment RPCs.
 - Hermes CLI via `shell.exec`: `hermes kanban ...` (per-call `--board` scope), `hermes cron ...`, `hermes update`, `hermes mcp ...` — every command built as quoted words in `HermesCLIAdapter`.
 - User-state helpers: `~/.hermes/scripts/kanban-attribute-session.sh` (session attribution without engine patches).
@@ -285,7 +286,7 @@ No databases. `WorkspaceStore` persists preferences/display state; transcripts a
 ## Test map
 
 - `Tests/HermTests/` — one suite per subsystem (`HermesCLIAdapterTests`, `CommandCenterModelsTests`, `DirectBotRoutingTests`, `SessionConversationIsolationTests`, `OfficePreviewSimulationTests`, ...). Run: `swift test`; focused: `swift test --filter <Suite>`.
-- `HERM_WORKSPACE_PROFILE=1 swift test --jobs 2 --no-parallel --filter productionWorkspaceScrollUnderLoad` replays loaded scrolling and history paging with 3,500 sidebar sessions, 1,200 synthetic transcript rows, and four streaming sessions across two rendered chat windows. Replies contain tables, code, links, and inline bot avatars. Add `HERM_WORKSPACE_PROFILE_PLAIN_MENTIONS=1` to leave the bot handles plain or `HERM_WORKSPACE_PROFILE_PLAIN_TEXT=1` to use same-size plain text in the foreground long replies. The replay reports main-thread work, Markdown measurements, and paging counts without accessing saved chat content.
+- `HERM_WORKSPACE_PROFILE=1 swift test --jobs 1 --no-parallel --filter productionWorkspaceScrollUnderLoad` replays loaded scrolling and history paging with 3,500 sidebar sessions, 2,200 synthetic transcript rows, and four streaming sessions across two rendered chat windows. Replies contain tables, code, links, and inline bot avatars. Add `HERM_WORKSPACE_PROFILE_PLAIN_MENTIONS=1` to leave the bot handles plain or `HERM_WORKSPACE_PROFILE_PLAIN_TEXT=1` to use same-size plain text in the foreground long replies. The replay reports main-thread work, Markdown measurements, and paging counts without accessing saved chat content.
 
 ## Invariants
 

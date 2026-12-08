@@ -2301,7 +2301,7 @@ on demand. Keep its disclosure available during search and match archived rows
 against the same query. Loading and incomplete notices stay inside their sections.
 Pointer and search updates reuse the sidebar’s session inventory for unread badges.
 Recents and Automations reuse sections prepared when the session inventory changes.
-Pinned rows and status marks also come from that projection. Unread-count reads
+Pinned rows and status marks also come from that projection. A pinned conversation remains visible in Recents as well as Pinned. Unread-count reads
 pause while the Chats list is collapsed or covered.
 Background activity groups and sorts rows off the main thread. Initial rows and
 selection changes appear immediately.
@@ -2532,9 +2532,15 @@ Gateway settings put Connections above the single editor. Rows separate the
 connection’s role and transport from its current status, including inactive
 connections and a main gateway that has been saved for restart. Add gateway
 opens the editor for a Remote URL, SSH, or Hermes Cloud connection. Save and
-connect preserves the current main gateway. Test connection and Save changes
+connect registers a new gateway in Hermes Agent before saving or opening it
+in Herm. A failed registration leaves the editor open without a client-only
+connection. This preserves the current main gateway. Test connection and Save changes
 stay with the editor. Manage gateway holds Enable or Disable, Make main, and
 Remove separately from editing. Saving an inactive connection leaves it inactive.
+For a saved SSH connection, Manage gateway offers Register with Hermes Agent.
+This saves the entry in the local Agent's Webapp registry without changing the
+primary gateway or starting, stopping, or replacing either SSH connection.
+Report the Agent's availability and registration result in the editor status slot.
 The Mac messaging-service panel runs only when a local gateway is enabled.
 Saved additional connections open on every launch, and Chats displays the
 connection state under the saved name. Use Local and keep this gateway converts
@@ -2916,6 +2922,8 @@ separate close target; compact tabs retain Close in the context menu. Native tra
 areas provide hover feedback without changing the tab footprint.
 The drag preview captures the complete rendered tab, including its background and close action.
 Deleting a saved conversation also closes its profile-scoped local terminals.
+Only the selected browser or terminal tab lays out its native view. Switching
+tabs retains the live page or shell in its workspace, including terminal scrollback.
 In the floating panel, the inspector tab row shares the adjacent chat header's canvas;
 the window presentation retains the shared title-row chrome.
 
@@ -3929,7 +3937,12 @@ workers, so main-chat work never appears there. Main chats themselves are
 hidden from Chats Recents, Chats search, and the rail Chats badge; they open
 only from the Bots page.
 
-The side rail’s Bots shortcut opens the bot chats page. The vertical ellipsis
+Bot rail hover cards show a compact owning-gateway pill when multiple gateways
+are registered, including when the rail is filtered to one gateway. In All gateways, a small desktop or globe badge beside each avatar identifies
+the gateway type. Selecting a bot filters conversations while keeping the rail on All gateways. Choose All gateways again to clear the bot filter.
+
+The side rail’s Bots shortcut uses the Phosphor robot without the mouth in both
+rail states and opens the bot chats page. The vertical ellipsis
 and right-click open the same bot row menu. Conversation and folder actions
 appear alongside **Edit Profile…** and, for non-default profiles, **Delete Bot…**.
 Edit opens the shared profile editor.
@@ -3958,9 +3971,11 @@ The composer’s bot picker shows display names while retaining
 canonical profile IDs for selection and delivery.
 When more than one gateway serves bots, the same picker labels each bot with its
 gateway and keeps same-handle bots distinct. Pick the bot to address another
-gateway explicitly. The composer shows the destination before sending and links
-to its canonical Bot Chat after the gateway accepts the request. Replies on
-another gateway live in that chat. The cross-gateway request carries only the
+gateway explicitly. The composer shows the destination before sending. After
+acceptance, the originating conversation shows the request, its destination,
+and an Open Bot Chat link. With no open conversation, the composer holds the
+confirmation instead. Replies on another gateway live in that Bot Chat, and
+the receipt does not claim the Bot finished. The cross-gateway request carries only the
 typed text, not the originating transcript, attachments, or quotes.
 
 Recognized bot mentions show their pill and body inside the sent bubble on the
@@ -4020,10 +4035,12 @@ restores the saved choices. Both generated
 variants are recognized as live Herm Faces. Fill Missing saves avatars for bots
 without one. Regenerate All confirms before replacing all avatars, including uploads.
 The ellipsis shows progress while the operation runs. Bots without uploaded art draw a seeded face (`HermFace.swift`)
-in a 100-unit box. The profile ID picks one of six rounded silhouettes, ten hue
+in a 100-unit box. The profile ID picks one of nine rounded silhouettes, including a
+capsule, a soft triangle, and a rounded hexagon, plus ten hue
 palettes, four eye styles, and a resting lean. In Edit Profile, the Herm Face
 accessory picker previews None, Beret, Round glasses, Bow tie, Headphones,
-Beanie, Sunglasses, or Scarf. Adding choices does not change seeded defaults.
+Beanie, Sunglasses, or Scarf. All accessories use black with neutral shading
+across skins. Adding choices does not change seeded defaults.
 Save Changes stores the choice in the profile’s roster metadata. The Name field
 sets the display name in Herm without changing the Hermes profile ID or existing
 chats. The centered avatar and accessory preview is the first control in Identity.
@@ -4031,9 +4048,11 @@ Typing a name reshapes the live Herm Face preview. Saving uses the same seed in
 the conversation list and notch. Clearing the field restores the Hermes name and
 original face seed. A custom
 image keeps its existing artwork and hides the Herm Face accessory picker.
-Live faces squash and stretch at the base, and accessories follow with a
-smaller, slightly delayed movement. The preview crossfades and scales when its
-choice changes. Reduce Motion suppresses both effects. Office uses the same
+Live faces squash and stretch at the base. On the shared face clock, berets
+rock, beanie poms rebound, round glasses nudge up, shades dip and catch light,
+bow ties flutter, headphone pads pulse, and scarf tails swing. The preview
+crossfades and scales when its choice changes. Reduce Motion suppresses these
+effects. Office uses the same
 body silhouette and palette. Live full-color faces use an approved fill
 from the seeded face palette. The notch status and preview resolve the same gateway-owned
 bot and avatar bytes as the conversation list. Each `BotMood` maps to something Hermes or
@@ -4047,8 +4066,8 @@ and waves for activity; warning, destructive, success and metadata badges for
 outcomes. Badge glyphs drop below 24pt. Live face canvases observe the shared theme store and redraw on skin changes;
 gallery faces retain their explicit preview skin. Skins set the tone (hue; gray on E-Ink
 and Monochrome; accent on Terminal and HUD) and ink outlines (Cartoon,
-Brutalist, E-Ink). Gloss (sheen, rim light, highlight, sparkle) is drawn
-only on Glass and Clay; every other skin, and the saved PNG, is matte. Only moving states run a clock. Bot status
+Brutalist, E-Ink). Glass adds sheen and rim light. Clay adds soft shading and
+fleece texture at readable sizes. Saved PNGs remain skin-neutral. Only moving states run a clock. Bot status
 motion works in every skin and pauses under Reduce Motion, when hidden, or
 while resizing. The PNG saved to Hermes is the still, skin-neutral
 idle face. Regenerate All re-renders it for every Bot. Herm recognizes earlier
@@ -4216,9 +4235,10 @@ percentage. Group composers use the same control to open the provider list,
 since a room can use several providers.
 
 Unresolved user sends show status in their own metadata, not assistant content. Sending is in flight;
-Accepted is not proof of storage; Queued is an explicit acknowledgment. A proven row receipt or conservative
-history match clears status without a permanent stored badge or read receipt. Delivery unconfirmed offers a
-bounded, read-only Check status action, never automatic resend; a missing row in that window is inconclusive.
+Accepted is not proof of storage; Queued is an explicit acknowledgment. A matching turn start, proven row
+receipt, or conservative history match clears status without a permanent stored badge or read receipt.
+Delivery unconfirmed offers a bounded, read-only Check status action, never automatic resend; a missing
+row in that window is inconclusive.
 Every message footer is a `ConversationMessageFooter`, anchored to the side its bubble hugs: always-shown
 actions sit on that side, status (Sending, Delivery unconfirmed, Steering, duration/tokens/model) beside them,
 and the hover-only timestamp at the outer edge, so its hidden slot never opens a gap between visible items.
@@ -6194,6 +6214,7 @@ and resets its interactive inputs.
 
 ### Automation overview
 
+A session model pick keeps the current model visible until Hermes acknowledges the change.
 Model switches use a quiet inline transcript row with a switch icon, wrapping model/provider text,
 and timestamp. Shared metadata typography and neutral text roles keep the notice distinct from
 assistant replies. Only Hermes-stored model-switch markers render; confirmed changes fetch the
