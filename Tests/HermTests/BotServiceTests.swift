@@ -232,7 +232,14 @@ struct BotServiceTests {
 
         let writes = zip(client.methods, client.paramsList).filter { $0.0 == "profiles.set_asset" }
         #expect(writes.count == 2)
-        #expect(!client.methods.contains("profiles.configure"))
+        let configurations = zip(client.methods, client.paramsList).filter { $0.0 == "profiles.configure" }
+        #expect(configurations.count == (includeAccessories ? 0 : 1))
+        if let update = configurations.first?.1 {
+            let meta = (update["ui_meta"] as? [String: Any])?["hermes-bots"] as? [String: Any]
+            #expect(update["name"] as? String == "nexus")
+            #expect(meta?["hermFaceAccessoriesDisabled"] as? Bool == true)
+            #expect(meta?["hermFaceAccessory"] as? String == "beret")
+        }
         for (_, params) in writes {
             let id = try #require(params["name"] as? String)
             let png = try #require((params["data"] as? String).flatMap(BotService.decodeDataURL))
@@ -269,11 +276,28 @@ struct BotServiceTests {
             let choice = try #require(refreshed.faceAccessory)
             #expect(choice == initialBot.liveFaceAccessory)
             #expect((client.configured?["ui_meta_expected_revisions"] as? [String: Int])?["hermes-bots"] == 4)
+            #expect(refreshed.liveFaceAccessory == initialBot.liveFaceAccessory)
         } else {
             #expect(refreshed.faceAccessory == nil)
-            #expect(client.configured == nil)
+            #expect(refreshed.liveFaceAccessory == .none)
         }
-        #expect(refreshed.liveFaceAccessory == initialBot.liveFaceAccessory)
+    }
+
+    @Test func bulkGenerationCanHideAndRestoreASavedAccessory() async throws {
+        let client = MetadataFixtureClient()
+        try await BotService(client: client).setRosterMeta(
+            profileID: "research", title: nil, hidden: nil, faceAccessory: .beret)
+        let model = BotModeModel()
+        model.bind(to: client, capabilityAvailable: true)
+        await model.refreshNow(force: true)
+        _ = await model.populateAvatars(all: true, includeAccessories: false)
+        let hidden = try #require(model.botsByID["research"])
+        #expect(hidden.liveFaceAccessory == .none)
+        #expect(hidden.faceAccessory == .beret)
+        #expect(hidden.sectionID == "team")
+
+        _ = await model.populateAvatars(all: true, includeAccessories: true)
+        #expect(model.botsByID["research"]?.liveFaceAccessory == .beret)
     }
 
     @Test func parsesRuntimeConfigFallbackChain() {

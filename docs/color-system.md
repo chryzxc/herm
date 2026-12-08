@@ -17,7 +17,7 @@ claimed pixel samples from the original image.
   or `Color.dockSuccess`. These preserve hue while adjusting for readable contrast.
 - Interaction: `Color.dockAccent` and shared Dock button styles. This belongs
   to the skin, not the semantic palette. Clean and Glass are gray; Dusk uses
-  lavender, Terminal green, Classic brass, and Warm Light brown. Other character
+  lavender, Phosphor green, Terminal mint, Classic brass, and Warm Light brown. Other character
   skins keep their authored hue. Do not use semantic blue for generic controls.
 - Selection: `palette.selectedFill` and shared selection components. Clean and
   Glass stay neutral; character skins keep their selection treatment.

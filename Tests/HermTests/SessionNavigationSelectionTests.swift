@@ -6,6 +6,23 @@ import Testing
 
 @MainActor
 struct SessionNavigationSelectionTests {
+    @Test func gatewayRailScopeClearsOnlyTheSelectedGatewaysBotFilter() {
+        let navigation = SessionNavigationState()
+        let previousAll = navigation.showsAllProfiles
+        defer { navigation.showsAllProfiles = previousAll }
+        navigation.openSession("open-chat")
+        navigation.sidebarGatewayProfiles = ["remote": "forge", "other": "scout"]
+
+        navigation.selectGatewayScope("remote", primaryGatewayID: "mac")
+        #expect(navigation.sidebarGatewayID == "remote")
+        #expect(navigation.sidebarProfile(on: "remote") == nil)
+        #expect(navigation.sidebarGatewayProfiles["other"] == "scout")
+        navigation.selectGatewayScope(nil, primaryGatewayID: "mac")
+        #expect(navigation.sidebarGatewayID == nil)
+        #expect(navigation.showsAllProfiles)
+        #expect(navigation.selection.selection == .session("open-chat"))
+    }
+
     @Test func repeatedSidebarTogglesDoNotPublishWorkspaceNavigationChanges() {
         let navigation = SessionNavigationState()
         navigation.openSession("session-a")

@@ -6,9 +6,9 @@ struct GatewaySidebarScopeBar: View {
 
     var body: some View {
         let hasFilter = picker.selection != nil
-        HStack(spacing: DockSpacing.tight) {
+        HStack(spacing: DockSpacing.micro) {
             picker.sidebarTrigger
-            DockIconButton(icon: .x, label: "Clear gateway filter", hasBackground: false, style: style) {
+            DockIconButton(icon: .x, label: "Clear gateway filter", hasBackground: false, size: 24, style: style) {
                 picker.selection = nil
             }
             .opacity(hasFilter ? 1 : 0)

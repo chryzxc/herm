@@ -44,12 +44,19 @@ struct DockSkinSpecimen: View {
                     .dockFont(.pageTitle, weight: .semibold, design: style.fontDesign)
                     .foregroundStyle(palette.primaryText)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text("Aa")
-                        .dockFont(.pageTitle, weight: .semibold, design: style.fontDesign)
-                        .foregroundStyle(palette.primaryText)
-                    Text("012")
-                        .dockFont(.metadata, weight: .regular, design: .monospaced)
-                        .foregroundStyle(palette.secondaryText)
+                    if theme.presentation.showsComposerPrompt {
+                        DockIcon(.terminal, size: 13, color: palette.accent)
+                        Text("pwd")
+                            .dockFont(.metadata, weight: .medium, design: .monospaced)
+                            .foregroundStyle(palette.primaryText)
+                    } else {
+                        Text("Aa")
+                            .dockFont(.pageTitle, weight: .semibold, design: style.fontDesign)
+                            .foregroundStyle(palette.primaryText)
+                        Text("012")
+                            .dockFont(.metadata, weight: .regular, design: .monospaced)
+                            .foregroundStyle(palette.secondaryText)
+                    }
                     Spacer(minLength: 0)
                     DockSkinSwitch(theme: theme, isOn: true)
                         .frame(width: 38, height: 22)

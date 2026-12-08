@@ -235,6 +235,7 @@ struct BotProfileEditorSheet: View {
     private var avatarBot: BotSummary {
         var preview = currentBot
         preview.faceAccessory = selectedAccessory
+        preview.faceAccessoriesDisabled = false
         if let draft = displayNameDraft?.trimmingCharacters(in: .whitespacesAndNewlines) {
             preview.displayNameOverride = draft.isEmpty ? nil : draft
         }

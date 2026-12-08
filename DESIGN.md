@@ -134,7 +134,7 @@ and material while applying the same hierarchy and spacing relationships.
 
 ### Skin refinement
 
-Shared action faces follow each skin’s material. Terminal uses a phosphor key, High Contrast and
+Shared action faces follow each skin’s material. Phosphor uses a green key, High Contrast and
 E-Ink print primary actions in reverse, Swiss and Capiz underline them, and Notebook uses a
 marker stroke. Mechanical keys expose a bottom lip that recedes on press. Switches on instrument
 skins slide a ridged thumb along a narrow slot. Canopy curves two opposing corners, Capiz clips
@@ -195,7 +195,7 @@ Live work and answer-needed indicators use the shared blue working tone across t
 Skin interaction is separate from semantic color. Glass uses neutral gray actions and
 selection. Clean uses neutral graphite actions, selection, and hover; project badges use stable
 identity colors from the shared palette, as do project folders and configuration inventory marks. Character skins keep their authored interaction hue, such
-as Dusk lavender, Terminal green, Classic brass, and Warm Light brown. Cool Blue
+as Dusk lavender, Phosphor green, Terminal mint, Classic brass, and Warm Light brown. Cool Blue
 may use blue because it is that skin's identity. Never assign blue globally to
 primary or secondary controls. Theme surfaces and selection live in `DockTheme.swift`;
 shared components inherit them. `make color-contract`, included in `make check`,
@@ -807,8 +807,10 @@ Hermes mirrors the Hermes desktop: GitHub Default neutrals, Nous blue, 4pt
 square controls, and its etched filler art as a whisper backdrop
 (`backdrop: .etching`, inverted in light); Ares uses oxblood and bronze;
 Monochrome is a graphite ledger; Cool Blue is a steel blueprint; Warm Light
-is cream stationery. Cartoon uses inked stickers; Terminal uses phosphor
-scanlines; Brutalist uses a dotted print grid; Origami uses folded ivory;
+is cream stationery. Cartoon uses inked stickers; Phosphor uses green
+scanlines; Terminal uses a near-black shell canvas, cool off-white text, thin dividers, and mint selection bars.
+Existing selections of the original Terminal skin resolve to Phosphor.
+Brutalist uses a dotted print grid; Origami uses folded ivory;
 Dusk uses plum and lavender; Retro uses silver desktop bevels. E-Ink is
 high-contrast print; Swiss is an open red-accent editorial layout; Clay is
 soft terracotta; Pixel is an indigo arcade; Notebook is ruled cream paper;
@@ -922,8 +924,13 @@ title row, `Color.dockSidebar`) around one rounded content card painted with
 
 #### Chats sidebar gateway scope
 
-With multiple gateways, put the shared labeled gateway control and clear action
-at the top of the Chats and Bots sidebars, outside the scroll view. Reserve the
+With multiple gateways, the first slot of the Chats bot rail is a gateway menu
+with the current scope icon above a small All caption. It offers All gateways
+and individual gateways. With one gateway, the All bots control shows only
+the small All text. The avatar rows below
+follow the scope and keep each gateway’s saved bot order. When the rail is off,
+and on the Bots page, put the shared neutral gateway chip and clear action
+at the top of the sidebar, outside the scroll view. Reserve the
 label width and clear action slot across selections so the controls and list
 below stay aligned. The clear action is shown only when filtered. The Chats
 bot picker comes next, then full-width
@@ -932,8 +939,7 @@ All bots within that gateway. The All bots label stacks up to three actual
 avatars from the current scope, with one per gateway before repeating a gateway.
 Each foreground avatar cuts out the layer behind it so faces never bleed through one another.
 It keeps the same footprint as a single avatar. In All gateways, it lists all visible bots grouped
-by gateway. Picking a bot also selects its owning gateway. The optional avatar rail remains
-available on the primary gateway. Selecting a gateway filters the lists without
+by gateway. Picking a bot also selects its owning gateway. Selecting a gateway filters the lists without
 changing the active chat, open tabs or inspector. Show gateway badges in the
 combined list and omit them in a single-gateway filter. Compose asks for a
 destination in All gateways and uses the selected remote bot when scoped to one.
@@ -4005,14 +4011,16 @@ show an accessory seeded by profile ID immediately, without regenerating the ima
 or writing profile metadata on startup. Include Accessories starts checked and uses
 each bot’s saved accessory in the generated PNG. For bots without a saved choice,
 generation assigns an accessory seeded by profile ID and saves it to the profile.
-An explicit None stays plain. Turning it off generates a
-base face without changing the bot’s live accessory choice. Both generated
+An explicit None stays plain. Turning Include Accessories off generates a base
+face and hides accessories on the affected live faces. Generating with it on
+restores the saved choices. Both generated
 variants are recognized as live Herm Faces. Fill Missing saves avatars for bots
 without one. Regenerate All confirms before replacing all avatars, including uploads.
 The ellipsis shows progress while the operation runs. Bots without uploaded art draw a seeded face (`HermFace.swift`)
 in a 100-unit box. The profile ID picks one of six rounded silhouettes, ten hue
 palettes, four eye styles, and a resting lean. In Edit Profile, the Herm Face
-accessory picker previews None, Beret, Round glasses, Bow tie, or Headphones.
+accessory picker previews None, Beret, Round glasses, Bow tie, Headphones,
+Beanie, Sunglasses, or Scarf. Adding choices does not change seeded defaults.
 Save Changes stores the choice in the profile’s roster metadata. The Name field
 sets the display name in Herm without changing the Hermes profile ID or existing
 chats. The centered avatar and accessory preview is the first control in Identity.
@@ -4102,6 +4110,10 @@ or bottom of the avatar list during a drag to reach offscreen bots.
 New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
+
+Terminal uses the single-rule composer and places a `>_` shell prompt mark in
+the existing editor gutter. The mint mark brightens when the editor has keyboard
+focus. The text inset, caret, and composer footprint stay in place.
 
 Markdown links to absolute file paths show the destination’s file-type icon
 beside the author’s label. Clicking opens the file in the owning chat’s inspector.

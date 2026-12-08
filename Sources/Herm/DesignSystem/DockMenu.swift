@@ -179,18 +179,21 @@ struct DockMenuPicker<Value: Hashable, Content: View>: View {
     let leading: AnyView?
     let maxTitleWidth: CGFloat?
     let reservedTitles: [String]
+    let quietChip: Bool
     @Binding var selection: Value
     let content: Content
 
     init(
         _ label: String? = nil, title: String, selection: Binding<Value>, leading: AnyView? = nil,
-        maxTitleWidth: CGFloat? = nil, reservedTitles: [String] = [], @ViewBuilder content: () -> Content
+        maxTitleWidth: CGFloat? = nil, reservedTitles: [String] = [], quietChip: Bool = false,
+        @ViewBuilder content: () -> Content
     ) {
         self.label = label
         self.title = title
         self.leading = leading
         self.maxTitleWidth = maxTitleWidth
         self.reservedTitles = reservedTitles
+        self.quietChip = quietChip
         self._selection = selection
         self.content = content()
     }
@@ -199,21 +202,29 @@ struct DockMenuPicker<Value: Hashable, Content: View>: View {
         let menu = DockMenu {
             DockMenuChoices(selection: $selection) { content }
         } label: {
-            HStack(spacing: 6) {
-                leading
-                ZStack(alignment: .leading) {
-                    ForEach(reservedTitles.indices, id: \.self) { index in
-                        Text(reservedTitles[index]).hidden()
-                    }
-                    Text(title).foregroundStyle(Color.dockPrimaryText)
-                }
-                .lineLimit(1)
-                .frame(maxWidth: maxTitleWidth, alignment: .leading)
-                DockIcon(.caretUpDown, size: 11, color: Color.dockMetadataText)
+            if quietChip {
+                triggerLabel.dockPill(tint: .dockSecondaryText)
+            } else {
+                triggerLabel
             }
         }
         .fixedSize()
         if let label { LabeledContent(label) { menu } } else { menu }
+    }
+
+    private var triggerLabel: some View {
+        HStack(spacing: 6) {
+            leading
+            ZStack(alignment: .leading) {
+                ForEach(reservedTitles.indices, id: \.self) { index in
+                    Text(reservedTitles[index]).hidden()
+                }
+                Text(title).foregroundStyle(Color.dockPrimaryText)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: maxTitleWidth, alignment: .leading)
+            DockIcon(quietChip ? .caretDown : .caretUpDown, size: 11, color: Color.dockMetadataText)
+        }
     }
 }
 

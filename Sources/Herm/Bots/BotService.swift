@@ -245,6 +245,7 @@ final class BotService {
     /// Hermes replaces the whole `hermes-bots` ui_meta key on write, so the
     /// full desired metadata block must always be sent together.
     private static let faceAccessoryKey = "hermFaceAccessory"
+    private static let faceAccessoriesDisabledKey = "hermFaceAccessoriesDisabled"
     private static let displayNameKey = "hermDisplayName"
 
     func setRosterMeta(
@@ -256,14 +257,22 @@ final class BotService {
                 if title.isEmpty { meta.removeValue(forKey: "title") } else { meta["title"] = title }
             }
             if let hidden { meta["hidden"] = hidden }
-            if let faceAccessory { meta[Self.faceAccessoryKey] = faceAccessory.rawValue }
+            if let faceAccessory {
+                meta[Self.faceAccessoryKey] = faceAccessory.rawValue
+                meta.removeValue(forKey: Self.faceAccessoriesDisabledKey)
+            }
             if let displayName { meta[Self.displayNameKey] = displayName.isEmpty ? nil : displayName }
         }
     }
 
-    func assignFaceAccessoryIfUnset(profileID: String) async throws -> HermFaceAccessory {
-        var accessory = HermFaceAccessory.seeded(for: profileID)
+    func configureGenerationAccessory(profileID: String, enabled: Bool) async throws -> HermFaceAccessory {
+        var accessory: HermFaceAccessory = enabled ? .seeded(for: profileID) : .none
         try await updateRosterMeta(profileID: profileID) { meta in
+            guard enabled else {
+                meta[Self.faceAccessoriesDisabledKey] = true
+                return
+            }
+            meta.removeValue(forKey: Self.faceAccessoriesDisabledKey)
             if let value = meta[Self.faceAccessoryKey] as? String,
                 let saved = HermFaceAccessory(rawValue: value)
             {
@@ -605,6 +614,7 @@ final class BotService {
         summary.sectionID = botsMeta?.sectionID
         summary.sectionName = botsMeta?.sectionName
         summary.faceAccessory = botsMeta?.faceAccessory
+        summary.faceAccessoriesDisabled = botsMeta?.faceAccessoriesDisabled == true
         summary.displayNameOverride = botsMeta?.displayName
         return summary
     }
@@ -632,6 +642,7 @@ final class BotService {
         var sectionID: String?
         var sectionName: String?
         var faceAccessory: HermFaceAccessory?
+        var faceAccessoriesDisabled: Bool
         var displayName: String?
     }
 
@@ -652,6 +663,7 @@ final class BotService {
             title: (title?.count ?? 0) <= 512 ? title : nil, hidden: hidden, custom: custom,
             sectionID: sectionID, sectionName: sectionName,
             faceAccessory: (bots[faceAccessoryKey] as? String).flatMap(HermFaceAccessory.init(rawValue:)),
+            faceAccessoriesDisabled: bots[faceAccessoriesDisabledKey] as? Bool == true,
             displayName: (bots[displayNameKey] as? String).flatMap { $0.isEmpty || $0.count > 512 ? nil : $0 })
     }
 
@@ -1199,22 +1211,24 @@ final class BotModeModel: ObservableObject {
     /// Fills missing avatars, or with `all` re-renders every Bot's Herm face
     /// (uploads included). Faces derive from the profile ID, so rerunning is
     /// safe and refreshes saved faces to the current design.
-    func populateAvatars(all: Bool = false, includeAccessories: Bool = false) async -> String {
+    func populateAvatars(all: Bool = false, includeAccessories: Bool? = nil) async -> String {
         guard capabilityAvailable, let service else { return "Bot Mode is unavailable." }
         let targets = all ? inventory.bots : inventory.bots.filter { !$0.hasAvatar && !$0.hasCustomAvatar }
         if targets.isEmpty { return all ? "There are no Bots to update." : "Every Bot already has an avatar." }
         var saved = 0
         var failure: String?
-        var assignedAccessory = false
+        var changedAccessories = false
         for bot in targets {
             do {
-                var accessory: HermFaceAccessory = .none
-                if includeAccessories {
-                    if let choice = bot.faceAccessory {
-                        accessory = choice
-                    } else {
-                        accessory = try await service.assignFaceAccessoryIfUnset(profileID: bot.id)
-                        assignedAccessory = true
+                var accessory = bot.liveFaceAccessory
+                if let includeAccessories {
+                    let needsUpdate =
+                        includeAccessories
+                        ? bot.faceAccessory == nil || bot.faceAccessoriesDisabled : accessory != .none
+                    if needsUpdate {
+                        accessory = try await service.configureGenerationAccessory(
+                            profileID: bot.id, enabled: includeAccessories)
+                        changedAccessories = true
                     }
                 }
                 guard let png = BotFaceMark.png(id: bot.id, accessory: accessory) else {
@@ -1229,7 +1243,7 @@ final class BotModeModel: ObservableObject {
                 failure = error.localizedDescription
             }
         }
-        if saved > 0 || assignedAccessory {
+        if saved > 0 || changedAccessories {
             // A poll that started before generation can still carry the old accessory choice.
             while (isRefreshing || isPolling) && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
             await refreshNow(force: true)

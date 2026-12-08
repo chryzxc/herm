@@ -134,6 +134,15 @@ final class SessionNavigationState: ObservableObject {
     /// Remote profile IDs are only meaningful within their owning gateway.
     @Published var sidebarGatewayProfiles: [String: String] = [:]
 
+    func selectGatewayScope(_ gatewayID: String?, primaryGatewayID: String) {
+        sidebarGatewayID = gatewayID
+        if let gatewayID, gatewayID != primaryGatewayID {
+            sidebarGatewayProfiles[gatewayID] = nil
+        } else {
+            showsAllProfiles = true
+        }
+    }
+
     func sidebarProfile(on gatewayID: String) -> String? {
         guard sidebarGatewayID == gatewayID else { return nil }
         return sidebarGatewayProfiles[gatewayID]

@@ -28,14 +28,35 @@ struct GatewayPagePicker: View {
 
     var body: some View { trigger(reservedTitles: []) }
 
-    var sidebarTrigger: some View { trigger(reservedTitles: options.map(\.title)) }
+    var sidebarTrigger: some View { trigger(reservedTitles: options.map(\.title), quietChip: true) }
 
-    private func trigger(reservedTitles: [String]) -> some View {
+    private func trigger(reservedTitles: [String], quietChip: Bool = false) -> some View {
         DockMenuPicker(
             title: currentOption?.title ?? "Gateway", selection: $selection,
-            leading: currentOption.map { AnyView(gatewayIcon($0)) }, maxTitleWidth: 138, reservedTitles: reservedTitles
+            leading: currentOption.map { AnyView(gatewayIcon($0)) }, maxTitleWidth: quietChip ? 118 : 138,
+            reservedTitles: reservedTitles, quietChip: quietChip
         ) {
             optionRows
+        }
+        .help(filterHelp)
+        .accessibilityLabel("Filter by gateway")
+        .accessibilityValue(currentOption?.title ?? "")
+    }
+
+    func railTrigger(style: DockThemePalette, isSelected: Bool) -> some View {
+        DockMenu {
+            DockMenuChoices(selection: $selection) { optionRows }
+        } label: {
+            VStack(spacing: 2) {
+                DockIcon(currentOption?.icon ?? .stack, size: 20, color: style.primaryText)
+                Text("All").dockFont(.compactStatus, weight: .semibold)
+            }
+            .foregroundStyle(style.primaryText)
+            .frame(width: DockBotRailMetrics.rowSize, height: DockBotRailMetrics.rowSize)
+            .dockSelectionBackground(
+                DockThemeShape(cornerRadius: DockControlMetrics.cornerRadius), active: isSelected,
+                fill: style.selectedFill, allowsInvert: false, theme: style.theme
+            )
         }
         .help(filterHelp)
         .accessibilityLabel("Filter by gateway")

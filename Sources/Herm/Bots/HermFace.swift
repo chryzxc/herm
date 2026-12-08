@@ -270,6 +270,14 @@ enum HermFacePath {
     static let bowTie = parse(
         "M48 79 Q37 73 31 75 Q28 79 31 86 Q36 89 48 83 H52 Q64 89 69 86 Q72 79 69 75 Q63 73 52 79Z")
     static let bowFold = parse("M38 80 L44 81 M56 81 L62 80")
+    static let knitHat = parse("M27 25 C26 10 35 5 50 5 C64 5 73 13 73 25 Q70 31 50 30 Q29 30 27 25Z")
+    static let knitCuff = parse("M28 23 Q48 27 71 22 Q76 23 75 29 Q52 36 27 31 Q24 28 28 23Z")
+    static let knitSeams = parse("M36 21 Q36 14 42 10 M50 22 V9 M63 21 Q63 15 58 11")
+    static let sunglassLens = parse("M26 42 Q35 40 45 41 Q48 42 47 46 L45 52 Q42 59 33 57 Q27 56 25 48 Q23 43 26 42Z")
+    static let sunglassBridge = parse("M19 43 L27 44 M46 46 Q50 42 54 46 M73 44 L81 43")
+    static let scarfWrap = parse("M23 73 Q48 84 76 73 Q81 76 76 83 Q51 93 25 83 Q19 80 23 73Z")
+    static let scarfTail = parse("M59 81 Q69 79 71 83 L78 93 L74 98 L72 95 L69 98 L62 89Z")
+    static let scarfFold = parse("M28 78 Q50 86 73 78 M67 85 L73 93")
     static let sheen = parse("M0 38 C28 18 72 18 100 38 V0 H0Z")
     static let happy = parse("M-7 3 Q0 -7 7 3")
     static let closed = parse("M-6.5 0 Q0 4 6.5 0")
@@ -634,14 +642,14 @@ extension BotFaceMark {
         guard accessory != .none else { return }
         let anchorY: CGFloat =
             switch accessory {
-            case .beret: 26
-            case .roundGlasses, .headphones: 49
-            case .bowTie: 81
+            case .beret, .beanie: 26
+            case .roundGlasses, .headphones, .sunglasses: 49
+            case .bowTie, .scarf: 81
             case .none: 0
             }
         var layer = body
         layer.translateBy(x: 50, y: anchorY + sway * 0.8)
-        layer.rotate(by: .degrees(sway * (accessory == .roundGlasses ? 1.6 : 4)))
+        layer.rotate(by: .degrees(sway * (accessory == .roundGlasses || accessory == .sunglasses ? 1.6 : 4)))
         layer.translateBy(x: -50, y: -anchorY)
         let fine = StrokeStyle(lineWidth: 2.7, lineCap: .round, lineJoin: .round)
         let fold = Color.white.opacity(0.24)
@@ -672,6 +680,24 @@ extension BotFaceMark {
                     Path(roundedRect: CGRect(x: x, y: 43, width: 10, height: 18), cornerRadius: 4),
                     with: .color(ink))
             }
+        case .beanie:
+            layer.fill(HermFacePath.knitHat, with: .color(ink))
+            layer.fill(Path(ellipseIn: CGRect(x: 45, y: 0, width: 10, height: 9)), with: .color(ink))
+            layer.stroke(HermFacePath.knitSeams, with: .color(fold), style: fine)
+            layer.fill(HermFacePath.knitCuff, with: .color(ink))
+            layer.fill(HermFacePath.knitCuff, with: .color(fold))
+        case .sunglasses:
+            layer.stroke(HermFacePath.sunglassBridge, with: .color(ink), style: fine)
+            let lens = HermFacePath.sunglassLens
+            let right = lens.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 100, ty: 0))
+            for shape in [lens, right] {
+                layer.fill(shape, with: .color(ink.opacity(0.55)))
+                layer.stroke(shape, with: .color(ink), style: fine)
+            }
+        case .scarf:
+            layer.fill(HermFacePath.scarfTail, with: .color(ink))
+            layer.fill(HermFacePath.scarfWrap, with: .color(ink))
+            layer.stroke(HermFacePath.scarfFold, with: .color(fold), style: fine)
         }
     }
 

@@ -441,17 +441,19 @@ effects, and Retro, Pixel, High Contrast, and E-Ink keep their controls still.
 Choose from the skin gallery in **Settings → Appearance**. Each card is labeled **Built-in** or **Imported** and previews
 its own material, geometry, and selection treatment. Switching skins
 keeps the Appearance page selected while the new skin applies immediately. The gallery
-reflows into fewer columns in narrow windows, keeping previews inside their cards. The 25 built-in skins
+reflows into fewer columns in narrow windows, keeping previews inside their cards. The built-in skins
 range from Hermes' desktop look (Nous blue with the etched backdrop from Hermes
 desktop) and Ares' oxblood panels to folded
-Origami, ruled Notebook, molded Clay, and silver-beveled Retro. Terminal has
-phosphor scanlines, Pixel has stepped arcade outlines, HUD has cyan
+Origami, ruled Notebook, molded Clay, and silver-beveled Retro. Phosphor keeps the green scanlines
+of the original Terminal skin, and existing selections carry over. The new Terminal skin uses a near-black
+canvas, mint selection bars, and a single-rule composer with a `>_` prompt that lights up on focus.
+Pixel has stepped arcade outlines, HUD has cyan
 crosshairs, and Storm has Tokyo Night indigo with rain, matte blue actions, and solid selection markers. Navigation and composers follow the selected skin while keeping
 the workspace layout and controls in place. Each skin also moves in its own
 way: Hermes snaps like its desktop app, instrument skins move crisply, Cartoon
 and Clay spring, and Glass, Dusk, Storm, and Island settle softly.
 
-Skin changes also reshape controls. Terminal uses phosphor keys, Notebook marks actions with an
+Skin changes also reshape controls. Phosphor uses green keys, Notebook marks actions with an
 ink swipe, Swiss uses ruled actions, and mechanical skins use ridged slide switches. The gallery
 shows each skin’s switch beside its type sample.
 
@@ -527,6 +529,8 @@ cached independently of transcript updates; status polling pauses while the
 workspace is hidden or Hermes is disconnected.
 The **Chats** and **Bots** sidebars share a gateway filter. In **Chats**, choose a
 gateway to narrow the bot picker and the session list.
+With the bot rail on, its top icon and small **All** caption open the gateway menu. With one gateway, the All bots button shows just **All**. The avatars below
+follow the selected gateway, or show bots from all gateways when unfiltered.
 Choose **All gateways** to browse sessions across gateways, or **All bots** to
 browse the selected gateway without a bot filter. **All bots** stacks avatars
 from the current gateway scope, keeping each face distinct where they overlap. In **All gateways**, the bot
@@ -1269,7 +1273,7 @@ The forward-message composer keeps the insertion point with newly typed text whe
   - A reply that lands while its room is off screen posts a notification with the member's face; clicking it opens the room at that message.
 - **Routines** for each bot, backed by Hermes cron jobs.
 - The welcome screen shares the voice orb’s animated Herm face and pointer reactions for the selected Bot, only when Hermes reports the `hermes-bots` plugin enabled. Disabled or unconfirmed plugin status keeps the plain orb.
-- **Herm Faces**: Open ⋮ beside the Bots search field and choose **Generate Herm Faces**. **Fill Missing** saves faces for bots without an avatar on the named gateway. **Regenerate All…** asks before replacing every avatar on that gateway, including uploads. Bots without uploaded art get a soft, rounded face seeded from their profile ID. If a bot has no saved accessory choice, its live Herm Face gets one automatically. Existing Herm Faces don’t need regeneration. Use **Edit Profile → Name** to change how a bot is named in Herm without changing its Hermes profile ID or chats. The large avatar preview updates as you type, and the saved name shapes the live Herm Face in chat and the notch. Uploaded artwork stays unchanged. Clear the field to restore the Hermes name and face. In **Edit Profile**, choose **None**, **Beret**, **Round glasses**, **Bow tie**, or **Headphones** and preview it before saving. Herm saves the accessory choice on the bot’s Hermes profile and applies it to live Herm Faces. The **Include Accessories** checkbox in **Generate Herm Faces** includes each bot’s saved choice in its PNG and assigns an accessory to bots without a saved choice. A bot explicitly set to **None** stays plain. Turn it off to generate base faces without changing any bot’s live accessory. Uploaded artwork keeps its original appearance. When a face moves, the body squashes and stretches and the accessory follows with a smaller motion. Reduce Motion keeps these effects still. Live full-color faces use an approved fill from the seeded face palette, stable by ID and shared with Office. The face shows what Hermes reports: thinking, running a tool, replying, done, failed, stopped, waiting on you, needs your approval, needs your answer, compressing context, queued, and voice listening. Existing faces update immediately when you switch skins. It follows your skin: hued on most skins, gray on E-Ink and Monochrome, accent-tinted on Terminal and HUD, with ink outlines on Cartoon, Brutalist and E-Ink. Older glossy faces and pre-Herm Faces blobs saved to Hermes are recognized and drawn live; Regenerate All re-saves every Bot's face.
+- **Herm Faces**: Open ⋮ beside the Bots search field and choose **Generate Herm Faces**. **Fill Missing** saves faces for bots without an avatar on the named gateway. **Regenerate All…** asks before replacing every avatar on that gateway, including uploads. Bots without uploaded art get a soft, rounded face seeded from their profile ID. If a bot has no saved accessory choice, its live Herm Face gets one automatically. Existing Herm Faces don’t need regeneration. Use **Edit Profile → Name** to change how a bot is named in Herm without changing its Hermes profile ID or chats. The large avatar preview updates as you type, and the saved name shapes the live Herm Face in chat and the notch. Uploaded artwork stays unchanged. Clear the field to restore the Hermes name and face. In **Edit Profile**, choose **None**, **Beret**, **Round glasses**, **Bow tie**, **Headphones**, **Beanie**, **Sunglasses**, or **Scarf** and preview it before saving. Herm saves the accessory choice on the bot’s Hermes profile and applies it to live Herm Faces. The **Include Accessories** checkbox in **Generate Herm Faces** includes each bot’s saved choice in its PNG and assigns an accessory to bots without a saved choice. A bot explicitly set to **None** stays plain. Turn it off when generating to remove accessories from the affected live faces and their PNGs. Generate with it on again to restore saved choices. Uploaded artwork keeps its original appearance. When a face moves, the body squashes and stretches and the accessory follows with a smaller motion. Reduce Motion keeps these effects still. Live full-color faces use an approved fill from the seeded face palette, stable by ID and shared with Office. The face shows what Hermes reports: thinking, running a tool, replying, done, failed, stopped, waiting on you, needs your approval, needs your answer, compressing context, queued, and voice listening. Existing faces update immediately when you switch skins. It follows your skin: hued on most skins, gray on E-Ink and Monochrome, accent-tinted on Phosphor and HUD, with ink outlines on Cartoon, Brutalist and E-Ink. Older glossy faces and pre-Herm Faces blobs saved to Hermes are recognized and drawn live; Regenerate All re-saves every Bot's face.
 - Choosing a bot in the navigation header limits conversations, projects, and new chats to that bot.
 
 Centered bot dispatch pills have vertical spacing above and below to separate them from conversation activity rows. Live bot steps appear only in the bottom activity area.

@@ -402,6 +402,18 @@ struct ChatComposerView: View {
                         }
                         // Move the native editor and the placeholder together; applying
                         // padding to only the placeholder would reintroduce caret drift.
+                        .overlay(alignment: .topLeading) {
+                            if DockSkinPresentation.current.showsComposerPrompt {
+                                DockIcon(
+                                    .terminal, size: 13,
+                                    color: Color.dockAccent.opacity(
+                                        isComposerFirstResponder && !model.isRestoringSession ? 1 : 0.72)
+                                )
+                                .dockPadding(.leading, 1)
+                                .dockPadding(.top, 2)
+                                .allowsHitTesting(false)
+                            }
+                        }
                         .dockPadding(.top, textTopPadding)
                         .frame(maxWidth: .infinity)
                         // Keep native text in its rectangular viewport; the outer card owns the decorative shape.

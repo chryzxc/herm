@@ -42,6 +42,18 @@ struct GatewayPageLayoutTests {
         #expect(sizes[2] == sizes[0])
     }
 
+    @Test func gatewayRailTriggerFitsTheSameIconSlotForLongNames() {
+        let options: [GatewayPagePicker.Option] = [
+            .all, .init(id: "linux", name: "A much longer gateway name for Linux"),
+        ]
+        let style = DockThemePalette(theme: .brutalist)
+        for option in options {
+            let picker = GatewayPagePicker(options: options, selection: .constant(option.id))
+            let size = NSHostingView(rootView: picker.railTrigger(style: style, isSelected: true)).fittingSize
+            #expect(size == CGSize(width: DockBotRailMetrics.rowSize, height: DockBotRailMetrics.rowSize))
+        }
+    }
+
     @Test func renderTheSharedBotPickerForContextDestinations() async throws {
         guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
         let bot = BotSummary(

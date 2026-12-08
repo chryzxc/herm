@@ -345,7 +345,12 @@ struct BotChatsPage: View, Equatable {
             Button("Cancel", role: .cancel) { faceReplacement = nil }
         } message: { target in
             let message = "Replace all bot avatars on \(target.source.name) with Herm faces, including uploaded images?"
-            Text(target.includeAccessories ? message + " Bots without a saved choice will get an accessory." : message)
+            Text(
+                message
+                    + (target.includeAccessories
+                        ? " Bots without a saved choice will get an accessory."
+                        : " Accessories will be removed from their live faces too.")
+            )
         }
         .alert(
             "Generate Herm Faces",

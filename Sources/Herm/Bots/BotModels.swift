@@ -38,9 +38,9 @@ struct BotWorkerReference: Equatable, Sendable {
 }
 
 enum HermFaceAccessory: String, CaseIterable, Sendable {
-    case none, beret, roundGlasses, bowTie, headphones
+    case none, beret, roundGlasses, bowTie, headphones, beanie, sunglasses, scarf
 
-    private static let defaults = allCases.filter { $0 != .none }
+    private static let defaults: [Self] = [.beret, .roundGlasses, .bowTie, .headphones]
 
     static func seeded(for profileID: String) -> Self {
         defaults[Int(BotAvatarPresentation.seed(for: profileID) % UInt64(defaults.count))]
@@ -53,6 +53,9 @@ enum HermFaceAccessory: String, CaseIterable, Sendable {
         case .roundGlasses: "Round glasses"
         case .bowTie: "Bow tie"
         case .headphones: "Headphones"
+        case .beanie: "Beanie"
+        case .sunglasses: "Sunglasses"
+        case .scarf: "Scarf"
         }
     }
 }
@@ -81,7 +84,8 @@ struct BotSummary: Identifiable, Equatable, Sendable {
     var sectionName: String?
     /// nil means this profile has not chosen an accessory, including an explicit None.
     var faceAccessory: HermFaceAccessory?
-    var liveFaceAccessory: HermFaceAccessory { faceAccessory ?? .seeded(for: id) }
+    var faceAccessoriesDisabled = false
+    var liveFaceAccessory: HermFaceAccessory { faceAccessoriesDisabled ? .none : faceAccessory ?? .seeded(for: id) }
     var displayNameOverride: String?
     var faceSeed: String { displayNameOverride ?? id }
     /// Exact busy flag from the gateway's live session list (`working`/`waiting`

@@ -308,8 +308,9 @@ struct DockThemeStoreTests {
         #expect(DockThemeID.allCases.allSatisfy { !$0.detail.isEmpty })
         #expect(
             DockThemeID.hermOnly == [
-                .glass, .clean, .cartoon, .terminal, .brutalist, .origami, .dusk, .retro, .eInk, .swiss, .clay, .pixel,
-                .notebook, .hud, .storm, .island, .canopy, .capiz, .hiFi, .highContrast,
+                .glass, .clean, .cartoon, .terminal, .modernTerminal, .brutalist, .origami, .dusk, .retro, .eInk,
+                .swiss,
+                .clay, .pixel, .notebook, .hud, .storm, .island, .canopy, .capiz, .hiFi, .highContrast,
             ])
         #expect(
             DockThemeID.hermesClassic.style.motion == .snap && DockThemeID.cartoon.style.motion == .bouncy
@@ -343,6 +344,18 @@ struct DockThemeStoreTests {
         #expect(DockThemeID.origami.appearance == .light && DockThemeID.origami.style.geometry == .folded)
         #expect(DockThemeID.origami.style.outlineWidth == 1 && DockThemeID.origami.style.pressScale == 0.98)
         #expect(DockThemeID.slate.style.backdrop == .grid)
+    }
+
+    @Test func savedTerminalSkinKeepsItsPhosphorAppearance() {
+        let original = DockThemeID(rawValue: "terminal")
+        #expect(original?.title == "Phosphor")
+        #expect(original?.style.backdrop == .scanlines)
+        #expect(original?.presentation.showsComposerPrompt == false)
+        #expect(DockThemeID.modernTerminal.title == "Terminal")
+        #expect(DockThemeID.modernTerminal.appearance == .dark)
+        #expect(DockThemeID.modernTerminal.style.backdrop == DockThemeBackdrop.none)
+        #expect(DockThemeID.modernTerminal.presentation.composer == .line)
+        #expect(DockThemeID.modernTerminal.presentation.showsComposerPrompt)
     }
 
     @Test func retroIsAvailableWithoutHermesSkins() {

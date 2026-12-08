@@ -5,6 +5,14 @@ import Testing
 @testable import Herm
 
 struct HermFaceTests {
+    @Test func expandingPickerChoicesDoesNotChangeAutomaticAccessories() {
+        let original: [HermFaceAccessory] = [.beret, .roundGlasses, .bowTie, .headphones]
+        for id in ["nexus", "forge", "jobfinder", "scout"] {
+            let index = Int(BotAvatarPresentation.seed(for: id) % UInt64(original.count))
+            #expect(HermFaceAccessory.seeded(for: id) == original[index])
+        }
+    }
+
     @MainActor
     @Test(arguments: [ColorScheme.light, .dark])
     func namedBotOptionsHaveDistinctFaceFill(scheme: ColorScheme) throws {
