@@ -522,11 +522,12 @@ extension DockModel {
         else { return }
         let id = "bot-dispatch:\(toolCallID)"
         guard !botActivityBySessionID[originSessionID, default: []].contains(where: { $0.id == id }) else { return }
-        insertBotActivity(
-            BotActivityRecord(
-                id: id, originSessionID: originSessionID, botID: dispatch.profileID,
-                botName: dispatch.profileID, summary: dispatch.summary, state: .working,
-                createdAt: date, updatedAt: date))
+        var record = BotActivityRecord(
+            id: id, originSessionID: originSessionID, botID: dispatch.profileID,
+            botName: dispatch.profileID, summary: dispatch.summary, state: .working,
+            createdAt: date, updatedAt: date)
+        record.originProfileID = sessionProfileID
+        insertBotActivity(record)
     }
 
     /// Bot DMs in stored history, including ones Herm never saw live. A DM
@@ -638,6 +639,10 @@ extension DockModel {
     /// land while Herm is offline, or never be stored. Hermes' process
     /// registry is the truth: a DM whose process is no longer running is done.
     func reconcileBotDispatches() async {
+        if sessionRPCClient.nativeVerified {
+            await reconcileNativeBotDispatches()
+            return
+        }
         let generation = sessionResumeGeneration
         let pending = conversationBotActivities.filter {
             $0.id.hasPrefix("bot-dispatch:") && $0.processID != nil && ($0.state == .working || $0.state == .queued)
@@ -790,10 +795,16 @@ extension DockModel {
         enqueueBotActivityPersistence(for: record.originSessionID)
     }
 
-    func updateBotActivity(id: String, state: BotActivityState, result: String? = nil, botChatSessionID: String? = nil)
-    {
+    func updateBotActivity(
+        id: String, state: BotActivityState, result: String? = nil, botChatSessionID: String? = nil,
+        origin: ProfileScopedID? = nil
+    ) {
         for originSessionID in botActivityBySessionID.keys {
-            guard let index = botActivityBySessionID[originSessionID]?.firstIndex(where: { $0.id == id }) else {
+            guard origin == nil || origin?.resourceID == originSessionID,
+                let index = botActivityBySessionID[originSessionID]?.firstIndex(where: {
+                    $0.id == id && (origin == nil || $0.originProfileID == origin?.profileID)
+                })
+            else {
                 continue
             }
             var record = botActivityBySessionID[originSessionID]![index]

@@ -65,6 +65,7 @@ final class HermesGateway: NSObject {
             if oldValue !== socket { connectionIdentity = UUID() }
         }
     }
+    private var hasEstablishedSocket: Bool { socket != nil && (nativeAttempt == nil || nativeVerified) }
     private(set) var connectionIdentity = UUID()
     var prepareBrowserForPrompt: ((String?, UUID, Bool) async -> (AgentBrowser, UUID)?)?
     private var port: Int?
@@ -81,6 +82,46 @@ final class HermesGateway: NSObject {
     private var backendStartWaiters: [CheckedContinuation<Void, Error>] = []
     private var hasShutDown = false
     private let connectionGate = HermesConnectionGate()
+    struct NativeStaging {
+        let profile: String
+        let expectedProfileAuthority: HermesLocalGatewayAttach.ExpectedProfileAuthority
+        let discover: @MainActor () async throws -> (Int32, Data)
+        let onLegacyStart: @MainActor () -> Void
+        var httpTicket: (@MainActor (String, HermesLocalGatewayAttach.Endpoint, String?) async throws -> String)?
+    }
+    private let nativeStaging: NativeStaging?
+    private let localCLI: HermesLocalGatewayAttach.CLI?
+    private var attachedCLI: HermesLocalGatewayAttach.CLI?
+    private var nativeTicketBroker: HermesNativeHTTPRead.TicketBroker?
+    private var nativeSiblingScopes: [String: (HermesLocalGatewayAttach.Endpoint, ContinuousClock.Instant)] = [:]
+    private var nativeSiblingDiscoveries: [String: Task<HermesLocalGatewayAttach.Endpoint, Error>] = [:]
+    private var requiresNativeReconnect = false
+    private let legacyLaunchInterceptor: (@MainActor () throws -> Void)?
+    struct NativeOwnerIdentity {
+        let endpoint: HermesLocalGatewayAttach.Endpoint
+        let profileID: String
+        let instanceID: String
+        let authorityEpoch: Int
+        let generation: UInt64
+    }
+
+    private(set) var nativeIdentity: NativeOwnerIdentity?
+    var nativeVerified: Bool { nativeIdentity != nil }
+    private var nativeAttempt: UInt64?
+    private var nativeChatSubscriptions: [ProfileScopedID: String] = [:]
+    private struct EditReceipt {
+        let id: String
+        let signature: Data
+        let instance: String
+        let revision: Int
+        let generation: Int
+    }
+    private var pendingEdits: [ProfileScopedID: EditReceipt] = [:]
+    private var editing = Set<ProfileScopedID>()
+    private var attemptedPromptReplies = Set<[String]>()
+    private var nativeGeneration: UInt64 = 0
+    private var nativeLifecycle = UUID()
+    private var nativeOpen: CheckedContinuation<Void, Error>?
     private static let maximumBackendOutputLength = 32_768
     /// `URLSessionWebSocketTask` rejects frames over 1 MiB by default and
     /// fails the receive, which tears down the socket. A cold
@@ -91,12 +132,17 @@ final class HermesGateway: NSObject {
     static let maximumWebSocketMessageSize = 256 * 1024 * 1024
 
     init(
-        workingDirectory: URL? = nil, connectionSettings: GatewayConnectionSettings? = nil, sessionToken: String? = nil
+        workingDirectory: URL? = nil, connectionSettings: GatewayConnectionSettings? = nil, sessionToken: String? = nil,
+        nativeStaging: NativeStaging? = nil, localCLI: HermesLocalGatewayAttach.CLI? = nil,
+        legacyLaunchInterceptor: (@MainActor () throws -> Void)? = nil
     ) {
         self.workingDirectory = workingDirectory
         self.connectionSettings = connectionSettings ?? GatewayConnectionStore.shared.launchSettings
         self.connectionSettingsError = connectionSettings == nil ? GatewayConnectionStore.shared.error : nil
         self.token = sessionToken ?? (connectionSettings == nil ? GatewayConnectionStore.shared.launchToken : nil) ?? ""
+        self.nativeStaging = nativeStaging
+        self.localCLI = localCLI
+        self.legacyLaunchInterceptor = legacyLaunchInterceptor
         super.init()
     }
 
@@ -111,7 +157,8 @@ final class HermesGateway: NSObject {
 
     func connect() async throws {
         guard !hasShutDown else { throw GatewayError.disconnected }
-        if socket != nil {
+        let lifecycle = nativeLifecycle
+        if hasEstablishedSocket {
             DebugLog.write("connect: socket already exists")
             return
         }
@@ -121,8 +168,9 @@ final class HermesGateway: NSObject {
                 guard self.socket == nil else { return }
                 try await self.establishConnection()
             }
+            if isLocal && lifecycle != nativeLifecycle { throw GatewayError.disconnected }
         } catch {
-            if !(error is CancellationError) {
+            if !(error is CancellationError), !isLocal || lifecycle == nativeLifecycle {
                 lastFailure = HermesDiagnosticsService.safeSummary(error.localizedDescription)
                 onConnectionChange?(false)
                 // A remote gateway that is unreachable at launch (network not up yet,
@@ -148,6 +196,66 @@ final class HermesGateway: NSObject {
     }
 
     private func establishConnection() async throws {
+        if let connectionSettingsError { throw GatewayConnectionError.unavailable(connectionSettingsError) }
+        if (isLocal || nativeStaging != nil) && backend?.isRunning != true {
+            guard isLocal else { throw GatewayError.backendUnavailable }
+            nativeGeneration += 1
+            let attempt = nativeGeneration
+            nativeAttempt = attempt
+            nativeIdentity = nil
+            do {
+                let code: Int32
+                let output: Data
+                var authority: HermesLocalGatewayAttach.ExpectedProfileAuthority?
+                let verdict: HermesLocalGatewayAttach.Verdict
+                if let staging = nativeStaging {
+                    authority = staging.expectedProfileAuthority
+                    (code, output) = try await staging.discover()
+                    verdict = HermesLocalGatewayAttach.verdict(exitCode: code, output: output)
+                } else {
+                    let cli =
+                        try localCLI
+                        ?? .installed(
+                            profile: DockModel.normalizedProfileID(
+                                UserDefaults.standard.string(forKey: DockModel.selectedProfileKey)))
+                    let help = try await cli.capture(["gateway", "--help"])
+                    if HermesLocalGatewayAttach.advertisesPreAttachGateway(code: help.code, help: help.data) {
+                        (code, output, verdict) = (help.code, help.data, .legacyEligible)
+                    } else {
+                        authority = try await cli.expectedAuthority()
+                        let result = try await cli.capture(HermesLocalGatewayAttach.arguments(profile: nil))
+                        (code, output) = (result.code, result.data)
+                        verdict = HermesLocalGatewayAttach.verdict(exitCode: code, output: output)
+                    }
+                    guard nativeAttempt == attempt else { throw GatewayError.disconnected }
+                    attachedCLI = cli
+                }
+                try Task.checkCancellation()
+                guard nativeAttempt == attempt else { throw GatewayError.disconnected }
+                switch verdict {
+                case .candidate:
+                    guard let authority,
+                        let grant = HermesLocalGatewayAttach.grant(
+                            exitCode: code, output: output, expectedProfileAuthority: authority)
+                    else { throw GatewayError.backendUnavailable }
+                    requiresNativeReconnect = true
+                    try await establishNative(grant, attempt: attempt)
+                    return
+                case .legacyEligible:
+                    // After attaching, an absent discovery can mean the owner is restarting.
+                    // Do not switch an active native session to an unrelated legacy backend.
+                    guard !requiresNativeReconnect else { throw GatewayError.disconnected }
+                    nativeAttempt = nil
+                    attachedCLI = nil
+                    nativeStaging?.onLegacyStart()
+                case .indeterminate:
+                    throw GatewayError.backendUnavailable
+                }
+            } catch {
+                abandonNative(attempt)
+                throw error
+            }
+        }
         DebugLog.write("connect: starting")
         try await prepareEndpoint()
         guard let baseURL else { throw GatewayError.backendUnavailable }
@@ -180,6 +288,106 @@ final class HermesGateway: NSObject {
         Task { [weak self] in
             _ = try? await self?.request("client.capabilities", params: ["server_requests": true])
         }
+    }
+
+    private func establishNative(_ grant: HermesLocalGatewayAttach.Grant, attempt: UInt64) async throws {
+        let delegate = GatewaySessionDelegate { [weak self] task, selected in
+            Task { @MainActor in
+                guard let self, self.nativeAttempt == attempt, self.socket === task else { return }
+                let error: (any Error)? =
+                    selected == HermesLocalGatewayAttach.protocolName ? nil : GatewayError.disconnected
+                self.finishNativeOpen(error)
+            }
+        }
+        var protocols = grant.protocols
+        if let cli = attachedCLI {
+            let broker = HermesNativeHTTPRead.TicketBroker(cli: cli, endpoint: grant.endpoint)
+            nativeTicketBroker = broker
+            let ticket = try await broker.ticket(purpose: "interactive")
+            try Task.checkCancellation()
+            guard nativeAttempt == attempt else { throw GatewayError.disconnected }
+            protocols = [HermesLocalGatewayAttach.protocolName, "hermes-gateway-ticket." + ticket]
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        let task = session.webSocketTask(with: grant.url, protocols: protocols)
+        task.maximumMessageSize = Self.maximumWebSocketMessageSize
+        urlSession = session
+        socket = task
+        let deadline = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            guard let self, self.nativeAttempt == attempt else { return }
+            self.abandonNative(attempt)
+        }
+        defer { deadline.cancel() }
+        do {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    nativeOpen = continuation
+                    task.resume()
+                }
+                try Task.checkCancellation()
+                guard nativeAttempt == attempt, socket === task else { throw GatewayError.disconnected }
+                let initial = try await task.receive()
+                guard let ready = HermesGatewayResponse.decode(initial), ready.object["method"] as? String == "event",
+                    let params = ready.object["params"] as? [String: Any], params["type"] as? String == "gateway.ready",
+                    let payload = params["payload"] as? [String: Any], payload["session_authority"] as? Bool == true,
+                    nativeAttempt == attempt, socket === task
+                else { throw GatewayError.backendUnavailable }
+                receiveNext()
+                let response = try await send(method: "runtime.describe", params: [:])
+                let data = try JSONSerialization.data(withJSONObject: response.object)
+                let description = try JSONDecoder().decode(HermesLocalGatewayAttach.Description.self, from: data)
+                try Task.checkCancellation()
+                guard nativeAttempt == attempt, socket === task, description.matches(grant.endpoint)
+                else { throw GatewayError.disconnected }
+                nativeIdentity = NativeOwnerIdentity(
+                    endpoint: grant.endpoint, profileID: description.profileID, instanceID: description.instanceID,
+                    authorityEpoch: description.authorityEpoch, generation: attempt)
+                liveSocket = task
+                lastFailure = nil
+                startHeartbeat(task)
+                handle(ready)
+                onConnectionChange?(true)
+            } onCancel: {
+                Task { @MainActor [weak self] in self?.abandonNative(attempt) }
+            }
+        } catch {
+            abandonNative(attempt)
+            throw error
+        }
+    }
+
+    private func finishNativeOpen(_ error: (any Error)?) {
+        guard let continuation = nativeOpen else { return }
+        nativeOpen = nil
+        if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+    }
+
+    private func abandonNative(_ attempt: UInt64) {
+        guard nativeAttempt == attempt else { return }
+        nativeAttempt = nil
+        nativeIdentity = nil
+        finishNativeOpen(GatewayError.disconnected)
+        attachedCLI = nil
+        nativeTicketBroker?.close()
+        nativeTicketBroker = nil
+        for discovery in nativeSiblingDiscoveries.values { discovery.cancel() }
+        nativeSiblingDiscoveries.removeAll()
+        nativeSiblingScopes.removeAll()
+        nativeChatSubscriptions.removeAll()
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        liveSocket = nil
+        urlSession?.invalidateAndCancel()
+        urlSession = nil
+        for continuation in pending.values { continuation.resume(throwing: GatewayError.disconnected) }
+        pending.removeAll()
+        for task in timeoutTasks.values { task.cancel() }
+        timeoutTasks.removeAll()
     }
 
     /// Hermes asks approval and clarify questions as server→client JSON-RPC
@@ -244,7 +452,14 @@ final class HermesGateway: NSObject {
     }
 
     func isCurrentConnection(_ identity: UUID) -> Bool {
-        socket != nil && connectionIdentity == identity
+        hasEstablishedSocket && connectionIdentity == identity
+    }
+
+    func isCurrentNativeIdentity(_ identity: NativeOwnerIdentity) -> Bool {
+        guard let current = nativeIdentity, socket != nil, nativeAttempt == identity.generation else { return false }
+        return current.generation == identity.generation && current.authorityEpoch == identity.authorityEpoch
+            && current.instanceID.utf8.elementsEqual(identity.instanceID.utf8)
+            && current.profileID.utf8.elementsEqual(identity.profileID.utf8)
     }
 
     func request(_ method: String, params: [String: Any], sharedBrowserTabs: [ChatContext.SharedBrowserTab])
@@ -253,13 +468,15 @@ final class HermesGateway: NSObject {
         if Task.isCancelled, !sharedBrowserTabs.isEmpty { throw PromptAdmissionError.sharedBrowserUnavailable }
         try Task.checkCancellation()
         DebugLog.write("request: \(method)")
-        if socket == nil {
+        if socket == nil || (nativeAttempt != nil && !nativeVerified) {
             do {
                 try await connect()
             } catch  where !sharedBrowserTabs.isEmpty {
                 throw PromptAdmissionError.sharedBrowserUnavailable
             }
         }
+        let owner = nativeIdentity
+        if nativeAttempt != nil, owner == nil { throw GatewayError.backendUnavailable }
         let preparesBrowser = Self.shouldPrepareBrowser(for: method)
         let connection = connectionIdentity
         let profile = params["profile"] as? String
@@ -270,12 +487,220 @@ final class HermesGateway: NSObject {
         if preparesBrowser || !sharedBrowserTabs.isEmpty {
             try Self.checkPromptAdmission(
                 sharedBrowserTabs, profile: profile, handoff: handoff,
-                connectionIsCurrent: isCurrentConnection(connection))
+                connectionIsCurrent: owner.map { isCurrentNativeIdentity($0) } ?? isCurrentConnection(connection))
+        }
+        if let owner {
+            return try await nativeChatRequest(
+                method, params: HermesSimulatorPreference.applying(to: params, method: method, servedByPlugin: false),
+                identity: owner)
         }
         let response = try await send(
             method: method,
             params: HermesSimulatorPreference.applying(to: params, method: method, includesBrowser: isLocal))
         return response.object
+    }
+
+    private func nativeChatRequest(
+        _ method: String, params: [String: Any], identity: NativeOwnerIdentity
+    ) async throws -> [String: Any] {
+        guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+        var params = params
+        if params["profile"] == nil, ["session.create", "session.list"].contains(method), attachedCLI != nil {
+            params["profile"] = localCLI?.profile ?? UserDefaults.standard.string(forKey: DockModel.selectedProfileKey)
+        }
+        let profile = params["profile"] as? String
+        guard params["profile"] == nil || profile != nil else { throw GatewayError.backendUnavailable }
+        var profileID = identity.profileID
+        var epoch = identity.authorityEpoch
+        // runtime.describe has no profile parameter. The primary owner is
+        // already verified on connect, and siblings use local attach receipts.
+        if method == "runtime.describe" {
+            guard profile == nil || profile == (nativeStaging?.profile ?? attachedCLI?.profile) else {
+                throw GatewayError.backendUnavailable
+            }
+            let response = try await send(method: method, params: [:])
+            guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+            return response.object
+        }
+        if let profile, profile != (nativeStaging?.profile ?? attachedCLI?.profile) {
+            guard let cli = attachedCLI else { throw GatewayError.backendUnavailable }
+            let scope = try await nativeSiblingScope(profile, cli: cli, identity: identity)
+            profileID = scope.profileID
+            epoch = scope.authorityEpoch
+        }
+        func key(_ session: String) -> ProfileScopedID { ProfileScopedID(profileID: profileID, resourceID: session) }
+        if method == "approval.respond" || method == "clarify.lock"
+            || (method == "request.answer" && (params["result"] as? [String: Any])?["answer"] != nil)
+        {
+            guard let profile, let session = params["session_id"] as? String else {
+                throw GatewayError.backendUnavailable
+            }
+            let snapshot = try await nativeChatRequest(
+                "session.resume", params: ["profile": profile, "session_id": session, "omit_messages": true],
+                identity: identity)
+            let reply = try HermesNativePromptRecovery.reply(
+                method, params: params, snapshot: snapshot, profile: profile)
+            let replyKey = [identity.instanceID] + reply.key
+            guard isCurrentNativeIdentity(identity), attemptedPromptReplies.insert(replyKey).inserted else {
+                throw GatewayError.backendUnavailable
+            }
+            defer { attemptedPromptReplies.remove(replyKey) }
+            let result = try await send(method: reply.method, params: reply.params)
+            guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+            return try reply.acknowledged(result.object)
+        }
+        if let edit = try HermesNativeChatAdapter.mutation(method, params: params) {
+            guard let session = (params["session_id"] ?? params["session_key"]) as? String,
+                session.range(of: #"\A[A-Za-z0-9_-]+\z"#, options: .regularExpression) != nil, session != "empty"
+            else { throw HermesNativeChatAdapter.Invalid.request }
+            return try await nativeEdit(edit, key: key(session), profile: profile, identity: identity)
+        }
+        let canonical: String
+        switch method {
+        case "session.activate": canonical = "session.resume"
+        case "session.close":
+            guard let session = params["session_id"] as? String,
+                let subscription = nativeChatSubscriptions[key(session)]
+            else { throw GatewayError.backendUnavailable }
+            var detach: [String: Any] = ["session_id": session, "subscription_id": subscription]
+            detach["profile"] = profile
+            let result = try await send(method: "session.detach", params: detach)
+            guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+            if nativeChatSubscriptions[key(session)] == subscription { nativeChatSubscriptions[key(session)] = nil }
+            return result.object
+        case "session.title" where params["title"] == nil: canonical = "session.info"
+        case "session.usage": canonical = "session.stats"
+        default: canonical = method
+        }
+        guard ["session.create", "session.resume", "prompt.submit"].contains(canonical) else {
+            let response = try await send(method: canonical, params: params)
+            guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+            if canonical == "session.list", params["scope"] as? String == "stored" {
+                guard response.object["scope"] as? String == "stored", response.object["sessions"] is [[String: Any]],
+                    response.object["next_cursor"] is NSNull || response.object["next_cursor"] is String
+                else { throw GatewayError.malformedResponse }
+            }
+            return response.object
+        }
+        var wire = try HermesNativeChatAdapter.prepare(canonical, params: params)
+        wire["profile"] = profile
+        if canonical == "prompt.submit", attachedCLI != nil {
+            let capabilities = try await send(method: "client.capabilities", params: [:])
+            guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+            wire["clarify_batch"] = capabilities.object["canonical_clarify_batch"] as? Bool == true ? true : nil
+        }
+        if method == "prompt.submit", let session = wire["session_id"] as? String,
+            nativeChatSubscriptions[key(session)] == nil
+        {
+            var resume: [String: Any] = ["session_id": session, "defer_history": true, "omit_messages": true]
+            resume["profile"] = profile
+            let snapshot = try await send(method: "session.resume", params: resume)
+            guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+            let snapshotResult = try HermesNativeChatAdapter.result(
+                "session.resume", params: resume, value: snapshot.object,
+                profileID: profileID, epoch: epoch)
+            nativeChatSubscriptions[key(session)] = snapshotResult["subscription_id"] as? String
+        }
+        guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+        let response = try await send(method: canonical, params: wire)
+        guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+        let result = try HermesNativeChatAdapter.result(
+            canonical, params: wire, value: response.object,
+            profileID: profileID, epoch: epoch)
+        if let session = result["session_id"] as? String, let subscription = result["subscription_id"] as? String {
+            nativeChatSubscriptions[key(session)] = subscription
+        }
+        return result
+    }
+
+    private func nativeSiblingScope(
+        _ profile: String, cli: HermesLocalGatewayAttach.CLI, identity: NativeOwnerIdentity
+    ) async throws -> HermesLocalGatewayAttach.Endpoint {
+        if let (scope, checkedAt) = nativeSiblingScopes[profile], checkedAt.duration(to: .now) < .seconds(5) {
+            return scope
+        }
+        let discovery: Task<HermesLocalGatewayAttach.Endpoint, Error>
+        if let inFlight = nativeSiblingDiscoveries[profile] {
+            discovery = inFlight
+        } else {
+            discovery = Task { try await cli.siblingEndpoint(profile, owner: identity.endpoint) }
+            nativeSiblingDiscoveries[profile] = discovery
+        }
+        let result = await discovery.result
+        guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+        nativeSiblingDiscoveries[profile] = nil
+        let scope = try result.get()
+        let now = ContinuousClock.now
+        nativeSiblingScopes = nativeSiblingScopes.filter { $0.value.1.duration(to: now) < .seconds(5) }
+        nativeSiblingScopes[profile] = (scope, now)
+        try Task.checkCancellation()
+        return scope
+    }
+
+    private func nativeEdit(
+        _ edit: HermesNativeChatAdapter.Mutation, key: ProfileScopedID, profile: String?, identity: NativeOwnerIdentity
+    ) async throws -> [String: Any] {
+        guard editing.insert(key).inserted else { throw GatewayError.backendUnavailable }
+        defer { editing.remove(key) }
+        let signature = try JSONSerialization.data(
+            withJSONObject: [edit.operation, edit.payload], options: .sortedKeys)
+        let path = "/api/sessions/" + key.resourceID
+        let query = profile.map { "?profile=" + $0 } ?? ""
+        let receipt: EditReceipt
+        if let prior = pendingEdits[key], prior.signature == signature {
+            guard prior.instance == identity.instanceID else { throw GatewayError.disconnected }
+            receipt = prior
+        } else {
+            let data = try await nativeRequest(path + "/mutation-snapshot" + query, identity: identity, timeout: 15)
+            let snapshot = try await GatewayHTTP.decodeJSON(200, data)
+            guard snapshot["exists"] as? Bool == true, snapshot["session_id"] as? String == key.resourceID,
+                let revision = snapshot["runtime_revision"] as? Int, revision >= 0,
+                let generation = snapshot["runtime_generation"] as? Int, generation >= 0
+            else { throw GatewayError.malformedResponse }
+            receipt = EditReceipt(
+                id: UUID().uuidString, signature: signature, instance: identity.instanceID, revision: revision,
+                generation: generation)
+        }
+        guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+        pendingEdits[key] = receipt
+        do {
+            var result: [String: Any]
+            if edit.operation == "delete" {
+                let target =
+                    path + query + (query.isEmpty ? "?" : "&") + "request_id=\(receipt.id)"
+                    + "&expected_revision=\(receipt.revision)&expected_generation=\(receipt.generation)"
+                let data = try await nativeRequest(target, identity: identity, timeout: 15, method: "DELETE")
+                result = try await GatewayHTTP.decodeJSON(200, data)
+            } else {
+                var wire: [String: Any] = [
+                    "session_id": key.resourceID, "request_id": receipt.id, "expected_revision": receipt.revision,
+                    "operation": edit.operation, "payload": edit.payload,
+                ]
+                wire["profile"] = profile
+                if ["workspace", "branch"].contains(edit.operation) {
+                    wire["expected_generation"] = receipt.generation
+                }
+                result = try await send(method: "session.mutate", params: wire).object
+                guard result["session_id"] as? String == key.resourceID,
+                    result["operation"] as? String == edit.operation,
+                    result["revision"] is Int
+                else { throw GatewayError.malformedResponse }
+                if edit.operation == "branch" {
+                    guard let child = result["branched_session_id"] as? String, !child.isEmpty else {
+                        throw GatewayError.malformedResponse
+                    }
+                    result["session_id"] = child
+                }
+            }
+            guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+            pendingEdits[key] = nil
+            return result
+        } catch {
+            let reason = (error as NSError).userInfo["HermesReason"] as? String
+            if reason == "revision_conflict" || reason == "stale_generation" { pendingEdits[key] = nil }
+            if case GatewayError.httpError(409) = error { pendingEdits[key] = nil }
+            throw error
+        }
     }
 
     static func checkPromptAdmission(
@@ -304,11 +729,13 @@ final class HermesGateway: NSObject {
     func close() { close(stopRemoteBackend: true) }
 
     private func close(stopRemoteBackend: Bool) {
+        nativeLifecycle = UUID()
         reconnectTask?.cancel()
         reconnectTask = nil
         heartbeatTask?.cancel()
         heartbeatTask = nil
         connectionGate.cancel()
+        if let nativeAttempt { abandonNative(nativeAttempt) }
         socket?.cancel(with: .goingAway, reason: nil)
         urlSession?.invalidateAndCancel()
         urlSession = nil
@@ -343,6 +770,22 @@ final class HermesGateway: NSObject {
 
     func fetchHTTP(_ path: String, timeout: TimeInterval) async throws -> [String: Any] {
         try await connect()
+        if let identity = nativeIdentity {
+            if let history = try HermesNativeSessionHistory(path) {
+                let result = try await history.read { named in
+                    guard self.isCurrentNativeIdentity(identity) else { throw CancellationError() }
+                    let data = try await self.nativeRequest(named, identity: identity, timeout: timeout)
+                    return try await GatewayHTTP.decodeJSON(200, data)
+                }
+                guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+                return result
+            }
+            let data = try await nativeRequest(path, identity: identity, timeout: timeout)
+            let result = try await GatewayHTTP.decodeJSON(200, data)
+            guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+            return result
+        }
+        guard nativeAttempt == nil else { throw GatewayError.backendUnavailable }
         guard let baseURL else { throw GatewayError.backendUnavailable }
         let (status, result) = try await GatewayHTTP.request(
             GatewayConnectionSettings.endpoint(baseURL, path), token: usesBrowserSignIn ? nil : token,
@@ -353,11 +796,48 @@ final class HermesGateway: NSObject {
 
     func fetchHTTPData(_ path: String, timeout: TimeInterval) async throws -> Data {
         try await connect()
+        if let identity = nativeIdentity { return try await nativeRequest(path, identity: identity, timeout: timeout) }
+        guard nativeAttempt == nil else { throw GatewayError.backendUnavailable }
         guard let baseURL else { throw GatewayError.backendUnavailable }
         let (status, data) = try await GatewayHTTP.requestData(
             GatewayConnectionSettings.endpoint(baseURL, path), token: usesBrowserSignIn ? nil : token,
             signIn: usesBrowserSignIn, authBase: baseURL, timeout: timeout)
         guard (200..<300).contains(status) else { throw GatewayError.httpError(status) }
+        return data
+    }
+
+    private func nativeRequest(
+        _ path: String, identity: NativeOwnerIdentity, timeout: TimeInterval, method: String = "GET",
+        body: [String: Any]? = nil
+    ) async throws -> Data {
+        guard isLocal,
+            let base = URL(string: identity.endpoint.apiOrigin), let session = urlSession,
+            path.hasPrefix("/api/"), !path.contains("#")
+        else { throw GatewayError.backendUnavailable }
+        let url = try GatewayConnectionSettings.endpoint(base, path)
+        let (purpose, routeProfile) = try HermesNativeHTTPRead.scope(method, url: url, body: body ?? [:])
+        let grant: String
+        if let staging = nativeStaging, let issue = staging.httpTicket, purpose == "native-http" {
+            grant = try await issue(staging.profile, identity.endpoint, routeProfile)
+        } else if let broker = nativeTicketBroker {
+            grant = try await broker.ticket(routeProfile: routeProfile, purpose: purpose)
+        } else {
+            throw GatewayError.backendUnavailable
+        }
+        try Task.checkCancellation()
+        guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        request.setValue(grant, forHTTPHeaderField: "X-Hermes-Gateway-Ticket")
+        request.httpMethod = method
+        if let body {
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let (data, rawResponse) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+        guard let response = rawResponse as? HTTPURLResponse else { throw GatewayError.malformedResponse }
+        guard (200..<300).contains(response.statusCode) else { throw GatewayError.httpError(response.statusCode) }
         return data
     }
 
@@ -371,6 +851,13 @@ final class HermesGateway: NSObject {
         Any]
     {
         try await connect()
+        if let identity = nativeIdentity {
+            let data = try await nativeRequest(path, identity: identity, timeout: timeout, method: method, body: body)
+            let json = try await GatewayHTTP.decodeJSON(200, data)
+            guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+            return json
+        }
+        guard nativeAttempt == nil else { throw GatewayError.backendUnavailable }
         guard let baseURL else { throw GatewayError.backendUnavailable }
         let (status, json) = try await GatewayHTTP.request(
             GatewayConnectionSettings.endpoint(baseURL, path), method: method, token: usesBrowserSignIn ? nil : token,
@@ -482,24 +969,30 @@ final class HermesGateway: NSObject {
     private func send(method: String, params: [String: Any]) async throws -> HermesGatewayResponse {
         try Task.checkCancellation()
         guard let socket else { throw GatewayError.disconnected }
+        let generation = nativeAttempt
         nextID += 1
         let id = nextID
         DebugLog.write("send: id=\(id) method=\(method)")
         let body: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method, "params": params]
         let data = try JSONSerialization.data(withJSONObject: body)
         guard let text = String(data: data, encoding: .utf8) else { throw GatewayError.malformedResponse }
-        return try await waitForResponse(id: id, timeout: Self.requestTimeout(for: method, params: params)) {
+        return try await waitForResponse(
+            id: id, timeout: Self.requestTimeout(for: method, params: params), nativeGeneration: generation
+        ) {
             socket.send(.string(text)) { [weak self] error in
                 guard let error else { return }
                 Task { @MainActor in
                     DebugLog.write("send: id=\(id) failed: \(error.localizedDescription)")
-                    self?.failRequest(id, error: error)
+                    guard let self, generation == nil || self.nativeAttempt == generation else { return }
+                    self.failRequest(id, error: error)
                 }
             }
         }
     }
 
-    func waitForResponse(id: Int, timeout: TimeInterval, transmit: () -> Void) async throws -> HermesGatewayResponse {
+    func waitForResponse(
+        id: Int, timeout: TimeInterval, nativeGeneration: UInt64? = nil, transmit: () -> Void
+    ) async throws -> HermesGatewayResponse {
         let response: HermesGatewayResponse = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard !Task.isCancelled else {
@@ -509,7 +1002,8 @@ final class HermesGateway: NSObject {
                 pending[id] = continuation
                 timeoutTasks[id] = Task { [weak self] in
                     do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
-                    self?.failRequest(
+                    guard let self, nativeGeneration == nil || self.nativeAttempt == nativeGeneration else { return }
+                    self.failRequest(
                         id,
                         error: NSError(
                             domain: "Hermes", code: 408,
@@ -519,9 +1013,13 @@ final class HermesGateway: NSObject {
             }
         } onCancel: {
             // Only the local waiter is cancelled. Hermes may still finish the RPC.
-            Task { @MainActor [weak self] in self?.failRequest(id, error: CancellationError()) }
+            Task { @MainActor [weak self] in
+                guard let self, nativeGeneration == nil || self.nativeAttempt == nativeGeneration else { return }
+                self.failRequest(id, error: CancellationError())
+            }
         }
         try Task.checkCancellation()
+        guard nativeGeneration == nil || nativeAttempt == nativeGeneration else { throw GatewayError.disconnected }
         return response
     }
 
@@ -539,17 +1037,20 @@ final class HermesGateway: NSObject {
 
     private func receiveNext() {
         guard let current = socket else { return }
+        let generation = nativeAttempt
         current.receive { [weak self] result in
             switch result {
             case .failure:
                 Task { @MainActor in
                     // A closed or replaced socket's failure is not a drop.
-                    guard let self, self.socket === current else { return }
+                    guard let self, self.socket === current,
+                        generation == nil || self.nativeAttempt == generation
+                    else { return }
                     self.handleReceiveFailure()
                 }
             case .success(let message):
                 Task { [weak self] in
-                    await self?.receive(message, from: current)
+                    await self?.receive(message, from: current, nativeGeneration: generation)
                 }
             }
         }
@@ -559,13 +1060,19 @@ final class HermesGateway: NSObject {
     nonisolated func receive(
         _ message: URLSessionWebSocketTask.Message,
         from current: URLSessionWebSocketTask? = nil,
+        nativeGeneration: UInt64? = nil,
         jsonSerialization: JSONSerialization.Type = JSONSerialization.self
     ) async {
         let object = HermesGatewayResponse.decode(message, jsonSerialization: jsonSerialization)
         await MainActor.run {
             if let current, self.socket !== current { return }
+            if let nativeGeneration, self.nativeAttempt != nativeGeneration { return }
             if let object {
-                self.handle(object)
+                if self.nativeAttempt == nil || self.nativeVerified
+                    || ((object.object["id"] as? Int).map { self.pending[$0] != nil } ?? false)
+                {
+                    self.handle(object)
+                }
             } else {
                 DebugLog.write("receive: non-JSON or binary message")
             }
@@ -606,6 +1113,16 @@ final class HermesGateway: NSObject {
     }
 
     private func handleReceiveFailure() {
+        if let nativeAttempt {
+            let wasVerified = nativeVerified
+            abandonNative(nativeAttempt)
+            if wasVerified {
+                lastFailure = GatewayError.disconnected.localizedDescription
+                scheduleReconnect()
+                onConnectionChange?(false)
+            }
+            return
+        }
         DebugLog.write("receive: WebSocket failed")
         lastFailure = GatewayError.disconnected.localizedDescription
         onConnectionChange?(false)
@@ -631,10 +1148,11 @@ final class HermesGateway: NSObject {
             var delay = 1.0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled, let self, self.socket == nil else { break }
+                guard !Task.isCancelled, let self, !self.hasEstablishedSocket else { break }
                 do {
+                    // If another caller is still verifying a native socket, join its attempt.
                     try await self.connect()
-                    break
+                    if self.hasEstablishedSocket { break }
                 } catch {
                     DebugLog.write("reconnect: failed, retrying in \(Int(min(delay * 2, 30)))s")
                 }
@@ -654,6 +1172,9 @@ final class HermesGateway: NSObject {
             if let error = object["error"] as? [String: Any], let message = error["message"] as? String {
                 var details: [String: Any] = [NSLocalizedDescriptionKey: message]
                 if let code = error["code"] as? NSNumber { details["HermesRPCCode"] = code }
+                if let data = error["data"] as? [String: Any], let reason = data["reason"] as? String {
+                    details["HermesReason"] = reason
+                }
                 continuation.resume(
                     throwing: NSError(domain: "Hermes", code: 1, userInfo: details))
             } else {
@@ -700,6 +1221,7 @@ final class HermesGateway: NSObject {
 
     private func startBackendIfNeeded() async throws {
         if port != nil { return }
+        try legacyLaunchInterceptor?()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             backendStartWaiters.append(continuation)
             guard backend == nil else { return }

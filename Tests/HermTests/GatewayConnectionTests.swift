@@ -33,6 +33,597 @@ private final class SSHBridgeFixture: GatewaySSHConnecting {
 
 @MainActor
 struct GatewayConnectionTests {
+    private enum LegacyLaunchIntercepted: Error { case attempted }
+
+    @Test func localLegacyLaunchInterceptorWiring() async throws {
+        let authority = try #require(HermesLocalGatewayAttach.ExpectedProfileAuthority("/scratch/default"))
+        var launches = 0
+        let gateway = HermesGateway(
+            connectionSettings: GatewayConnectionSettings(),
+            nativeStaging: .init(
+                profile: "default", expectedProfileAuthority: authority,
+                discover: { (5, Data(#"{"state":"absent","reason_code":null,"endpoint":null}"#.utf8)) },
+                onLegacyStart: {}),
+            legacyLaunchInterceptor: {
+                launches += 1
+                throw LegacyLaunchIntercepted.attempted
+            })
+        defer { gateway.close() }
+        do {
+            try await gateway.connect()
+            Issue.record("Expected the Local legacy launch to be intercepted")
+        } catch LegacyLaunchIntercepted.attempted {
+            #expect(launches == 1)
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HERM_TEST_OWNER_ISOLATED"] == "yes"))
+    func localNativeOwnerAvoidsLegacyLaunch() async throws {
+        let owner = try LocalGatewayOwnerFixture.IsolatedOwner.configured(ProcessInfo.processInfo.environment)
+        let before = try await owner.grant()
+        let first = try #require(
+            HermesLocalGatewayAttach.grant(
+                exitCode: before.code, output: before.data, expectedProfileAuthority: owner.expectedProfileAuthority))
+        var launches = 0
+        for httpFirst in [false, true] {
+            let gateway = HermesGateway(
+                connectionSettings: GatewayConnectionSettings(), localCLI: owner.cli,
+                legacyLaunchInterceptor: {
+                    launches += 1
+                    throw LegacyLaunchIntercepted.attempted
+                })
+            defer { gateway.close() }
+            if !httpFirst {
+                _ = try await gateway.request("runtime.describe", params: ["profile": owner.profile])
+            }
+            for profile in [owner.profile, "second", owner.profile] {
+                let rows = try await gateway.fetchHTTP("/api/profiles/sessions?profile=\(profile)&limit=20")
+                let sessions = try #require(rows["sessions"] as? [[String: Any]])
+                #expect(sessions.contains { $0["id"] as? String == "seed-\(profile)" })
+                let scoped = try await gateway.request(
+                    "session.list", params: ["profile": profile, "scope": "stored", "limit": 20])
+                let stored = try #require(scoped["sessions"] as? [[String: Any]])
+                #expect(stored.contains { ($0["id"] as? String ?? $0["session_id"] as? String) == "seed-\(profile)" })
+            }
+            try await gateway.connect()
+            let identity = try #require(gateway.nativeIdentity)
+            #expect(identity.instanceID == first.endpoint.instanceID)
+            #expect(owner.expectedProfileAuthority.matches(identity.profileID))
+        }
+        let after = try await owner.grant()
+        let second = try #require(
+            HermesLocalGatewayAttach.grant(
+                exitCode: after.code, output: after.data, expectedProfileAuthority: owner.expectedProfileAuthority))
+        #expect(first.endpoint.instanceID == second.endpoint.instanceID)
+        #expect(first.endpoint.authorityEpoch == second.endpoint.authorityEpoch)
+        #expect(launches == 0, "Normal Local connection attempted a legacy launch despite an eligible owner")
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HERM_TEST_OWNER_ISOLATED"] == "yes"))
+    func ordinaryLocalMultiProfileWorkflow() async throws {
+        let owner = try LocalGatewayOwnerFixture.IsolatedOwner.configured(ProcessInfo.processInfo.environment)
+        let gateway = HermesGateway(
+            connectionSettings: GatewayConnectionSettings(), localCLI: owner.cli,
+            legacyLaunchInterceptor: { throw LegacyLaunchIntercepted.attempted })
+        defer { gateway.close() }
+        let created = try await gateway.request("session.create", params: ["profile": "second"])
+        let session = try #require(created["session_id"] as? String)
+        let scope = ["profile": "second", "session_id": session]
+        var rename = scope
+        rename["title"] = "fixture rename"
+        _ = try await gateway.request("session.title", params: rename)
+        try await LocalGatewayOwnerConversation.exercise(gateway, session: session, selectedProfile: owner.profile)
+        let rows = try await gateway.fetchHTTP("/api/profiles/sessions?profile=second&limit=100")
+        let sessions = try #require(rows["sessions"] as? [[String: Any]])
+        #expect(sessions.contains { $0["id"] as? String == session && $0["title"] as? String == "fixture rename" })
+    }
+
+    @Test func nativeOwnerIsolationRequired() throws {
+        #expect(throws: LocalGatewayOwnerFixture.IsolationError.self) {
+            try LocalGatewayOwnerFixture.IsolatedOwner.configured([:])
+        }
+        #expect(throws: LocalGatewayOwnerFixture.IsolationError.self) {
+            try LocalGatewayOwnerFixture.IsolatedOwner.configured([
+                "HERM_TEST_OWNER_ISOLATED": "yes", "HERM_TEST_OWNER_ROOT": NSHomeDirectory(),
+                "HERM_TEST_OWNER_HOME": NSHomeDirectory(), "HERM_TEST_OWNER_HERMES_HOME": NSHomeDirectory(),
+                "HERM_TEST_OWNER_BIN": "/usr/bin", "HERM_TEST_OWNER_PROFILE": "default",
+            ])
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HERM_TEST_OWNER_ISOLATED"] == "yes"))
+    func nativeRealOwnerHandshake() async throws {
+        let owner = try LocalGatewayOwnerFixture.IsolatedOwner.configured(ProcessInfo.processInfo.environment)
+        var launches = 0
+        var firstIdentity: HermesLocalGatewayAttach.Endpoint?
+        func connectOwner(recordIdentity: Bool) async throws {
+            let gateway = HermesGateway(
+                connectionSettings: GatewayConnectionSettings(),
+                nativeStaging: .init(
+                    profile: owner.profile,
+                    expectedProfileAuthority: owner.expectedProfileAuthority,
+                    discover: {
+                        let result = try await owner.grant()
+                        guard
+                            let grant = HermesLocalGatewayAttach.grant(
+                                exitCode: result.code, output: result.data,
+                                expectedProfileAuthority: owner.expectedProfileAuthority)
+                        else {
+                            throw LocalGatewayOwnerFixture.IsolationError.unavailable
+                        }
+                        if recordIdentity {
+                            firstIdentity = grant.endpoint
+                        } else {
+                            guard
+                                let firstIdentity,
+                                grant.endpoint.profileID.utf8.elementsEqual(firstIdentity.profileID.utf8),
+                                grant.endpoint.instanceID == firstIdentity.instanceID,
+                                grant.endpoint.authorityEpoch == firstIdentity.authorityEpoch
+                            else { throw LocalGatewayOwnerFixture.IsolationError.unavailable }
+                        }
+                        return (result.code, result.data)
+                    },
+                    onLegacyStart: { launches += 1 }))
+            defer { gateway.close() }
+            try await gateway.connect()
+            #expect(gateway.nativeVerified)
+        }
+        try await connectOwner(recordIdentity: true)
+        try await connectOwner(recordIdentity: false)
+        #expect(launches == 0)
+    }
+
+    @Test func nativeChatRequestsUseVerifiedOwner() async throws {
+        let (peer, output, port) = try LocalGatewayOwnerFixture.startPeer("chat")
+        let receipt = try LocalGatewayOwnerFixture.receipt(port: port)
+        let authority = try #require(HermesLocalGatewayAttach.ExpectedProfileAuthority("/scratch/default"))
+        let gateway = HermesGateway(
+            connectionSettings: GatewayConnectionSettings(),
+            nativeStaging: .init(
+                profile: "default", expectedProfileAuthority: authority, discover: { (0, receipt) }, onLegacyStart: {}))
+        let created = try await gateway.request(
+            "session.create",
+            params: [
+                "cwd": "/work", "idempotency_key": "draft-1", "profile": "default",
+            ], sharedBrowserTabs: [])
+        #expect(created["session_id"] as? String == "fixture-session")
+        let admitted = try await gateway.request(
+            "prompt.submit",
+            params: [
+                "session_id": "fixture-session", "text": "hello", "profile": "default",
+            ], sharedBrowserTabs: [])
+        #expect(admitted["status"] as? String == "streaming")
+        #expect(admitted["admission_id"] as? String == "admission-1")
+        gateway.close()
+        let result = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        peer.waitUntilExit()
+        #expect(peer.terminationStatus == 0)
+        #expect(result.contains("chat=2"))
+    }
+
+    @Test func nativeLocalHandshake() async throws {
+        let cases: [(String, String, String, String)] = [
+            ("canonical", "default", "/scratch/default", "/scratch/default"),
+            ("canonical", "named", "/scratch/target", "/scratch/target"),
+            ("predial", "named", "/scratch/target", "/scratch/sibling"),
+            ("predial", "named", "/scratch/target", "/scratch/alias"),
+            ("predial", "named", "/scratch/target", "/scratch/Target"),
+            ("wrong", "default", "/scratch/default", "/scratch/default"),
+            ("missing", "default", "/scratch/default", "/scratch/default"),
+            ("mismatch", "default", "/scratch/default", "/scratch/default"),
+            ("epoch-mismatch", "default", "/scratch/default", "/scratch/default"),
+            ("no-gui", "default", "/scratch/default", "/scratch/default"),
+            ("no-authority", "default", "/scratch/default", "/scratch/default"),
+            ("missing-cap-durable-admission-v1", "default", "/scratch/default", "/scratch/default"),
+            ("missing-cap-event-replay-v1", "default", "/scratch/default", "/scratch/default"),
+            ("missing-cap-session-transcript-v1", "default", "/scratch/default", "/scratch/default"),
+        ]
+        for (mode, selector, expected, advertised) in cases {
+            let (peer, output, port) = try LocalGatewayOwnerFixture.startPeer(mode, profile: advertised)
+            let receipt = try LocalGatewayOwnerFixture.receipt(port: port, profile: advertised)
+            let authority = try #require(HermesLocalGatewayAttach.ExpectedProfileAuthority(expected))
+            var launches = 0
+            let settings = GatewayConnectionSettings()
+            let gateway = HermesGateway(
+                connectionSettings: settings,
+                nativeStaging: .init(
+                    profile: selector, expectedProfileAuthority: authority,
+                    discover: { (0, receipt) }, onLegacyStart: { launches += 1 }))
+            if mode == "canonical" {
+                try await gateway.connect()
+                #expect(gateway.nativeVerified)
+                let identity = try #require(gateway.nativeIdentity)
+                #expect(identity.profileID.utf8.elementsEqual(advertised.utf8))
+                #expect(identity.instanceID == "fixture-owner")
+                #expect(identity.authorityEpoch == 1)
+            } else {
+                await #expect(throws: (any Error).self) { try await gateway.connect() }
+                #expect(!gateway.nativeVerified)
+            }
+            gateway.close()
+            let result = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            peer.waitUntilExit()
+            #expect(peer.terminationStatus == 0)
+            let noRPC = ["wrong", "missing", "no-authority"].contains(mode)
+            let marker = mode == "predial" ? "socket=0" : (noRPC ? "rpc=0" : "rpc=1")
+            #expect(result.contains(marker))
+            #expect(launches == 0)
+        }
+        for invalid in ["", "/", "relative", "/a//b", "/a/./b", "/a/../b", "/a/", "/a/\n"] {
+            #expect(HermesLocalGatewayAttach.ExpectedProfileAuthority(invalid)?.value == nil)
+        }
+        let unicode = try #require(HermesLocalGatewayAttach.ExpectedProfileAuthority("/scratch/é"))
+        #expect(!unicode.matches("/scratch/e\u{301}"))
+    }
+
+    @Test func nativeGenerationFencesStaleEvent() async throws {
+        let authority = try #require(HermesLocalGatewayAttach.ExpectedProfileAuthority("/scratch/default"))
+        let (first, firstOutput, firstPort) = try LocalGatewayOwnerFixture.startPeer("canonical")
+        let (second, secondOutput, secondPort) = try LocalGatewayOwnerFixture.startPeer("canonical")
+        let receipts = try [firstPort, secondPort].map { try LocalGatewayOwnerFixture.receipt(port: $0) }
+        var discoveries = 0
+        var events: [String] = []
+        let gateway = HermesGateway(
+            connectionSettings: GatewayConnectionSettings(),
+            nativeStaging: .init(
+                profile: "default", expectedProfileAuthority: authority,
+                discover: {
+                    defer { discoveries += 1 }
+                    return (0, receipts[discoveries])
+                }, onLegacyStart: { Issue.record("unexpected fallback") }))
+        gateway.onEvent = { type, _ in events.append(type) }
+        try await gateway.connect()
+        let old = try #require(gateway.nativeIdentity)
+        gateway.close()
+        #expect(gateway.nativeIdentity == nil)
+        try await gateway.connect()
+        let current = try #require(gateway.nativeIdentity)
+        #expect(current.generation > old.generation)
+        let event = URLSessionWebSocketTask.Message.string(#"{"method":"event","params":{"type":"fixture"}}"#)
+        await gateway.receive(event, nativeGeneration: old.generation)
+        #expect(events == ["gateway.ready", "gateway.ready"])
+        await gateway.receive(event, nativeGeneration: current.generation)
+        #expect(events == ["gateway.ready", "gateway.ready", "fixture"])
+        #expect(gateway.nativeIdentity?.generation == current.generation)
+
+        // Reuse an ID deliberately: a delayed frame from the old socket must
+        // not resolve a waiter belonging to the newly verified owner.
+        let response = Task { @MainActor in
+            try await gateway.waitForResponse(id: 9001, timeout: 15, nativeGeneration: current.generation) {}
+        }
+        while gateway.pending[9001] == nil { await Task.yield() }
+        let stale = URLSessionWebSocketTask.Message.string(#"{"id":9001,"result":{"value":"old"}}"#)
+        await gateway.receive(stale, nativeGeneration: old.generation)
+        #expect(gateway.pending[9001] != nil)
+        let fresh = URLSessionWebSocketTask.Message.string(#"{"id":9001,"result":{"value":"new"}}"#)
+        await gateway.receive(fresh, nativeGeneration: current.generation)
+        let resolved = try await response.value
+        #expect(resolved.object["value"] as? String == "new")
+        gateway.close()
+        for (peer, output) in [(first, firstOutput), (second, secondOutput)] {
+            _ = output.fileHandleForReading.readDataToEndOfFile()
+            peer.waitUntilExit()
+            #expect(peer.terminationStatus == 0)
+        }
+        #expect(discoveries == 2)
+    }
+
+    @Test(arguments: ["drop", "stall", "foreground-failure"])
+    func verifiedNativeDropReconnectsWithoutLaunchingLegacy(scenario: String) async throws {
+        let authority = try #require(HermesLocalGatewayAttach.ExpectedProfileAuthority("/scratch/default"))
+        let (first, _, firstPort) = try LocalGatewayOwnerFixture.startPeer(scenario == "stall" ? "stall" : "canonical")
+        defer { if first.isRunning { first.terminate() } }
+        let (second, _, secondPort) = try LocalGatewayOwnerFixture.startPeer("canonical")
+        defer { if second.isRunning { second.terminate() } }
+        let rejected = scenario == "foreground-failure" ? try LocalGatewayOwnerFixture.startPeer("slow-mismatch") : nil
+        defer { if let process = rejected?.0, process.isRunning { process.terminate() } }
+        let firstReceipt = try LocalGatewayOwnerFixture.receipt(port: firstPort)
+        let secondReceipt = try LocalGatewayOwnerFixture.receipt(port: secondPort)
+        let rejectedReceipt = try rejected.map { try LocalGatewayOwnerFixture.receipt(port: $0.2) }
+        let absent = Data(#"{"state":"absent","reason_code":null,"endpoint":null}"#.utf8)
+        var discoveries = 0
+        var launches = 0
+        var states: [Bool] = []
+        let gateway = HermesGateway(
+            connectionSettings: GatewayConnectionSettings(),
+            nativeStaging: .init(
+                profile: "default", expectedProfileAuthority: authority,
+                discover: {
+                    discoveries += 1
+                    switch discoveries {
+                    case 1: return (0, firstReceipt)
+                    case 2: return rejectedReceipt.map { (0, $0) } ?? (5, absent)
+                    default: return (0, secondReceipt)
+                    }
+                }, onLegacyStart: {}),
+            legacyLaunchInterceptor: {
+                launches += 1
+                throw LegacyLaunchIntercepted.attempted
+            })
+        defer { gateway.close() }
+        gateway.onConnectionChange = { states.append($0) }
+        try await gateway.connect()
+        let old = try #require(gateway.nativeIdentity)
+        let clock = ContinuousClock()
+        if scenario != "stall" { first.terminate() }
+        if rejectedReceipt != nil {
+            let offlineDeadline = clock.now + .seconds(3)
+            while !states.contains(false) && clock.now < offlineDeadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try #require(states.contains(false))
+            do {
+                try await gateway.connect()
+                Issue.record("The mismatched native owner should not pass verification")
+            } catch HermesGateway.GatewayError.disconnected {
+                // Automatic reconnect must outlive this foreground attempt.
+            }
+        }
+        let deadline = clock.now + .seconds(scenario == "stall" ? 17 : 6)
+        while (gateway.nativeIdentity?.generation ?? 0) <= old.generation && clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(states.first == true)
+        #expect(states.dropFirst().contains(false))
+        #expect(states.last == true)
+        #expect((gateway.nativeIdentity?.generation ?? 0) > old.generation)
+        #expect(discoveries == 3)
+        #expect(launches == 0)
+    }
+
+    @Test func nativeWriteTicketMatchesRouteAndAllSelectors() throws {
+        let base = try #require(URL(string: "http://127.0.0.1:12345"))
+        func scope(_ method: String, _ path: String, _ body: [String: Any] = [:]) throws -> (String, String?) {
+            try HermesNativeHTTPRead.scope(method, url: GatewayConnectionSettings.endpoint(base, path), body: body)
+        }
+        #expect(try scope("POST", "/api/profiles").0 == "native-profile-create")
+        let registry = try scope("PATCH", "/api/profiles/second", ["profile": "second"])
+        #expect(registry.0 == "native-profile-registry" && registry.1 == "second")
+        #expect(throws: HermesLocalProcessError.self) {
+            try scope("DELETE", "/api/profiles/second?profile=default")
+        }
+        #expect(throws: HermesLocalProcessError.self) {
+            try scope("PUT", "/api/config?profile=all", ["profile": "second"])
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func nativeTicketBrokerReusesOneProcessAndVerifiesItsOwner(matchingOwner: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appendingPathComponent("hermes")
+        let endpointJSON = """
+            {"profile_id":"/fixture","instance_id":"owner","authority_epoch":3,"runtime_protocol":1,
+             "api_origin":"http://127.0.0.1:12345","supervisor":"none","capabilities":["session-authority-v1"]}
+            """
+        let endpoint = try JSONDecoder().decode(HermesLocalGatewayAttach.Endpoint.self, from: Data(endpointJSON.utf8))
+        let peer = matchingOwner ? endpointJSON : endpointJSON.replacingOccurrences(of: "\"owner\"", with: "\"other\"")
+        let script = """
+            #!/bin/sh
+            [ "$*" = "gateway tickets --serve --json" ] || exit 1
+            exec /usr/bin/python3 -u - 3<&0 <<'PYTHON'
+            import json, os
+            endpoint = json.loads('''\(peer)''')
+            print(json.dumps(dict(type='hello', protocol=1, endpoint=endpoint)))
+            for line in os.fdopen(3):
+                request = json.loads(line)
+                profile = request.get('profile', 'launch')
+                reply = dict(id=request['id'], ok=profile != 'denied')
+                if reply['ok']:
+                    reply['ticket'] = f"{os.getpid()}:{request['purpose']}:{profile}:{request['id']}"
+                print(json.dumps(reply))
+            PYTHON
+            """
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let cli = HermesLocalGatewayAttach.CLI(executable: executable.path, environment: [:], profile: nil)
+        let broker = HermesNativeHTTPRead.TicketBroker(cli: cli, endpoint: endpoint)
+        defer { broker.close() }
+        if !matchingOwner {
+            await #expect(throws: HermesLocalProcessError.self) { try await broker.ticket() }
+            return
+        }
+        async let interactive = broker.ticket(purpose: "interactive")
+        async let http = broker.ticket(routeProfile: "second")
+        let first = try await interactive.split(separator: ":")
+        let second = try await http.split(separator: ":")
+        await #expect(throws: HermesLocalProcessError.self) { try await broker.ticket(routeProfile: "denied") }
+        let third = try await broker.ticket(routeProfile: "second").split(separator: ":")
+        #expect(first.count == 4 && second.count == 4 && third.count == 4)
+        #expect(first.dropFirst().prefix(2) == ["interactive", "launch"])
+        #expect(second.dropFirst().prefix(2) == ["native-http", "second"])
+        #expect(second.dropFirst().prefix(2) == third.dropFirst().prefix(2))
+        #expect(Set([first.first, second.first, third.first]).count == 1)
+        #expect(Set([first.last, second.last, third.last]).count == 3)
+    }
+
+    @Test func nativeHistoryReadsUseFreshOwnerGrantsAndDoNotFallbackOnDenial() async throws {
+        let authority = try #require(HermesLocalGatewayAttach.ExpectedProfileAuthority("/scratch/default"))
+        let (peer, _, port) = try LocalGatewayOwnerFixture.startPeer("http-reads")
+        defer { if peer.isRunning { peer.terminate() } }
+        let receipt = try LocalGatewayOwnerFixture.receipt(port: port)
+        var mints = 0
+        let gateway = HermesGateway(
+            connectionSettings: GatewayConnectionSettings(),
+            nativeStaging: .init(
+                profile: "default", expectedProfileAuthority: authority, discover: { (0, receipt) }, onLegacyStart: {},
+                httpTicket: { launchProfile, endpoint, routeProfile in
+                    #expect(launchProfile == "default" && endpoint.profileID == "/scratch/default")
+                    let expected: [String?] = ["second", nil, "second", "parked"]
+                    #expect(mints < expected.count && routeProfile == expected[mints])
+                    mints += 1
+                    return "fixture-read-\(mints)"
+                }),
+            legacyLaunchInterceptor: { throw LegacyLaunchIntercepted.attempted })
+        defer { gateway.close() }
+        let rpc = HermesControlRPC(client: gateway)
+        let archive = try await rpc.archivedSidebarSessions(scope: .profile("second"))
+        #expect(archive.sessions.first?.id == "stored" && !archive.isIncomplete)
+        let sidebar = try await rpc.allProfileSidebarSessions(limit: 20)
+        let recent = try #require(sidebar["recents"] as? [String: Any])
+        #expect((recent["sessions"] as? [[String: Any]])?.count == 1)
+        #expect((sidebar["errors"] as? [[String: String]])?.first?["profile"] == "parked")
+        #expect(mints == 4)
+    }
+
+    @Test func nativeOwnerAbsentAllowsLegacyEntryFromHTTPAndRPC() async throws {
+        let authority = try #require(HermesLocalGatewayAttach.ExpectedProfileAuthority("/scratch/default"))
+        let cases: [(Int32, String)] = [
+            (5, #"{"state":"absent","reason_code":null,"endpoint":null}"#),
+            (3, #"{"state":"incompatible","reason_code":"runtime_protocol","endpoint":null}"#),
+            (3, #"{"state":"incompatible","reason_code":"session_authority_unavailable","endpoint":null}"#),
+        ]
+        for (code, json) in cases {
+            let receipt = Data(json.utf8)
+            var legacySelections = 0
+            var launches = 0
+            let gateway = HermesGateway(
+                connectionSettings: GatewayConnectionSettings(),
+                nativeStaging: .init(
+                    profile: "default", expectedProfileAuthority: authority,
+                    discover: { (code, receipt) }, onLegacyStart: { legacySelections += 1 }),
+                legacyLaunchInterceptor: {
+                    launches += 1
+                    throw LegacyLaunchIntercepted.attempted
+                })
+            await #expect(throws: LegacyLaunchIntercepted.attempted) {
+                _ = try await gateway.fetchHTTP("/api/status")
+            }
+            await #expect(throws: LegacyLaunchIntercepted.attempted) {
+                _ = try await gateway.request("ping", params: [:])
+            }
+            #expect(legacySelections == 2)
+            #expect(launches == 2)
+            gateway.close()
+        }
+    }
+
+    @Test func nativeRefusalDoesNotFallback() async throws {
+        let authority = try #require(HermesLocalGatewayAttach.ExpectedProfileAuthority("/scratch/default"))
+        for reason in ["authorization", "profile_mismatch"] {
+            let receipt = Data(#"{"state":"inaccessible","reason_code":"\#(reason)","endpoint":null}"#.utf8)
+            var launches = 0
+            let gateway = HermesGateway(
+                connectionSettings: GatewayConnectionSettings(),
+                nativeStaging: .init(
+                    profile: "default", expectedProfileAuthority: authority,
+                    discover: { (4, receipt) }, onLegacyStart: { launches += 1 }))
+            await #expect(throws: (any Error).self) { try await gateway.connect() }
+            #expect(gateway.nativeIdentity == nil)
+            #expect(launches == 0)
+            gateway.close()
+        }
+    }
+
+    @Test func olderGatewayFallbackRequiresTwoMatchingCommandTablesWithoutAttach() {
+        func help(_ usage: String, _ positional: String) -> Data {
+            Data(
+                "usage: hermes gateway {\(usage)}\nManage the messaging gateway\npositional arguments:\n{\(positional)}"
+                    .utf8)
+        }
+        let old = "run,start,stop,restart,status,install"
+        let current = old + ",attach,tickets"
+        let updatedOld = old + ",list"
+        #expect(HermesLocalGatewayAttach.advertisesPreAttachGateway(code: 0, help: help(old, old)))
+        #expect(HermesLocalGatewayAttach.advertisesPreAttachGateway(code: 0, help: help(updatedOld, updatedOld)))
+        #expect(!HermesLocalGatewayAttach.advertisesPreAttachGateway(code: 0, help: help(current, current)))
+        #expect(!HermesLocalGatewayAttach.advertisesPreAttachGateway(code: 0, help: help(old, current)))
+        #expect(!HermesLocalGatewayAttach.advertisesPreAttachGateway(code: 1, help: help(old, old)))
+    }
+
+    @Test func localNativeDiscoveryArgumentsAndPipe() async throws {
+        let suffix = ["gateway", "attach", "--json", "--timeout", "5"]
+        #expect(HermesLocalGatewayAttach.arguments(profile: nil) == suffix)
+        #expect(HermesLocalGatewayAttach.arguments(profile: "default") == ["-p", "default"] + suffix)
+        #expect(HermesLocalGatewayAttach.arguments(profile: "named profile") == ["-p", "named profile"] + suffix)
+        #expect(try await LocalGatewayOwnerFixture.exercisePipe())
+        let json = #"{"state":"absent","reason_code":null,"endpoint":null}"#
+        let result = try await HermesLocalProcess.captureInMemory(
+            "/usr/bin/printf", arguments: ["%s", json], timeout: 2, environment: [:])
+        #expect(result.code == 0)
+        #expect(result.data == Data(json.utf8))
+        #expect(HermesLocalGatewayAttach.verdict(exitCode: 5, output: result.data) == .legacyEligible)
+        await #expect(throws: HermesLocalProcessError.self) {
+            try await HermesLocalProcess.captureInMemory(
+                "/usr/bin/printf", arguments: ["%s", json], timeout: 2, environment: [:], maxOutputBytes: 4)
+        }
+        await #expect(throws: HermesLocalProcessError.self) {
+            try await HermesLocalProcess.captureInMemory(
+                "/bin/sleep", arguments: ["2"], timeout: 0.05, environment: [:])
+        }
+    }
+
+    @Test func localNativeConfigPathResolvesTheAuthorityDirectory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let owner = root.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: owner, withIntermediateDirectories: false)
+        let alias = root.appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: owner)
+        let configured = try HermesLocalGatewayAttach.ExpectedProfileAuthority.configDirectory(
+            alias.appendingPathComponent("config.yaml").path)
+        let expected = try HermesLocalGatewayAttach.ExpectedProfileAuthority.configDirectory(
+            owner.appendingPathComponent("config.yaml").path)
+        #expect(configured.matches(expected.value))
+        #expect(!expected.matches(alias.path))
+    }
+
+    @Test func localNativeAttachVerdict() {
+        let endpoint =
+            #"{"profile_id":"profile","instance_id":"instance","authority_epoch":1,"#
+            + #""runtime_protocol":1,"api_origin":"http://127.0.0.1:1234","supervisor":"none","#
+            + #""capabilities":["session-authority-v1"]}"#
+        func verdict(_ exitCode: Int32, _ json: String) -> HermesLocalGatewayAttach.Verdict {
+            HermesLocalGatewayAttach.verdict(exitCode: exitCode, output: Data(json.utf8))
+        }
+        func receipt(_ state: String, _ reason: String, _ endpoint: String = "null") -> String {
+            #"{"state":"\#(state)","reason_code":\#(reason),"endpoint":\#(endpoint)}"#
+        }
+
+        #expect(verdict(5, receipt("absent", "null")) == .legacyEligible)
+        for reason in ["runtime_protocol", "session_authority_unavailable"] {
+            #expect(verdict(3, receipt("incompatible", #""\#(reason)""#)) == .legacyEligible)
+        }
+        #expect(verdict(0, receipt("ready", "null", endpoint)) == .candidate)
+
+        let uncertain: [(Int32, String)] = [
+            (5, receipt("starting", #""deadline""#)),
+            (5, receipt("absent", #""deadline""#)),
+            (6, receipt("draining", "null")),
+            (4, receipt("inaccessible", #""authorization""#)),
+            (4, receipt("inaccessible", #""profile_mismatch""#)),
+            (7, receipt("inaccessible", #""ticket_unavailable""#)),
+            (7, receipt("inaccessible", "null")),
+            (7, receipt("conflict", "null")),
+            (2, receipt("inaccessible", #""invalid_invocation""#)),
+            (3, receipt("incompatible", #""unknown""#)),
+            (0, receipt("absent", "null")),
+            (5, receipt("ready", "null", endpoint)),
+            (0, receipt("ready", #""deadline""#, endpoint)),
+            (5, receipt("absent", "null", endpoint)),
+            (0, receipt("ready", "null")),
+            (5, #"{"state":"absent","endpoint":null}"#),
+            (5, #"{"state":"absent","reason_code":null}"#),
+            (5, #"{"state":"absent","reason_code":null,"endpoint":false}"#),
+            (5, "not json"),
+            (0, receipt("ready", "null", endpoint.replacingOccurrences(of: "127.0.0.1", with: "example.com"))),
+            (
+                0,
+                receipt(
+                    "ready", "null",
+                    endpoint.replacingOccurrences(of: "authority_epoch\":1", with: "authority_epoch\":0"))
+            ),
+        ]
+        for (exitCode, json) in uncertain {
+            let result = verdict(exitCode, json)
+            #expect(result == .indeterminate)
+            #expect(!String(describing: result).contains(json))
+            #expect(!String(describing: result).contains("127.0.0.1"))
+        }
+    }
+
     private func defaults() -> UserDefaults {
         UserDefaults(suiteName: "GatewayConnectionTests.\(UUID().uuidString)")!
     }

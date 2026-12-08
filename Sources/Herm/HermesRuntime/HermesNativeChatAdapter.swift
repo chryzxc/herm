@@ -1,0 +1,125 @@
+import Foundation
+
+/// The two canonical write contracts used by Herm chat. A write is never retried here.
+enum HermesNativeChatAdapter {
+    enum Invalid: Error { case request, response }
+
+    struct Mutation {
+        let operation: String
+        let payload: [String: Any]
+    }
+
+    static func mutation(_ method: String, params: [String: Any]) throws -> Mutation? {
+        switch method {
+        case "session.title" where params["title"] != nil:
+            guard let title = params["title"] as? String else { throw Invalid.request }
+            return Mutation(operation: "rename", payload: ["title": title])
+        case "session.archive", "session.set_hidden":
+            let field = method == "session.archive" ? "archived" : "hidden"
+            guard let value = params[field] as? Bool else { throw Invalid.request }
+            return Mutation(operation: field == "hidden" ? "sidebar" : "archive", payload: [field: value])
+        case "session.cwd.set", "session.workspace.move":
+            guard let cwd = params["cwd"] as? String, !cwd.isEmpty else { throw Invalid.request }
+            return Mutation(operation: "workspace", payload: ["cwd": cwd])
+        case "session.branch":
+            guard let id = params["through_message_id"] as? Int, id > 0 else { throw Invalid.request }
+            return Mutation(operation: "branch", payload: ["through_message_id": id])
+        case "session.delete": return Mutation(operation: "delete", payload: [:])
+        default: return nil
+        }
+    }
+
+    static func prepare(_ method: String, params: [String: Any]) throws -> [String: Any] {
+        switch method {
+        case "session.resume":
+            guard let session = params["session_id"] as? String, !session.isEmpty else { throw Invalid.request }
+            var wire = params
+            if wire.removeValue(forKey: "lazy") != nil { wire["omit_messages"] = false }
+            return wire
+        case "session.create":
+            var wire: [String: Any] = ["source": "gui"]
+            let allowed = [
+                "cwd", "model", "provider", "toolsets", "reasoning", "title", "hidden",
+                "follow_profile_config", "service_tier", "cwd_explicit", "request_id",
+            ]
+            let translated = [
+                "profile", "source", "cols", "reasoning_effort", "fast", "room_plumbing", "idempotency_key",
+            ]
+            guard Set(params.keys).isSubset(of: Set(allowed + translated)) else { throw Invalid.request }
+            for key in allowed {
+                if let value = params[key] { wire[key] = value }
+            }
+            if wire["request_id"] == nil {
+                wire["request_id"] = params["idempotency_key"] ?? UUID().uuidString
+            }
+            if let reasoning = params["reasoning_effort"] { wire["reasoning"] = reasoning }
+            if params["room_plumbing"] as? Bool == true { wire["follow_profile_config"] = true }
+            if wire["service_tier"] == nil, let fast = params["fast"] as? Bool {
+                wire["service_tier"] = fast ? "priority" : "normal"
+            }
+            return wire
+        case "prompt.submit":
+            guard let session = params["session_id"] as? String, !session.isEmpty,
+                let text = params["text"] as? String
+            else { throw Invalid.request }
+            let allowed = [
+                "attachments", "queued", "voice_turn", "input_id", "finite", "unattended", "surface",
+                "voice_context", "interrupted", "display_kind", "title_preview", "turn_author", "api_text",
+                "model_override", "clarify_batch",
+            ]
+            guard Set(params.keys).isSubset(of: Set(allowed + ["session_id", "text", "submission_id", "profile"]))
+            else { throw Invalid.request }
+            var wire: [String: Any] = ["session_id": session, "text": text]
+            for key in allowed {
+                if let value = params[key] { wire[key] = value }
+            }
+            wire["submission_id"] = params["submission_id"] ?? params["input_id"] ?? UUID().uuidString
+            guard let id = wire["submission_id"] as? String, !id.isEmpty else { throw Invalid.request }
+            return wire
+        default:
+            throw Invalid.request
+        }
+    }
+
+    static func result(_ method: String, params: [String: Any], value: [String: Any], profileID: String, epoch: Int)
+        throws -> [String: Any]
+    {
+        if method == "session.create" || method == "session.resume" {
+            guard let session = value["session_id"] as? String, !session.isEmpty,
+                value["authority_epoch"] as? Int == epoch,
+                let subscription = value["subscription_id"] as? String, !subscription.isEmpty,
+                let replayEpoch = value["replay_epoch"] as? String, !replayEpoch.isEmpty,
+                let sequence = value["last_sequence"] as? Int, sequence >= 0,
+                value["revision"] is Int, value["execution_generation"] is Int,
+                value["pending"] is [Any], value["prompts"] is [Any], value["info"] is [String: Any],
+                method != "session.resume" || session == params["session_id"] as? String
+            else { throw Invalid.response }
+            var normalized = value
+            normalized["session_id"] = session
+            normalized["open_requests"] = try HermesNativePromptRecovery.frames(
+                value, session: session, profile: params["profile"] as? String)
+            return normalized
+        }
+        if method == "prompt.submit", value["voice_stopped"] as? Bool == true,
+            Set(value.keys) == ["voice_stopped"]
+        {
+            return value
+        }
+        guard method == "prompt.submit", let ref = value["ref"] as? [String: Any],
+            ref["profile_id"] as? String == profileID,
+            ref["session_id"] as? String == params["session_id"] as? String,
+            value["authority_epoch"] as? Int == epoch,
+            let admission = value["admission_id"] as? String, !admission.isEmpty,
+            let status = value["status"] as? String,
+            ["queued", "started", "unknown", "terminal"].contains(status)
+        else { throw Invalid.response }
+        var normalized = value
+        if status == "started" {
+            normalized["native_status"] = status
+            normalized["status"] = "streaming"
+        }
+        normalized["session_id"] = ref["session_id"]
+        normalized["submission_id"] = params["submission_id"]
+        return normalized
+    }
+}

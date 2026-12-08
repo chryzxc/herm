@@ -1018,6 +1018,24 @@ struct SessionSwitchCacheTests {
         ["session_id": sessionID, "profile": profile, "pagination": ["returned": rows.count], "messages": rows]
     }
 
+    @Test func invalidationFencesOnlyTheMatchingPreloads() {
+        let cache = SessionTranscriptCache()
+        let rpc = SessionSwitchRPC()
+        let old = cache.beginPreload(for: "owner:a")
+        let other = cache.beginPreload(for: "owner:b")
+        cache.store(
+            RestoredTranscript(messages: [ChatMessage(role: .user, text: "old")]), references: [:], for: "owner:a")
+        cache.invalidate("owner:a", path: nil, client: rpc)
+        #expect(cache.value(for: "owner:a") == nil)
+        #expect(!cache.isCurrentPreload(old, for: "owner:a"))
+        #expect(cache.isCurrentPreload(other, for: "owner:b"))
+        let fresh = cache.beginPreload(for: "owner:a")
+        cache.endPreload(old, for: "owner:a")
+        #expect(cache.isCurrentPreload(fresh, for: "owner:a"))
+        cache.endPreload(fresh, for: "owner:a")
+        cache.endPreload(other, for: "owner:b")
+    }
+
     @Test func cacheEvictsLeastRecentlyUsedAndRejectsOversizedEntries() {
         let cache = SessionTranscriptCache()
         for index in 0..<8 {

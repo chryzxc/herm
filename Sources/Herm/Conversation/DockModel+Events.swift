@@ -52,6 +52,14 @@ extension DockModel {
     /// session. Own unread state at this shared boundary so attention from a
     /// different session cannot appear in Control without reaching the menu bar.
     func receiveGatewayEvent(_ type: String, params: [String: Any]) {
+        var params = params
+        if sessionRPCClient.nativeVerified, type == "approval.request" || type == "clarify.request",
+            var payload = params["payload"] as? [String: Any], let id = payload["prompt_id"] as? String
+        {
+            guard !id.isEmpty, payload["request_id"] == nil || payload["request_id"] as? String == id else { return }
+            payload["request_id"] = id
+            params["payload"] = payload
+        }
         let event = HermesEventRouter.Event(type: type, params: params)
         guard HermPerformanceRecorder.active else { return handleGatewayEvent(event) }
         // Profiling only: split main-thread event cost between the open chat and
@@ -573,7 +581,8 @@ extension DockModel {
                 ].compactMap { $0 }.filter { !$0.isEmpty })
             for id in ids {
                 guard !Task.isCancelled else { return }
-                guard let last = self.gatewayReplayHistory.highest(for: id), last > 0 else { continue }
+                let last = self.gatewayReplayHistory.highest(for: id) ?? 0
+                guard last > 0 || self.sessionRPCClient.nativeVerified else { continue }
                 self.replayGatewayEvents(for: id, after: last)
             }
         }
@@ -582,15 +591,107 @@ extension DockModel {
     func replayGatewayEvents(for sessionID: String, after sequence: Int) {
         guard !hasShutDown, !gatewayReplayInFlight.contains(sessionID) else { return }
         gatewayReplayInFlight.insert(sessionID)
+        let generation = sessionResumeGeneration
+        let native = sessionRPCClient.nativeVerified
+        let profile = attentionProfile(sessionID: sessionID, params: [:])
+        let connectionEpoch = botSelectionConnectionEpoch
+        let revision = messagesRevision
+        let previousSequence = gatewayReplayHistory.highest(for: sessionID)
+        let previousReplayEpoch = gatewayReplayEpoch
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.gatewayReplayInFlight.remove(sessionID) }
             do {
-                let result = try await self.sessionRPCClient.request(
-                    HermesFeatureIDs.ID.sessionEventsSince.rawValue,
-                    params: ["session_id": sessionID, "last_seen": sequence]
-                )
-                guard !self.hasShutDown else { return }
+                var scope: [String: Any] = ["session_id": sessionID]
+                if native {
+                    guard let profile else { return }
+                    scope["profile"] = profile
+                }
+                var cursor = scope
+                cursor[native ? "last_sequence" : "last_seen"] = sequence
+                if native, sequence > 0 { cursor["replay_epoch"] = self.gatewayReplayEpoch }
+                var result = try await self.sessionRPCClient.request(
+                    HermesFeatureIDs.ID.sessionEventsSince.rawValue, params: cursor)
+                guard !self.hasShutDown, self.sessionResumeGeneration == generation else { return }
+                if native {
+                    let snapshot = try await self.sessionRPCClient.request("session.resume", params: scope)
+                    guard
+                        !self.hasShutDown, self.sessionResumeGeneration == generation,
+                        self.botSelectionConnectionEpoch == connectionEpoch
+                    else { return }
+                    if result["snapshot_required"] as? Bool == true {
+                        guard let profile,
+                            let resolvedID = snapshot["session_id"] as? String, !resolvedID.isEmpty,
+                            Self.resumeResponseProvesSessionOwnership(
+                                requestedSessionID: sessionID,
+                                resolvedSessionID: resolvedID, result: snapshot),
+                            let storageID = Self.stableSessionID(from: snapshot), !storageID.isEmpty,
+                            let replayEpoch = snapshot["replay_epoch"] as? String, !replayEpoch.isEmpty,
+                            let lastSequence = snapshot["last_sequence"] as? Int, lastSequence >= 0
+                        else { throw HermesGateway.GatewayError.malformedResponse }
+                        if snapshot["running"] as? Bool == true {
+                            // An active turn may be waiting on an answer. Restore
+                            // its prompt even though the transcript isn't settled
+                            // enough to replace the current projection.
+                            guard self.sessionID == sessionID, self.sessionProfileID == profile,
+                                self.sessionStorageID == nil || self.sessionStorageID == storageID
+                            else { return }
+                            self.restoreOpenConversationPrompts(from: snapshot, for: sessionID)
+                            return
+                        }
+                        let key = self.workspaceIdentity(profileID: profile, sessionID: storageID)
+                        let path = TranscriptHistoryPaging.pagePath(
+                            sessionID: storageID, profileID: profile,
+                            limit: TranscriptHistoryPaging.conversationBufferRowLimit, offset: 0)
+                        self.sessionTranscriptCache.invalidate(key, path: path, client: self.sessionRPCClient)
+                        guard self.sessionID == sessionID, self.sessionStorageID == storageID,
+                            self.sessionProfileID == profile, snapshot["running"] as? Bool == false
+                        else { return }
+                        let tail = try await self.readStoredTranscriptTail(
+                            storageSessionID: storageID, profileID: profile, minimumRowCount: self.messages.count)
+                        let (parsed, references) = await Self.parseMessagesOffMain(
+                            tail.rows, defaultBotProfileID: nil, defaultBotDisplayName: nil)
+                        guard !self.hasShutDown, self.sessionResumeGeneration == generation,
+                            self.botSelectionConnectionEpoch == connectionEpoch,
+                            self.sessionID == sessionID, self.sessionStorageID == storageID,
+                            self.sessionProfileID == profile, self.messagesRevision == revision,
+                            self.gatewayReplayEpoch == previousReplayEpoch,
+                            self.gatewayReplayHistory.highest(for: sessionID) == previousSequence
+                        else { return }
+                        let stable = Self.keepingMessageIDs(
+                            parsed, previous: self.transcriptRowIDs(for: self.messages),
+                            previousMessages: self.messages)
+                        let renamed = Dictionary(
+                            parsed.rowIDs.compactMap { row, id in stable.rowIDs[row].map { (id, $0) } },
+                            uniquingKeysWith: { first, _ in first })
+                        let restored = RestoredTranscript(
+                            messages: stable.messages, rowIDs: stable.rowIDs, trailingActivity: parsed.trailingActivity)
+                        let pending = self.reconcilePendingSends(
+                            for: self.composerDraftKey, restored: restored.messages,
+                            rowIDs: restored.rowIDs, replacingTranscript: true)
+                        let unconfirmed =
+                            self.unconfirmedUserMessagesBySessionID[
+                                ProfileScopedID(profileID: profile, resourceID: storageID)] ?? []
+                        self.discardStreamingMessage()
+                        self.messages = restored.messages + pending.unmatchedMessages
+                        self.messages.append(contentsOf: Self.missingUserMessages(unconfirmed, from: self.messages))
+                        self.replaceTranscriptRowIDs(restored.rowIDs)
+                        self.storedMessageReferences = Dictionary(
+                            references.map { (renamed[$0.key] ?? $0.key, $0.value) },
+                            uniquingKeysWith: { first, _ in first })
+                        self.transcriptHistoryCursor = tail.cursor
+                        self.endLocalTurn(eventSessionID: sessionID)
+                        self.restoreOpenConversationPrompts(from: snapshot, for: sessionID)
+                        if self.gatewayReplayEpoch != replayEpoch {
+                            self.gatewayReplayEpoch = replayEpoch
+                            self.pendingAttachedEvents.removeAll()
+                            self.gatewayReplayHistory = GatewayReplayHistory()
+                        }
+                        _ = self.gatewayReplayHistory.accept(lastSequence, for: sessionID)
+                        return
+                    }
+                    result["open_requests"] = snapshot["open_requests"]
+                }
                 if let epoch = result["epoch"] as? String, !epoch.isEmpty, epoch != self.gatewayReplayEpoch {
                     self.gatewayReplayEpoch = epoch
                     self.pendingAttachedEvents.removeAll()
@@ -621,7 +722,8 @@ extension DockModel {
                 }
                 // Server requests are returned separately from the sequenced event history.
                 for request in result["open_requests"] as? [[String: Any]] ?? [] {
-                    guard let event = HermesGateway.event(forServerRequest: request), event.type == "clarify.request",
+                    guard let event = HermesGateway.event(forServerRequest: request),
+                        event.type == "clarify.request" || (native && event.type == "approval.request"),
                         let owner = event.params["session_id"] as? String, owner == sessionID
                     else { continue }
                     self.receiveGatewayEvent(event.type, params: event.params)
@@ -854,11 +956,14 @@ extension DockModel {
 
     func attentionProfile(sessionID: String, params: [String: Any]) -> String? {
         let payload = params["payload"] as? [String: Any] ?? [:]
-        if promptSessionIDs.contains(sessionID) { return sessionProfileID ?? profileScopeID }
-        return
+        let reported =
             (params["profile"] as? String) ?? (payload["profile"] as? String)
-            ?? (params["profile_id"] as? String) ?? (payload["profile_id"] as? String) ?? quickSessionOwners[sessionID]?
-            .profileID
+            ?? (params["profile_id"] as? String) ?? (payload["profile_id"] as? String)
+        // Native gateways multiplex profiles. A matching session ID alone
+        // does not make an event belong to the currently displayed profile.
+        if sessionRPCClient.nativeVerified, let reported { return reported }
+        if promptSessionIDs.contains(sessionID) { return sessionProfileID ?? profileScopeID }
+        return reported ?? quickSessionOwners[sessionID]?.profileID
             ?? sessions.first(where: { $0.id == sessionID })?.profileID
     }
 

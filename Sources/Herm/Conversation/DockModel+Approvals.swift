@@ -72,6 +72,7 @@ extension DockModel {
                 } else {
                     method = HermesFeatureIDs.ID.clarifyRespond.rawValue
                     params = ["id": request.requestID, "result": ["answer": choice]]
+                    if sessionRPCClient.nativeVerified { params["session_id"] = request.sessionID }
                 }
                 if let profile = request.profileID { params["profile"] = profile }
                 let result = try await sessionRPCClient.request(method, params: params)
@@ -196,6 +197,11 @@ extension DockModel {
             return false
         }
         let batchQuestion = activeClarification?.requestID == requestID ? activeClarification?.current : nil
+        var responseScope: [String: Any] = [:]
+        if sessionRPCClient.nativeVerified {
+            guard let profile = sessionProfileID ?? profileScopeID else { return false }
+            responseScope = ["profile": profile, "session_id": responseSessionID]
+        }
         let call = voiceConversationGeneration
         let answerIsCurrent = { [self] in
             sessionResumeGeneration == responseGeneration && sessionID == responseSessionID
@@ -250,9 +256,9 @@ extension DockModel {
                         trimmed, images: images, sessionID: responseSessionID)
                     let result = try await sessionRPCClient.request(
                         HermesFeatureIDs.ID.clarifyLock.rawValue,
-                        params: [
+                        params: responseScope.merging([
                             "request_id": requestID, "question_id": batchQuestion.id, "answer": answerText,
-                        ])
+                        ]) { _, new in new })
                     if closeExpiredVoiceQuestion(result) { return }
                     if result["status"] as? String == "expired" {
                         throw NSError(
@@ -306,16 +312,16 @@ extension DockModel {
                     // The last batch lock resolves the whole request with every answer.
                     answer = try await sessionRPCClient.request(
                         HermesFeatureIDs.ID.clarifyLock.rawValue,
-                        params: [
+                        params: responseScope.merging([
                             "request_id": requestID, "question_id": batchQuestion.id, "answer": answerText,
-                        ])
+                        ]) { _, new in new })
                 } else {
                     answer = try await sessionRPCClient.request(
                         HermesFeatureIDs.ID.clarifyRespond.rawValue,
-                        params: [
+                        params: responseScope.merging([
                             "id": requestID,
                             "result": ["answer": answerText],
-                        ])
+                        ]) { _, new in new })
                 }
                 if closeExpiredVoiceQuestion(answer) { return }
                 if answer["status"] as? String == "expired" {

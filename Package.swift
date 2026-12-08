@@ -28,7 +28,8 @@ let package = Package(
         ),
         .testTarget(
             name: "HermTests",
-            dependencies: ["Herm"]
+            dependencies: ["Herm"],
+            exclude: ["Fixtures/local_gateway_provider.py", "Fixtures/test_local_gateway_provider.py"]
         )
     ]
 )

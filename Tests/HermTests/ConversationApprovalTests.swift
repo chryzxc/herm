@@ -7,15 +7,20 @@ import Testing
 
 @MainActor
 private final class ConversationApprovalRPC: HermesRPCClientProtocol {
+    var nativeVerified = false
     var onEvent: ((String, [String: Any]) -> Void)?
     var requests: [(String, [String: Any])] = []
     var response: CheckedContinuation<[String: Any], Error>?
     var approvals: [[String: Any]] = []
+    var processes: [String: [[String: Any]]] = [:]
 
     func connect() async throws {}
     func close() {}
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
         requests.append((method, params))
+        if method == "process.list", let profile = params["profile"] as? String, let rows = processes[profile] {
+            return ["processes": rows]
+        }
         if method == "approval.pending" { return ["approvals": approvals] }
         if method == "approval.respond" {
             return try await withCheckedThrowingContinuation { response = $0 }
@@ -26,6 +31,46 @@ private final class ConversationApprovalRPC: HermesRPCClientProtocol {
 
 @MainActor
 struct ConversationApprovalTests {
+    @Test func nativeDispatchReconcilesOnlyItsOriginAndExactHandle() async {
+        let rpc = ConversationApprovalRPC()
+        rpc.nativeVerified = true
+        let model = makeModel(rpc)
+        for (profile, handle) in [("a", "shared"), ("b", "shared"), ("a", "running"), ("a", "missing")] {
+            model.sessionProfileID = profile
+            let call = profile + handle
+            model.recordBotDispatch(toolCallID: call, toolName: "message_agent", args: ["target": "other"])
+            model.bindBotDispatch(toolCallID: call, result: "{\"process_id\":\"proc_\(handle)\"}")
+        }
+        model.profileScopeID = "elsewhere"
+        model.sessionProfileID = "elsewhere"
+        rpc.processes = [
+            "a": [
+                ["session_id": "proc_shared", "status": "exited", "exit_code": 0],
+                ["session_id": "proc_running", "status": "running", "exit_code": 0],
+            ],
+            "b": [["session_id": "proc_shared", "status": "exited", "exit_code": 1]],
+        ]
+        await model.reconcileBotDispatches()
+        let reads = rpc.requests.filter { $0.0 == "process.list" }
+        #expect(reads.compactMap { $0.1["profile"] as? String }.sorted() == ["a", "b"])
+        #expect(reads.allSatisfy { $0.1["session_id"] as? String == "current" })
+        #expect(model.botActivityBySessionID["current"]?.map(\.state) == [.completed, .failed, .working, .working])
+    }
+
+    @Test func nativeDispatchWithoutOriginProfileDoesNotScanOtherSessions() async {
+        let rpc = ConversationApprovalRPC()
+        rpc.nativeVerified = true
+        let model = makeModel(rpc)
+        var record = BotActivityRecord(
+            id: "bot-dispatch:fixture", originSessionID: "current", botID: "second", botName: "second",
+            summary: "Fixture", state: .working, createdAt: Date(), updatedAt: Date())
+        record.processID = "proc_fixture"
+        model.insertBotActivity(record)
+        await model.reconcileBotDispatches()
+        #expect(!rpc.requests.contains { $0.0 == "agents.list" || $0.0 == "process.list" })
+        #expect(model.botActivityBySessionID["current"]?.first?.state == .working)
+    }
+
     private func makeModel(_ rpc: ConversationApprovalRPC = ConversationApprovalRPC()) -> DockModel {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         return DockModel(
