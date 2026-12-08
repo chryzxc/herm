@@ -295,14 +295,6 @@ extension DockModel {
         let reasoning = sessionReasoningVariant.flatMap {
             effortCatalog?.choices(for: option.id)?.contains($0) == true ? $0 : nil
         }
-        let params = scopedSessionParams(
-            Self.sessionRuntimeModelSwitchRequest(
-                option: option, sessionID: sessionID, reasoning: reasoning
-            ).parameters)
-        // Show the pick immediately; roll back if Hermes rejects it.
-        let previous = (id: sessionModelOptionID, value: sessionModelValue)
-        sessionModelOptionID = option.id
-        sessionModelValue = option.displayName
         isUpdatingSessionModel = true
         runtimeConfigurationError = nil
 
@@ -315,17 +307,13 @@ extension DockModel {
                 }
             }
             do {
-                let result = try await sessionRPCClient.request(HermesFeatureIDs.ID.configSet.rawValue, params: params)
+                let appliedModel = try await HermesSessionModelMutation.apply(
+                    option, sessionID: sessionID, profileID: profile, reasoning: reasoning, client: sessionRPCClient)
                 guard self.sessionResumeGeneration == generation, self.sessionID == sessionID,
                     (self.sessionProfileID ?? self.profileScopeID) == profile, self.sessionModelMutationToken == token
                 else { return }
-                guard result["key"] as? String == "model", result["scope"] as? String == "session",
-                    let value = result["value"] as? String, !value.isEmpty,
-                    result["confirm_required"] as? Bool != true, result["deferred"] as? Bool != true
-                else {
-                    throw QuickDraftError.message(
-                        "Hermes has not acknowledged the model change. Refresh before retrying.")
-                }
+                sessionModelOptionID = appliedModel == option.model ? option.id : nil
+                sessionModelValue = appliedModel == option.model ? option.displayName : appliedModel
                 rememberComposerSelection(modelID: option.id, reasoning: reasoning, profileID: profile)
                 refreshSessionModelOptions(keepingCatalog: true)
                 refreshSessionReasoningVariant()
@@ -338,8 +326,6 @@ extension DockModel {
                 runtimeConfigurationError =
                     "Hermes could not apply the session provider/model change: \(Self.safeUserDiagnostic(error.localizedDescription))"
                 actionErrors.report("Could not change session model", error: error)
-                sessionModelOptionID = previous.id
-                sessionModelValue = previous.value
                 refreshSessionModelOptions(keepingCatalog: true)
             }
 
@@ -431,17 +417,4 @@ extension DockModel {
         )
     }
 
-    /// Hermes' switch re-resolves reasoning from config.yaml, so the session's
-    /// thinking pick must ride along or the model change silently resets it.
-    nonisolated static func sessionRuntimeModelSwitchRequest(
-        option: HermesModelOption,
-        sessionID: String,
-        reasoning: HermesReasoningVariant? = nil
-    ) -> HermesRuntimeModelSwitchRequest {
-        let reasoningFlag = reasoning.map { " --reasoning \($0.rawValue)" } ?? ""
-        return HermesRuntimeModelSwitchRequest(
-            sessionID: sessionID,
-            value: "\(option.model) --provider \(option.provider) --session\(reasoningFlag)"
-        )
-    }
 }

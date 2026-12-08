@@ -1,0 +1,65 @@
+import Foundation
+
+/// The gateway owns the session revision and rejects picks against an older execution.
+@MainActor
+enum HermesSessionModelMutation {
+    static func apply(
+        _ option: HermesModelOption, sessionID: String, profileID: String?,
+        reasoning: HermesReasoningVariant? = nil, client: HermesRPCClientProtocol
+    ) async throws -> String {
+        let pathCharacters = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
+        guard !sessionID.isEmpty, sessionID != ".", sessionID != "..",
+            let encoded = sessionID.addingPercentEncoding(withAllowedCharacters: pathCharacters),
+            var url = URLComponents(string: "/api/sessions/\(encoded)/mutation-snapshot")
+        else { throw HermesGateway.GatewayError.malformedResponse }
+        if let profileID, !profileID.isEmpty {
+            url.queryItems = [URLQueryItem(name: "profile", value: profileID)]
+        }
+        guard let path = url.string else { throw HermesGateway.GatewayError.malformedResponse }
+        let snapshot: [String: Any]
+        do {
+            snapshot = try await client.fetchHTTP(path)
+        } catch HermesGateway.GatewayError.httpError(404) where !client.nativeVerified {
+            // Older managed backends have no mutation-snapshot route.
+            // Never fall back after a mutation was attempted.
+            let reasoningFlag = reasoning.map { " --reasoning \($0.rawValue)" } ?? ""
+            var params = HermesRuntimeModelSwitchRequest(
+                sessionID: sessionID, value: "\(option.model) --provider \(option.provider) --session\(reasoningFlag)"
+            ).parameters
+            params["profile"] = profileID
+            let result = try await client.request("config.set", params: params)
+            guard result["key"] as? String == "model", result["scope"] as? String == "session",
+                result["confirm_required"] as? Bool != true, result["deferred"] as? Bool != true,
+                let model = result["value"] as? String, !model.isEmpty
+            else {
+                throw QuickDraftError.message("Hermes has not acknowledged the model change. Refresh before retrying.")
+            }
+            return model
+        }
+        guard snapshot["exists"] as? Bool == true, snapshot["session_id"] as? String == sessionID,
+            let revision = snapshot["runtime_revision"] as? Int, revision >= 0,
+            let generation = snapshot["runtime_generation"] as? Int, generation >= 0
+        else {
+            throw QuickDraftError.message("Hermes could not verify this session. Refresh it before switching models.")
+        }
+
+        var payload = ["model": option.model, "provider": option.provider]
+        payload["reasoning"] = reasoning?.rawValue
+        var params: [String: Any] = [
+            "session_id": sessionID, "request_id": UUID().uuidString,
+            "expected_revision": revision, "expected_generation": generation,
+            "operation": "model", "payload": payload,
+        ]
+        params["profile"] = profileID
+        let result = try await client.request("session.mutate", params: params)
+        if result["confirm_required"] as? Bool == true {
+            throw QuickDraftError.message(
+                result["confirm_message"] as? String ?? "Hermes requires confirmation for this model change.")
+        }
+        guard result["session_id"] as? String == sessionID, result["operation"] as? String == "model",
+            result["status"] as? String != "deferred", result["deferred"] as? Bool != true,
+            let model = result["model"] as? String, !model.isEmpty
+        else { throw QuickDraftError.message("Hermes has not acknowledged the model change. Refresh before retrying.") }
+        return model
+    }
+}

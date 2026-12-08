@@ -1345,6 +1345,8 @@ extension DockModel {
             voiceState = .interrupted
             recoverNativeVoiceCaptureIfInterruptedTranscriptIsMissing(generation: interruptionGeneration)
         case "message.start":
+            observeQueuedSendStart(
+                admissionID: (params["admission_id"] as? String) ?? (payload["admission_id"] as? String))
             // A replayed start cannot resume a turn waiting for the user to answer.
             guard status != .needsClarification else { return }
             status = .working

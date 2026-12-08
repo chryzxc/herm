@@ -314,7 +314,15 @@ extension DockModel {
                 if let index = pendingSessionSends.firstIndex(where: { $0.id == sendID }) {
                     pendingSessionSends[index].phase = accepted ? .acknowledged : .uncertain
                     pendingSessionSends[index].acceptedStatus = acknowledgment["status"] as? String
+                    pendingSessionSends[index].admissionID = acknowledgment["admission_id"] as? String
                     let owner = pendingSessionSends[index].owner
+                    if owner == composerDraftKey, ownsForeground(promptSessionID),
+                        currentTurnRuntimeID == promptSessionID, let admissionID = currentTurnAdmissionID,
+                        pendingSessionSends[index].isQueuedAtGateway,
+                        pendingSessionSends[index].admissionID == admissionID
+                    {
+                        pendingSessionSends[index].acceptedStatus = "started"
+                    }
                     confirmPendingSend(sendID, owner: owner, receipt: acknowledgment)
                 }
                 if accepted { cleanupImageAttachments(attachedImages) }
@@ -424,6 +432,14 @@ extension DockModel {
         let stopOwner = composerDraftKey
         let previousStop = sessionStopAttempts[stopOwner]?.id
         let mentionProfiles = composerMentionProfiles
+        // The shared gateway refuses steer/redirect without the running turn's generation.
+        var correctionParams: [String: Any] = ["session_id": sessionID, "text": submittedText]
+        if sessionRPCClient.nativeVerified {
+            correctionParams["profile"] = queueProfile
+            if currentTurnRuntimeID == sessionID, let generation = currentTurnExecutionGeneration {
+                correctionParams["execution_generation"] = generation
+            }
+        }
         if interruptState == .requesting {
             requeueRedirect(text, sessionID: queueSessionID, profileID: queueProfile, mentionProfiles: mentionProfiles)
             return
@@ -453,8 +469,7 @@ extension DockModel {
             let result =
                 sessionStopAttempts[stopOwner]?.id == previousStop
                 ? try? await sessionRPCClient.request(
-                    HermesFeatureIDs.ID.sessionRedirect.rawValue,
-                    params: ["session_id": sessionID, "text": submittedText])
+                    HermesFeatureIDs.ID.sessionRedirect.rawValue, params: correctionParams)
                 : nil
             var redirectStatus = (result?["status"] as? String)?.lowercased()
             var hermesHasNoLiveTurn = false
@@ -465,9 +480,7 @@ extension DockModel {
                 self.sessionResumeGeneration == steeringGeneration, self.sessionID == sessionID, self.status == .working
             {
                 let steered = try? await sessionRPCClient.request(
-                    HermesFeatureIDs.ID.sessionSteer.rawValue,
-                    params: ["session_id": sessionID, "text": submittedText]
-                )
+                    HermesFeatureIDs.ID.sessionSteer.rawValue, params: correctionParams)
                 let steerStatus = (steered?["status"] as? String)?.lowercased()
                 if steerStatus == "queued" { redirectStatus = "redirected" }
                 // Hermes rejects steer only when no turn is running.

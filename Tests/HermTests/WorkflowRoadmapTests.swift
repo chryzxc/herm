@@ -40,6 +40,10 @@ private final class WorkflowFixture: HermesRPCClientProtocol {
     }
     func fetchHTTP(_ path: String) async throws -> [String: Any] {
         calls.append(("GET " + path, [:]))
+        if failures.contains("GET " + path) { throw HermesGateway.GatewayError.httpError(404) }
+        if path == "/api/sessions/runtime/mutation-snapshot?profile=research" {
+            return ["exists": true, "session_id": "runtime", "runtime_revision": 2, "runtime_generation": 1]
+        }
         if path == "/api/dashboard/plugins/catalog", blockCatalog {
             await withCheckedContinuation { catalogContinuation = $0 }
         }
@@ -586,11 +590,11 @@ struct WorkflowRoadmapTests {
         let choice = HermesModelOption(provider: "codex", model: "configured")
         for acknowledgment: [String: Any] in [
             [:], ["key": "model", "value": "configured", "scope": "global"],
-            ["key": "model", "value": "configured", "scope": "session", "deferred": true],
+            ["operation": "model", "session_id": "runtime", "model": "configured", "status": "deferred"],
         ] {
             let client = WorkflowFixture()
             client.replies["model.options"] = options()
-            client.replies["config.set"] = acknowledgment
+            client.replies["session.mutate"] = acknowledgment
             await refusing {
                 try await HermesWorkflowRPC(client: client, profileID: "research").setSessionModel(
                     owner, option: choice)
@@ -598,14 +602,27 @@ struct WorkflowRoadmapTests {
         }
         let client = WorkflowFixture()
         client.replies["model.options"] = options()
-        client.replies["config.set"] = ["key": "model", "scope": "session", "value": "configured"]
+        client.replies["session.mutate"] = ["operation": "model", "session_id": "runtime", "model": "configured"]
         try await HermesWorkflowRPC(client: client, profileID: "research").setSessionModel(
             owner, option: choice)
         let mutation = try #require(client.calls.last)
         #expect(mutation.1["session_id"] as? String == "runtime")
         #expect(mutation.1["profile"] as? String == "research")
     }
-    @Test func busySessionAndUnconfiguredModelNeverReachConfigSet() async {
+    @Test func legacyModelSwitchKeepsItsSessionAndProfileWhenSnapshotRouteIsMissing() async throws {
+        let client = WorkflowFixture()
+        client.failures.insert("GET /api/sessions/runtime/mutation-snapshot?profile=research")
+        client.replies["config.set"] = ["key": "model", "scope": "session", "value": "configured"]
+        let result = try await HermesSessionModelMutation.apply(
+            HermesModelOption(provider: "codex", model: "configured"),
+            sessionID: "runtime", profileID: "research", client: client)
+        #expect(result == "configured")
+        #expect(
+            client.calls.map { $0.0 } == ["GET /api/sessions/runtime/mutation-snapshot?profile=research", "config.set"])
+        #expect(client.calls.last?.1["session_id"] as? String == "runtime")
+        #expect(client.calls.last?.1["profile"] as? String == "research")
+    }
+    @Test func busySessionAndUnconfiguredModelNeverReachModelMutation() async {
         let client = WorkflowFixture()
         client.replies["session.resume"] = [
             "session_id": "runtime", "stored_session_id": "owner", "profile": "research", "running": true,
@@ -614,14 +631,14 @@ struct WorkflowRoadmapTests {
             try await HermesWorkflowRPC(client: client, profileID: "research").setSessionModel(
                 owner, option: HermesModelOption(provider: "x", model: "y"))
         }
-        #expect(!client.calls.contains { $0.0 == "config.set" })
+        #expect(!client.calls.contains { $0.0 == "session.mutate" })
         client.replies["session.resume"] = nil
         client.replies["model.options"] = options()
         await refusing {
             try await HermesWorkflowRPC(client: client, profileID: "research").setSessionModel(
                 owner, option: HermesModelOption(provider: "x", model: "y"))
         }
-        #expect(!client.calls.contains { $0.0 == "config.set" })
+        #expect(!client.calls.contains { $0.0 == "session.mutate" })
     }
     @Test func stoppingAndRoutinePauseRejectNegativeAcknowledgments() async {
         let client = WorkflowFixture()

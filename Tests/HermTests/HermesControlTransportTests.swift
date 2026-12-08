@@ -89,7 +89,7 @@ struct HermesControlTransportTests {
         client.responses = [["blocked": true, "output": "", "code": 0]]
         let rpc = HermesControlRPC(client: client)
         await #expect(throws: (any Error).self) {
-            try await rpc.runCommand(HermesCLICommand(["hermes", "kanban", "show", "a b"]))
+            _ = try await rpc.runCommand(HermesCLICommand(["hermes", "kanban", "show", "a b"]))
         }
         #expect(client.calls.map(\.method) == ["cli.exec"])
         #expect(client.calls.first?.params["argv"] as? [String] == ["kanban", "show", "a b"])
