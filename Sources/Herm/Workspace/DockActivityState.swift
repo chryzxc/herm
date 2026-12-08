@@ -141,7 +141,7 @@ extension SidebarSessionStatus {
         switch self {
         case .working: .running
         case .needsApproval: .approval
-        case .needsClarification: .clarification
+        case .needsClarification, .needsInput, .blocked: .clarification
         case .failed: .failed
         case .unreadComplete: .done
         case .none: nil

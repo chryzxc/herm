@@ -55,7 +55,7 @@ struct SessionNavQueue: View, Equatable {
     @State private var remoteArchive: [String: SessionSidebarArchive] = [:]
     @State private var remoteArchiveUnavailable = Set<String>()
     @State private var archiveMutationRevision: UInt64 = 0
-    @State private var sidebarLiveResult: SidebarLiveResult?
+    @State private var sidebarLiveResults: [String: SidebarLiveResult] = [:]
     @State private var sessionSearchQuery = ""
     @State private var sessionSearchResults: SessionSidebarSearch.Results?
     @State private var isProfileSelectorPresented = false
@@ -1161,12 +1161,15 @@ struct SessionNavQueue: View, Equatable {
     }
 
     private func combinedRows(
-        _ rows: [GatewaySidebarSession], statuses: [String: SidebarSessionStatus], style: DockThemePalette
+        _ rows: [GatewaySidebarSession], statuses: [String: SidebarSessionStatus], style: DockThemePalette,
+        remoteAttention: [String: [ProfileScopedID: SidebarSessionStatus]] = [:]
     ) -> some View {
         ForEach(rows) { row in
             if let id = row.gatewayID {
                 if let gateway = gatewayWorkspaces.workspace(id) {
-                    gatewayRows(gateway, contents: .session(row.session), style: style)
+                    gatewayRows(
+                        gateway, contents: .session(row.session, remoteAttention[id]?[sidebarOwner(of: row.session)]),
+                        style: style)
                 }
             } else {
                 conversationSessionRow(row.session, statuses: statuses, style: style)
@@ -1315,12 +1318,20 @@ struct SessionNavQueue: View, Equatable {
         }
     }
 
-    private func remoteFilterRows(_ section: SessionRailSection, gateway: SecondaryGatewayWorkspace)
+    private func remoteFilterRows(
+        _ section: SessionRailSection, gateway: SecondaryGatewayWorkspace,
+        attention: [ProfileScopedID: SidebarSessionStatus]
+    )
         -> [HermesSession]
     {
         let scope = profileScope(for: gateway)
         let query = sessionSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rows = section == .archived ? remoteArchive[gateway.id]?.sessions ?? [] : gateway.sidebarSessions
+        let rows =
+            section == .archived
+            ? remoteArchive[gateway.id]?.sessions ?? []
+            : section == .needsYou
+                ? gateway.activitySessions.filter { !$0.isHidden && !$0.isKanbanWorkerSession }
+                : gateway.sidebarSessions
         return rows.filter { session in
             guard scope.includes(session.profileID),
                 query.isEmpty || session.displayTitle.localizedCaseInsensitiveContains(query)
@@ -1330,45 +1341,87 @@ struct SessionNavQueue: View, Equatable {
             case .unread: return session.hasUnreadUpdate
             case .running:
                 return gateway.reachability == .connected && session.isWorking
-                    && !gateway.attentionSessions.contains(session.scopedID)
+                    && attention[sidebarOwner(of: session)] == nil
             case .needsYou:
-                return gateway.reachability == .connected && gateway.attentionSessions.contains(session.scopedID)
+                return gateway.reachability == .connected && attention[sidebarOwner(of: session)] != nil
             case .archived: return true
             default: return false
             }
         }
     }
 
+    private func sidebarOwner(of session: HermesSession) -> ProfileScopedID {
+        ProfileScopedID(profileID: session.profileID ?? "default", resourceID: session.id)
+    }
+
     private struct SidebarLiveRequest: Equatable {
         let sections: Set<SessionRailSection>
+        let sources: [String: SidebarLiveSource]
+    }
+
+    private struct SidebarLiveSource: Equatable, Sendable {
+        let transport: ObjectIdentifier
         let profiles: [String]
     }
 
-    private struct SidebarLiveResult: Equatable {
-        let request: SidebarLiveRequest
+    private struct SidebarLiveResult: Equatable, Sendable {
+        let source: SidebarLiveSource
         let statuses: [SessionRailSection: SessionSidebarLiveStatus]
     }
 
     private var sidebarLiveRequest: SidebarLiveRequest? {
-        guard includesPrimaryGateway, hostVisible, !isSidebarCollapsed, !isSearchingSessions else { return nil }
+        guard hostVisible, !isSidebarCollapsed, !isSearchingSessions else { return nil }
         let sections = disclosure.expandedSections.intersection([.needsYou, .running])
             .filter { $0.isVisible(in: hiddenSidebarOptions) }
         guard !sections.isEmpty else { return nil }
-        let current = selectedBot?.id ?? sidebarSnapshot.inputs.profileScopeID ?? "default"
-        let profiles = showsAllProfiles && !visibleBots.isEmpty ? visibleBots.map(\.id).sorted() : [current]
-        return SidebarLiveRequest(sections: sections, profiles: profiles)
+        var sources: [String: SidebarLiveSource] = [:]
+        if includesPrimaryGateway {
+            let current = selectedBot?.id ?? sidebarSnapshot.inputs.profileScopeID ?? "default"
+            let profiles = showsAllProfiles && !visibleBots.isEmpty ? visibleBots.map(\.id).sorted() : [current]
+            sources[primaryGatewayID] = SidebarLiveSource(transport: ObjectIdentifier(model), profiles: profiles)
+        }
+        if sections.contains(.needsYou) {
+            for gateway in scopedGateways where gateway.reachability == .connected {
+                let roster = gateway.bots.bots.filter { !$0.isHidden }.map(\.id)
+                let knownOwners = Set(gateway.sessions.compactMap(\.profileID)).union(["default"])
+                let profiles =
+                    profileScope(for: gateway).profileID.map { [$0] }
+                    ?? (roster.isEmpty ? knownOwners.sorted() : roster.sorted())
+                sources[gateway.id] = SidebarLiveSource(
+                    transport: ObjectIdentifier(gateway.model), profiles: profiles)
+            }
+        }
+        return SidebarLiveRequest(sections: sections, sources: sources)
     }
 
     private func pollSidebarLiveStatus(_ request: SidebarLiveRequest?) async {
         guard !Task.isCancelled, let request else { return }
-        // Share one active-list read per profile across both expanded live sections.
-        while !Task.isCancelled {
-            let statuses = await model.interruptRPC.sidebarLiveStatus(for: request.sections, profiles: request.profiles)
-            guard !Task.isCancelled else { return }
-            let result = SidebarLiveResult(request: request, statuses: statuses)
-            if sidebarLiveResult != result { sidebarLiveResult = result }
-            try? await Task.sleep(for: .seconds(10))
+        // Each gateway publishes independently so a slow peer cannot hold back other rows.
+        await withTaskGroup(of: Void.self) { group in
+            for (id, source) in request.sources {
+                guard let owner = id == primaryGatewayID ? model : gatewayWorkspaces.workspace(id)?.model
+                else { continue }
+                let sections = id == primaryGatewayID ? request.sections : [.needsYou]
+                group.addTask { @MainActor in
+                    while !Task.isCancelled {
+                        let statuses = await owner.interruptRPC.sidebarLiveStatus(
+                            for: sections, profiles: source.profiles)
+                        guard !Task.isCancelled else { return }
+                        let result = SidebarLiveResult(source: source, statuses: statuses)
+                        if sidebarLiveResults[id] != result { sidebarLiveResults[id] = result }
+                        try? await Task.sleep(for: .seconds(10))
+                    }
+                }
+            }
         }
+    }
+
+    private func liveSidebarStatus(
+        _ section: SessionRailSection, gatewayID: String, request: SidebarLiveRequest?
+    ) -> SessionSidebarLiveStatus? {
+        guard let result = sidebarLiveResults[gatewayID], result.source == request?.sources[gatewayID]
+        else { return nil }
+        return result.statuses[section]
     }
 
     @ViewBuilder
@@ -1376,14 +1429,15 @@ struct SessionNavQueue: View, Equatable {
         _ section: SessionRailSection, expanded: Binding<Bool>, style: DockThemePalette
     ) -> some View {
         let snapshot = sidebarSnapshot
-        let live =
-            sidebarLiveResult?.request.profiles == sidebarLiveRequest?.profiles
-            ? sidebarLiveResult?.statuses[section] : nil
+        let request = expanded.wrappedValue ? sidebarLiveRequest : nil
+        let live = liveSidebarStatus(section, gatewayID: primaryGatewayID, request: request)
+        let primaryAttention = liveSidebarStatus(.needsYou, gatewayID: primaryGatewayID, request: request)
         let inventory =
             expanded.wrappedValue && includesPrimaryGateway
             ? SessionSidebarFilterInventory(
                 inputs: snapshot.inputs, unreadSessions: unreadSidebarSessions,
-                confirmedApprovals: section == .needsYou ? live?.ids ?? [] : nil,
+                confirmedAttention: section == .needsYou
+                    ? primaryAttention?.attention ?? [:] : primaryAttention?.attention,
                 confirmedRunning: section == .running ? live?.ids ?? [] : nil,
                 activeProfileID: model.sessionProfileID)
             : nil
@@ -1394,13 +1448,25 @@ struct SessionNavQueue: View, Equatable {
             inventory?.results(
                 section == .archived
                     ? archive?.result?.sessions ?? []
-                    : (showsAllProfiles ? snapshot.allBotConversations : snapshot.conversations)
-                        + pinnedSessionPresentation.sessions,
+                    : section == .needsYou
+                        ? snapshot.unreadInventory.sessions
+                        : (showsAllProfiles ? snapshot.allBotConversations : snapshot.conversations)
+                            + pinnedSessionPresentation.sessions,
                 section: section, query: sessionSearchQuery, scope: sessionSearchScope,
                 projectNames: snapshot.projectNameBySessionID) ?? []
+        let remoteAttention = Dictionary(
+            uniqueKeysWithValues: (expanded.wrappedValue && (section == .needsYou || section == .running)
+                ? scopedGateways : []).map { gateway in
+                    let remote = liveSidebarStatus(.needsYou, gatewayID: gateway.id, request: request)
+                    return (
+                        gateway.id, (remote?.attention ?? [:]).merging(gateway.sidebarPrompts) { _, prompt in prompt }
+                    )
+                })
         let peers =
             expanded.wrappedValue
-            ? scopedGateways.map { ($0.id, remoteFilterRows(section, gateway: $0)) } : []
+            ? scopedGateways.map {
+                ($0.id, remoteFilterRows(section, gateway: $0, attention: remoteAttention[$0.id] ?? [:]))
+            } : []
         let count = matches.count + peers.reduce(0) { $0 + $1.1.count }
         let message = includesPrimaryGateway ? sidebarFilterStatus(section, archive: archive, live: live) : nil
         let unavailablePeers = scopedGateways.filter { gateway in
@@ -1408,7 +1474,14 @@ struct SessionNavQueue: View, Equatable {
                 || (section == .archived
                     && (remoteArchiveUnavailable.contains(gateway.id)
                         || remoteArchive[gateway.id]?.isIncomplete == true))
+                || (section == .needsYou
+                    && liveSidebarStatus(section, gatewayID: gateway.id, request: request)?.isIncomplete == true)
         }
+        let attentionLoading =
+            section == .needsYou
+            && scopedGateways.contains {
+                $0.reachability == .connected && liveSidebarStatus(section, gatewayID: $0.id, request: request) == nil
+            }
         let archiveLoading =
             section == .archived
             && scopedGateways.contains {
@@ -1425,18 +1498,21 @@ struct SessionNavQueue: View, Equatable {
                     }
                     combinedRows(
                         GatewaySidebarSession.merge(primary: [], additional: peers, limit: nil),
-                        statuses: [:], style: style)
+                        statuses: [:], style: style, remoteAttention: section == .needsYou ? remoteAttention : [:])
                     if let message {
                         queueEmpty(message, style: style).dockPadding(.leading, 12)
                     }
                     if archiveLoading {
                         queueEmpty("Loading archived sessions…", style: style).dockPadding(.leading, 12)
                     }
+                    if attentionLoading && message == nil {
+                        queueEmpty("Loading session status…", style: style).dockPadding(.leading, 12)
+                    }
                     ForEach(unavailablePeers) { gateway in
                         queueEmpty("Some sessions on \(gateway.settings.name) are unavailable", style: style)
                             .dockPadding(.leading, 12)
                     }
-                    if count == 0, message == nil, unavailablePeers.isEmpty, !archiveLoading {
+                    if count == 0, message == nil, unavailablePeers.isEmpty, !archiveLoading, !attentionLoading {
                         queueEmpty(emptyFilterMessage(section), style: style).dockPadding(.leading, 12)
                     }
                 }
@@ -1446,7 +1522,8 @@ struct SessionNavQueue: View, Equatable {
             DockSectionHeader(
                 title: section.title,
                 count: expanded.wrappedValue
-                    && (count > 0 || (message == nil && unavailablePeers.isEmpty && !archiveLoading))
+                    && (count > 0
+                        || (message == nil && unavailablePeers.isEmpty && !archiveLoading && !attentionLoading))
                     ? count : nil,
                 isExpanded: expanded, style: style
             )
@@ -1462,7 +1539,7 @@ struct SessionNavQueue: View, Equatable {
     private func emptyFilterMessage(_ section: SessionRailSection) -> String {
         switch section {
         case .unread: "No unread sessions in loaded history"
-        case .needsYou: "No sessions need approval"
+        case .needsYou: "No sessions need your input"
         case .running: "No running sessions in loaded history"
         case .archived: isSearchingSessions ? "No matching archived sessions" : "No archived sessions"
         default: "No sessions"

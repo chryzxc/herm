@@ -81,7 +81,7 @@ struct SessionSidebarFiltersTests {
         #expect(inventory.results(rows, section: .running, query: "", scope: scope, projectNames: [:]) == [stored])
         #expect(inventory.results(rows, section: .needsYou, query: "", scope: scope, projectNames: [:]) == [other])
         #expect(inventory.results(rows, section: .unread, query: "", scope: scope, projectNames: [:]) == [other])
-        let refreshed = SessionSidebarFilterInventory(inputs: inputs, confirmedApprovals: [])
+        let refreshed = SessionSidebarFilterInventory(inputs: inputs, confirmedAttention: [:])
         #expect(refreshed.status(for: other) == .none)
 
         inputs.profileScopeID = "work"
@@ -93,8 +93,34 @@ struct SessionSidebarFiltersTests {
         let finished = SessionSidebarFilterInventory(inputs: inputs)
         #expect(finished.status(for: stored) == .none)
         #expect(finished.status(for: other) == .none)
-        let confirmed = SessionSidebarFilterInventory(inputs: inputs, confirmedApprovals: [other.scopedID])
+        let confirmed = SessionSidebarFilterInventory(
+            inputs: inputs, confirmedAttention: [other.scopedID: .needsApproval])
         #expect(confirmed.status(for: other) == .needsApproval)
+    }
+
+    @Test func needsYouShowsOpenPromptsAndReportedBlockersWithoutLeakingAcrossProfiles() {
+        let approval = session("same", profile: "work", time: 300)
+        let question = session("same", profile: "personal", time: 400)
+        let blocked = session("blocked", profile: "work", time: 200)
+        let running = session("running", profile: "work", time: 100)
+        let rows = [approval, question, blocked, running]
+        let scope = SessionSidebarSearch.Scope(
+            mainChatIDs: [blocked.id], showsAllProfiles: true, selectedBotID: nil, visibleBots: [])
+        var inputs = inputs(profile: "work")
+        inputs.pendingPrompts[question.scopedID] = .needsClarification
+        let inventory = SessionSidebarFilterInventory(
+            inputs: inputs, confirmedAttention: [approval.scopedID: .needsApproval, blocked.scopedID: .blocked],
+            confirmedRunning: [question.scopedID, running.scopedID])
+        #expect(inventory.status(for: question) == .needsClarification)
+        #expect(inventory.status(for: approval) == .needsApproval)
+        #expect(inventory.status(for: blocked) == .blocked)
+        #expect(
+            inventory.results(rows, section: .needsYou, query: "", scope: scope, projectNames: [:])
+                == [question, approval, blocked])
+        #expect(inventory.results(rows, section: .running, query: "", scope: scope, projectNames: [:]) == [running])
+        inputs.pendingPrompts = [:]
+        let settled = SessionSidebarFilterInventory(inputs: inputs, confirmedAttention: [:])
+        #expect(settled.results(rows, section: .needsYou, query: "", scope: scope, projectNames: [:]).isEmpty)
     }
 
     private func inputs(profile: String) -> SessionNavSidebarSnapshot.Inputs {

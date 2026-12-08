@@ -11,7 +11,7 @@ enum SessionDashboardSection: String, CaseIterable, Identifiable, Sendable {
 
     static func section(for status: SidebarSessionStatus) -> Self {
         switch status {
-        case .needsApproval, .needsClarification, .failed: .attention
+        case .needsApproval, .needsClarification, .needsInput, .blocked, .failed: .attention
         case .unreadComplete: .review
         case .working: .working
         case .none: .recent

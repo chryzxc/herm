@@ -490,14 +490,20 @@ final class HermesControlRPC {
                     let key = ProfileScopedID(profileID: profile, resourceID: row.storedSessionID ?? row.id)
                     if sections.contains(.running), SessionSidebarFilterInventory.isRunning(row) {
                         statuses[.running]?.ids.insert(key)
-                    } else if sections.contains(.needsYou), row.state.lowercased() == "waiting" {
-                        do {
-                            if try await hasPendingSidebarApproval(runtimeID: row.id, profileID: profile) {
-                                statuses[.needsYou]?.ids.insert(key)
+                    } else if sections.contains(.needsYou),
+                        var attention = SessionSidebarLiveStatus.attentionStatus(for: row.state)
+                    {
+                        // Waiting is authoritative even if the approval-specific read fails or is empty.
+                        if row.state.lowercased() == "waiting" {
+                            do {
+                                if try await hasPendingSidebarApproval(runtimeID: row.id, profileID: profile) {
+                                    attention = .needsApproval
+                                }
+                            } catch {
+                                statuses[.needsYou]?.isIncomplete = true
                             }
-                        } catch {
-                            statuses[.needsYou]?.isIncomplete = true
                         }
+                        statuses[.needsYou]?.attention[key] = attention
                     }
                 }
             } catch {

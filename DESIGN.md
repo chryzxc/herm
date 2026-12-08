@@ -947,7 +947,10 @@ Kanban worker transcripts are excluded from the Chats list, search, and unread i
 Refresh stays with the section actions. The inline notice and connection popover
 offer Reconnect when a gateway is unavailable.
 Keep Unread, Needs you, Running and Archived in the existing section order.
-They follow the selected gateway filter. Disclose unavailable sources rather
+They follow the selected gateway filter. Needs you shows open approvals and questions
+and sessions the gateway reports as waiting for input. A waiting session still belongs
+in the list when the type of input is unknown. Resolved prompts clear after the next live read.
+Disclose unavailable sources rather
 than displaying a misleading zero. Read actions affect only the visible gateway scope. Pinned messages appear directly
 under Pinned alongside pinned conversations. Each bookmark row shows its
 conversation and, in the combined view, its gateway. The section count includes

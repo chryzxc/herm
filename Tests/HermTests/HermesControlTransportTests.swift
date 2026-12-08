@@ -74,12 +74,47 @@ struct HermesControlTransportTests {
         let statuses = await HermesControlRPC(client: client).sidebarLiveStatus(
             for: [.needsYou, .running], profiles: profiles)
         let status = try #require(statuses[.needsYou])
-        #expect(status.ids == [.init(profileID: "work", resourceID: "same")])
+        #expect(
+            status.attention == [
+                .init(profileID: "work", resourceID: "same"): .needsApproval,
+                .init(profileID: "personal", resourceID: "same"): .needsInput,
+                .init(profileID: "unavailable", resourceID: "same"): .needsInput,
+            ])
         #expect(status.isIncomplete)
         #expect(statuses[.running] == SessionSidebarLiveStatus(ids: [.init(profileID: "work", resourceID: "running")]))
         let methods = profiles.flatMap { _ in ["session.active_list", "approval.pending"] }
         #expect(client.calls.map(\.method) == methods)
         #expect(client.calls.compactMap { $0.params["profile"] as? String } == profiles.flatMap { [$0, $0] })
+    }
+
+    @Test func sidebarNeedsYouUsesExplicitWaitStatesButOmitsIdleAndRunningSessions() async throws {
+        let client = RecordingRPCClient()
+        client.responses = [
+            [
+                "sessions": [
+                    ["id": "runtime-question", "session_key": "question", "status": "needs_clarification"],
+                    ["id": "runtime-approval", "session_key": "approval", "status": "needs_approval"],
+                    ["id": "blocked", "status": "blocked"],
+                    ["id": "input", "status": "waiting_for_input"],
+                    ["id": "current", "status": "working"],
+                    ["id": "resolved", "status": "idle"],
+                    ["id": "foreign", "status": "waiting", "profile": "another"],
+                ]
+            ],
+            ["sessions": [["id": "runtime-question", "session_key": "question", "status": "working"]]],
+        ]
+        let rpc = HermesControlRPC(client: client)
+        let states = await rpc.sidebarLiveStatus(for: [.needsYou], profiles: ["work"])
+        #expect(
+            states[.needsYou]?.attention == [
+                .init(profileID: "work", resourceID: "question"): .needsClarification,
+                .init(profileID: "work", resourceID: "approval"): .needsApproval,
+                .init(profileID: "work", resourceID: "blocked"): .blocked,
+                .init(profileID: "work", resourceID: "input"): .needsInput,
+            ])
+        let refreshed = await rpc.sidebarLiveStatus(for: [.needsYou], profiles: ["work"])
+        #expect(refreshed[.needsYou]?.attention.isEmpty == true)
+        #expect(client.calls.map(\.method) == ["session.active_list", "session.active_list"])
     }
 
     @Test func sidebarRunningRetainsQualifiedMatchesWhenSiblingReadFails() async throws {

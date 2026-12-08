@@ -72,7 +72,7 @@ struct GatewaySessionPill: View {
 struct GatewaySidebarRows: View {
     enum Contents {
         case gateway, pinned, projects
-        case session(HermesSession)
+        case session(HermesSession, SidebarSessionStatus? = nil)
     }
 
     let gateway: SecondaryGatewayWorkspace
@@ -129,18 +129,20 @@ struct GatewaySidebarRows: View {
             sessionRows(gateway.sidebarSessions.filter { $0.isPinned && profileScope.includes($0.profileID) })
         case .projects:
             projectRows
-        case .session(let session):
-            sessionRows([session])
+        case .session(let session, let status):
+            sessionRows([session], statusOverride: status)
         }
     }
 
-    private func sessionRows(_ sessions: [HermesSession], showEmpty: Bool = false) -> some View {
+    private func sessionRows(
+        _ sessions: [HermesSession], showEmpty: Bool = false, statusOverride: SidebarSessionStatus? = nil
+    ) -> some View {
         Group {
             if showEmpty, sessions.isEmpty, gateway.issue == nil {
                 statusText(gateway.isRefreshing ? "Loading sessions…" : "No saved conversations")
             }
             ForEach(showsMore ? sessions : Array(sessions.prefix(10)), id: \.scopedID) { session in
-                sessionRow(session)
+                sessionRow(session, statusOverride: statusOverride)
             }
             if sessions.count > 10 {
                 Button(showsMore ? "Show fewer" : "Show more on \(gateway.settings.name)") { showsMore.toggle() }
@@ -219,7 +221,7 @@ struct GatewaySidebarRows: View {
         .disclosureGroupStyle(DockDisclosureGroupStyle())
     }
 
-    private func sessionRow(_ session: HermesSession) -> some View {
+    private func sessionRow(_ session: HermesSession, statusOverride: SidebarSessionStatus? = nil) -> some View {
         let model = gateway.model
         let isActive = model.navigationSessionID == session.id && model.sessionProfileID == session.profileID
         let selected = selection == gateway.reference(for: session)
@@ -231,12 +233,13 @@ struct GatewaySidebarRows: View {
                 : attention?.status == .needsClarification ? .clarification : nil) : nil
         let status =
             gateway.reachability == .connected
-            ? SidebarSessionStatusResolver.resolve(
-                session: session, summary: nil, activeSessionID: isActive ? session.id : nil,
-                activeStatus: isActive ? activeStatus : nil, attention: owningStatus,
-                seenAt: model.sidebarSessionSeenStore.seenAt(profileID: session.profileID, sessionID: session.id),
-                isProfileBaselined: false
-            ) : .none
+            ? statusOverride
+                ?? SidebarSessionStatusResolver.resolve(
+                    session: session, summary: nil, activeSessionID: isActive ? session.id : nil,
+                    activeStatus: isActive ? activeStatus : nil, attention: owningStatus,
+                    seenAt: model.sidebarSessionSeenStore.seenAt(profileID: session.profileID, sessionID: session.id),
+                    isProfileBaselined: false
+                ) : .none
         let owner =
             profileScope.profileID == nil
             ? SidebarAgentGrouping.ownerBot(session, scopeProfileID: nil, bots: bots.bots) : nil

@@ -169,7 +169,7 @@ The notch changes to reflect what Hermes is doing, so you don't have to keep a t
 |---|---|
 | **Idle** | A thin, quiet rail on the screen edge. |
 | **Working** | A live indicator while Hermes is running a turn, a tool, or a background task. |
-| **Needs you** | An attention state when Hermes is waiting for an approval (for example, a dangerous command) or has asked you a clarifying question. |
+| **Needs you** | The Chats sidebar lists sessions waiting for approval, clarification, or other input reported by the gateway. |
 | **Finished** | A short announcement when a session completes, which stays marked until you open the result. Tool and background-task progress stays compact. |
 | **Offline** | A clear indicator when the local Hermes runtime isn't reachable. |
 

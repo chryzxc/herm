@@ -252,7 +252,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
     }
 
     private(set) var sessions: [HermesSession] = []
-    private(set) var attentionSessions: Set<ProfileScopedID> = []
+    private(set) var sidebarPrompts: [ProfileScopedID: SidebarSessionStatus] = [:]
     var activitySessions: [HermesSession] {
         let indexed = Set(sessions.map(\.scopedID))
         return sessions + liveSessions.values.filter { !indexed.contains($0.scopedID) && $0.isWorking }
@@ -338,15 +338,9 @@ final class SecondaryGatewayWorkspace: Identifiable {
             .sink { [weak self] in self?.sidebarBotChats = $0 }
             .store(in: &paneObservations)
         model.$sessionAttention
-            .map { [weak model] requests in
-                Set(
-                    requests.compactMap { owner, request in
-                        let id = request.responseTarget?.sessionID ?? owner
-                        return ProfileScopedID(
-                            profileID: request.responseTarget?.profileID, resourceID: model?.rowSessionID(id) ?? id)
-                    })
-            }.removeDuplicates().receive(on: RunLoop.main)
-            .sink { [weak self] in self?.attentionSessions = $0 }.store(in: &paneObservations)
+            .map { [weak model] in model?.sidebarPrompts($0) ?? [:] }
+            .removeDuplicates().receive(on: RunLoop.main)
+            .sink { [weak self] in self?.sidebarPrompts = $0 }.store(in: &paneObservations)
         connectionObservation = model.$isHermesConnected.removeDuplicates().sink { [weak self] connected in
             guard let self, !stopped, connected != isConnected else { return }
             isConnected = connected
