@@ -12,6 +12,7 @@ enum BotActivityState: String, CaseIterable, Hashable, Sendable, Codable {
 struct BotActivityRecord: Identifiable, Equatable, Sendable, Codable {
     let id: String
     let originSessionID: String
+    var originProfileID: String?
     let botID: String
     let botName: String
     let summary: String

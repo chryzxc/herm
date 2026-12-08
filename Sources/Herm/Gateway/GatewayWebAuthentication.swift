@@ -160,7 +160,18 @@ private final class GatewaySignInWindow: NSObject, NSWindowDelegate, WKNavigatio
     }
 }
 
-final class GatewaySessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class GatewaySessionDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+    private let onOpen: (@Sendable (URLSessionWebSocketTask, String?) -> Void)?
+
+    init(onOpen: (@Sendable (URLSessionWebSocketTask, String?) -> Void)? = nil) {
+        self.onOpen = onOpen
+    }
+
+    func urlSession(
+        _ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocolName: String?
+    ) {
+        onOpen?(webSocketTask, protocolName)
+    }
     // A pasted endpoint must not redirect bearer credentials or WS tokens elsewhere.
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -234,7 +245,7 @@ enum GatewayHTTP {
         return (response.statusCode, try await decode(response.statusCode, data))
     }
 
-    private static func decodeJSON(_ status: Int, _ data: Data) async throws -> [String: Any] {
+    static func decodeJSON(_ status: Int, _ data: Data) async throws -> [String: Any] {
         let parsed = await parseJSON(data).value
         // A few dashboard routes (e.g. `/api/tools/toolsets`) answer with a bare array; callers read it under `items`.
         guard let json = parsed as? [String: Any] ?? (parsed as? [Any]).map({ ["items": $0] }) else {

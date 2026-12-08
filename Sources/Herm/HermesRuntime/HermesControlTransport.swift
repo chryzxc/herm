@@ -8,6 +8,7 @@ import Foundation
 /// must not invent request methods for those mutations.
 @MainActor
 protocol HermesRPCClientProtocol: AnyObject {
+    var nativeVerified: Bool { get }
     var onEvent: ((String, [String: Any]) -> Void)? { get set }
     func connect() async throws
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any]
@@ -34,6 +35,8 @@ enum PromptAdmissionError: LocalizedError {
 }
 
 extension HermesRPCClientProtocol {
+    var nativeVerified: Bool { false }
+
     func request(_ method: String, params: [String: Any], sharedBrowserTabs: [ChatContext.SharedBrowserTab])
         async throws -> [String: Any]
     {
@@ -1026,6 +1029,14 @@ final class HermesControlRPC {
     /// Structured-command entry point; never accept an arbitrary shell string.
     func runCommand(_ command: HermesCLICommand) async throws -> [String: Any] {
         let rendered = try command.rendered()
+        try await client.connect()
+        if client.nativeVerified {
+            guard command.words.first == "hermes", command.words.count > 1 else { throw HermesCLIError.invalidCommand }
+            let result = try await client.request("cli.exec", params: ["argv": Array(command.words.dropFirst())])
+            guard result["blocked"] as? Bool == false, result["code"] is Int, result["output"] is String
+            else { throw HermesGateway.GatewayError.backendUnavailable }
+            return Self.normalizedShellResult(result)
+        }
         return Self.normalizedShellResult(
             try await client.request(HermesFeatureIDs.ID.shellExec.rawValue, params: ["command": rendered])
         )

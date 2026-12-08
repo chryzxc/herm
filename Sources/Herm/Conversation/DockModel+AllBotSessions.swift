@@ -25,14 +25,21 @@ extension DockModel {
                 guard await sessionTranscriptCache.waitForBackgroundReadWindow() else { return }
             }
             do {
+                let generation = sessionLoadGeneration
                 let body = try await interruptRPC.allProfileSidebarSessions(limit: Self.allBotSessionsLimit)
                 let response = UncheckedTranscriptValue(value: body)
                 let loaded = try await Task.detached(priority: .utility) {
                     try Self.parseAllBotSessions(response.value)
                 }.value
-                guard !Task.isCancelled, !hasShutDown else { return }
+                guard !Task.isCancelled, !hasShutDown, generation == sessionLoadGeneration else { return }
                 allBotSessionsLoadedAt = Date()
-                let projection: HermesProjectionState<[HermesSession]> = loaded.isEmpty ? .empty : .ready(loaded)
+                let incomplete =
+                    !(body["errors"] as? [[String: Any]] ?? []).isEmpty
+                    || !(body["storage"] as? [String: String] ?? [:]).isEmpty
+                let projection: HermesProjectionState<[HermesSession]> =
+                    incomplete
+                    ? .stale(loaded, safeMessage: "Some profile histories are unavailable.")
+                    : loaded.isEmpty ? .empty : .ready(loaded)
                 if projection != allBotSessionsState { allBotSessionsState = projection }
                 DebugLog.writePerformance(
                     "sidebar all_bot_sessions rows=\(loaded.count) ms=\(Int(Date().timeIntervalSince(startedAt) * 1000))"
@@ -104,6 +111,8 @@ extension DockModel {
             guard key != transcriptPresentationID, !sessionTranscriptCache.contains(key) else { continue }
             attempted += 1
             do {
+                let token = sessionTranscriptCache.beginPreload(for: key)
+                defer { sessionTranscriptCache.endPreload(token, for: key) }
                 let response = try await sessionTranscriptCache.warmFirstPage(path: path, client: sessionRPCClient)
                 guard let page = TranscriptHistoryPaging.page(from: response) else {
                     throw HermesGateway.GatewayError.malformedResponse
@@ -116,7 +125,8 @@ extension DockModel {
                 let rows = await Self.projectStoredRowsOffMain(previewRows, priority: .utility)
                 let (restored, references) = await Self.parseMessagesOffMain(
                     rows, defaultBotProfileID: nil, defaultBotDisplayName: nil, priority: .utility)
-                guard !Task.isCancelled, !hasShutDown, profileScopeID == scope, key != transcriptPresentationID
+                guard !Task.isCancelled, !hasShutDown, profileScopeID == scope, key != transcriptPresentationID,
+                    sessionTranscriptCache.isCurrentPreload(token, for: key)
                 else { continue }
                 sessionTranscriptCache.preload(
                     restored, references: references, for: key,

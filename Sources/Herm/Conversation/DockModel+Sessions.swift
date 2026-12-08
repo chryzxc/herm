@@ -667,8 +667,9 @@ extension DockModel {
             try await sessionRPCClient.connect()
             if session.id == navigationSessionID, owner == (sessionProfileID ?? profileScopeID), let sessionID {
                 observedAutomaticTitle = nil
-                _ = try await sessionRPCClient.request(
-                    HermesFeatureIDs.ID.sessionTitle.rawValue, params: ["session_id": sessionID, "title": cleanTitle])
+                var params: [String: Any] = ["session_id": sessionID, "title": cleanTitle]
+                if sessionRPCClient.nativeVerified { params["profile"] = owner }
+                _ = try await sessionRPCClient.request(HermesFeatureIDs.ID.sessionTitle.rawValue, params: params)
                 currentSessionTitle = cleanTitle
             } else {
                 try await HermesCLIAdapter(rpc: HermesControlRPC(client: sessionRPCClient)).renameSavedSession(
@@ -826,6 +827,9 @@ extension DockModel {
                 "session_id": sessionID,
                 "count": count,
             ]
+            if sessionRPCClient.nativeVerified {
+                params["through_message_id"] = storedMessageReferences[message.id]?.rowID
+            }
             if let profileID = sessionProfileID ?? profileScopeID, !profileID.isEmpty {
                 params["profile"] = profileID
             }

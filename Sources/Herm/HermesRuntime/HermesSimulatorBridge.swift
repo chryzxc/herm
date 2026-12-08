@@ -59,28 +59,34 @@ final class HermesSimulatorBridge {
 
     /// What Scripts/setup-simulator-bridge.sh does: a private venv with gRPC, plus
     /// the bundled scripts the `herm-simulator` plugin runs. Only Macs with simulators or emulators get it.
-    static func prepare() async {
+    static func prepare() async -> Bool {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
-        guard ProcessInfo.processInfo.environment["HERM_SIMULATOR_PYTHON"] == nil,
+        if ProcessInfo.processInfo.environment["HERM_SIMULATOR_PYTHON"] != nil { return true }
+        guard
             ["Library/Developer/CoreSimulator/Devices", "Library/Android/sdk"].contains(where: {
                 fm.fileExists(atPath: home.appendingPathComponent($0).path)
             }),
             let bundled = Bundle.herm.url(forResource: "SimulatorBridge", withExtension: nil)
-        else { return }
+        else { return false }
         let root = python.deletingLastPathComponent().deletingLastPathComponent()
         guard
             await HermesSimulatorSetup.prepare(
                 python: python, root: root, lock: bundled.appendingPathComponent("requirements.lock"),
                 executable: fm.isExecutableFile(atPath: python.path), run: HermesBundledPlugins.run
             )
-        else { return }
+        else { return false }
         let resources = root.appendingPathComponent("resources", isDirectory: true)
-        try? fm.createDirectory(at: resources, withIntermediateDirectories: true)
-        for file in (try? fm.contentsOfDirectory(atPath: bundled.path)) ?? [] where file.hasSuffix(".py") {
-            let target = resources.appendingPathComponent(file)
-            try? fm.removeItem(at: target)
-            try? fm.copyItem(at: bundled.appendingPathComponent(file), to: target)
+        do {
+            try fm.createDirectory(at: resources, withIntermediateDirectories: true)
+            for file in try fm.contentsOfDirectory(atPath: bundled.path) where file.hasSuffix(".py") {
+                let target = resources.appendingPathComponent(file)
+                if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
+                try fm.copyItem(at: bundled.appendingPathComponent(file), to: target)
+            }
+            return true
+        } catch {
+            return false
         }
     }
 

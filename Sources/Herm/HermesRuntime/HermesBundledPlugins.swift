@@ -1,12 +1,20 @@
 import Foundation
 
 /// Installs the Hermes plugins bundled in `Resources/HermesPlugins` into a local Hermes through its own
-/// `plugins.manage install`, then prepares the simulator bridge the `herm-simulator` plugin drives.
+/// `plugins.manage install`, and separately prepares the local simulator bridge.
 /// Hermes installs only from Git, so each plugin is staged as a one-commit local repository first.
 @MainActor
 enum HermesBundledPlugins {
     static let names = ["herm", "herm-simulator"]
     private static var task: Task<Void, Never>?
+    private static var simulatorTask: Task<Void, Never>?
+
+    static func ensureSimulatorBridge() {
+        guard simulatorTask == nil else { return }
+        simulatorTask = Task {
+            if !(await HermesSimulatorBridge.prepare()) { simulatorTask = nil }
+        }
+    }
 
     /// Once per launch; a failure retries on the next connection.
     static func ensure(client: HermesRPCClientProtocol) {
@@ -18,7 +26,6 @@ enum HermesBundledPlugins {
                 return
             }
             let installed = await install(client: client)
-            await HermesSimulatorBridge.prepare()
             if !installed { task = nil }
         }
     }

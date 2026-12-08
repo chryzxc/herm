@@ -51,3 +51,84 @@ struct GatewayReplayHistory {
         for entry in idle.dropFirst(limit) { sessions[entry.key] = nil }
     }
 }
+
+/// Checkpoints for profile-bound sockets. Only the authenticated transport may
+/// admit an origin; event payloads must never supply these identity fields.
+struct ScopedGatewayReplayHistory {
+    struct Origin: Equatable {
+        let profileID: String
+        let instanceID: String
+        let authorityEpoch: Int
+        let parentGeneration: UInt64
+        let generation: UInt64
+    }
+
+    struct Checkpoint {
+        fileprivate let origin: Origin
+        fileprivate let sessionID: String
+        fileprivate let revision: UInt64
+    }
+
+    private struct Scope {
+        let origin: Origin
+        var active = true
+        var epoch: String?
+        var history = GatewayReplayHistory()
+        var revisions: [String: UInt64] = [:]
+    }
+
+    private var scopes: [String: Scope] = [:]
+
+    mutating func admit(_ origin: Origin) {
+        guard !origin.profileID.isEmpty, !origin.instanceID.isEmpty, origin.authorityEpoch > 0 else { return }
+        if let current = scopes[origin.profileID]?.origin {
+            if current == origin { return }
+            guard
+                origin.parentGeneration > current.parentGeneration
+                    || (origin.parentGeneration == current.parentGeneration && origin.generation > current.generation)
+            else { return }
+        }
+        scopes[origin.profileID] = Scope(origin: origin)
+    }
+
+    mutating func retire(_ origin: Origin) {
+        if scopes[origin.profileID]?.origin == origin { scopes[origin.profileID]?.active = false }
+    }
+
+    mutating func accept(_ sequence: Int, sessionID: String, origin: Origin, epoch: String) -> Int? {
+        guard !sessionID.isEmpty, !epoch.isEmpty, var scope = scopes[origin.profileID],
+            scope.active, scope.origin == origin, scope.epoch == nil || scope.epoch == epoch
+        else { return nil }
+        scope.epoch = epoch
+        guard let previous = scope.history.accept(sequence, for: sessionID) else { return nil }
+        scope.revisions[sessionID, default: 0] &+= 1
+        scopes[origin.profileID] = scope
+        return previous
+    }
+
+    func checkpoint(sessionID: String, origin: Origin) -> Checkpoint? {
+        guard !sessionID.isEmpty, let scope = scopes[origin.profileID], scope.active, scope.origin == origin else {
+            return nil
+        }
+        return Checkpoint(origin: origin, sessionID: sessionID, revision: scope.revisions[sessionID, default: 0])
+    }
+
+    mutating func commit(_ checkpoint: Checkpoint, epoch: String, sequence: Int) -> Bool {
+        guard !epoch.isEmpty, sequence >= 0, var scope = scopes[checkpoint.origin.profileID],
+            scope.active, scope.origin == checkpoint.origin,
+            scope.revisions[checkpoint.sessionID, default: 0] == checkpoint.revision,
+            scope.epoch == nil || scope.epoch == epoch,
+            sequence >= (scope.history.highest(for: checkpoint.sessionID) ?? 0)
+        else { return false }
+        scope.epoch = epoch
+        _ = scope.history.accept(sequence, for: checkpoint.sessionID)
+        scope.revisions[checkpoint.sessionID, default: 0] &+= 1
+        scopes[checkpoint.origin.profileID] = scope
+        return true
+    }
+
+    func highest(sessionID: String, origin: Origin) -> Int? {
+        guard let scope = scopes[origin.profileID], scope.active, scope.origin == origin else { return nil }
+        return scope.history.highest(for: sessionID)
+    }
+}

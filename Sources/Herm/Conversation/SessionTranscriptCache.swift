@@ -61,7 +61,19 @@ final class SessionTranscriptCache {
         let path: String
     }
     let externalReads = ExternalTranscriptReads()
-    private var warmingPages: [PageKey: Task<UncheckedTranscriptValue<[String: Any]>, Error>] = [:]
+    private final class PageFlight {
+        let id: UUID
+        let task: Task<UncheckedTranscriptValue<[String: Any]>, Error>
+        var invalidated = false
+        var readers = 1
+
+        init(id: UUID, task: Task<UncheckedTranscriptValue<[String: Any]>, Error>) {
+            self.id = id
+            self.task = task
+        }
+    }
+    private var warmingPages: [PageKey: PageFlight] = [:]
+    private var preloadTokens: [String: Set<UUID>] = [:]
     private(set) var foregroundReads = 0
 
     func beginForegroundRead() { foregroundReads += 1 }
@@ -78,24 +90,66 @@ final class SessionTranscriptCache {
 
     func warmFirstPage(path: String, client: HermesRPCClientProtocol) async throws -> [String: Any] {
         let key = PageKey(client: ObjectIdentifier(client), path: path)
-        if let pending = warmingPages[key] { return try await pending.value.value }
+        if let pending = warmingPages[key] {
+            pending.readers += 1
+            defer { releasePage(pending, for: key) }
+            let value = try await pending.task.value.value
+            guard !pending.invalidated else { throw CancellationError() }
+            return value
+        }
         let task = Task(priority: .utility) { UncheckedTranscriptValue(value: try await client.fetchHTTP(path)) }
-        warmingPages[key] = task
-        defer { warmingPages[key] = nil }
+        let flight = PageFlight(id: UUID(), task: task)
+        warmingPages[key] = flight
+        defer { releasePage(flight, for: key) }
         // The shared read may still have a foreground reader if warm-up is cancelled.
-        return try await task.value.value
+        let value = try await task.value.value
+        guard !flight.invalidated else { throw CancellationError() }
+        return value
     }
 
     func firstPage(path: String, client: HermesRPCClientProtocol) async throws -> [String: Any] {
-        if let pending = warmingPages[PageKey(client: ObjectIdentifier(client), path: path)] {
+        let key = PageKey(client: ObjectIdentifier(client), path: path)
+        if let pending = warmingPages[key] {
+            pending.readers += 1
+            defer { releasePage(pending, for: key) }
             do {
-                return try await pending.value.value
+                let value = try await pending.task.value.value
+                if !pending.invalidated { return value }
             } catch {
                 try Task.checkCancellation()
                 // A failed speculative request must not prevent a foreground retry.
             }
         }
         return try await client.fetchHTTP(path)
+    }
+
+    private func releasePage(_ flight: PageFlight, for key: PageKey) {
+        flight.readers -= 1
+        if flight.readers == 0, warmingPages[key]?.id == flight.id { warmingPages[key] = nil }
+    }
+
+    func beginPreload(for key: String) -> UUID {
+        let token = UUID()
+        preloadTokens[key, default: []].insert(token)
+        return token
+    }
+
+    func isCurrentPreload(_ token: UUID, for key: String) -> Bool {
+        preloadTokens[key]?.contains(token) == true
+    }
+
+    func endPreload(_ token: UUID, for key: String) {
+        preloadTokens[key]?.remove(token)
+        if preloadTokens[key]?.isEmpty == true { preloadTokens[key] = nil }
+    }
+
+    func invalidate(_ key: String, path: String?, client: HermesRPCClientProtocol) {
+        remove(key)
+        preloadTokens[key] = nil
+        if let path {
+            let page = PageKey(client: ObjectIdentifier(client), path: path)
+            warmingPages.removeValue(forKey: page)?.invalidated = true
+        }
     }
 
     var hasPreloadCapacity: Bool { entries.count < maximumEntries && totalCost < maximumCost }

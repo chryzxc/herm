@@ -3,6 +3,42 @@ import Testing
 @testable import Herm
 
 struct GatewayReplayHistoryTests {
+    @Test func nativeProfilesKeepIndependentCursorsAndFenceStaleRecovery() throws {
+        var history = ScopedGatewayReplayHistory()
+        let first = ScopedGatewayReplayHistory.Origin(
+            profileID: "first", instanceID: "owner", authorityEpoch: 3, parentGeneration: 1, generation: 1)
+        let sibling = ScopedGatewayReplayHistory.Origin(
+            profileID: "second", instanceID: "owner", authorityEpoch: 7, parentGeneration: 1, generation: 1)
+        history.admit(first)
+        history.admit(sibling)
+        #expect(history.accept(4, sessionID: "same", origin: first, epoch: "first-epoch") == 0)
+        #expect(history.accept(4, sessionID: "same", origin: sibling, epoch: "second-epoch") == 0)
+        let recovery = try #require(history.checkpoint(sessionID: "same", origin: sibling))
+        #expect(history.accept(6, sessionID: "same", origin: sibling, epoch: "second-epoch") == 4)
+        let committedOld = history.commit(recovery, epoch: "second-epoch", sequence: 5)
+        #expect(!committedOld)
+        let fresh = try #require(history.checkpoint(sessionID: "same", origin: sibling))
+        let committedFresh = history.commit(fresh, epoch: "second-epoch", sequence: 8)
+        #expect(committedFresh)
+        #expect(history.highest(sessionID: "same", origin: first) == 4)
+        #expect(history.highest(sessionID: "same", origin: sibling) == 8)
+        let stale = try #require(history.checkpoint(sessionID: "same", origin: sibling))
+        let redial = ScopedGatewayReplayHistory.Origin(
+            profileID: "second", instanceID: "owner", authorityEpoch: 8, parentGeneration: 1, generation: 2)
+        history.admit(redial)
+        history.admit(sibling)
+        let committedStale = history.commit(stale, epoch: "second-epoch", sequence: 9)
+        #expect(!committedStale)
+        #expect(history.accept(9, sessionID: "same", origin: sibling, epoch: "second-epoch") == nil)
+        #expect(history.accept(1, sessionID: "same", origin: redial, epoch: "new-epoch") == 0)
+        history.retire(sibling)
+        #expect(history.highest(sessionID: "same", origin: redial) == 1)
+        history.retire(redial)
+        history.admit(sibling)
+        history.admit(redial)
+        #expect(history.accept(2, sessionID: "same", origin: redial, epoch: "new-epoch") == nil)
+    }
+
     @Test func keepsRecentAndProtectedSessionsAcrossAThousandInactiveSessions() {
         var history = GatewayReplayHistory()
         let protected: Set = ["selected", "working", "reconnecting"]

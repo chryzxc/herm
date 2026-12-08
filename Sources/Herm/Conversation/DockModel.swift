@@ -875,7 +875,8 @@ final class DockModel: ObservableObject {
     var hasShutDown = false
     let completionNotificationsKey = "hermes.control.notifications.completion.v1"
     let lastSessionIDKey = "hermes.session.last-active.v1"
-    let profileScopeKey = "hermes.dock.selected-profile.v1"
+    static let selectedProfileKey = "hermes.dock.selected-profile.v1"
+    let profileScopeKey = DockModel.selectedProfileKey
     let unreadSessionIDsKey = "hermes.dock.unread-session-ids.v1"
     let defaults: UserDefaults
     let playApprovalSound: () -> Void
@@ -982,7 +983,12 @@ final class DockModel: ObservableObject {
             DebugLog.write("model: Hermes connection \(connected ? "online" : "offline")")
             if connected, !wasConnected {
                 replayTrackedGatewayEvents()
-                if gateway.isLocal { HermesBundledPlugins.ensure(client: gateway) }
+                if gateway.isLocal { HermesBundledPlugins.ensureSimulatorBridge() }
+                if gateway.nativeVerified {
+                    _ = HermAgentSurfaces.startPublishing()
+                } else if gateway.isLocal {
+                    HermesBundledPlugins.ensure(client: gateway)
+                }
             } else if !connected, wasConnected {
                 gatewayReplayTask?.cancel()
                 if secondaryGatewaySettings == nil { DeveloperWorkflowModel.shared.turnBaselines.removeAll() }

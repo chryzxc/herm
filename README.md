@@ -1430,7 +1430,9 @@ The notch, workspace status bar, and Dock icon include working sessions and pend
 
 #### Local vs. remote backends
 
-Local mode starts a separate Herm-managed `hermes serve` on a temporary loopback port, even when Hermes Agent already serves Webapp. A Webapp listener alone does not provide all the session and profile workflow compatibility Herm needs to replace that backend. A Remote connection to loopback is not equivalent to Local: Mac-only features still follow Remote mode's restrictions.
+Local mode checks for a running Hermes Agent gateway and connects to it when it can verify the gateway and profile. Closing Herm leaves that gateway running. Before attaching, Herm can start its own `hermes serve` on a temporary loopback port if discovery confirms there is no gateway or identifies a supported older installation without compatible session controls. A refusal, a profile served elsewhere, or an inconclusive check does not start a second backend. After attaching, Herm reconnects rather than switching backends.
+
+Recents, pins, and archives come from profiles the connected gateway can serve. If it cannot read a profile, Herm keeps the readable results and reports incomplete history; an unavailable profile is not an empty one. Local mode retains this Mac’s terminal, browser, and system integrations. Choosing Remote with a loopback address still uses Remote restrictions.
 
 To use your Mac and a remote Hermes instance together, open **Settings → Gateway → Add gateway**. Choose **Remote gateway** for a Tailscale HTTPS URL, **Connect via SSH** for key-based SSH to the Tailscale host, or **Hermes Cloud** for a hosted agent. Choose **Save and connect** to keep the main gateway connected. Herm restores enabled gateways at launch and retries each independently after a disconnect.
 
@@ -1728,7 +1730,7 @@ plugin contracts show recovery guidance; setup never installs or resets Hermes.
                                     └── Hermes CLI (kanban, cron, update), when supported
 ```
 
-- **Backend connection.** Local mode launches Hermes on loopback and connects over an authenticated WebSocket. Gateway settings can instead select a remote or Cloud backend, or an SSH tunnel. HTTP and WebSocket requests use the same chosen backend and authentication.
+- **Backend connection.** Local mode attaches to a verified running Hermes Agent gateway when one is available and uses a private loopback backend when discovery allows it. Gateway settings can instead select a remote or Cloud backend, or an SSH tunnel. HTTP and WebSocket requests follow the same selected gateway.
 - **Hermes stays in charge.** Sessions, models, skills, profiles, MCP servers, and cron jobs are owned by Hermes. Herm keeps local UI state such as preferences, queued drafts, and file-review notes; it does not maintain a second agent session database.
 - **Features turn off safely.** Herm checks each optional feature against the installed Hermes version when it runs. If a check fails, that feature stays unavailable. Herm never guesses support from a version number.
 

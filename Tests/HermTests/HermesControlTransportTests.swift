@@ -13,6 +13,7 @@ private final class RecordingRPCClient: HermesRPCClientProtocol {
     var onEvent: ((String, [String: Any]) -> Void)?
     var calls: [Call] = []
     var responses: [[String: Any]] = []
+    var nativeVerified = false
 
     func connect() async throws {}
 
@@ -55,6 +56,44 @@ private actor ConnectionAttemptCounter {
 
 @MainActor
 struct HermesControlTransportTests {
+    @Test func nativeHistoryOrdersByActivityRatherThanCreation() async throws {
+        let history = try #require(try HermesNativeSessionHistory("/api/profiles/sessions?profile=all&limit=1"))
+        let result = try await history.read { path in
+            if path == "/api/profiles" { return ["profiles": [["name": "a"], ["name": "b"]]] }
+            let profile = URLComponents(string: path)?.queryItems?.first { $0.name == "profile" }?.value
+            let row: [String: Any] = [
+                "id": profile ?? "", "profile": profile ?? "", "started_at": profile == "a" ? 1 : 2,
+                "last_activity_at": profile == "a" ? 4 : 3,
+            ]
+            return ["sessions": [row], "total": 1]
+        }
+        #expect((result["sessions"] as? [[String: Any]])?.first?["id"] as? String == "a")
+    }
+
+    @Test func nativeAuthorizedHistoryProjection() async throws {
+        let history = try #require(try HermesNativeSessionHistory("/api/profiles/sessions?profile=all&limit=1"))
+        let result = try await history.read { path in
+            if path == "/api/profiles" { return ["profiles": [["name": "default"], ["name": "second"]]] }
+            let profile = URLComponents(string: path)?.queryItems?.first { $0.name == "profile" }?.value
+            guard profile == "default" else { throw HermesNativeSessionHistory.Invalid.response }
+            return ["sessions": [["id": "one", "profile": "default"]], "total": 1]
+        }
+        #expect(result["total"] as? Int == 1)
+        #expect((result["sessions"] as? [[String: String]])?.first?["id"] == "one")
+        #expect((result["errors"] as? [[String: String]])?.first?["profile"] == "second")
+    }
+
+    @Test func nativeHermesCommandPreservesArgvAndHonorsRefusal() async throws {
+        let client = RecordingRPCClient()
+        client.nativeVerified = true
+        client.responses = [["blocked": true, "output": "", "code": 0]]
+        let rpc = HermesControlRPC(client: client)
+        await #expect(throws: (any Error).self) {
+            try await rpc.runCommand(HermesCLICommand(["hermes", "kanban", "show", "a b"]))
+        }
+        #expect(client.calls.map(\.method) == ["cli.exec"])
+        #expect(client.calls.first?.params["argv"] as? [String] == ["kanban", "show", "a b"])
+    }
     @Test func sidebarLiveSectionsShareProfileReadsAndReportFailuresIndependently() async throws {
         let client = RecordingRPCClient()
         client.responses = [

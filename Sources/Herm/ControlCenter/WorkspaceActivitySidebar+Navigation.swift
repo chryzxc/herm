@@ -494,7 +494,10 @@ extension WorkspaceActivitySidebar {
         }
         add(model.sessions, scope: model.profileScopeID)
         add(model.pinnedSessions, scope: model.profileScopeID)
-        if case .ready(let sessions) = model.allBotSessionsState { add(sessions) }
+        switch model.allBotSessionsState {
+        case .ready(let sessions), .stale(let sessions, _): add(sessions)
+        default: break
+        }
         add(
             control.activeSessions.compactMap { session in
                 guard let id = session.storedSessionID, let profile = session.profileID else { return nil }

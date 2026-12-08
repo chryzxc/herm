@@ -29,6 +29,123 @@ struct HermesLocalProcessOutput {
 }
 
 enum HermesLocalProcess {
+    /// Pipe capture for credential-bearing replies; stderr is discarded, never logged or merged.
+    static func captureInMemory(
+        _ executable: String, arguments: [String], timeout: TimeInterval,
+        environment: [String: String], maxOutputBytes: Int = 256 * 1_024, input: Data = Data()
+    ) async throws -> HermesLocalProcessOutput {
+        let cancellation = HermesLocalProcessCancellation()
+        let deadline = Date.now.addingTimeInterval(timeout)
+        return try await withTaskCancellationHandler {
+            try await Task.detached(priority: .utility) {
+                try runInMemory(
+                    executable, arguments: arguments, environment: environment, deadline: deadline,
+                    maxOutputBytes: maxOutputBytes, cancellation: cancellation, input: input)
+            }.value
+        } onCancel: {
+            cancellation.cancel()
+        }
+    }
+
+    private static func runInMemory(
+        _ executable: String, arguments: [String], environment: [String: String], deadline: Date,
+        maxOutputBytes: Int, cancellation: HermesLocalProcessCancellation, input: Data
+    ) throws -> HermesLocalProcessOutput {
+        guard !cancellation.isCancelled else { throw CancellationError() }
+        guard deadline > .now, maxOutputBytes > 0 else { throw HermesLocalProcessError.limit }
+        var descriptors: [Int32] = [0, 0]
+        guard pipe(&descriptors) == 0 else { throw HermesLocalProcessError.unavailable }
+        defer {
+            close(descriptors[0])
+            if descriptors[1] >= 0 { close(descriptors[1]) }
+        }
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        posix_spawn_file_actions_init(&actions)
+        posix_spawnattr_init(&attributes)
+        defer {
+            posix_spawn_file_actions_destroy(&actions)
+            posix_spawnattr_destroy(&attributes)
+        }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP))
+        posix_spawnattr_setpgroup(&attributes, 0)
+        // A bounded request fits in an empty pipe before spawning; EOF ends a one-request broker.
+        var requestPipe: [Int32] = [-1, -1]
+        defer { for descriptor in requestPipe where descriptor >= 0 { close(descriptor) } }
+        if input.isEmpty {
+            posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
+        } else {
+            guard input.count <= 512, pipe(&requestPipe) == 0 else { throw HermesLocalProcessError.limit }
+            let sent = input.withUnsafeBytes { write(requestPipe[1], $0.baseAddress, $0.count) }
+            guard sent == input.count else { throw HermesLocalProcessError.unavailable }
+            close(requestPipe[1])
+            requestPipe[1] = -1
+            posix_spawn_file_actions_adddup2(&actions, requestPipe[0], STDIN_FILENO)
+            posix_spawn_file_actions_addclose(&actions, requestPipe[0])
+        }
+        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+        posix_spawn_file_actions_adddup2(&actions, descriptors[1], STDOUT_FILENO)
+        posix_spawn_file_actions_addclose(&actions, descriptors[0])
+        posix_spawn_file_actions_addclose(&actions, descriptors[1])
+        let argv = ([executable] + arguments).map { strdup($0) } + [nil]
+        let env = environment.sorted { $0.key < $1.key }.map { strdup($0.key + "=" + $0.value) } + [nil]
+        defer {
+            for pointer in argv { if let pointer { free(pointer) } }
+            for pointer in env { if let pointer { free(pointer) } }
+        }
+        var pid: pid_t = 0
+        let spawned = argv.withUnsafeBufferPointer { args in
+            env.withUnsafeBufferPointer { vars in
+                posix_spawn(&pid, executable, &actions, &attributes, args.baseAddress!, vars.baseAddress!)
+            }
+        }
+        guard spawned == 0 else { throw HermesLocalProcessError.unsupported }
+        close(descriptors[1])
+        descriptors[1] = -1
+        guard fcntl(descriptors[0], F_SETFL, O_NONBLOCK) != -1 else {
+            kill(-pid, SIGKILL)
+            while waitpid(pid, nil, 0) == -1 && errno == EINTR {}
+            throw HermesLocalProcessError.unavailable
+        }
+        var data = Data()
+        var status: Int32 = 0
+        var exited = false
+        var eof = false
+        defer {
+            if !exited {
+                kill(-pid, SIGKILL)
+                while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
+            }
+        }
+        var buffer = [UInt8](repeating: 0, count: 8192)
+        while !exited || !eof {
+            if cancellation.isCancelled { throw CancellationError() }
+            guard Date.now < deadline else { throw HermesLocalProcessError.limit }
+            if !eof {
+                let count = read(descriptors[0], &buffer, buffer.count)
+                if count > 0 {
+                    guard count <= maxOutputBytes - data.count else { throw HermesLocalProcessError.limit }
+                    data.append(contentsOf: buffer[..<count])
+                } else if count == 0 {
+                    eof = true
+                } else if errno != EAGAIN && errno != EINTR {
+                    throw HermesLocalProcessError.unavailable
+                }
+            }
+            if !exited {
+                let result = waitpid(pid, &status, WNOHANG)
+                if result == pid {
+                    exited = true
+                } else if result < 0 && errno != EINTR {
+                    throw HermesLocalProcessError.unavailable
+                }
+            }
+            if !exited || !eof { usleep(10_000) }
+        }
+        guard status & 0x7f == 0 else { throw HermesLocalProcessError.unavailable }
+        return HermesLocalProcessOutput(data: data, code: (status >> 8) & 0xff)
+    }
+
     static func capture(
         _ executable: String, arguments: [String], timeout: TimeInterval,
         environment: [String: String] = ProcessInfo.processInfo.environment

@@ -11,22 +11,101 @@ private final class AttentionAnswerRPC: HermesRPCClientProtocol {
     var pending: CheckedContinuation<[String: Any], Error>?
     var pendingApprovals: [[String: Any]] = []
     var openRequests: [[String: Any]]?
+    var nativeVerified = false
+    var replayResult: [String: Any]?
+    var resumeResult: [String: Any]?
+    var transcriptRows: [[String: Any]] = []
 
     func connect() async throws {}
     func close() {}
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
         requests.append((method, params))
         if method == "approval.pending" { return ["approvals": pendingApprovals] }
-        if method == "session.events.since" { return openRequests.map { ["open_requests": $0] } ?? [:] }
+        if method == "session.events.since" { return replayResult ?? openRequests.map { ["open_requests": $0] } ?? [:] }
+        if method == "session.resume", let resumeResult { return resumeResult }
         if ["approval.respond", "request.answer"].contains(method) {
             return try await withCheckedThrowingContinuation { pending = $0 }
         }
         return [:]
     }
+
+    func fetchHTTP(_ path: String) async throws -> [String: Any] {
+        ["messages": transcriptRows, "pagination": ["returned": transcriptRows.count]]
+    }
 }
 
 @MainActor
 struct AttentionAnswerTests {
+    @Test func nativeAttentionKeepsOriginProfileForSameSessionID() {
+        let rpc = AttentionAnswerRPC()
+        rpc.nativeVerified = true
+        let model = makeModel(rpc)
+        #expect(model.promptSessionIDs.contains("current"))
+        #expect(model.attentionProfile(sessionID: "current", params: ["profile": "second"]) == "second")
+        #expect(model.sessionProfileID == "builder")
+    }
+
+    @Test func nativeForegroundReplayGapReconcilesWithoutOpening() async throws {
+        let rpc = AttentionAnswerRPC()
+        rpc.nativeVerified = true
+        rpc.replayResult = ["snapshot_required": true, "events": [], "epoch": "epoch"]
+        rpc.resumeResult = [
+            "session_id": "current", "stored_session_id": "current", "running": false,
+            "last_sequence": 15, "replay_epoch": "epoch", "open_requests": [],
+        ]
+        rpc.transcriptRows = [
+            ["role": "user", "content": "Question"],
+            ["role": "assistant", "content": "Completed while disconnected"],
+        ]
+        let model = makeModel(rpc)
+        model.sessionStorageID = "current"
+        model.messages = [ChatMessage(role: .user, text: "Question")]
+        model.draft = "Keep this draft"
+        model.replayGatewayEvents(for: "current", after: 12)
+        try await waitUntil { model.gatewayReplayInFlight.isEmpty }
+        #expect(model.messages.contains { $0.text == "Completed while disconnected" })
+        #expect(model.sessionID == "current")
+        #expect(model.sessionProfileID == "builder")
+        #expect(model.draft == "Keep this draft")
+        #expect(!rpc.requests.contains { ["prompt.submit", "session.interrupt"].contains($0.0) })
+    }
+
+    @Test func nativeReplayUsesCanonicalSequenceParameter() async throws {
+        let rpc = AttentionAnswerRPC()
+        rpc.nativeVerified = true
+        let model = makeModel(rpc)
+        model.replayGatewayEvents(for: "current", after: 12)
+        try await waitUntil { model.gatewayReplayInFlight.isEmpty }
+        let call = try #require(rpc.requests.first { $0.0 == "session.events.since" })
+        #expect(call.1["last_sequence"] as? Int == 12)
+        #expect(call.1["last_seen"] == nil)
+    }
+
+    @Test func nativeReplayGapRestoresThePromptForAnActiveTurn() async throws {
+        let rpc = AttentionAnswerRPC()
+        rpc.nativeVerified = true
+        rpc.replayResult = ["snapshot_required": true, "events": [], "epoch": "epoch"]
+        rpc.resumeResult = [
+            "session_id": "current", "stored_session_id": "current", "running": true,
+            "last_sequence": 15, "replay_epoch": "epoch",
+            "open_requests": [
+                [
+                    "id": "question-1", "method": "clarify",
+                    "params": ["session_id": "current", "profile": "builder", "question": "Which color?"],
+                ]
+            ],
+        ]
+        let model = makeModel(rpc)
+        model.sessionStorageID = "current"
+        let existing = ChatMessage(role: .user, text: "Keep this in place")
+        model.messages = [existing]
+        model.replayGatewayEvents(for: "current", after: 0)
+        try await waitUntil { model.gatewayReplayInFlight.isEmpty }
+        #expect(model.clarificationRequestID == "question-1")
+        #expect(model.messages.first?.id == existing.id)
+        #expect(model.messages.map(\.text) == ["Keep this in place", "Which color?"])
+    }
+
     private func makeModel(_ rpc: AttentionAnswerRPC) -> DockModel {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let model = DockModel(
