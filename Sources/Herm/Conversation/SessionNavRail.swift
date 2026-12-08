@@ -166,8 +166,10 @@ struct SessionNavRail: View {
     @State private var dragStartIndex = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let isChatsActive: Bool
+    let isBotsActive: Bool
     let isGitHubActive: Bool
     let onOpenChats: () -> Void
+    let onOpenBots: () -> Void
     let onOpenGlobal: (ControlTab) -> Void
     let onOpenArtifacts: () -> Void
     let onOpenGitHub: (GitHubWorkspaceSection) -> Void
@@ -263,6 +265,8 @@ struct SessionNavRail: View {
             label, icon: icon(item), isSelected: isSelected(item), glyph: pluginGlyph(item, size: 17), style: style
         ) { open(item) }
         switch item {
+        case .builtIn(.bots):
+            BotRailStatus(model: model, style: style) { button }
         case .builtIn(.github), .builtIn(.tasks), .builtIn(.kanban):
             RailActivityBadge(
                 item: item, title: label, control: controlCenter, pullRequests: pullRequestCenter, style: style
@@ -356,6 +360,7 @@ struct SessionNavRail: View {
         case .plugin(let id): navigationState.selection.selection == .plugin(id)
         case .builtIn(.github): isGitHubActive
         case .builtIn(.artifacts): navigationState.selection.selection == .artifacts
+        case .builtIn(.bots): isBotsActive
         case .builtIn(let destination):
             destination.tab.map { navigationState.selection.isGlobalSelected($0) } ?? false
         }
@@ -371,6 +376,7 @@ struct SessionNavRail: View {
         case .plugin(let id): onOpenPlugin(id)
         case .builtIn(.github): onOpenGitHub(navigationState.selectedGitHubSection)
         case .builtIn(.artifacts): onOpenArtifacts()
+        case .builtIn(.bots): onOpenBots()
         case .builtIn(let destination):
             if let tab = destination.tab { onOpenGlobal(tab) }
         }

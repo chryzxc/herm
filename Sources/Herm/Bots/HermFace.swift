@@ -69,9 +69,13 @@ struct BotSeededRandom {
 
 /// The seeded traits of a Herm face, drawn in a 100-unit box.
 struct HermFaceGenes: Equatable {
-    enum Body: CaseIterable, Hashable { case pebble, orb, drop, bean, tile }
+    enum Design { case current, geometric, classic }
+    enum Body: CaseIterable, Hashable { case pebble, orb, drop, bean, tile, hex, shield, cloud, ghost }
     enum Eyes: CaseIterable { case pill, dot, visor, slit }
+    enum LegacyAccessory: CaseIterable { case none, cap, beanie, shades, headphones }
 
+    private static let classicBodies: [Body] = [.pebble, .orb, .drop, .bean, .tile]
+    static let silhouettes: [Body] = [.pebble, .orb, .drop, .bean, .tile, .cloud]
     static let palettes = [
         ("#8fe3c8", "#2a957a"), ("#ffd27f", "#dd8429"), ("#ad9fff", "#5640dc"), ("#ff9f94", "#d03f37"),
         ("#8fc8ff", "#2b69dc"), ("#ffb47f", "#dc5c2a"), ("#f8a9e5", "#b93fa2"), ("#c9ea74", "#679a1a"),
@@ -89,18 +93,26 @@ struct HermFaceGenes: Equatable {
     /// Resting lean in degrees, ±7.
     let tilt: Double
     let sparkle: Bool
+    let legacyAccessory: LegacyAccessory
 
     var liveHueAccent: DockAccentColor { Self.liveHueAccents[palette] }
 
-    init(id: String) {
+    init(id: String, design: Design = .current) {
         var random = BotSeededRandom(id: id)
         func pick(_ n: Int) -> Int { min(n - 1, Int(random.next() * Double(n))) }
         palette = pick(Self.palettes.count)
         gray = pick(Self.grays.count)
-        body = Body.allCases[pick(Body.allCases.count)]
+        let bodies =
+            switch design {
+            case .current: Self.silhouettes
+            case .geometric: Body.allCases
+            case .classic: Self.classicBodies
+            }
+        body = bodies[pick(bodies.count)]
         eyes = Eyes.allCases[pick(Eyes.allCases.count)]
         tilt = (random.next() * 2 - 1) * 7
         sparkle = random.next() < 0.35
+        legacyAccessory = design == .geometric ? LegacyAccessory.allCases[pick(LegacyAccessory.allCases.count)] : .none
     }
 }
 
@@ -209,13 +221,63 @@ enum HermFacePath {
     }
 
     static let bodies: [HermFaceGenes.Body: Path] = [
+        .pebble: parse(
+            "M19 30 C28 18 40 11 57 12 C77 12 87 27 92 45 C97 65 86 85 65 90 C46 94 20 89 11 73 C2 57 8 41 19 30Z"),
+        .orb: parse(
+            "M44 7 C62 5 79 18 86 34 C94 51 88 77 74 87 C61 97 37 94 23 81 C8 69 7 52 13 37 C18 23 28 10 44 7Z"),
+        .drop: parse(
+            "M42 14 C48 5 58 4 64 15 C74 31 87 42 90 57 C94 78 78 92 51 93 C25 94 8 82 9 64 C10 46 28 32 42 14Z"),
+        .bean: parse(
+            "M12 40 C17 17 39 9 55 18 C67 25 74 13 85 27 C94 39 92 62 84 76 C73 95 45 96 25 85 C8 75 7 59 12 40Z"),
+        .tile: parse(
+            "M15 22 C26 10 42 10 63 11 C81 11 90 18 91 38 L92 65 C91 85 79 92 62 91 L33 90 C17 89 9 78 9 62 L10 40 Q10 29 15 22Z"
+        ),
+        .cloud: parse(
+            "M14 40 C10 25 22 14 36 18 C48 6 69 10 75 24 C90 24 97 41 89 54 C96 72 83 85 70 83 C60 96 43 94 33 86 C16 89 6 75 12 61 C5 55 7 45 14 40Z"
+        ),
+    ]
+
+    /// Earlier outlines are used only when identifying already-saved Herm avatar PNGs.
+    static let legacyBodies: [HermFaceGenes.Body: Path] = [
         .pebble: parse("M48 7 C72 5 93 24 92 51 C91 76 74 94 49 93 C24 92 7 75 8 50 C9 25 25 9 48 7Z"),
         .orb: parse("M50 8 C76 8 92 26 92 52 C92 77 75 92 50 92 C25 92 8 77 8 52 C8 26 24 8 50 8Z"),
         .drop: parse("M54 6 C70 18 92 34 92 58 C92 79 74 93 50 93 C26 93 9 78 9 57 C9 33 34 20 54 6Z"),
         .bean: parse(
             "M30 12 C46 4 60 16 72 12 C88 8 95 30 92 52 C89 78 70 93 47 92 C22 91 6 75 8 51 C10 33 16 19 30 12Z"),
         .tile: parse("M30 9 H70 C84 9 91 16 91 30 V70 C91 84 84 91 70 91 H30 C16 91 9 84 9 70 V30 C9 16 16 9 30 9Z"),
+        .hex: parse(
+            "M46 7 Q50 5 54 7 L89 26 Q93 28 93 33 V67 Q93 72 89 74 L54 93 Q50 95 46 93 L11 74 Q7 72 7 67 V33 Q7 28 11 26Z"
+        ),
+        .shield: parse(
+            "M15 14 Q50 5 85 14 Q93 16 92 27 L88 49 Q84 75 55 92 Q50 95 45 92 Q16 75 12 49 L8 27 Q7 16 15 14Z"),
+        .cloud: parse(
+            "M12 43 C3 31 13 17 28 20 C34 4 59 4 68 19 C84 14 96 29 89 44 C100 57 91 75 79 77 C72 91 52 93 42 85 C26 93 11 83 12 69 C3 65 4 50 12 43Z"
+        ),
+        .ghost: parse(
+            "M8 82 V48 C8 22 26 8 50 8 C74 8 92 22 92 48 V82 Q92 94 82 88 L74 83 Q70 80 65 85 Q58 95 50 90 Q42 95 35 85 Q30 80 26 83 L18 88 Q8 94 8 82Z"
+        ),
     ]
+    static let cap = parse("M23 25 Q24 8 41 4 Q59 0 70 21 L81 23 Q88 26 81 29 L24 30 Q19 29 23 25Z")
+    static let capSeam = parse("M28 25 Q56 23 73 25")
+    static let beanie = parse("M24 27 Q25 7 45 6 Q64 5 76 26 Q77 31 72 31 H29 Q23 31 24 27Z")
+    static let beanieBand = parse("M26 26 H74")
+    static let headphones = parse("M14 47 C14 3 86 3 86 47")
+    static let glasses = parse("M42 48 H58 M24 42 L46 43 L43 56 Q34 61 26 54Z M54 43 L76 42 L74 54 Q66 61 57 56Z")
+    static let beret = parse(
+        "M24 24 C21 15 33 9 46 7 C59 4 74 8 76 15 C79 22 68 25 57 26 L34 30 Q26 31 24 24Z")
+    static let beretFold = parse("M29 25 Q49 25 69 20")
+    static let roundGlasses = parse("M46 48 Q50 45 54 48 M22 47 L27 48 M73 48 L78 47")
+    static let bowTie = parse(
+        "M48 79 Q37 73 31 75 Q28 79 31 86 Q36 89 48 83 H52 Q64 89 69 86 Q72 79 69 75 Q63 73 52 79Z")
+    static let bowFold = parse("M38 80 L44 81 M56 81 L62 80")
+    static let knitHat = parse("M27 25 C26 10 35 5 50 5 C64 5 73 13 73 25 Q70 31 50 30 Q29 30 27 25Z")
+    static let knitCuff = parse("M28 23 Q48 27 71 22 Q76 23 75 29 Q52 36 27 31 Q24 28 28 23Z")
+    static let knitSeams = parse("M36 21 Q36 14 42 10 M50 22 V9 M63 21 Q63 15 58 11")
+    static let sunglassLens = parse("M26 42 Q35 40 45 41 Q48 42 47 46 L45 52 Q42 59 33 57 Q27 56 25 48 Q23 43 26 42Z")
+    static let sunglassBridge = parse("M19 43 L27 44 M46 46 Q50 42 54 46 M73 44 L81 43")
+    static let scarfWrap = parse("M23 73 Q48 84 76 73 Q81 76 76 83 Q51 93 25 83 Q19 80 23 73Z")
+    static let scarfTail = parse("M59 81 Q69 79 71 83 L78 93 L74 98 L72 95 L69 98 L62 89Z")
+    static let scarfFold = parse("M28 78 Q50 86 73 78 M67 85 L73 93")
     static let sheen = parse("M0 38 C28 18 72 18 100 38 V0 H0Z")
     static let happy = parse("M-7 3 Q0 -7 7 3")
     static let closed = parse("M-6.5 0 Q0 4 6.5 0")
@@ -257,9 +319,10 @@ extension BotFaceMark {
     static func draw(
         in ctx: inout GraphicsContext, id: String, size: CGFloat, mood: BotMood,
         pose: BotFacePose, theme: DockThemeID?, ink inkTheme: DockThemeID? = nil, originalColors: Bool = false,
-        legacyIdentityHue: Bool = false, showsToolRing: Bool = true
+        legacyIdentityHue: Bool = false, showsToolRing: Bool = true,
+        accessory: HermFaceAccessory = .none, design: HermFaceGenes.Design = .current
     ) {
-        let genes = HermFaceGenes(id: id)
+        let genes = HermFaceGenes(id: id, design: design)
         let colors = DockThemePalette(theme: theme ?? .glass)
         let chrome = inkTheme.map { DockThemePalette(theme: $0) } ?? colors
         let tone = HermFaceTone(theme: theme)
@@ -314,6 +377,16 @@ extension BotFaceMark {
         case .queued, .offline, .stopped, .sleepy: breath = 1
         default: break
         }
+        var accessorySway = 0.0
+        if design == .current, moves {
+            // Keep the base planted while the face compresses and rebounds.
+            let beat = t * (mood.moves ? 5.2 : 2.6)
+            let squash = sin(beat) * (mood.moves ? 0.095 : 0.045)
+            sx *= 1 + squash
+            sy *= 1 - squash * 1.18
+            bob -= max(0, -squash) * 23
+            accessorySway = sin(beat - 0.65) * min(1, t * 5)
+        }
 
         let pulse = t.truncatingRemainder(dividingBy: 1.6) / 1.6
         func ring(
@@ -366,7 +439,7 @@ extension BotFaceMark {
         body.rotate(by: .degrees(tilt))
         body.scaleBy(x: sx * breath, y: sy * breath)
         body.translateBy(x: -50, y: -92)
-        let shape = HermFacePath.bodies[genes.body]!
+        let shape = (design == .current ? HermFacePath.bodies : HermFacePath.legacyBodies)[genes.body]!
         if tone == .gray {
             body.fill(shape, with: .color(lite))
         } else {
@@ -415,7 +488,13 @@ extension BotFaceMark {
             }
         }
 
-        // Eyes and mouth.
+        if design == .current {
+            drawAccessory(accessory, in: body, sway: accessorySway)
+        } else {
+            drawLegacyAccessory(genes.legacyAccessory, in: body)
+        }
+
+        // Draw the eyes over eyewear so activity and blink expressions remain legible.
         let expression: Path? =
             switch mood {
             case .done, .happy: HermFacePath.happy
@@ -556,6 +635,100 @@ extension BotFaceMark {
                 Path(ellipseIn: CGRect(x: -5.5, y: -5.5, width: 11, height: 11)), with: .color(.white), lineWidth: 2)
             mark.stroke(HermFacePath.clockHand, with: .color(.white), style: StrokeStyle(lineWidth: 2, lineCap: .round))
         default: break
+        }
+    }
+
+    private static func drawAccessory(_ accessory: HermFaceAccessory, in body: GraphicsContext, sway: Double) {
+        guard accessory != .none else { return }
+        let anchorY: CGFloat =
+            switch accessory {
+            case .beret, .beanie: 26
+            case .roundGlasses, .headphones, .sunglasses: 49
+            case .bowTie, .scarf: 81
+            case .none: 0
+            }
+        var layer = body
+        layer.translateBy(x: 50, y: anchorY + sway * 0.8)
+        layer.rotate(by: .degrees(sway * (accessory == .roundGlasses || accessory == .sunglasses ? 1.6 : 4)))
+        layer.translateBy(x: -50, y: -anchorY)
+        let fine = StrokeStyle(lineWidth: 2.7, lineCap: .round, lineJoin: .round)
+        let fold = Color.white.opacity(0.24)
+        switch accessory {
+        case .none: break
+        case .beret:
+            layer.fill(HermFacePath.beret, with: .color(ink))
+            layer.fill(Path(ellipseIn: CGRect(x: 46, y: 3, width: 7, height: 6)), with: .color(ink))
+            layer.stroke(HermFacePath.beretFold, with: .color(fold), style: fine)
+        case .roundGlasses:
+            layer.stroke(HermFacePath.roundGlasses, with: .color(ink), style: fine)
+            for x in [26.0, 53.0] {
+                let lens = Path(ellipseIn: CGRect(x: x, y: 37, width: 21, height: 24))
+                layer.stroke(lens, with: .color(ink), style: fine)
+            }
+        case .bowTie:
+            layer.fill(HermFacePath.bowTie, with: .color(ink))
+            layer.fill(
+                Path(roundedRect: CGRect(x: 46, y: 77, width: 8, height: 8), cornerRadius: 3),
+                with: .color(ink))
+            layer.stroke(HermFacePath.bowFold, with: .color(fold), style: fine)
+        case .headphones:
+            layer.stroke(
+                HermFacePath.headphones, with: .color(ink),
+                style: StrokeStyle(lineWidth: 3.6, lineCap: .round))
+            for x in [9.0, 81.0] {
+                layer.fill(
+                    Path(roundedRect: CGRect(x: x, y: 43, width: 10, height: 18), cornerRadius: 4),
+                    with: .color(ink))
+            }
+        case .beanie:
+            layer.fill(HermFacePath.knitHat, with: .color(ink))
+            layer.fill(Path(ellipseIn: CGRect(x: 45, y: 0, width: 10, height: 9)), with: .color(ink))
+            layer.stroke(HermFacePath.knitSeams, with: .color(fold), style: fine)
+            layer.fill(HermFacePath.knitCuff, with: .color(ink))
+            layer.fill(HermFacePath.knitCuff, with: .color(fold))
+        case .sunglasses:
+            layer.stroke(HermFacePath.sunglassBridge, with: .color(ink), style: fine)
+            let lens = HermFacePath.sunglassLens
+            let right = lens.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 100, ty: 0))
+            for shape in [lens, right] {
+                layer.fill(shape, with: .color(ink.opacity(0.55)))
+                layer.stroke(shape, with: .color(ink), style: fine)
+            }
+        case .scarf:
+            layer.fill(HermFacePath.scarfTail, with: .color(ink))
+            layer.fill(HermFacePath.scarfWrap, with: .color(ink))
+            layer.stroke(HermFacePath.scarfFold, with: .color(fold), style: fine)
+        }
+    }
+
+    private static func drawLegacyAccessory(_ accessory: HermFaceGenes.LegacyAccessory, in body: GraphicsContext) {
+        let detail = Color.white.opacity(0.55)
+        let trim = StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round)
+        switch accessory {
+        case .none:
+            break
+        case .cap:
+            body.fill(HermFacePath.cap, with: .color(ink))
+            body.stroke(HermFacePath.capSeam, with: .color(detail), style: trim)
+        case .beanie:
+            body.fill(Path(ellipseIn: CGRect(x: 42, y: 1, width: 12, height: 12)), with: .color(ink))
+            body.fill(HermFacePath.beanie, with: .color(ink))
+            body.stroke(HermFacePath.beanieBand, with: .color(detail), style: trim)
+        case .shades:
+            body.fill(HermFacePath.glasses, with: .color(ink.opacity(0.22)))
+            body.stroke(HermFacePath.glasses, with: .color(ink), style: trim)
+        case .headphones:
+            body.stroke(
+                HermFacePath.headphones, with: .color(ink),
+                style: StrokeStyle(lineWidth: 5, lineCap: .round))
+            for x in [9.0, 80.0] {
+                body.fill(
+                    Path(roundedRect: CGRect(x: x, y: 41, width: 11, height: 24), cornerRadius: 5),
+                    with: .color(ink))
+                body.fill(
+                    Path(roundedRect: CGRect(x: x + 3.5, y: 46, width: 4, height: 14), cornerRadius: 2),
+                    with: .color(detail))
+            }
         }
     }
 

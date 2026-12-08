@@ -4,22 +4,67 @@ import Foundation
 /// Pure so the rules are tested without a view; the host still filters by what
 /// the installed Hermes supports.
 enum KanbanInspectorPresentation {
+    static func readableEventNote(_ note: String?, kind: String?) -> String? {
+        if note == "initial_status", kind == "blocked" { return "This task was created in Blocked." }
+        return note
+    }
+
+    static func usesTextPreview(_ text: String, limit: Int) -> Bool {
+        !text.dropFirst(limit).isEmpty || text.split(separator: "\n", maxSplits: 4).count > 4
+    }
+
+    static func eventStatusTitle(_ status: String) -> String {
+        switch status {
+        case "running": "Running"
+        case "todo": "Todo"
+        default: status.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    static func eventContext(_ event: KanbanEventSummary) -> [String] {
+        var context: [String] = []
+        if let status = event.status {
+            let destination = eventStatusTitle(status)
+            let source = event.previousStatus.map(eventStatusTitle)
+            context.append(source.map { "\($0) → \(destination)" } ?? "Status: \(destination)")
+        } else if let source = event.previousStatus {
+            context.append("Previous status: \(eventStatusTitle(source))")
+        }
+        if let requested = event.requestedStatus, requested != event.status {
+            context.append("Requested: \(eventStatusTitle(requested))")
+        }
+        if let run = event.runID { context.append("Run \(run)") }
+        return context
+    }
+
     static let minimumWidth: CGFloat = 360
     static let preferredWidth: CGFloat = 420
 
     /// The one thing the person most likely wants to do next, shown as the panel's primary button.
     enum NextStep: Equatable {
-        case unblock
         case assign
         case complete
     }
 
     static func nextStep(lane: KanbanLane, hasAssignee: Bool) -> NextStep? {
         switch lane {
-        case .blocked: .unblock
         case .triage, .todo, .ready, .scheduled: hasAssignee ? nil : .assign
         case .running, .review: .complete
-        case .done: nil
+        case .blocked, .done: nil
+        }
+    }
+
+    enum Recovery: Equatable {
+        case retry
+        case moveToReady
+    }
+
+    static func recovery(for lane: KanbanLane, isParked: Bool) -> Recovery? {
+        guard !isParked else { return nil }
+        switch lane {
+        case .blocked: return .retry
+        case .triage, .todo: return .moveToReady
+        default: return nil
         }
     }
 
@@ -38,7 +83,8 @@ enum KanbanInspectorPresentation {
         var kinds: [KanbanMutationKind] = [.comment]
         if lane != .done { kinds.append(hasAssignee ? .reassign : .assign) }
         switch lane {
-        case .triage, .todo: kinds += [.promote, .schedule]
+        case .triage: kinds.append(.schedule)
+        case .todo: kinds += [.promote, .schedule]
         case .ready: kinds.append(.schedule)
         case .running, .review: kinds.append(.reclaim)
         default: break

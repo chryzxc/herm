@@ -14,21 +14,26 @@ enum GroupReplyNotifier {
     nonisolated static let roomKey = "herm.group-room"
     nonisolated static let eventKey = "herm.group-event"
 
-    static func post(room: GroupRoom, event: GroupRoomEvent, defaults: UserDefaults = .standard) {
+    static func post(
+        room: GroupRoom, event: GroupRoomEvent, defaults: UserDefaults = .standard, gatewayID: String? = nil
+    ) {
         guard case .member(let memberID) = event.kind, HermesAppRuntime.supportsUserNotifications else { return }
         let member = room.member(memberID)
         let notice = HermNotice(
-            kind: .completion, source: .activity, profileID: member?.profile, sourceID: room.id, eventID: event.id)
+            kind: .completion, source: .activity, profileID: member?.profile, sourceID: room.id, eventID: event.id,
+            gatewayID: gatewayID)
         guard HermNotificationPreferences.allows(notice, defaults: defaults) else { return }
         let content = UNMutableNotificationContent()
         content.title = "\(member?.displayName ?? memberID) in \(room.name)"
         content.body = String(firstLine(GenerativeUIIntegration.plainText(event.text)).prefix(240))
         content.sound = HermNotificationPreferences.sound(defaults: defaults)
-        content.threadIdentifier = "group:\(room.id)"
+        let thread = "group:\(gatewayID ?? ""):\(room.id)"
+        content.threadIdentifier = thread
         content.userInfo = [roomKey: room.id, eventKey: event.id]
+        if let gatewayID { content.userInfo[HermNotificationAction.gatewayIDKey] = gatewayID }
         if let member, let attachment = faceAttachment(for: member.profile) { content.attachments = [attachment] }
         UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: "group:\(room.id):\(event.id)", content: content, trigger: nil))
+            UNNotificationRequest(identifier: "\(thread):\(event.id)", content: content, trigger: nil))
     }
 
     static func firstLine(_ text: String) -> String {
@@ -38,8 +43,9 @@ enum GroupReplyNotifier {
     /// Routes a clicked banner to the room; false when it isn't a group banner.
     static func open(userInfo: [AnyHashable: Any]) -> Bool {
         guard let roomID = userInfo[roomKey] as? String else { return false }
-        NotificationCenter.default.post(
-            name: .hermOpenGroupRoom, object: nil, userInfo: [roomKey: roomID, eventKey: userInfo[eventKey] ?? ""])
+        var route = [roomKey: roomID, eventKey: userInfo[eventKey] as? String ?? ""]
+        route[HermNotificationAction.gatewayIDKey] = userInfo[HermNotificationAction.gatewayIDKey] as? String
+        NotificationCenter.default.post(name: .hermOpenGroupRoom, object: nil, userInfo: route)
         return true
     }
 

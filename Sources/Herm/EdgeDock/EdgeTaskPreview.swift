@@ -2,14 +2,23 @@ import SwiftUI
 
 struct EdgeFinishedReadTargets {
     var sessions: [HermesSession] = []
+    var gatewaySessions: [String: [HermesSession]] = [:]
+    var gatewayKanban: [String: [KanbanTaskSummary]] = [:]
     var kanban: [KanbanTaskSummary] = []
     var bots: [EdgeNotchTask] = []
     var includesCurrent = false
-    var isEmpty: Bool { sessions.isEmpty && kanban.isEmpty && bots.isEmpty && !includesCurrent }
+    var isEmpty: Bool {
+        sessions.isEmpty && gatewaySessions.isEmpty && gatewayKanban.isEmpty && kanban.isEmpty && bots.isEmpty
+            && !includesCurrent
+    }
 
     init(tasks: [EdgeNotchTask]) {
         for task in tasks where task.section == .finished {
-            if task.id.hasPrefix("bot:") {
+            if let gatewayID = task.gatewayID, let session = task.session {
+                gatewaySessions[gatewayID, default: []].append(session)
+            } else if let gatewayID = task.gatewayID {
+                if let card = task.kanbanTask { gatewayKanban[gatewayID, default: []].append(card) }
+            } else if task.id.hasPrefix("bot:") {
                 bots.append(task)
                 if let session = task.session { sessions.append(session) }
             } else if let card = task.kanbanTask {
@@ -52,8 +61,19 @@ struct EdgeNotchTask: Identifiable, Equatable {
     }
 
     let id: String
+    var gatewayID: String? = nil
+    var gatewayName: String? = nil
+    var gatewayInstanceID: UUID? = nil
+    var gatewayBot: BotSummary? = nil
+    var gatewayBotImage: Data? = nil
     var presentationID: String {
-        "\(session?.profileID ?? attentionRequest?.profileID ?? "")/\(isCurrent ? "current" : "background")/\(id)"
+        let key =
+            "\(session?.profileID ?? attentionRequest?.profileID ?? "")/\(isCurrent ? "current" : "background")/\(id)"
+        return gatewayID.map { "\($0)/\(key)" } ?? key
+    }
+    var botPresentationID: String {
+        let profile = gatewayBot?.id ?? botProfileID ?? kanbanTask?.assignee ?? ""
+        return gatewayID.map { "\($0)/\(profile)" } ?? profile
     }
     let title: String
     let phase: Phase
@@ -105,12 +125,19 @@ struct EdgeNotchTask: Identifiable, Equatable {
         }
     }
 
-    /// The Bot running this session row: its profile's Bot, else the default Bot.
-    /// Nil for rows with no session (Kanban, routines) or when no Bots are loaded.
+    /// Use the owning gateway and profile. Only an unscoped local session uses the default Bot.
     func bot(in bots: [BotSummary]) -> BotSummary? {
+        if gatewayID != nil { return gatewayBot }
+        if let assignee = kanbanTask?.assignee, !assignee.isEmpty {
+            return KanbanModelMetadataPresentation.bot(for: assignee, in: bots)
+        }
         guard session != nil || profileID != nil || isCurrent else { return nil }
-        let profile = session?.profileID ?? profileID
-        return bots.first { $0.id == profile } ?? bots.first(where: \.isDefault)
+        if let profile = botProfileID { return bots.first { $0.id == profile } }
+        return bots.first(where: \.isDefault)
+    }
+
+    func avatar(in bots: [BotSummary], images: [String: Data]) -> BotAvatarSource? {
+        bot(in: bots).map { BotAvatarSource(bot: $0, imageData: gatewayID == nil ? images[$0.id] : gatewayBotImage) }
     }
 
     var resolvedAttentionState: DockActivityState {
@@ -175,7 +202,7 @@ struct EdgeNotchTask: Identifiable, Equatable {
         let represented = Set(
             tasks.compactMap { task -> String? in
                 guard task.isStatusCurrent, task.phase == .working, !task.isQueued else { return nil }
-                return task.bot(in: bots)?.id
+                return task.gatewayID == nil ? task.bot(in: bots)?.id : nil
             })
         let missing = bots.compactMap { bot -> EdgeNotchTask? in
             guard board.status(of: bot.id) == .working, !bot.isHidden, !represented.contains(bot.id) else {
@@ -371,8 +398,7 @@ struct EdgeTaskPreview: View {
     var body: some View {
         // One pass per render; grouping keeps the pre-sorted order.
         let groups = Dictionary(grouping: tasks, by: \.section)
-        let botLookup = KanbanBoardPresentation.makeSnapshot(tasks: [], bots: bots)
-        if glimpse { return AnyView(glimpseBody(bots: botLookup)) }
+        if glimpse { return AnyView(glimpseBody()) }
         return AnyView(
             VStack(spacing: 0) {
                 Group {
@@ -386,7 +412,7 @@ struct EdgeTaskPreview: View {
                                     VStack(alignment: .leading, spacing: 12) {
                                         ForEach(EdgeNotchTask.Section.allCases, id: \.self) { section in
                                             self.section(
-                                                section, groups[section] ?? [], bots: botLookup,
+                                                section, groups[section] ?? [],
                                                 now: timeline.date)
                                         }
                                         if let quotaChange {
@@ -434,9 +460,9 @@ struct EdgeTaskPreview: View {
             })
     }
 
-    private func glimpseBody(bots: KanbanBoardPresentation.Snapshot) -> some View {
+    private func glimpseBody() -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(tasks, id: \.presentationID) { card($0, bots: bots, now: .now) }
+            ForEach(tasks, id: \.presentationID) { card($0, now: .now) }
             if let quotaChange {
                 // Top inset matches the visible gap under the meters.
                 EdgeQuotaChangeCard(change: quotaChange, compact: true)
@@ -457,7 +483,7 @@ struct EdgeTaskPreview: View {
 
     @ViewBuilder
     private func section(
-        _ section: EdgeNotchTask.Section, _ items: [EdgeNotchTask], bots: KanbanBoardPresentation.Snapshot, now: Date
+        _ section: EdgeNotchTask.Section, _ items: [EdgeNotchTask], now: Date
     )
         -> some View
     {
@@ -485,7 +511,7 @@ struct EdgeTaskPreview: View {
                 if !botStatuses.isEmpty {
                     workingBotStatuses(botStatuses)
                 }
-                ForEach(items.filter { !$0.isBotStatusOnly }, id: \.presentationID) { card($0, bots: bots, now: now) }
+                ForEach(items.filter { !$0.isBotStatusOnly }, id: \.presentationID) { card($0, now: now) }
             }
         }
     }
@@ -494,8 +520,8 @@ struct EdgeTaskPreview: View {
         DockChipFlow(spacing: 12) {
             ForEach(tasks, id: \.presentationID) { task in
                 HStack(spacing: 6) {
-                    if let bot = sessionBot(task) {
-                        BotAvatarView(bot: bot, imageData: avatarImages[bot.id], size: 20, mood: .tool, live: true)
+                    if let avatar = task.avatar(in: bots, images: avatarImages) {
+                        BotAvatarView(bot: avatar.bot, imageData: avatar.imageData, size: 20, mood: .tool, live: true)
                     }
                     Text(task.title)
                         .dockFont(.metadata, weight: .medium)
@@ -510,7 +536,7 @@ struct EdgeTaskPreview: View {
         .dockPadding(.vertical, 2)
     }
 
-    private func card(_ task: EdgeNotchTask, bots: KanbanBoardPresentation.Snapshot, now: Date) -> some View {
+    private func card(_ task: EdgeNotchTask, now: Date) -> some View {
         let isReplying =
             quickState?.composing == true && quickState?.quickReplyTask?.presentationID == task.presentationID
         return EdgeTaskHoverContent { isHovered in
@@ -518,7 +544,7 @@ struct EdgeTaskPreview: View {
                 isHovered || isReplying || voiceOverEnabled || quickState?.previewInteraction.mode == .keyboard
             VStack(spacing: 0) {
                 HStack(alignment: .top, spacing: 0) {
-                    taskButton(task, bots: bots, now: now)
+                    taskButton(task, now: now)
                     if task.routine == nil, task.kanbanTask == nil, task.phase != .attention, let reply,
                         task.session != nil || task.isCurrent
                     {
@@ -534,9 +560,11 @@ struct EdgeTaskPreview: View {
                 if task.phase == .attention, !task.choices.isEmpty, let answer {
                     choiceButtons(task, answer: answer)
                 }
-                if isReplying, let quickState, let quickModel, let quotaControl {
+                if isReplying, let quickState, let runtime = taskRuntime(task), let quotaControl {
                     EdgeQuickMessageView(
-                        model: quickModel, control: quotaControl, state: quickState, inline: true,
+                        model: runtime,
+                        control: task.gatewayID.flatMap(GatewayWorkspaces.shared.workspace)?.control ?? quotaControl,
+                        state: quickState, inline: true,
                         close: closeReply, openDock: openDock
                     )
                     .dockPadding(.horizontal, 8)
@@ -546,7 +574,7 @@ struct EdgeTaskPreview: View {
                 }
             }
             .contextMenu {
-                if task.phase == .working, let steer {
+                if task.phase == .working, task.gatewayID == nil, let steer {
                     Button("Steer a live subagent…") { steer(task) }
                 }
             }
@@ -636,9 +664,9 @@ struct EdgeTaskPreview: View {
                             .accessibilityLabel("Retry answer to \(task.title)")
                     }
                     if case .uncertain = submission,
-                        let request = task.attentionRequest, let quickModel
+                        let request = task.attentionRequest, let runtime = taskRuntime(task)
                     {
-                        Button("Check request") { quickModel.recheckAttention(request) }
+                        Button("Check request") { runtime.recheckAttention(request) }
                             .buttonStyle(.dockCompact)
                             .dockFont(.metadata, weight: .medium)
                             .disabled(!task.isStatusCurrent)
@@ -709,12 +737,12 @@ struct EdgeTaskPreview: View {
         }
     }
 
-    private func taskButton(_ task: EdgeNotchTask, bots: KanbanBoardPresentation.Snapshot, now: Date) -> some View {
+    private func taskButton(_ task: EdgeNotchTask, now: Date) -> some View {
         let identity = task.previewIdentity(currentProfileID: quickModel?.sessionProfileID)
         return Button {
             if task.phase == .finished, task.kanbanTask == nil, let peek { peek(task) } else { openTask(task) }
         } label: {
-            taskButtonLabel(task, bots: bots, now: now)
+            taskButtonLabel(task, now: now)
         }
         .buttonStyle(.dockHover)
         .modifier(
@@ -733,21 +761,23 @@ struct EdgeTaskPreview: View {
                 : task.phase == .finished && peek != nil ? "Preview saved reply" : "Open this session"
         )
         .accessibilityLabel(
-            [task.title, task.isCurrent ? "current session" : nil, task.displayStatus, task.detail]
-                .compactMap { $0 }.joined(separator: ". ")
+            [
+                task.title, task.gatewayName.map { "Gateway: \($0)" },
+                task.isCurrent ? "current session" : nil, task.displayStatus, task.detail,
+            ]
+            .compactMap { $0 }.joined(separator: ". ")
                 + (task.kanbanTask != nil
                     ? ". Open Kanban card"
                     : task.phase == .finished && peek != nil ? ". Preview saved reply" : ". Open session"))
     }
 
-    private func taskButtonLabel(_ task: EdgeNotchTask, bots: KanbanBoardPresentation.Snapshot, now: Date) -> some View
-    {
+    private func taskButtonLabel(_ task: EdgeNotchTask, now: Date) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             if let assignee = task.kanbanTask?.assignee, !assignee.isEmpty {
-                let bot = bots.bot(for: assignee)
+                let avatar = task.avatar(in: bots, images: avatarImages)
                 Group {
-                    if let bot {
-                        BotAvatarView(bot: bot, imageData: avatarImages[bot.id], size: Self.avatarSize, live: true)
+                    if let avatar {
+                        BotAvatarView(bot: avatar.bot, imageData: avatar.imageData, size: Self.avatarSize, live: true)
                     } else {
                         KanbanAssigneeInitialAvatar(assignee: assignee, size: Self.avatarSize)
                     }
@@ -757,24 +787,24 @@ struct EdgeTaskPreview: View {
                         .offset(x: 4, y: 4)
                 }
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                .accessibilityLabel("Assigned to \(bot?.name ?? assignee)")
-            } else if let bot = sessionBot(task) {
+                .accessibilityLabel("Assigned to \(avatar?.bot.name ?? assignee)")
+            } else if let avatar = task.avatar(in: bots, images: avatarImages) {
                 // The session's Bot (or the default one) stands in for the
                 // spinner: a working Herm face already orbits.
                 let working = task.tone == .working
                 BotAvatarView(
-                    bot: bot, imageData: avatarImages[bot.id], size: Self.avatarSize,
+                    bot: avatar.bot, imageData: avatar.imageData, size: Self.avatarSize,
                     mood: BotMood(ask: task.activityState),
                     orbits: working, live: true
                 )
                 .overlay(alignment: .bottomTrailing) {
-                    if !working || !BotAvatarView.showsHermFace(avatarImages[bot.id], id: bot.id) {
+                    if !working || !BotAvatarView.showsHermFace(avatar.imageData, id: avatar.bot.id) {
                         statusMark(task, role: .badge)
                             .offset(x: 4, y: 4)
                     }
                 }
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                .accessibilityLabel("\(bot.name), \(task.displayStatus)")
+                .accessibilityLabel("\(avatar.bot.name), \(task.displayStatus)")
             } else {
                 // Same column as the avatars, so titles line up across rows.
                 statusMark(task)
@@ -786,6 +816,9 @@ struct EdgeTaskPreview: View {
                     Text(task.title)
                         .dockFont(.body, weight: .semibold)
                         .lineLimit(1)
+                    if let gateway = task.gatewayName {
+                        GatewaySessionPill(name: gateway)
+                    }
                     Spacer(minLength: 6)
                     trailing(for: task, now: now)
                 }
@@ -826,7 +859,13 @@ struct EdgeTaskPreview: View {
 
     /// The Bot running a session row: its profile's Bot, else the default
     /// Bot. Empty when the Bots plugin is off, which keeps the spinner.
-    private func sessionBot(_ task: EdgeNotchTask) -> BotSummary? { task.bot(in: bots) }
+    private func taskRuntime(_ task: EdgeNotchTask) -> DockModel? {
+        guard let gatewayID = task.gatewayID else { return quickModel }
+        guard let model = GatewayWorkspaces.shared.workspace(gatewayID)?.model,
+            task.gatewayInstanceID == nil || task.gatewayInstanceID == model.notificationInstanceID
+        else { return nil }
+        return model
+    }
 
     @ViewBuilder
     private func trailing(for task: EdgeNotchTask, now: Date) -> some View {

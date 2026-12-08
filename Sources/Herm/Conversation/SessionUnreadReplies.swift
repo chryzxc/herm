@@ -486,6 +486,7 @@ struct SidebarSessionStatusIndicator: View {
                 session: session, showUnavailable: status == .unreadComplete, layout: .leadingSlot)
         } else if let state = status.activityState {
             DockActivityIndicator(state: state, role: .status, unreadDot: true)
+                .accessibilityLabel(status.label)
         }
     }
 }

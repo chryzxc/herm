@@ -2,8 +2,8 @@
 import { createInterface } from 'node:readline'
 import { SshConnection, pickLocalPort, redactSecrets } from '@hermes-desktop/ssh-connection'
 import * as posix from '@hermes-desktop/remote-lifecycle'
-import { detectRemotePlatform, connectWindowsRemote, terminateOwnedWindowsDashboardForUpdate } from '@hermes-desktop/windows-remote-lifecycle'
-import { adoptServedDashboardToken } from '@hermes-desktop/dashboard-token'
+import { detectRemotePlatform, connectWindowsRemote, helper, probeWindowsRemote, validLock, terminateOwnedWindowsDashboardForUpdate } from '@hermes-desktop/windows-remote-lifecycle'
+import { adoptServedDashboardToken, extractInjectedDashboardToken } from '@hermes-desktop/dashboard-token'
 import { backendProfileArg } from '@hermes-desktop/profile-id-guard'
 import { normalizeSshConfig } from '@hermes-desktop/connection-config'
 
@@ -18,10 +18,50 @@ async function json(base: string, path: string, token: string) {
   return response.json()
 }
 
-async function close() {
+async function resumeBackend(platform: any, config: any) {
+  const cannotResume = () => new Error('Hermes did not provide a verifiable session for the existing SSH backend. It was left running.')
+  let lock: any
+  let pythonPath: string | undefined
+  if (platform.os === 'Windows') {
+    const runtime = await probeWindowsRemote(ssh, config.remoteHermesPath || '')
+    lock = await helper(ssh, runtime, 'read-lock', [ownershipId])
+    if (!lock) return null
+    if (!validLock(lock, ownershipId)) throw cannotResume()
+    const state = await helper(ssh, runtime, 'process-state',
+      [String(lock.pid), String(lock.creationTimeNs), lock.hermesPath, lock.spawnNonce])
+    if (!state || state.indeterminate) throw cannotResume()
+    if (state.alive === false) return null
+    if (state.owned !== true) throw cannotResume()
+    pythonPath = runtime.python
+  } else {
+    lock = await posix.readLockfile(ssh, ownershipId)
+    if (!lock) return null
+    if (posix.isLockfileSkew(lock)) throw cannotResume()
+    if (!await posix.remotePidAlive(ssh, lock.pid)) return null
+  }
+  if (lock.port === 0 || lock.profile !== (config.remoteProfile || '')) throw cannotResume()
+  const localPort = await posix.openForward({ pickLocalPort, forward: (local, remote) => ssh.forward(local, remote) }, lock.port)
+  const baseUrl = `http://127.0.0.1:${localPort}`
+  try {
+    const response = await fetch(baseUrl + '/', { redirect: 'error', signal: AbortSignal.timeout(3_000) })
+    if (!response.ok) throw cannotResume()
+    const token = extractInjectedDashboardToken(await response.text())
+    if (!token || posix.fingerprintToken(token) !== lock.tokenFingerprint) throw cannotResume()
+    const proof = await json(baseUrl, '/api/ssh/ownership', token)
+    if (posix.classifySshReuseProof(proof, lock.spawnNonce) !== 'authenticated-ok') throw cannotResume()
+    abort.signal.throwIfAborted()
+    return { ...lock, baseUrl, token, platform, pythonPath }
+  } catch {
+    // The outer cleanup closes the tunnel only. Never replace a backend on failed authentication.
+    throw cannotResume()
+  }
+}
+
+async function close(stopRemoteBackend: boolean) {
   abort.abort()
   if (!ssh) return
   try {
+    if (!stopRemoteBackend) return
     if (backend?.platform?.os === 'Windows') {
       await terminateOwnedWindowsDashboardForUpdate(ssh, { hermesHome: backend.hermesHome, hermesPath: backend.hermesPath, python: backend.pythonPath }, backend)
     } else {
@@ -42,7 +82,7 @@ async function connect(config: any) {
     await ssh.open({ signal: abort.signal })
     const platform = await detectRemotePlatform(ssh, config.remoteHermesPath || '')
     const lifecycle = platform.os === 'Windows' ? connectWindowsRemote : posix.connect
-    backend = await lifecycle({
+    backend = await resumeBackend(platform, config) ?? await lifecycle({
       ssh, platform, ownershipId, profile: config.remoteProfile || '', remoteHermesPath: config.remoteHermesPath || '',
       forward: (local: number, remote: number) => ssh.forward(local, remote),
       cancelForward: (local: number, remote: number) => ssh.cancelForward(local, remote), pickLocalPort,
@@ -63,7 +103,7 @@ async function connect(config: any) {
     })
     backend.profile = backendProfileArg(config.remoteProfile || '') ?? ''
     return { baseUrl: backend.baseUrl, token: backend.token, version: backend.hermesVersion || '', platform: platform.os }
-  } catch (error) { await close().catch(() => {}); throw error }
+  } catch (error) { await close(false).catch(() => {}); throw error }
 }
 
 const input = createInterface({ input: process.stdin })
@@ -73,12 +113,13 @@ input.on('line', line => {
     let message: any
     try {
       message = JSON.parse(line)
-      const result = message.command === 'connect' ? await connect(message.config) : message.command === 'close' ? await close() : (() => { throw new Error('Unsupported SSH command.') })()
+      const result = message.command === 'connect' ? await connect(message.config) : message.command === 'close' ? await close(true) : (() => { throw new Error('Unsupported SSH command.') })()
       process.stdout.write(JSON.stringify({ id: message.id, result: result || {} }) + '\n')
     } catch (error) {
       process.stdout.write(JSON.stringify({ id: message?.id, error: redactSecrets(String(error.message || 'SSH connection failed.')) }) + '\n')
     }
   })
 })
-input.on('close', () => { abort.abort(); void work.finally(async () => { await close().catch(() => {}); process.exit() }) })
-process.on('SIGTERM', () => { abort.abort(); void close().finally(() => process.exit()) })
+// Losing the client (including on quit) only releases the tunnel.
+input.on('close', () => { abort.abort(); void work.finally(async () => { await close(false).catch(() => {}); process.exit() }) })
+process.on('SIGTERM', () => { void close(false).finally(() => process.exit()) })

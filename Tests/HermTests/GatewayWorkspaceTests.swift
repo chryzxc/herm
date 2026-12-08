@@ -619,6 +619,11 @@ struct GatewayWorkspaceTests {
         #expect(localChoice.bot.id == remoteChoice.bot.id)
         #expect(localChoice.id != remoteChoice.id)
         #expect(remoteChoice.matches(fixture.ssh.settings.name))
+        let cardRouter = try #require(router.router(forGatewayID: fixture.ssh.id))
+        #expect(cardRouter.currentGatewayBotChoices.map(\.id) == [remoteChoice.id])
+        #expect(router.currentGatewayBotChoices.map(\.id) == [localChoice.id])
+        #expect(router.router(forGatewayID: fixture.main.gatewaySettings.id) === router)
+        #expect(router.router(forGatewayID: "missing-gateway") == nil)
         var context = ChatContext(id: "card", title: "A task", body: "Read this context")
         context.inlineToken = "@card"
 

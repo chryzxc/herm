@@ -8,6 +8,8 @@ enum SidebarSessionStatus: Equatable, Codable, Sendable {
     case working
     case needsApproval
     case needsClarification
+    case needsInput
+    case blocked
     case failed
     case unreadComplete
     case none
@@ -19,6 +21,8 @@ enum SidebarSessionStatus: Equatable, Codable, Sendable {
         case .working: "Working"
         case .needsApproval: "Needs your approval"
         case .needsClarification: "Needs your answer"
+        case .needsInput: "Waiting for your input"
+        case .blocked: "Blocked"
         case .failed: "Failed"
         case .unreadComplete: "Completed with new activity"
         case .none: "No new status"
@@ -26,6 +30,10 @@ enum SidebarSessionStatus: Equatable, Codable, Sendable {
     }
 
     var help: String { label }
+
+    var requiresInput: Bool {
+        self == .needsApproval || self == .needsClarification || self == .needsInput || self == .blocked
+    }
 }
 
 enum SidebarSessionStatusResolver {

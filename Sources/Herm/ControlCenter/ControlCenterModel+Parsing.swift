@@ -1029,9 +1029,13 @@ extension ControlCenterModel {
                 return !["blocked", "scheduled"].contains(kind) || $0["payload"] is [String: Any]
             } == true
         let events = availableEvents ?? []
+        // Worker telemetry can arrive after a block without changing the task's status.
+        let nonTransitions: Set<String> = [
+            "assigned", "comment", "commented", "linked", "unlinked", "heartbeat", "worker_bound", "worker_result",
+        ]
         let transition = events.compactMap { row -> (Int, String, [String: Any])? in
             guard let id = row["id"] as? Int, let kind = row["kind"] as? String,
-                !["assigned", "comment", "commented", "linked", "unlinked"].contains(kind)
+                !nonTransitions.contains(kind)
             else { return nil }
             return (id, kind, row["payload"] as? [String: Any] ?? [:])
         }.max { $0.0 < $1.0 }
@@ -1095,7 +1099,12 @@ extension ControlCenterModel {
         // `show --json` wraps the task with its history; the history may also
         // arrive inline on the task row from relay transports.
         let history = kanbanShowEnvelope(from: value) ?? source
-        detail.latestSummary = Self.nonEmpty(history["latest_summary"] as? String)
+        detail.hasEvents = history["events"] is [[String: Any]]
+        detail.hasComments = history["comments"] is [[String: Any]]
+        detail.hasRuns = history["runs"] is [[String: Any]]
+        detail.latestSummary =
+            Self.nonEmpty(history["latest_summary"] as? String)
+            ?? Self.nonEmpty(source["latest_summary"] as? String)
         detail.handoff = KanbanHandoff.parse(
             task: source, history: history,
             identity: KanbanTaskIdentity(boardSlug: resolvedBoardSlug, taskID: fallback.id))
@@ -1112,8 +1121,45 @@ extension ControlCenterModel {
         detail.createdAt = activityDate(source["created_at"])
         detail.startedAt = activityDate(source["started_at"]) ?? fallback.startedAt
         detail.completedAt = activityDate(source["completed_at"]) ?? fallback.completedAt
-        detail.parents = kanbanStringList(history["parents"])
-        detail.children = kanbanStringList(history["children"])
+        detail.currentRunStartedAt = activityDate(source["current_run_started_at"])
+        detail.lastHeartbeatAt = activityDate(source["last_heartbeat_at"])
+        detail.consecutiveFailures = optionalIntValue(source["consecutive_failures"])
+        detail.maxRetries = optionalIntValue(source["max_retries"])
+        let links = history["links"] as? [String: Any]
+        detail.parents = kanbanStringList(history["parents"] ?? links?["parents"])
+        detail.children = kanbanStringList(history["children"] ?? links?["children"])
+        let linkedIDs = Set(detail.parents + detail.children)
+        for row in history["link_tasks"] as? [[String: Any]] ?? [] {
+            guard let id = row["id"] as? String, linkedIDs.contains(id),
+                let title = nonEmpty(row["title"] as? String), let status = nonEmpty(row["status"] as? String)
+            else { continue }
+            detail.linkedTasks[id] = KanbanLinkedTaskDetail(title: title, status: status)
+        }
+        let children = Set(detail.children)
+        for row in history["child_results"] as? [[String: Any]] ?? [] {
+            guard let id = row["id"] as? String, children.contains(id),
+                let title = nonEmpty(row["title"] as? String), let status = nonEmpty(row["status"] as? String)
+            else { continue }
+            let result = nonEmpty(row["latest_summary"] as? String) ?? nonEmpty(row["result"] as? String)
+            detail.linkedTasks[id] = .init(
+                title: title, status: status, result: result.map { HermesDiagnosticsService.safeSummary($0) })
+        }
+        detail.diagnostics = (source["diagnostics"] as? [[String: Any]] ?? []).enumerated().compactMap { index, row in
+            guard let title = nonEmpty(row["title"] as? String), let severity = nonEmpty(row["severity"] as? String)
+            else { return nil }
+            let actions = row["actions"] as? [[String: Any]] ?? []
+            return KanbanCardDiagnostic(
+                id: String(index), severity: severity,
+                title: HermesDiagnosticsService.safeSummary(title),
+                detail: HermesDiagnosticsService.safeSummary(row["detail"] as? String ?? ""),
+                runID: stringValue(row["run_id"]),
+                suggestsComment: actions.contains { $0["kind"] as? String == "comment" })
+        }
+        if let attachments = history["attachments"] as? [[String: Any]] {
+            detail.attachments = parseKanbanAttachments(
+                attachments.filter { $0["task_id"] == nil || $0["task_id"] as? String == id },
+                boardSlug: resolvedBoardSlug, taskID: id)
+        }
         detail.comments = ((history["comments"] as? [[String: Any]]) ?? []).enumerated().compactMap { index, row in
             guard let body = row["body"] as? String, Self.nonEmpty(body) != nil else { return nil }
             let rawAuthor = (row["author"] as? String) ?? ""
@@ -1127,19 +1173,30 @@ extension ControlCenterModel {
         }
         detail.events = ((history["events"] as? [[String: Any]]) ?? []).enumerated().compactMap { index, row in
             guard let kind = Self.nonEmpty((row["kind"] as? String) ?? (row["type"] as? String)) else { return nil }
+            let payload = kanbanEventPayload(row["payload"])
             return KanbanEventSummary(
                 id: Self.stringValue(row["id"]) ?? "event-\(index)",
                 kind: kind,
                 note: kanbanEventNote(row["note"] ?? row["payload"]),
                 runID: Self.stringValue(row["run_id"]),
                 createdAt: activityDate(row["created_at"]),
-                assignee: (row["payload"] as? [String: Any]).flatMap { Self.nonEmpty($0["assignee"] as? String) }
+                assignee: nonEmpty(payload["assignee"] as? String),
+                previousStatus: nonEmpty((payload["previous_status"] ?? payload["prior_status"]) as? String),
+                status: nonEmpty((payload["status"] ?? payload["new_status"]) as? String),
+                requestedStatus: nonEmpty(payload["requested_status"] as? String),
+                blockKind: nonEmpty(payload["kind"] as? String)
             )
         }
         detail.runs = ((history["runs"] as? [[String: Any]]) ?? []).enumerated().compactMap { index, row in
             kanbanRunSummary(row, index: index, boardSlug: resolvedBoardSlug)
         }
         return detail
+    }
+
+    private static func kanbanEventPayload(_ value: Any?) -> [String: Any] {
+        if let payload = value as? [String: Any] { return payload }
+        guard let text = value as? String, let data = text.data(using: .utf8) else { return [:] }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
     /// The `show --json` object that carries `task` plus its history.

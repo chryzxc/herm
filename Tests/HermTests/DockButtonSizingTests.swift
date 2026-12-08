@@ -6,6 +6,33 @@ import Testing
 
 @MainActor
 struct DockButtonSizingTests {
+    @Test func renderCompactSuggestionSources() throws {
+        let model = TaskSourceModel()
+        for source: TaskSourceKind in [.jira, .gitlab] {
+            model.providers[source] = TaskProviderSnapshot(
+                state: .failed(message: "The saved token is locked. Use an API token or unlock it.", stale: false),
+                requiresKeychainAccess: true)
+        }
+        let view = TaskSourceSettings(
+            githubEnabled: true, viewer: "fixture", githubState: .loading, githubSearchLimitReached: true,
+            githubCoolingDown: false, warns: true, onToggle: { _ in }, onRefresh: {}, onEditToken: { _ in },
+            providerModel: model)
+        let host = NSHostingView(
+            rootView: view.fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(Color.dockPrimaryText)
+                .background(Color.dockCanvas)
+                .environment(\.colorScheme, .dark))
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame.size = host.fittingSize
+        #expect(host.frame.width == 380)
+        guard let path = ProcessInfo.processInfo.environment["HERM_SOURCE_POPOVER_SNAPSHOT"] else { return }
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: path))
+    }
+
     @Test(arguments: [false, true]) func inlineTextActionsAreSmallerThanCompact(onWell: Bool) {
         let host = NSHostingView(
             rootView: HStack {
@@ -47,6 +74,33 @@ struct DockButtonSizingTests {
                 #expect(abs(host.fittingSize.height - DockControlMetrics.compactHeight) <= 1)
             }
         }
+    }
+
+    @Test func toggleButtonsKeepTheSameFootprint() {
+        let palette = DockThemePalette(theme: .clean)
+        for scale: CGFloat in [1, 1.25] {
+            for disabled in [false, true] {
+                let sizes = [false, true].map { isOn in
+                    let buttons = [
+                        AnyView(DockIconAction(icon: .highlighter, label: "Annotate", isOn: isOn, action: {})),
+                        AnyView(
+                            DockIconButton(
+                                icon: .highlighter, label: "Annotate", isOn: isOn, style: palette, action: {})),
+                        AnyView(
+                            DockTabButton(
+                                title: "Annotate", icon: .highlighter, isSelected: isOn, isToggle: true, action: {})),
+                    ]
+                    return buttons.map { fittingSize($0.disabled(disabled), scale: scale) }
+                }
+                #expect(sizes[0] == sizes[1])
+            }
+        }
+    }
+
+    @Test func voiceToggleReservesSpaceForBothLabels() {
+        let muted = VoiceControlLabel(title: "Unmute mic", icon: .microphoneSlash, alternateTitle: "Mute mic")
+        let live = VoiceControlLabel(title: "Mute mic", icon: .microphone, alternateTitle: "Unmute mic")
+        #expect(fittingSize(muted, scale: 1) == fittingSize(live, scale: 1))
     }
 
     @Test func gatewayTextAndIconActionsShareCompactHeight() {

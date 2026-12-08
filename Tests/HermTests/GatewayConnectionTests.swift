@@ -23,12 +23,12 @@ private final class SSHBridgeFixture: GatewaySSHConnecting {
         return (URL(string: "http://127.0.0.1:\(port)")!, "fixture")
     }
 
-    func close() {
+    func close(stopRemoteBackend: Bool) {
         isRunning = false
-        report("close \(port)")
+        report(stopRemoteBackend ? "close \(port)" : "detach \(port)")
     }
 
-    func closeAndWait() async throws { close() }
+    func closeAndWait() async throws { close(stopRemoteBackend: false) }
 }
 
 @MainActor
@@ -205,12 +205,27 @@ struct GatewayConnectionTests {
             #expect(url.port == 41001)
             throw URLError(.cannotConnectToHost)
         }
-        #expect(lifecycle == ["open 41001", "close 41001", "open 41002"])
+        #expect(lifecycle == ["open 41001", "detach 41001", "open 41002"])
         try await gateway.prepareEndpoint(makeSSHBridge: make) { url, _ in
             #expect(url.port == 41002)
             return true
         }
         #expect(attempts == 2)
+    }
+
+    @Test func shuttingDownDetachesTheSSHTunnelWithoutStoppingTheRemoteBackend() async throws {
+        var settings = GatewayConnectionSettings()
+        settings.mode = .ssh
+        settings.sshHost = "gateway.example"
+        let workspace = SecondaryGatewayWorkspace(settings: settings)
+        let gateway = try #require(workspace.model.gateway)
+        var lifecycle = [String]()
+        let bridge = SSHBridgeFixture(port: 41001) { lifecycle.append($0) }
+        try await gateway.prepareEndpoint(makeSSHBridge: { bridge })
+
+        workspace.stop(stopRemoteBackend: false)
+
+        #expect(lifecycle == ["open 41001", "detach 41001"])
     }
 
     @Test func scopesBrowserCookiesToHostPathAndTransport() throws {

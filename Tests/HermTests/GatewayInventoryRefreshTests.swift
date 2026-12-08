@@ -8,6 +8,75 @@ import os
 
 @MainActor
 struct GatewayInventoryRefreshTests {
+    @Test func livePeerWorkStaysScopedAndDoesNotPollOnStreamingEvents() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.manager.stop() }
+        let gateway = fixture.gateway
+        let peer = fixture.peer
+        #expect(
+            fixture.manager.notificationDecisionRuntime(
+                gatewayID: gateway.id, instanceID: gateway.model.notificationInstanceID) === gateway.model)
+        #expect(
+            fixture.manager.notificationDecisionRuntime(
+                gatewayID: peer.id, instanceID: gateway.model.notificationInstanceID) == nil)
+        #expect(
+            fixture.manager.notificationDecisionRuntime(
+                gatewayID: nil, instanceID: gateway.model.notificationInstanceID) == nil)
+        let policy = HermInterruptionCoordinator()
+        let projection = GatewayNotchActivity()
+        projection.start(registry: fixture.manager, interruptions: policy, announce: { _, _ in }, changed: {})
+        let id = try #require(gateway.sessions.first?.id)
+        let profile = try #require(gateway.sessions.first?.profileID)
+        let start = ["session_id": id, "profile": profile]
+        let baseline = fixture.rpc.reads
+        let peerBaseline = fixture.peerRPC.reads
+        gateway.model.eventRouter.route(type: "message.start", params: ["session_id": id])
+        let workingWithoutProfile = gateway.activitySessions.contains { $0.isWorking }
+        #expect(!workingWithoutProfile)
+        gateway.model.eventRouter.route(type: "message.start", params: start)
+        peer.model.eventRouter.route(type: "message.start", params: start)
+        for _ in 0..<20 { gateway.model.eventRouter.route(type: "message.delta", params: start) }
+        try await waitUntil { projection.tasks.filter { $0.phase == .working }.count == 2 }
+        #expect(Set(projection.tasks.map(\.presentationID)).count == 2)
+        #expect(Set(projection.tasks.map(\.botPresentationID)).count == 2)
+        #expect(fixture.rpc.reads == baseline)
+        #expect(fixture.peerRPC.reads == peerBaseline)
+
+        gateway.model.eventRouter.route(type: "message.complete", params: start)
+        try await waitUntil {
+            projection.tasks.contains { $0.gatewayID == gateway.id && $0.phase == .finished }
+        }
+        let row = try #require(gateway.sessions.first { $0.id == id && $0.profileID == profile })
+        #expect(row.hasUnreadUpdate)
+        gateway.markRead([row])
+        try await waitUntil { !projection.tasks.contains { $0.gatewayID == gateway.id && $0.phase == .finished } }
+        gateway.model.isHermesConnected = false
+        try await waitUntil {
+            projection.anyConnected
+                && projection.tasks.contains {
+                    $0.gatewayID == peer.id && $0.isStatusCurrent && $0.phase == .working
+                }
+        }
+    }
+
+    @Test func newerIndexRetiresAnOlderCompletion() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.manager.stop() }
+        let gateway = fixture.gateway
+        let start = ["session_id": "same", "profile": "default"]
+        gateway.model.eventRouter.route(type: "message.start", params: start)
+        gateway.model.eventRouter.route(type: "message.complete", params: start)
+        let completed = try #require(gateway.sessions.first { $0.profileID == "default" })
+        #expect(completed.hasUnreadUpdate)
+
+        fixture.rpc.updatedAt = try #require(completed.lastUpdatedAt).timeIntervalSince1970 + 1
+        gateway.refresh()
+        try await waitUntil { !gateway.isRefreshing }
+        let refreshed = try #require(gateway.sessions.first { $0.profileID == "default" })
+        #expect(!refreshed.hasUnreadUpdate)
+        #expect(refreshed.lastUpdatedAt?.timeIntervalSince1970 == fixture.rpc.updatedAt)
+    }
+
     @Test func completionBurstOnlyRefreshesTheAffectedList() async throws {
         let fixture = try await makeFixture()
         defer { fixture.manager.stop() }
@@ -243,6 +312,7 @@ private final class InventoryClient: HermesRPCClientProtocol {
     var onEvent: ((String, [String: Any]) -> Void)?
     var title: String
     let model: String
+    var updatedAt: TimeInterval = 200
     var project = "Initial project"
     var suspendRecents = false
     var suspendProjects = false
@@ -286,7 +356,7 @@ private final class InventoryClient: HermesRPCClientProtocol {
                 "sessions": [
                     [
                         "id": "same", "profile": "default", "title": title, "model": model, "message_count": 1,
-                        "updated_at": 200,
+                        "updated_at": updatedAt,
                     ],
                     [
                         "id": "same", "profile": "other", "title": "Other profile", "message_count": 1,

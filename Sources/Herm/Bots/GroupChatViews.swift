@@ -1372,6 +1372,7 @@ struct GroupChatView: View {
             .frame(width: 28, height: 28)
             .contentShape(Rectangle())
             .help(isSpeaking ? "Stop reading aloud" : "Read message aloud")
+            .dockToggleIndicator(isSpeaking)
             Button {
                 replyQuote = ReplyQuote(author: author, text: event.text)
                 isEditorFocused = true

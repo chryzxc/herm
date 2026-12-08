@@ -83,6 +83,26 @@ extension DockPopover {
 
     /// Opens what a status bar item counts, through the same owners the sidebar uses.
     private func openStatusTask(_ task: EdgeNotchTask) {
+        if let id = task.gatewayID {
+            guard let gateway = gatewayWorkspaces.workspace(id) else { return }
+            if let card = task.kanbanTask {
+                gateway.control.revealKanbanTask(card)
+                groupedGatewayID = id
+                openWorkspaceGlobal(.kanban)
+            } else if let routine = task.routine {
+                gateway.control.requestAutomation(routine)
+                gatewayPageSelection = id
+                openWorkspaceGlobal(.automations)
+            } else if let session = task.session {
+                if task.isFailure {
+                    panelPresentation.islandStatus?.interruptions.clearFailure(
+                        owner: session.id, profileID: session.profileID, gatewayID: id)
+                }
+                gateway.markRead([session])
+                openGatewayChat(gateway, session: session)
+            }
+            return
+        }
         if task.isFailure, let session = task.session {
             panelPresentation.islandStatus?.interruptions.clearFailure(
                 owner: session.id, profileID: session.profileID)

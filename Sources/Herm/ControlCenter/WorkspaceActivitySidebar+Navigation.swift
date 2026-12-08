@@ -48,26 +48,6 @@ extension WorkspaceActivitySidebar {
                 let state = selectedIntegrationsWorkspace
                 IntegrationsWorkspaceView(state: state, gatewayPicker: integrationsGatewayPicker)
                     .id(ObjectIdentifier(state))
-            } else if selectedMode == .bots {
-                DockExpandedPage(
-                    title: "Bots", subtitle: ControlTab.bots.pageHeaderSubtitle,
-                    showsClose: false, close: {}, trailing: { EmptyView() }
-                ) {
-                    BotRosterPage(
-                        sources: rosterSources.isEmpty
-                            ? [
-                                BotRosterSource(
-                                    option: .init(
-                                        id: model.gatewaySettings.id, name: model.gatewaySettings.name,
-                                        isLocal: model.sharesMacWorkspace),
-                                    runtime: model)
-                            ] : rosterSources,
-                        activeGatewayID: activeRosterGatewayID,
-                        onOpenChat: onOpenRosterBot ?? { _, bot in onOpenBotChat(bot) },
-                        onOpenRecentSession: onOpenRosterSession ?? { _, bot, chat in onOpenRecentBotSession(bot, chat)
-                        }
-                    )
-                }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     pageHeader
@@ -84,7 +64,7 @@ extension WorkspaceActivitySidebar {
                             case .core: coreContent
                             case .quota: quotaContent
                             // Rendered outside this ScrollView so the work calendar can stay pinned.
-                            case .usage, .calendar, .integrations, .bots: EmptyView()
+                            case .usage, .calendar, .integrations: EmptyView()
                             }
                         }
                         .frame(maxWidth: selectedMode == .core ? 1280 : .infinity, alignment: .topLeading)
@@ -149,7 +129,8 @@ extension WorkspaceActivitySidebar {
                         Task { await control.configEditor.load() }
                     },
                     isRefreshing: control.isRefreshing,
-                    sidebarCollapsed: $isSettingsRailCollapsed
+                    sidebarCollapsed: $isSettingsRailCollapsed,
+                    trailing: { pageGatewayPicker }
                 ))
         } else if selectedMode == .usage {
             AnyView(
@@ -410,7 +391,12 @@ extension WorkspaceActivitySidebar {
             },
             isOnline: model.status != .offline,
             onOpenSession: { id in
-                if let session = model.sessions.first(where: { $0.id == id }) {
+                if let gatewayID = model.secondaryGatewaySettings?.id,
+                    let workspace = GatewayWorkspaces.shared.workspace(gatewayID),
+                    let session = workspace.activitySessions.first(where: { $0.id == id })
+                {
+                    onOpenOfficeTimeline?(session)
+                } else if let session = model.sessions.first(where: { $0.id == id }) {
                     model.resumeSession(session)
                 } else if let session = control.activeSessions.first(where: { canonicalID($0.id) == id }) {
                     control.openLatestActivitySession(session)
@@ -426,7 +412,7 @@ extension WorkspaceActivitySidebar {
                 control.refresh()
                 botMode.refresh()
             },
-            isRefreshing: control.isKanbanRefreshPending
+            isRefreshing: control.isKanbanRefreshPending, gatewayPicker: pageGatewayPicker
         ) { task, botID in
             guard control.capabilityAvailable("kanban.assign") else { return }
             kanbanMutationRequest = KanbanMutationRequest(

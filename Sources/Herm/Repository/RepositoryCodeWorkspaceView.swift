@@ -229,7 +229,7 @@ struct RepositoryCodeWorkspaceView: View {
     }
 
     private func toolbarButton(
-        _ icon: Ph, help: String, isOn: Bool = false, tint: Color? = nil, tipEdge: Edge = .leading,
+        _ icon: Ph, help: String, isOn: Bool? = nil, tint: Color? = nil, tipEdge: Edge = .leading,
         action: @escaping () -> Void
     ) -> some View {
         ExplorerToolbarButton(icon: icon, help: help, isOn: isOn, tint: tint, tipEdge: tipEdge, action: action)
@@ -448,7 +448,7 @@ struct ExplorerFileIcon: View {
 struct ExplorerToolbarButton: View {
     let icon: Ph
     let help: String
-    var isOn = false
+    var isOn: Bool? = nil
     var tint: Color? = nil
     var tipEdge: Edge = .leading
     var isBusy = false
@@ -456,12 +456,13 @@ struct ExplorerToolbarButton: View {
 
     var body: some View {
         Button(action: action) {
-            ExplorerToolbarIcon(icon: icon, isOn: isOn, tint: tint, isBusy: isBusy)
+            ExplorerToolbarIcon(icon: icon, isOn: isOn == true, tint: tint, isBusy: isBusy)
         }
         .buttonStyle(.dockHover)
+        .dockToggleIndicator(isOn)
         .dockHoverTip(help, edge: tipEdge)
         .accessibilityLabel(help)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityAddTraits(isOn == true ? .isSelected : [])
     }
 }
 

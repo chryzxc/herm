@@ -37,6 +37,29 @@ struct BotWorkerReference: Equatable, Sendable {
     }
 }
 
+enum HermFaceAccessory: String, CaseIterable, Sendable {
+    case none, beret, roundGlasses, bowTie, headphones, beanie, sunglasses, scarf
+
+    private static let defaults: [Self] = [.beret, .roundGlasses, .bowTie, .headphones]
+
+    static func seeded(for profileID: String) -> Self {
+        defaults[Int(BotAvatarPresentation.seed(for: profileID) % UInt64(defaults.count))]
+    }
+
+    var title: String {
+        switch self {
+        case .none: "None"
+        case .beret: "Beret"
+        case .roundGlasses: "Round glasses"
+        case .bowTie: "Bow tie"
+        case .headphones: "Headphones"
+        case .beanie: "Beanie"
+        case .sunglasses: "Sunglasses"
+        case .scarf: "Scarf"
+        }
+    }
+}
+
 struct BotSummary: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
@@ -59,6 +82,12 @@ struct BotSummary: Identifiable, Equatable, Sendable {
     /// (`sectionId`/`sectionName`); shared by every client of the profile.
     var sectionID: String?
     var sectionName: String?
+    /// nil means this profile has not chosen an accessory, including an explicit None.
+    var faceAccessory: HermFaceAccessory?
+    var faceAccessoriesDisabled = false
+    var liveFaceAccessory: HermFaceAccessory { faceAccessoriesDisabled ? .none : faceAccessory ?? .seeded(for: id) }
+    var displayNameOverride: String?
+    var faceSeed: String { displayNameOverride ?? id }
     /// Exact busy flag from the gateway's live session list (`working`/`waiting`
     /// vs `idle`). nil when none of the bot's sessions is live in that process
     /// (kanban or cron workers), where the heartbeat heuristic still applies.
@@ -158,10 +187,11 @@ struct BotInventory: Equatable, Sendable {
     var liveSessions: [String: BotLiveSessionStatus] = [:]
 }
 
-/// Compact, truthful strings for the Bot roster. The page may show canonical
-/// Bot Chat preview text as a preview, but it must never label it as a task or
-/// infer a work duration from it.
 enum BotRosterPresentation {
+    static func chatPreview(_ preview: String?) -> String {
+        preview?.nonEmpty ?? "No message yet"
+    }
+
     static func role(for bot: BotSummary) -> String {
         bot.title?.nonEmpty ?? bot.description?.nonEmpty ?? "Hermes profile"
     }
@@ -170,18 +200,6 @@ enum BotRosterPresentation {
         let heading = [bot.name, bot.title?.nonEmpty].compactMap { $0 }.joined(separator: "\n")
         return [heading, bot.description?.nonEmpty].compactMap { $0 }.joined(separator: "\n\n")
     }
-
-    static func activity(for bot: BotSummary) -> String {
-        if let preview = bot.preview?.nonEmpty { return preview }
-        if bot.isWorkingNow { return "Working in \(bot.worker?.source ?? "Hermes") work." }
-        return bot.isRecentlyActive ? "Active in Bot work." : "No recent activity"
-    }
-
-    static func emptyStateTitle(isSearching: Bool) -> String {
-        isSearching ? "No matching Bots" : "No Bots yet"
-    }
-
-    static let primaryActionLabel = "Edit Profile"
 }
 
 extension String {

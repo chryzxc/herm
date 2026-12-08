@@ -5,7 +5,9 @@ import Translation
 struct EdgeResultTarget: Identifiable {
     let task: EdgeNotchTask
     let session: HermesSession
-    var id: String { "\(session.profileID ?? "")/\(session.id)" }
+    var id: String {
+        QuickDestination(profileID: session.profileID, sessionID: session.id, gatewayID: task.gatewayID).sessionKey
+    }
 }
 
 struct EdgeResultContent: Equatable {

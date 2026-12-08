@@ -8,6 +8,13 @@ import Testing
 
 @MainActor
 struct BotServiceTests {
+    @Test func botRosterUsesPlaceholderForMissingMessagePreview() {
+        #expect(BotRosterPresentation.chatPreview(nil) == "No message yet")
+        #expect(BotRosterPresentation.chatPreview("") == "No message yet")
+        #expect(BotRosterPresentation.chatPreview(" \n ") == "No message yet")
+        #expect(BotRosterPresentation.chatPreview("Review complete") == "Review complete")
+    }
+
     @Test func notchBackgroundProbeRecoversMalformedRoster() async {
         let client = BotFixtureClient(result: ["profiles": "malformed"])
         let model = BotModeModel()
@@ -208,6 +215,89 @@ struct BotServiceTests {
         await model.refreshNow(force: true)
         _ = await model.populateAvatars(all: true)
         #expect(client.methods.filter { $0 == "profiles.set_asset" }.count == 2)
+    }
+
+    @Test(arguments: [true, false])
+    func generatedPNGsHonorAccessoryOption(includeAccessories: Bool) async throws {
+        let client = BotFixtureClient(result: [
+            "profiles": [
+                ["name": "nexus", "ui_meta": ["hermes-bots": ["hermFaceAccessory": "beret"]]],
+                ["name": "cypher", "ui_meta": ["hermes-bots": ["hermFaceAccessory": "none"]]],
+            ]
+        ])
+        let model = BotModeModel()
+        model.bind(to: client, capabilityAvailable: true)
+        await model.refreshNow(force: true)
+        _ = await model.populateAvatars(includeAccessories: includeAccessories)
+
+        let writes = zip(client.methods, client.paramsList).filter { $0.0 == "profiles.set_asset" }
+        #expect(writes.count == 2)
+        let configurations = zip(client.methods, client.paramsList).filter { $0.0 == "profiles.configure" }
+        #expect(configurations.count == (includeAccessories ? 0 : 1))
+        if let update = configurations.first?.1 {
+            let meta = (update["ui_meta"] as? [String: Any])?["hermes-bots"] as? [String: Any]
+            #expect(update["name"] as? String == "nexus")
+            #expect(meta?["hermFaceAccessoriesDisabled"] as? Bool == true)
+            #expect(meta?["hermFaceAccessory"] as? String == "beret")
+        }
+        for (_, params) in writes {
+            let id = try #require(params["name"] as? String)
+            let png = try #require((params["data"] as? String).flatMap(BotService.decodeDataURL))
+            let accessory: HermFaceAccessory = includeAccessories && id == "nexus" ? .beret : .none
+            let image = try #require(NSBitmapImageRep(data: png))
+            let expectedPNG = try #require(BotFaceMark.png(id: id, accessory: accessory))
+            let expected = try #require(NSBitmapImageRep(data: expectedPNG))
+            // The beret covers transparent pixels along this row on the Nexus fixture.
+            for x in [56, 96, 104] {
+                let alpha = try #require(image.colorAt(x: x, y: 18)).alphaComponent
+                let expectedAlpha = try #require(expected.colorAt(x: x, y: 18)).alphaComponent
+                #expect(abs(alpha - expectedAlpha) < 0.1)
+            }
+        }
+        #expect(model.botsByID["nexus"]?.faceAccessory == .beret)
+    }
+
+    @Test(arguments: [true, false])
+    func regeneratingAnUnconfiguredBotAssignsAnAccessoryOnlyWhenEnabled(includeAccessories: Bool) async throws {
+        let client = MetadataFixtureClient()
+        let model = BotModeModel()
+        model.bind(to: client, capabilityAvailable: true)
+        await model.refreshNow(force: true)
+        let initialBot = try #require(model.botsByID["research"])
+        #expect(initialBot.faceAccessory == nil)
+        #expect(initialBot.liveFaceAccessory != .none)
+        #expect(client.configured == nil)
+
+        let result = await model.populateAvatars(all: true, includeAccessories: includeAccessories)
+        #expect(result == "Created 1 of 1 avatars.")
+        let refreshed = try #require(model.botsByID["research"])
+        #expect(refreshed.sectionID == "team")
+        if includeAccessories {
+            let choice = try #require(refreshed.faceAccessory)
+            #expect(choice == initialBot.liveFaceAccessory)
+            #expect((client.configured?["ui_meta_expected_revisions"] as? [String: Int])?["hermes-bots"] == 4)
+            #expect(refreshed.liveFaceAccessory == initialBot.liveFaceAccessory)
+        } else {
+            #expect(refreshed.faceAccessory == nil)
+            #expect(refreshed.liveFaceAccessory == .none)
+        }
+    }
+
+    @Test func bulkGenerationCanHideAndRestoreASavedAccessory() async throws {
+        let client = MetadataFixtureClient()
+        try await BotService(client: client).setRosterMeta(
+            profileID: "research", title: nil, hidden: nil, faceAccessory: .beret)
+        let model = BotModeModel()
+        model.bind(to: client, capabilityAvailable: true)
+        await model.refreshNow(force: true)
+        _ = await model.populateAvatars(all: true, includeAccessories: false)
+        let hidden = try #require(model.botsByID["research"])
+        #expect(hidden.liveFaceAccessory == .none)
+        #expect(hidden.faceAccessory == .beret)
+        #expect(hidden.sectionID == "team")
+
+        _ = await model.populateAvatars(all: true, includeAccessories: true)
+        #expect(model.botsByID["research"]?.liveFaceAccessory == .beret)
     }
 
     @Test func parsesRuntimeConfigFallbackChain() {
@@ -698,6 +788,40 @@ struct BotServiceTests {
         #expect(meta["title"] as? String == "Research")
     }
 
+    @Test func displayNameRoundTripsWithoutRenamingProfileID() async throws {
+        let client = MetadataFixtureClient()
+        let service = BotService(client: client)
+        try await service.setAndConfirmRosterTitle(profileID: "research", title: "Research", displayName: "R&D")
+        let renamedRoster = await service.rosterList()
+        let renamed = try #require(renamedRoster.bots.first)
+        #expect(renamed.id == "research")
+        #expect(renamed.name == "R&D")
+        #expect(renamed.faceSeed == "R&D")
+        #expect(renamed.sectionID == "team")
+        try await service.setAndConfirmRosterTitle(profileID: "research", title: "Research", displayName: "")
+        let restored = await service.rosterList()
+        #expect(restored.bots.first?.name == "research")
+        #expect(restored.bots.first?.faceSeed == "research")
+    }
+
+    @Test func faceAccessoryRoundTripsWithoutChangingOtherRosterMetadata() async throws {
+        let client = MetadataFixtureClient()
+        let service = BotService(client: client)
+        try await service.setAndConfirmRosterTitle(profileID: "research", title: "Research", faceAccessory: .beret)
+        var roster = await service.rosterList()
+        #expect(roster.bots.first?.faceAccessory == .beret)
+        #expect(roster.bots.first?.liveFaceAccessory == .beret)
+        #expect(roster.bots.first?.sectionID == "team")
+        #expect((client.configured?["ui_meta_expected_revisions"] as? [String: Int])?["hermes-bots"] == 4)
+
+        try await service.setAndConfirmRosterTitle(
+            profileID: "research", title: "Research", faceAccessory: HermFaceAccessory.none)
+        roster = await service.rosterList()
+        #expect(roster.bots.first?.faceAccessory == HermFaceAccessory.none)
+        #expect(roster.bots.first?.liveFaceAccessory == HermFaceAccessory.none)
+        #expect(roster.bots.first?.sectionName == "Team")
+    }
+
     @Test func concurrentMetadataWritesPreserveBothChanges() async throws {
         let client = ConcurrentMetadataClient()
         let service = BotService(client: client)
@@ -892,21 +1016,6 @@ struct BotServiceTests {
         #expect(
             BotRosterPresentation.railTooltip(for: bot)
                 == "Cypher\nSecurity Reviewer\n\nSecurity review specialist")
-        #expect(BotRosterPresentation.activity(for: bot) == "Reviewed authentication boundary")
-        #expect(
-            BotRosterPresentation.activity(
-                for: BotSummary(
-                    id: "new", name: "New", title: nil, description: nil, model: nil,
-                    isActive: false, chat: nil, avatarURL: nil, preview: nil,
-                    lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false
-                )) == "No recent activity")
-        #expect(
-            BotRosterPresentation.activity(
-                for: BotSummary(
-                    id: "worker-active", name: "Forge", title: nil, description: nil, model: nil,
-                    isActive: true, chat: nil, avatarURL: nil, preview: nil,
-                    lastActive: .now, isHidden: false, hasAvatar: false, isDefault: false
-                )) == "Active in Bot work.")
     }
 
     @Test func futureLastActiveTimestampIsNotRecentlyActive() {
@@ -929,34 +1038,12 @@ struct BotServiceTests {
         #expect(!futureBot.isRecentlyActive)
     }
 
-    @Test func emptySearchUsesMatchingBotsState() {
-        #expect(BotRosterPresentation.emptyStateTitle(isSearching: true) == "No matching Bots")
-        #expect(BotRosterPresentation.emptyStateTitle(isSearching: false) == "No Bots yet")
-    }
-
-    @Test func botRosterPrimaryActionIsEditProfile() {
-        #expect(BotRosterPresentation.primaryActionLabel == "Edit Profile")
-    }
-
-    @Test func botRosterSectionsAndResponsiveLayoutAreStable() {
-        #expect(BotRosterActivityFilter.allCases == [.all, .active, .working])
-        #expect(BotRosterRowLayout.columnCount(contentWidth: 500) == 1)
-        #expect(BotRosterRowLayout.columnCount(contentWidth: 700) == 2)
-        #expect(BotRosterRowLayout.columnCount(contentWidth: 900) == 3)
-    }
-
-    @Test func botRosterMetadataOmitsUnavailableValues() {
-        #expect(BotRosterMetadata(model: nil, lastActive: nil).values.isEmpty)
-        #expect(BotRosterMetadata(model: "  ", lastActive: "today").values == ["today"])
-        #expect(BotRosterMetadata(model: "openai / gpt-5", lastActive: "2 min ago").values.count == 2)
-    }
-
     @Test func savedGlossyHermFacesAreRecognized() throws {
         let renderer = ImageRenderer(
             content: Canvas { context, _ in
                 BotFaceMark.draw(
                     in: &context, id: "nexus", size: 160, mood: .idle, pose: .rest, theme: .glass,
-                    legacyIdentityHue: true)
+                    legacyIdentityHue: true, design: .classic)
             }.frame(width: 160, height: 160))
         renderer.scale = 1
         let tiff = try #require(renderer.nsImage?.tiffRepresentation)
@@ -967,7 +1054,8 @@ struct BotServiceTests {
 
     /// Saved Herm faces are drawn live; another Bot's face or other art stays an image.
     @MainActor @Test func previousGlossyPaletteStillRecognizesSavedFaces() throws {
-        let image = try #require(BotFaceMark.still(id: "nexus", theme: .glass, originalColors: true).nsImage)
+        let image = try #require(
+            BotFaceMark.still(id: "nexus", theme: .glass, originalColors: true, design: .classic).nsImage)
         let tiff = try #require(image.tiffRepresentation)
         let bitmap = try #require(NSBitmapImageRep(data: tiff))
         let png = try #require(bitmap.representation(using: .png, properties: [:]))
@@ -985,6 +1073,22 @@ struct BotServiceTests {
         #expect(BotAvatarView.matchesHermFace(legacy, id: "nexus"))
         #expect(!BotAvatarView.matchesHermFace(legacy, id: "cypher"))
         #expect(!BotAvatarView.matchesHermFace(Data("not an image".utf8), id: "nexus"))
+    }
+
+    @MainActor @Test(arguments: [HermFaceGenes.Design.classic, .geometric])
+    func earlierMatteHermFaceStillDrawsLive(design: HermFaceGenes.Design) throws {
+        let tiff = try #require(BotFaceMark.still(id: "nexus", design: design).nsImage?.tiffRepresentation)
+        let png = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
+        #expect(BotAvatarView.showsHermFace(png, id: "nexus"))
+        #expect(!BotAvatarView.showsHermFace(png, id: "cypher"))
+    }
+
+    @Test(arguments: HermFaceAccessory.allCases)
+    func savedAccessoriesStillAllowLiveRedrawing(accessory: HermFaceAccessory) throws {
+        let png = try #require(BotFaceMark.png(id: "nexus", accessory: accessory))
+        if accessory != .none { #expect(png != BotFaceMark.png(id: "nexus")) }
+        #expect(BotAvatarView.matchesHermFace(png, id: "nexus"))
+        #expect(!BotAvatarView.matchesHermFace(png, id: "cypher"))
     }
 }
 
@@ -1071,7 +1175,7 @@ private final class MetadataFixtureClient: HermesRPCClientProtocol {
                 "profiles": [
                     [
                         "name": "research",
-                        "ui_meta": [
+                        "ui_meta": configured?["ui_meta"] ?? [
                             "hermes-bots": [
                                 "title": "Research", "sectionId": "team", "sectionName": "Team", "hidden": false,
                             ]

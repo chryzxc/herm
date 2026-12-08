@@ -45,9 +45,9 @@ struct EdgeIslandCrewTests {
                 task("c", phase: .finished, profile: "nexus"),
                 task("d", phase: .working, profile: "nexus", current: false),
                 task("e", phase: .working, profile: "unknown"),
+                task("f", phase: .working, profile: "nexus"),
             ], bots: bots)
-        // An unknown profile falls back to the default Bot, as the notch rows do.
         #expect(crew.map(\.bot.id) == ["scout", "nexus"])
-        #expect(crew.map(\.task.id) == ["a", "e"])
+        #expect(crew.map(\.task.id) == ["a", "f"])
     }
 }

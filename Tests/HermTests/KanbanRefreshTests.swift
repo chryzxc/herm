@@ -5,6 +5,93 @@ import Testing
 
 @MainActor
 struct KanbanRefreshTests {
+    @Test(arguments: [false, true])
+    func taskInspectorLoadsBlockReasonAndHistoryFromItsBoard(scoped: Bool) async throws {
+        let client = SuspendedKanbanClient()
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        control.selectedKanbanBoardSlug = "other"
+        let task = scopedTask("work")
+        client.detailReply = [
+            "task": ["id": task.id, "board_slug": "work", "status": "blocked"],
+            "links": ["parents": ["parent"], "children": ["child"]],
+            "events": [
+                ["id": 1, "kind": "blocked", "payload": ["reason": "Waiting for project approval"]],
+                ["id": 2, "kind": "worker_result"],
+            ],
+            "comments": [["id": 3, "author": "maintainer", "body": "Review requested"]],
+            "runs": [["id": 4, "status": "blocked"]],
+        ]
+        control.loadKanbanTask(task, scoped: scoped)
+        try await waitUntil { control.loadingKanbanDetailTaskID == nil }
+        let detail = try #require(control.kanbanDetail)
+        #expect(control.kanbanDetailError == nil)
+        #expect(detail.hasActivityHistory)
+        #expect(control.canRunKanbanMutation(.comment, task: task, scoped: scoped))
+        #expect(detail.blockExplanation?.reason == "Waiting for project approval")
+        #expect(detail.events.map(\.kind) == ["blocked", "worker_result"])
+        #expect(detail.comments.map(\.body) == ["Review requested"])
+        #expect(detail.runs.map(\.id) == ["4"])
+        #expect(detail.parents == ["parent"])
+        #expect(detail.children == ["child"])
+        #expect(client.paths.contains("/api/plugins/kanban/tasks/scoped?board=work"))
+        #expect(!client.commands.contains { $0.contains("'show'") })
+    }
+
+    @Test func partialDetailDoesNotPretendToHaveEmptyActivity() async throws {
+        let client = SuspendedKanbanClient()
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        let task = scopedTask("work")
+        client.detailReply = ["task": ["id": task.id, "status": "triage"], "comments": [[String: Any]]()]
+        control.loadKanbanTask(task, scoped: true)
+        try await waitUntil { control.loadingKanbanDetailTaskID == nil }
+        let detail = try #require(control.kanbanDetail)
+        #expect(detail.status == "triage")
+        #expect(!detail.hasActivityHistory)
+        #expect(control.canRunKanbanMutation(.comment, task: task, scoped: true))
+        #expect(!control.canRunKanbanMutation(.comment, task: scopedTask("other"), scoped: true))
+    }
+
+    @Test func cardDetailKeepsDiagnosticsDependenciesAndRunContext() throws {
+        let task = scopedTask("work")
+        let detail = try #require(
+            ControlCenterModel.parseKanbanTaskDetail(
+                #"""
+                {
+                  "task":{"id":"scoped","status":"triage","latest_summary":"Need a decision",
+                    "consecutive_failures":2,"max_retries":3,"current_run_started_at":100,
+                    "last_heartbeat_at":101,
+                    "diagnostics":[{"title":"Repeated blocker","severity":"error","detail":"Record a decision",
+                      "run_id":7,"actions":[{"kind":"comment"},{"kind":"cli_hint","payload":{"command":"ignored"}}]}]},
+                  "links":{"parents":["parent"],"children":["child"]},
+                  "link_tasks":[{"id":"parent","title":"Approve scope","status":"blocked"},
+                                {"id":"unrelated","title":"Ignore","status":"ready"}],
+                  "child_results":[{"id":"child","title":"Publish","status":"todo","latest_summary":"Draft prepared"}],
+                  "events":[{"id":1,"kind":"status","run_id":7,
+                      "payload":"{\"previous_status\":\"ready\",\"status\":\"triage\",\"reason\":\"Manual move\"}"},
+                    {"id":2,"kind":"block_loop_detected","payload":{"kind":"needs_input","reason":"Who may edit?"}}],
+                  "comments":[],
+                  "attachments":[{"id":4,"task_id":"scoped","filename":"report.md"},
+                                 {"id":5,"task_id":"other","filename":"ignore.md"}]
+                }
+                """#, fallback: task, boardSlug: "work"))
+        #expect(detail.latestSummary == "Need a decision")
+        #expect(detail.needsHumanInput)
+        #expect(detail.diagnostics.first?.runID == "7")
+        #expect(detail.diagnostics.first?.suggestsComment == true)
+        #expect(detail.linkedTasks["parent"]?.title == "Approve scope")
+        #expect(detail.linkedTasks["child"]?.result == "Draft prepared")
+        #expect(detail.linkedTasks["unrelated"] == nil)
+        #expect(detail.attachments?.map(\.name) == ["report.md"])
+        #expect(detail.currentRunStartedAt == Date(timeIntervalSince1970: 100))
+        #expect(detail.lastHeartbeatAt == Date(timeIntervalSince1970: 101))
+        #expect(detail.consecutiveFailures == 2)
+        #expect(detail.maxRetries == 3)
+        #expect(detail.hasEvents && detail.hasComments && !detail.hasRuns)
+        let event = try #require(detail.events.first)
+        #expect(event.note == "Manual move")
+        #expect(KanbanInspectorPresentation.eventContext(event) == ["Ready → Triage", "Run 7"])
+    }
+
     @Test func confirmationScopeRejectsReplacementAndContextChanges() {
         let first = ControlCenterModel()
         let replacement = ControlCenterModel()
@@ -40,6 +127,10 @@ struct KanbanRefreshTests {
         let key = KanbanTaskIdentity(boardSlug: "work", taskID: "scoped")
         let cases: [[[String: Any]]] = [
             [], [["id": 1, "kind": "commented"]], [["id": 1, "kind": "blocked", "payload": [:]]],
+            [
+                ["id": 1, "kind": "blocked", "payload": ["reason": "needs information"]],
+                ["id": 2, "kind": "unknown_transition"],
+            ],
         ]
         for events in cases {
             let row: [String: Any] = [

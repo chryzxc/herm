@@ -244,13 +244,44 @@ final class BotService {
 
     /// Hermes replaces the whole `hermes-bots` ui_meta key on write, so the
     /// full desired metadata block must always be sent together.
-    func setRosterMeta(profileID: String, title: String?, hidden: Bool?) async throws {
+    private static let faceAccessoryKey = "hermFaceAccessory"
+    private static let faceAccessoriesDisabledKey = "hermFaceAccessoriesDisabled"
+    private static let displayNameKey = "hermDisplayName"
+
+    func setRosterMeta(
+        profileID: String, title: String?, hidden: Bool?, faceAccessory: HermFaceAccessory? = nil,
+        displayName: String? = nil
+    ) async throws {
         try await updateRosterMeta(profileID: profileID) { meta in
             if let title {
                 if title.isEmpty { meta.removeValue(forKey: "title") } else { meta["title"] = title }
             }
             if let hidden { meta["hidden"] = hidden }
+            if let faceAccessory {
+                meta[Self.faceAccessoryKey] = faceAccessory.rawValue
+                meta.removeValue(forKey: Self.faceAccessoriesDisabledKey)
+            }
+            if let displayName { meta[Self.displayNameKey] = displayName.isEmpty ? nil : displayName }
         }
+    }
+
+    func configureGenerationAccessory(profileID: String, enabled: Bool) async throws -> HermFaceAccessory {
+        var accessory: HermFaceAccessory = enabled ? .seeded(for: profileID) : .none
+        try await updateRosterMeta(profileID: profileID) { meta in
+            guard enabled else {
+                meta[Self.faceAccessoriesDisabledKey] = true
+                return
+            }
+            meta.removeValue(forKey: Self.faceAccessoriesDisabledKey)
+            if let value = meta[Self.faceAccessoryKey] as? String,
+                let saved = HermFaceAccessory(rawValue: value)
+            {
+                accessory = saved
+            } else {
+                meta[Self.faceAccessoryKey] = accessory.rawValue
+            }
+        }
+        return accessory
     }
 
     /// Files the bot into a Hermes Agent Desktop section (`nil` = unassigned).
@@ -312,14 +343,20 @@ final class BotService {
         }
     }
 
-    func setAndConfirmRosterTitle(profileID: String, title: String) async throws {
-        try await setRosterMeta(profileID: profileID, title: title, hidden: nil)
+    func setAndConfirmRosterTitle(
+        profileID: String, title: String, faceAccessory: HermFaceAccessory? = nil, displayName: String? = nil
+    ) async throws {
+        try await setRosterMeta(
+            profileID: profileID, title: title, hidden: nil, faceAccessory: faceAccessory, displayName: displayName)
         let result = try await client.request(HermesFeatureIDs.ID.profilesList.rawValue, params: [:])
         guard let rows = result["profiles"] as? [[String: Any]],
             let row = rows.first(where: { $0["name"] as? String == profileID }),
             let uiMeta = row["ui_meta"] as? [String: Any],
             let botMeta = uiMeta["hermes-bots"] as? [String: Any],
-            (botMeta["title"] as? String) == (title.isEmpty ? nil : title)
+            (botMeta["title"] as? String) == (title.isEmpty ? nil : title),
+            faceAccessory == nil || botMeta[Self.faceAccessoryKey] as? String == faceAccessory?.rawValue,
+            displayName == nil
+                || botMeta[Self.displayNameKey] as? String == displayName.flatMap({ $0.isEmpty ? nil : $0 })
         else { throw ParseError.invalid }
     }
 
@@ -406,7 +443,8 @@ final class BotService {
     /// `confirmExpensiveModel`.
     func applyProfileEdit(
         profileID: String, title: String, description: String, soul: String, provider: String?, model: String?,
-        disabledSkills: [String], enabledToolsets: [String]?, enabledMCPServers: [String], confirmExpensiveModel: Bool
+        disabledSkills: [String], enabledToolsets: [String]?, enabledMCPServers: [String], confirmExpensiveModel: Bool,
+        faceAccessory: HermFaceAccessory? = nil, displayName: String? = nil
     ) async throws -> BotProfileEditOutcome {
         var params: [String: Any] = [
             "name": profileID,
@@ -430,7 +468,8 @@ final class BotService {
             let failed = ((result["applied"] as? [String: Bool]) ?? [:]).filter { !$0.value }.keys.sorted()
             throw ParseError.sectionsFailed(failed)
         }
-        try await setAndConfirmRosterTitle(profileID: profileID, title: title)
+        try await setAndConfirmRosterTitle(
+            profileID: profileID, title: title, faceAccessory: faceAccessory, displayName: displayName)
         return .applied
     }
 
@@ -534,7 +573,10 @@ final class BotService {
     private static func parseSummary(_ raw: [String: Any]) throws -> BotSummary {
         let id = (raw["id"] as? String) ?? (raw["name"] as? String)
         guard let id, safeID(id) else { throw ParseError.invalid }
-        let name = (raw["display_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (raw["name"] as? String) ?? id
+        let botsMeta = rosterMeta(raw)
+        let name =
+            botsMeta?.displayName ?? (raw["display_name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            ?? (raw["name"] as? String) ?? id
         guard name.count <= 512 else { throw ParseError.invalid }
         let chat = try parseChat(raw["chat"] ?? raw["canonical_session"], profileID: id)
         let fallbackChat = try parseChat(raw["last_session"], profileID: id)
@@ -560,7 +602,6 @@ final class BotService {
         let preview = chat?.preview ?? fallbackChat?.preview
         let workerLastActive = worker?.lastActive
         let lastActive = [chat?.lastActive, fallbackChat?.lastActive, workerLastActive].compactMap { $0 }.max()
-        let botsMeta = rosterMeta(raw)
         var summary = BotSummary(
             id: id, name: name, title: title, description: description, model: model, provider: provider,
             isActive: isActive, chat: chat, recentSession: fallbackChat, worker: worker, avatarURL: avatarURL(raw),
@@ -572,6 +613,9 @@ final class BotService {
         )
         summary.sectionID = botsMeta?.sectionID
         summary.sectionName = botsMeta?.sectionName
+        summary.faceAccessory = botsMeta?.faceAccessory
+        summary.faceAccessoriesDisabled = botsMeta?.faceAccessoriesDisabled == true
+        summary.displayNameOverride = botsMeta?.displayName
         return summary
     }
 
@@ -597,6 +641,9 @@ final class BotService {
         var custom: Bool?
         var sectionID: String?
         var sectionName: String?
+        var faceAccessory: HermFaceAccessory?
+        var faceAccessoriesDisabled: Bool
+        var displayName: String?
     }
 
     /// Bot Mode keeps its roster display metadata (title, hidden) in the
@@ -614,7 +661,10 @@ final class BotService {
             .flatMap { $0.isEmpty || $0.count > 512 ? nil : $0 }
         return RosterMeta(
             title: (title?.count ?? 0) <= 512 ? title : nil, hidden: hidden, custom: custom,
-            sectionID: sectionID, sectionName: sectionName)
+            sectionID: sectionID, sectionName: sectionName,
+            faceAccessory: (bots[faceAccessoryKey] as? String).flatMap(HermFaceAccessory.init(rawValue:)),
+            faceAccessoriesDisabled: bots[faceAccessoriesDisabledKey] as? Bool == true,
+            displayName: (bots[displayNameKey] as? String).flatMap { $0.isEmpty || $0.count > 512 ? nil : $0 })
     }
 
     private static func rosterTitle(_ raw: [String: Any]) -> String? { rosterMeta(raw)?.title }
@@ -1161,18 +1211,30 @@ final class BotModeModel: ObservableObject {
     /// Fills missing avatars, or with `all` re-renders every Bot's Herm face
     /// (uploads included). Faces derive from the profile ID, so rerunning is
     /// safe and refreshes saved faces to the current design.
-    func populateAvatars(all: Bool = false) async -> String {
+    func populateAvatars(all: Bool = false, includeAccessories: Bool? = nil) async -> String {
         guard capabilityAvailable, let service else { return "Bot Mode is unavailable." }
         let targets = all ? inventory.bots : inventory.bots.filter { !$0.hasAvatar && !$0.hasCustomAvatar }
         if targets.isEmpty { return all ? "There are no Bots to update." : "Every Bot already has an avatar." }
         var saved = 0
         var failure: String?
+        var changedAccessories = false
         for bot in targets {
-            guard let png = BotFaceMark.png(id: bot.id) else {
-                failure = "Could not render the avatar for \(bot.name)."
-                continue
-            }
             do {
+                var accessory = bot.liveFaceAccessory
+                if let includeAccessories {
+                    let needsUpdate =
+                        includeAccessories
+                        ? bot.faceAccessory == nil || bot.faceAccessoriesDisabled : accessory != .none
+                    if needsUpdate {
+                        accessory = try await service.configureGenerationAccessory(
+                            profileID: bot.id, enabled: includeAccessories)
+                        changedAccessories = true
+                    }
+                }
+                guard let png = BotFaceMark.png(id: bot.id, accessory: accessory) else {
+                    failure = "Could not render the avatar for \(bot.name)."
+                    continue
+                }
                 try await service.setAvatar(
                     profileID: bot.id, dataURL: "data:image/png;base64," + png.base64EncodedString())
                 avatarImages[bot.id] = png
@@ -1181,7 +1243,11 @@ final class BotModeModel: ObservableObject {
                 failure = error.localizedDescription
             }
         }
-        if saved > 0 { await refreshNow(force: true) }
+        if saved > 0 || changedAccessories {
+            // A poll that started before generation can still carry the old accessory choice.
+            while (isRefreshing || isPolling) && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+            await refreshNow(force: true)
+        }
         return "Created \(saved) of \(targets.count) avatars." + (failure.map { " \($0)" } ?? "")
     }
 
@@ -1405,7 +1471,10 @@ final class BotModeModel: ObservableObject {
     }
 
     /// `failed` must never be presented to the user as a model confirmation.
-    func applyProfileEdit(_ detail: BotProfileDetail, confirmExpensiveModel: Bool) async -> ProfileEditResult {
+    func applyProfileEdit(
+        _ detail: BotProfileDetail, confirmExpensiveModel: Bool, faceAccessory: HermFaceAccessory? = nil,
+        displayName: String? = nil
+    ) async -> ProfileEditResult {
         guard capabilityAvailable, let service else { return .failed("Bot Mode is unavailable.") }
         do {
             switch try await service.applyProfileEdit(
@@ -1414,10 +1483,15 @@ final class BotModeModel: ObservableObject {
                 disabledSkills: detail.skills.filter { !$0.enabled }.map(\.id),
                 enabledToolsets: detail.toolsetsPinned ? detail.toolsets.filter(\.enabled).map(\.id) : nil,
                 enabledMCPServers: detail.mcpServers.filter(\.enabled).map(\.id),
-                confirmExpensiveModel: confirmExpensiveModel
+                confirmExpensiveModel: confirmExpensiveModel, faceAccessory: faceAccessory, displayName: displayName
             ) {
             case .applied:
-                await refreshNow()
+                if displayName != nil {
+                    while (isRefreshing || isPolling) && !Task.isCancelled {
+                        try? await Task.sleep(for: .milliseconds(20))
+                    }
+                }
+                await refreshNow(force: faceAccessory != nil || displayName != nil)
                 await loadAvatars()
                 return .applied
             case .needsConfirmation(let message):

@@ -609,7 +609,7 @@ struct TaskSourceRow: View {
     }
 }
 
-private struct TaskSourceSettings: View {
+struct TaskSourceSettings: View {
     let githubEnabled: Bool
     let viewer: String?
     let githubState: TaskSourceModel.LoadState
@@ -624,17 +624,17 @@ private struct TaskSourceSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Suggestion sources")
-                .dockFont(.navigation, weight: .semibold)
+                .dockFont(.rowTitle)
                 .foregroundStyle(Color.dockPrimaryText)
             Text("Choose what appears in To plan. Nothing becomes a task until you plan it.")
                 .dockFont(.metadata)
                 .foregroundStyle(Color.dockMetadataText)
                 .fixedSize(horizontal: false, vertical: true)
                 .dockPadding(.top, 2)
-                .dockPadding(.bottom, 10)
+                .dockPadding(.bottom, DockSpacing.control)
             githubRow
             if githubEnabled || providerModel?.hasExternalAccounts == true {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: DockSpacing.micro) {
                     if case .failed(let message, let stale) = githubState {
                         Text(message).foregroundStyle(Color.dockWarning)
                         if stale { Text("Suggestions may be incomplete or out of date.") }
@@ -651,23 +651,24 @@ private struct TaskSourceSettings: View {
                 }
                 .dockFont(.metadata)
                 .fixedSize(horizontal: false, vertical: true)
-                .dockPadding(.leading, 38)
+                .dockPadding(.leading, 32)
             }
             if let providerModel {
-                Divider().dockPadding(.vertical, 10)
+                Divider().dockPadding(.vertical, DockSpacing.control)
                 TaskProviderAccountSettings(model: providerModel, onEditToken: onEditToken)
             }
         }
-        .dockPadding(16)
+        .dockButtonSize(.inline)
+        .dockPadding(DockSpacing.group)
         .frame(width: 380)
     }
 
     private var githubRow: some View {
-        HStack(alignment: .center, spacing: 10) {
-            TaskSourceLogo(kind: .github, isOn: githubEnabled)
+        HStack(alignment: .center, spacing: DockSpacing.control) {
+            TaskSourceLogo(kind: .github, isOn: githubEnabled, size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text("GitHub")
-                    .dockFont(.body, weight: .medium)
+                    .dockFont(.metadata, weight: .semibold)
                     .foregroundStyle(Color.dockPrimaryText)
                 Text(githubDetail)
                     .dockFont(.metadata)

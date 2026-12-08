@@ -14,6 +14,7 @@ struct DockSkinPresentation: Equatable {
     var answerPlaceholder: String = "Answer Herm's question…"
     var submitLabel: String = "Send message"
     var steerLabel: String = "Steer active turn"
+    var showsComposerPrompt = false
 
     static var current: Self { DockThemeRuntime.current.presentation }
 
@@ -65,6 +66,8 @@ extension DockThemeID {
                 answerPlaceholder: "Signal your answer…")
         case .swiss:
             DockSkinPresentation(transcript: .document, composer: .line, composerPlaceholder: "Ask anything")
+        case .modernTerminal:
+            DockSkinPresentation(composer: .line, showsComposerPrompt: true)
         case .ares, .terminal, .hiFi, .origami, .capiz, .highContrast, .hermesClassic, .slate, .brutalist, .mono:
             DockSkinPresentation(composer: .desktop)
         default: DockSkinPresentation()

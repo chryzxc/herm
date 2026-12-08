@@ -11,7 +11,7 @@ enum SessionDashboardSection: String, CaseIterable, Identifiable, Sendable {
 
     static func section(for status: SidebarSessionStatus) -> Self {
         switch status {
-        case .needsApproval, .needsClarification, .failed: .attention
+        case .needsApproval, .needsClarification, .needsInput, .blocked, .failed: .attention
         case .unreadComplete: .review
         case .working: .working
         case .none: .recent
@@ -52,6 +52,12 @@ enum SessionDashboardProjection {
         // Saved records own identity and visibility; a live runtime alias is not another chat.
         // Every bot's chats share one board; the all-bot scan covers the unselected bots.
         let saved = inputs.sessions + inputs.pinnedSessions + allBotConversations
+        let scanned: [HermesSession]
+        switch inputs.allBotSessionsState {
+        case .ready(let rows), .stale(let rows, _): scanned = rows
+        default: scanned = []
+        }
+        let workerIDs = Set((saved + scanned).lazy.filter(\.isKanbanWorkerSession).map { aliases[$0.id] ?? $0.id })
         let savedIDs = Set(saved.map(\.id))
         let known = saved.filter { session in
             guard let storedID = aliases[session.id], storedID != session.id else { return true }
@@ -66,7 +72,9 @@ enum SessionDashboardProjection {
         }
 
         let knownIDs = Set(known.map(\.id))
-        let active = inputs.activeSessions.filter { !knownIDs.contains(aliases[$0.id] ?? $0.id) }.map {
+        let active = inputs.activeSessions.filter {
+            !knownIDs.contains(aliases[$0.id] ?? $0.id) && !workerIDs.contains($0.storedSessionID ?? $0.id)
+        }.map {
             summary in
             HermesSession(
                 id: aliases[summary.id] ?? summary.id, profileID: summary.profileID ?? inputs.profileScopeID,
@@ -74,7 +82,8 @@ enum SessionDashboardProjection {
                 updatedAt: summary.updatedAt, messageCount: 0, source: HermesFeatureIDs.sessionSource,
                 isWorking: SessionLifecyclePresentation.status(for: summary) == .active)
         }
-        return known + active
+        // A live runtime summary can alias a worker transcript without carrying its source.
+        return (known + active).filter { !workerIDs.contains($0.id) }
     }
 
     static func rows(

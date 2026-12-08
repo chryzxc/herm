@@ -28,6 +28,13 @@ func switchProfileOnly(_ switchScope: () -> HermesSession?, open: (HermesSession
 /// Native panel placement is owned by AppKit, while this state lets the
 /// SwiftUI surface match its silhouette without resetting conversation state.
 final class DockPanelPresentation: ObservableObject {
+    struct GatewayPageRequest: Equatable {
+        let gatewayID: String
+        let tab: ControlTab
+        private let token = UUID()
+    }
+
+    @Published var gatewayPageRequest: GatewayPageRequest?
     @Published var quotaRequest = 0
     @Published var kanbanRequest = 0
     @Published var needsYouVisit: UUID?
@@ -126,6 +133,15 @@ final class SessionNavigationState: ObservableObject {
     @Published var sidebarGatewayID: String?
     /// Remote profile IDs are only meaningful within their owning gateway.
     @Published var sidebarGatewayProfiles: [String: String] = [:]
+
+    func selectGatewayScope(_ gatewayID: String?, primaryGatewayID: String) {
+        sidebarGatewayID = gatewayID
+        if let gatewayID, gatewayID != primaryGatewayID {
+            sidebarGatewayProfiles[gatewayID] = nil
+        } else {
+            showsAllProfiles = true
+        }
+    }
 
     func sidebarProfile(on gatewayID: String) -> String? {
         guard sidebarGatewayID == gatewayID else { return nil }

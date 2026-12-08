@@ -14,6 +14,7 @@ enum DockThemeID: CaseIterable, Identifiable, Hashable, Sendable {
     static let warmLight = Self.builtIn(.warmLight)
     static let cartoon = Self.builtIn(.cartoon)
     static let terminal = Self.builtIn(.terminal)
+    static let modernTerminal = Self.builtIn(.modernTerminal)
     static let brutalist = Self.builtIn(.brutalist)
     static let origami = Self.builtIn(.origami)
     static let dusk = Self.builtIn(.dusk)
@@ -63,8 +64,8 @@ enum DockThemeID: CaseIterable, Identifiable, Hashable, Sendable {
 }
 
 enum DockBuiltInTheme: String, CaseIterable, Sendable {
-    case glass, clean, hermesClassic, ares, mono, slate, warmLight, cartoon, terminal, brutalist, origami, dusk, retro,
-        eInk, swiss, clay, pixel, notebook, hud, storm, island, canopy, capiz, hiFi, highContrast
+    case glass, clean, hermesClassic, ares, mono, slate, warmLight, cartoon, terminal, modernTerminal, brutalist,
+        origami, dusk, retro, eInk, swiss, clay, pixel, notebook, hud, storm, island, canopy, capiz, hiFi, highContrast
     var hermesSkinID: String? {
         switch self {
         case .hermesClassic: "default"
@@ -72,7 +73,8 @@ enum DockBuiltInTheme: String, CaseIterable, Sendable {
         case .mono: "mono"
         case .slate: "slate"
         case .warmLight: "warm-lightmode"
-        case .cartoon, .terminal, .brutalist, .origami, .dusk, .retro, .glass, .clean, .eInk, .swiss, .clay, .pixel,
+        case .cartoon, .terminal, .modernTerminal, .brutalist, .origami, .dusk, .retro, .glass, .clean, .eInk, .swiss,
+            .clay, .pixel,
             .notebook, .hud, .storm, .island, .canopy, .capiz, .hiFi, .highContrast:
             nil
         }
@@ -85,7 +87,9 @@ enum DockBuiltInTheme: String, CaseIterable, Sendable {
         case .slate: "Cool Blue"
         case .warmLight: "Warm Light"
         case .cartoon: "Cartoon"
-        case .terminal: "Terminal"
+        // Keep the original raw value so existing selections still show the CRT skin.
+        case .terminal: "Phosphor"
+        case .modernTerminal: "Terminal"
         case .brutalist: "Brutalist"
         case .origami: "Origami"
         case .retro: "Retro"
@@ -117,6 +121,7 @@ enum DockBuiltInTheme: String, CaseIterable, Sendable {
         case .warmLight: "Cream stationery"
         case .cartoon: "Ink & stickers"
         case .terminal: "Phosphor canvas"
+        case .modernTerminal: "Midnight shell"
         case .brutalist: "Bold print studio"
         case .origami: "Folded ivory"
         case .dusk: "Plum & lavender"
@@ -148,14 +153,15 @@ enum DockBuiltInTheme: String, CaseIterable, Sendable {
         case .warmLight: "Cream paper, brown ink, and gently pressed surfaces."
         case .cartoon: "Cream canvas, white stickers, chunky ink outlines, and springy rounded controls."
         case .terminal: "Green-black surfaces, fine scanlines, and inverted selection."
+        case .modernTerminal: "Near-black panes, mint selection bars, and a command-line prompt beside the composer."
         case .brutalist: "White stock, a dotted print grid, cobalt actions, and heavy black offset outlines."
         case .origami: "Ivory paper, indigo ink, clipped folds, and softly layered panels."
         case .dusk: "Plum-black surfaces, lavender accents, soft depth, and generous corners."
-        case .retro: "Silver panels, blue selection, and raised and sunken desktop bevels. No motion."
-        case .eInk: "Crisp paper, black rules, square controls, and inverted selection. No motion."
+        case .retro: "Silver panels, blue selection, and raised and sunken desktop bevels. Still controls."
+        case .eInk: "Crisp paper, black rules, square controls, and inverted selection. Still controls."
         case .swiss: "Open typographic layout, a clear canvas, red underlines, and a single-rule composer."
         case .clay: "Warm porcelain, terracotta accents, and softly molded controls."
-        case .pixel: "Indigo panels, magenta accents, stepped corners, and pixel-grid shadows. No motion."
+        case .pixel: "Indigo panels, magenta accents, stepped corners, and pixel-grid shadows. Still controls."
         case .notebook: "Ruled cream paper, blue accents, pencil outlines, and highlighter selection."
         case .hud: "Cyan instruments, crosshair grid, chamfered panels, and fine corner brackets."
         case .storm: "Storm-night indigo, matte blue controls, falling rain streaks, and crisp selection bars."
@@ -170,7 +176,8 @@ enum DockBuiltInTheme: String, CaseIterable, Sendable {
         switch self {
         case .glass, .clean, .swiss, .hermesClassic, .highContrast: .system
         case .warmLight, .cartoon, .brutalist, .origami, .eInk, .clay, .notebook, .retro, .capiz: .light
-        case .ares, .mono, .slate, .terminal, .dusk, .pixel, .hud, .storm, .island, .canopy, .hiFi: .dark
+        case .ares, .mono, .slate, .terminal, .modernTerminal, .dusk, .pixel, .hud, .storm, .island, .canopy, .hiFi:
+            .dark
         }
     }
     var style: DockThemeStyle {
@@ -250,6 +257,10 @@ enum DockBuiltInTheme: String, CaseIterable, Sendable {
                 controlRadius: 2, paneRadius: 2, outlineWidth: 1, selection: .invert, glow: 3,
                 backdrop: .scanlines, motion: .mechanical, pressScale: 1, cardFill: 0.85, tintedSidebar: true,
                 finish: .phosphor, actionFace: .ink)
+        case .modernTerminal:
+            DockThemeStyle(
+                controlRadius: 2, paneRadius: 2, outlineWidth: 0.5, selection: .bar,
+                motion: .snap, pressScale: 1, cardFill: 1, neutralUserBubble: true, tintedSidebar: true)
         case .brutalist:
             DockThemeStyle(
                 controlRadius: 2, paneRadius: 2, outlineWidth: 3, stickerShadow: 5, selection: .invert, backdrop: .dots,
@@ -346,7 +357,7 @@ struct DockThemeStyle: Equatable {
     var material: DockThemeMaterial = .solid
     var selection: DockThemeSelection = .fill
     var chrome: DockThemeChrome = .boxed
-    /// False turns off every transition and animation, like an e-ink refresh.
+    /// False turns off shared interface transitions and effects, like an e-ink refresh.
     var animates: Bool = true
     /// Soft accent-colored halo around primary controls and cards; 0 = none.
     var glow: CGFloat = 0
@@ -604,6 +615,11 @@ struct DockThemePalette {
             return (
                 "#0B120E", "#131E17", "#0F1913", "#213126", "#CDDCCF", "#B6D0BD", "#94B59F", "#4ADE80", "#1F4A2B",
                 "#3D5C46", "#4ADE80", "#F2C94C", "#FF6B6B"
+            )
+        case .modernTerminal:
+            return (
+                "#0C1015", "#161C23", "#10161D", "#202A34", "#D4DAE3", "#BFCBD7", "#9DAFC0", "#83DCC3", "#1C3337",
+                "#3B4856", "#4ADE80", "#F2C94C", "#FF6B6B"
             )
         case .brutalist:
             return (

@@ -327,6 +327,23 @@ extension DockModel {
         if requests != sessionAttention { sessionAttention = requests }
     }
 
+    func sidebarPrompts(_ requests: [String: SessionAttention]) -> [ProfileScopedID: SidebarSessionStatus] {
+        var result: [ProfileScopedID: SidebarSessionStatus] = [:]
+        for (owner, request) in requests {
+            let runtimeID = request.responseTarget?.sessionID ?? owner
+            guard
+                let profileID = request.responseTarget?.profileID
+                    ?? quickSessionOwners[runtimeID]?.profileID
+                    ?? (promptSessionIDs.contains(runtimeID) ? sessionProfileID ?? profileScopeID : nil)
+            else { continue }
+            let key = ProfileScopedID(profileID: profileID, resourceID: rowSessionID(runtimeID))
+            if result[key] != .needsApproval {
+                result[key] = request.status == .needsApproval ? .needsApproval : .needsClarification
+            }
+        }
+        return result
+    }
+
     var agentRecognitionName: String {
         if let name = defaultBotName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
             return name
@@ -356,6 +373,7 @@ extension DockModel {
             $profileScopeID.map { _ in () }.eraseToAnyPublisher(),
             $runtimeConfiguration.map { _ in () }.eraseToAnyPublisher(),
             $status.map { _ in () }.eraseToAnyPublisher(),
+            $sessionAttention.map { _ in () }.eraseToAnyPublisher(),
             $isSending.map { _ in () }.eraseToAnyPublisher(),
             $sessions.map { _ in () }.eraseToAnyPublisher(),
             $sessionProjectionState.map { _ in () }.eraseToAnyPublisher(),

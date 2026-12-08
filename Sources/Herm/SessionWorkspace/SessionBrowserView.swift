@@ -464,7 +464,7 @@ struct SessionBrowserView: View {
         DockIconButton(
             icon: .cursorClick,
             label: annotating ? "Stop Annotating (Esc)" : "Annotate: click an element to comment on it",
-            isProminent: annotating, style: palette
+            isOn: annotating, style: palette
         ) {
             toggleAnnotation()
         }

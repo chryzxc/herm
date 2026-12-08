@@ -612,17 +612,20 @@ private struct KanbanTaskCard: View, Equatable {
             Button("Edit task…", icon: .pencilSimple) { onEdit(task) }
                 .disabled(isMutationPending)
         }
-        if let chatRouter {
-            SendToChatButton(defaultTitle: "New chat", primary: false) { destination in
-                let context = ChatContext(kanbanTask: task, originalID: originalID, gatewayName: gateway?.name)
+        if let router = chatRouter?.router(forGatewayID: gateway?.id) {
+            SendToChatButton(defaultTitle: "New chat", primary: false, currentGatewayOnly: true) { destination in
+                let context = ChatContext(
+                    kanbanReference: task, originalID: originalID,
+                    gatewayName: gateway?.name ?? router.workspaceModel?.gatewaySettings.name)
                 if let destination {
-                    chatRouter.attach(context, toBot: destination)
+                    router.attach(context, toBot: destination)
                 } else {
-                    chatRouter.attach(context, to: nil)
+                    router.attach(context, to: nil)
                 }
             } label: {
                 DockIconLabel("Send to chat", icon: .chatCircleText)
             }
+            .environment(\.chatContextRouter, router)
         }
         let destinations = actions.destinations(for: task.status)
         if !destinations.isEmpty {
@@ -634,7 +637,7 @@ private struct KanbanTaskCard: View, Equatable {
             .disabled(isMutationPending)
         }
         if lane == .blocked, actions.unblock {
-            actionButton("Unblock", icon: .arrowUUpLeft, action: .unblock)
+            actionButton("Retry task", icon: .arrowUUpLeft, action: .unblock)
         } else {
             if actions.complete { actionButton("Done", icon: .check, action: .complete) }
             if actions.block { actionButton("Block", icon: .pause, action: .block) }

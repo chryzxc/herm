@@ -1,6 +1,34 @@
 import AppKit
 import SwiftUI
 
+private struct OpenKanbanChatKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (HermesSession) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var openKanbanChat: (@MainActor (HermesSession) -> Void)? {
+        get { self[OpenKanbanChatKey.self] }
+        set { self[OpenKanbanChatKey.self] = newValue }
+    }
+}
+
+private struct KanbanChatButton: View {
+    let title: String
+    let session: HermesSession
+    var icon: Ph?
+    @Environment(\.openKanbanChat) private var openChat
+
+    var body: some View {
+        if let openChat {
+            if let icon {
+                Button(title, icon: icon) { openChat(session) }
+            } else {
+                Button(title) { openChat(session) }
+            }
+        }
+    }
+}
+
 /// The task inspector shared by Tasks and Kanban: the facts Hermes reports about a task, what it
 /// waits on, how it ended, and the actions the installed Hermes supports.
 extension WorkspaceActivitySidebar {
@@ -13,6 +41,9 @@ extension WorkspaceActivitySidebar {
     ) -> some View {
         let assignee = detail.assignee ?? task.assignee
         let showsHandoff = lane == .review || lane == .done
+        let recovery = kanbanRecovery(for: task, lane: lane)
+        let blocker = detail.blockExplanation
+        let failure = detail.lastFailureError
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 7) {
@@ -31,15 +62,47 @@ extension WorkspaceActivitySidebar {
                         bot: presentation.bot(for: assignee)
                     ))
                 if selectedMode == .tasks, lane == .running, let session = detail.sessionID ?? task.sessionID,
-                    kanbanSession(session) != nil
+                    let conversation = kanbanSession(session)
                 {
-                    Button("Open session") { openKanbanSession(session) }
+                    KanbanChatButton(title: "Open session", session: conversation)
                         .buttonStyle(.dockLink)
                 }
-                if !showsHandoff { kanbanNextStepBar(task, lane: lane, hasAssignee: assignee != nil) }
+                if !showsHandoff, recovery == nil {
+                    kanbanNextStepBar(task, lane: lane, hasAssignee: assignee != nil)
+                }
             }
 
-            if let why = detail.blockExplanation { kanbanBlockExplanation(why) }
+            kanbanCardDiagnostics(task, detail: detail)
+            if let blocker {
+                let title = kanbanBlockTitle(detail, lane: lane)
+                if let recovery {
+                    VStack(alignment: .leading, spacing: 12) {
+                        kanbanBlockContent(blocker, title: title)
+                        kanbanRecoverySection(
+                            task, recovery: recovery, repeatedBlock: blocker.kind == "block_loop_detected",
+                            needsInput: detail.needsHumanInput, groupedWithBlocker: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .dockPadding(12)
+                    .dockWell()
+                } else {
+                    kanbanBlockExplanation(blocker, title: title)
+                }
+            } else {
+                if let failure {
+                    kanbanInspectorSection("Last failure") {
+                        Text(failure)
+                            .dockFont(.metadata)
+                            .foregroundStyle(Color.dockWarning)
+                            .textSelection(.enabled)
+                            .lineLimit(6)
+                    }
+                }
+                if let recovery {
+                    kanbanRecoverySection(task, recovery: recovery, repeatedBlock: false, needsInput: false)
+                }
+            }
+            if recovery != nil { kanbanDependencies(detail) }
             if showsHandoff {
                 KanbanHandoffView(handoff: handoff, isRefreshing: isRefreshingHandoff) {
                     kanbanInspectorTab = .activity
@@ -72,7 +135,7 @@ extension WorkspaceActivitySidebar {
                     }
                 }
             } else if let outcome = kanbanOutcomeText(detail) {
-                kanbanInspectorSection("LATEST RESULT") {
+                kanbanInspectorSection("Latest result") {
                     Text(outcome)
                         .dockFont(.body)
                         .foregroundStyle(Color.dockPrimaryText)
@@ -80,38 +143,23 @@ extension WorkspaceActivitySidebar {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            if let failure = detail.lastFailureError, detail.blockExplanation == nil {
-                kanbanInspectorSection("LAST FAILURE") {
-                    Text(failure)
-                        .dockFont(.metadata)
-                        .foregroundStyle(Color.dockWarning)
-                        .textSelection(.enabled)
-                        .lineLimit(6)
-                }
-            }
-
             kanbanInspectorSection("Description") {
                 if let body = detail.body, !body.isEmpty {
-                    Group {
-                        if TaskSourceLink.find(in: body) != nil {
-                            Text(verbatim: body)
-                                .dockFont(.body)
-                                .foregroundStyle(Color.dockPrimaryText)
-                        } else {
-                            MarkdownMessageView(markdown: body)
-                        }
-                    }
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    KanbanInspectorText(
+                        text: body, role: .body, limit: 420, disclosureTitle: "Full description",
+                        rendersMarkdown: TaskSourceLink.find(in: body) == nil
+                    )
+                    .id(task.taskIdentity)
                 } else {
                     Text("This task has no description.")
-                        .dockFont(.body)
+                        .dockFont(.metadata)
                         .foregroundStyle(Color.dockMetadataText)
                 }
             }
             kanbanFacts(task, detail: detail)
-            kanbanDependencies(detail)
-            if !control.kanbanAttachments.isEmpty { kanbanAttachmentSection }
+            if recovery == nil { kanbanDependencies(detail) }
+            let attachments = detail.attachments ?? control.kanbanAttachments
+            if !attachments.isEmpty { kanbanAttachmentSection(attachments) }
         }
     }
 
@@ -127,6 +175,109 @@ extension WorkspaceActivitySidebar {
     // MARK: Next step
 
     @ViewBuilder
+    func kanbanCardDiagnostics(_ task: KanbanTaskSummary, detail: KanbanTaskDetail) -> some View {
+        if !detail.diagnostics.isEmpty {
+            kanbanInspectorSection("Needs attention") {
+                ForEach(detail.diagnostics) { diagnostic in
+                    VStack(alignment: .leading, spacing: 5) {
+                        DockIconLabel(diagnostic.title, icon: .warning)
+                            .dockFont(.metadata, weight: .semibold)
+                            .foregroundStyle(Color.dockWarning)
+                        if !diagnostic.detail.isEmpty {
+                            Text(verbatim: diagnostic.detail)
+                                .dockFont(.metadata)
+                                .textSelection(.enabled)
+                        }
+                        Text(
+                            [diagnostic.severity.capitalized, diagnostic.runID.map { "Run \($0)" }]
+                                .compactMap { $0 }.joined(separator: " · ")
+                        )
+                        .dockFont(.compactStatus)
+                        .foregroundStyle(Color.dockMetadataText)
+                    }
+                }
+                if kanbanInspectorTab == .overview, detail.diagnostics.contains(where: \.suggestsComment),
+                    control.canRunKanbanMutation(.comment, task: task, scoped: selectedMode == .tasks)
+                {
+                    Button("Reply on card", icon: .chatCircle) { kanbanInspectorTab = .activity }
+                        .buttonStyle(.dockLink)
+                }
+            }
+        }
+    }
+
+    func kanbanRecovery(for task: KanbanTaskSummary, lane: KanbanLane) -> KanbanInspectorPresentation.Recovery? {
+        KanbanInspectorPresentation.recovery(for: lane, isParked: control.isTasksPark(task))
+    }
+
+    func kanbanRecoverySection(
+        _ task: KanbanTaskSummary, recovery: KanbanInspectorPresentation.Recovery, repeatedBlock: Bool,
+        needsInput: Bool,
+        groupedWithBlocker: Bool = false
+    ) -> some View {
+        let scoped = selectedMode == .tasks
+        let assignment: KanbanMutationKind = task.assignee == nil ? .assign : .reassign
+        let pending = control.isActionPending(control.kanbanWriteID(task))
+        return VStack(alignment: .leading, spacing: 8) {
+            if !groupedWithBlocker {
+                Text(recovery == .retry ? "Recovery" : "Prepare to run")
+                    .dockFont(.navigation, weight: .semibold)
+                    .foregroundStyle(Color.dockPrimaryText)
+            }
+            if needsInput {
+                Text("Record your answer on the task before trying again.")
+                    .dockFont(.metadata)
+                    .foregroundStyle(Color.dockSecondaryText)
+            } else if !groupedWithBlocker || repeatedBlock {
+                Text(kanbanRecoveryHint(recovery, repeatedBlock: repeatedBlock))
+                    .dockFont(.metadata)
+                    .foregroundStyle(Color.dockSecondaryText)
+            }
+            DockChipFlow(spacing: 6) {
+                if needsInput { kanbanRecoveryComment(task, scoped: scoped) }
+                if kanbanEditIdentity(task) != nil {
+                    Button("Edit task", icon: .pencilSimple) { requestKanbanEdit(task) }
+                        .buttonStyle(.dockSecondary)
+                        .disabled(!control.canMoveKanbanTasks)
+                }
+                if control.canRunKanbanMutation(assignment, task: task, scoped: scoped) {
+                    Button(task.assignee == nil ? "Assign a Bot" : "Change Bot", icon: kanbanMutationIcon(assignment)) {
+                        requestKanbanMutation(task, assignment)
+                    }
+                    .buttonStyle(.dockSecondary)
+                }
+                if recovery == .retry, control.canMutateKanbanTask(.unblock, task: task, scoped: scoped) {
+                    Button("Retry task", icon: .arrowUUpLeft) { requestKanbanAction(task, action: .unblock) }
+                        .buttonStyle(.dockSecondary)
+                } else if recovery == .moveToReady, kanbanInspectorMoveTargets(task).contains(.ready) {
+                    Button("Move to Ready", icon: .arrowRight) { moveFromTaskInspector(task, to: .ready) }
+                        .buttonStyle(.dockSecondary)
+                        .help("The dispatcher can pick up this task when its prerequisites are complete.")
+                }
+                if !needsInput { kanbanRecoveryComment(task, scoped: scoped) }
+            }
+            .disabled(pending)
+        }
+    }
+
+    @ViewBuilder
+    private func kanbanRecoveryComment(_ task: KanbanTaskSummary, scoped: Bool) -> some View {
+        if control.canRunKanbanMutation(.comment, task: task, scoped: scoped) {
+            Button("Comment", icon: .chatCircle) { kanbanInspectorTab = .activity }
+                .buttonStyle(.dockSecondary)
+        }
+    }
+
+    private func kanbanRecoveryHint(_ recovery: KanbanInspectorPresentation.Recovery, repeatedBlock: Bool) -> String {
+        if recovery == .retry { return "Address the blocker before retrying." }
+        if repeatedBlock {
+            return
+                "Resolve the repeated blocker before moving this task to Ready."
+        }
+        return "Check the instructions, Bot, and prerequisites before moving this task to Ready."
+    }
+
+    @ViewBuilder
     func kanbanNextStepBar(_ task: KanbanTaskSummary, lane: KanbanLane, hasAssignee: Bool) -> some View {
         let step = KanbanInspectorPresentation.nextStep(lane: lane, hasAssignee: hasAssignee)
         let scoped = selectedMode == .tasks
@@ -135,9 +286,6 @@ extension WorkspaceActivitySidebar {
         if step != nil || canComment || control.isTasksPark(task) {
             HStack(spacing: 8) {
                 switch step {
-                case .unblock where control.canMutateKanbanTask(.unblock, task: task, scoped: scoped):
-                    Button("Unblock") { requestKanbanAction(task, action: .unblock) }
-                        .buttonStyle(.dockPrimary)
                 case .assign
                 where !control.isTasksPark(task)
                     && control.canRunKanbanMutation(.assign, task: task, scoped: scoped):
@@ -197,7 +345,7 @@ extension WorkspaceActivitySidebar {
         let savedStatus = TaskSourceStatus.find(in: detail.body ?? task.detail)
         let tracking = TaskSourceTracking.Link(body: detail.body)
         if !rows.isEmpty || workspace != nil || session != nil || !detail.skills.isEmpty || source != nil {
-            kanbanInspectorSection("DETAILS") {
+            kanbanInspectorSection("Task details") {
                 VStack(alignment: .leading, spacing: 0) {
                     if let source { kanbanSourceRow(source, tracking: tracking) }
                     if let savedStatus {
@@ -226,8 +374,8 @@ extension WorkspaceActivitySidebar {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         } trailing: {
-                            if kanbanSession(session) != nil {
-                                Button("Open chat") { openKanbanSession(session) }
+                            if let conversation = kanbanSession(session) {
+                                KanbanChatButton(title: "Open chat", session: conversation)
                                     .buttonStyle(.dockLink)
                             }
                         }
@@ -314,6 +462,19 @@ extension WorkspaceActivitySidebar {
         if let started = detail.startedAt ?? task.startedAt {
             rows.append(KanbanFactRow(label: "Started", value: started.formatted(.relative(presentation: .named))))
         }
+        if let started = detail.currentRunStartedAt, started != (detail.startedAt ?? task.startedAt) {
+            rows.append(KanbanFactRow(label: "Current run", value: started.formatted(.relative(presentation: .named))))
+        }
+        if task.status == "running", let heartbeat = detail.lastHeartbeatAt {
+            rows.append(
+                KanbanFactRow(label: "Last heartbeat", value: heartbeat.formatted(.relative(presentation: .named))))
+        }
+        if let failures = detail.consecutiveFailures, failures > 0 {
+            rows.append(KanbanFactRow(label: "Consecutive failures", value: String(failures)))
+        }
+        if let maxRetries = detail.maxRetries {
+            rows.append(KanbanFactRow(label: "Task retry limit", value: String(maxRetries)))
+        }
         if let done = detail.completedAt ?? task.completedAt {
             rows.append(KanbanFactRow(label: "Finished", value: done.formatted(.relative(presentation: .named))))
         }
@@ -360,43 +521,58 @@ extension WorkspaceActivitySidebar {
     @ViewBuilder
     func kanbanDependencies(_ detail: KanbanTaskDetail) -> some View {
         if !detail.parents.isEmpty || !detail.children.isEmpty {
-            kanbanInspectorSection("DEPENDENCIES") {
+            kanbanInspectorSection("Dependencies") {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(detail.parents, id: \.self) {
-                        kanbanDependencyRow($0, board: detail.boardSlug, relation: "Waits on")
+                        kanbanDependencyRow($0, detail: detail, relation: "Waits on")
                     }
                     ForEach(detail.children, id: \.self) {
-                        kanbanDependencyRow($0, board: detail.boardSlug, relation: "Unblocks")
+                        kanbanDependencyRow($0, detail: detail, relation: "Unblocks")
                     }
                 }
             }
         }
     }
 
-    func kanbanDependencyRow(_ id: String, board: String?, relation: String) -> some View {
-        let linked = control.globalKanbanTasks.first { $0.id == id && $0.boardSlug == board }
-        return HStack(spacing: 10) {
+    func kanbanDependencyRow(_ id: String, detail: KanbanTaskDetail, relation: String) -> some View {
+        let related = detail.linkedTasks[id]
+        let inBoard = control.kanbanTasks.first { $0.id == id && $0.boardSlug == detail.boardSlug }
+        let inAll = control.globalKanbanTasks.first { $0.id == id && $0.boardSlug == detail.boardSlug }
+        let linked = inspectedGatewayTask != nil ? inAll : inBoard ?? inAll
+        let title = related?.title ?? linked?.title ?? id
+        let status = related?.status ?? linked?.status
+        return HStack(alignment: .top, spacing: 10) {
             Text(relation)
                 .dockFont(.metadata)
                 .foregroundStyle(Color.dockMetadataText)
                 .frame(width: 78, alignment: .leading)
-            if let linked {
-                Button {
-                    selectKanbanTask(linked)
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(linked.title).lineLimit(1)
-                        Text(TaskWorkspacePresentation.title(for: KanbanBoardPresentation.lane(for: linked.status)))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    if let linked {
+                        Button(title, icon: .arrowRight) {
+                            if selectedMode == .kanban, inBoard == nil {
+                                control.requestedKanbanTask = linked
+                            } else {
+                                selectKanbanTask(linked)
+                            }
+                        }
+                        .buttonStyle(.dockLink)
+                    } else {
+                        Text(verbatim: title)
+                        kanbanCopyButton(id, help: "Copy linked task ID")
+                    }
+                    if let status {
+                        Text(KanbanInspectorPresentation.eventStatusTitle(status))
                             .foregroundStyle(Color.dockMetadataText)
                     }
-                    .dockFont(.metadata)
                 }
-                .buttonStyle(.dockLink)
-            } else {
-                Text(id)
-                    .dockFont(.compactStatus, weight: .regular, design: .monospaced)
-                    .foregroundStyle(Color.dockSecondaryText)
+                if let result = related?.result, !result.isEmpty {
+                    DisclosureGroup("Latest result") {
+                        Text(verbatim: result).textSelection(.enabled)
+                    }
+                }
             }
+            .dockFont(.metadata)
             Spacer(minLength: 0)
         }
         .dockPadding(.vertical, 6)
@@ -406,10 +582,6 @@ extension WorkspaceActivitySidebar {
     // MARK: Sessions
 
     func kanbanSession(_ id: String) -> HermesSession? { model.sessions.first { $0.id == id } }
-
-    func openKanbanSession(_ id: String) {
-        if let session = kanbanSession(id) { model.resumeSession(session) }
-    }
 
     // MARK: Menu
 
@@ -469,8 +641,8 @@ extension WorkspaceActivitySidebar {
             .disabled(pending)
         }
         Divider()
-        if let session, kanbanSession(session) != nil {
-            Button("Open chat session", icon: .chatCircle) { openKanbanSession(session) }
+        if let session, let conversation = kanbanSession(session) {
+            KanbanChatButton(title: "Open chat session", session: conversation, icon: .chatCircle)
         }
         if let path = detail.workspacePath ?? task.workspacePath {
             // A remote, SSH or cloud gateway's workspace is on another machine; copying still works.
@@ -521,28 +693,88 @@ extension WorkspaceActivitySidebar {
     }
 }
 
+/// Keeps a long brief or comment from pushing the inspector's other sections out of reach.
+struct KanbanInspectorText: View {
+    let text: String
+    let role: DockTypography.Role
+    let limit: Int
+    let disclosureTitle: String
+    var rendersMarkdown = false
+    @State private var isExpanded = false
+
+    var body: some View {
+        Group {
+            if KanbanInspectorPresentation.usesTextPreview(text, limit: limit) {
+                VStack(alignment: .leading, spacing: 5) {
+                    if !isExpanded {
+                        Text(verbatim: preview)
+                            .dockFont(role)
+                            .lineLimit(4)
+                    }
+                    DisclosureGroup(disclosureTitle, isExpanded: $isExpanded) { fullText }
+                        .dockFont(.metadata, weight: .medium)
+                }
+            } else {
+                fullText
+            }
+        }
+        .foregroundStyle(Color.dockPrimaryText)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .textSelection(.enabled)
+    }
+
+    private var preview: String {
+        let prefix = String(text.prefix(limit))
+        let value =
+            rendersMarkdown
+            ? prefix.replacingOccurrences(of: #"(?m)^#{1,6}[ \t]+"#, with: "", options: .regularExpression)
+            : prefix
+        return text.count > limit ? value.trimmingCharacters(in: .whitespacesAndNewlines) + "…" : value
+    }
+
+    @ViewBuilder
+    private var fullText: some View {
+        if rendersMarkdown {
+            MarkdownMessageView(markdown: text, bodySize: DockTypography.size(role))
+        } else {
+            Text(verbatim: text).dockFont(role)
+        }
+    }
+}
+
 /// Adds a comment to a task from the Activity tab. Hermes records it on the task thread and the
 /// worker reads it, which is how a person steers a Bot mid-task.
 struct KanbanCommentComposer: View {
+    let isAvailable: Bool
+    let isRefreshing: Bool
     let isPending: Bool
-    let submit: (String) -> Void
+    let submit: (String, @escaping () -> Void) -> Void
     @State private var text = ""
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TextField("Add a comment for the Bot…", text: $text, axis: .vertical)
-                .lineLimit(2...6)
-                .textFieldStyle(.dockGlass)
-            HStack {
-                Spacer()
-                Button(isPending ? "Sending…" : "Comment") {
-                    submit(trimmed)
-                    text = ""
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                TextField("Add a task comment…", text: $text, axis: .vertical)
+                    .lineLimit(1...5)
+                    .textFieldStyle(.dockGlass)
+                    .disabled(!isAvailable || isPending)
+                Button(isPending ? "Posting…" : "Post", icon: .paperPlaneRight) {
+                    let draft = text
+                    submit(trimmed) {
+                        if text == draft { text = "" }
+                    }
                 }
                 .buttonStyle(.dockPrimary)
-                .disabled(trimmed.isEmpty || isPending)
+                .disabled(!isAvailable || trimmed.isEmpty || isPending)
+                .accessibilityLabel(isPending ? "Posting comment" : "Post comment")
+            }
+            .dockButtonSize(.compact)
+            if !isAvailable {
+                Text(isRefreshing ? "Checking comment access…" : "Comments are unavailable on this gateway.")
+                    .dockFont(.metadata)
+                    .foregroundStyle(Color.dockSecondaryText)
             }
         }
     }

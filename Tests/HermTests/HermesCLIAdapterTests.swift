@@ -364,6 +364,23 @@ struct HermesCLIAdapterTests {
         #expect(client.commands.isEmpty)
     }
 
+    @Test func kanbanCommentPostsToTheExactBoardAndRequiresAReceipt() async throws {
+        let client = CLITestRPCClient()
+        let adapter = HermesCLIAdapter(rpc: HermesControlRPC(client: client))
+        let task = KanbanTaskIdentity(boardSlug: "client board", taskID: "t_1")
+        client.taskDetail = ["ok": true]
+        let result = try await adapter.kanbanCommentOverHTTP(task, text: "Decision recorded")
+        #expect(result.succeeded)
+        #expect(client.httpWrites.last?.method == "POST")
+        #expect(client.httpWrites.last?.path == "/api/plugins/kanban/tasks/t_1/comments?board=client%20board")
+        #expect(client.httpWrites.last?.body["body"] as? String == "Decision recorded")
+        client.taskDetail = [:]
+        await #expect(throws: HermesCLIError.self) {
+            try await adapter.kanbanCommentOverHTTP(task, text: "Another comment")
+        }
+        #expect(client.commands.isEmpty)
+    }
+
     @Test func kanbanEditReadsFullContentAndSendsOnlyChangedFields() async throws {
         let client = CLITestRPCClient()
         let adapter = HermesCLIAdapter(rpc: HermesControlRPC(client: client))

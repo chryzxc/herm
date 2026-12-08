@@ -7,6 +7,27 @@ enum DockBotRailMetrics {
     static let avatarSize: CGFloat = 38
 }
 
+/// Lets gateway groups share the menu's scroll viewport while keeping their own row order.
+struct DockGroupedProfilePicker<Content: View>: View {
+    let style: DockThemePalette
+    @ViewBuilder let content: (CGRect) -> Content
+    @State private var viewport: CGRect = .zero
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) { content(viewport) }
+                .dockPadding(6)
+        }
+        .frame(width: 300, height: 360)
+        .background(style.background)
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: {
+            viewport = $0
+        }
+    }
+}
+
 @MainActor
 struct DockProfilePickerList<Header: View, Row: View>: View {
     let bots: [BotSummary]
@@ -15,24 +36,27 @@ struct DockProfilePickerList<Header: View, Row: View>: View {
     var isRail = false
     /// A fixed row above the reorderable bots, such as "All profiles".
     var showsHeader = false
+    var containingViewport: CGRect?
     @ViewBuilder var header: () -> Header
     @ViewBuilder let row: (BotSummary) -> Row
     @GestureState private var gestureSample: DragSample?
     @State private var drag: DockProfilePickerDrag?
     @State private var scrollTarget = DockScrollTarget()
     /// The scroll view's frame and the drag pointer in the same coordinate space.
-    @State private var viewport: CGRect = .zero
+    @State private var ownViewport: CGRect = .zero
     @State private var pointer: CGPoint = .zero
     @State private var edgeScroll: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockWorkspaceScale) private var workspaceScale
+    private var viewport: CGRect { containingViewport ?? ownViewport }
 
     var body: some View {
+        let measuresViewport = containingViewport == nil
         picker
             .onGeometryChange(for: CGRect.self) {
-                $0.frame(in: .global)
+                measuresViewport ? $0.frame(in: .global) : .zero
             } action: {
-                viewport = $0
+                ownViewport = $0
             }
             .onChange(of: gestureSample) { previous, sample in
                 // SwiftUI resets gesture state on both release and cancellation.
@@ -46,7 +70,9 @@ struct DockProfilePickerList<Header: View, Row: View>: View {
 
     @ViewBuilder
     private var picker: some View {
-        if isRail {
+        if containingViewport != nil {
+            pickerRows
+        } else if isRail {
             pickerScroll
         } else {
             pickerScroll
@@ -56,24 +82,28 @@ struct DockProfilePickerList<Header: View, Row: View>: View {
     }
 
     private var pickerScroll: some View {
-        let ordered = order.ordered(bots)
-        return ScrollView(.vertical, showsIndicators: !isRail) {
-            LazyVStack(alignment: isRail ? .center : .leading, spacing: rowSpacing) {
-                if showsHeader { header() }
-                ForEach(Array(ordered.enumerated()), id: \.element.id) { index, bot in
-                    reorderableRow(bot, index: index, count: ordered.count)
-                        .modifier(
-                            LiftedRow(
-                                isLifted: drag?.id == bot.id,
-                                scales: DockMotion.isEnabled(reduceMotion: reduceMotion),
-                                offset: liftOffset(for: bot.id, at: index), style: style))
-                }
-            }
-            .dockPadding(6)
-            .frame(maxWidth: isRail ? .infinity : nil)
-            .background(
-                DockScrollViewProbe(target: scrollTarget, onAttach: clipDidAttach, onDetach: clipDidDetach))
+        ScrollView(.vertical, showsIndicators: !isRail) {
+            pickerRows
         }
+    }
+
+    private var pickerRows: some View {
+        let ordered = order.ordered(bots)
+        return LazyVStack(alignment: isRail ? .center : .leading, spacing: rowSpacing) {
+            if showsHeader { header() }
+            ForEach(Array(ordered.enumerated()), id: \.element.id) { index, bot in
+                reorderableRow(bot, index: index, count: ordered.count)
+                    .modifier(
+                        LiftedRow(
+                            isLifted: drag?.id == bot.id,
+                            scales: DockMotion.isEnabled(reduceMotion: reduceMotion),
+                            offset: liftOffset(for: bot.id, at: index), style: style))
+            }
+        }
+        .dockPadding(containingViewport == nil ? 6 : 0)
+        .frame(maxWidth: isRail ? .infinity : nil)
+        .background(
+            DockScrollViewProbe(target: scrollTarget, onAttach: clipDidAttach, onDetach: clipDidDetach))
     }
 
     @ViewBuilder
@@ -85,22 +115,30 @@ struct DockProfilePickerList<Header: View, Row: View>: View {
                 // A click selects the bot. Once the drag starts, it owns the rest of the press.
                 .highPriorityGesture(reorderGesture(for: bot.id, at: index))
                 .accessibilityAdjustableAction { adjust(bot.id, direction: $0) }
-        } else {
+        } else if count > 1 {
             HStack(spacing: 0) {
                 row(bot)
-                DockIcon(.dotsSixVertical)
-                    .dockFont(.metadata, weight: .semibold)
-                    .foregroundStyle(style.secondaryText)
-                    .frame(width: 28, height: rowHeight)
-                    .contentShape(Rectangle())
-                    .modifier(DockDragCursor(isEnabled: true, isDragging: drag?.id == bot.id))
-                    .gesture(reorderGesture(for: bot.id, at: index))
-                    .accessibilityElement()
-                    .accessibilityLabel("Reorder \(bot.name)")
-                    .accessibilityValue("\(index + 1) of \(count)")
-                    .accessibilityAdjustableAction { adjust(bot.id, direction: $0) }
-                    .help("Drag to reorder")
+                // A button gives the grip a mouse target inside the AppKit scroll host.
+                Button {
+                } label: {
+                    DockIcon(.dotsSixVertical)
+                        .dockFont(.metadata, weight: .semibold)
+                        .foregroundStyle(style.secondaryText)
+                        .frame(width: 28, height: rowHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.dockHover)
+                .modifier(DockDragCursor(isEnabled: true, isDragging: drag?.id == bot.id))
+                .highPriorityGesture(reorderGesture(for: bot.id, at: index))
+                .accessibilityElement()
+                .accessibilityRemoveTraits(.isButton)
+                .accessibilityLabel("Reorder \(bot.name)")
+                .accessibilityValue("\(index + 1) of \(count)")
+                .accessibilityAdjustableAction { adjust(bot.id, direction: $0) }
+                .help("Drag to reorder")
             }
+        } else {
+            row(bot).frame(height: rowHeight)
         }
     }
 
@@ -123,9 +161,8 @@ struct DockProfilePickerList<Header: View, Row: View>: View {
     }
 
     private func reorderGesture(for id: String, at index: Int) -> some Gesture {
-        // Distance 0 lifts the row as soon as the handle is held. Global space: the
-        // handle moves with its row, so local translation would oscillate.
-        DragGesture(minimumDistance: isRail ? 6 : 0, coordinateSpace: .global)
+        // Use global space because the handle moves with its row.
+        DragGesture(minimumDistance: 6, coordinateSpace: .global)
             .updating($gestureSample) { value, sample, _ in
                 guard !isRail || bots.count > 1 else { return }
                 sample = DragSample(
@@ -342,8 +379,11 @@ enum DockProfilePickerReorder {
 extension DockProfilePickerList where Header == EmptyView {
     init(
         bots: [BotSummary], order: DockProfilePickerOrder, style: DockThemePalette, isRail: Bool = false,
+        containingViewport: CGRect? = nil,
         @ViewBuilder row: @escaping (BotSummary) -> Row
     ) {
-        self.init(bots: bots, order: order, style: style, isRail: isRail, header: { EmptyView() }, row: row)
+        self.init(
+            bots: bots, order: order, style: style, isRail: isRail, containingViewport: containingViewport,
+            header: { EmptyView() }, row: row)
     }
 }

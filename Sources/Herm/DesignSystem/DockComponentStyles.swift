@@ -814,6 +814,7 @@ struct DockPressButtonStyle: ButtonStyle {
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dockPreservesControlSize) private var preservesControlSize
     @DockChromeTheme private var theme
     @State private var isHovering = false
 
@@ -835,7 +836,8 @@ struct DockPressButtonStyle: ButtonStyle {
             .contentShape(shape)
             .scaleEffect(
                 DockMotion.pressScale(
-                    isPressed: configuration.isPressed, isEnabled: isEnabled, reduceMotion: reduceMotion)
+                    isPressed: configuration.isPressed && !preservesControlSize,
+                    isEnabled: isEnabled, reduceMotion: reduceMotion)
             )
             .opacity(!isEnabled ? 0.42 : configuration.isPressed ? 0.86 : 1)
             .animation(reduceMotion ? nil : .dockFeedback(configuration.isPressed), value: configuration.isPressed)
@@ -885,6 +887,7 @@ struct DockHoverButtonStyle: ButtonStyle {
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dockPreservesControlSize) private var preservesControlSize
     @State private var isHovering = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -896,7 +899,8 @@ struct DockHoverButtonStyle: ButtonStyle {
             // Squash on press, spring back on release.
             .scaleEffect(
                 DockMotion.pressScale(
-                    isPressed: configuration.isPressed, isEnabled: isEnabled, reduceMotion: reduceMotion)
+                    isPressed: configuration.isPressed && !preservesControlSize,
+                    isEnabled: isEnabled, reduceMotion: reduceMotion)
             )
             .offset(
                 y: DockMotion.hoverOffset(
@@ -1139,31 +1143,31 @@ struct DockSecondaryButtonStyle: ButtonStyle {
     @Environment(\.isFocused) private var isFocused
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dockPreservesControlSize) private var preservesControlSize
     @DockChromeTheme private var theme
     @State private var isHovering = false
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = DockThemeShape(theme: theme)
         let palette = DockThemePalette(theme: theme)
+        let highlighted = isHovering && isEnabled
         configuration.label
             .foregroundStyle(configuration.role == .destructive ? Color.dockDestructive : Color.dockPrimaryText)
             .dockButtonMetrics()
             .background {
                 // Keep actions distinct without stacking native drop shadows.
                 if theme.style.material == .glass {
-                    Color.clear.dockLiquidGlass(shape, interactive: true)
+                    Color.clear.dockLiquidGlass(shape, interactive: !preservesControlSize)
                         .overlay(
                             shape.fill(
                                 Color.dockPrimaryText.opacity(
                                     !isEnabled ? 0 : configuration.isPressed ? 0.12 : isHovering ? 0.07 : 0))
                         )
                 } else {
+                    let restingFill = onWell ? palette.surface2 : Color.dockControlSurface.opacity(0.6)
+                    let hoverFill = onWell ? palette.surface : Color.dockSurface4
                     shape.fill(
-                        configuration.isPressed
-                            ? Color.dockSurface6
-                            : isHovering && isEnabled
-                                ? (onWell ? palette.surface : Color.dockSurface4)
-                                : (onWell ? palette.surface2 : Color.dockControlSurface.opacity(0.6))
+                        configuration.isPressed ? Color.dockSurface6 : highlighted ? hoverFill : restingFill
                     )
                     .overlay(
                         shape.stroke(
@@ -1183,7 +1187,8 @@ struct DockSecondaryButtonStyle: ButtonStyle {
             .opacity(isEnabled ? 1 : 0.42)
             .scaleEffect(
                 DockMotion.pressScale(
-                    isPressed: configuration.isPressed, isEnabled: isEnabled, reduceMotion: reduceMotion)
+                    isPressed: configuration.isPressed && !preservesControlSize,
+                    isEnabled: isEnabled, reduceMotion: reduceMotion)
             )
             .offset(
                 y: DockMotion.hoverOffset(
@@ -1202,7 +1207,6 @@ struct DockSecondaryButtonStyle: ButtonStyle {
 /// a clear on/off state through the label, track, and thumb position.
 struct DockToggleStyle: ToggleStyle {
     @DockChromeTheme private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
@@ -1218,7 +1222,6 @@ struct DockToggleStyle: ToggleStyle {
         }
         .buttonStyle(.dockHover)
         .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
-        .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.16), value: configuration.isOn)
     }
 }
 
@@ -1244,16 +1247,23 @@ struct DockSkinSwitch: View {
             DockSwitchThumb(position: progress, geometry: style.geometry, radius: mechanical ? 2 : style.controlRadius)
                 .fill(isOn ? palette.accent : palette.secondaryText)
                 .overlay {
-                    if mechanical {
-                        HStack(spacing: 2) {
-                            Rectangle().frame(width: 1)
-                            Rectangle().frame(width: 1)
+                    Group {
+                        if mechanical {
+                            HStack(spacing: 2) {
+                                Rectangle().frame(width: 1)
+                                Rectangle().frame(width: 1)
+                            }
+                            .foregroundStyle(isOn ? palette.onAccent : palette.background)
+                            .frame(height: 8)
+                        } else {
+                            DockIcon(.check, size: 10, color: palette.onAccent)
+                                .opacity(isOn ? 1 : 0)
                         }
-                        .foregroundStyle(palette.background).frame(height: 8)
-                        .offset(x: (progress - 0.5) * 18)
                     }
+                    .offset(x: (progress - 0.5) * 18)
                 }
         }
+        .dockToggleMotion(isOn)
         .accessibilityHidden(true)
     }
 }
@@ -1287,7 +1297,6 @@ struct DockSwitchThumb: Shape {
 /// the native macOS checkbox for every unstyled `Toggle`.
 struct DockCheckboxStyle: ToggleStyle {
     @DockChromeTheme private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -1307,6 +1316,7 @@ struct DockCheckboxStyle: ToggleStyle {
                             .accessibilityHidden(true)
                     }
                     .frame(width: 16, height: 16)
+                    .dockToggleMotion(configuration.isOn)
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
                 configuration.label
             }
@@ -1315,7 +1325,6 @@ struct DockCheckboxStyle: ToggleStyle {
         .buttonStyle(.dockHover)
         .opacity(isEnabled ? 1 : 0.4)
         .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
-        .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.12), value: configuration.isOn)
     }
 }
 
@@ -1626,7 +1635,7 @@ struct DockSidebarToggle: View {
         self.action = { isCollapsed.wrappedValue.toggle() }
     }
 
-    /// Open panels retain a selected glyph and marker even when the pointer leaves.
+    /// Open panels retain their selected glyph even when the pointer leaves.
     init(isCollapsed: Bool, edge: Edge, panel: String? = nil, action: @escaping () -> Void) {
         self.isCollapsed = isCollapsed
         self.edge = edge
@@ -1980,28 +1989,62 @@ extension DockEmptyState where Actions == EmptyView {
     }
 }
 
-/// An icon-only text action: outlined, or filled while `isProminent` (a toggle that is on).
+extension EnvironmentValues {
+    @Entry var dockPreservesControlSize = false
+}
+
+extension View {
+    /// A persistent state mark inside the control's existing footprint.
+    func dockToggleIndicator(_ isOn: Bool?, ink: Color = .dockPrimaryText) -> some View {
+        overlay(alignment: .bottom) {
+            if let isOn {
+                DockToggleIndicator(isOn: isOn, ink: ink)
+            }
+        }
+        .environment(\.dockPreservesControlSize, isOn != nil)
+    }
+}
+
+private struct DockToggleIndicator: View {
+    @Environment(\.isEnabled) private var isEnabled
+    @DockChromeTheme private var theme
+    let isOn: Bool
+    let ink: Color
+
+    var body: some View {
+        DockThemeShape(cornerRadius: 1, geometry: theme.style.geometry)
+            .fill(ink)
+            .frame(width: 9, height: 2)
+            .opacity(isOn ? (isEnabled ? 1 : 0.42) : 0)
+            .dockToggleMotion(isOn)
+            .padding(.bottom, 2)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// An icon-only action, with an optional on/off state.
 /// Square at the group's `dockButtonSize`, so it matches labeled actions in the same row.
 struct DockIconAction: View {
     let icon: Ph
     let label: String
     /// Hover text that explains the action; `label` stays the accessibility name.
     var help: String? = nil
-    var isProminent = false
+    var isOn: Bool? = nil
     var iconSize: CGFloat = 14
     let action: () -> Void
 
     var body: some View {
-        Group {
-            if isProminent {
-                Button(action: action) { DockIcon(icon, size: iconSize) }.buttonStyle(.dockPrimary)
-            } else {
-                Button(action: action) { DockIcon(icon, size: iconSize) }.buttonStyle(.dockSecondary)
-            }
+        Button(action: action) {
+            DockIcon(icon, size: iconSize)
         }
+        .buttonStyle(.dockSecondary)
         .dockIconOnlyAction()
+        .dockToggleIndicator(isOn)
         .help(help ?? label)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(isOn == true ? .isSelected : [])
+        .accessibilityValue(isOn.map { $0 ? "On" : "Off" } ?? "")
     }
 }
 
@@ -2383,21 +2426,23 @@ struct DockTabButton: View {
     var height: CGFloat = 30
     /// `.control` when the tab stands beside text buttons, so both read at one size.
     var font: DockTypography.Role = .metadata
+    var isToggle = false
     let action: () -> Void
     @DockChromeTheme private var theme
 
     var body: some View {
         DockTabSegment(
             isSelected: isSelected, showsSelectionMark: showsSelectionMark, selectionNamespace: selectionNamespace,
-            fillsWidth: fillsWidth, height: height, inset: showsSelectionMark ? 6 : 10, font: font, action: action
+            fillsWidth: fillsWidth, height: height, inset: showsSelectionMark ? 6 : 10, font: font,
+            isToggle: isToggle, action: action
         ) {
             HStack(spacing: 4) {
-                if showsSelectionMark && isSelected {
+                if showsSelectionMark && isSelected && !isToggle {
                     DockIcon(
                         .check, size: 11,
                         color: theme.style.selection == .invert ? Color.dockCanvas : Color.dockPrimaryText)
                 }
-                if let icon { DockIcon(icon, size: 13, weight: isSelected ? .fill : .regular) }
+                if let icon { DockIcon(icon, size: 13, weight: isSelected && !isToggle ? .fill : .regular) }
                 Text(title)
             }
         }
@@ -2414,18 +2459,20 @@ struct DockTabSegment<Label: View>: View {
     var height: CGFloat = 30
     var inset: CGFloat = 10
     var font: DockTypography.Role = .metadata
+    var isToggle = false
     let action: () -> Void
     @ViewBuilder let label: () -> Label
     @DockChromeTheme private var theme
 
     var body: some View {
         let style = theme.style
+        let selected = isSelected && !isToggle
         let shape = DockThemeShape(theme: theme, delta: -1)
         Button(action: action) {
             label()
-                .dockFont(font, weight: isSelected ? .medium : .regular)
+                .dockFont(font, weight: selected ? .medium : .regular)
                 .foregroundStyle(
-                    isSelected
+                    selected
                         ? (style.selection == .invert ? Color.dockCanvas : Color.dockPrimaryText)
                         : Color.dockSecondaryText
                 )
@@ -2434,7 +2481,7 @@ struct DockTabSegment<Label: View>: View {
                 .frame(height: height)
                 .contentShape(Rectangle())
                 .dockSelectionBackground(
-                    shape, active: isSelected,
+                    shape, active: selected,
                     fill: style.material == .glass
                         ? (colorScheme == .light ? Color.white.opacity(0.9) : Color.dockPrimaryText.opacity(0.14))
                         : style.emphasizesOutlines ? DockThemePalette(theme: theme).selectedFill : Color.dockSurface4,
@@ -2442,36 +2489,15 @@ struct DockTabSegment<Label: View>: View {
                 )
                 .overlay(
                     shape.stroke(
-                        isSelected && style.material != .glass && !style.emphasizesOutlines
+                        selected && style.material != .glass && !style.emphasizesOutlines
                             && (showsSelectionMark || style.outlineWidth > 1) ? Color.dockBorderStrong : .clear,
-                        lineWidth: style.outlineWidth))
+                        lineWidth: style.outlineWidth)
+                )
         }
         .buttonStyle(.dockHover)
-        .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.18), value: isSelected)
+        .dockToggleIndicator(isToggle ? isSelected : nil)
+        .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.18), value: selected)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-/// Bots / Sessions tabs shown above the search field on both chat lists.
-struct DockChatsScopeSwitch: View {
-    @Namespace private var selectionNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let showsBots: Bool
-    let onShowSessions: () -> Void
-    let onShowBots: () -> Void
-
-    var body: some View {
-        HStack(spacing: 2) {
-            DockTabButton(
-                title: "Bots", isSelected: showsBots, selectionNamespace: selectionNamespace, fillsWidth: true,
-                height: 24, action: onShowBots)
-            DockTabButton(
-                title: "Sessions", isSelected: !showsBots, selectionNamespace: selectionNamespace, fillsWidth: true,
-                height: 24, action: onShowSessions)
-        }
-        .dockTabTrack()
-        .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.22), value: showsBots)
-        .help("Switch between sessions and each bot's main chat")
     }
 }
 

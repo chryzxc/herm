@@ -134,7 +134,7 @@ and material while applying the same hierarchy and spacing relationships.
 
 ### Skin refinement
 
-Shared action faces follow each skin’s material. Terminal uses a phosphor key, High Contrast and
+Shared action faces follow each skin’s material. Phosphor uses a green key, High Contrast and
 E-Ink print primary actions in reverse, Swiss and Capiz underline them, and Notebook uses a
 marker stroke. Mechanical keys expose a bottom lip that recedes on press. Switches on instrument
 skins slide a ridged thumb along a narrow slot. Canopy curves two opposing corners, Capiz clips
@@ -195,7 +195,7 @@ Live work and answer-needed indicators use the shared blue working tone across t
 Skin interaction is separate from semantic color. Glass uses neutral gray actions and
 selection. Clean uses neutral graphite actions, selection, and hover; project badges use stable
 identity colors from the shared palette, as do project folders and configuration inventory marks. Character skins keep their authored interaction hue, such
-as Dusk lavender, Terminal green, Classic brass, and Warm Light brown. Cool Blue
+as Dusk lavender, Phosphor green, Terminal mint, Classic brass, and Warm Light brown. Cool Blue
 may use blue because it is that skin's identity. Never assign blue globally to
 primary or secondary controls. Theme surfaces and selection live in `DockTheme.swift`;
 shared components inherit them. `make color-contract`, included in `make check`,
@@ -409,7 +409,8 @@ loading indicator and fade between confirmed and pending text. `DockLoadingIndic
 uses a two-by-two mosaic in the active skin's accent or the enclosing status tone.
 Core Animation lifts and brightens each tile in clockwise order. Reduce Motion
 and motion-free skins show all four tiles at rest. Native layer loops
-centrally honor Reduce Motion, motion-free skins, and host visibility, and release
+centrally honor Reduce Motion and host visibility. Shared effects also honor still
+skins, while Bot status artwork does not. Native loops release
 animations on dismantle. No extra continuous animation clock is introduced.
 Visible animations keep their cadence during direct scrolling, momentum, and when another app has focus. App activation does not gate motion. Hidden surfaces may stop scheduling presentation work without changing the underlying agent state.
 Reduce Motion and motion-free skins suppress shared motion, including press
@@ -679,6 +680,9 @@ of parent view rendering and transcript deltas. Publish only changed aggregates.
 Composite the loading mark in its own layer, and skip session
 polls while the workspace is hidden or disconnected; do not refresh immediately
 on every navigation remount.
+The Bots icon uses the same compact overlay. Show a running mark or a higher-priority
+needs-attention mark, with an independent unread count. Combine Bot and group
+states from the connected gateway caches without polling from the rail.
 Pinned GitHub, Tasks, and Kanban icons reuse their existing data feeds. GitHub
 counts changed pull requests until opened. Tasks shows an amber Needs you dot,
 and Kanban shows a static blue dot while tasks are running. These badges start
@@ -727,6 +731,14 @@ will appear or what to do next.
 - Menu toggle labels use the normal leading row inset, with a visible checked
   or unchecked box at the trailing edge. Do not reserve a blank leading gutter
   for an invisible checkmark.
+- Action buttons for on/off modes keep their size during presses and state
+  changes. The shared marker fades in at the bottom of the existing control
+  footprint and stays visible while on. Expand, collapse, panel visibility, and
+  popover controls use their own glyph or action label for state. Switches use thumb
+  position and a check or mechanical ridges.
+  Checkboxes retain their checkmark reveal. Use `DockMotion` for these state
+  changes so Reduce Motion and motion-free skins show the settled state
+  immediately. Disabled controls dim their existing state cues.
 - Secondary and compact action outlines remain visible in every skin,
   including Glass and open chrome. Keep disabled outlines and labels visible
   with reduced emphasis. Text labels use at least 12pt; pending feedback stays
@@ -795,8 +807,10 @@ Hermes mirrors the Hermes desktop: GitHub Default neutrals, Nous blue, 4pt
 square controls, and its etched filler art as a whisper backdrop
 (`backdrop: .etching`, inverted in light); Ares uses oxblood and bronze;
 Monochrome is a graphite ledger; Cool Blue is a steel blueprint; Warm Light
-is cream stationery. Cartoon uses inked stickers; Terminal uses phosphor
-scanlines; Brutalist uses a dotted print grid; Origami uses folded ivory;
+is cream stationery. Cartoon uses inked stickers; Phosphor uses green
+scanlines; Terminal uses a near-black shell canvas, cool off-white text, thin dividers, and mint selection bars.
+Existing selections of the original Terminal skin resolve to Phosphor.
+Brutalist uses a dotted print grid; Origami uses folded ivory;
 Dusk uses plum and lavender; Retro uses silver desktop bevels. E-Ink is
 high-contrast print; Swiss is an open red-accent editorial layout; Clay is
 soft terracotta; Pixel is an indigo arcade; Notebook is ruled cream paper;
@@ -910,21 +924,34 @@ title row, `Color.dockSidebar`) around one rounded content card painted with
 
 #### Chats sidebar gateway scope
 
-Keep the Bots and Sessions switch at the top. With multiple gateways, put the
-same labeled gateway control and clear action directly below it on both tabs,
-outside the scroll view. The Sessions bot picker comes next, then full-width
+With multiple gateways, the first slot of the Chats bot rail is a gateway menu
+with the current scope icon above a small All caption. It offers All gateways
+and individual gateways. With one gateway, the All bots control shows only
+the small All text. The avatar rows below
+follow the scope and keep each gateway’s saved bot order. When the rail is off,
+and on the Bots page, put the shared neutral gateway chip and clear action
+at the top of the sidebar, outside the scroll view. Reserve the
+label width and clear action slot across selections so the controls and list
+below stay aligned. The clear action is shown only when filtered. The Chats
+bot picker comes next, then full-width
 search and compose. The picker lists only bots on the chosen gateway and offers
-All bots within that gateway. In All gateways, it lists all visible bots grouped
-by gateway. Picking a bot also selects its owning gateway. The optional avatar rail remains
-available on the primary gateway. Selecting a gateway filters the lists without
+All bots within that gateway. The All bots label stacks up to three actual
+avatars from the current scope, with one per gateway before repeating a gateway.
+Each foreground avatar cuts out the layer behind it so faces never bleed through one another.
+It keeps the same footprint as a single avatar. In All gateways, it lists all visible bots grouped
+by gateway. Picking a bot also selects its owning gateway. Selecting a gateway filters the lists without
 changing the active chat, open tabs or inspector. Show gateway badges in the
 combined list and omit them in a single-gateway filter. Compose asks for a
 destination in All gateways and uses the selected remote bot when scoped to one.
+Kanban worker transcripts are excluded from the Chats list, search, and unread inventory.
 Refresh stays with the section actions. The inline notice and connection popover
 offer Reconnect when a gateway is unavailable.
-Keep Unread, Needs you, Running
-and Archived in the existing section order and disclose unavailable remote
-status rather than displaying a misleading zero. Pinned messages appear directly
+Keep Unread, Needs you, Running and Archived in the existing section order.
+They follow the selected gateway filter. Needs you shows open approvals and questions
+and sessions the gateway reports as waiting for input. A waiting session still belongs
+in the list when the type of input is unknown. Resolved prompts clear after the next live read.
+Disclose unavailable sources rather
+than displaying a misleading zero. Read actions affect only the visible gateway scope. Pinned messages appear directly
 under Pinned alongside pinned conversations. Each bookmark row shows its
 conversation and, in the combined view, its gateway. The section count includes
 both kinds of pins. Selecting a bookmark jumps to its original transcript row.
@@ -958,8 +985,9 @@ New Git revisions and terminal verification events recheck test evidence without
   show the Activity pulse icon and keep the shortcut available.
 - With default item settings, the visible bar shows the attention count and the trailing Activity button.
   The optional Tasks summary is on by default and shows read-only Needs you and To plan counts
-  when those reads are available. Source counts belong to the local gateway and share
-  the Tasks cache. The visible summary refreshes automatically every five minutes.
+  when those reads are available. Needs you adds fresh counts across connected
+  gateways. To plan stays with the Mac’s task sources. Both reuse the Tasks cache.
+  The visible summary refreshes automatically every five minutes.
   Needs attention has a dedicated preview of approvals, questions, blocked cards, failures, and
   failing checks on the user's pull requests. The Activity snapshot uses the same attention inventory.
   Queued Bot work does not count as running.
@@ -1396,10 +1424,18 @@ as those reads finish. The normal notch preview becomes available at that point.
 Visible notch Bot status animations continue during workspace scrolling and when Herm is not the active app.
 The native notch window fits the opening or closing shell in a single resize.
 The shell animates inside that frame, and task rows update as their sources change.
+Every connected gateway contributes live work and decisions. In a multi-gateway
+workspace, show the owning gateway in a small, single-line pill beside task titles
+in the notch and Activity previews. Give the text 6pt horizontal and 2pt vertical
+insets without widening the compact badge. Truncate long names and keep the full name
+available to assistive tools and on hover. Keep the original gateway when opening,
+previewing, replying, or answering.
+Stale work is never counted as live. Peer workflow reads share the existing
+notch timer, one peer per tick, while chat activity follows lifecycle events.
 Clearing a completion updates its status immediately. The task list refreshes
 after the shell settles.
 Core Animation composites the reach, shake, and hop around the face's own
-expression updates. Reduce Motion and motion-free skins show the resting pose.
+expression updates. Reduce Motion shows the resting pose in every skin.
 Local delivery questions refresh on inbox changes, with a minute-scale recovery
 check. The background Bot roster backs off to a minute while the notch is idle.
 
@@ -2425,6 +2461,10 @@ avatar and Bot name in `.dockPill(compact:)`) before the source and repository
 identity. Opening a row switches to its owning profile and keeps the merged
 scope. Picking a single Bot leaves the merged scope.
 
+In All gateways, the picker uses the same drag handles and saved order as
+the single-gateway picker. Reordering stays within each gateway group. The
+All bots choice and gateway headings stay in place.
+
 Holding a dragged row in the picker's top or bottom edge band scrolls the
 picker through rows it has not shown yet, and the row's slot follows that
 scroll, so the last Bot reaches the first slot in one continuous drag. The
@@ -2611,6 +2651,12 @@ opens at the top when the category changes.
   sign-in for password providers and older runtimes. Cloud uses portal sign-in,
   organization selection, agent discovery, and a separate per-agent session.
   SSH reuses Desktop's ownership-checked lifecycle for Linux, macOS, and Windows.
+  On quit, stop only the Local backend owned by Herm. Disconnect client
+  transports, including SSH tunnels, without stopping remote backends.
+  Reattach over SSH using the token served by the running Hermes Agent.
+  Match the token fingerprint and confirm the authenticated ownership proof
+  before adopting it. Keep the token in memory, never in Keychain. A failed
+  proof leaves the running backend untouched and shows the connection issue.
   Test both HTTP and WebSocket access without changing the active backend.
   Save applies after restart; Save and restart Herm requires confirmation
   because draft text and the current session view are cleared. Startup remote
@@ -2855,7 +2901,8 @@ gateway. Files appears after the gateway confirms access to the session folder. 
 the gateway issues a host-terminal ticket. The shell opens only when selected
 and accepts input after the gateway confirms the working directory. Switching
 tabs or hiding the inspector leaves the shell running. Each terminal tab owns
-its own shell, and closing the tab ends that shell. Timeline and Artifacts use session data and stay available independently. If a selected
+its own shell, and closing the tab ends that shell. Timeline and Artifacts use session data and stay available independently. Timeline follows the inspector's
+visibility for every gateway and does not depend on local server discovery. If a selected
 tab becomes unavailable, show Timeline without bringing in data from another
 gateway.
 
@@ -3374,6 +3421,9 @@ same gateway pill as Chats. **Delete task** also works directly from the card
 menu when that board supports deletion. Confirmation stays bound to the card's
 original gateway and board. Opening a card selects its gateway and board before
 loading details. Other mutations are available in the gateway's own board.
+The release check uses the latest status-changing event. Worker telemetry can follow
+a block and does not change whether the task was parked.
+**Open chat** brings the linked conversation forward on the task’s gateway.
 **Edit task** is visible in the Kanban inspector and in the card’s More and
 context menus. A `DockModal` loads the full Hermes title, description, and
 integer priority before enabling edits. Save sends only changed fields on the
@@ -3418,9 +3468,9 @@ collapsed from its header's left caret; the collapsed rail uses a right caret to
 title, priority/assignee, model metadata, summary/current step, and relative
 activity. Selecting a card opens the existing detail inspector. Details, Done,
 Block, Unblock, and Archive are progressive actions in More and the native
-context menu. Send to chat offers a new conversation or the shared Bot chat
-picker, and stages the card’s context without submitting a prompt. In All,
-the context names the source gateway and uses the task’s original ID. The More control stays visible at rest, and Details always opens
+context menu. Send to chat offers a new conversation or a Bot on the card’s
+gateway. It stages the original task ID, board, and gateway as a reference so
+the conversation can read the current Kanban record when the user sends the message. The More control stays visible at rest, and Details always opens
 the available board summary even when CLI detail enrichment is unavailable. Health diagnostics stay behind a compact disclosure above the
 board. Card mutations go through the existing model and verified Hermes routes.
 The card's More menu and inspector include **Delete task…** on a known board.
@@ -3439,7 +3489,31 @@ inspector opens at about 420pt in wide Tasks and Kanban layouts, with an adjusta
 divider and a 360pt minimum when split. Narrow windows show the inspector in place
 of the list or board. Disclosure headers toggle across the full row, including
 their labels. The inspector is a flat contextual surface with Overview and Activity tabs for task
-content, metadata, attachments, current state, and run history. Overview puts the task description before technical facts. Long blocker explanations keep a readable preview and disclose the original text. Activity leads its history with run outcomes and recorded dates; the dated event timeline opens separately. Empty attachments do not occupy space.
+content, metadata, attachments, current state, and run history. Overview puts the task description before technical facts. Long blocker explanations keep a readable preview and disclose the original text. Activity opens the dated event timeline above the run history. Blocked cards link there directly from Overview. The inspector reads details from the card’s own board and shows an unavailable state when it only has the board summary. Empty attachments do not occupy space.
+
+Use a shared segmented track for Overview and Activity. Overview groups the
+recorded reason and recovery actions in one inset. Long descriptions open
+from a short preview so task details stay in reach. Activity keeps the blocker
+and comment thread above separate disclosures for task context, events and
+runs. Long comments expand in place, and timeline rows pair a small semantic
+icon with a compact date and the full timestamp on hover. Activity distinguishes
+missing history from a confirmed empty timeline,
+and makes clear that chat messages are not copied into Kanban. The comment
+composer stays visible and preserves its draft until Hermes confirms the write.
+Comments are scoped to the displayed gateway and board and never requeue the task.
+Comments are separate from the event feed so worker events do not bury a reply.
+The event feed shows recorded status changes, reasons, and run references.
+Overview and Activity surface card diagnostics from Hermes. Show the linked cards'
+titles, statuses, and available downstream results even outside the filtered list.
+Use the current attempt's timestamp, heartbeat, and task retry details when Hermes
+reports them. Use the board-scoped attachment list supplied with the card detail.
+
+Triage and Todo put preparation actions together in Overview. Edit instructions
+or change the Bot before choosing **Move to Ready**. Blocked cards place the
+same preparation actions beside their explanation, with **Retry task** as a
+separate action that does not fix the blocker. Triage labels a historical
+blocker as previous and explains when Hermes recorded a loop. Todo surfaces the
+last prerequisite hold when it caused the regression. Parked tasks retain their Start flow.
 
 In Review and Done, Overview puts **Handoff** before the task actions and
 description. Use one quiet inset for the current run's report, submitted
@@ -3491,13 +3565,14 @@ Needs you, a gateway menu for To plan, and projects grouped under their
 owning gateways. Project folders use the same identity colors and open-task
 counts as the single-gateway rail. Each gateway shows projects with open work
 first and folds its quiet projects independently. The same choices are in the
-compact scope menu. Selecting a project filters tasks by both project and
-gateway without leaving All gateways. Opening a task uses the shared Kanban
+compact scope menu. Selecting a gateway heading filters the list to that
+gateway while the page picker stays on All gateways. Selecting a project
+filters by both project and gateway. Opening a task uses the shared Kanban
 inspector without changing the selected gateway. The Owner control uses the
 shared Bot picker, scoped to the task's gateway. The Current work row menu
 offers the same moves as the inspector, including Move to Ready when available.
 New task uses the shared composer. In All tasks and Needs you it asks which
-gateway to use, and in a project it uses the project's gateway. Task rows show
+gateway to use, and in a gateway or project scope it uses that gateway. Task rows show
 their gateway pill when multiple gateways are available. To plan and Sources
 remain local-only.
 
@@ -3527,7 +3602,7 @@ action is **New task**.
 
 All tasks and project scopes offer a Plan outline / Current work switch. Current work uses a continuous list with collapsible status headings and matching counts rather than separate cards. A single Task / Owner / Updated header aligns the wide list. Omit the Updated column if the scope has no reported update timestamps. At narrow widths, owner and any timestamp sit below the title and update summary. Show reported activity beneath the task title, with no placeholder when nothing was reported. IDs remain searchable and available in the tooltip and Copy task ID menu action. Done starts collapsed alongside open work in an unfiltered list, unless the person has already opened it. Both presentations use the same scoped tasks and inspector. Needs you separates blockers from reviews; To plan keeps its reason filters in a compact menu.
 
-The Plan outline / Current work switch stays at the leading edge of the same centered reading column in both views, with the same top inset. Current work adds search and filter on the right, or below the switch when space is tight. An empty filtered result offers Clear filters. Local pins store only the criteria, reusable in the current scope; counts reflect matching rows. Clear resets the view without removing a pin. Needs you uses theme-aware cards with status icons and an explicit detail action.
+The Plan outline / Current work switch stays at the leading edge of the same centered reading column in both views, with the same top inset. Current work adds search and filter on the right, or below the switch when space is tight. The Filter menu can sort each status group by creation date. Tasks without a reported creation date appear last in either direction. An empty filtered result offers Clear filters. Local pins store the criteria and sort order for reuse in the current scope. Counts reflect matching rows. Clear resets the view without removing a pin. Needs you uses theme-aware cards with status icons and an explicit detail action.
 
 Current work status headings use compact lane pills and keep their counts
 separate. A Bot owner is named with its avatar first in both the list and the
@@ -3675,8 +3750,8 @@ The header pairs **Sources** and **New task** at the compact button height.
 The icon-only **Sources** button shows five compact, workspace-scaled provider marks.
 Unconfigured or inactive marks are desaturated and dimmed without disabling
 the button. Refresh remains a quiet icon-only action. A warning dot marks
-source read problems. The popover has
-one local switch on the GitHub row, on by default and kept per gateway. The row
+source read problems. The popover uses 24pt inline buttons and compact provider labels.
+The GitHub switch is on by default and kept per gateway. The row
 names the source, so the switch has an accessibility label but no separate
 visible label, leaving room for account details. Refresh is available while GitHub is on;
 it is disabled while loading and becomes Retry beside a failure. Jira Cloud,
@@ -3696,7 +3771,7 @@ the secure token form only.
 Credentials are validated by a read before saving to this Mac's Keychain,
 scoped to the gateway and profile, and never travel through Hermes. Refreshing
 does not open a system password prompt. If access is blocked, the affected
-source offers **Allow Keychain access** to retry with macOS authorization. Sources
+source offers **Unlock token** to retry with macOS Keychain authorization. Sources
 fetch incomplete work assigned to the account on entry, at
 five-minute intervals while visible, and on refresh. Each source retains the
 last successful read on failure and reports source health separately. Suggestion
@@ -3749,12 +3824,6 @@ Sessions. Its menu shows All gateways and the individual gateways, with a check
 on the current scope. Selecting a bot opens its owning gateway. Folder and group-chat editing targets the selected
 gateway and does not move records between gateways.
 
-The expanded Bots management page uses one card grid across enabled gateways,
-with the same gateway filter beside search and a gateway pill on each card in
-All gateways. Chat, edit, and delete follow the card's owner. New Bot and Generate
-Avatars ask for an owner when viewing all gateways. Refresh covers the visible
-scope, and an offline gateway does not hide the other rosters.
-
 New Group Chat lists members under their gateway names and labels the room
 owner. Mixed groups include a bot on the owner gateway. Check the owner and
 each remote bot’s RoomLink capabilities before creating the room. Keep the draft
@@ -3774,7 +3843,8 @@ mode on, or a group room. It has no session sections and no inspector. The list
 mounts rows on demand and observes room list and preview changes. A group room
 mounts message rows as they approach the viewport. Windows reading the same
 room share its thread index. The last visible reader releases the loaded history,
-thread projections and image previews.
+thread projections and image previews. Bot rows show “No message yet” in the
+usual preview line when the main chat has no message preview.
 Opening a bot with no canonical conversation creates its hidden Bot Chat on its
 own gateway so the user can send the first message from the ordinary composer.
 No greeting is sent on open. A failed open of a known conversation remains a
@@ -3801,7 +3871,7 @@ fail, Create retries just them. A created profile whose role could not be confir
 keeps the form open and retries only the role. An unconfirmed creation admission
 cannot be submitted again from that draft; the user checks the roster first.
 Create opens the new bot's main chat; Cancel, Escape, or
-opening any row closes the form. The roster's New Bot modal uses the same
+opening any row closes the form. The onboarding New Bot modal uses the same
 fields in a scrolling body capped at 400pt so the header and footer never clip. Group rooms share the
 list with bots and keep the group row (member avatars, unread, approval and
 working marks, the more-actions menu); the whole list sorts by last activity,
@@ -3859,35 +3929,22 @@ workers, so main-chat work never appears there. Main chats themselves are
 hidden from Chats Recents, Chats search, and the rail Chats badge; they open
 only from the Bots page.
 
-The side rail's Bots destination hosts the roster manager, separate from the Bots conversation page. Its chat actions open
-the Bots page on that bot. The roster uses a responsive adaptive grid for profiles; routines are managed in Automation.
-The grid uses one column below 600pt, two columns
-from 600pt, and three columns from 900pt, with flexible cards filling the
-workspace width. Cards keep identity and live presence first, a bounded
-latest-activity preview second, and relative activity time plus provider/model
-metadata at the footer. Model and reasoning details use plain neutral text; provider
-and fallback configuration are available in the model tooltip. Capability counts
-occupy a stable secondary line. Selected profiles use an accent outline and a
-Selected badge, distinct from live Working status, without tinting the whole card.
-The More menu stays visible at rest and accessible by keyboard. New Bot is the
-primary header action; avatar generation is secondary.
-In the profile editor, model card rows keep 10pt of vertical padding around the
-complete row, including actions, clear of borders and dividers.
-Search, activity, and visibility filters share a
-responsive toolbar that wraps at narrower widths. The full card opens the
-canonical Bot Chat; profile editing, duplication, activity history, and
-hide/unhide remain in More and the native context menu. Delete Bot… is a
-destructive, capability-gated action in both menus, with explicit confirmation
-listing the profile data and active sessions affected. The default profile is
-protected. Pending deletion uses the existing More slot; failures show a safe
-diagnostic and the roster refreshes from Hermes. Focus and hover use one
-quiet surface treatment, and the 44pt More target does not change card layout.
-This page uses the global Herm tokens and is independent of the sidebar brand-concept preference.
+The side rail’s Bots shortcut opens the bot chats page. The vertical ellipsis
+and right-click open the same bot row menu. Conversation and folder actions
+appear alongside **Edit Profile…** and, for non-default profiles, **Delete Bot…**.
+Edit opens the shared profile editor.
+Delete requires verified Hermes profile-deletion support. Confirmation names
+the bot, its gateway, and the profile data and active sessions affected.
+Failures show a safe diagnostic and the list reconciles against Hermes.
+Both actions follow the row’s owning gateway, including when two bots share
+a profile ID. Manage routines in Automation.
 
-On a bot's main chat, the toolbar ⋯ menu starts with Bot settings. It opens the roster's profile editor as a tab (the same component,
-without modal chrome), with Save Changes in a footer bar that reloads the
-profile after saving. The editor fills the available tab height, with its form
-scrolling above the compact footer; the modal retains its bounded form height.
+On a bot's main chat, the toolbar ⋯ menu starts with Bot settings. It opens
+the shared profile editor as a tab, with Save Changes in a footer bar that
+reloads the profile after saving. The editor fills the available tab height,
+with its form scrolling above the compact footer. The modal keeps a bounded
+form height. The model card rows keep 10pt of vertical padding around the
+complete row, including actions, clear of borders and dividers.
 
 In conversations, the author header beside a bot reply uses a 32pt avatar (group
 rooms too) and the Bots toolbar identity a 30pt one. Main bot chat toolbar avatars
@@ -3951,10 +4008,35 @@ so dismissing and reopening the popover restores the note. A successful send cle
 submitted note and closes the popover, including when a command returns output.
 On failure it remains open with the note and an error so the user can retry.
 
-**Herm Faces.** Bots without uploaded art draw a seeded face (`HermFace.swift`)
-in a 100-unit box: one of five bodies, ten hue palettes, four eye styles and a
-±7° lean, all from the profile ID. Live full-color faces use an approved fill
-from the seeded face palette, stable by ID and shared with Office. Each `BotMood` maps to something Hermes or
+**Herm Faces.** The vertical ellipsis beside Bots search opens Generate Herm Faces
+for the gateway shown in the menu. Live Herm Faces without a saved accessory choice
+show an accessory seeded by profile ID immediately, without regenerating the image
+or writing profile metadata on startup. Include Accessories starts checked and uses
+each bot’s saved accessory in the generated PNG. For bots without a saved choice,
+generation assigns an accessory seeded by profile ID and saves it to the profile.
+An explicit None stays plain. Turning Include Accessories off generates a base
+face and hides accessories on the affected live faces. Generating with it on
+restores the saved choices. Both generated
+variants are recognized as live Herm Faces. Fill Missing saves avatars for bots
+without one. Regenerate All confirms before replacing all avatars, including uploads.
+The ellipsis shows progress while the operation runs. Bots without uploaded art draw a seeded face (`HermFace.swift`)
+in a 100-unit box. The profile ID picks one of six rounded silhouettes, ten hue
+palettes, four eye styles, and a resting lean. In Edit Profile, the Herm Face
+accessory picker previews None, Beret, Round glasses, Bow tie, Headphones,
+Beanie, Sunglasses, or Scarf. Adding choices does not change seeded defaults.
+Save Changes stores the choice in the profile’s roster metadata. The Name field
+sets the display name in Herm without changing the Hermes profile ID or existing
+chats. The centered avatar and accessory preview is the first control in Identity.
+Typing a name reshapes the live Herm Face preview. Saving uses the same seed in
+the conversation list and notch. Clearing the field restores the Hermes name and
+original face seed. A custom
+image keeps its existing artwork and hides the Herm Face accessory picker.
+Live faces squash and stretch at the base, and accessories follow with a
+smaller, slightly delayed movement. The preview crossfades and scales when its
+choice changes. Reduce Motion suppresses both effects. Office uses the same
+body silhouette and palette. Live full-color faces use an approved fill
+from the seeded face palette. The notch status and preview resolve the same gateway-owned
+bot and avatar bytes as the conversation list. Each `BotMood` maps to something Hermes or
 Herm actually knows: tool (busy or `working`), clarify (`waiting`), queued,
 done, failed, stopped (canceled), voice listening/thinking/replying, sleepy
 (hidden) and happy (hover). Live session asks override the busy face through
@@ -3966,10 +4048,11 @@ outcomes. Badge glyphs drop below 24pt. Live face canvases observe the shared th
 gallery faces retain their explicit preview skin. Skins set the tone (hue; gray on E-Ink
 and Monochrome; accent on Terminal and HUD) and ink outlines (Cartoon,
 Brutalist, E-Ink). Gloss (sheen, rim light, highlight, sparkle) is drawn
-only on Glass and Clay; every other skin, and the saved PNG, is matte. Only moving states run a clock, gated by Reduce Motion,
-`animates`, and app focus. The PNG saved to Hermes is the still, skin-neutral
-idle face; Regenerate All re-renders it for every Bot. Glossy Herm faces saved by older builds are recognized alongside the matte
-PNG. The legacy blob renderer stays only to recognize older saves. Group chat stacks place faces
+only on Glass and Clay; every other skin, and the saved PNG, is matte. Only moving states run a clock. Bot status
+motion works in every skin and pauses under Reduce Motion, when hidden, or
+while resizing. The PNG saved to Hermes is the still, skin-neutral
+idle face. Regenerate All re-renders it for every Bot. Herm recognizes earlier
+matte and glossy saves and draws them live in the current style. The legacy blob renderer stays only to recognize older saves. Group chat stacks place faces
 side by side with no cut-out border.
 While members reply, the group transcript ends with one reply stage (`GroupReplyStage`) rather than a
 row per member: 28pt live faces side by side (up to four, then a `+N` chip) that think, use a tool,
@@ -4008,7 +4091,7 @@ faces wave in turn and each handle is a chip that starts a mention. A member rep
 its room is not on screen in an active Herm posts a notification titled "Name in Room" with the
 member's face attached; clicking it opens the room at that message. All motion follows
 `DockMotion.isEnabled`; under Reduce Motion faces hold still and rows appear without movement.
-Group chat action errors use toast notifications without an inline error row above the composer. The group composer reuses the main chat composer chrome (`composerCard`, `composerTray`, `composerColumn`, `ComposerFolderBarSlot`, `ComposerControlLabel`, `ComposerSubmitLabel`), so its input sits at the same position and size as a session composer. When `groups.capabilities` lists `groups.attachment.upload`, the **+** popover adds Files and Images, and files dropped or pasted onto the editor upload through the same `ComposerInputEditor(onDropFiles:)` path as sessions; uploaded files show as removable chips above the controls (Send waits for uploads), and sent messages use the main chat's user-message chrome (`UserMessageImages`, `UserMessageAttachmentRow`, `.userMessageBubble()`): images read back with `groups.attachment.download` sit above the bubble and open the image preview, other files (and images Hermes refuses) are named rows inside it, and a timestamp and copy action sit underneath. Group actions (thread, Edit Group…, Disband…) sit at the trailing edge of the toolbar, including in a tab column where the tab row carries them. Edit Group renames the room in place and edits members with the New Group Chat checklist (`GroupMemberPicker`); Hermes fixes a room's members at creation, so a changed roster says so and creates a new group (the old one and its history stay). Groups with bots from another Mac keep their members read-only. A group chat opened from Bots accepts a dropped session like any chat: the room becomes the first column's tab and the session opens as a tab or new column beside it. Bot, group and session rows in the sidebar take their insets and gaps from `DockSidebarListMetrics`, so the Bots list spaces rows exactly like Recents, including the shared `titleToPreview` gap between a row title and its last message. The Bots | Sessions switch is a full-width tab track (`DockChatsScopeSwitch`) at the top of each list: above the bot picker in Sessions, above the search field in Bots, not in the title strip. In Sessions, New chat is an icon button (tooltip "New chat") to the right of the search field, mirroring the Bots + menu.
+Group chat action errors use toast notifications without an inline error row above the composer. The group composer reuses the main chat composer chrome (`composerCard`, `composerTray`, `composerColumn`, `ComposerFolderBarSlot`, `ComposerControlLabel`, `ComposerSubmitLabel`), so its input sits at the same position and size as a session composer. When `groups.capabilities` lists `groups.attachment.upload`, the **+** popover adds Files and Images, and files dropped or pasted onto the editor upload through the same `ComposerInputEditor(onDropFiles:)` path as sessions; uploaded files show as removable chips above the controls (Send waits for uploads), and sent messages use the main chat's user-message chrome (`UserMessageImages`, `UserMessageAttachmentRow`, `.userMessageBubble()`): images read back with `groups.attachment.download` sit above the bubble and open the image preview, other files (and images Hermes refuses) are named rows inside it, and a timestamp and copy action sit underneath. Group actions (thread, Edit Group…, Disband…) sit at the trailing edge of the toolbar, including in a tab column where the tab row carries them. Edit Group renames the room in place and edits members with the New Group Chat checklist (`GroupMemberPicker`); Hermes fixes a room's members at creation, so a changed roster says so and creates a new group (the old one and its history stay). Groups with bots from another Mac keep their members read-only. A group chat opened from Bots accepts a dropped session like any chat: the room becomes the first column's tab and the session opens as a tab or new column beside it. Bot, group and session rows in the sidebar take their insets and gaps from `DockSidebarListMetrics`, so the Bots list spaces rows exactly like Recents, including the shared `titleToPreview` gap between a row title and its last message. In Sessions, New chat is an icon button (tooltip "New chat") to the right of the search field, mirroring the Bots + menu.
 
 The group composer's Files action is labeled **Attach File**. Pasting a file when the gateway lacks attachment support reports an error without changing the draft.
 
@@ -4030,6 +4113,10 @@ or bottom of the avatar list during a drag to reach offscreen bots.
 New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
+
+Terminal uses the single-rule composer and places a `>_` shell prompt mark in
+the existing editor gutter. The mint mark brightens when the editor has keyboard
+focus. The text inset, caret, and composer footprint stay in place.
 
 Markdown links to absolute file paths show the destination’s file-type icon
 beside the author’s label. Clicking opens the file in the owning chat’s inspector.
@@ -4661,8 +4748,8 @@ including Reduce Motion support.
 The running indicator uses the responding Bot's stored avatar or generated
 face, falling back to the session profile and selected Bot for ordinary chats.
 The work ring around a Herm face spins independently of the avatar's pose.
-Reduce Motion and motion-free themes keep the ring visible but still.
-Between activity changes the avatar leans into a short hop as three diamond tiles light from left to right beneath it. Core Animation drives the transform and tiles inside the indicator's fixed footprint. An activity change shows the corresponding glyph while the avatar reacts. Reduce Motion and motion-free themes keep the avatar still and hide the tiles.
+Reduce Motion keeps the ring visible but still in every skin.
+Between activity changes the avatar leans into a short hop as three diamond tiles light from left to right beneath it. Core Animation drives the transform and tiles inside the indicator's fixed footprint. An activity change shows the corresponding glyph while the avatar reacts. Reduce Motion keeps the avatar still and hides the tiles.
 Activity rows appear immediately; their insertion and the Bot's movement share
 one short spring transition. Disclosure and completion transitions use the same
 motion preference, with no delayed or queued row reveals.
@@ -5047,6 +5134,12 @@ events, and main-agent tool activity.
   stale marker. Never infer support from a Hermes version string alone.
 
 ### Pull requests and Issues metadata
+
+On the standalone Pull Requests page, full-width search leads the list toolbar.
+The shared GitHub browse row names the current repository scope and lifecycle
+state with single-caret menus. Long repository names truncate in the middle
+without squeezing the state, sort, refresh, or New controls. Refresh shows
+progress in place, and the pull request list filters sit below the browse row.
 
 The checks pill on pull request rows uses a static open ring for pending checks.
 A checkmark indicates success, an X indicates failure, and a dash indicates
@@ -5953,9 +6046,11 @@ Repository browsing uses a compact filter toolbar and one detail tab bar. Overvi
 
 ### Pinned navigation destinations
 
-The side rail keeps Chats and pinned destinations visible. Automation, Calendar, and Tasks start pinned;
-Bots, Kanban and GitHub are available in the **…** menu. Existing explicit Bots pins are retained. The menu lists destinations with a separate pin/unpin button;
-opening a destination closes the menu, while pinning keeps it open. Right-click a pinned
+The side rail keeps Chats and pinned destinations visible. Bots starts pinned directly below Chats,
+followed by Automation, Calendar, and Tasks. Saved rail arrangements stay unchanged.
+Bots, Kanban, and GitHub are available in the **…** menu. The Bots shortcut and existing Bots pins open the bot chats page. Bots carries the selected
+rail treatment on this page. Chats still displays its activity and unread badges.
+Each destination has a separate pin button. Opening a destination closes the menu, and pinning keeps it open. Right-click a pinned
 icon to unpin it. Pins persist locally and are shared by floating and window mode.
 Existing visibility settings still hide disabled destinations without erasing their pins.
 The menu indicates an active unpinned destination, and Settings update badges remain

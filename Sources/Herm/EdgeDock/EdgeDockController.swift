@@ -14,10 +14,12 @@ final class EdgeDockController: NSObject {
     private let openQuota: () -> Void
     private let openKanban: (KanbanTaskSummary) -> Void
     private let openDock: () -> Void
+    private let openGatewayPage: (String, ControlTab) -> Void
     let state: EdgeNotchState
     private var petWindow: HermesPetWindow?
     private weak var notchHost: EdgeDockHostingView<EdgeNotchView>?
     private var subscriptions = Set<AnyCancellable>()
+    private let gatewayActivity = GatewayNotchActivity()
     private var interactionMonitors: [Any] = []
     private var previousApplication: NSRunningApplication?
     private var collapseTask: DispatchWorkItem?
@@ -72,7 +74,7 @@ final class EdgeDockController: NSObject {
         model: DockModel, controlCenter: ControlCenterModel, defaults: UserDefaults = .standard,
         interruptions: HermInterruptionCoordinator? = nil, openQuota: @escaping () -> Void,
         openKanban: @escaping (KanbanTaskSummary) -> Void, openDock: @escaping () -> Void,
-        startsRuntime: Bool = true
+        openGatewayPage: @escaping (String, ControlTab) -> Void = { _, _ in }, startsRuntime: Bool = true
     ) {
         self.model = model
         state = EdgeNotchState(store: .shared, interruptions: interruptions)
@@ -81,6 +83,7 @@ final class EdgeDockController: NSObject {
         self.openKanban = openKanban
         self.defaults = defaults
         self.openDock = openDock
+        self.openGatewayPage = openGatewayPage
         super.init()
         petWindow = HermesPetWindow(pet: controlCenter.pet, defaults: defaults)
         state.externalPet = true
@@ -119,7 +122,14 @@ final class EdgeDockController: NSObject {
                 state: state, controlCenter: controlCenter,
                 onQuotaRequested: { [weak self] in self?.loadQuota() },
                 onTasksRefresh: { [weak self] in self?.refreshSelectedTasks() },
-                onOpenQuota: { [weak self] in self?.openQuota() },
+                onOpenQuota: { [weak self] in
+                    guard let self else { return }
+                    if let id = state.activeQuotaAnnouncementGatewayID {
+                        openGatewayPage(id, .quota)
+                    } else {
+                        openQuota()
+                    }
+                },
                 quickMessageModel: model, notchVoiceModel: notchVoiceModel,
                 onToggleVoice: { [weak self] in self?.toggleVoiceFromPreview() },
                 onMinimizeVoice: { [weak self] in self?.minimizeVoiceStage() },
@@ -185,13 +195,30 @@ final class EdgeDockController: NSObject {
             .map { $0.enabled && $1 != nil }
             .removeDuplicates()
             .receive(on: RunLoop.main)
-            .sink { [weak self, weak host] visible in
+            .sink { [weak self] visible in
                 guard let self else { return }
                 self.state.hasPet = visible
                 self.position(animated: false)
             }.store(in: &subscriptions)
         controlCenter.pet.$info.dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.position(animated: false) }.store(in: &subscriptions)
+        gatewayActivity.start(
+            registry: .shared, interruptions: state.interruptions,
+            announce: { [weak self] notice, quota in
+                guard let self else { return }
+                if let quota { state.quotaChange = quota }
+                self.announce(quota: quota != nil, notice: notice)
+            },
+            changed: { [weak self] in
+                guard let self else { return }
+                if state.hasSecondaryConnection != gatewayActivity.anyConnected {
+                    state.hasSecondaryConnection = gatewayActivity.anyConnected
+                }
+                if state.peerTaskCounts != gatewayActivity.taskCounts {
+                    state.peerTaskCounts = gatewayActivity.taskCounts
+                }
+                rebuildTasks()
+            })
         Publishers.CombineLatest3(model.$status, model.$hasUnreadResponse, model.$backgroundTasks)
             .receive(on: RunLoop.main)
             .sink { [weak self] status, unread, tasks in
@@ -201,7 +228,8 @@ final class EdgeDockController: NSObject {
             .sink { [weak self] notice in
                 guard let self else { return }
                 let current =
-                    self.model.currentSessionIDs.contains {
+                    notice.gatewayID == nil
+                    && self.model.currentSessionIDs.contains {
                         self.model.rowSessionID($0) == notice.sourceID
                     }
                     && notice.profileID == (self.model.sessionProfileID ?? self.model.profileScopeID)
@@ -210,8 +238,10 @@ final class EdgeDockController: NSObject {
                     self.updateDetail()
                 }
                 self.announce(notice: notice)
-                self.pollQuota(afterWork: true)
+                if notice.gatewayID == nil { self.pollQuota(afterWork: true) }
             }.store(in: &subscriptions)
+        state.interruptions.remoteDecisions.receive(on: RunLoop.main)
+            .sink { [weak self] in self?.announce(notice: $0) }.store(in: &subscriptions)
         model.$sessionAttention
             .receive(on: RunLoop.main)
             .sink { [weak self] requests in
@@ -289,7 +319,9 @@ final class EdgeDockController: NSObject {
             }
             .removeDuplicates().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.position(animated: true) }.store(in: &subscriptions)
-        Publishers.CombineLatest3(state.interruptions.$pendingDigest, state.$composing, model.$isHermesConnected)
+        let connected = model.$isHermesConnected.combineLatest(state.$hasSecondaryConnection)
+            .map { $0 || $1 }.removeDuplicates()
+        Publishers.CombineLatest3(state.interruptions.$pendingDigest, state.$composing, connected)
             .receive(on: RunLoop.main)
             .sink { [weak self] pending, composing, connected in
                 if pending, !composing, connected { self?.surfaceDigestIfPossible() }
@@ -328,6 +360,7 @@ final class EdgeDockController: NSObject {
             .sink { [weak self] _ in
                 self?.pollKanban(force: false)
                 self?.pollBots()
+                if self?.runtimeStarted == true { self?.gatewayActivity.poll() }
             }
             .store(in: &subscriptions)
         model.botMode.$inventory.combineLatest(model.botMode.$avatarImages)
@@ -648,6 +681,12 @@ final class EdgeDockController: NSObject {
     }
 
     private func markFinishedRead(_ targets: EdgeFinishedReadTargets) {
+        for (id, cards) in targets.gatewayKanban {
+            for card in cards { gatewayActivity.acknowledge(card, gatewayID: id) }
+        }
+        for (id, sessions) in targets.gatewaySessions {
+            GatewayWorkspaces.shared.workspace(id)?.markRead(sessions)
+        }
         finishedBots.acknowledge(targets.bots)
         var sessions = targets.sessions
         if targets.includesCurrent {
@@ -662,7 +701,8 @@ final class EdgeDockController: NSObject {
         for card in targets.kanban { kanbanActivity.acknowledge(card) }
         let notices = state.interruptions.entries.filter { notice in
             notice.kind == .completion && notice.source == .session
-                && sessions.contains { $0.id == notice.sourceID && $0.profileID == notice.profileID }
+                && (notice.gatewayID.map { targets.gatewaySessions[$0] ?? [] } ?? sessions)
+                    .contains { $0.id == notice.sourceID && $0.profileID == notice.profileID }
         }
         for notice in notices { state.interruptions.review(notice.id) }
         rebuildTasks()
@@ -670,6 +710,30 @@ final class EdgeDockController: NSObject {
 
     func openTask(_ task: EdgeNotchTask) {
         guard !dragging, Date() >= suppressClickUntil else { return }
+        if let gatewayID = task.gatewayID {
+            guard let gateway = GatewayWorkspaces.shared.workspace(gatewayID) else { return }
+            if let card = task.kanbanTask {
+                gatewayActivity.acknowledge(card, gatewayID: gatewayID)
+                gateway.control.revealKanbanTask(card)
+                openGatewayPage(gatewayID, .kanban)
+                return
+            }
+            if let routine = task.routine {
+                gateway.control.requestAutomation(routine)
+                openGatewayPage(gatewayID, .automations)
+                return
+            }
+            guard let session = task.session else { return }
+            if task.isFailure {
+                state.interruptions.clearFailure(owner: session.id, profileID: session.profileID, gatewayID: gatewayID)
+            }
+            gateway.markRead([session])
+            ConversationWindowStore.shared.open(
+                QuickDestination(
+                    profileID: session.profileID, sessionID: session.id, title: session.displayTitle,
+                    gatewayID: gatewayID))
+            return
+        }
         if let routine = task.routine {
             state.routineTarget = routine
             return
@@ -697,11 +761,12 @@ final class EdgeDockController: NSObject {
         if EdgeNotchTask.newlyFinished(from: previous, to: state.tasks) {
             let currentIDs = Set(model.currentSessionIDs.map { model.rowSessionID($0) })
             let previousWorking = previous.filter {
-                !$0.isCurrent && $0.session != nil && $0.isStatusCurrent && $0.phase == .working
+                $0.gatewayID == nil && !$0.isCurrent && $0.session != nil && $0.isStatusCurrent && $0.phase == .working
                     && !currentIDs.contains(model.rowSessionID($0.id))
             }
             for task in state.tasks
-            where !task.isCurrent && task.session != nil && task.isStatusCurrent && task.phase == .finished
+            where task.gatewayID == nil && !task.isCurrent && task.session != nil && task.isStatusCurrent
+                && task.phase == .finished
                 && !currentIDs.contains(model.rowSessionID(task.id))
                 && previousWorking.contains(where: {
                     $0.id == task.id && $0.session?.profileID == task.session?.profileID
@@ -789,7 +854,7 @@ final class EdgeDockController: NSObject {
             row.answerState = latestAnswers[target]
             tasks.append(row)
         }
-        for failure in state.interruptions.failures {
+        for failure in state.interruptions.failures where failure.gatewayID == nil {
             guard
                 !tasks.contains(where: {
                     $0.id == failure.sourceID && $0.attentionRequest != nil
@@ -819,6 +884,11 @@ final class EdgeDockController: NSObject {
         tasks.removeAll { finishedBots.isAcknowledged($0) }
         tasks = EdgeNotchTask.merged(tasks)
         publishLiveBotWork(tasks, hasCurrentRequest: request != nil)
+        if gatewayActivity.hasPeers {
+            let name = model.gatewaySettings.name
+            for index in tasks.indices { tasks[index].gatewayName = name }
+        }
+        tasks = EdgeNotchTask.merged(tasks + gatewayActivity.tasks)
         if tasks != state.tasks {
             state.invalidateNewerResults(tasks)
             state.tasks = tasks
@@ -950,7 +1020,9 @@ final class EdgeDockController: NSObject {
             return
         }
         guard let request = task.attentionRequest else { return }
-        model.answerAttention(request, choice: choice)
+        let runtime = task.gatewayID == nil ? model : task.gatewayID.flatMap(GatewayWorkspaces.shared.runtime)
+        if let instance = task.gatewayInstanceID, runtime?.notificationInstanceID != instance { return }
+        runtime?.answerAttention(request, choice: choice)
     }
 
     private func refreshSelectedTasks() {
@@ -1200,26 +1272,72 @@ final class EdgeDockController: NSObject {
 
     private func openDigestSource(_ notice: HermNotice) {
         guard !notice.unavailable || notice.canCheckCompletedSession else { return }
+        if let id = notice.gatewayID, notice.source != .session {
+            guard let gateway = GatewayWorkspaces.shared.workspace(id), gateway.model.isHermesConnected else {
+                state.interruptions.markUnavailable(notice.id)
+                return
+            }
+            let page: ControlTab
+            switch notice.source {
+            case .quota: page = .quota
+            case .kanban:
+                guard
+                    let card = gateway.control.globalKanbanTasks.first(where: {
+                        $0.id == notice.sourceID && $0.boardSlug == notice.boardSlug
+                    })
+                else {
+                    state.interruptions.markUnavailable(notice.id)
+                    return
+                }
+                gateway.control.revealKanbanTask(card)
+                page = .kanban
+            case .routine:
+                guard
+                    let routine = gateway.control.routineReferences.first(where: {
+                        $0.job.id == notice.sourceID && $0.profileID == notice.profileID
+                    })
+                else {
+                    state.interruptions.markUnavailable(notice.id)
+                    return
+                }
+                gateway.control.requestAutomation(routine)
+                page = .automations
+            default: return
+            }
+            state.showingDigest = false
+            state.interruptions.review(notice.id)
+            openGatewayPage(id, page)
+            return
+        }
         switch notice.source {
         case .quota:
             state.showingDigest = false
             state.interruptions.review(notice.id)
             openQuota()
         case .session:
+            let gateway = notice.gatewayID.flatMap(GatewayWorkspaces.shared.workspace)
+            if notice.gatewayID != nil, gateway?.model.isHermesConnected != true {
+                state.interruptions.markUnavailable(notice.id)
+                return
+            }
+            let inventory = gateway?.sessions ?? latestSessions
             guard
-                let session = notice.completedSession(in: latestSessions)
-                    ?? latestSessions.first(where: { $0.id == notice.sourceID && $0.profileID == notice.profileID })
+                let session = notice.completedSession(in: inventory)
+                    ?? inventory.first(where: { $0.id == notice.sourceID && $0.profileID == notice.profileID })
             else {
                 state.interruptions.markUnavailable(notice.id)
                 return
             }
             state.showingDigest = false
-            let task = EdgeNotchTask(
+            var task = EdgeNotchTask(
                 id: session.id, title: session.displayTitle, phase: session.isWorking ? .working : .finished,
                 statusLabel: session.isWorking ? "Working" : "Finished", detail: session.displayPreview,
                 updatedAt: session.lastUpdatedAt,
-                isCurrent: model.sessionProfileID == session.profileID && model.currentSessionIDs.contains(session.id),
-                isStatusCurrent: model.status != .offline, session: session)
+                isCurrent: gateway == nil && model.sessionProfileID == session.profileID
+                    && model.currentSessionIDs.contains(session.id),
+                isStatusCurrent: gateway?.model.isHermesConnected ?? (model.status != .offline), session: session)
+            task.gatewayID = gateway?.id
+            task.gatewayName = gateway?.settings.name
             if notice.kind == .completion, !session.isWorking {
                 state.digestResultID = notice.id
                 peekResult(task)
@@ -1281,12 +1399,19 @@ final class EdgeDockController: NSObject {
     private func announce(quota: Bool = false, notice: HermNotice? = nil) {
         let reference =
             notice ?? model.interruptionNotice(state.sessionRailActivity.attention ? .failure : .information)
-        if reference.source == .kanban || reference.source == .quota {
-            model.publishWorkflowNotice(
-                reference,
-                body: reference.source == .kanban
-                    ? "A Kanban card changed. Open Herm to review its current state."
-                    : "Provider quota dropped to a lower band. Open Herm to review usage.")
+        let gateway = reference.gatewayID.flatMap(GatewayWorkspaces.shared.workspace)
+        if reference.gatewayID == nil || gateway != nil {
+            let owner = gateway?.model ?? model
+            switch reference.source {
+            case .kanban:
+                owner.publishWorkflowNotice(reference, body: "A Kanban card changed. Open Herm to review it.")
+            case .quota:
+                owner.publishWorkflowNotice(reference, body: "Provider quota dropped to a lower band.")
+            case .routine where gateway != nil:
+                let name = gateway?.control.cronJobs.first { $0.id == reference.sourceID }?.name
+                owner.publishWorkflowNotice(reference, body: name ?? "An automation run changed.")
+            default: break
+            }
         }
         guard state.interruptions.admit(reference, channel: .notch) else { return }
         guard !workspacePresented, !dragging, !petDragging, !state.composing, !state.isReadingDetail,
@@ -1305,9 +1430,12 @@ final class EdgeDockController: NSObject {
             state.showingAnnouncement = true
             if quota {
                 state.announcesQuota = true
+                state.announcedQuotaGatewayID = reference.gatewayID
             } else {
                 state.announcesTasks = true
-                if let notice { state.glimpseIDs.append(notice.sourceID) }
+                if let notice {
+                    state.glimpseIDs.append(notice.gatewayID.map { "\($0)/\(notice.sourceID)" } ?? notice.sourceID)
+                }
             }
         }
         setExpanded(true)
@@ -1669,9 +1797,11 @@ struct EdgeNotchActivity: Equatable {
         if responseCompleted { return "Response completed" }
         if runningCount > 0 { return "\(runningCount) background \(runningCount == 1 ? "task" : "tasks") running" }
         if status == .working || status == .offline { return status.title }
+        if workingCount > kanbanRunningCount { return "Working" }
         if kanbanRunningCount > 0 {
             return "\(kanbanRunningCount) Kanban \(kanbanRunningCount == 1 ? "card" : "cards") running"
         }
+        if !workingBotIDs.isEmpty { return "Working" }
         if kanbanHasUpdate { return "Kanban activity updated" }
         return "Open Herm"
     }
@@ -1691,7 +1821,7 @@ struct EdgeNotchActivity: Equatable {
     mutating func applyBots(from tasks: [EdgeNotchTask], board: BotActivityBoard = BotActivityBoard()) {
         let live = tasks.filter(\.isStatusCurrent)
         func profile(_ task: EdgeNotchTask) -> String {
-            task.botProfileID ?? ""
+            task.botPresentationID
         }
         func bot(_ phase: EdgeNotchTask.Phase) -> String? {
             live.first { $0.phase == phase }.map(profile)
@@ -1817,12 +1947,15 @@ final class EdgeNotchState: ObservableObject {
             guard let old = tasks.first(where: { $0.presentationID == task.presentationID }), old != task else {
                 continue
             }
-            for key in resultCache.keys.filter({ $0.hasPrefix("\(task.session?.profileID ?? "")/\(task.id)/") }) {
+            guard let session = task.session else { continue }
+            let target = EdgeResultTarget(task: task, session: session)
+            for key in resultCache.keys.filter({ $0.hasPrefix(target.id + "/") }) {
                 resultCache.removeValue(forKey: key)
             }
         }
     }
     @Published var composing = false
+    @Published var quickGatewayID: String?
     @Published var quickTarget: HermesSession?
     @Published var quickReplyTask: EdgeNotchTask?
     @Published var quickCreatedSession: HermesSession?
@@ -1873,7 +2006,7 @@ final class EdgeNotchState: ObservableObject {
                 destination: QuickDestination(
                     profileID: quickTarget?.profileID ?? quickProfileID,
                     sessionID: quickTarget?.id, title: quickTarget?.displayTitle ?? "New session",
-                    projectPath: quickProjectPath))
+                    projectPath: quickProjectPath, gatewayID: quickGatewayID))
         record.text = quickDraft
         record.files = quickFiles
         record.sources = quickSources
@@ -1913,6 +2046,7 @@ final class EdgeNotchState: ObservableObject {
         }
         applyingDraft = true
         quickRecordID = record.id
+        quickGatewayID = record.destination.gatewayID
         quickTarget = record.destination.session
         quickCreatedSession = record.destination.session
         quickReplyTask = nil
@@ -1927,11 +2061,12 @@ final class EdgeNotchState: ObservableObject {
         applyingDraft = false
     }
 
-    func switchQuickProfile(_ profile: String?) {
+    func switchQuickProfile(_ profile: String?, gatewayID: String? = nil) {
         guard !quickSending, quickPreparing == 0 else { return }
         saveQuickDraft()
         applyingDraft = true
         quickProfileID = profile
+        quickGatewayID = gatewayID
         quickRecordID = nil
         quickTarget = nil
         quickReplyTask = nil
@@ -2111,10 +2246,11 @@ final class EdgeNotchState: ObservableObject {
         applyingDraft = false
     }
 
-    func selectQuickTarget(_ target: HermesSession?, task: EdgeNotchTask? = nil) {
+    func selectQuickTarget(_ target: HermesSession?, task: EdgeNotchTask? = nil, gatewayID: String? = nil) {
         guard !quickSending, quickPreparing == 0 else { return }
         saveQuickDraft()
         applyingDraft = true
+        quickGatewayID = task?.gatewayID ?? gatewayID
         quickTarget = target
         quickReplyTask = task
         quickCreatedSession = nil
@@ -2162,6 +2298,23 @@ final class EdgeNotchState: ObservableObject {
     /// Who is working, blocked or done; shared with the Bot picker.
     @Published var botActivity = BotActivityBoard() { didSet { rebuildTaskPreviewRows() } }
     @Published var avatarImages: [String: Data] = [:]
+    func botAvatar(for presentationID: String) -> BotAvatarSource? {
+        guard !presentationID.isEmpty else { return nil }
+        if let task = tasks.first(where: { $0.isStatusCurrent && $0.botPresentationID == presentationID }),
+            let source = task.avatar(in: bots, images: avatarImages)
+        {
+            return source
+        }
+        return bots.first { $0.id == presentationID }.map {
+            BotAvatarSource(bot: $0, imageData: avatarImages[$0.id])
+        }
+    }
+
+    var railBotAvatars: [String: BotAvatarSource] {
+        let activity = railActivity
+        let ids = activity.workingBotIDs + [activity.blockedBotID, activity.finishedBotID].compactMap { $0 }
+        return Dictionary(uniqueKeysWithValues: Set(ids).compactMap { id in botAvatar(for: id).map { (id, $0) } })
+    }
     @Published var expanded = false
     @Published var hasPet = false
     var externalPet = false
@@ -2182,6 +2335,10 @@ final class EdgeNotchState: ObservableObject {
     @Published var announcesTasks = false
     /// The provider reading behind the latest quota announcement.
     @Published var quotaChange: EdgeQuotaChange?
+    @Published var announcedQuotaGatewayID: String?
+    var activeQuotaAnnouncementGatewayID: String? {
+        showingAnnouncement && announcesQuota ? announcedQuotaGatewayID : nil
+    }
     var announcedQuotaChange: EdgeQuotaChange? { showingAnnouncement && announcesQuota ? quotaChange : nil }
     /// A task update and a quota drop announced together share one status view.
     var displaysStatus: Bool { showingAnnouncement && announcesTasks && announcedQuotaChange != nil }
@@ -2222,7 +2379,8 @@ final class EdgeNotchState: ObservableObject {
         guard announcesTasks else { return [] }
         let ids = Set(glimpseIDs)
         let hits = tasks.filter {
-            ids.contains($0.id) || ids.contains($0.kanbanTask?.id ?? "") || ids.contains($0.routine?.job.id ?? "")
+            let id = $0.kanbanTask?.id ?? $0.routine?.job.id ?? $0.id
+            return ids.contains($0.gatewayID.map { "\($0)/\(id)" } ?? id)
         }
         return Array((hits.isEmpty ? tasks.filter(\.isCurrent) : hits).prefix(3))
     }
@@ -2242,8 +2400,15 @@ final class EdgeNotchState: ObservableObject {
     static let quickMessageHeight: CGFloat = 560
     /// The island opens landscape: wide and short, like an expanded Dynamic Island.
     static let islandSize = CGSize(width: 560, height: 300)
+    @Published var hasSecondaryConnection = false
+    @Published var peerTaskCounts = TaskStatusCounts()
+    var allGatewaysOffline: Bool { activity.status == .offline && !hasSecondaryConnection }
     var sessionRailActivity: EdgeNotchActivity {
         var result = activity
+        if result.status == .offline, hasSecondaryConnection { result.status = .idle }
+        if tasks.contains(where: { $0.gatewayID != nil && $0.isStatusCurrent && $0.phase == .finished }) {
+            result.unread = true
+        }
         result.sessionNeedsAttention = tasks.contains {
             $0.kanbanTask == nil && $0.phase == .attention && $0.isStatusCurrent
         }
@@ -2426,7 +2591,7 @@ struct EdgeNotchView: View {
                     EdgeIslandRail(
                         activity: state.railActivity, notchWidth: state.notchSize.width, ears: state.islandEars,
                         height: state.notchSize.height, wakeStatus: state.wakeIndicatorStatus,
-                        countdown: state.countdown, action: openDock
+                        countdown: state.countdown, botAvatars: state.railBotAvatars, action: openDock
                     )
                     .contextMenu { railMenu }
                     .accessibilityLabel("Herm, \(state.railActivity.title). Open Herm")
@@ -2540,7 +2705,8 @@ struct EdgeNotchView: View {
                 activity: state.railActivity, side: state.side, width: state.barWidth,
                 height: state.collapsedRailHeight, statusBottomInset: state.sideWakeTopMargin,
                 glow: state.barGlow, dockingReach: dockingReach,
-                tracking: state.petDragging, docked: state.petAttached && state.hasPet
+                tracking: state.petDragging, docked: state.petAttached && state.hasPet,
+                botAvatars: state.railBotAvatars
             )
             .frame(width: state.railWidth, height: state.collapsedRailHeight)
             // The mic sits at the bar's foot, centered on the bar (which hugs the screen
@@ -2669,21 +2835,34 @@ struct EdgeNotchView: View {
                     coordinator: state.interruptions, back: { state.showingDigest = false },
                     open: onOpenDigest, openActivity: openDock)
             } else if let target = state.resultTarget, let quickMessageModel {
-                resultPreview(target, model: quickMessageModel)
+                if let runtime = notchRuntime(target.task.gatewayID, primary: quickMessageModel) {
+                    resultPreview(target, model: runtime)
+                } else {
+                    gatewayUnavailable
+                }
             } else if showsQuickMessage, let quickMessageModel {
-                EdgeQuickMessageView(
-                    model: quickMessageModel, control: controlCenter, state: state,
-                    close: { onQuickMessageFocus(false) }, openDock: openDock)
+                if let runtime = notchRuntime(state.quickGatewayID, primary: quickMessageModel) {
+                    EdgeQuickMessageView(
+                        model: runtime,
+                        control: state.quickGatewayID.flatMap(GatewayWorkspaces.shared.workspace)?.control
+                            ?? controlCenter,
+                        state: state, close: { onQuickMessageFocus(false) }, openDock: openDock)
+                } else {
+                    gatewayUnavailable
+                }
             } else if state.displaysQuota, !state.glimpsing {
                 EdgeQuotaPreview(
-                    control: controlCenter, openQuota: onOpenQuota, change: state.announcedQuotaChange,
-                    sessionActions: state.captureRecord().destination.session.map { session in
-                        { state.capacityTarget = session }
-                    })
+                    control: state.activeQuotaAnnouncementGatewayID.flatMap(GatewayWorkspaces.shared.workspace)?.control
+                        ?? controlCenter, openQuota: onOpenQuota, change: state.announcedQuotaChange,
+                    sessionActions: (state.activeQuotaAnnouncementGatewayID == nil
+                        ? state.captureRecord().destination.session
+                        : nil).map { session in
+                            { state.capacityTarget = session }
+                        })
             } else {
                 EdgeTaskPreview(
                     tasks: state.glimpsing ? state.glimpseTasks : state.previewTasks,
-                    isOffline: state.activity.status == .offline,
+                    isOffline: state.allGatewaysOffline,
                     quotaChange: state.displaysStatus || state.glimpsing ? state.announcedQuotaChange : nil,
                     kanbanUnavailable: state.kanbanUnavailable,
                     bots: state.bots, avatarImages: state.avatarImages,
@@ -2711,6 +2890,10 @@ struct EdgeNotchView: View {
                         },
                     steer: { task in
                         guard !state.quickSending else { return }
+                        if task.gatewayID != nil {
+                            onOpenTask(task)
+                            return
+                        }
                         let session = task.session ?? (task.isCurrent ? quickMessageModel?.workflowSession : nil)
                         if let session {
                             onQuickMessageFocus(true)
@@ -2798,6 +2981,15 @@ struct EdgeNotchView: View {
         }
     }
 
+    private func notchRuntime(_ id: String?, primary: DockModel) -> DockModel? {
+        guard let id else { return primary }
+        return GatewayWorkspaces.shared.workspace(id)?.model
+    }
+
+    private var gatewayUnavailable: some View {
+        DockEmptyState(title: "Gateway unavailable", detail: "Reconnect the gateway in Herm to continue.", icon: .globe)
+    }
+
     private func resultPreview(_ target: EdgeResultTarget, model quickMessageModel: DockModel) -> some View {
         EdgeResultPeek(
             target: target,
@@ -2811,12 +3003,15 @@ struct EdgeNotchView: View {
             back: { state.resultTarget = nil },
             reply: { onResultReply(target) },
             openSession: {
-                quickMessageModel.resumeSession(target.session)
                 state.resultTarget = nil
-                openDock()
+                onOpenTask(target.task)
             },
             reviewed: {
-                quickMessageModel.markQuickResultReviewed(target.session)
+                if let gatewayID = target.task.gatewayID {
+                    GatewayWorkspaces.shared.workspace(gatewayID)?.markRead([target.session])
+                } else {
+                    quickMessageModel.markQuickResultReviewed(target.session)
+                }
                 if let id = state.digestResultID {
                     state.interruptions.review(id)
                     state.digestResultID = nil
@@ -2825,18 +3020,19 @@ struct EdgeNotchView: View {
             refresh: {
                 state.clearResult(target)
                 if let newer = state.tasks.first(where: {
-                    $0.id == target.task.id && $0.session?.profileID == target.session.profileID
+                    $0.presentationID == target.task.presentationID
                         && $0.phase == .finished
                 }), let session = newer.session {
                     state.resultTarget = EdgeResultTarget(task: newer, session: session)
                 }
             },
             hasNewerResult: state.tasks.contains {
-                $0.id == target.task.id && $0.session?.profileID == target.session.profileID && $0.phase == .finished
+                $0.presentationID == target.task.presentationID && $0.phase == .finished
                     && $0 != target.task
             },
             showingComparison: $state.showingResultComparison,
             reviewInWorkspace: { comparison in
+                guard target.task.gatewayID == nil else { return }
                 let key = QuickDestination(profileID: target.session.profileID, sessionID: target.session.id).sessionKey
                 guard let path = comparison?.path ?? DeveloperWorkflowModel.shared.turnBaselines[key]?.path else {
                     return
@@ -2952,6 +3148,7 @@ private struct EdgePetRail: View {
     var dockingReach: CGFloat = 0
     var tracking = false
     var docked = false
+    var botAvatars: [String: BotAvatarSource] = [:]
     @State private var flash = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @DockChromeTheme private var chrome
@@ -2960,7 +3157,7 @@ private struct EdgePetRail: View {
         VStack(spacing: 4) {
             HStack(spacing: 0) {
                 if side == .right { Spacer(minLength: 0) }
-                EdgeNotchStatusIndicator(activity: activity, style: displayStyle)
+                EdgeNotchStatusIndicator(activity: activity, style: displayStyle, botAvatars: botAvatars)
                     .padding(.bottom, statusBottomInset)
                     .frame(width: width, height: height)
                     // The shell fill lives in EdgeNotchView so it can grow into the preview.

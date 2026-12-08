@@ -12,7 +12,9 @@ struct HermNotificationDeliverySettings: View {
             SettingsPreferenceRow(
                 title: "Notification sound", detail: "Use the macOS alert sound for desktop notifications."
             ) {
-                Toggle("Notification sound", isOn: $sound).labelsHidden().toggleStyle(.switch)
+                Toggle(isOn: $sound) { EmptyView() }
+                    .toggleStyle(.dockSwitch)
+                    .accessibilityLabel("Notification sound")
             }
             Divider().overlay(Color.dockBorderLight)
             TimelineView(.everyMinute) { context in
@@ -123,7 +125,9 @@ private struct HermNotificationToggle: View {
 
     var body: some View {
         SettingsPreferenceRow(title: title, detail: detail) {
-            Toggle(title, isOn: $enabled).labelsHidden().toggleStyle(.switch)
+            Toggle(isOn: $enabled) { EmptyView() }
+                .toggleStyle(.dockSwitch)
+                .accessibilityLabel(title)
         }
     }
 }

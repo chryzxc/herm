@@ -162,6 +162,32 @@ struct SessionTracePerformanceTests {
         #endif
     }
 
+    @Test func remoteTimelineLoadsWithoutLocalServerDiscovery() async throws {
+        var settings = GatewayConnectionSettings()
+        settings.mode = .ssh
+        settings.sshHost = "gateway.example"
+        let model = DockModel(initialSessionID: "remote-trace", loadArchives: false, secondaryGatewaySettings: settings)
+        model.isHermesConnected = true
+        model.messages = [ChatMessage(role: .user, text: "Remote request")]
+        let trace = SessionTraceModel()
+        let host = NSHostingView(
+            rootView: SessionTraceView(model: model, trace: trace)
+                .environment(\.localPreviewDiscoveryVisible, false))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+
+        for _ in 0..<20 where trace.turns.isEmpty {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(trace.connected)
+        #expect(trace.turns.first?.title == "Remote request")
+    }
+
     @Test func liveUpdatesDoNotRescanCompletedHistory() {
         let model = DockModel(initialSessionID: "timeline-performance")
         model.messages = (0..<500).map { index in

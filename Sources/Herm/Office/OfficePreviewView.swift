@@ -24,6 +24,7 @@ struct OfficePreviewView: View {
     let subtitle: String
     let onRefresh: () -> Void
     let isRefreshing: Bool
+    let gatewayPicker: GatewayPagePicker?
     @StateObject private var simulation: OfficePreviewSimulation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -49,7 +50,7 @@ struct OfficePreviewView: View {
         onOpenSession: @escaping (String) -> Void = { _ in }, avatarImages: [String: Data] = [:],
         canAssignTasks: Bool = false, isDataCurrent: Bool = true,
         subtitle: String = "Live bot assignments in a simulated 3D office", onRefresh: @escaping () -> Void = {},
-        isRefreshing: Bool = false,
+        isRefreshing: Bool = false, gatewayPicker: GatewayPagePicker? = nil,
         onAssignTask: ((KanbanTaskSummary, String) -> Void)? = nil
     ) {
         self.kanbanTasks = kanbanTasks
@@ -70,6 +71,7 @@ struct OfficePreviewView: View {
         self.subtitle = subtitle
         self.onRefresh = onRefresh
         self.isRefreshing = isRefreshing
+        self.gatewayPicker = gatewayPicker
         self.onAssignTask = onAssignTask
         _simulation = StateObject(
             wrappedValue: OfficePreviewSimulation(
@@ -83,8 +85,10 @@ struct OfficePreviewView: View {
                 title: "Office", subtitle: subtitle,
                 onRefresh: onRefresh, isRefreshing: isRefreshing, windowBottomPadding: 0
             ) {
+                gatewayPicker
                 Button(showsDesk ? "Hide desk" : "Show desk") { showsDesk.toggle() }
                     .buttonStyle(.dockSecondary)
+                    .accessibilityValue(showsDesk ? "Shown" : "Hidden")
             }
 
             Divider()
@@ -255,7 +259,7 @@ private struct OfficeToolbar: View {
                     .users, help: showsAgents ? "Hide bots" : "Show bots",
                     isOn: showsAgents, action: onToggleAgents)
                 separator
-                iconButton(.arrowCounterClockwise, help: "Reset camera", isOn: false, action: onResetCamera)
+                iconButton(.arrowCounterClockwise, help: "Reset camera", action: onResetCamera)
             }
             .dockPadding(5)
         }
@@ -266,18 +270,20 @@ private struct OfficeToolbar: View {
         Rectangle().fill(Color.dockBorder).frame(width: 1, height: 18).dockPadding(.horizontal, 2)
     }
 
-    private func iconButton(_ symbol: Ph, help: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+    private func iconButton(_ symbol: Ph, help: String, isOn: Bool? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             DockIcon(symbol)
                 .dockFont(.navigation, weight: .medium)
-                .foregroundStyle(isOn ? Color.dockAccent : Color.dockSecondaryText)
+                .foregroundStyle(isOn == true ? Color.dockAccent : Color.dockSecondaryText)
                 .frame(width: 44, height: 44)
                 .background(
-                    RoundedRectangle(cornerRadius: DockLayout.controlRadius).fill(isOn ? Color.dockAccentMuted : .clear)
+                    RoundedRectangle(cornerRadius: DockLayout.controlRadius).fill(
+                        isOn == true ? Color.dockAccentMuted : .clear)
                 )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)
+        .dockToggleIndicator(isOn)
         .help(help)
         .accessibilityLabel(help)
     }

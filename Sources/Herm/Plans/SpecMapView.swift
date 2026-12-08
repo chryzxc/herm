@@ -354,7 +354,7 @@ struct SpecMapView: View, Equatable {
             DockIconAction(
                 icon: .magnifyingGlass, label: "Find in plan (⌘F)",
                 help: "Find in plan (⌘F). Fades steps that don’t match and opens folded branches that do.",
-                isProminent: showsSearch
+                isOn: showsSearch
             ) {
                 showsSearch ? closeSearch() : openSearch()
             }

@@ -4,6 +4,7 @@ import SwiftUI
 struct EdgePreviewItemID: Hashable {
     let profileID: String?
     let resourceID: String
+    var gatewayID: String? = nil
 }
 
 struct EdgePreviewInteraction: Equatable {
@@ -31,7 +32,7 @@ extension EdgeNotchTask {
             profileID: isCurrent
                 ? currentProfileID
                 : session?.profileID ?? attentionRequest?.profileID ?? routine?.profileID,
-            resourceID: id)
+            resourceID: id, gatewayID: gatewayID)
     }
 }
 

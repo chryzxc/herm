@@ -692,6 +692,7 @@ struct ConversationMessageRow: View, Equatable {
             .buttonStyle(DockPressButtonStyle())
             .frame(width: 24, height: 28)
             .accessibilityAddTraits(isActive ? .isSelected : [])
+            .dockToggleIndicator(kind == .pin || kind == .readAloud ? isActive : nil)
             .contentShape(Rectangle())
             .help(label)
             .accessibilityLabel(label)

@@ -4,8 +4,10 @@ import Security
 enum HermKeychain {
     private static let queue = DispatchQueue(label: "io.github.chryzxc.Herm.keychain", qos: .userInitiated)
 
-    static func restrictAccess(service: String) async throws {
-        try await perform { try replaceHelperTrust(serviceItems(service), label: service) }
+    static func restrictAccess(service: String, allowInteraction: Bool = true) async throws {
+        try await perform(allowInteraction: allowInteraction) {
+            try replaceHelperTrust(serviceItems(service), label: service)
+        }
     }
 
     static func read(service: String, account: String, allowInteraction: Bool = true) async throws -> String? {

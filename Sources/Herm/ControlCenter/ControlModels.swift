@@ -721,7 +721,7 @@ struct KanbanTaskSummary: Identifiable, Equatable {
     func forCombinedBoard(id: String) -> Self {
         Self(
             id: id, boardSlug: boardSlug, title: title, status: status, detail: detail, priority: priority,
-            assignee: assignee, startedAt: startedAt, latestEventAt: latestEventAt)
+            assignee: assignee, startedAt: startedAt, latestEventAt: latestEventAt, createdAt: createdAt)
     }
 
 }
@@ -774,6 +774,25 @@ struct KanbanEventSummary: Identifiable, Equatable {
     let createdAt: Date?
     /// `payload.assignee` on created/assigned events.
     var assignee: String? = nil
+    var previousStatus: String? = nil
+    var status: String? = nil
+    var requestedStatus: String? = nil
+    var blockKind: String? = nil
+}
+
+struct KanbanLinkedTaskDetail: Equatable {
+    let title: String
+    let status: String
+    var result: String?
+}
+
+struct KanbanCardDiagnostic: Identifiable, Equatable {
+    let id: String
+    let severity: String
+    let title: String
+    let detail: String
+    let runID: String?
+    let suggestsComment: Bool
 }
 
 struct KanbanTaskDetail: Identifiable, Equatable {
@@ -808,6 +827,18 @@ struct KanbanTaskDetail: Identifiable, Equatable {
     var children: [String] = []
     var comments: [KanbanCommentSummary] = []
     var events: [KanbanEventSummary] = []
+    var linkedTasks: [String: KanbanLinkedTaskDetail] = [:]
+    var diagnostics: [KanbanCardDiagnostic] = []
+    var attachments: [KanbanAttachmentSummary]?
+    var currentRunStartedAt: Date?
+    var lastHeartbeatAt: Date?
+    var consecutiveFailures: Int?
+    var maxRetries: Int?
+    var hasActivityHistory: Bool { hasEvents && hasComments && hasRuns }
+    var hasEvents = false
+    var hasComments = false
+    var hasRuns = false
+    var supportsDashboardComments = false
 
     init(
         id: String, boardSlug: String? = nil, title: String, body: String?, status: String, priority: String?,
@@ -827,8 +858,14 @@ struct KanbanTaskDetail: Identifiable, Equatable {
 }
 
 extension KanbanTaskDetail {
-    /// Why the card stopped, for blocked/triage cards: the latest block event's
-    /// reason and the last run's error from Hermes' Kanban projection.
+    var needsHumanInput: Bool {
+        let lane = KanbanBoardPresentation.lane(for: status)
+        guard lane == .blocked || lane == .triage else { return false }
+        return events.last { ["blocked", "block_loop_detected", "gave_up"].contains($0.kind) }?.blockKind
+            == "needs_input"
+    }
+
+    /// Why a card stopped or was sent back, from Hermes' Kanban projection.
     struct BlockExplanation: Equatable {
         var kind: String?
         var reason: String?
@@ -836,7 +873,29 @@ extension KanbanTaskDetail {
     }
 
     var blockExplanation: BlockExplanation? {
-        guard ["blocked", "triage"].contains(status.lowercased()) else { return nil }
+        let lane = KanbanBoardPresentation.lane(for: status)
+        if lane == .todo {
+            // A later queue or manual status change supersedes an old dependency event.
+            guard
+                let event = events.last(where: {
+                    ["status", "unblocked", "ready", "promoted_manual", "dependency_wait", "claim_rejected"]
+                        .contains($0.kind)
+                })
+            else { return nil }
+            switch (event.kind, event.note) {
+            case ("status", "ancestor_reopened"):
+                return BlockExplanation(reason: "A prerequisite was reopened, so Hermes moved this task to Todo.")
+            case ("claim_rejected", "parents_not_done"), ("dependency_wait", "parent_not_done"):
+                return BlockExplanation(reason: "Hermes moved this task to Todo because a prerequisite was not done.")
+            case ("dependency_wait", "parent_reopened"):
+                return BlockExplanation(reason: "A prerequisite was reopened, so Hermes moved this task to Todo.")
+            case ("dependency_wait", _):
+                return BlockExplanation(reason: event.note ?? "Hermes recorded a wait on a prerequisite.")
+            default:
+                return nil
+            }
+        }
+        guard lane == .blocked || lane == .triage else { return nil }
         let event = events.last { ["blocked", "gave_up", "block_loop_detected"].contains($0.kind) }
         let explanation = BlockExplanation(
             kind: event?.kind,
@@ -1929,7 +1988,6 @@ enum ControlTab: String, CaseIterable, Identifiable {
     case usage = "Usage"
     case calendar = "Calendar"
     case integrations = "Integrations"
-    case bots = "Bots"
 
     /// The fixed navigation strip is deliberately limited to the destinations
     /// used to orient, triage, and act on work. Everything else remains one
@@ -1938,7 +1996,7 @@ enum ControlTab: String, CaseIterable, Identifiable {
     /// Keep the high-frequency global destinations directly visible; supporting
     /// operational views remain available through the scrollable More menu.
     static let globalNavigation: [ControlTab] = [
-        .tasks, .kanban, .projects, .integrations, .quota, .usage, .calendar, .bots,
+        .tasks, .kanban, .projects, .integrations, .quota, .usage, .calendar,
     ]
     static let sessionNavigation: [ControlTab] = [.changes]
     static let workspaceNavigation: [ControlTab] = [.projects]
@@ -1985,7 +2043,6 @@ enum ControlTab: String, CaseIterable, Identifiable {
         case .usage: .pulse
         case .calendar: .calendarBlank
         case .integrations: .puzzlePiece
-        case .bots: .robot
         }
     }
 
@@ -2014,7 +2071,6 @@ enum ControlTab: String, CaseIterable, Identifiable {
         case .usage: "What shipped, what was worked on, and what it cost"
         case .calendar: "Your Mac calendar, reminders, and upcoming agent runs"
         case .integrations: "Messaging, skills, tools and connected services"
-        case .bots: "Create, edit, and remove bots"
         }
     }
 }
@@ -2030,8 +2086,7 @@ struct ControlTabBadgeState: Equatable {
         switch tab {
         case .changes: changeCount
         case .automations, .projects, .search, .tasks, .kanban, .officePreview, .core, .quota, .usage, .calendar,
-            .integrations,
-            .bots:
+            .integrations:
             0
         }
     }
@@ -2040,8 +2095,7 @@ struct ControlTabBadgeState: Equatable {
         switch tab {
         case .changes: changeCount > 0
         case .automations, .projects, .search, .tasks, .kanban, .officePreview, .core, .quota, .usage, .calendar,
-            .integrations,
-            .bots:
+            .integrations:
             false
         }
     }

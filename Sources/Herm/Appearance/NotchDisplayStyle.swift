@@ -187,6 +187,7 @@ struct EdgeNotchStatusIndicator: View {
     /// The top island splits the marks: primary in one ear, extras in the other.
     enum Part { case all, primary, badges }
     var part: Part = .all
+    var botAvatars: [String: BotAvatarSource]?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @DockChromeTheme private var theme
 
@@ -353,8 +354,7 @@ struct EdgeNotchStatusIndicator: View {
             case .idle: .sleepy
             }
         let face = BotNotchFaceMotion(
-            face: BotFaceMark(id: id, size: size, animated: !reduceMotion, mood: mood),
-            cue: activity.finishedCount
+            face: AnyView(avatar(for: id, size: size, mood: mood)), size: size, mood: mood, cue: activity.finishedCount
         )
         .frame(width: size * 1.4, height: size * 1.4)
         .frame(width: size, height: size)
@@ -378,6 +378,16 @@ struct EdgeNotchStatusIndicator: View {
     }
 
     private static let botBox: CGFloat = 27
+
+    @ViewBuilder private func avatar(for id: String, size: CGFloat, mood: BotMood) -> some View {
+        if let source = botAvatars?[id] {
+            BotAvatarView(
+                bot: source.bot, imageData: source.imageData, size: size, animated: !reduceMotion,
+                mood: mood, statusMotion: false)
+        } else {
+            BotFaceMark(id: botAvatars == nil ? id : "", size: size, animated: !reduceMotion, mood: mood)
+        }
+    }
 
     /// Tinted disc with a glyph; working swaps the glyph for a rotating arc.
     private func chip(_ m: Mark, _ c: Color, _ level: Double, _ t: Double, number: Int = 0) -> some View {

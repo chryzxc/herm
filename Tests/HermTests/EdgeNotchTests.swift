@@ -4,6 +4,45 @@ import Testing
 @testable import Herm
 
 struct EdgeNotchTests {
+    @Test @MainActor func quotaGatewayOnlyAppliesToAnActiveAnnouncement() {
+        let state = EdgeNotchState()
+        state.announcedQuotaGatewayID = "peer"
+        state.announcesQuota = true
+        state.showingAnnouncement = true
+        #expect(state.activeQuotaAnnouncementGatewayID == "peer")
+
+        state.showingAnnouncement = false
+        state.showsQuota = true
+        #expect(state.displaysQuota)
+        #expect(state.activeQuotaAnnouncementGatewayID == nil)
+    }
+
+    @Test @MainActor func statusAndPreviewUseTheOwningGatewaysAvatar() throws {
+        let local = BotActivityBoardTests.bot("forge", sessions: true)
+        var remote = local
+        remote.faceAccessory = .roundGlasses
+        remote.displayNameOverride = "Remote Forge"
+        let image = Data([0x01])
+        let localImage = Data([0x02])
+        let task = EdgeNotchTask(
+            id: "remote-session", gatewayID: "remote", gatewayBot: remote, gatewayBotImage: image,
+            title: "Working", phase: .working, statusLabel: "Working", detail: nil, updatedAt: nil,
+            isCurrent: false, isStatusCurrent: true, session: nil, profileID: local.id)
+        let state = EdgeNotchState()
+        state.bots = [local]
+        state.avatarImages = [local.id: localImage]
+        state.tasks = [task]
+
+        let preview = try #require(task.avatar(in: state.bots, images: state.avatarImages))
+        #expect(state.railBotAvatars[task.botPresentationID] == preview)
+        #expect(preview.imageData == image)
+        #expect(preview.bot.faceSeed == "Remote Forge")
+        #expect(preview.bot.liveFaceAccessory == .roundGlasses)
+        state.tasks[0].gatewayBotImage = nil
+        #expect(state.railBotAvatars[task.botPresentationID]?.imageData == nil)
+        #expect(state.botAvatar(for: local.id)?.imageData == localImage)
+    }
+
     @Test @MainActor func enabledWakeKeepsTheIndicatorSlotWhenCaptureIsNotRunning() {
         let state = EdgeNotchState()
         state.side = .right

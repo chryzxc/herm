@@ -62,6 +62,36 @@ struct KanbanMoveTests {
         #expect(!control.canMoveKanbanTasks)
     }
 
+    @Test(arguments: [true, false])
+    func workerResultAfterBlockingPreservesTheReleaseDecision(parked: Bool) async throws {
+        let client = KanbanMoveClient()
+        client.status = "blocked"
+        let creator = parked ? ControlCenterModel.tasksCreator : "default"
+        client.detailReply = [
+            "task": ["id": "task", "status": "blocked", "created_by": creator, "assignee": "forge"],
+            "links": ["parents": [String]()],
+            "events": [
+                [
+                    "id": 1, "kind": "blocked",
+                    "payload": [
+                        "reason": parked ? "initial_status" : "worker paused",
+                        "status": "blocked", "actor": creator,
+                    ],
+                ],
+                ["id": 2, "kind": "worker_result", "payload": ["exit_code": 1]],
+            ],
+        ]
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        control.refreshGlobalKanban()
+        try await settle(control)
+        let task = try #require(control.kanbanTasks.first)
+        control.moveKanbanTask(task, to: .todo)
+        try await settle(control)
+        #expect(client.detailPaths == ["/api/plugins/kanban/tasks/task?board=main"])
+        #expect(client.writes == (parked ? 0 : 1))
+        #expect(client.status == (parked ? "blocked" : "todo"))
+    }
+
     @Test func unchangedBoardRecoversMovesWithoutOpeningCardAndAggregateFailureDoesNotDisableThem() async throws {
         let client = KanbanMoveClient()
         let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
@@ -240,6 +270,7 @@ private final class KanbanMoveClient: HermesRPCClientProtocol {
     var confirmDelete = true
     var deleted = false
     var detailPaths: [String] = []
+    var detailReply: [String: Any]?
 
     func connect() async throws {}
     func close() {}
@@ -251,7 +282,7 @@ private final class KanbanMoveClient: HermesRPCClientProtocol {
         }
         if path.hasPrefix("/api/plugins/kanban/tasks/") {
             detailPaths.append(path)
-            return ["task": task, "links": ["parents": [String]()]]
+            return detailReply ?? ["task": task, "links": ["parents": [String]()]]
         }
         return ["columns": [["tasks": deleted ? [] : [task]]]]
     }

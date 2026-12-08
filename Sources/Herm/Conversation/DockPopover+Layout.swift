@@ -84,10 +84,14 @@ extension DockPopover {
             }
             .onReceive(NotificationCenter.default.publisher(for: .hermOpenGroupRoom)) { notification in
                 guard let roomID = notification.userInfo?[GroupReplyNotifier.roomKey] as? String else { return }
+                let id = notification.userInfo?[HermNotificationAction.gatewayIDKey] as? String
+                let gateway = id.flatMap(gatewayWorkspaces.workspace)
+                guard id == nil || id == workspaceModel.gatewaySettings.id || gateway != nil else { return }
                 if let eventID = notification.userInfo?[GroupReplyNotifier.eventKey] as? String, !eventID.isEmpty {
-                    botMode.groupChats.requestFocus(eventID, in: roomID)
+                    (gateway?.bots ?? botMode).groupChats.requestFocus(eventID, in: roomID)
                 }
                 openBotsPage()
+                gatewayPageSelection = gateway?.id
                 openGroupRoomID = roomID
             }
             .onReceive(NotificationCenter.default.publisher(for: .hermRevealInspector)) { notification in
@@ -290,6 +294,14 @@ extension DockPopover {
                 ensureInspectorPanelVisible()
             }
         }
+        .onChange(of: panelPresentation.gatewayPageRequest, initial: true) { _, request in
+            guard let request else { return }
+            panelPresentation.gatewayPageRequest = nil
+            guard gatewayWorkspaces.workspace(request.gatewayID) != nil else { return }
+            gatewayPageSelection = request.gatewayID
+            if request.tab == .kanban { groupedGatewayID = request.gatewayID }
+            openWorkspaceGlobal(request.tab)
+        }
         .onChange(of: panelPresentation.quotaRequest, initial: true) { _, request in
             guard request > 0 else { return }
             panelPresentation.quotaRequest = 0
@@ -297,7 +309,7 @@ extension DockPopover {
         }
         .onChange(of: panelPresentation.needsYouVisit, initial: true) { _, visit in
             guard visit != nil else { return }
-            taskGatewayID = workspaceModel.gatewaySettings.id
+            taskGatewayID = nil
             taskGatewayInitialScope = .inbox
             sessionNavNavigation.selectGlobal(.tasks)
             fullscreenGlobalTab = .tasks
@@ -492,7 +504,7 @@ extension DockPopover {
             })
     }
 
-    /// The session lists belong to Chats: a conversation is open.
+    /// The leading list is available in both Chats and Bots.
     var showsChatsPanel: Bool {
         switch fullscreenSurface {
         case .conversation, .bots, .gatewayChat: true
@@ -501,7 +513,8 @@ extension DockPopover {
     }
 
     var sessionNavRail: some View {
-        SessionNavRail(
+        let isBotsActive = fullscreenSurface == .bots
+        return SessionNavRail(
             model: workspaceModel,
             controlCenter: controlCenter,
             pullRequestCenter: pullRequestCenter,
@@ -509,7 +522,8 @@ extension DockPopover {
             agentUpdateService: agentUpdateService,
             navigationState: sessionNavNavigation,
             dockThemeStore: dockThemeStore,
-            isChatsActive: showsChatsPanel || fullscreenSurface == .chatGrid,
+            isChatsActive: !isBotsActive && (showsChatsPanel || fullscreenSurface == .chatGrid),
+            isBotsActive: isBotsActive,
             isGitHubActive: fullscreenSurface == .pullRequests || fullscreenSurface == .issues,
             onOpenChats: {
                 leaveIntegrations {
@@ -521,6 +535,7 @@ extension DockPopover {
                     if isNarrowLayout { isNarrowControlVisible = false }
                 }
             },
+            onOpenBots: openBotsFromRail,
             onOpenGlobal: openWorkspaceGlobal,
             onOpenArtifacts: {
                 leaveIntegrations {

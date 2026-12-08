@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 struct GatewayBotListSource: Identifiable, Equatable {
@@ -5,6 +6,7 @@ struct GatewayBotListSource: Identifiable, Equatable {
     let name: String
     let isLocal: Bool
     let bots: BotModeModel
+    var runtime: DockModel?
 
     var id: String { gatewayID ?? "" }
 
@@ -16,6 +18,18 @@ struct GatewayBotListSource: Identifiable, Equatable {
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.gatewayID == rhs.gatewayID && lhs.name == rhs.name && lhs.isLocal == rhs.isLocal && lhs.bots === rhs.bots
+            && lhs.runtime === rhs.runtime
+    }
+
+    @MainActor var connectionChanges: AnyPublisher<Bool, Never> {
+        runtime?.$isHermesConnected.removeDuplicates().receive(on: RunLoop.main).eraseToAnyPublisher()
+            ?? Just(true).eraseToAnyPublisher()
+    }
+
+    @MainActor var profileClient: HermesRPCClientProtocol? {
+        guard runtime?.isHermesConnected != false, runtime?.hasShutDown != true, bots.inventory.availability == .ready
+        else { return nil }
+        return bots.integrationClient
     }
 
     static func peers(_ sources: [Self], excluding selection: String?) -> [Self] {
@@ -32,7 +46,10 @@ struct GatewayBotSection: View {
     let query: String
     let style: DockThemePalette
     let onOpen: (BotSummary) -> Void
+    let onEditProfile: (BotChatProfileTarget) -> Void
+    let onDeleteBot: (BotChatProfileTarget) -> Void
     @Environment(\.dockHostVisible) private var hostVisible
+    @State private var isConnected = true
     @Binding var isExpanded: Bool
 
     var body: some View {
@@ -80,6 +97,11 @@ struct GatewayBotSection: View {
             }
         }
         .onChange(of: bots.bots, initial: true) { _, roster in folders.sync(roster, model: bots) }
+        .onReceive(source.connectionChanges) { isConnected = $0 }
+        .task(id: hostVisible && isConnected ? source.profileClient.map(ObjectIdentifier.init) : nil) {
+            guard hostVisible, isConnected, source.profileClient != nil else { return }
+            await bots.loadBotDeletionCapability()
+        }
     }
 
     private func emptyLabel(isSearching: Bool) -> String {
@@ -90,13 +112,20 @@ struct GatewayBotSection: View {
 
     @ViewBuilder private func botRow(_ item: BotChatsItem) -> some View {
         if case .bot(let bot) = item {
-            Button {
-                onOpen(bot)
-            } label: {
-                BotChatSidebarRowLabel(bot: bot, avatar: bots.avatarImages[bot.id], style: style)
+            let menu = BotChatRowMenu(
+                source: source, bot: bot, style: style, onEdit: onEditProfile, onDelete: onDeleteBot,
+                chatActions: { EmptyView() })
+            HStack(spacing: 0) {
+                Button {
+                    onOpen(bot)
+                } label: {
+                    BotChatSidebarRowLabel(bot: bot, avatar: bots.avatarImages[bot.id], style: style)
+                }
+                .buttonStyle(.dockHover)
+                .accessibilityLabel("\(bot.name), \(source.name)")
+                menu
             }
-            .buttonStyle(.dockHover)
-            .accessibilityLabel("\(bot.name), \(source.name)")
+            .dockContextMenu { menu.actions }
             .environment(\.botActivityPresentation, bots.activityPresentation)
         }
     }

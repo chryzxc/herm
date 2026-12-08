@@ -27,10 +27,17 @@ struct SkinRenderSnapshotTests {
                     Text(theme.signature).font(DockTypography.body).foregroundStyle(Color.dockSecondaryText)
                     DockSkinSpecimen(theme: theme)
                     DockNavRow(title: "Appearance", icon: .sparkle, isSelected: true, style: palette, action: {})
-                    DockChatsScopeSwitch(showsBots: false, onShowSessions: {}, onShowBots: {})
                     HStack(spacing: 6) {
                         DockSearchField(placeholder: "Search sessions", text: .constant(""))
                         DockIconButton(icon: .notePencil, label: "New chat", size: 32, style: palette, action: {})
+                    }
+                    HStack(spacing: 6) {
+                        DockIconAction(icon: .highlighter, label: "Annotate", isOn: false, action: {})
+                        DockIconAction(icon: .highlighter, label: "Annotate", isOn: true, action: {})
+                        DockIconAction(icon: .highlighter, label: "Annotate", isOn: true, action: {}).disabled(true)
+                        DockIconAction(icon: .arrowsOut, label: "Full screen", action: {})
+                        Toggle(isOn: .constant(false)) { EmptyView() }.toggleStyle(.dockSwitch)
+                        Toggle(isOn: .constant(true)) { EmptyView() }.toggleStyle(.dockSwitch)
                     }
                     HStack(spacing: 12) {
                         DockRailButton(title: "Active", icon: .files, isSelected: true, style: palette, action: {})

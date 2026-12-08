@@ -57,7 +57,7 @@ final class GatewayWorkspaces: ObservableObject {
     func stop() {
         primaryModel = nil
         observation = nil
-        for workspace in workspaces { workspace.stop() }
+        for workspace in workspaces { workspace.stop(stopRemoteBackend: false) }
         workspaces = []
     }
 
@@ -70,9 +70,15 @@ final class GatewayWorkspaces: ObservableObject {
         return workspace(id)?.model
     }
 
-    private func runtime(_ id: String) -> DockModel? {
+    func runtime(_ id: String) -> DockModel? {
         if let primaryModel, primaryModel.gatewaySettings.id == id { return primaryModel }
         return workspace(id)?.model
+    }
+
+    func notificationDecisionRuntime(gatewayID: String?, instanceID: UUID?) -> DockModel? {
+        guard let gatewayID, let runtime = runtime(gatewayID), runtime.isHermesConnected else { return nil }
+        if runtime.secondaryGatewaySettings != nil, runtime.notificationInstanceID != instanceID { return nil }
+        return runtime
     }
 
     func peerBotSources(excluding gatewayID: String) -> [GatewayBotListSource] {
@@ -137,6 +143,7 @@ final class GatewayWorkspaces: ObservableObject {
                 return current
             }
             let workspace = makeWorkspace(settings)
+            workspace.model.interruptionCoordinator = primaryModel?.interruptionCoordinator
             workspace.panes.gatewayRuntime = { [weak self] in self?.paneRuntime($0) }
             workspace.start()
             return workspace
@@ -168,6 +175,8 @@ final class SecondaryGatewayWorkspace: Identifiable {
     private(set) var projectsIssue: String?
     private(set) var isRefreshing = false
     private(set) var issue: String?
+    private var liveSessions: [ProfileScopedID: HermesSession] = [:]
+    @ObservationIgnored let activityChanges = PassthroughSubject<Void, Never>()
     private var hasLoadedIndex = false
     private var isConnected = false
 
@@ -242,7 +251,30 @@ final class SecondaryGatewayWorkspace: Identifiable {
             .store(in: &paneObservations)
     }
 
-    var sessions: [HermesSession] { indexedSessions.filter { !$0.isHidden } }
+    private(set) var sessions: [HermesSession] = []
+    private(set) var sidebarPrompts: [ProfileScopedID: SidebarSessionStatus] = [:]
+    var activitySessions: [HermesSession] {
+        let indexed = Set(sessions.map(\.scopedID))
+        return sessions + liveSessions.values.filter { !indexed.contains($0.scopedID) && $0.isWorking }
+    }
+
+    private func updateSessionPresentation() {
+        let live = liveSessions
+        let seen = model.sidebarSessionSeenStore
+        let rows = indexedSessions.compactMap { row -> HermesSession? in
+            guard !row.isHidden, !row.isKanbanWorkerSession else { return nil }
+            let activity = live[row.scopedID] ?? row
+            let alreadyRead =
+                seen.seenAt(profileID: row.profileID, sessionID: row.id).map {
+                    $0 >= (activity.lastUpdatedAt ?? .distantPast)
+                } ?? false
+            if activity == row, !alreadyRead || !row.hasUnreadUpdate { return row }
+            return row.withActivity(from: activity, unread: activity.hasUnreadUpdate && !alreadyRead)
+        }
+        let next = live.isEmpty ? rows : SidebarAgentGrouping.sortedNewestFirst(rows, tieBreakByID: true)
+        if sessions != next { sessions = next }
+        activityChanges.send()
+    }
 
     var sidebarSessions: [HermesSession] { sessions.filter { sidebarBotChats.includes($0) } }
 
@@ -261,7 +293,8 @@ final class SecondaryGatewayWorkspace: Identifiable {
     }
 
     private func publishIndex(_ next: HermesProjectionState<[HermesSession]>) {
-        if index != next { index = next }
+        let changed = index != next
+        if changed { index = next }
         let nextIssue: String?
         switch next {
         case .stale(_, let message), .failed(let message), .unavailable(let message): nextIssue = message
@@ -269,6 +302,23 @@ final class SecondaryGatewayWorkspace: Identifiable {
         }
         if issue != nextIssue { issue = nextIssue }
         if hasLoadedIndex != (next != .loading) { hasLoadedIndex = next != .loading }
+        if changed {
+            if case .ready(let rows) = next {
+                for row in rows {
+                    if let activity = liveSessions[row.scopedID], !activity.isWorking,
+                        let persistedAt = row.lastUpdatedAt, let observedAt = activity.lastUpdatedAt,
+                        persistedAt > observedAt
+                    {
+                        liveSessions[row.scopedID] = nil
+                    }
+                }
+            }
+            updateSessionPresentation()
+            if nextIssue == nil {
+                model.interruptionCoordinator?.reconcile(
+                    profileID: nil, sessions: sessions, kanban: nil, gatewayID: id)
+            }
+        }
     }
 
     func reconnect() {
@@ -287,6 +337,10 @@ final class SecondaryGatewayWorkspace: Identifiable {
         bots.$inventory.map { SessionSidebarBotChats($0.bots) }.removeDuplicates()
             .sink { [weak self] in self?.sidebarBotChats = $0 }
             .store(in: &paneObservations)
+        model.$sessionAttention
+            .map { [weak model] in model?.sidebarPrompts($0) ?? [:] }
+            .removeDuplicates().receive(on: RunLoop.main)
+            .sink { [weak self] in self?.sidebarPrompts = $0 }.store(in: &paneObservations)
         connectionObservation = model.$isHermesConnected.removeDuplicates().sink { [weak self] connected in
             guard let self, !stopped, connected != isConnected else { return }
             isConnected = connected
@@ -295,13 +349,17 @@ final class SecondaryGatewayWorkspace: Identifiable {
                 refreshRoster()
             } else {
                 cancelReads()
+                liveSessions = liveSessions.filter { !$0.value.isWorking }
                 publishIndex(DockModel.failedOrStale(index, safeMessage: "The connection was lost."))
             }
         }
-        eventSubscription = model.eventRouter.subscribe { [weak self] type, _ in
+        eventSubscription = model.eventRouter.subscribe { [weak self] type, params in
             guard let self, isConnected, !stopped else { return }
             switch type {
-            case "message.complete", "sessions.changed":
+            case "message.start":
+                projectTurn(type, params: params)
+            case "message.complete", "message.error", "error", "sessions.changed":
+                if type != "sessions.changed" { projectTurn(type, params: params) }
                 scheduleRefresh(.recents)
                 scheduleProjectBackstop()
             case "projects.changed":
@@ -320,7 +378,46 @@ final class SecondaryGatewayWorkspace: Identifiable {
         if !isRefreshing { refresh() }
     }
 
-    func stop() {
+    private func projectTurn(_ type: String, params: [String: Any]) {
+        let event = HermesEventRouter.Event(type: type, params: params)
+        guard let owner = event.sessionID else { return }
+        let id = model.rowSessionID(owner)
+        let profile = model.attentionProfile(sessionID: owner, params: params)
+        let matching = indexedSessions.filter { $0.id == id && (profile == nil || $0.profileID == profile) }
+        guard matching.count <= 1, profile != nil || !matching.isEmpty else { return }
+        let existing = matching.count == 1 ? matching.first : nil
+        let key = ProfileScopedID(profileID: existing?.profileID ?? profile, resourceID: id)
+        let previous = liveSessions[key] ?? existing
+        let working = type == "message.start"
+        guard working || previous?.isWorking == true else { return }
+        let unread = type == "message.complete" && DockModel.messageCompletionError(from: event.payload) == nil
+        let row = HermesSession(
+            id: id, profileID: key.profileID, title: previous?.title ?? id, preview: previous?.preview ?? "",
+            startedAt: previous?.startedAt, updatedAt: Date(), messageCount: previous?.messageCount ?? 0,
+            source: previous?.source ?? HermesFeatureIDs.sessionSource, isHidden: previous?.isHidden ?? false,
+            isWorking: working, hasUnreadUpdate: unread, isPinned: previous?.isPinned ?? false,
+            modelName: previous?.modelName, hasBotChatRoot: previous?.hasBotChatRoot ?? false)
+        if working, previous?.isWorking == true, liveSessions[key] != nil { return }
+        liveSessions[key] = row
+        if liveSessions.count > 200,
+            let oldest = liveSessions.min(by: {
+                ($0.value.lastUpdatedAt ?? .distantPast) < ($1.value.lastUpdatedAt ?? .distantPast)
+            })?.key
+        {
+            liveSessions.removeValue(forKey: oldest)
+        }
+        updateSessionPresentation()
+    }
+
+    func markRead(_ sessions: [HermesSession]) {
+        model.markSessionsRead(sessions, seenStore: model.sidebarSessionSeenStore, at: .now)
+        let keys = Set(sessions.map(\.scopedID))
+        guard !keys.isEmpty else { return }
+        liveSessions = liveSessions.filter { !keys.contains($0.key) || $0.value.isWorking }
+        updateSessionPresentation()
+    }
+
+    func stop(stopRemoteBackend: Bool = true) {
         stopped = true
         cancelReads()
         isConnected = false
@@ -330,7 +427,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
         let closingTerminals = TerminalWorkspaceStore.shared.closeGateway(id)
         ConversationWindowStore.shared.closeGatewayWindows(gatewayID: id)
         if let eventSubscription { model.eventRouter.unsubscribe(eventSubscription) }
-        model.shutdown(closingTerminals: closingTerminals)
+        model.shutdown(closingTerminals: closingTerminals, stopRemoteBackend: stopRemoteBackend)
     }
 
     private func cancelReads() {
@@ -569,7 +666,8 @@ final class SecondaryGatewayWorkspace: Identifiable {
         var seen = Set<ProfileScopedID>()
         return SidebarAgentGrouping.sortedNewestFirst(
             (recent + hydrated + preview).filter {
-                seen.insert($0.scopedID).inserted && !$0.isHidden && !knownHidden.contains($0.scopedID)
+                seen.insert($0.scopedID).inserted && !$0.isHidden && !$0.isKanbanWorkerSession
+                    && !knownHidden.contains($0.scopedID)
             }, tieBreakByID: true)
     }
 

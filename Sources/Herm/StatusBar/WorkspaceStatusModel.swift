@@ -83,12 +83,18 @@ final class WorkspaceStatusModel: ObservableObject {
         .debounce(for: .milliseconds(150), scheduler: DispatchQueue.main)
         .sink { [weak self] _ in self?.updateTaskSummary() }
         .store(in: &subscriptions)
-        model.$status.map { $0 == .offline }.removeDuplicates()
+        let primaryOffline = model.$status.map { $0 == .offline }.removeDuplicates()
+        primaryOffline
+            .combineLatest(edge.$hasSecondaryConnection).map { $0 && !$1 }.removeDuplicates()
             .sink { [weak self] in self?.update(\.isOffline, $0) }.store(in: &subscriptions)
+        edge.$peerTaskCounts.removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateTaskSummary() }.store(in: &subscriptions)
         edge.$tasks.sink { [weak self] in self?.observe($0) }
             .store(in: &subscriptions)
-        edge.$botActivity.combineLatest(edge.$bots)
-            .map { board, roster in board.working.compactMap { id in roster.first { $0.id == id } } }
+        edge.$botActivity.combineLatest(edge.$bots, primaryOffline)
+            .map { board, roster, offline in
+                offline ? [] : board.working.compactMap { id in roster.first { $0.id == id } }
+            }
             .removeDuplicates()
             .sink { [weak self] in self?.update(\.workingBots, $0) }
             .store(in: &subscriptions)
@@ -246,13 +252,15 @@ final class WorkspaceStatusModel: ObservableObject {
 
     private func updateTaskSummary() {
         guard preferences.isEnabled, preferences.isOn(.taskSummary), let control else { return }
-        var counts = TaskStatusCounts()
+        var counts = edge?.peerTaskCounts ?? TaskStatusCounts()
         let tasks = control.globalKanbanTasks
         if control.globalKanbanIsCurrent {
             let parked = Set(control.taskLinks.parks.keys).subtracting(control.taskLinks.failures)
-            counts.needsYou = tasks.count {
-                !parked.contains($0.taskIdentity) && TaskWorkspacePresentation.includes($0, in: .inbox)
-            }
+            counts.needsYou =
+                (counts.needsYou ?? 0)
+                + tasks.count {
+                    !parked.contains($0.taskIdentity) && TaskWorkspacePresentation.includes($0, in: .inbox)
+                }
         }
         let sources = control.taskSuggestionSources
         if let scope = taskSourceScope(for: control), scope == sources.scope, let gateway = model?.gatewaySettings {
@@ -269,7 +277,8 @@ final class WorkspaceStatusModel: ObservableObject {
                     ).visible.count
             }
             counts.sourcesStale =
-                states.contains {
+                counts.sourcesStale
+                || states.contains {
                     if case .failed = $0 { return true }
                     return false
                 }

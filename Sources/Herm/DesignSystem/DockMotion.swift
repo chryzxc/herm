@@ -91,4 +91,19 @@ extension View {
     func dockSurfaceReveal() -> some View {
         modifier(DockSurfaceReveal())
     }
+
+    func dockToggleMotion(_ isOn: Bool) -> some View {
+        modifier(DockToggleMotion(isOn: isOn))
+    }
+}
+
+private struct DockToggleMotion: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        let motion = DockMotion.animation(reduceMotion: reduceMotion, duration: 0.18)
+        content.animation(isEnabled ? motion : nil, value: isOn)
+    }
 }

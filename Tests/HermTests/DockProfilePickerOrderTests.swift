@@ -266,6 +266,74 @@ struct DockProfilePickerOrderTests {
         return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
     }
 
+    @Test func groupedPickerDragReordersOnlyItsGateway() async throws {
+        _ = NSApplication.shared
+        let primarySuite = "profile-group-primary-\(UUID().uuidString)"
+        let peerSuite = "profile-group-peer-\(UUID().uuidString)"
+        let primaryDefaults = try #require(UserDefaults(suiteName: primarySuite))
+        let peerDefaults = try #require(UserDefaults(suiteName: peerSuite))
+        defer {
+            primaryDefaults.removePersistentDomain(forName: primarySuite)
+            peerDefaults.removePersistentDomain(forName: peerSuite)
+        }
+        // Identical profile IDs on different gateways still have independent orders.
+        let bots = profiles(["a", "b", "c"])
+        let primaryOrder = DockProfilePickerOrder(defaults: primaryDefaults)
+        let peerOrder = DockProfilePickerOrder(defaults: peerDefaults)
+        let style = DockThemePalette(theme: .clean)
+        var selections = 0
+        let picker = DockGroupedProfilePicker(style: style) { viewport in
+            Text("All bots").frame(height: 38)
+            ForEach(0..<2, id: \.self) { index in
+                let order = index == 0 ? primaryOrder : peerOrder
+                DockProfilePickerList(bots: bots, order: order, style: style, containingViewport: viewport) { bot in
+                    Button {
+                        selections += 1
+                    } label: {
+                        Text(bot.name).frame(maxWidth: .infinity, minHeight: 38)
+                    }
+                    .buttonStyle(.dockHover)
+                }
+            }
+        }
+        let host = NSHostingView(rootView: picker)
+        let window = NSWindow(
+            contentRect: CGRect(x: 100, y: 100, width: 300, height: 360),
+            styleMask: .titled, backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(150))
+        host.layoutSubtreeIfNeeded()
+
+        let clip = try #require(scrollView(in: host)).contentView
+        let viewport = clip.convert(clip.bounds, to: nil)
+        let start = NSPoint(x: viewport.maxX - 20, y: viewport.maxY - 65)
+        let end = NSPoint(x: start.x, y: start.y - 145)
+        func send(_ type: NSEvent.EventType, at location: NSPoint) throws {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: location, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            window.sendEvent(event)
+        }
+        let rowPoint = NSPoint(x: viewport.midX - 14, y: start.y)
+        try send(.leftMouseDown, at: rowPoint)
+        try send(.leftMouseUp, at: rowPoint)
+        #expect(selections == 1)
+        try send(.leftMouseDown, at: start)
+        try send(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y - 8))
+        try await Task.sleep(for: .milliseconds(80))
+        try send(.leftMouseDragged, at: end)
+        try await Task.sleep(for: .milliseconds(80))
+        try send(.leftMouseUp, at: end)
+
+        #expect(DockProfilePickerOrder(defaults: primaryDefaults).ordered(bots).map(\.id) == ["b", "c", "a"])
+        #expect(peerOrder.ordered(bots).map(\.id) == ["a", "b", "c"])
+        #expect(selections == 1)
+    }
+
     @Test func railKeepsReorderingWhilePointerIsHeldBelowItsClip() async throws {
         _ = NSApplication.shared
         let suite = "profile-rail-drag-\(UUID().uuidString)"

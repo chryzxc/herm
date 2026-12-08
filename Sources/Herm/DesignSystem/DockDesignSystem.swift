@@ -424,6 +424,7 @@ struct DockIconButton: View {
     /// Hover text that explains the action; the short `label` stays the accessibility name.
     var help: String? = nil
     var isProminent = false
+    var isOn: Bool? = nil
     var isBusy = false
     /// Toolbars draw bare icons; the background belongs to icon buttons inside content.
     var hasBackground = true
@@ -434,13 +435,17 @@ struct DockIconButton: View {
     var body: some View {
         Button(action: action) {
             DockIconButtonLabel(
-                icon: icon, isProminent: isProminent, isBusy: isBusy, hasBackground: hasBackground, size: size,
-                style: style)
+                icon: icon, isProminent: isProminent, isBusy: isBusy,
+                hasBackground: hasBackground, size: size, style: style
+            )
         }
         .buttonStyle(.dockHover)
+        .dockToggleIndicator(isOn, ink: isProminent && hasBackground ? style.onAccent : style.primaryText)
         .disabled(isBusy)
         .help(help ?? label)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(isOn == true ? .isSelected : [])
+        .accessibilityValue(isOn.map { $0 ? "On" : "Off" } ?? "")
     }
 }
 

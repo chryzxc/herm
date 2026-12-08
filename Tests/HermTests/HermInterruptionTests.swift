@@ -14,6 +14,21 @@ struct HermInterruptionTests {
             kind: kind, source: .session, profileID: profile, sourceID: "session-1", eventID: event)
     }
 
+    @Test func identicalRemoteNoticesAndFailuresDoNotOverwriteEachOther() {
+        let coordinator = HermInterruptionCoordinator()
+        var first = notice(.failure)
+        first.gatewayID = "first"
+        var second = first
+        second.gatewayID = "second"
+        #expect(coordinator.admit(first, channel: .system))
+        #expect(coordinator.admit(second, channel: .system))
+        coordinator.recordFailure(first)
+        coordinator.recordFailure(second)
+        #expect(coordinator.failures.count == 2)
+        coordinator.clearFailure(owner: first.sourceID, profileID: first.profileID, gatewayID: first.gatewayID)
+        #expect(coordinator.failures == [second])
+    }
+
     @Test func quietMenuTitleShowsRemainingTime() {
         let now = Date(timeIntervalSinceReferenceDate: 0)
         #expect(EdgeQuietMenu.title(quiet: false, expiry: nil, now: now) == "Quiet")

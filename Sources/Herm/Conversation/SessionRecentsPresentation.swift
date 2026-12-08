@@ -70,6 +70,10 @@ struct GatewaySidebarSession: Identifiable {
 }
 
 extension HermesSession {
+    var isKanbanWorkerSession: Bool {
+        source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "kanban"
+    }
+
     var isAutomationSession: Bool {
         ["cron", "cron_output", "automation"].contains(
             source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())

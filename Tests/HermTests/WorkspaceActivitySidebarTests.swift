@@ -6,6 +6,59 @@ import Testing
 
 struct WorkspaceActivitySidebarTests {
     @MainActor
+    @Test func kanbanInspectorRendersLongContentAtMinimumWidth() throws {
+        let text = String(repeating: "Confirm the handoff owner before moving the card to Ready.\n\n", count: 12)
+        let task = KanbanTaskSummary(
+            id: "inspector", boardSlug: "default", title: "Confirm task handoff", status: "blocked",
+            detail: text, priority: "2", assignee: nil)
+        var detail = KanbanTaskDetail(
+            id: task.id, boardSlug: task.boardSlug, title: task.title, body: text, status: task.status,
+            priority: task.priority, assignee: nil, runs: [])
+        detail.hasComments = true
+        detail.hasEvents = true
+        detail.hasRuns = true
+        detail.events = [.init(id: "1", kind: "blocked", note: "initial_status", runID: nil, createdAt: nil)]
+        detail.comments = [.init(id: "1", author: "Maintainer", body: "## Decision\n" + text, createdAt: Date())]
+        let sidebar = WorkspaceActivitySidebar(
+            model: DockModel(), botMode: BotModeModel(),
+            store: WorkspaceStore(
+                fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("herm-inspector-\(UUID()).json")),
+            control: ControlCenterModel(), workflow: DeveloperWorkflowModel(),
+            initialMode: .kanban, agentUpdateService: HermesUpdateService())
+        let snapshot = KanbanBoardPresentation.makeSnapshot(tasks: [task], bots: [])
+        let tabs = [
+            (
+                "overview",
+                AnyView(
+                    sidebar.kanbanOverviewContent(
+                        task, detail: detail, lane: .blocked, presentation: snapshot, handoff: nil,
+                        isRefreshingHandoff: false))
+            ),
+            ("activity", AnyView(sidebar.kanbanActivitySection(task, detail, isRefreshing: false))),
+        ]
+        for (name, tab) in tabs {
+            for scheme in [ColorScheme.light, .dark] {
+                let width = KanbanInspectorPresentation.minimumWidth
+                let renderer = ImageRenderer(
+                    content:
+                        tab
+                        .dockPadding(16)
+                        .frame(width: width, alignment: .topLeading)
+                        .background(Color.dockCanvas)
+                        .environment(\.colorScheme, scheme))
+                let image = try #require(renderer.nsImage)
+                #expect(image.size.width == width)
+                #expect(image.size.height > 0)
+                if let directory = ProcessInfo.processInfo.environment["HERM_KANBAN_RENDER_DIRECTORY"] {
+                    let data = try #require(image.tiffRepresentation)
+                    let file = URL(fileURLWithPath: directory).appendingPathComponent("\(name)-\(scheme).tiff")
+                    try data.write(to: file)
+                }
+            }
+        }
+    }
+
+    @MainActor
     @Test func kanbanBoardScrollsLanesHorizontallyAndCardsPerLane() throws {
         let capabilities = [
             "kanban.taskDetails", "kanban.complete", "kanban.block", "kanban.archive", "kanban.unblock",

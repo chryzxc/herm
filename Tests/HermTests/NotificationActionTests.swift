@@ -61,6 +61,19 @@ struct OnDeviceAssistTests {
 }
 
 @Suite @MainActor struct SessionSpotlightTests {
+    @Test func spotlightKeepsBothTheGatewayAndProfileInTheDestination() {
+        let session = HermesSession(
+            id: "abc|1", profileID: "default", title: "Chat", preview: "",
+            startedAt: nil, messageCount: 0, source: HermesFeatureIDs.sessionSource)
+        let first = SessionSpotlightIndex.identifier(for: session, gatewayID: "remote|1")
+        let second = SessionSpotlightIndex.identifier(for: session, gatewayID: "remote|2")
+        #expect(first != second)
+        #expect(
+            SessionSpotlightIndex.destination(from: first)
+                == QuickDestination(
+                    profileID: "default", sessionID: "abc|1", gatewayID: "remote|1"))
+    }
+
     @Test func identifierRoundTripsAndEntryIsCapped() {
         let session = HermesSession(
             id: "abc|1", profileID: "work", title: "", preview: String(repeating: "x", count: 400), startedAt: nil,
@@ -68,6 +81,9 @@ struct OnDeviceAssistTests {
         let id = SessionSpotlightIndex.identifier(for: session)
         #expect(id == "work|abc|1")
         #expect(SessionSpotlightIndex.sessionID(from: id) == "abc|1")
+        #expect(
+            SessionSpotlightIndex.destination(from: "gateway|abc")
+                == QuickDestination(profileID: "gateway", sessionID: "abc"))
         let item = SessionSpotlightIndex.item(for: session)
         #expect(item.attributeSet.title == "Untitled chat")
         #expect((item.attributeSet.contentDescription?.count ?? 999) <= 160)

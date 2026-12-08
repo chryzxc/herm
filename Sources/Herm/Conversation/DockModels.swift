@@ -1004,6 +1004,15 @@ struct HermesSession: Identifiable, Equatable, Sendable {
 
     var scopedID: ProfileScopedID { ProfileScopedID(profileID: profileID, resourceID: id) }
 
+    func withActivity(from activity: HermesSession, unread: Bool) -> HermesSession {
+        HermesSession(
+            id: id, profileID: profileID, title: title, preview: preview, startedAt: startedAt,
+            updatedAt: max(lastUpdatedAt ?? .distantPast, activity.lastUpdatedAt ?? .distantPast),
+            messageCount: messageCount, source: source, isHidden: isHidden, isWorking: activity.isWorking,
+            hasUnreadUpdate: unread, isPinned: isPinned, modelName: modelName,
+            hasBotChatRoot: hasBotChatRoot)
+    }
+
     func withPinned(_ pinned: Bool, profileID: String?) -> HermesSession {
         HermesSession(
             id: id, profileID: profileID, title: title, preview: preview, startedAt: startedAt, updatedAt: updatedAt,

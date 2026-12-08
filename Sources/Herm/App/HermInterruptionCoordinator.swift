@@ -24,10 +24,20 @@ struct HermNotice: Codable, Identifiable, Equatable, Sendable {
     let profileID: String?
     let sourceID: String
     let eventID: String
+    var gatewayID: String? = nil
     var boardSlug: String? = nil
     var createdAt = Date()
     var unavailable = false
-    var id: String { "\(kind.rawValue)/\(profileID ?? "")/\(sourceID)/\(eventID)" }
+    var id: String {
+        let legacy = "\(kind.rawValue)/\(profileID ?? "")/\(sourceID)/\(eventID)"
+        return gatewayID.map { "\($0)/\(legacy)" } ?? legacy
+    }
+
+    static func failureKey(gatewayID: String?, profileID: String?, owner: String) -> String {
+        "\(gatewayID ?? "")/\(profileID ?? "")/\(owner)"
+    }
+
+    var failureKey: String { Self.failureKey(gatewayID: gatewayID, profileID: profileID, owner: sourceID) }
 
     /// A completion may outlive the visible profile's session inventory. Its
     /// captured owner remains the authority for an explicit, read-only lookup.
@@ -69,6 +79,7 @@ final class HermInterruptionCoordinator: ObservableObject {
     @Published private(set) var pendingDigest = false
     @Published private(set) var digestPresentationRevision = 0
     @Published private(set) var blockingFailure: HermNotice?
+    let remoteDecisions = PassthroughSubject<HermNotice, Never>()
     let sessionCompletions = PassthroughSubject<HermNotice, Never>()
     func recordCompletion(_ notice: HermNotice) {
         _ = admit(notice, channel: .record)
@@ -78,11 +89,12 @@ final class HermInterruptionCoordinator: ObservableObject {
     var failures: [HermNotice] { Array(failureReferences.values) }
     func recordFailure(_ notice: HermNotice) {
         guard notice.kind == .failure else { return }
-        failureReferences["\(notice.profileID ?? "")/\(notice.sourceID)"] = notice
+        failureReferences[notice.failureKey] = notice
         if blockingFailure != notice { blockingFailure = notice }
     }
-    func clearFailure(owner: String, profileID: String?) {
-        guard failureReferences.removeValue(forKey: "\(profileID ?? "")/\(owner)") != nil else {
+    func clearFailure(owner: String, profileID: String?, gatewayID: String? = nil) {
+        let key = HermNotice.failureKey(gatewayID: gatewayID, profileID: profileID, owner: owner)
+        guard failureReferences.removeValue(forKey: key) != nil else {
             return
         }
         blockingFailure = failureReferences.values.max { $0.createdAt < $1.createdAt }
@@ -177,14 +189,17 @@ final class HermInterruptionCoordinator: ObservableObject {
         persist()
     }
 
-    func reconcile(profileID: String?, sessions: [HermesSession], kanban: [KanbanTaskSummary]) {
+    func reconcile(
+        profileID: String?, sessions: [HermesSession]?, kanban: [KanbanTaskSummary]?, gatewayID: String? = nil
+    ) {
         let reconciled = entries.map { notice in
             var notice = notice
-            if notice.source == .session, notice.profileID == profileID {
+            guard notice.gatewayID == gatewayID else { return notice }
+            if notice.source == .session, let sessions, gatewayID != nil || notice.profileID == profileID {
                 notice.unavailable = !sessions.contains {
                     $0.id == notice.sourceID && $0.profileID == notice.profileID
                 }
-            } else if notice.source == .kanban, notice.profileID == profileID {
+            } else if notice.source == .kanban, let kanban, notice.profileID == profileID {
                 notice.unavailable = !kanban.contains {
                     $0.id == notice.sourceID && $0.boardSlug == notice.boardSlug
                 }
@@ -199,10 +214,10 @@ final class HermInterruptionCoordinator: ObservableObject {
         }
     }
 
-    func reconcileRoutines(profileID: String?, jobIDs: Set<String>) {
+    func reconcileRoutines(profileID: String?, jobIDs: Set<String>, gatewayID: String? = nil) {
         let updated = entries.map { value in
             var value = value
-            if value.source == .routine, value.profileID == profileID {
+            if value.source == .routine, value.profileID == profileID, value.gatewayID == gatewayID {
                 value.unavailable = !jobIDs.contains(value.sourceID)
             }
             return value

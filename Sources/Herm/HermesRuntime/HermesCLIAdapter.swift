@@ -439,6 +439,19 @@ final class HermesCLIAdapter {
         try await run(kanbanWords(boardSlug: boardSlug, action: "comment") + [taskID, "--", text])
     }
 
+    func kanbanCommentOverHTTP(_ identity: KanbanTaskIdentity, text: String) async throws -> HermesCLIResult {
+        guard let board = identity.boardSlug, !board.isEmpty, !identity.taskID.isEmpty,
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { throw HermesCLIError.invalidArgument }
+        let path = try kanbanTaskPath(identity.taskID, board: board, suffix: "/comments")
+        defer { invalidateKanbanReads() }
+        let receipt = try await rpc.sendHTTP("POST", path: path, body: ["body": text, "author": "Herm"])
+        guard receipt["ok"] as? Bool == true else {
+            throw HermesCLIError.failed("Hermes did not confirm the comment. Refresh Activity before retrying.")
+        }
+        return HermesCLIResult(stdout: "", stderr: "", succeeded: true)
+    }
+
     func kanbanSchedule(boardSlug: String? = nil, taskID: String, reason: String) async throws -> HermesCLIResult {
         try await run(kanbanWords(boardSlug: boardSlug, action: "schedule") + [taskID, "--", reason])
     }
@@ -506,13 +519,13 @@ final class HermesCLIAdapter {
         return response
     }
 
-    private func kanbanTaskPath(_ taskID: String, board boardSlug: String?) throws -> String {
+    private func kanbanTaskPath(_ taskID: String, board boardSlug: String?, suffix: String = "") throws -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         guard let encodedID = taskID.addingPercentEncoding(withAllowedCharacters: allowed) else {
             throw HermesCLIError.invalidArgument
         }
-        var path = "/api/plugins/kanban/tasks/\(encodedID)"
+        var path = "/api/plugins/kanban/tasks/\(encodedID)\(suffix)"
         if let boardSlug, !boardSlug.isEmpty {
             guard let encodedBoard = boardSlug.addingPercentEncoding(withAllowedCharacters: allowed) else {
                 throw HermesCLIError.invalidArgument
