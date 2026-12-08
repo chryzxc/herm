@@ -4,7 +4,7 @@ import Testing
 @testable import Herm
 
 struct EdgeNotchTests {
-    @Test func quotaGatewayOnlyAppliesToAnActiveAnnouncement() {
+    @Test @MainActor func quotaGatewayOnlyAppliesToAnActiveAnnouncement() {
         let state = EdgeNotchState()
         state.announcedQuotaGatewayID = "peer"
         state.announcesQuota = true
