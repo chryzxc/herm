@@ -59,6 +59,11 @@ extension SessionInspector {
             return open.contains(.timeline) ? .timeline : open.first { $0 != .terminal }
         }
 
+        func localFallback(in open: [Self]) -> Self? {
+            if open.contains(self) { return self }
+            return open.contains(.timeline) ? .timeline : open.first
+        }
+
         /// A tab Hermes asked to show: the `herm_inspector` receipt's tab, or a `pane.reveal` pane.
         init?(agentTab: String) {
             switch agentTab {

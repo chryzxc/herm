@@ -99,7 +99,12 @@ struct SessionInspector: View {
         }
     }
     private var displayedSection: Section {
-        usesGatewayTools ? selectedSection.gatewayFallback(in: openSections) ?? selectedSection : selectedSection
+        // A tab that stopped being available (Source Control after unlinking the project) falls back too.
+        if usesGatewayTools { return selectedSection.gatewayFallback(in: openSections) ?? selectedSection }
+        if !visibleSections.contains(selectedSection) {
+            return selectedSection.localFallback(in: openSections) ?? selectedSection
+        }
+        return selectedSection
     }
     /// Sessions whose Browser tab is open. The browser belongs to the session it was
     /// opened in (by Hermes or a chat link) and stays out of every other session.
@@ -449,6 +454,13 @@ struct SessionInspector: View {
             consumeTabRequest()
         }
         .onChange(of: shownWorkspaceSection, initial: true) { _, section in onWorkspaceSection(section) }
+        // Ending voice (End voice, Hermes stop phrase) closes the Talk tab it ran in.
+        .onChange(of: keepsTalkOpen) { wasOpen, keepsOpen in
+            guard wasOpen, !keepsOpen, !restoringPresentation, restoredWorkspace == WorkspaceIdentity.session(model),
+                openSections.contains(.talk)
+            else { return }
+            close(.talk)
+        }
         .onChange(of: sessionRepositoryPath) { _, _ in
             if !restoringPresentation, restoredWorkspace == WorkspaceIdentity.session(model),
                 model.navigationSessionID != nil, !sessionFolderUnavailable
@@ -672,7 +684,10 @@ struct SessionInspector: View {
                 terminal: isSSHTerminal || model.sharesMacWorkspace
                     || (folderScope != nil && terminalScope.map { $0 == checkedTerminal } == true))
         }
-        return Section.allCases.filter { !$0.isWorkspace && $0 != .diff && $0 != .github }
+        // Source Control needs the session's linked project, like Pull Requests and Issues.
+        return Section.allCases.filter {
+            !$0.isWorkspace && $0 != .diff && $0 != .github && ($0 != .changes || sessionProjectIsBound)
+        }
             + workspaceSections
             + (filePreview.attachmentDiff == nil ? [] : [.diff])
             + (gitHub.item(for: WorkspaceIdentity.session(model))?.reference == nil ? [] : [.github])
