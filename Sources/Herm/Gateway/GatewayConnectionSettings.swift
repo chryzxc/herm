@@ -188,7 +188,9 @@ final class GatewayConnectionStore: ObservableObject {
         case localAndAlongside
     }
 
-    static let shared = GatewayConnectionStore()
+    static let shared = GatewayConnectionStore(registerNewGateway: { settings, token in
+        try await HermesGatewayRegistry().register(settings, sessionToken: token)
+    })
     @Published private(set) var selected = GatewayConnectionSettings()
     @Published private(set) var connections: [GatewayConnectionSettings] = []
     @Published private(set) var error: String?
@@ -204,6 +206,7 @@ final class GatewayConnectionStore: ObservableObject {
     private let defaults: UserDefaults
     private let readToken: (String) async throws -> String?
     private let writeToken: (String, String) async throws -> Void
+    private let registerNewGateway: ((GatewayConnectionSettings, String?) async throws -> Void)?
     private var isSaving = false
     private nonisolated static let settingsKey = "gateway.connection"
     private static let connectionsKey = "gateway.savedConnections"
@@ -212,11 +215,13 @@ final class GatewayConnectionStore: ObservableObject {
         defaults: UserDefaults = .standard,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         readToken: @escaping (String) async throws -> String? = GatewayTokenStore.read,
-        writeToken: @escaping (String, String) async throws -> Void = GatewayTokenStore.write
+        writeToken: @escaping (String, String) async throws -> Void = GatewayTokenStore.write,
+        registerNewGateway: ((GatewayConnectionSettings, String?) async throws -> Void)? = nil
     ) {
         self.defaults = defaults
         self.readToken = readToken
         self.writeToken = writeToken
+        self.registerNewGateway = registerNewGateway
         environmentOverride = !(environment["HERMES_DESKTOP_REMOTE_URL"] ?? "").isEmpty
         launchToken = environmentOverride ? environment["HERMES_DESKTOP_REMOTE_TOKEN"] : nil
         let (settings, loadError) = Self.loadLaunchSettings(defaults: defaults, environment: environment)
@@ -374,10 +379,14 @@ final class GatewayConnectionStore: ObservableObject {
         } else {
             settings.connectsAlongside = nil
         }
-        if settings.mode == .remote && settings.authentication == .token {
-            let resolved = try await self.token(for: settings, draft: token)
-            try await writeToken(settings.remoteURL, resolved)
+        let resolvedToken =
+            if settings.mode == .remote && settings.authentication == .token {
+                try await self.token(for: settings, draft: token)
+            } else { nil as String? }
+        if target == .alongside, !connections.contains(where: { $0.id == draft.id }) {
+            try await registerNewGateway?(settings, resolvedToken)
         }
+        if let resolvedToken { try await writeToken(settings.remoteURL, resolvedToken) }
         var saved = connections
         if let index = saved.firstIndex(where: { $0.id == draft.id }),
             settings.id == draft.id || saved[index].connectsAlongside != nil || target == .localAndAlongside
