@@ -49,6 +49,40 @@ import Testing
         return "Intro\n\n```swift\n" + code.joined(separator: "\n") + "\n```\n\nOutro."
     }
 
+    @Test func rosterChangesKeepUnrelatedTextAndCodePrepared() throws {
+        let source = "Long **Markdown** with cached layout.\n\n" + codeSource
+        let fixture = makeFixture(source)
+        let container = fixture.container
+        let firstMeasurements = container.sectionMeasurementCount
+        let controller = ConversationScrollController()
+        container.scrollController = controller
+        _ = container.measuredHeight(forWidth: 620)
+        let before = try #require(controller.markdownMeasurementContext)
+        let key = MarkdownRenderKey(messageID: UUID(), contentRevision: 1, themeRevision: 1)
+        let document = MarkdownRenderDocumentBuilder.build(source: source, key: key)
+        let bot = BotSummary(
+            id: "reviewer", name: "Reviewer", title: nil, description: nil, model: nil, isActive: false,
+            chat: nil, avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false,
+            isDefault: false)
+        BotMentions.update(bots: [bot], avatars: [:])
+        defer { BotMentions.update(bots: [], avatars: [:]) }
+        container.apply(document: document)
+        #expect(container.measuredHeight(forWidth: 620) == fixture.height)
+        #expect(container.sectionMeasurementCount == firstMeasurements)
+        let after = try #require(controller.markdownMeasurementContext)
+        #expect(before.mentionRevision != after.mentionRevision)
+        func keys(_ text: String) throws -> [NativeMarkdownCompletedHeightCache.Key] {
+            let section = try #require(MarkdownRenderDocumentBuilder.build(source: text, key: key).sections.first)
+            return [before, after].map { NativeMarkdownDocumentContainerView.measurementKey(for: section, context: $0) }
+        }
+        let ordinary = try keys("Text **without** bot names")
+        #expect(ordinary[0] == ordinary[1])
+        let encodedMention = try keys("Ask &#64;reviewer to check the result")
+        #expect(encodedMention[0] != encodedMention[1])
+        let literalCode = try keys("```text\n@reviewer\n```")
+        #expect(literalCode[0] == literalCode[1])
+    }
+
     @Test func preparedDocumentGeometryUsesTheMatchingWidth() throws {
         let document = MarkdownRenderDocumentBuilder.build(
             source: codeSource, key: .init(messageID: UUID(), contentRevision: 1, themeRevision: 1))

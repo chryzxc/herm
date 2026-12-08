@@ -904,6 +904,9 @@ struct BrowserWebView: NSViewRepresentable {
     var viewport = BrowserViewport.fit
     func makeNSView(context: Context) -> BrowserPageContainer { BrowserPageContainer(web: web, viewport: viewport) }
     func updateNSView(_ nsView: BrowserPageContainer, context: Context) { nsView.viewport = viewport }
+    static func dismantleNSView(_ nsView: BrowserPageContainer, coordinator: ()) {
+        if nsView.web.superview === nsView { nsView.web.removeFromSuperview() }
+    }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: BrowserPageContainer, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
     }

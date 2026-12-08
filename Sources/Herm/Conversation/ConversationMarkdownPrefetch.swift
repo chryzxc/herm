@@ -43,6 +43,25 @@ final class ConversationMarkdownPrefetch {
         lazy var code = NativeMarkdownCodeView()
     }
     private enum WarmResult { case finished, waiting, worked, progressed }
+    struct ForegroundBudget {
+        private static let interval: UInt64 = 8_333_333
+        private static let limit: UInt64 = 2_000_000
+        private var start: UInt64 = 0
+        private var work: UInt64 = 0
+
+        mutating func waitNanoseconds(at now: UInt64) -> UInt64 {
+            if now - start >= Self.interval {
+                start = now
+                work = 0
+            }
+            return work < Self.limit ? 0 : start + Self.interval - now
+        }
+
+        mutating func record(_ elapsed: UInt64) { work += elapsed }
+    }
+
+    // All visible chat panes share one main actor and one preparation budget.
+    private static var foregroundBudget = ForegroundBudget()
     private var identity: Identity?
     private var task: Task<Void, Never>?
     private weak var activeController: ConversationScrollController?
@@ -338,10 +357,14 @@ final class ConversationMarkdownPrefetch {
         let generation = generation
         warmTask = Task { @MainActor [weak self, weak controller] in
             let measurers = SectionMeasurers()
-            var sliceWork: UInt64 = 0
             while !Task.isCancelled {
                 guard let controller else { return }
                 let workStarted = DispatchTime.now().uptimeNanoseconds
+                let delay = Self.foregroundBudget.waitNanoseconds(at: workStarted)
+                if delay > 0 {
+                    do { try await Task.sleep(for: .nanoseconds(delay)) } catch { return }
+                    continue
+                }
                 let result =
                     self?.warmNext(
                         controller: controller, generation: generation, isCurrent: isCurrent,
@@ -357,19 +380,14 @@ final class ConversationMarkdownPrefetch {
                     self?.onProgress?()
                     return
                 case .waiting:
-                    sliceWork = 0
                     let wait = Task<Void, Never> { try? await Task.sleep(for: .milliseconds(80)) }
                     self?.warmWait = wait
                     await wait.value
                     if self?.generation == generation { self?.warmWait = nil }
                 case .worked, .progressed:
-                    sliceWork &+= elapsed
+                    Self.foregroundBudget.record(elapsed)
                     if case .progressed = result { self?.onProgress?() }
                     await Task.yield()
-                    if sliceWork >= 2_000_000 {
-                        try? await Task.sleep(for: .milliseconds(2))
-                        sliceWork = 0
-                    }
                 }
             }
         }
@@ -514,6 +532,12 @@ final class ConversationMarkdownPrefetch {
 
     private func advanceReadyPrefix(_ context: NativeMarkdownDocumentContainerView.MeasurementContext) {
         let started = DispatchTime.now().uptimeNanoseconds
+        let delay = Self.foregroundBudget.waitNanoseconds(at: started)
+        if delay > 0 {
+            continueReadyPrefix(context, after: delay)
+            return
+        }
+        defer { Self.foregroundBudget.record(DispatchTime.now().uptimeNanoseconds - started) }
         var sectionCount = 0
         while readyCount < requestedOrder.count {
             let id = requestedOrder[readyCount]
@@ -581,9 +605,11 @@ final class ConversationMarkdownPrefetch {
         if readyCount == requestedOrder.count { preparedPage = currentPage() }
     }
 
-    private func continueReadyPrefix(_ context: NativeMarkdownDocumentContainerView.MeasurementContext) {
+    private func continueReadyPrefix(
+        _ context: NativeMarkdownDocumentContainerView.MeasurementContext, after delay: UInt64 = 2_000_000
+    ) {
         readyContinuation = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(2)) } catch { return }
+            do { try await Task.sleep(for: .nanoseconds(delay)) } catch { return }
             guard let self else { return }
             readyContinuation = nil
             guard requestedContext == context, Self.styleIsCurrent(context) else { return }

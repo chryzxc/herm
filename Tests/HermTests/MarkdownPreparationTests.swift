@@ -5,6 +5,18 @@ import Testing
 
 @MainActor
 struct MarkdownPreparationTests {
+    @Test func concurrentPanesShareTheMainActorPreparationBudget() {
+        var budget = ConversationMarkdownPrefetch.ForegroundBudget()
+        let frameStart: UInt64 = 1_000_000_000
+        for pane in 0..<3 {
+            #expect(budget.waitNanoseconds(at: frameStart + UInt64(pane) * 700_000) == 0)
+            budget.record(700_000)
+        }
+        let nextPane = frameStart + 2_100_000
+        #expect(budget.waitNanoseconds(at: nextPane) == 6_233_333)
+        #expect(budget.waitNanoseconds(at: frameStart + 8_333_333) == 0)
+    }
+
     @MainActor @Test func shortParagraphReplyUsesOneTextViewAndKeepsInlineFormatting() throws {
         let source =
             "First **important** paragraph.\n\nRead the [report](https://example.com/report).\n\nFinal `value`."

@@ -333,7 +333,7 @@ extension DockModel {
         }
     }
 
-    private func applyExternalTail(
+    func applyExternalTail(
         _ merge: ExternalTranscriptTail.Merge, stableRows: [Int: UUID], restored: RestoredTranscript,
         references: [UUID: StoredMessageReference]
     ) {
@@ -342,11 +342,18 @@ extension DockModel {
             uniquingKeysWith: { first, _ in first })
         let existing = Set(messages.map(\.id))
         mergeTranscriptRowIDs(stableRows.filter { existing.contains($0.value) || merge.inserted.contains($0.value) })
+        var changedReferences: [UUID: StoredMessageReference] = [:]
         for (id, reference) in references {
             let stableID = renamed[id] ?? id
-            if existing.contains(stableID) || merge.inserted.contains(stableID) {
-                storedMessageReferences[stableID] = reference
-            }
+            guard existing.contains(stableID) || merge.inserted.contains(stableID),
+                storedMessageReferences[stableID] != reference
+            else { continue }
+            changedReferences[stableID] = reference
+        }
+        // A stored page may update many pin and delivery references. Publish the
+        // patch once so every transcript observer sees the whole page together.
+        if !changedReferences.isEmpty {
+            storedMessageReferences.merge(changedReferences) { _, incoming in incoming }
         }
         messages = merge.messages
     }

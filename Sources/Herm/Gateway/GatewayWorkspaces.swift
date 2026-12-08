@@ -176,6 +176,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
     private(set) var isRefreshing = false
     private(set) var issue: String?
     private var liveSessions: [ProfileScopedID: HermesSession] = [:]
+    @ObservationIgnored private var indexedSessionsByID: [String: [HermesSession]] = [:]
     @ObservationIgnored let activityChanges = PassthroughSubject<Void, Never>()
     private var hasLoadedIndex = false
     private var isConnected = false
@@ -252,28 +253,46 @@ final class SecondaryGatewayWorkspace: Identifiable {
     }
 
     private(set) var sessions: [HermesSession] = []
+    @ObservationIgnored private(set) var fullSessionProjectionCount = 0
     private(set) var sidebarPrompts: [ProfileScopedID: SidebarSessionStatus] = [:]
     var activitySessions: [HermesSession] {
-        let indexed = Set(sessions.map(\.scopedID))
-        return sessions + liveSessions.values.filter { !indexed.contains($0.scopedID) && $0.isWorking }
+        sessions
+            + liveSessions.values.filter { live in
+                live.isWorking
+                    && !(indexedSessionsByID[live.id] ?? []).contains {
+                        $0.scopedID == live.scopedID && !$0.isHidden && !$0.isKanbanWorkerSession
+                    }
+            }
     }
 
     private func updateSessionPresentation() {
-        let live = liveSessions
-        let seen = model.sidebarSessionSeenStore
-        let rows = indexedSessions.compactMap { row -> HermesSession? in
-            guard !row.isHidden, !row.isKanbanWorkerSession else { return nil }
-            let activity = live[row.scopedID] ?? row
-            let alreadyRead =
-                seen.seenAt(profileID: row.profileID, sessionID: row.id).map {
-                    $0 >= (activity.lastUpdatedAt ?? .distantPast)
-                } ?? false
-            if activity == row, !alreadyRead || !row.hasUnreadUpdate { return row }
-            return row.withActivity(from: activity, unread: activity.hasUnreadUpdate && !alreadyRead)
-        }
-        let next = live.isEmpty ? rows : SidebarAgentGrouping.sortedNewestFirst(rows, tieBreakByID: true)
+        fullSessionProjectionCount &+= 1
+        let rows = indexedSessions.lazy.filter { !$0.isHidden && !$0.isKanbanWorkerSession }.map(presentedSession)
+        let next = liveSessions.isEmpty ? Array(rows) : SidebarAgentGrouping.sortedNewestFirst(rows, tieBreakByID: true)
         if sessions != next { sessions = next }
         activityChanges.send()
+    }
+
+    private func presentedSession(_ row: HermesSession) -> HermesSession {
+        let activity = liveSessions[row.scopedID] ?? row
+        let seen = model.sidebarSessionSeenStore.seenAt(profileID: row.profileID, sessionID: row.id)
+        let alreadyRead = seen.map { $0 >= (activity.lastUpdatedAt ?? .distantPast) } ?? false
+        if activity == row, !alreadyRead || !row.hasUnreadUpdate { return row }
+        return row.withActivity(from: activity, unread: activity.hasUnreadUpdate && !alreadyRead)
+    }
+
+    private func updateTurnPresentation(_ indexed: HermesSession?) {
+        defer { activityChanges.send() }
+        guard let indexed, !indexed.isHidden, !indexed.isKanbanWorkerSession,
+            let oldIndex = sessions.firstIndex(where: { $0.scopedID == indexed.scopedID })
+        else { return }
+        let row = presentedSession(indexed)
+        guard sessions[oldIndex] != row else { return }
+        var next = sessions
+        next.remove(at: oldIndex)
+        let position = next.firstIndex { SidebarAgentGrouping.newestFirst(row, $0) } ?? next.endIndex
+        next.insert(row, at: position)
+        sessions = next
     }
 
     var sidebarSessions: [HermesSession] { sessions.filter { sidebarBotChats.includes($0) } }
@@ -303,6 +322,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
         if issue != nextIssue { issue = nextIssue }
         if hasLoadedIndex != (next != .loading) { hasLoadedIndex = next != .loading }
         if changed {
+            indexedSessionsByID = Dictionary(grouping: indexedSessions, by: \.id)
             if case .ready(let rows) = next {
                 for row in rows {
                     if let activity = liveSessions[row.scopedID], !activity.isWorking,
@@ -383,7 +403,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
         guard let owner = event.sessionID else { return }
         let id = model.rowSessionID(owner)
         let profile = model.attentionProfile(sessionID: owner, params: params)
-        let matching = indexedSessions.filter { $0.id == id && (profile == nil || $0.profileID == profile) }
+        let matching = (indexedSessionsByID[id] ?? []).filter { profile == nil || $0.profileID == profile }
         guard matching.count <= 1, profile != nil || !matching.isEmpty else { return }
         let existing = matching.count == 1 ? matching.first : nil
         let key = ProfileScopedID(profileID: existing?.profileID ?? profile, resourceID: id)
@@ -405,8 +425,10 @@ final class SecondaryGatewayWorkspace: Identifiable {
             })?.key
         {
             liveSessions.removeValue(forKey: oldest)
+            updateSessionPresentation()
+        } else {
+            updateTurnPresentation(existing)
         }
-        updateSessionPresentation()
     }
 
     func markRead(_ sessions: [HermesSession]) {

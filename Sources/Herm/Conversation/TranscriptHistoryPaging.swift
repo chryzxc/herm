@@ -241,8 +241,18 @@ enum TranscriptHistoryPaging {
             if let uid = row["message_uid"] as? String { display["message_uid"] = uid }
             if let timestamp = row["timestamp"] { display["timestamp"] = timestamp }
             if let kind = row["display_kind"] as? String { display["display_kind"] = kind }
+            if role == "user", isQueuedUserRow(metadata: row["display_metadata"]) { display["_queued_prompt"] = true }
             return display
         }
+    }
+
+    private static func isQueuedUserRow(metadata value: Any?) -> Bool {
+        let metadata =
+            value as? [String: Any]
+            ?? (value as? String).flatMap {
+                (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
+            }
+        return metadata?["_queued_prompt"] as? Bool == true
     }
 
     private static func storedText(_ value: Any?) -> String {

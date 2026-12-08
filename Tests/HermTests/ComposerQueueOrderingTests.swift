@@ -187,6 +187,24 @@ struct ComposerQueueOrderingTests {
         #expect(client.requests.contains { $0.method == "session.redirect" })
     }
 
+    @Test func steeringCarriesTheRunningTurnGeneration() async throws {
+        let client = ComposerQueueRPCClient()
+        let model = model(client)
+        parkFirstMessage(model)
+        model.currentTurnRuntimeID = model.sessionID
+        model.currentTurnExecutionGeneration = 7
+        let queued = try #require(model.currentSessionQueuedPrompts.first)
+
+        model.steerQueuedPrompt(queued.id)
+
+        let deadline = Date().addingTimeInterval(2)
+        while !client.requests.contains(where: { $0.method == "session.redirect" }), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let redirect = try #require(client.requests.first { $0.method == "session.redirect" })
+        #expect(redirect.params["execution_generation"] as? Int == 7)
+    }
+
     @Test func backgroundCompletionSendsItsOwnQueueInOrder() async throws {
         let client = ComposerQueueRPCClient()
         let model = model(client)

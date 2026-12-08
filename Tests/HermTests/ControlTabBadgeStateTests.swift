@@ -24,6 +24,15 @@ struct ControlTabBadgeStateTests {
         #expect(badges.isUrgent(for: .changes))
         #expect(ControlTab(rawValue: "Bots") == nil)
         #expect(DockRailDestination.bots.tab == nil)
-        #expect(DockRailDestination.bots.icon == .robot)
+    }
+
+    @Test func botsRailIconHasEyesButNoMouth() {
+        let icon = DockRailDestination.bots.icon
+        let outline = icon.cgPath()
+        let selected = icon.cgPath(.fill)
+        let eye = CGPoint(x: 84, y: 108)
+        let mouth = CGPoint(x: 128, y: 140)
+        #expect(outline.contains(eye) && !selected.contains(eye))
+        #expect(!outline.contains(mouth) && selected.contains(mouth))
     }
 }

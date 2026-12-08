@@ -336,10 +336,9 @@ final class ConversationScrollController {
     var isLandingHistoryPage = false {
         didSet {
             guard oldValue, !isLandingHistoryPage else { return }
-            for document in deferredDocuments.allObjects where document.window != nil {
-                document.needsLayout = true
-            }
+            let documents = deferredDocuments.allObjects
             deferredDocuments.removeAllObjects()
+            for document in documents where document.window != nil { document.historyPageDidLand() }
         }
     }
     private let deferredDocuments = NSHashTable<NativeMarkdownDocumentContainerView>.weakObjects()

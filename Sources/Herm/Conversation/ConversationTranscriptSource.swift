@@ -22,7 +22,8 @@ struct ConversationTranscriptSnapshot: Equatable {
                 && a.botProfileID == b.botProfileID && a.botDisplayName == b.botDisplayName
                 && a.botMentions == b.botMentions
                 && a.activity == b.activity && a.kanbanNotice == b.kanbanNotice && a.systemEvent == b.systemEvent
-                && a.isBotHandoffReply == b.isBotHandoffReply && a.reactions == b.reactions
+                && a.isBotHandoffReply == b.isBotHandoffReply && a.peerBotReceipt == b.peerBotReceipt
+                && a.reactions == b.reactions
         }
     }
 
@@ -515,18 +516,9 @@ final class ConversationTranscriptSource: ObservableObject {
                 pendingActions: actions.pendingActions, speakingID: voice.speakingMessageID,
                 historyLoading: model.isLoadingTranscriptHistory, latestRequest: model.scrollToLatestMessageRequest,
                 deliveryStates: Dictionary(
-                    model.pendingSessionSends.filter { $0.owner == model.composerDraftKey && $0.phase != .notSent }
-                        .map { pending in
-                            let label: MessageDeliveryStatus
-                            if pending.phase == .preparing || pending.phase == .submitting {
-                                label = .sending
-                            } else if pending.phase == .uncertain {
-                                label = .unconfirmed
-                            } else if pending.acceptedStatus == "queued" {
-                                label = .queued
-                            } else {
-                                label = .accepted
-                            }
+                    model.pendingSessionSends.filter { $0.owner == model.composerDraftKey }
+                        .compactMap { pending -> (UUID, MessageDeliveryStatus)? in
+                            guard let label = pending.deliveryStatus else { return nil }
                             return (pending.visibleMessageID ?? pending.message.id, label)
                         }, uniquingKeysWith: { first, _ in first }),
                 deliveryChecking: model.deliveryChecksInFlight.contains(model.composerDraftKey),

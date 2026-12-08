@@ -356,6 +356,9 @@ struct GatewayConnectionSettingsView: View {
     }
 
     @ViewBuilder private var managementButtons: some View {
+        if savedDraft?.mode == .ssh {
+            Button("Register with Hermes Agent") { Task { await model.registerSavedSSHGateway() } }
+        }
         if model.draft.connectsAlongside == true {
             Button("Disable gateway…") { confirmsDisable = true }
         } else {
@@ -380,7 +383,7 @@ struct GatewayConnectionSettingsView: View {
                         optionsLabel("Manage gateway")
                     }
                     .disabled(hasEdits)
-                    .help(hasEdits ? "Save changes before managing this gateway." : "Enable, disable, or make main")
+                    .help(hasEdits ? "Save changes before managing this gateway." : "Manage this saved gateway")
                 }
                 Button(savedDraft == nil ? "Save and connect" : "Save changes") {
                     Task { await model.save(target: .alongside) }

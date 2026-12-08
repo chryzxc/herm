@@ -26,6 +26,7 @@ struct BotActivityRecord: Identifiable, Equatable, Sendable, Codable {
     /// Hermes background process running a Bot DM (`proc_…`); its completion
     /// notice carries the Bot's reply and session.
     var processID: String?
+    var peerBotReceipt: PeerBotReceipt?
 
     init(
         id: String = UUID().uuidString, originSessionID: String, botID: String, botName: String, summary: String,
@@ -195,7 +196,7 @@ enum SessionBotActivityPresentation {
         let ids = Set(sessionIDs.compactMap { $0 }.filter { !$0.isEmpty })
         let scoped =
             records
-            .filter { ids.contains($0.originSessionID) && !$0.isKanbanReference }
+            .filter { ids.contains($0.originSessionID) && !$0.isKanbanReference && $0.peerBotReceipt == nil }
             .sorted {
                 if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
                 return $0.id > $1.id

@@ -26,6 +26,7 @@ In-chat approvals, questions, and input requests keep their actions compact; err
 When Hermes supplies edit previews, completed replies show a changes card with expandable file diffs. These previews can omit files or lines and are not a complete working-tree diff.
 
 While browsing chat history, prepared messages appear in order as they become ready, keeping the current reading position stable.
+Split and detached chats share one main-thread budget for preparing Markdown history.
 
 Scrolling the Chats tiles pauses hover effects on the tiles until the scroll settles. Other open windows keep their normal pointer feedback and animations.
 
@@ -494,10 +495,10 @@ Saved conversation images are restored from Hermes history when reopening a sess
 Emoji reactions on your messages sit on the corner of the message bubble or its image attachments.
 Reopened messages omit Hermes' appended memory recall context and reconcile confirmed sends with saved history.
 Sending means submission is in flight. Accepted means Hermes accepted the input, not that storage is confirmed;
-Queued reflects an explicit queued acknowledgment. A proven row receipt or conservative history match clears
-the status. Delivery unconfirmed offers a read-only, bounded Check status action, never automatic resend;
-a row missing from that window is inconclusive. Status appears in user-message metadata, not assistant content,
-and there is no permanent stored badge or read receipt.
+Queued reflects an explicit queued acknowledgment. A matching turn start, proven row receipt, or
+conservative history match clears the status. Delivery unconfirmed offers a read-only, bounded Check
+status action, never automatic resend. A row missing from that window is inconclusive. Status appears
+in user-message metadata, not assistant content, and there is no permanent stored badge or read receipt.
 
 Recently viewed conversations can show their last loaded messages immediately while
 Herm refreshes them from Hermes. Herm also preloads a bounded set of recent and pinned
@@ -549,7 +550,7 @@ that bot. The sidebar reuses its Recents and Automations groups and unread inven
 list until the next section replaces it; rows remain lazily rendered. Click a
 section header to expand or collapse it even while the list is still scrolling.
 The section heading and rows update together without refreshing the open chat.
-Pinned keeps the pins it already showed while the switched bot's own pin list is
+Pinned conversations also remain in Recents. Pinned keeps the pins it already showed while the switched bot's own pin list is
 still loading; a chat drops out only when that list, a recent-session scan row, or
 an acknowledged pin change settles it.
 Recent chats and pins appear as soon as the first page arrives. Older chats load
@@ -850,7 +851,7 @@ The composer’s **@** picker shows each bot’s actual name, with its descripti
 - **Model picker** grouped by provider, with search. A conversation's reported model can appear before the model catalog finishes loading; provider routing still comes from the catalog. **Edit available models… → Unselect All** hides every model except the active one; selections are saved locally.
 - The composer shows the reported thinking level while the transcript and model catalog load. Thinking choices become available when the catalog loads.
 - Provider labels in chats, model pickers, settings, and Usage include the provider icon. Completed replies show the reported provider and model below the response when Hermes supplies a turn receipt.
-- Confirmed model switches appear inline in chat with the model, provider, and time. Notices come from Hermes session history and return when you reopen the chat.
+- Changing a model in an open chat applies to that session. Confirmed model switches appear inline in chat with the model, provider, and time. Notices come from Hermes session history and return when you reopen the chat.
 - **Mixture of Agents**: Settings → Models & tools edits Hermes' MoA presets (reference models, aggregator, enabled). Enabled presets appear in model pickers as `MoA · <preset>`; while a MoA turn runs, advisor output, fan-out progress and the aggregating phase stream into the thinking block. Settings → Models & tools also sets the default thinking level for new sessions.
 - **Context guardrails**: the composer shows context progress without a session token total. Its percentage measures the full context window; Hermes can compact earlier based on its configured token limit or other runtime triggers. During compaction, the composer shows **Compacting**, including during streaming turns, and refreshes usage afterward. Context usage is labelled normal, warning (80%), or critical (90%), with actions to branch, compress, or hand off.
 - **Capture and reusable context**: attachments include window capture, saved prompts, and selected conversation
@@ -1249,13 +1250,15 @@ These screenshots show a real bot handoff; a project name has been redacted.
 
 Once sent, a mentioned bot keeps answering when you switch conversations. Return to see its replying bubble or completed reply with the same bot attribution; replies received while you are elsewhere are restored from saved activity. Mentions reuse the recipient’s persistent **Bot Chat**, which Hermes hides from the regular session list. Click the recipient on the **Bots** page to view that conversation; each mention does not create a separate session.
 
-With multiple gateways connected, the same **@** picker shows bots from each gateway. Pick a bot by name and gateway. Herm sends only your typed request to that gateway and offers **Open Bot Chat** for the reply. It does not copy the current transcript, attachments, or reply quote. This direct message does not require RoomLink.
+With multiple gateways connected, the same **@** picker shows bots from each gateway. Pick a bot by name and gateway. Once that gateway accepts the request, Herm shows the handoff and an **Open Bot Chat** link in the originating conversation. The reply stays in the destination Bot Chat, which is listed under Bots rather than regular Recents. Herm sends only your typed request, not the current transcript, attachments, or reply quote. This direct message does not require RoomLink.
 
 If you send a plain message while a mentioned bot is still working, the chat shows both animated avatars side by side until one finishes. A mentioned bot’s reply appears directly under its request, including after quitting Herm and reopening the session. Replies with identical text keep their individual bot attribution. The replying area shows the mentioned bot’s latest reported activity, including thinking, tool work, responding, and waiting for approval or an answer. Activity follows the confirmed recipient and remains available when you switch away and return.
 
 Solo working avatars animate on native layers in Chats and pop-out conversations. The huddle clock pauses until a partner joins.
 
 The forward-message composer keeps the insertion point with newly typed text when a delayed completion update arrives.
+
+When multiple gateways are registered, bot rail hover cards identify the owning gateway. In All gateways, avatars also show a desktop or globe badge. Selecting a bot filters conversations while keeping the rail on All gateways. Choose All gateways again to clear the bot filter.
 
 - **Bots** in the rail’s **…** menu opens the bot chats page. It lists bot main chats and group rooms in order of recent activity. Bot rows show the avatar, name, role, last message, time, and unread count. Click a bot to open its main chat beside the list. The page reopens your last bot or the default bot. Other bot conversations appear in **Chats**.
 - Bot rows show **No message yet** in the usual preview line when there’s no message to preview.
@@ -1273,7 +1276,7 @@ The forward-message composer keeps the insertion point with newly typed text whe
   - A reply that lands while its room is off screen posts a notification with the member's face; clicking it opens the room at that message.
 - **Routines** for each bot, backed by Hermes cron jobs.
 - The welcome screen shares the voice orb’s animated Herm face and pointer reactions for the selected Bot, only when Hermes reports the `hermes-bots` plugin enabled. Disabled or unconfirmed plugin status keeps the plain orb.
-- **Herm Faces**: Open ⋮ beside the Bots search field and choose **Generate Herm Faces**. **Fill Missing** saves faces for bots without an avatar on the named gateway. **Regenerate All…** asks before replacing every avatar on that gateway, including uploads. Bots without uploaded art get a soft, rounded face seeded from their profile ID. If a bot has no saved accessory choice, its live Herm Face gets one automatically. Existing Herm Faces don’t need regeneration. Use **Edit Profile → Name** to change how a bot is named in Herm without changing its Hermes profile ID or chats. The large avatar preview updates as you type, and the saved name shapes the live Herm Face in chat and the notch. Uploaded artwork stays unchanged. Clear the field to restore the Hermes name and face. In **Edit Profile**, choose **None**, **Beret**, **Round glasses**, **Bow tie**, **Headphones**, **Beanie**, **Sunglasses**, or **Scarf** and preview it before saving. Herm saves the accessory choice on the bot’s Hermes profile and applies it to live Herm Faces. The **Include Accessories** checkbox in **Generate Herm Faces** includes each bot’s saved choice in its PNG and assigns an accessory to bots without a saved choice. A bot explicitly set to **None** stays plain. Turn it off when generating to remove accessories from the affected live faces and their PNGs. Generate with it on again to restore saved choices. Uploaded artwork keeps its original appearance. When a face moves, the body squashes and stretches and the accessory follows with a smaller motion. Reduce Motion keeps these effects still. Live full-color faces use an approved fill from the seeded face palette, stable by ID and shared with Office. The face shows what Hermes reports: thinking, running a tool, replying, done, failed, stopped, waiting on you, needs your approval, needs your answer, compressing context, queued, and voice listening. Existing faces update immediately when you switch skins. It follows your skin: hued on most skins, gray on E-Ink and Monochrome, accent-tinted on Phosphor and HUD, with ink outlines on Cartoon, Brutalist and E-Ink. Older glossy faces and pre-Herm Faces blobs saved to Hermes are recognized and drawn live; Regenerate All re-saves every Bot's face.
+- **Herm Faces**: Open ⋮ beside the Bots search field and choose **Generate Herm Faces**. **Fill Missing** saves faces for bots without an avatar on the named gateway. **Regenerate All…** asks before replacing every avatar on that gateway, including uploads. Bots without uploaded art get a face seeded from their profile ID, with nine silhouettes including a capsule, rounded triangle, and rounded hexagon. If a bot has no saved accessory choice, its live Herm Face gets one automatically. Existing Herm Faces don’t need regeneration. Use **Edit Profile → Name** to change how a bot is named in Herm without changing its Hermes profile ID or chats. The large avatar preview updates as you type, and the saved name shapes the live Herm Face in chat and the notch. Uploaded artwork stays unchanged. Clear the field to restore the Hermes name and face. In **Edit Profile**, choose **None**, **Beret**, **Round glasses**, **Bow tie**, **Headphones**, **Beanie**, **Sunglasses**, or **Scarf** and preview it before saving. Herm saves the accessory choice on the bot’s Hermes profile and applies it to live Herm Faces. The **Include Accessories** checkbox in **Generate Herm Faces** includes each bot’s saved choice in its PNG and assigns an accessory to bots without a saved choice. A bot explicitly set to **None** stays plain. Turn it off when generating to remove accessories from the affected live faces and their PNGs. Generate with it on again to restore saved choices. Uploaded artwork keeps its original appearance. Herm Face accessories are black with neutral shading. When a face moves, its body squashes and stretches, and each accessory has its own motion. Reduce Motion keeps these effects still. The Clay skin gives live faces a soft fleece finish. Live full-color faces use an approved fill from the seeded face palette, stable by ID and shared with Office. The face shows what Hermes reports: thinking, running a tool, replying, done, failed, stopped, waiting on you, needs your approval, needs your answer, compressing context, queued, and voice listening. Existing faces update immediately when you switch skins. It follows your skin: hued on most skins, gray on E-Ink and Monochrome, accent-tinted on Phosphor and HUD, with ink outlines on Cartoon, Brutalist and E-Ink. Older glossy faces and pre-Herm Faces blobs saved to Hermes are recognized and drawn live; Regenerate All re-saves every Bot's face.
 - Choosing a bot in the navigation header limits conversations, projects, and new chats to that bot.
 
 Centered bot dispatch pills have vertical spacing above and below to separate them from conversation activity rows. Live bot steps appear only in the bottom activity area.
@@ -1442,6 +1445,8 @@ Quitting Herm stops only the local backend it launched. Remote, SSH, and Cloud g
 
 SSH reconnects fetch a session token from the running Hermes Agent over the SSH tunnel. Herm verifies ownership and keeps the token only in memory. If Herm cannot verify the session, it leaves the backend running and reports the connection issue. The Timeline tab shows activity from the open chat’s gateway, including remote gateways.
 
+**Add gateway → Save and connect** registers new gateways with the local Hermes Agent before Herm saves or connects them. This requires the local Agent’s private Webapp. If Agent registration fails, no client-only entry is created. For an existing SSH gateway, use **Manage gateway → Register with Hermes Agent**. Registration does not start an Agent relay or register a bot peer.
+
 If your current main gateway is already remote, choose **Use Local and keep this gateway** on its settings. After one restart, Herm opens with Local and the saved remote connection together. You do not need to enter the remote settings again or switch the main mode to open remote chats.
 
 Select a saved connection and open **Manage gateway** to enable, disable, make it main, or remove it. Saving edits to an inactive connection keeps it inactive. **Make main** restarts Herm with that gateway as the main one and keeps the previous main gateway enabled alongside it.
@@ -1572,7 +1577,7 @@ model picker shows the selected model.
 
 ### Pinned navigation destinations
 
-The side rail keeps Chats and pinned destinations visible. Bots starts pinned directly below Chats,
+The side rail keeps Chats and pinned destinations visible. Bots starts pinned directly below Chats with a two-eyed robot icon,
 followed by Automation, Calendar, and Tasks. Saved rail arrangements stay unchanged.
 Bots, Kanban, and GitHub are available in the **…** menu. The Bots shortcut and existing Bots pins open the bot chats page.
 Each destination has a separate pin button. Opening a destination closes the menu, and pinning keeps it open. Right-click a pinned

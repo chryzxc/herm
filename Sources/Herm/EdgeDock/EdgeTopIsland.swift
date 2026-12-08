@@ -197,11 +197,16 @@ struct EdgeIslandStatusStrip: View {
                 Button {
                     openTask(member.task)
                 } label: {
-                    BotAvatarView(
-                        bot: member.bot,
-                        imageData: member.task.avatar(in: state.bots, images: state.avatarImages)?.imageData,
-                        size: Self.avatarSize,
-                        orbits: true, live: true)
+                    BotNotchFaceMotion(
+                        face: AnyView(
+                            BotAvatarView(
+                                bot: member.bot,
+                                imageData: member.task.avatar(in: state.bots, images: state.avatarImages)?.imageData,
+                                size: Self.avatarSize, animated: false, animatesToolRing: true, orbits: true,
+                                statusMotion: false)),
+                        size: Self.avatarSize, mood: .tool, cue: 0
+                    )
+                    .frame(width: Self.avatarSize, height: Self.avatarSize)
                 }
                 .help("\(member.bot.name) · \(member.task.title)")
                 .accessibilityLabel("\(member.bot.name), working on \(member.task.title)")
@@ -214,8 +219,6 @@ struct EdgeIslandStatusStrip: View {
                     .help("\(crew.count) Bots working")
             }
         }
-        // The band is only on screen while the workspace is open, so its Bots keep moving.
-        .environment(\.dockBotIndicatorLive, true)
     }
 
     private func chip(_ symbol: String, _ text: String, tint: Color, action: @escaping () -> Void) -> some View {

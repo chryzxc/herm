@@ -99,7 +99,12 @@ struct SessionInspector: View {
         }
     }
     private var displayedSection: Section {
-        usesGatewayTools ? selectedSection.gatewayFallback(in: openSections) ?? selectedSection : selectedSection
+        // A tab that stopped being available (Source Control after unlinking the project) falls back too.
+        if usesGatewayTools { return selectedSection.gatewayFallback(in: openSections) ?? selectedSection }
+        if !visibleSections.contains(selectedSection) {
+            return selectedSection.localFallback(in: openSections) ?? selectedSection
+        }
+        return selectedSection
     }
     /// Sessions whose Browser tab is open. The browser belongs to the session it was
     /// opened in (by Hermes or a chat link) and stays out of every other session.
@@ -279,15 +284,10 @@ struct SessionInspector: View {
                     )
                     .id(pluginWorkspace + ":plugin:" + plugin.id)
                 }
-                ForEach(extras) { extra in
+                if hostVisible, selectedPreview == nil, let extra = extras.first(where: { $0.id == selectedExtraID }) {
                     extraContent(extra)
-                        .environment(
-                            \.dockHostVisible,
-                            hostVisible && selectedExtraID == extra.id && selectedPreview == nil
-                        )
+                        .id(extra.id)
                         .dockPadding(.horizontal, extra.kind == .browser ? 0 : DockSpacing.inspectorInset)
-                        .opacity(selectedExtraID == extra.id && selectedPreview == nil ? 1 : 0)
-                        .allowsHitTesting(selectedExtraID == extra.id && selectedPreview == nil)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -454,6 +454,13 @@ struct SessionInspector: View {
             consumeTabRequest()
         }
         .onChange(of: shownWorkspaceSection, initial: true) { _, section in onWorkspaceSection(section) }
+        // Ending voice (End voice, Hermes stop phrase) closes the Talk tab it ran in.
+        .onChange(of: keepsTalkOpen) { wasOpen, keepsOpen in
+            guard wasOpen, !keepsOpen, !restoringPresentation, restoredWorkspace == WorkspaceIdentity.session(model),
+                openSections.contains(.talk)
+            else { return }
+            close(.talk)
+        }
         .onChange(of: sessionRepositoryPath) { _, _ in
             if !restoringPresentation, restoredWorkspace == WorkspaceIdentity.session(model),
                 model.navigationSessionID != nil, !sessionFolderUnavailable
@@ -535,25 +542,20 @@ struct SessionInspector: View {
 
     @ViewBuilder
     private func extraContent(_ extra: ExtraTab) -> some View {
-        let active = hostVisible && selectedExtraID == extra.id && selectedPreview == nil
         if extra.kind == .browser {
-            if let workspace = browserWorkspace, let browser = workspace.extras.first(where: { $0.id == extra.id }),
-                active || browser.hasWebView
-            {
+            if let workspace = browserWorkspace, let browser = workspace.extras.first(where: { $0.id == extra.id }) {
                 SessionBrowserView(model: model, workspace: workspace, browser: browser)
                     .id(browser.id)
             }
         } else if !model.sharesMacWorkspace && !isSSHTerminal {
-            if active, let path = terminalPath,
-                let gateway
-            {
+            if let path = terminalPath, let gateway {
                 gatewayTerminal(gateway, path: path, key: extraTerminalKey(extra))
-            } else if active {
+            } else {
                 unavailableSessionFolder
             }
         } else if sessionFolderUnavailable && !isSSHTerminal {
             unavailableSessionFolder
-        } else if active || TerminalWorkspaceStore.shared.existingWorkspace(key: extraTerminalKey(extra)) != nil {
+        } else {
             SessionTerminalView(
                 projectPath: terminalPath ?? sessionRepositoryPath,
                 recipes: matchingTerminalRecipes,
@@ -561,7 +563,6 @@ struct SessionInspector: View {
                 repositoryFingerprint: matchingRepositoryID == nil ? nil : workflow.repositoryFingerprint,
                 workspaceKey: WorkspaceIdentity.terminalSession(model) + ":extra:" + extra.id.uuidString,
                 workspaceOwner: WorkspaceIdentity.terminalSession(model),
-                discoveryActive: active,
                 backend: model.gatewaySettings, conversation: model
             )
         }
@@ -683,7 +684,10 @@ struct SessionInspector: View {
                 terminal: isSSHTerminal || model.sharesMacWorkspace
                     || (folderScope != nil && terminalScope.map { $0 == checkedTerminal } == true))
         }
-        return Section.allCases.filter { !$0.isWorkspace && $0 != .diff && $0 != .github }
+        // Source Control needs the session's linked project, like Pull Requests and Issues.
+        return Section.allCases.filter {
+            !$0.isWorkspace && $0 != .diff && $0 != .github && ($0 != .changes || sessionProjectIsBound)
+        }
             + workspaceSections
             + (filePreview.attachmentDiff == nil ? [] : [.diff])
             + (gitHub.item(for: WorkspaceIdentity.session(model))?.reference == nil ? [] : [.github])
@@ -1183,9 +1187,9 @@ struct SessionInspector: View {
                 } else if active {
                     unavailableSessionFolder
                 }
-            } else if sessionFolderUnavailable && !isSSHTerminal {
+            } else if active, sessionFolderUnavailable && !isSSHTerminal {
                 unavailableSessionFolder
-            } else if active || TerminalWorkspaceStore.shared.existingWorkspace(key: baseTerminalKey) != nil {
+            } else if active {
                 SessionTerminalView(
                     projectPath: terminalPath ?? sessionRepositoryPath,
                     recipes: matchingTerminalRecipes,
@@ -1193,14 +1197,11 @@ struct SessionInspector: View {
                     repositoryFingerprint: matchingRepositoryID == nil ? nil : workflow.repositoryFingerprint,
                     workspaceKey: WorkspaceIdentity.terminalSession(model),
                     workspaceOwner: WorkspaceIdentity.terminalSession(model),
-                    discoveryActive: active,
                     backend: model.gatewaySettings, conversation: model
                 )
             }
         case .browser:
-            if let workspace = browserWorkspace,
-                (hostVisible && showsBaseContent) || workspace.primary.hasWebView
-            {
+            if hostVisible, showsBaseContent, let workspace = browserWorkspace {
                 SessionBrowserView(model: model, workspace: workspace)
                     .id(workspace.primary.id)
             }

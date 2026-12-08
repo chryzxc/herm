@@ -3,7 +3,7 @@
 ## Long conversations with other sessions streaming
 
 `ConversationTranscriptIntegrationTests.productionWorkspaceScrollUnderLoad`
-mounts two native chat windows, a 3,500-session sidebar and a 1,200-message
+mounts two native chat windows, a 3,500-session sidebar and a 2,200-message
 conversation. Four sessions receive live deltas. The fixture checks bot avatar
 attachments in Markdown, exercises older history already in memory and compares
 the same rich reply in short and long conversations. Each phase reports native
@@ -19,6 +19,30 @@ Enable the fixture with `HERM_WORKSPACE_PROFILE=1`. An optional
 exceeds a 60 Hz frame at p95. Use 8.3 for a 120 Hz reference machine. Compare
 page transactions, coverage and CPU alongside latency. Physical frame delivery
 requires a display capture.
+
+The default suites also check work counts without hardware-dependent timing
+thresholds. They cover a 2,200-message external transcript in three sessions,
+eight concurrent turns in a 3,500-session inventory, the shared main-thread
+Markdown preparation budget, cache reuse after bot roster changes, and native
+browser page reattachment.
+
+On December 8, two Debug runs of this 2,200-message fixture measured 4.9 and
+5.8 ms at p95 during history paging. The worst steps were 52 and 30 ms, both
+dominated by foreground layout. The elapsed pause between driven inputs was
+53 and 60 ms at p95. A passing work budget can still miss isolated layout
+stalls and main-run-loop delays, so keep the worst-step and input-spacing
+lines when comparing runs.
+
+The first attempt to remove a redundant layout pass still had 60–65 ms
+outliers. A newly mounted Markdown document could receive an ideal-size
+probe before AppKit supplied its real width and measure again at the fallback
+width. It now uses the prepared width for that probe. Two updated runs
+measured 4.6 and 5.4 ms at p95, with worst steps of 11.9 and 16.8 ms. In both
+worst steps, the peer window took most of the layout time. The elapsed
+pause between inputs still reached 58 and 63 ms at p95, so these are not
+physical frame-delivery measurements. The focused regression checks that the
+initial probe uses prepared frames without foreground measurements and that
+an explicit width still takes precedence.
 
 On the December 2 Debug replay, p95 work per history-scroll step fell from
 40.7 ms to 5.5 ms in the paired run. An independent repeat measured 6.4 ms

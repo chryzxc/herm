@@ -179,6 +179,7 @@ struct ConversationMessageRow: View, Equatable {
             && lhs.message.systemEvent == rhs.message.systemEvent
             && lhs.message.kanbanNotice == rhs.message.kanbanNotice
             && lhs.message.isBotHandoffReply == rhs.message.isBotHandoffReply
+            && lhs.message.peerBotReceipt == rhs.message.peerBotReceipt
             && lhs.message.reactions == rhs.message.reactions
             && lhs.message.isSteering == rhs.message.isSteering
             && lhs.message.steeringStatus == rhs.message.steeringStatus
@@ -256,6 +257,7 @@ struct ConversationMessageRow: View, Equatable {
                                     text: userText,
                                     botMentions: ComposerBotMention.rebasing(
                                         message.botMentions, from: message.text, to: userText),
+                                    resolvesRosterMentions: message.peerBotReceipt == nil,
                                     themeRevision: themeRevision)
                             }
                         }
@@ -265,6 +267,16 @@ struct ConversationMessageRow: View, Equatable {
                         .overlay(alignment: .topLeading) {
                             if !message.hasImages { userMessageReaction }
                         }
+                    }
+
+                    if let receipt = message.peerBotReceipt {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text("Sent to \(receipt.botName) on \(receipt.gatewayName)")
+                            Button("Open Bot Chat") { receipt.open() }
+                                .buttonStyle(.dockLink)
+                        }
+                        .dockFont(.metadata)
+                        .foregroundStyle(Color.dockSecondaryText)
                     }
 
                     ConversationMessageFooter(anchor: .trailing) {

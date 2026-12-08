@@ -167,31 +167,6 @@ struct HermesRuntimeInspectorTests {
         #expect(request.parameters["confirm_expensive_model"] as? Bool == true)
     }
 
-    @Test func providerSelectionUpdatesOnlyActiveSession() {
-        let request = DockModel.sessionRuntimeModelSwitchRequest(
-            option: HermesModelOption(provider: "anthropic", model: "claude-sonnet-4-6"),
-            sessionID: "session-42"
-        )
-
-        #expect(
-            request
-                == HermesRuntimeModelSwitchRequest(
-                    sessionID: "session-42",
-                    value: "claude-sonnet-4-6 --provider anthropic --session"
-                ))
-        #expect(request.parameters["confirm_expensive_model"] as? Bool == true)
-    }
-
-    @Test func sessionModelSwitchKeepsThinkingDepth() {
-        let request = DockModel.sessionRuntimeModelSwitchRequest(
-            option: HermesModelOption(provider: "anthropic", model: "claude-sonnet-4-6"),
-            sessionID: "session-42",
-            reasoning: .high
-        )
-
-        #expect(request.value == "claude-sonnet-4-6 --provider anthropic --session --reasoning high")
-    }
-
     @MainActor @Test func remoteInspectionProjectsBackendRESTAndFlagsMissingRoutes() async {
         let routes: [String: [String: Any]] = [
             "/api/model/info": ["model": "gpt-5", "provider": "openai-codex"],

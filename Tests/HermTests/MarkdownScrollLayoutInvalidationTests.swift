@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 
 @testable import Herm
@@ -52,7 +53,7 @@ import Testing
         #expect(!fixture.container.needsLayout)
     }
 
-    @Test func historyAnchorLandingSkipsTheTransientViewportAndHydratesTheFinalOne() {
+    @Test func historyAnchorLandingUpdatesTheFinalViewportWithoutAnotherLayoutPass() {
         let fixture = makeFixture()
         guard !NSApp.isFullKeyboardAccessEnabled else { return }
         let document = fixture.container
@@ -64,11 +65,40 @@ import Testing
         fixture.scroll.contentView.scroll(to: NSPoint(x: 0, y: fixture.height * 0.75))
         fixture.window.contentView?.layoutSubtreeIfNeeded()
         #expect(document.mountedSectionViews.map(\.frame) == original)
+        #expect(!document.needsLayout)
+        let measurements = document.sectionMeasurementCount
         controller.isLandingHistoryPage = false
-        fixture.window.contentView?.layoutSubtreeIfNeeded()
         let frames = document.mountedSectionViews.map(\.frame)
         #expect(frames != original)
         #expect(frames.contains { $0.intersects(document.visibleRect) })
+        #expect(!document.needsLayout)
+        #expect(document.sectionMeasurementCount == measurements)
+    }
+
+    @Test func firstIdealSizeProbeUsesThePreparedHistoryWidth() {
+        let source = String(repeating: "Prepared history paragraph. ", count: 100)
+        let key = MarkdownRenderKey(messageID: UUID(), contentRevision: 1, themeRevision: DockThemeRuntime.revision)
+        let document = MarkdownRenderDocumentBuilder.build(source: source, key: key)
+        let container = NativeMarkdownDocumentContainerView()
+        container.apply(document: document)
+        let controller = ConversationScrollController()
+        container.scrollController = controller
+        let width: CGFloat = 437
+        let context = NativeMarkdownDocumentContainerView.MeasurementContext(
+            width: width, bodySize: DockTypography.size(.conversation), bodyWeight: .regular,
+            themeRevision: DockThemeRuntime.revision, mentionRevision: BotMentions.revision,
+            themeID: DockThemeRuntime.current)
+        let frames = document.sections.indices.map { index in
+            CGRect(x: 0, y: index * 100, width: Int(width), height: 100)
+        }
+        controller.preparedPage = .init(
+            documents: [key: document], measurements: [:], layouts: [key: .init(context: context, frames: frames)])
+
+        let ideal = NativeMarkdownDocumentSizing.size(for: .unspecified, view: container)
+        #expect(ideal == CGSize(width: width, height: frames.last?.maxY ?? 0))
+        #expect(container.sectionMeasurementCount == 0)
+        let proposed = NativeMarkdownDocumentSizing.size(for: .init(width: 500, height: nil), view: container)
+        #expect(proposed.width == 500)
     }
 
     @Test func completedDocumentReusesItsSolveDuringResizeAndReflowsAfterward() {

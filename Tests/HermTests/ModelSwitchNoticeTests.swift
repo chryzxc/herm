@@ -11,18 +11,23 @@ private final class ModelSwitchNoticeRPC: HermesRPCClientProtocol {
     var onFetch: (() -> Void)?
     var rejectsSwitch = false
     var paths: [String] = []
+    var mutation: [String: Any]?
     var rows: [[String: Any]] = []
 
     func connect() async throws {}
     func close() {}
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
-        if method == "config.set" {
+        if method == "session.mutate" {
+            mutation = params
             if rejectsSwitch { throw NSError(domain: "fixture", code: 1) }
-            return ["key": "model", "value": "chosen", "scope": "session"]
+            return ["operation": "model", "model": "chosen", "session_id": "owner"]
         }
         return [:]
     }
     func fetchHTTP(_ path: String) async throws -> [String: Any] {
+        if path.contains("/mutation-snapshot") {
+            return ["exists": true, "session_id": "owner", "runtime_revision": 12, "runtime_generation": 3]
+        }
         paths.append(path)
         onFetch?()
         return ["messages": rows]
@@ -103,6 +108,11 @@ struct ModelSwitchNoticeTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(!model.isUpdatingSessionModel)
+        let mutation = try #require(rpc.mutation)
+        #expect(mutation["expected_revision"] as? Int == 12)
+        #expect(mutation["expected_generation"] as? Int == 3)
+        #expect(mutation["profile"] as? String == "profile")
+        #expect(mutation["payload"] as? [String: String] == ["provider": "example", "model": "chosen"])
         #expect(model.lastComposerSelection(for: "profile").model?.id == "example|chosen")
         let message = try #require(model.messages.first)
         #expect(message.systemEvent?.isModelSwitch == true)

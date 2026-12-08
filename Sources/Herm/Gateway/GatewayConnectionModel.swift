@@ -266,6 +266,14 @@ final class GatewayConnectionModel: ObservableObject {
         }
     }
 
+    func registerSavedSSHGateway() async {
+        guard let saved = store.connections.first(where: { $0.id == draft.id }), saved.mode == .ssh else { return }
+        await run {
+            try await HermesGatewayRegistry().register(saved)
+            return "Registered with Hermes Agent. Herm’s connection was not changed."
+        }
+    }
+
     func removeSavedConnection() {
         do {
             try store.remove(draft)

@@ -21,7 +21,19 @@ struct SessionPendingSend {
     var submittedText: String? = nil
     var phase: Phase = .preparing
     var acceptedStatus: String? = nil
+    var admissionID: String? = nil
     var visibleMessageID: UUID? = nil
+
+    var isQueuedAtGateway: Bool { phase == .acknowledged && acceptedStatus == "queued" }
+
+    var deliveryStatus: MessageDeliveryStatus? {
+        switch phase {
+        case .preparing, .submitting: .sending
+        case .acknowledged: acceptedStatus == "started" ? nil : isQueuedAtGateway ? .queued : .accepted
+        case .uncertain: .unconfirmed
+        case .notSent: nil
+        }
+    }
 }
 
 enum MessageDeliveryStatus: Equatable {
@@ -48,25 +60,53 @@ struct SessionPendingSendReconciliation {
 }
 
 extension DockModel {
-    func checkDeliveryStatus(owner: SessionComposerDraft.Key? = nil, generation expectedGeneration: Int? = nil) async {
+    func observeQueuedSendStart(admissionID: String?) {
+        let owner = composerDraftKey
+        if let admissionID, !admissionID.isEmpty {
+            guard
+                let index = pendingSessionSends.firstIndex(where: {
+                    $0.owner == owner && $0.isQueuedAtGateway && $0.admissionID == admissionID
+                })
+            else { return }
+            pendingSessionSends[index].acceptedStatus = "started"
+            return
+        }
+        // Older gateways don't identify the prompt on message.start. Re-read the
+        // stored tail instead of assuming this start belongs to a queued bubble.
+        let candidates = Set(pendingSessionSends.filter { $0.owner == owner && $0.isQueuedAtGateway }.map(\.id))
+        guard !candidates.isEmpty else { return }
+        let generation = sessionResumeGeneration
+        Task { await checkDeliveryStatus(owner: owner, generation: generation, startedCandidates: candidates) }
+    }
+
+    func checkDeliveryStatus(
+        owner: SessionComposerDraft.Key? = nil, generation expectedGeneration: Int? = nil,
+        startedCandidates: Set<UUID>? = nil
+    ) async {
         let owner = owner ?? composerDraftKey
         guard owner == composerDraftKey,
             expectedGeneration == nil || expectedGeneration == sessionResumeGeneration
         else { return }
         guard let storageID = sessionStorageID, !deliveryChecksInFlight.contains(owner) else { return }
         let generation = sessionResumeGeneration
-        let outstanding = pendingSessionSends.filter { $0.owner == owner && $0.phase != .notSent }
+        let outstanding = pendingSessionSends.filter { pending in
+            pending.owner == owner && pending.phase != .notSent && (startedCandidates?.contains(pending.id) ?? true)
+        }
         guard !outstanding.isEmpty else { return }
         deliveryChecksInFlight.insert(owner)
-        deliveryCheckNotes[owner] = nil
+        if startedCandidates == nil { deliveryCheckNotes[owner] = nil }
         defer { deliveryChecksInFlight.remove(owner) }
         do {
             let page = try await fetchEarlierTranscriptRows(
                 from: TranscriptHistoryCursor(
                     storageSessionID: storageID, profileID: sessionProfileID ?? profileScopeID),
-                limit: TranscriptHistoryPaging.pageRowLimit, minimumDisplayRows: Int.max)
+                limit: TranscriptHistoryPaging.pageRowLimit, minimumDisplayRows: Int.max,
+                maximumPages: startedCandidates == nil ? TranscriptHistoryPaging.maximumPagesPerLoad : 1)
+            // Hermes can persist a queue entry before running it. Such a row
+            // does not prove the message left the queue.
+            let rows = page.rows.filter { $0["_queued_prompt"] as? Bool != true }
             let (parsed, _) = await Self.parseMessagesOffMain(
-                page.rows, defaultBotProfileID: sessionProfileID, defaultBotDisplayName: nil)
+                rows, defaultBotProfileID: sessionProfileID, defaultBotDisplayName: nil)
             guard generation == sessionResumeGeneration, owner == composerDraftKey, storageID == sessionStorageID
             else { return }
             let result = reconcilePendingSends(
@@ -75,11 +115,13 @@ extension DockModel {
                 storedMessageReferences[match.messageID] = StoredMessageReference(rowID: match.rowID, uid: nil)
                 setTranscriptRowID(match.rowID, message: match.messageID)
             }
-            if pendingSessionSends.contains(where: { $0.owner == owner && $0.phase == .uncertain }) {
+            if startedCandidates == nil,
+                pendingSessionSends.contains(where: { $0.owner == owner && $0.phase == .uncertain })
+            {
                 deliveryCheckNotes[owner] = "Still unconfirmed"
             }
         } catch {
-            if generation == sessionResumeGeneration, owner == composerDraftKey {
+            if startedCandidates == nil, generation == sessionResumeGeneration, owner == composerDraftKey {
                 deliveryCheckNotes[owner] = "Status check unavailable"
             }
         }
@@ -181,7 +223,7 @@ extension DockModel {
             if replacingTranscript || (visibleHistory && pending.visibleMessageID == nil && alias != nil) {
                 pendingSessionSends[index].visibleMessageID = alias
             }
-            if pending.phase == .acknowledged && pending.acceptedStatus != "queued" {
+            if pending.phase == .acknowledged && !pending.isQueuedAtGateway && pending.acceptedStatus != "started" {
                 pendingSessionSends[index].phase = .uncertain
             }
         }

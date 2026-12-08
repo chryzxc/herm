@@ -3,11 +3,12 @@ import SwiftUI
 @MainActor
 final class DockProfilePickerOrder: ObservableObject {
     private let defaults: UserDefaults
-    private let key = "herm.sidebar.profilePickerOrder"
+    private let key: String
     @Published private(set) var ids: [String]
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, key: String = "herm.sidebar.profilePickerOrder") {
         self.defaults = defaults
+        self.key = key
         self.ids = defaults.stringArray(forKey: key) ?? []
     }
 

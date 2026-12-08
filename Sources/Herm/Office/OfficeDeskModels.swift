@@ -68,7 +68,7 @@ struct OfficeDeskEvent: Identifiable, Equatable {
             Self(
                 kind: .step, sourceID: $0.id, title: $0.activityName, context: $0.sessionTitle, timestamp: $0.timestamp)
         }
-        let transfers = handoffs.filter { !$0.isKanbanReference }.map { record in
+        let transfers = handoffs.filter { !$0.isKanbanReference && $0.peerBotReceipt == nil }.map { record in
             let origin = originTitles[record.originSessionID].map { "\($0) → " } ?? ""
             return Self(
                 kind: .handoff, sourceID: record.id, title: record.summary,

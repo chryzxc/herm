@@ -9,6 +9,19 @@ import WebKit
 
 @MainActor
 struct SessionBrowserTests {
+    @Test func remountingBrowserReusesTheNativePageAndDetachesOnlyItsOwnContainer() {
+        let key = SessionBrowserKey(profileID: nil, sessionID: "retained-page")
+        let browser = BrowserController(key: key, dataStore: .nonPersistent())
+        let web = browser.web
+        let first = BrowserPageContainer(web: web, viewport: .fit)
+        BrowserWebView.dismantleNSView(first, coordinator: ())
+        #expect(web.superview == nil)
+        #expect(browser.webView === web)
+        let second = BrowserPageContainer(web: browser.web, viewport: .fit)
+        BrowserWebView.dismantleNSView(first, coordinator: ())
+        #expect(web.superview === second)
+    }
+
     @Test func selectingChatsDoesNotStartChromium() {
         let store = SessionBrowserStore()
         let model = DockModel(initialSessionID: "chat-a", loadArchives: false, rpcClient: BrowserHandoffRPCClient())

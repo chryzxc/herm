@@ -70,11 +70,17 @@ struct SessionNavQueue: View, Equatable {
     @State private var sidebarBookmarks: [String: [ProfileScopedID: [MessagePinRecord]]] = [:]
 
     private var primaryGatewayID: String { model.gatewaySettings.id }
-    private var selectedSidebarGatewayID: String? {
-        guard let id = navigationState.sidebarGatewayID,
-            id == primaryGatewayID || gatewayWorkspaces.workspace(id) != nil
-        else { return nil }
+    private func availableGatewayID(_ id: String?) -> String? {
+        guard let id, id == primaryGatewayID || gatewayWorkspaces.workspace(id) != nil else { return nil }
         return id
+    }
+
+    private var railGatewayID: String? { availableGatewayID(navigationState.sidebarGatewayID) }
+    private var selectedSidebarGatewayID: String? {
+        availableGatewayID(navigationState.sidebarConversationGatewayID)
+    }
+    private var showsRailGatewayBadges: Bool {
+        !gatewayWorkspaces.workspaces.isEmpty && railGatewayID == nil
     }
     private var includesPrimaryGateway: Bool {
         selectedSidebarGatewayID == nil || selectedSidebarGatewayID == primaryGatewayID
@@ -515,7 +521,7 @@ struct SessionNavQueue: View, Equatable {
                 GatewayPagePicker(
                     options: sidebarGatewayPicker.options,
                     selection: Binding(
-                        get: { selectedSidebarGatewayID },
+                        get: { railGatewayID },
                         set: { id in
                             navigationState.selectGatewayScope(id, primaryGatewayID: primaryGatewayID)
                             if includesPrimaryGateway { model.loadAllBotSessions(force: true) }
@@ -526,7 +532,6 @@ struct SessionNavQueue: View, Equatable {
                     isSelected: selectedRemoteGateway.map { profileScope(for: $0).profileID == nil }
                         ?? (showsGatewayBadges || navigationState.showsAllProfiles)
                 )
-                .dockPadding(.top, 6)
             } else {
                 botRailButton(
                     "All bots", isSelected: navigationState.showsAllProfiles, style: style, action: selectAllProfiles
@@ -535,17 +540,20 @@ struct SessionNavQueue: View, Equatable {
                 }
                 .dockHoverTip("All bots", edge: .trailing)
                 .accessibilityLabel("Show conversations from all profiles")
-                .dockPadding(.top, 6)
             }
 
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 6) {
-                    if includesPrimaryGateway {
-                        botRailRows(roster: botMode, gateway: nil, style: style)
-                    }
-                    ForEach(scopedGateways) { gateway in
-                        GatewaySidebarBotRoster(bots: gateway.bots) { roster in
-                            botRailRows(roster: roster, gateway: gateway, style: style)
+                    if showsRailGatewayBadges {
+                        allGatewaysRailRows(style: style)
+                    } else {
+                        if railGatewayID == nil || railGatewayID == primaryGatewayID {
+                            botRailRows(roster: botMode, gateway: nil, style: style)
+                        }
+                        ForEach(gatewayWorkspaces.workspaces.filter { $0.id == railGatewayID }) { gateway in
+                            GatewaySidebarBotRoster(bots: gateway.bots) { roster in
+                                botRailRows(roster: roster, gateway: gateway, style: style)
+                            }
                         }
                     }
                 }
@@ -556,7 +564,7 @@ struct SessionNavQueue: View, Equatable {
                 botRailViewport = $0
             }
 
-            if includesPrimaryGateway, canCreateBot, let onCreateBot {
+            if railGatewayID == nil || railGatewayID == primaryGatewayID, canCreateBot, let onCreateBot {
                 DockIconButton(icon: .plus, label: "New Bot", style: style, action: onCreateBot)
                     .dockPadding(.bottom, 6)
             }
@@ -575,38 +583,92 @@ struct SessionNavQueue: View, Equatable {
             order: (gateway?.workspaceStore ?? workspaceStore).profilePickerOrder,
             style: style, isRail: true, containingViewport: botRailViewport
         ) { bot in
-            let selected =
-                if let gateway { profileScope(for: gateway).profileID == bot.id } else {
-                    !showsGatewayBadges && !navigationState.showsAllProfiles && bot.id == selectedBot?.id
-                }
-            let imageData = roster.avatarImages[bot.id]
-            let title = gateway.map { "\(bot.name) · \($0.settings.name)" } ?? bot.name
-            botRailButton(
-                title, isSelected: selected, style: style, action: { selectPickerBot(bot, gateway: gateway) }
-            ) {
-                if roster.isAvatarPending(bot) {
-                    DockLoadingIndicator().controlSize(.small)
-                } else {
-                    BotAvatarView(
-                        bot: bot, imageData: imageData, size: DockBotRailMetrics.avatarSize,
-                        animated: false, animatesToolRing: true)
-                }
-            }
-            .overlay(alignment: .trailing) {
-                if gateway == nil {
-                    botActivityBadge(for: [bot], style: style, inRail: true)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
-            .dockHoverTip(
-                gateway == nil ? BotRosterPresentation.railTooltip(for: bot) : title, edge: .trailing, gap: 8,
-                preview: DockHoverTipPreview(
-                    contentID: AnyHashable(imageData),
-                    content: AnyView(BotRailProfileTip(bot: bot, imageData: imageData)))
-            )
-            .accessibilityLabel(gateway == nil ? botPickerAccessibilityLabel(bot, selected: selected) : title)
+            botRailRow(bot, roster: roster, gateway: gateway, style: style)
         }
+    }
+
+    /// "All gateways" is one list, so a bot can be dragged above or below bots of any gateway.
+    private func allGatewaysRailRows(style: DockThemePalette) -> some View {
+        let gateways = gatewayWorkspaces.workspaces
+        return GatewayRostersObserver(rosters: gateways.map(\.bots)) {
+            let entries = GatewayBotKey.entries(
+                primaryID: primaryGatewayID,
+                primary: (botMode, workspaceStore.profilePickerOrder.ordered(botMode.bots)),
+                gateways: gateways.map {
+                    ($0.id, $0, $0.bots, $0.workspaceStore.profilePickerOrder.ordered($0.bots.bots))
+                })
+            let byKey = Dictionary(entries.map { ($0.key.id, $0) }, uniquingKeysWith: { first, _ in first })
+            DockProfilePickerList(
+                bots: entries.map(\.key), order: workspaceStore.allGatewaysBotOrder,
+                style: style, isRail: true, containingViewport: botRailViewport
+            ) { key in
+                if let entry = byKey[key.id] {
+                    botRailRow(entry.bot, roster: entry.roster, gateway: entry.gateway, style: style)
+                        .environment(\.botActivityPresentation, entry.roster.activityPresentation)
+                }
+            }
+        }
+        // Remote rosters refresh themselves while their roster view is on screen.
+        .background {
+            ForEach(gateways) { gateway in
+                GatewaySidebarBotRoster(bots: gateway.bots) { _ in Color.clear.frame(width: 0, height: 0) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func botRailRow(
+        _ bot: BotSummary, roster: BotModeModel, gateway: SecondaryGatewayWorkspace?, style: DockThemePalette
+    ) -> some View {
+        let selected =
+            if let gateway { profileScope(for: gateway).profileID == bot.id } else {
+                includesPrimaryGateway && !showsGatewayBadges && !navigationState.showsAllProfiles
+                    && bot.id == selectedBot?.id
+            }
+        let imageData = roster.avatarImages[bot.id]
+        let title = gateway.map { "\(bot.name) · \($0.settings.name)" } ?? bot.name
+        let gatewayName =
+            gatewayWorkspaces.workspaces.isEmpty ? nil : (gateway?.settings.name ?? model.gatewaySettings.name)
+        botRailButton(
+            title, isSelected: selected, style: style,
+            action: { selectPickerBot(bot, gateway: gateway, keepsGatewayFilter: true) }
+        ) {
+            if roster.isAvatarPending(bot) {
+                DockLoadingIndicator().controlSize(.small)
+            } else {
+                BotAvatarView(
+                    bot: bot, imageData: imageData, size: DockBotRailMetrics.avatarSize,
+                    animated: false, animatesToolRing: true)
+            }
+        }
+        .overlay(alignment: .leading) {
+            if showsRailGatewayBadges {
+                DockIcon(
+                    gateway?.settings.mode == .local || (gateway == nil && isPrimaryGatewayLocal)
+                        ? .desktop : .globe,
+                    size: 10, color: .dockSecondaryText
+                )
+                .dockPadding(2)
+                .background(Circle().fill(Color.dockSurface))
+                .offset(x: -4)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if gateway == nil {
+                botActivityBadge(for: [bot], style: style, inRail: true)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .dockHoverTip(
+            gateway == nil ? BotRosterPresentation.railTooltip(for: bot) : title, edge: .trailing, gap: 8,
+            preview: DockHoverTipPreview(
+                contentID: AnyHashable([AnyHashable(imageData), AnyHashable(gatewayName)]),
+                content: AnyView(BotRailProfileTip(bot: bot, imageData: imageData, gatewayName: gatewayName)))
+        )
+        .accessibilityLabel(gateway == nil ? botPickerAccessibilityLabel(bot, selected: selected) : title)
     }
 
     private func botRailButton<Avatar: View>(
@@ -889,8 +951,15 @@ struct SessionNavQueue: View, Equatable {
             })
     }
 
-    private func selectPickerBot(_ bot: BotSummary, gateway: SecondaryGatewayWorkspace?) {
-        if showsGatewayBadges { navigationState.sidebarGatewayID = gateway?.id ?? primaryGatewayID }
+    private func selectPickerBot(
+        _ bot: BotSummary, gateway: SecondaryGatewayWorkspace?, keepsGatewayFilter: Bool = false
+    ) {
+        let gatewayID = gateway?.id ?? primaryGatewayID
+        if keepsGatewayFilter {
+            if showsRailGatewayBadges { navigationState.selectSidebarBotGateway(gatewayID) }
+        } else if showsGatewayBadges {
+            navigationState.sidebarGatewayID = gatewayID
+        }
         if let gateway {
             navigationState.sidebarGatewayProfiles[gateway.id] = bot.id
         } else {
@@ -1097,8 +1166,15 @@ struct SessionNavQueue: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: usesBotRail) { _, enabled in
+            if !enabled, navigationState.sidebarBotGatewayID != nil {
+                navigationState.selectGatewayScope(nil, primaryGatewayID: primaryGatewayID)
+            }
+        }
         .onChange(of: gatewayWorkspaces.workspaces.map(\.id)) { _, _ in
-            if selectedSidebarGatewayID == nil { navigationState.sidebarGatewayID = nil }
+            if selectedSidebarGatewayID == nil, navigationState.sidebarConversationGatewayID != nil {
+                navigationState.selectGatewayScope(nil, primaryGatewayID: primaryGatewayID)
+            }
         }
         .task(id: gatewayWorkspaces.workspaces.map(\.id)) { refreshSidebarBookmarks() }
         .onReceive(NotificationCenter.default.publisher(for: MessagePinStore.didChange)) { event in
@@ -1968,7 +2044,7 @@ struct SessionNavQueue: View, Equatable {
         } else {
             let scope = pinnedOrderScope
             let sessions = pinnedOrder.ordered(pinned.sessions, in: scope)
-            ForEach(sessions, id: \.scopedID) { session in
+            ForEach(sessions, id: \.[sidebarSection: "pinned"]) { session in
                 pinnedSessionRow(
                     session, statuses: statuses, style: style,
                     drag: PinnedSessionDrag(session: SessionPaneDrag(session: session), scope: scope)
@@ -2349,6 +2425,7 @@ private struct SidebarBotAvatarStack: View {
 struct BotRailProfileTip: View {
     let bot: BotSummary
     let imageData: Data?
+    var gatewayName: String? = nil
 
     var body: some View {
         let role = bot.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -2366,6 +2443,9 @@ struct BotRailProfileTip: View {
                             .dockFont(.metadata)
                             .foregroundStyle(Color.dockSecondaryText)
                             .lineLimit(2)
+                    }
+                    if let gatewayName {
+                        GatewaySessionPill(name: gatewayName)
                     }
                 }
             }

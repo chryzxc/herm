@@ -77,6 +77,15 @@ struct DockBotIndicatorFrameTests {
         #expect(working.contains("BotWorkingAvatarLayer"))
     }
 
+    @Test func theWorkspaceCrewUsesCompositedMotionWithoutAClockPerFace() throws {
+        let source = try sourceFile("Sources/Herm/EdgeDock/EdgeTopIsland.swift")
+        let crew = try #require(source.components(separatedBy: "private func crewStack(").last)
+            .components(separatedBy: "private func chip(")[0]
+        #expect(crew.contains("BotNotchFaceMotion"))
+        #expect(crew.contains("animated: false"))
+        #expect(!crew.contains("dockBotIndicatorLive"))
+    }
+
     @MainActor @Test func nativeWorkingPoseLoopsAndReactsOnlyToNewActivity() throws {
         let host = BotNotchFaceMotion.Host(size: 40)
         let layer = try #require(host.face.layer)

@@ -817,17 +817,8 @@ final class HermesWorkflowRPC {
         guard available.contains(option) else {
             throw QuickDraftError.message("That model is no longer configured.")
         }
-        let params = DockModel.sessionRuntimeModelSwitchRequest(option: option, sessionID: runtime)
-            .parameters
-        let result = try await client.request(
-            HermesFeatureIDs.ID.configSet.rawValue, params: scoped(params))
-        guard result["key"] as? String == "model", result["scope"] as? String == "session",
-            let value = result["value"] as? String, !value.isEmpty,
-            result["confirm_required"] as? Bool != true, result["deferred"] as? Bool != true
-        else {
-            throw QuickDraftError.message(
-                "The model change was not confirmed. Refresh the session before retrying.")
-        }
+        _ = try await HermesSessionModelMutation.apply(
+            option, sessionID: runtime, profileID: profileID, client: client)
     }
     func stopSession(_ session: HermesSession) async throws {
         let (runtime, _) = try await resumeOwned(session)

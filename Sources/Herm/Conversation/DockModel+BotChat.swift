@@ -12,6 +12,27 @@ struct PeerBotDelivery: Equatable {
     var destination: QuickDestination?
 }
 
+struct PeerBotReceipt: Codable, Equatable, Sendable {
+    let botName: String
+    let gatewayID: String
+    let gatewayName: String
+    let destination: QuickDestination
+
+    @MainActor func open(workspaces: GatewayWorkspaces = .shared) {
+        var target = destination
+        if workspaces.paneRuntime(nil)?.gatewaySettings.id == gatewayID {
+            target.gatewayID = nil
+        } else if workspaces.workspace(gatewayID) != nil {
+            target.gatewayID = gatewayID
+        } else {
+            DockActionErrorCenter.shared.report(
+                "Could not open Bot Chat", message: "\(gatewayName) is no longer active.")
+            return
+        }
+        ConversationWindowStore.shared.open(target)
+    }
+}
+
 extension DockModel {
     func workspaceChatBot(in roster: [String: BotSummary]) -> BotSummary? {
         guard let bot = roster[sessionProfileID ?? "default"] else { return nil }
@@ -236,6 +257,7 @@ extension DockModel {
             return nil
         }
         let owner = composerDraftKey
+        let originSessionID = owner.sessionID
         let generation = sessionResumeGeneration
         let delivery = PeerBotDelivery(owner: owner, gateway: gateway, botName: mention.bot.name)
         composer.peerBotDelivery = delivery
@@ -249,6 +271,18 @@ extension DockModel {
                     else { throw CancellationError() }
                 }
                 composer.peerBotDelivery?.destination = destination
+                if let originSessionID {
+                    var record = BotActivityRecord(
+                        originSessionID: originSessionID, botID: mention.bot.id, botName: mention.bot.name,
+                        summary: original, state: .completed)
+                    record.peerBotReceipt = PeerBotReceipt(
+                        botName: mention.bot.name, gatewayID: gateway.id, gatewayName: gateway.name,
+                        destination: destination)
+                    insertBotActivity(record)
+                    if composerDraftKey == owner, let row = Self.peerBotReceiptRow(record) {
+                        messages.append(row)
+                    }
+                }
                 if composerDraftKey == owner, draft == original, composer.botMentions == mentions, !peerBotHasContext {
                     draft = ""
                 } else if let saved = composerDrafts[owner], saved.text == original, saved.botMentions == mentions,
@@ -317,16 +351,31 @@ extension DockModel {
         messages = transcriptWithBotActivities(messages, for: sessionIDs)
     }
 
+    private static func peerBotReceiptRow(_ record: BotActivityRecord) -> ChatMessage? {
+        guard let receipt = record.peerBotReceipt else { return nil }
+        return ChatMessage(
+            id: record.transcriptRowID("peer-request"), role: .user, text: record.summary,
+            timestamp: record.createdAt, peerBotReceipt: receipt)
+    }
+
     func transcriptWithBotActivities(_ base: [ChatMessage], for sessionIDs: [String?]) -> [ChatMessage] {
         guard sessionIDs.compactMap({ $0 }).contains(where: { botActivityBySessionID[$0]?.isEmpty == false })
         else { return base }
         var messages = base
         var seenActivityIDs = Set<String>()
+        var peerReceiptIDs: Set<UUID>?
         var repliesByRequest: [UUID: ChatMessage] = [:]
         for sessionID in sessionIDs.compactMap({ $0 }).filter({ !$0.isEmpty }) {
             guard let records = botActivityBySessionID[sessionID] else { continue }
             for record in records {
                 guard seenActivityIDs.insert(record.id).inserted else { continue }
+                if let receipt = Self.peerBotReceiptRow(record) {
+                    if peerReceiptIDs == nil {
+                        peerReceiptIDs = Set(base.lazy.filter { $0.peerBotReceipt != nil }.map(\.id))
+                    }
+                    if peerReceiptIDs?.insert(receipt.id).inserted == true { messages.append(receipt) }
+                    continue
+                }
                 let result = record.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 // Sent mentions carry an exact request identity. Older accepted mentions
                 // can reconstruct the pair from their recipient session and activity ID.

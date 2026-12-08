@@ -599,6 +599,7 @@ struct ChatMessage: Identifiable, Equatable {
     let systemEvent: SystemEvent?
     /// A Bot's answer to a DM another Bot sent from this session.
     let isBotHandoffReply: Bool
+    let peerBotReceipt: PeerBotReceipt?
     /// Emoji reactions Hermes stored on this message; set after init from history or `message.reaction`.
     var reactions: [MessageReaction] = []
 
@@ -609,7 +610,7 @@ struct ChatMessage: Identifiable, Equatable {
         botProfileID: String? = nil, botDisplayName: String? = nil, contentRevision: Int? = nil,
         activity: [ActiveToolCall] = [], kanbanNotice: KanbanNotice? = nil, systemEvent: SystemEvent? = nil,
         isBotHandoffReply: Bool = false, botMentions: [ComposerBotMention] = [], attachmentURLs: [URL] = [],
-        restoredImageURLs: [URL] = []
+        restoredImageURLs: [URL] = [], peerBotReceipt: PeerBotReceipt? = nil
     ) {
         self.id = id
         self.role = role
@@ -635,6 +636,7 @@ struct ChatMessage: Identifiable, Equatable {
         self.kanbanNotice = kanbanNotice
         self.systemEvent = systemEvent
         self.isBotHandoffReply = isBotHandoffReply
+        self.peerBotReceipt = peerBotReceipt
     }
 
     var image: NSImage? { images.first }
@@ -670,7 +672,7 @@ struct ChatMessage: Identifiable, Equatable {
             systemEvent: systemEvent,
             isBotHandoffReply: isBotHandoffReply,
             botMentions: botMentions,
-            attachmentURLs: attachmentURLs, restoredImageURLs: restoredImageURLs
+            attachmentURLs: attachmentURLs, restoredImageURLs: restoredImageURLs, peerBotReceipt: peerBotReceipt
         )
         copy.reactions = reactions
         copy.responseRoute = responseRoute

@@ -70,6 +70,15 @@ struct SessionInspectorTabsTests {
                 simulators: ["iOS Simulator"]) == [.timeline])
     }
 
+    @Test func unavailableLocalTabFallsBackToAnOpenTerminal() {
+        typealias Section = SessionInspector.Section
+        #expect(Section.changes.localFallback(in: [.terminal]) == .terminal)
+        #expect(Section.changes.localFallback(in: [.terminal, .timeline]) == .timeline)
+        #expect(Section.changes.localFallback(in: [.changes, .timeline]) == .changes)
+        #expect(Section.changes.localFallback(in: []) == nil)
+        #expect(Section.changes.gatewayFallback(in: [.terminal]) == nil)
+    }
+
     @Test func newTabChoicesReuseTheCatalogAndHonorOpenTabs() {
         typealias Entry = SessionInspectorNewTab
         let all = SessionInspector.Section.allCases

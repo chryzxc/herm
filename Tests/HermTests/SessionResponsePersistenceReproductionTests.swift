@@ -224,6 +224,59 @@ struct SessionResponsePersistenceReproductionTests {
         #expect(model.pendingSessionSends.count == 1)
     }
 
+    @Test func identifiedStartRetiresOnlyTheMatchingQueuedStatus() async {
+        let rpc = ResponsePersistenceRPCClient()
+        let model = DockModel(rpcClient: rpc)
+        defer { model.delegationMonitoringTask?.cancel() }
+        #expect(await model.resumeSession(session("origin"), reportFailure: true))
+        let first = queuedSend(owner: model.composerDraftKey, text: "same", admissionID: "first")
+        let next = queuedSend(owner: model.composerDraftKey, text: "same", admissionID: "next")
+        model.pendingSessionSends = [first, next]
+
+        let start: [String: Any] = ["admission_id": "first", "payload": [:]]
+        model.receiveGatewayEvent("message.start", params: start.merging(["session_id": "other"]) { _, new in new })
+        expect(model.pendingSessionSends.allSatisfy(\.isQueuedAtGateway))
+        model.receiveGatewayEvent("message.start", params: start.merging(["session_id": "origin"]) { _, new in new })
+
+        expect(model.pendingSessionSends.map(\.deliveryStatus) == [nil, .queued])
+        expect(model.storedMessageReferences[first.message.id] == nil)
+        _ = model.reconcilePendingSends(for: model.composerDraftKey, restored: [], rowIDs: [:])
+        expect(model.pendingSessionSends.allSatisfy { $0.phase == .acknowledged })
+    }
+
+    @Test func legacyStartChecksStoredTailWithoutClearingLaterQueuedRow() async throws {
+        let rpc = ResponsePersistenceRPCClient()
+        let model = DockModel(rpcClient: rpc)
+        defer { model.delegationMonitoringTask?.cancel() }
+        #expect(await model.resumeSession(session("origin"), reportFailure: true))
+        let first = queuedSend(owner: model.composerDraftKey, text: "run now")
+        let next = queuedSend(owner: model.composerDraftKey, text: "run later")
+        model.pendingSessionSends = [first, next]
+        rpc.historyRows = [
+            ["id": 11, "role": "user", "content": first.message.text],
+            [
+                "id": 12, "role": "user", "content": next.message.text,
+                "display_metadata": #"{"_queued_prompt":true}"#,
+            ],
+        ]
+
+        model.receiveGatewayEvent("message.start", params: ["session_id": "origin", "payload": [:]])
+        try await waitFor { model.storedMessageReferences[first.message.id]?.rowID == 11 }
+        expect(model.pendingSessionSends.map(\.id) == [next.id])
+        expect(model.pendingSessionSends.first?.isQueuedAtGateway == true)
+    }
+
+    private func queuedSend(
+        owner: SessionComposerDraft.Key, text: String, admissionID: String? = nil
+    ) -> SessionPendingSend {
+        SessionPendingSend(
+            id: UUID(), owner: owner,
+            snapshot: SessionComposerDraft(
+                text: text, images: [], pdfURLs: [], contexts: [], replyQuote: nil, attachmentError: nil, pdfError: nil),
+            message: ChatMessage(role: .user, text: text), baselineRowID: 10,
+            phase: .acknowledged, acceptedStatus: "queued", admissionID: admissionID)
+    }
+
     @Test func earlierCompletionCannotConfirmLaterQueuedSend() {
         let model = DockModel(rpcClient: ResponsePersistenceRPCClient())
         defer { model.delegationMonitoringTask?.cancel() }
