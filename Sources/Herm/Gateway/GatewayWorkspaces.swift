@@ -303,6 +303,16 @@ final class SecondaryGatewayWorkspace: Identifiable {
         if issue != nextIssue { issue = nextIssue }
         if hasLoadedIndex != (next != .loading) { hasLoadedIndex = next != .loading }
         if changed {
+            if case .ready(let rows) = next {
+                for row in rows {
+                    if let activity = liveSessions[row.scopedID], !activity.isWorking,
+                        let persistedAt = row.lastUpdatedAt, let observedAt = activity.lastUpdatedAt,
+                        persistedAt > observedAt
+                    {
+                        liveSessions[row.scopedID] = nil
+                    }
+                }
+            }
             updateSessionPresentation()
             if nextIssue == nil {
                 model.interruptionCoordinator?.reconcile(

@@ -124,7 +124,7 @@ final class EdgeDockController: NSObject {
                 onTasksRefresh: { [weak self] in self?.refreshSelectedTasks() },
                 onOpenQuota: { [weak self] in
                     guard let self else { return }
-                    if let id = state.showingAnnouncement ? state.announcedQuotaGatewayID : nil {
+                    if let id = state.activeQuotaAnnouncementGatewayID {
                         openGatewayPage(id, .quota)
                     } else {
                         openQuota()
@@ -2335,6 +2335,9 @@ final class EdgeNotchState: ObservableObject {
     /// The provider reading behind the latest quota announcement.
     @Published var quotaChange: EdgeQuotaChange?
     @Published var announcedQuotaGatewayID: String?
+    var activeQuotaAnnouncementGatewayID: String? {
+        showingAnnouncement && announcesQuota ? announcedQuotaGatewayID : nil
+    }
     var announcedQuotaChange: EdgeQuotaChange? { showingAnnouncement && announcesQuota ? quotaChange : nil }
     /// A task update and a quota drop announced together share one status view.
     var displaysStatus: Bool { showingAnnouncement && announcesTasks && announcedQuotaChange != nil }
@@ -2848,9 +2851,9 @@ struct EdgeNotchView: View {
                 }
             } else if state.displaysQuota, !state.glimpsing {
                 EdgeQuotaPreview(
-                    control: state.announcedQuotaGatewayID.flatMap(GatewayWorkspaces.shared.workspace)?.control
+                    control: state.activeQuotaAnnouncementGatewayID.flatMap(GatewayWorkspaces.shared.workspace)?.control
                         ?? controlCenter, openQuota: onOpenQuota, change: state.announcedQuotaChange,
-                    sessionActions: (state.announcedQuotaGatewayID == nil
+                    sessionActions: (state.activeQuotaAnnouncementGatewayID == nil
                         ? state.captureRecord().destination.session
                         : nil).map { session in
                             { state.capacityTarget = session }

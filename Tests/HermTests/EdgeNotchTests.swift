@@ -4,6 +4,19 @@ import Testing
 @testable import Herm
 
 struct EdgeNotchTests {
+    @Test func quotaGatewayOnlyAppliesToAnActiveAnnouncement() {
+        let state = EdgeNotchState()
+        state.announcedQuotaGatewayID = "peer"
+        state.announcesQuota = true
+        state.showingAnnouncement = true
+        #expect(state.activeQuotaAnnouncementGatewayID == "peer")
+
+        state.showingAnnouncement = false
+        state.showsQuota = true
+        #expect(state.displaysQuota)
+        #expect(state.activeQuotaAnnouncementGatewayID == nil)
+    }
+
     @Test @MainActor func statusAndPreviewUseTheOwningGatewaysAvatar() throws {
         let local = BotActivityBoardTests.bot("forge", sessions: true)
         var remote = local
