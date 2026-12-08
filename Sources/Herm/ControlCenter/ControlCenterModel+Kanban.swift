@@ -710,8 +710,7 @@ extension ControlCenterModel {
         kanbanDetailError = nil
         kanbanAttachmentsGeneration = UUID()
         kanbanAttachments = []
-        if !scoped { refreshKanbanAttachments(for: task.id, boardSlug: requestedBoardSlug) }
-        guard let cli else {
+        guard let cli, !scoped || requestedBoardSlug?.isEmpty == false else {
             loadingKanbanDetailTaskID = nil
             kanbanDetailError = "Hermes task details are unavailable. Showing the board summary."
             return
@@ -724,8 +723,8 @@ extension ControlCenterModel {
             }
             do {
                 let fetched: (detail: KanbanTaskDetail?, error: String?)
-                if scoped {
-                    let detail = try? await fetchTasksInspectorDetail(task, using: cli)
+                if scoped && !capabilityAvailable("kanban.boardArgument") {
+                    let detail = try? await fetchKanbanHTTPDetail(task, boardSlug: requestedBoardSlug, using: cli)
                     fetched = (detail, detail == nil ? "Task details are unavailable. Showing the task summary." : nil)
                 } else {
                     fetched = try await fetchKanbanTaskDetail(task, boardSlug: requestedBoardSlug, cli: cli)
@@ -737,6 +736,9 @@ extension ControlCenterModel {
                 }
                 guard kanbanDetailTaskIdentity == identity, let detail = fetched.detail else { return }
                 kanbanDetail = detail
+                if !scoped, detail.attachments == nil {
+                    refreshKanbanAttachments(for: task.id, boardSlug: requestedBoardSlug)
+                }
             } catch {
                 guard generation == kanbanDetailGeneration,
                     kanbanDetailTaskIdentity == identity
@@ -747,15 +749,19 @@ extension ControlCenterModel {
         }
     }
 
-    private func fetchTasksInspectorDetail(_ task: KanbanTaskSummary, using cli: HermesCLIAdapter) async throws
-        -> KanbanTaskDetail?
-    {
-        let key = task.taskIdentity
-        var response = try await cli.tasksDetail(key)
-        guard let evidence = Self.tasksDetailEvidence(response, for: key) else { return nil }
-        response["parents"] = evidence.parents
-        response["children"] = (response["links"] as? [String: Any])?["children"]
-        return Self.parseKanbanTaskDetail(response, fallback: task, boardSlug: key.boardSlug)
+    private func fetchKanbanHTTPDetail(
+        _ task: KanbanTaskSummary, boardSlug: String?, using cli: HermesCLIAdapter
+    ) async throws -> KanbanTaskDetail? {
+        let key = KanbanTaskIdentity(boardSlug: boardSlug, taskID: task.id)
+        let response = try await cli.tasksDetail(key)
+        guard let row = response["task"] as? [String: Any], row["id"] as? String == key.taskID,
+            [response, row].allSatisfy({ fields in
+                ["board_slug", "board"].allSatisfy { fields[$0] == nil || fields[$0] as? String == boardSlug }
+            }),
+            var detail = Self.parseKanbanTaskDetail(response, fallback: task, boardSlug: boardSlug)
+        else { return nil }
+        detail.supportsDashboardComments = response["comments"] is [[String: Any]]
+        return detail
     }
 
     /// Silent re-read of the open card for the live Activity tab: unlike
@@ -764,17 +770,19 @@ extension ControlCenterModel {
         guard let cli else { return }
         let generation = kanbanDetailGeneration
         let boardSlug = scoped ? task.boardSlug : task.boardSlug ?? selectedKanbanBoardSlug
+        guard !scoped || boardSlug?.isEmpty == false else { return }
         let identity = KanbanTaskIdentity(boardSlug: boardSlug, taskID: task.id)
         guard kanbanDetailTaskIdentity == identity, loadingKanbanDetailTaskID == nil else { return }
         let detail =
-            if scoped { try? await fetchTasksInspectorDetail(task, using: cli) } else {
+            if scoped && !capabilityAvailable("kanban.boardArgument") {
+                try? await fetchKanbanHTTPDetail(task, boardSlug: boardSlug, using: cli)
+            } else {
                 try? await fetchKanbanTaskDetail(task, boardSlug: boardSlug, cli: cli).detail
             }
-        guard generation == kanbanDetailGeneration, let detail,
-            kanbanDetailTaskIdentity == identity, detail != kanbanDetail
+        guard generation == kanbanDetailGeneration, let detail, kanbanDetailTaskIdentity == identity
         else { return }
-        kanbanDetail = detail
-        if scoped { kanbanDetailError = nil }
+        if detail != kanbanDetail { kanbanDetail = detail }
+        if kanbanDetailError != nil { kanbanDetailError = nil }
     }
 
     /// Hermes posts only terminal kanban events to chat, so handoffs (picked
@@ -918,13 +926,15 @@ extension ControlCenterModel {
         return boards.count == 1 ? boards.first : nil
     }
 
-    /// One `show` round trip, plus `runs` only for Hermes versions whose
-    /// `show` omits run history. Returns `error` when `show` itself failed.
+    /// Prefer the board's detail endpoint. Fall back to `show` for older gateways.
     func fetchKanbanTaskDetail(
         _ task: KanbanTaskSummary,
         boardSlug: String?,
         cli: HermesCLIAdapter
     ) async throws -> (detail: KanbanTaskDetail?, error: String?) {
+        if let detail = try? await fetchKanbanHTTPDetail(task, boardSlug: boardSlug, using: cli) {
+            return (detail, nil)
+        }
         let taskResult = try await cli.kanbanShow(boardSlug: boardSlug, taskID: task.id)
         guard taskResult.succeeded else {
             let safeError = HermesDiagnosticsService.safeSummary(taskResult.stderr)
@@ -932,15 +942,12 @@ extension ControlCenterModel {
                 nil, safeError.isEmpty ? "Hermes task details are unavailable. Showing the board summary." : safeError
             )
         }
-        // A successful Hermes version may return a human-readable `show`
-        // response instead of structured JSON. The selected card already
-        // contains authoritative summary data, so keep Details usable and use
-        // the structured response only to enrich it when available.
-        var detail =
-            Self.parseKanbanTaskDetail(taskResult.stdout, fallback: task, boardSlug: boardSlug)
-            ?? Self.fallbackKanbanTaskDetail(task, boardSlug: boardSlug)
-        if detail.runs.isEmpty, capabilityAvailable("kanban.taskRuns") {
-            let runsResult = try await cli.kanbanRuns(boardSlug: boardSlug, taskID: task.id)
+        guard var detail = Self.parseKanbanTaskDetail(taskResult.stdout, fallback: task, boardSlug: boardSlug),
+            detail.id == task.id
+        else { return (nil, "Hermes did not return structured task details. Showing the board summary.") }
+        if detail.runs.isEmpty, capabilityAvailable("kanban.taskRuns"),
+            let runsResult = try? await cli.kanbanRuns(boardSlug: boardSlug, taskID: task.id)
+        {
             if runsResult.succeeded {
                 detail =
                     Self.enrichedKanbanTaskDetail(
@@ -1390,7 +1397,7 @@ extension ControlCenterModel {
         }
     }
 
-    func mutateKanban(_ request: KanbanMutationRequest, scoped: Bool = false) {
+    func mutateKanban(_ request: KanbanMutationRequest, scoped: Bool = false, onSuccess: (() -> Void)? = nil) {
         let board = request.task.boardSlug ?? selectedKanbanBoardSlug
         guard let cli,
             canRunKanbanMutation(request.kind, task: request.task, scoped: scoped, reclaimFirst: request.reclaimFirst)
@@ -1407,16 +1414,19 @@ extension ControlCenterModel {
         }
         let actionID = kanbanWriteID(request.task)
         let binding = clientBindingGeneration
+        let commentIdentity = request.kind == .comment ? dashboardCommentIdentity(request.task, scoped: scoped) : nil
         guard beginAction(actionID) else { return }
         Task {
-            defer { finishAction(actionID) }
+            defer { if binding == clientBindingGeneration { finishAction(actionID) } }
             do {
                 let result: HermesCLIResult
                 switch request.kind {
                 case .comment:
-                    result = try await cli.kanbanComment(
-                        boardSlug: board, taskID: request.task.id,
-                        text: value)
+                    if let commentIdentity {
+                        result = try await cli.kanbanCommentOverHTTP(commentIdentity, text: value)
+                    } else {
+                        result = try await cli.kanbanComment(boardSlug: board, taskID: request.task.id, text: value)
+                    }
                 case .schedule:
                     result = try await cli.kanbanSchedule(
                         boardSlug: board, taskID: request.task.id,
@@ -1445,6 +1455,7 @@ extension ControlCenterModel {
                         boardSlug: board, taskID: request.task.id,
                         reason: value)
                 }
+                guard binding == clientBindingGeneration else { return }
                 guard result.succeeded else {
                     reportActionError(
                         "Could not update task",
@@ -1453,15 +1464,17 @@ extension ControlCenterModel {
                             ? "Hermes Kanban could not update the task." : Self.safeUserDiagnostic(result.stderr))
                     return
                 }
+                onSuccess?()
                 refreshKanban()
-                let isCurrentDetail =
-                    binding == clientBindingGeneration
-                    && kanbanDetailTaskIdentity == request.task.taskIdentity
-                if !scoped || isCurrentDetail {
+                let identity = KanbanTaskIdentity(boardSlug: board, taskID: request.task.id)
+                if request.kind == .comment {
+                    await refreshKanbanTaskQuietly(request.task, scoped: scoped)
+                } else if !scoped || kanbanDetailTaskIdentity == identity {
                     loadKanbanTask(request.task, scoped: scoped)
                 }
                 refreshGlobalKanban()
             } catch {
+                guard binding == clientBindingGeneration else { return }
                 reportActionError(
                     "Could not update task",
                     message: HermesDiagnosticsService.safeSummary(Self.safeUserDiagnostic(error.localizedDescription)))
@@ -1504,12 +1517,22 @@ extension ControlCenterModel {
     func canRunKanbanMutation(
         _ kind: KanbanMutationKind, task: KanbanTaskSummary, scoped: Bool, reclaimFirst: Bool = false
     ) -> Bool {
-        canWriteKanbanTask(task, scoped: scoped) && canRunKanbanMutation(kind)
+        if kind == .comment, dashboardCommentIdentity(task, scoped: scoped) != nil { return cli != nil }
+        return canWriteKanbanTask(task, scoped: scoped) && canRunKanbanMutation(kind)
             && (!reclaimFirst || capabilityAvailable("kanban.reassign.reclaim"))
             && (kind != .promote
                 || (canReleaseViaCLI(board: scoped ? task.boardSlug : task.boardSlug ?? selectedKanbanBoardSlug)
                     && !isTasksPark(task)))
             && (![.assign, .reassign, .reclaim].contains(kind) || !tasksParkWriteUncertain(task, scoped: scoped))
+    }
+
+    private func dashboardCommentIdentity(_ task: KanbanTaskSummary, scoped: Bool) -> KanbanTaskIdentity? {
+        let board = scoped ? task.boardSlug : task.boardSlug ?? selectedKanbanBoardSlug
+        let identity = KanbanTaskIdentity(boardSlug: board, taskID: task.id)
+        guard board?.isEmpty == false, kanbanDetailTaskIdentity == identity,
+            kanbanDetail?.supportsDashboardComments == true
+        else { return nil }
+        return identity
     }
 
     func canAssignKanbanTask(_ task: KanbanTaskSummary, scoped: Bool = false) -> Bool {

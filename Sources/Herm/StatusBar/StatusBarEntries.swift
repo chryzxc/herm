@@ -84,11 +84,15 @@ struct WorkspaceStatusSummary: Equatable {
         let current = tasks.filter(\.isStatusCurrent)
         isStale = current.isEmpty && !tasks.isEmpty && workingBots.isEmpty
         var seen = Set<String>()
-        var requests = Set<AttentionRequest>()
+        var requests: [String: Set<AttentionRequest>] = [:]
         for task in isStale ? tasks : current where seen.insert(task.presentationID).inserted {
             switch task.phase {
             case .attention:
-                if let request = task.attentionRequest, !requests.insert(request).inserted { continue }
+                if let request = task.attentionRequest,
+                    !requests[task.gatewayID ?? "", default: []].insert(request).inserted
+                {
+                    continue
+                }
                 attention.append(task)
             case .working:
                 if !task.isQueued { running.append(task) }
@@ -102,7 +106,7 @@ struct WorkspaceStatusSummary: Equatable {
                 break
             }
         }
-        let represented = Set(running.compactMap(\.botProfileID))
+        let represented = Set(running.filter { $0.gatewayID == nil }.compactMap(\.botProfileID))
         otherWorkingBots = workingBots.filter { !represented.contains($0.id) }
         finished.sort { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
     }

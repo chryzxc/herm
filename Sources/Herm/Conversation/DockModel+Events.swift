@@ -222,14 +222,25 @@ extension DockModel {
             || (type == "message.complete" && Self.messageCompletionError(from: noticePayload) != nil)
         if type == "message.start", let owner = params["session_id"] as? String {
             let reference = interruptionNotice(.information, owner: owner)
-            interruptionCoordinator?.clearFailure(owner: reference.sourceID, profileID: reference.profileID)
+            interruptionCoordinator?.clearFailure(
+                owner: reference.sourceID, profileID: reference.profileID, gatewayID: reference.gatewayID)
         }
         if failed, let owner = (params["session_id"] as? String) ?? (noticePayload["session_id"] as? String) {
             let identity =
                 (params["seq"] as? NSNumber).map { "\(gatewayReplayEpoch ?? "legacy"):\($0.stringValue)" }
                 ?? UUID().uuidString
             completionNoticeIDs[rowSessionID(owner)] = identity
-            interruptionCoordinator?.recordFailure(interruptionNotice(.failure, owner: owner, eventID: identity))
+            let failure = interruptionNotice(
+                .failure, owner: owner, eventID: identity, profileID: attentionProfile(sessionID: owner, params: params)
+            )
+            interruptionCoordinator?.recordFailure(failure)
+            if secondaryGatewaySettings != nil, interruptionCoordinator != nil {
+                let detail = Self.messageCompletionError(from: noticePayload) ?? Self.eventText(noticePayload)
+                notify(
+                    title: failure.kind.title,
+                    body: detail.isEmpty ? "Open the session to see what happened." : Self.safeUserDiagnostic(detail),
+                    identifier: "failure:\(owner)", origin: failure)
+            }
         }
         if type == "message.complete",
             let owner = (params["session_id"] as? String) ?? (noticePayload["session_id"] as? String)
@@ -253,7 +264,14 @@ extension DockModel {
                         agents: sessionAgents + activeSubagents)
                 } == true
             if !failed && !stoppedTail && !currentStoppedTail {
-                interruptionCoordinator?.recordCompletion(interruptionNotice(.completion, owner: owner))
+                let notice = interruptionNotice(
+                    .completion, owner: owner, profileID: attentionProfile(sessionID: owner, params: params))
+                interruptionCoordinator?.recordCompletion(notice)
+                if secondaryGatewaySettings != nil, interruptionCoordinator != nil {
+                    notify(
+                        title: notice.kind.title, body: "Open the session to read the reply.",
+                        identifier: "completed:\(owner)", origin: notice)
+                }
             }
         }
         if secondaryGatewaySettings == nil, sharesMacWorkspace, let owner = params["session_id"] as? String,
@@ -273,6 +291,9 @@ extension DockModel {
         eventRouter.route(event)
         reconcileDirectBotLifecycle(type: type, params: params)
         capturePendingClarification(type: type, params: params)
+        if secondaryGatewaySettings != nil, interruptionCoordinator != nil, let owner = eventSessionID {
+            notifyRemoteDecision(type, owner: owner)
+        }
         if type == "approval.expire", let eventSessionID {
             let requestID = Self.nestedClarificationString(keys: ["request_id"], in: params)
             resolveApproval(for: eventSessionID, requestID: requestID)
@@ -1376,7 +1397,7 @@ extension DockModel {
                 updateInFlightBotActivity(for: eventSessionID, state: .canceled)
             }
             endLocalTurn(eventSessionID: eventSessionID)
-            if completionNotificationsEnabled {
+            if allowsCompletionBanner {
                 let response =
                     completionReply.map(GenerativeUIIntegration.readableText)
                     ?? "Herm completed the active request."

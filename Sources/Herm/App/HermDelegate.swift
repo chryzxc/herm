@@ -108,6 +108,14 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         if ready { action() } else { launchActions.append(action) }
     }
 
+    private func showGatewayPage(_ id: String, page: ControlTab) {
+        if let dockWindow, dockWindow.isOpen {
+            dockWindow.showGatewayPage(id, page: page)
+        } else {
+            dockPanel?.showGatewayPage(id, page: page)
+        }
+    }
+
     func openNeedsYou() {
         whenReady { [weak self] in
             guard let self else { return }
@@ -276,6 +284,9 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             },
             openDock: { [weak self] in
                 self?.whenReady { [weak self] in self?.dockPanel?.showFromNotification() }
+            },
+            openGatewayPage: { [weak self] id, page in
+                self?.whenReady { [weak self] in self?.showGatewayPage(id, page: page) }
             }, startsRuntime: false)
         edgeDock = edge
         installCommandDoubleTapShortcut()
@@ -287,7 +298,12 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         HermesSimulatorBridge.shutdownOwned()
         actionErrorPresenter = DockActionErrorPresenter()
         Task {
-            do { try await HermKeychain.restrictAccess(service: "io.github.chryzxc.Herm.gateway") } catch {
+            do {
+                try await HermKeychain.restrictAccess(
+                    service: "io.github.chryzxc.Herm.gateway", allowInteraction: false)
+            } catch let error where HermKeychain.requiresUserAccess(error) {
+                // Leave legacy credential migration to an explicit auth action.
+            } catch {
                 DockActionErrorCenter.shared.report("Could not secure saved credentials", error: error)
             }
         }
@@ -329,8 +345,8 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             DebugLog.write("model: UserNotifications unavailable outside an app bundle")
         }
         NSApp.servicesProvider = self
-        observeKeepAwake()
-        dockTileStatus = DockTileStatus(model: model)
+        observeKeepAwake(edge.state)
+        dockTileStatus = DockTileStatus(model: model, edge: edge.state)
         spotlightIndex = SessionSpotlightIndex(model: model)
         PullRequestWatchStore.shared.onNotice = { [weak model] reference, changes in
             model?.publishWorkflowNotice(
@@ -381,17 +397,17 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     }
 
     /// Opt-in: blocks idle system sleep (the display may still sleep) while a turn is running.
-    private func observeKeepAwake() {
-        Publishers.CombineLatest(model.$status, model.$isSending)
-            .map { status, sending in status == .working || sending }
-            .removeDuplicates()
-            .sink { [weak self] busy in self?.setKeepAwake(busy) }
-            .store(in: &keepAwakeObservers)
-        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                self.setKeepAwake(self.model.status == .working || self.model.isSending)
+    private func observeKeepAwake(_ edge: EdgeNotchState) {
+        edge.$tasks.combineLatest(model.$isSending)
+            .map { tasks, sending in
+                sending || tasks.contains { $0.isStatusCurrent && $0.phase == .working && !$0.isQueued }
             }
+            .removeDuplicates()
+            .combineLatest(
+                NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+                    .map { _ in () }.prepend(())
+            )
+            .sink { [weak self] busy, _ in self?.setKeepAwake(busy) }
             .store(in: &keepAwakeObservers)
     }
 
@@ -525,11 +541,15 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         guard userActivity.activityType == CSSearchableItemActionType,
             let identifier = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String
         else { return false }
-        let id = SessionSpotlightIndex.sessionID(from: identifier)
+        guard let destination = SessionSpotlightIndex.destination(from: identifier) else { return false }
         whenReady { [weak self] in
-            guard let self else { return }
-            dockPanel?.switchToWindow()
-            if let session = model.sessions.first(where: { $0.id == id }) { model.resumeSession(session) }
+            guard self != nil else { return }
+            var target = destination
+            if let id = target.gatewayID {
+                guard let runtime = GatewayWorkspaces.shared.runtime(id) else { return }
+                target.gatewayID = runtime.secondaryGatewaySettings?.id
+            }
+            ConversationWindowStore.shared.open(target)
         }
         return true
     }
@@ -588,25 +608,65 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         let prURL = (response.notification.request.content.userInfo["herm.open-pr"] as? String).flatMap(
             URL.init(string:))
         let info = response.notification.request.content.userInfo
+        let gatewayID = info[HermNotificationAction.gatewayIDKey] as? String
+        let instanceID = (info[HermNotificationAction.runtimeInstanceKey] as? String).flatMap(UUID.init(uuidString:))
+        let sessionID = info[HermNotificationAction.sessionIDKey] as? String
+        let profileID = info[HermNotificationAction.profileIDKey] as? String
+        let workflow = (info[HermNotificationAction.workflowKey] as? String).flatMap(HermNotice.Source.init)
+        let resource = info[HermNotificationAction.resourceIDKey] as? String
+        let board = info[HermNotificationAction.boardKey] as? String
         let groupRoom = info[GroupReplyNotifier.roomKey] as? String
         let groupEvent = info[GroupReplyNotifier.eventKey] as? String
         await MainActor.run { [weak self] in
             self?.whenReady { [weak self] in
+                guard let self else { return }
+                let runtime = gatewayID.map { GatewayWorkspaces.shared.runtime($0) } ?? self.model
                 if let groupRoom {
-                    self?.dockPanel?.showFromNotification()
-                    _ = GroupReplyNotifier.open(
-                        userInfo: [
-                            GroupReplyNotifier.roomKey: groupRoom, GroupReplyNotifier.eventKey: groupEvent ?? "",
-                        ])
+                    self.dockPanel?.showFromNotification()
+                    var route = [
+                        GroupReplyNotifier.roomKey: groupRoom, GroupReplyNotifier.eventKey: groupEvent ?? "",
+                    ]
+                    route[HermNotificationAction.gatewayIDKey] = gatewayID
+                    _ = GroupReplyNotifier.open(userInfo: route)
                 } else if let choice, let requestID {
-                    self?.model.answerApproval(requestID: requestID, choice: choice)
+                    GatewayWorkspaces.shared.notificationDecisionRuntime(gatewayID: gatewayID, instanceID: instanceID)?
+                        .answerApproval(
+                            requestID: requestID, choice: choice, sessionID: sessionID, profileID: profileID)
                 } else if let requestID, let reply {
-                    self?.model.answerClarification(requestID: requestID, text: reply)
+                    GatewayWorkspaces.shared.notificationDecisionRuntime(gatewayID: gatewayID, instanceID: instanceID)?
+                        .answerClarification(
+                            requestID: requestID, text: reply, sessionID: sessionID, profileID: profileID)
+                } else if let runtime, let sessionID {
+                    ConversationWindowStore.shared.open(
+                        QuickDestination(
+                            profileID: profileID, sessionID: sessionID, gatewayID: runtime.secondaryGatewaySettings?.id)
+                    )
+                } else if let gatewayID, let workflow, let resource {
+                    guard let gateway = GatewayWorkspaces.shared.workspace(gatewayID) else { return }
+                    switch workflow {
+                    case .quota:
+                        self.showGatewayPage(gatewayID, page: .quota)
+                    case .kanban:
+                        if let task = gateway.control.globalKanbanTasks.first(where: {
+                            $0.id == resource && $0.boardSlug == board
+                        }) {
+                            gateway.control.revealKanbanTask(task)
+                        }
+                        self.showGatewayPage(gatewayID, page: .kanban)
+                    case .routine:
+                        if let routine = gateway.control.routineReferences.first(where: {
+                            $0.job.id == resource && $0.profileID == profileID
+                        }) {
+                            gateway.control.requestAutomation(routine)
+                        }
+                        self.showGatewayPage(gatewayID, page: .automations)
+                    default: break
+                    }
                 } else if let prURL, prURL.scheme == "https", prURL.host == "github.com" {
-                    self?.dockPanel?.showFromNotification()
+                    self.dockPanel?.showFromNotification()
                     InAppBrowser.open(prURL)
                 } else {
-                    self?.dockPanel?.showFromNotification()
+                    self.dockPanel?.showFromNotification()
                 }
             }
         }
@@ -916,6 +976,11 @@ private final class DockPanelController: NSObject, NSWindowDelegate {
         controlCenter.revealKanbanTask(task)
         showFromNotification()
         panelPresentation.kanbanRequest &+= 1
+    }
+
+    func showGatewayPage(_ id: String, page: ControlTab) {
+        showFromNotification()
+        panelPresentation.gatewayPageRequest = .init(gatewayID: id, tab: page)
     }
 
     func showQuota() {

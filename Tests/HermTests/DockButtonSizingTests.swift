@@ -6,6 +6,33 @@ import Testing
 
 @MainActor
 struct DockButtonSizingTests {
+    @Test func renderCompactSuggestionSources() throws {
+        let model = TaskSourceModel()
+        for source: TaskSourceKind in [.jira, .gitlab] {
+            model.providers[source] = TaskProviderSnapshot(
+                state: .failed(message: "The saved token is locked. Use an API token or unlock it.", stale: false),
+                requiresKeychainAccess: true)
+        }
+        let view = TaskSourceSettings(
+            githubEnabled: true, viewer: "fixture", githubState: .loading, githubSearchLimitReached: true,
+            githubCoolingDown: false, warns: true, onToggle: { _ in }, onRefresh: {}, onEditToken: { _ in },
+            providerModel: model)
+        let host = NSHostingView(
+            rootView: view.fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(Color.dockPrimaryText)
+                .background(Color.dockCanvas)
+                .environment(\.colorScheme, .dark))
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame.size = host.fittingSize
+        #expect(host.frame.width == 380)
+        guard let path = ProcessInfo.processInfo.environment["HERM_SOURCE_POPOVER_SNAPSHOT"] else { return }
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: path))
+    }
+
     @Test(arguments: [false, true]) func inlineTextActionsAreSmallerThanCompact(onWell: Bool) {
         let host = NSHostingView(
             rootView: HStack {
@@ -46,6 +73,19 @@ struct DockButtonSizingTests {
                 let host = NSHostingView(rootView: action(style).controlSize(native).fixedSize())
                 #expect(abs(host.fittingSize.height - DockControlMetrics.compactHeight) <= 1)
             }
+        }
+    }
+
+    @Test func iconToggleKeepsTheSameFootprint() {
+        for scale: CGFloat in [1, 1.25] {
+            let sizes = [false, true].map { isOn in
+                NSHostingView(
+                    rootView: DockIconAction(icon: .highlighter, label: "Annotate", isOn: isOn, action: {})
+                        .environment(\.dockWorkspaceScale, scale)
+                        .fixedSize()
+                ).fittingSize
+            }
+            #expect(sizes[0] == sizes[1])
         }
     }
 

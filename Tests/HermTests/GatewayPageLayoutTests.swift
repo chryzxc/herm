@@ -24,6 +24,24 @@ struct GatewayPageLayoutTests {
         #expect(GatewayPagePicker.Option.all.icon == .stack)
     }
 
+    @Test func sidebarGatewayHeaderKeepsItsSizeAcrossSelections() {
+        let options: [GatewayPagePicker.Option] = [
+            .all, .init(id: "mac", name: "Macbook", isLocal: true),
+            .init(id: "linux", name: "A much longer gateway name for Linux"),
+        ]
+        let style = DockThemePalette(theme: .slate)
+        let sizes = options.map { option in
+            NSHostingView(
+                rootView: GatewaySidebarScopeBar(
+                    picker: GatewayPagePicker(options: options, selection: .constant(option.id)), style: style
+                )
+            ).fittingSize
+        }
+        #expect(sizes[0].height >= 28)
+        #expect(sizes[1] == sizes[0])
+        #expect(sizes[2] == sizes[0])
+    }
+
     @Test func renderTheSharedBotPickerForContextDestinations() async throws {
         guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
         let bot = BotSummary(
@@ -74,40 +92,41 @@ struct GatewayPageLayoutTests {
         #expect(wide.windowColumns(count: 3, providerColumns: 1) == 3)
     }
 
-    @Test func managementRosterKeepsDuplicateBotIDsOnTheirOwnGateway() async throws {
-        let names = ["Macbook", "Home Linux"]
-        let sources = names.enumerated().map { index, name in
-            var settings = GatewayConnectionSettings()
-            settings.name = name
-            settings.mode = index == 0 ? .local : .ssh
-            let client = SettingsLayoutGatewayRPC(botNames: ["Nexus", index == 0 ? "Forge" : "Scout"])
-            let runtime = DockModel(loadArchives: false, rpcClient: client, secondaryGatewaySettings: settings)
-            runtime.isHermesConnected = true
-            runtime.botMode.bind(to: client, capabilityAvailable: true)
-            return BotRosterSource(
-                option: .init(id: settings.id, name: name, isLocal: index == 0), runtime: runtime)
-        }
-        defer { for source in sources { source.runtime.shutdown() } }
-        for source in sources { await source.bots.refreshNow(force: true) }
-        let sameName = try sources.map { source in
-            let bot = try #require(source.bots.bots.first { $0.name == "Nexus" })
-            return BotRosterEntry(source: source, bot: bot)
-        }
-        #expect(sameName[0].bot.id == sameName[1].bot.id)
-        #expect(sameName[0].id != sameName[1].id)
-        #expect(sameName.filter { $0.matches("Linux") }.map { $0.source.option.name } == ["Home Linux"])
-        #expect(BotRosterSource.visible(sources, selection: nil).count == 2)
-        #expect(BotRosterSource.visible(sources, selection: sources[1].id).first?.runtime === sources[1].runtime)
+    @Test func botProfileActionsKeepDuplicateIDsOnTheirOwnGateway() async throws {
+        let suite = "BotProfileActions." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let local = BotModeModel(defaults: defaults, publishesGlobalMentions: false)
+        let localRPC = SettingsLayoutGatewayRPC(botNames: ["Nexus"])
+        let remoteRPC = SettingsLayoutGatewayRPC(botNames: ["Nexus"])
+        let remoteRuntime = DockModel(defaults: defaults, loadArchives: false, rpcClient: remoteRPC)
+        defer { remoteRuntime.shutdown() }
+        remoteRuntime.isHermesConnected = true
+        let remote = remoteRuntime.botMode
+        local.bind(to: localRPC, capabilityAvailable: true)
+        remote.bind(to: remoteRPC, capabilityAvailable: true)
+        await local.refreshNow(force: true)
+        await remote.refreshNow(force: true)
 
-        guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
-        let view = DockExpandedPage(
-            title: "Bots", subtitle: "Create, edit, and remove bots", showsClose: false, close: {},
-            trailing: { EmptyView() },
-            content: { BotRosterPage(sources: sources, onOpenChat: { _, _ in }, onOpenRecentSession: { _, _, _ in }) }
-        )
-        for width in [500, 1120] {
-            try await Self.capture(view, width: width, file: "gateway-bot-roster-\(width)", directory: directory)
-        }
+        let mac = GatewayBotListSource(gatewayID: nil, name: "Macbook", isLocal: true, bots: local)
+        let linux = GatewayBotListSource(
+            gatewayID: "linux", name: "Home Linux", isLocal: false, bots: remote, runtime: remoteRuntime)
+        let localBot = try #require(local.visibleBots.first)
+        let remoteBot = try #require(remote.visibleBots.first)
+        let localTarget = BotChatProfileTarget(source: mac, bot: localBot, client: localRPC)
+        let remoteTarget = BotChatProfileTarget(source: linux, bot: remoteBot, client: remoteRPC)
+
+        #expect(localBot.id == remoteBot.id)
+        #expect(localTarget.id != remoteTarget.id)
+        #expect(remoteTarget.isOwned(by: linux))
+        #expect(!remoteTarget.isOwned(by: mac))
+
+        remoteRuntime.isHermesConnected = false
+        #expect(!remoteTarget.isOwned(by: linux))
+
+        remoteRuntime.isHermesConnected = true
+        remote.bind(to: SettingsLayoutGatewayRPC(botNames: ["Nexus"]), capabilityAvailable: true)
+        #expect(!remoteTarget.isOwned(by: linux))
     }
 
     @Test func renderCombinedGatewayPagesAtDesktopWidths() async throws {
@@ -162,7 +181,7 @@ struct GatewayPageLayoutTests {
             let list = BotChatsPage(
                 bots: active.bots, groups: active.bots.groupChats, activeBotID: active.bots.visibleBots.first?.id,
                 style: DockThemePalette(theme: .slate), usesWindowChrome: false, openRoomID: .constant(""),
-                isCreatingBot: .constant(false), isCollapsed: .constant(false), onShowSessions: {}, onOpen: { _ in },
+                isCreatingBot: .constant(false), isCollapsed: .constant(false), onOpen: { _ in },
                 sessionPanes: SessionPaneStore(), folders: active.bots.folders, gatewayPicker: picker,
                 activeGateway: active, peerGateways: [peer]
             ).environment(\.dockHostVisible, false)
@@ -365,11 +384,11 @@ struct GatewayPageLayoutTests {
             model: primary, botMode: primary.botMode, workspaceStore: store, controlCenter: control,
             agentUpdateService: HermesUpdateService.shared, navigationState: navigation, dockThemeStore: themes,
             sessionPendingDeletion: .constant(nil), activeSessionID: "fixture", activeGlobalTab: nil,
-            isArtifactsActive: false, isBotsActive: false, isPullRequestsActive: false, isIssuesActive: false,
+            isArtifactsActive: false, isPullRequestsActive: false, isIssuesActive: false,
             onNewConversation: {}, onSelectSession: { _ in }, gatewayWorkspaces: workspaces,
-            onSelectTask: { _ in }, onOpenGlobal: { _ in }, onOpenArtifacts: {}, onOpenBots: {},
+            onSelectTask: { _ in }, onOpenGlobal: { _ in }, onOpenArtifacts: {},
             onOpenBotChat: { _, _ in }, onOpenPullRequests: {}, onOpenIssues: {},
-            onShowBots: {}, showsFullscreenToggle: false, isFullscreen: false,
+            showsFullscreenToggle: false, isFullscreen: false,
             onFullscreenToggle: {}, onSelectProfile: { _ in }, isDockedWindow: true
         )
         .defaultAppStorage(defaults)

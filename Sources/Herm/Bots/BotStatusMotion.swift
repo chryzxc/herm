@@ -54,18 +54,20 @@ enum BotStatusMotion: Equatable {
 
 /// Composites the notch's whole-face motion with no SwiftUI layout tick for each pose.
 struct BotNotchFaceMotion: NSViewRepresentable {
-    let face: BotFaceMark
+    let face: AnyView
+    let size: CGFloat
+    let mood: BotMood
     let cue: Int
 
-    func makeNSView(context: Context) -> Host { Host(size: face.size) }
+    func makeNSView(context: Context) -> Host { Host(size: size) }
 
     func updateNSView(_ view: Host, context: Context) {
         let environment = context.environment
         view.face.rootView = AnyView(face.environment(\.self, environment))
-        let motion = BotStatusMotion(mood: face.mood ?? .idle)
+        let motion = BotStatusMotion(mood: mood)
         let enabled =
             environment.dockHostVisible && !environment.dockHostResizing
-            && DockMotion.isEnabled(reduceMotion: environment.accessibilityReduceMotion)
+            && !environment.accessibilityReduceMotion
         view.apply(enabled ? motion : .resting, cue: cue)
     }
 
@@ -158,6 +160,8 @@ struct BotNotchFaceMotion: NSViewRepresentable {
             }
             animation.duration = period
             animation.repeatCount = .infinity
+            // Keep the loop installed across layer commits. Status changes remove it explicitly.
+            animation.isRemovedOnCompletion = false
             return animation
         }
 
@@ -197,10 +201,7 @@ struct BotWorkingAvatarLayer: NSViewRepresentable {
                 .environment(\.dockBotIndicatorFrame, nil)
                 .environment(\.dockBotIndicatorLive, false)
                 .environment(\.self, environment))
-        let enabled =
-            engaged && environment.dockHostVisible && !environment.dockHostResizing
-            && DockMotion.isEnabled(reduceMotion: environment.accessibilityReduceMotion)
-        view.applyWorking(enabled: enabled, signature: signature)
+        view.applyWorking(enabled: engaged, signature: signature)
     }
 
     static func dismantleNSView(_ view: BotNotchFaceMotion.Host, coordinator: ()) { view.apply(.resting, cue: 0) }
@@ -232,7 +233,7 @@ private struct BotStatusMotionModifier: ViewModifier {
     @State private var hopAt: Date?
 
     private var moves: Bool {
-        hostVisible && !hostResizing && DockMotion.isEnabled(reduceMotion: reduceMotion)
+        hostVisible && !hostResizing && !reduceMotion
     }
 
     func body(content: Content) -> some View {

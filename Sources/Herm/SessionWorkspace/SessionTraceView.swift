@@ -23,17 +23,19 @@ struct SessionTraceView: View, Equatable {
         lhs.model === rhs.model && lhs.isVisible == rhs.isVisible && lhs.themeRevision == rhs.themeRevision
     }
     @Environment(\.expandedReviewRouter) private var router
-    /// False while the inspector panel is collapsed (it stays mounted) or covered.
-    @Environment(\.localPreviewDiscoveryVisible) private var panelVisible
+    /// The inspector stays mounted when collapsed, and an expanded review can cover it.
+    @Environment(\.dockHostVisible) private var panelVisible
+    @Environment(\.isEnabled) private var uncovered
     @State private var expandedSheet = false
     @State private var expandedLayer: UUID?
     /// Hidden timelines neither project nor tick; the expanded copy keeps the feed alive.
-    private var active: Bool { isVisible && (panelVisible || trace.isExpanded) && windowVisibility.isVisible }
+    private var inlineVisible: Bool { isVisible && panelVisible && uncovered && windowVisibility.isVisible }
+    private var active: Bool { inlineVisible || (isVisible && trace.isExpanded && windowVisibility.isVisible) }
 
     var body: some View {
         SessionTraceCanvas(
             turns: trace.turns, connected: trace.connected,
-            availableSessionIDs: trace.sessionIDs, isVisible: isVisible && panelVisible && windowVisibility.isVisible,
+            availableSessionIDs: trace.sessionIDs, isVisible: inlineVisible,
             isLoading: trace.isLoading, listMaxHeight: 360, expand: expand, openSession: open
         )
         // Cards need a gutter or their borders clip against the panel edges.
@@ -338,6 +340,7 @@ struct SessionTraceCanvas: View {
                 }
             }
             .buttonStyle(.dockCompact)
+            .dockToggleIndicator(follow)
             .help("Follow new activity as it arrives. Scrolling the timeline turns this off.")
             .accessibilityLabel("Live tracking")
             .accessibilityValue(follow ? "On" : "Off")

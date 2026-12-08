@@ -207,20 +207,18 @@ struct SharedDiffView: View {
         .accessibilityElement(children: .contain).accessibilityLabel("Diff layout")
         Color.dockBorderLight.frame(width: DockLayout.hairline, height: 18)
         DockIconButton(
-            icon: .textAlignLeft, label: "Wrap long lines", isProminent: state.wrapsOverride ?? wraps,
+            icon: .textAlignLeft, label: "Wrap long lines", isOn: state.wrapsOverride ?? wraps,
             style: toolbarStyle
         ) {
             state.wrapsOverride = !(state.wrapsOverride ?? wraps)
         }
-        .accessibilityValue((state.wrapsOverride ?? wraps) ? "On" : "Off")
         DockIconButton(
             icon: .gitCommit, label: state.showsBlame ? "Hide git blame" : "Show git blame",
-            isProminent: state.showsBlame, isBusy: state.loadingBlame, style: toolbarStyle
+            isOn: state.showsBlame, isBusy: state.loadingBlame, style: toolbarStyle
         ) {
             let captured = document
             state.toggleBlame(loader: blameLoader.map { loader in { await loader(captured) } })
         }
-        .accessibilityValue(state.showsBlame ? "On" : "Off")
         if state.showsBlame, let reason = state.blame.reason {
             Text(reason).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
         }

@@ -123,8 +123,9 @@ struct QuotaRailRingTests {
             model: model, controlCenter: control, pullRequestCenter: PullRequestCenterModel(),
             workspaceStore: WorkspaceStore(fileURL: storeURL),
             agentUpdateService: HermesUpdateService(), navigationState: SessionNavigationState(),
-            dockThemeStore: DockThemeStore(defaults: defaults), isChatsActive: true, isGitHubActive: false,
-            onOpenChats: {}, onOpenGlobal: { _ in }, onOpenArtifacts: {}, onOpenGitHub: { _ in },
+            dockThemeStore: DockThemeStore(defaults: defaults), isChatsActive: true, isBotsActive: false,
+            isGitHubActive: false,
+            onOpenChats: {}, onOpenBots: {}, onOpenGlobal: { _ in }, onOpenArtifacts: {}, onOpenGitHub: { _ in },
             onOpenPlugin: { _ in }, isFullscreen: false, isDockedWindow: true, onFullscreenToggle: {}, onOpenWindow: nil
         )
         .defaultAppStorage(defaults)

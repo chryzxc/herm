@@ -26,6 +26,19 @@ import Testing
     #expect(ChatContext.prompt("", contexts: [context]) == context.body)
 }
 
+@Test func kanbanCardReferencesUseTheOriginalTaskIDAndBoardInThePrompt() {
+    let task = KanbanTaskSummary(
+        id: "gateway:engineering:t1", boardSlug: "engineering", title: "Fix login", status: "ready",
+        detail: "Old task description", priority: nil, assignee: nil)
+    let reference = ChatContext(kanbanReference: task, originalID: "t1", gatewayName: "Home Linux")
+    let prompt = ChatContext.prompt("Review this task", contexts: [reference])
+    #expect(prompt.contains("Task ID: t1\nBoard: engineering\nGateway: Home Linux"))
+    #expect(prompt.contains("full current record"))
+    #expect(!prompt.contains("gateway:engineering:t1"))
+    #expect(!prompt.contains("Old task description"))
+    #expect(prompt.hasSuffix("\n\nReview this task"))
+}
+
 @MainActor
 @Test func kanbanContextOpensANewChatBeforeNavigation() async throws {
     let suite = "ChatContextTests." + UUID().uuidString

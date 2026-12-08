@@ -5,7 +5,7 @@ struct TaskProviderAccountSettings: View {
     let onEditToken: (TaskSourceKind) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: DockSpacing.tight) {
             ForEach(TaskSourceModel.externalSources) { source in
                 accountRow(source)
             }
@@ -22,9 +22,10 @@ struct TaskProviderAccountSettings: View {
         let snapshot = model.providers[source] ?? TaskProviderSnapshot()
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
-                TaskSourceLogo(kind: source, isOn: snapshot.connected)
+                TaskSourceLogo(kind: source, isOn: snapshot.connected, size: 24)
                 Text(source.title)
-                    .dockFont(.body, weight: .medium)
+                    .dockFont(.metadata, weight: .semibold)
+                    .fixedSize()
                 Spacer(minLength: 8)
                 if model.browserSignIns.contains(source) {
                     Button("Cancel sign-in") { model.cancelProviderSignIn(source) }
@@ -34,12 +35,11 @@ struct TaskProviderAccountSettings: View {
                     DockLoadingIndicator().controlSize(.mini)
                         .accessibilityLabel("Checking \(source.title)")
                 } else if snapshot.requiresKeychainAccess {
-                    Button("Use API token") { onEditToken(source) }
-                        .buttonStyle(.dockSecondary)
-                        .accessibilityLabel("Use an API token for \(source.title)")
-                    Button("Allow Keychain access") { model.allowProviderKeychainAccess(source) }
-                        .buttonStyle(.dockSecondary)
-                        .accessibilityLabel("Allow Keychain access for \(source.title)")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: DockSpacing.tight) { lockedTokenActions(source) }
+                            .fixedSize()
+                        VStack(alignment: .trailing, spacing: DockSpacing.micro) { lockedTokenActions(source) }
+                    }
                 } else {
                     if model.providerOAuth != nil {
                         if !snapshot.connected || snapshot.state.isFailure {
@@ -76,8 +76,18 @@ struct TaskProviderAccountSettings: View {
                     .dockFont(.metadata)
                     .foregroundStyle(Color.dockWarning)
                     .fixedSize(horizontal: false, vertical: true)
-                    .dockPadding(.leading, 36)
+                    .dockPadding(.leading, 32)
             }
         }
+    }
+
+    @ViewBuilder private func lockedTokenActions(_ source: TaskSourceKind) -> some View {
+        Button("Use API token") { onEditToken(source) }
+            .buttonStyle(.dockSecondary)
+            .accessibilityLabel("Use an API token for \(source.title)")
+        Button("Unlock token") { model.allowProviderKeychainAccess(source) }
+            .buttonStyle(.dockSecondary)
+            .help("Allow Keychain access for \(source.title)")
+            .accessibilityLabel("Unlock the saved \(source.title) token in Keychain")
     }
 }

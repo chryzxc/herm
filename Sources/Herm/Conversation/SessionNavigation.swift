@@ -28,6 +28,13 @@ func switchProfileOnly(_ switchScope: () -> HermesSession?, open: (HermesSession
 /// Native panel placement is owned by AppKit, while this state lets the
 /// SwiftUI surface match its silhouette without resetting conversation state.
 final class DockPanelPresentation: ObservableObject {
+    struct GatewayPageRequest: Equatable {
+        let gatewayID: String
+        let tab: ControlTab
+        private let token = UUID()
+    }
+
+    @Published var gatewayPageRequest: GatewayPageRequest?
     @Published var quotaRequest = 0
     @Published var kanbanRequest = 0
     @Published var needsYouVisit: UUID?

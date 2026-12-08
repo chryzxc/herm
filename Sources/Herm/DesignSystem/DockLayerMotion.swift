@@ -25,6 +25,13 @@ struct DockLayerMotion: NSViewRepresentable {
         case sweep(period: Double, fraction: CGFloat, clamp: ClosedRange<CGFloat>, solid: Bool = false)
         /// An edge line glowing inward; the glow swells and ebbs once per `period`. Paused, it holds full strength.
         case tide(period: Double, depth: CGFloat)
+
+        var followsSkinMotion: Bool {
+            switch self {
+            case .botStride, .botToolRing: false
+            default: true
+            }
+        }
     }
 
     let kind: Kind
@@ -58,11 +65,12 @@ struct DockLayerMotion: NSViewRepresentable {
     }
 
     func updateNSView(_ view: DockLayerMotionView, context: Context) {
+        let skinPausesMotion = kind.followsSkinMotion && !DockThemeStyle.current.animates
         view.spec = .init(
             kind: kind, color: color.resolve(in: context.environment).cgColor,
             glow: glow?.resolve(in: context.environment).cgColor,
             rim: rim?.resolve(in: context.environment).cgColor,
-            paused: paused || !hostVisible || hostResizing || !DockMotion.isEnabled(reduceMotion: reduceMotion))
+            paused: paused || !hostVisible || hostResizing || reduceMotion || skinPausesMotion)
     }
 }
 

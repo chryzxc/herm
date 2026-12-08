@@ -26,10 +26,14 @@ struct GatewayPagePicker: View {
         currentOption.map { "Filter by gateway · \($0.title)" } ?? "Filter by gateway"
     }
 
-    var body: some View {
+    var body: some View { trigger(reservedTitles: []) }
+
+    var sidebarTrigger: some View { trigger(reservedTitles: options.map(\.title)) }
+
+    private func trigger(reservedTitles: [String]) -> some View {
         DockMenuPicker(
             title: currentOption?.title ?? "Gateway", selection: $selection,
-            leading: currentOption.map { AnyView(gatewayIcon($0)) }, maxTitleWidth: 138
+            leading: currentOption.map { AnyView(gatewayIcon($0)) }, maxTitleWidth: 138, reservedTitles: reservedTitles
         ) {
             optionRows
         }
@@ -64,8 +68,8 @@ struct GatewayPagePicker: View {
 extension ControlTab {
     var usesGatewayScope: Bool {
         switch self {
-        case .usage, .quota, .automations, .kanban, .tasks, .projects, .search, .calendar, .bots: true
-        case .changes, .officePreview, .core, .integrations: false
+        case .usage, .quota, .automations, .kanban, .tasks, .projects, .search, .calendar, .officePreview, .core: true
+        case .changes, .integrations: false
         }
     }
 }

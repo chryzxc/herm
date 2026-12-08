@@ -46,8 +46,6 @@ struct WorkspaceActivitySidebar: View {
     let onSessionOpened: (String) -> Void
     let onOpenProjectConversation: ((SessionSummary) -> Void)?
     /// Settings › Bots hands its chat buttons back to the host's Bots page.
-    var onOpenBotChat: (BotSummary) -> Void = { _ in }
-    var onOpenRecentBotSession: (BotSummary, BotChatReference) -> Void = { _, _ in }
     var onOpenOfficeTimeline: ((HermesSession) -> Void)?
     let gatewayName: String?
     let reportSources: [GatewayReportSource]
@@ -93,9 +91,6 @@ struct WorkspaceActivitySidebar: View {
     let integrationGateways: [IntegrationGatewaySource]
     @Binding private var integrationGatewayID: String?
     let rosterSources: [BotRosterSource]
-    let activeRosterGatewayID: String?
-    let onOpenRosterBot: ((BotRosterSource, BotSummary) -> Void)?
-    let onOpenRosterSession: ((BotRosterSource, BotSummary, BotChatReference) -> Void)?
 
     struct IntegrationGatewaySource {
         let option: GatewayPagePicker.Option
@@ -159,6 +154,8 @@ struct WorkspaceActivitySidebar: View {
     @State var taskReviewRoute: TaskReviewRoute?
     @State var isShowingTaskComposer = false
     @State var kanbanInspectorTab: KanbanInspectorTab = .overview
+    @State var kanbanTimelineExpanded = false
+    @State var kanbanRunsExpanded = false
     @State var kanbanMutationRequest: KanbanMutationRequest?
     @State var cronEditJob: CronSummary?
     @State var cronReportRequest: CronReportRequest?
@@ -269,8 +266,6 @@ struct WorkspaceActivitySidebar: View {
         onOpenArtifacts: @escaping () -> Void = {},
         onOpenProjectConversation: ((SessionSummary) -> Void)? = nil,
         onSessionOpened: @escaping (String) -> Void = { _ in },
-        onOpenBotChat: @escaping (BotSummary) -> Void = { _ in },
-        onOpenRecentBotSession: @escaping (BotSummary, BotChatReference) -> Void = { _, _ in },
         onOpenOfficeTimeline: ((HermesSession) -> Void)? = nil,
         showsHeader: Bool = true,
         showsModePicker: Bool = true,
@@ -282,9 +277,6 @@ struct WorkspaceActivitySidebar: View {
         integrationGateways: [IntegrationGatewaySource] = [],
         integrationGatewayID: Binding<String?> = .constant(nil),
         rosterSources: [BotRosterSource] = [],
-        activeRosterGatewayID: String? = nil,
-        onOpenRosterBot: ((BotRosterSource, BotSummary) -> Void)? = nil,
-        onOpenRosterSession: ((BotRosterSource, BotSummary, BotChatReference) -> Void)? = nil,
         gatewayName: String? = nil,
         gatewayPicker: GatewayPagePicker? = nil,
         reportSources: [GatewayReportSource] = [],
@@ -316,15 +308,10 @@ struct WorkspaceActivitySidebar: View {
         self.onOpenArtifacts = onOpenArtifacts
         self.onSessionOpened = onSessionOpened
         self.onOpenProjectConversation = onOpenProjectConversation
-        self.onOpenBotChat = onOpenBotChat
-        self.onOpenRecentBotSession = onOpenRecentBotSession
         self.onOpenOfficeTimeline = onOpenOfficeTimeline
         self.integrationGateways = integrationGateways
         _integrationGatewayID = integrationGatewayID
         self.rosterSources = rosterSources
-        self.activeRosterGatewayID = activeRosterGatewayID
-        self.onOpenRosterBot = onOpenRosterBot
-        self.onOpenRosterSession = onOpenRosterSession
         self.gatewayName = gatewayName
         self.gatewayPicker = gatewayPicker
         self.reportSources = reportSources
@@ -570,6 +557,10 @@ struct WorkspaceActivitySidebar: View {
                 if let request = kanbanChangeRequest {
                     if request.action == .delete {
                         Text(KanbanTaskAction.deleteWarning(for: request.task.title))
+                    } else if request.action == .unblock {
+                        Text(
+                            "Hermes will reopen this task for another attempt. If the cause hasn’t changed, it may stop again."
+                        )
                     } else {
                         Text(
                             verbatim:

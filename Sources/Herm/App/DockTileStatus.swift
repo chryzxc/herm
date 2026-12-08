@@ -9,15 +9,18 @@ final class DockTileStatus {
     private var cancellable: AnyCancellable?
     private var themeCancellable: AnyCancellable?
 
-    init(model: DockModel) {
+    init(model: DockModel, edge: EdgeNotchState) {
         themeCancellable = DockThemeStore.shared.objectWillChange
             .receive(on: RunLoop.main)
             .sink { _ in
                 NSApp.dockTile.contentView?.needsDisplay = true
                 NSApp.dockTile.display()
             }
-        cancellable = Publishers.CombineLatest3(model.$sessionAttention, model.$status, model.$isSending)
-            .map { attention, status, sending in (attention.count, status == .working || sending) }
+        cancellable = edge.$tasks.combineLatest(model.$isSending)
+            .map { tasks, sending in
+                let activity = WorkspaceStatusSummary(tasks: tasks.filter(\.isStatusCurrent))
+                return (activity.attention.filter(\.isStatusCurrent).count, activity.runningCount > 0 || sending)
+            }
             .removeDuplicates { $0 == $1 }
             .sink { [weak self] count, working in self?.apply(attentionCount: count, working: working) }
     }

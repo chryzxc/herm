@@ -37,6 +37,7 @@ final class DockModel: ObservableObject {
     lazy var composerPresentationChanges = makeComposerPresentationChanges()
     lazy var inspectorPresentationChanges = makeInspectorPresentationChanges()
     var interruptionCoordinator: HermInterruptionCoordinator?
+    let notificationInstanceID = UUID()
     var completionNoticeIDs: [String: String] = [:]
     var quickSessionOwners: [String: QuickDestination] = [:] {
         didSet { sessionEventOwnersChanged?() }
@@ -958,7 +959,10 @@ final class DockModel: ObservableObject {
             })
         }
         self.voicePlayback = voicePlayback ?? VoicePlayback()
-        completionNotificationsEnabled = defaults.bool(forKey: completionNotificationsKey)
+        completionNotificationsEnabled =
+            (secondaryGatewaySettings == nil && GatewayConnectionStore.isLocalBackend
+            ? defaults : UserDefaults.standard)
+            .bool(forKey: completionNotificationsKey)
         DebugLog.write("model: initialized")
         voiceStage.observe(self)
         if let gateway { observeOwnedGateway(gateway) }

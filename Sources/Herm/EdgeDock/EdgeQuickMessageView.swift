@@ -18,7 +18,13 @@ struct EdgeQuickMessageView: View {
     @StateObject private var chat = EdgeQuickConversationModel()
 
     private var unavailableReason: String? {
-        model.quickMessageUnavailableReason(for: state.quickTarget ?? state.quickCreatedSession)
+        let destination = state.quickGatewayID
+        if destination != model.secondaryGatewaySettings?.id
+            || (destination != nil && !model.isHermesConnected)
+        {
+            return "The destination gateway is unavailable."
+        }
+        return model.quickMessageUnavailableReason(for: state.quickTarget ?? state.quickCreatedSession)
             ?? (inline ? nil : chat.unavailableReason)
     }
     private var canSend: Bool {
@@ -94,7 +100,7 @@ struct EdgeQuickMessageView: View {
                             },
                             onSessionChanged: { session in
                                 guard session.id != state.captureRecord().destination.sessionID else { return }
-                                state.selectQuickTarget(session)
+                                state.selectQuickTarget(session, gatewayID: model.secondaryGatewaySettings?.id)
                             }
                         )
                         .id(ObjectIdentifier(conversation))
@@ -237,13 +243,19 @@ struct EdgeQuickMessageView: View {
 
     private var destinationBot: BotSummary? {
         let profile = state.captureRecord().destination.profileID
-        return state.bots.first { $0.id == profile }
+        return destinationBots.first { $0.id == profile }
+    }
+    private var destinationBots: [BotSummary] {
+        model.secondaryGatewaySettings == nil ? state.bots : model.botMode.bots
+    }
+    private var destinationAvatars: [String: Data] {
+        model.secondaryGatewaySettings == nil ? state.avatarImages : model.botMode.avatarImages
     }
     private var destinationName: String { destinationBot?.name ?? "Herm" }
 
     @ViewBuilder private func destinationArt(size: CGFloat) -> some View {
         if let bot = destinationBot {
-            BotAvatarView(bot: bot, imageData: state.avatarImages[bot.id], size: size, animated: false)
+            BotAvatarView(bot: bot, imageData: destinationAvatars[bot.id], size: size, animated: false)
         } else {
             DockIcon(.chatCenteredText, size: size * 0.6, color: Color.dockSecondaryText).frame(
                 width: size, height: size)
@@ -260,7 +272,8 @@ struct EdgeQuickMessageView: View {
                     .dockFont(.body, weight: .semibold).lineLimit(1).truncationMode(.middle)
                     .foregroundStyle(Color.dockPrimaryText)
                 Text(
-                    ([startsNewSession ? "New session" : destinationName] + [project].compactMap { $0 })
+                    ([startsNewSession ? "New session" : destinationName]
+                        + [model.secondaryGatewaySettings?.name, project].compactMap { $0 })
                         .joined(separator: " · ")
                 )
                 .dockFont(.metadata).lineLimit(1).truncationMode(.middle)
@@ -297,14 +310,14 @@ struct EdgeQuickMessageView: View {
         }
         return VStack(alignment: .leading, spacing: DockSpacing.control) {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(76), spacing: 4), count: 4), spacing: 4) {
-                ForEach(state.bots) { bot in
+                ForEach(destinationBots) { bot in
                     destinationTile(
                         bot.name,
                         action: pick {
-                            state.switchQuickProfile(bot.id)
+                            state.switchQuickProfile(bot.id, gatewayID: model.secondaryGatewaySettings?.id)
                             state.composing = true
                         }
-                    ) { BotAvatarView(bot: bot, imageData: state.avatarImages[bot.id], size: 32, animated: false) }
+                    ) { BotAvatarView(bot: bot, imageData: destinationAvatars[bot.id], size: 32, animated: false) }
                 }
             }
         }
@@ -411,8 +424,13 @@ struct EdgeQuickMessageView: View {
     }
 
     private func review() {
-        if let session = state.captureRecord().destination.session { model.resumeSession(session) }
-        openDock()
+        let destination = state.captureRecord().destination
+        if destination.gatewayID != nil {
+            ConversationWindowStore.shared.open(destination)
+        } else {
+            if let session = destination.session { model.resumeSession(session) }
+            openDock()
+        }
     }
 
     private func discard() {

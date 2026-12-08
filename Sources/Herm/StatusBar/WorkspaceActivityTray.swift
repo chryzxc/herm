@@ -55,8 +55,11 @@ struct WorkspaceActivityTray: View {
         let label = HStack(alignment: .top, spacing: 8) {
             previewIcon(row)
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.title).dockFont(.rowTitle).lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 4) {
+                    Text(row.title).dockFont(.rowTitle).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let name = row.task?.gatewayName { GatewaySessionPill(name: name) }
+                }
                 if !row.status.isEmpty {
                     Text(row.status).dockFont(.metadata).lineLimit(1)
                         .foregroundStyle(Color.dockSecondaryText)

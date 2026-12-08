@@ -39,15 +39,25 @@ struct ChatContext: Identifiable, Equatable, Codable, Sendable {
         self.projectPath = projectPath
     }
 
-    init(kanbanTask task: KanbanTaskSummary, originalID: String? = nil, gatewayName: String? = nil) {
-        var lines = ["Kanban task \(originalID ?? task.id): \"\(task.title)\"", "Status: \(task.status)"]
-        if let gatewayName { lines.append("Gateway: \(gatewayName)") }
+    init(kanbanTask task: KanbanTaskSummary) {
+        var lines = ["Kanban task \(task.id): \"\(task.title)\"", "Status: \(task.status)"]
         if let priority = task.priority, !priority.isEmpty { lines.append("Priority: \(priority)") }
         if let assignee = task.assignee, !assignee.isEmpty { lines.append("Assignee: \(assignee)") }
         if let board = task.boardSlug, !board.isEmpty { lines.append("Board: \(board)") }
         if let detail = task.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
             lines += ["", detail]
         }
+        let key = task.boardSlug.map { "kanban:\($0):\(task.id)" } ?? "kanban:\(task.id)"
+        self.init(id: key, title: task.title, body: lines.joined(separator: "\n"))
+    }
+
+    init(kanbanReference task: KanbanTaskSummary, originalID: String?, gatewayName: String?) {
+        let taskID = originalID ?? task.id
+        var lines = ["Hermes Kanban task reference", "Task ID: \(taskID)"]
+        if let board = task.boardSlug, !board.isEmpty { lines.append("Board: \(board)") }
+        if let gatewayName { lines.append("Gateway: \(gatewayName)") }
+        lines.append("Title: \(task.title)")
+        lines += ["", "Look up this task in Hermes Kanban by task ID and board to load the full current record."]
         let key = task.boardSlug.map { "kanban:\($0):\(task.id)" } ?? "kanban:\(task.id)"
         self.init(id: key, title: task.title, body: lines.joined(separator: "\n"))
     }
@@ -147,6 +157,16 @@ final class ChatContextRouter {
     }
 
     var primaryBots: BotModeModel? { (parent ?? self).bots }
+
+    func router(forGatewayID id: String?) -> ChatContextRouter? {
+        guard let id else { return self }
+        let root = parent ?? self
+        if id == (root.workspaceModel ?? root.model)?.gatewaySettings.id { return root }
+        guard let gateway = gateways.workspace(id) else { return nil }
+        return root.scope(to: gateway, model: gateway.activeConversation)
+    }
+
+    var currentGatewayBotChoices: [BotChatChoice] { botChoices.filter { $0.gatewayID == originGatewayID } }
 
     func attachToCurrentChat(_ context: ChatContext) {
         guard let model else { return }
@@ -348,10 +368,11 @@ struct AttachToChatMenu: View {
 
 struct BotChatDestinationMenu: View {
     let router: ChatContextRouter
+    var currentGatewayOnly = false
     let onPick: (BotChatChoice) -> Void
 
     var body: some View {
-        let choices = router.botChoices
+        let choices = currentGatewayOnly ? router.currentGatewayBotChoices : router.botChoices
         DockMenu("Bot chat", icon: .robot) {
             BotChatPickerRows(choices: choices, onPick: onPick)
                 .frame(width: choices.contains { $0.gatewayName != nil } ? 248 : 190)
@@ -365,6 +386,7 @@ struct SendToChatButton<Label: View>: View {
     var defaultTitle = "Current chat"
     var primary = true
     var outlined = false
+    var currentGatewayOnly = false
     let onChoose: (BotChatChoice?) -> Void
     @ViewBuilder let label: () -> Label
     @Environment(\.chatContextRouter) private var router
@@ -373,7 +395,7 @@ struct SendToChatButton<Label: View>: View {
         if let router {
             DockMenu(outlined: outlined, primary: primary) {
                 Button(defaultTitle) { onChoose(nil) }
-                BotChatDestinationMenu(router: router) { onChoose($0) }
+                BotChatDestinationMenu(router: router, currentGatewayOnly: currentGatewayOnly) { onChoose($0) }
             } label: {
                 HStack(spacing: 6) {
                     label()

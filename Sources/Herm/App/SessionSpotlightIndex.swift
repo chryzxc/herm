@@ -6,42 +6,79 @@ import Foundation
 @MainActor
 final class SessionSpotlightIndex {
     static let enabledKey = "herm.spotlightSessions.v1"
-    static let domain = "dev.herm.sessions"
+    static let domain = "dev.herm.sessions.v2"
+    private static let legacyDomain = "dev.herm.sessions"
     private static let maxPreview = 160
 
     private let model: DockModel
-    private var observer: AnyCancellable?
-    private var indexed: Set<String> = []
+    private var observers = Set<AnyCancellable>()
+    private var peers: [SecondaryGatewayWorkspace] = []
+    private var peerObservers = Set<AnyCancellable>()
+    private let changes = PassthroughSubject<Void, Never>()
+    private var indexed: [String: HermesSession] = [:]
     private var cleared = false
 
-    init(model: DockModel) {
+    init(model: DockModel, gateways: GatewayWorkspaces = .shared) {
         self.model = model
-        observer = Publishers.CombineLatest(
-            model.$sessions,
-            NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in () }.prepend(())
+        CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: [Self.legacyDomain])
+        changes.merge(
+            with:
+                model.$sessions.map { _ in () },
+            NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in () }
         )
         .debounce(for: .seconds(3), scheduler: DispatchQueue.main)
-        .sink { [weak self] sessions, _ in self?.sync(sessions) }
+        .sink { [weak self] in self?.sync() }
+        .store(in: &observers)
+        gateways.$workspaces.sink { [weak self] peers in
+            guard let self else { return }
+            self.peers = peers
+            peerObservers.removeAll()
+            for peer in peers {
+                peer.activityChanges.sink { [weak self] in self?.changes.send() }.store(in: &peerObservers)
+            }
+            changes.send()
+        }.store(in: &observers)
     }
 
-    /// Spotlight identifier. The profile is part of it so opening an entry can resume the right session.
-    static func identifier(for session: HermesSession) -> String { "\(session.profileID ?? "")|\(session.id)" }
+    /// Legacy entries are still readable. New entries capture the actual gateway, even if it is main today.
+    static func identifier(for session: HermesSession, gatewayID: String? = nil) -> String {
+        let legacy = "\(session.profileID ?? "")|\(session.id)"
+        guard let gatewayID else { return legacy }
+        return "@gateway|\(Data(gatewayID.utf8).base64EncodedString())|\(legacy)"
+    }
+
+    static func destination(from identifier: String) -> QuickDestination? {
+        var owner = identifier
+        var gatewayID: String?
+        if identifier.hasPrefix("@gateway|") {
+            let parts = identifier.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count == 3, let data = Data(base64Encoded: String(parts[1])),
+                let gateway = String(data: data, encoding: .utf8), !gateway.isEmpty
+            else { return nil }
+            gatewayID = gateway
+            owner = String(parts[2])
+        }
+        let sessionParts = owner.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let sessionID = sessionParts.last, !sessionID.isEmpty else { return nil }
+        let profile = sessionParts.count == 2 && !sessionParts[0].isEmpty ? String(sessionParts[0]) : nil
+        return QuickDestination(profileID: profile, sessionID: String(sessionID), gatewayID: gatewayID)
+    }
 
     static func sessionID(from identifier: String) -> String {
-        identifier.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false).last.map(String.init)
-            ?? identifier
+        destination(from: identifier)?.sessionID ?? identifier
     }
 
-    static func item(for session: HermesSession) -> CSSearchableItem {
+    static func item(for session: HermesSession, gatewayID: String? = nil) -> CSSearchableItem {
         let attributes = CSSearchableItemAttributeSet(contentType: .content)
         attributes.title = session.displayTitle
         attributes.contentDescription = session.displayPreview.map { String($0.prefix(maxPreview)) }
         attributes.contentModificationDate = session.lastUpdatedAt
         return CSSearchableItem(
-            uniqueIdentifier: identifier(for: session), domainIdentifier: domain, attributeSet: attributes)
+            uniqueIdentifier: identifier(for: session, gatewayID: gatewayID), domainIdentifier: domain,
+            attributeSet: attributes)
     }
 
-    private func sync(_ sessions: [HermesSession]) {
+    private func sync() {
         let index = CSSearchableIndex.default()
         guard UserDefaults.standard.bool(forKey: Self.enabledKey) else {
             // Turning the setting off removes everything Herm put in Spotlight.
@@ -49,15 +86,28 @@ final class SessionSpotlightIndex {
                 index.deleteSearchableItems(withDomainIdentifiers: [Self.domain])
                 cleared = true
             }
-            indexed = []
+            indexed = [:]
             return
         }
         cleared = false
-        let visible = sessions.filter { !$0.isHidden }
-        let ids = Set(visible.map(Self.identifier(for:)))
-        let stale = indexed.subtracting(ids)
+        var next: [String: HermesSession] = [:]
+        var updates: [CSSearchableItem] = []
+        let sources = [(model.gatewaySettings.id, model.sessions)] + peers.map { ($0.id, $0.sessions) }
+        for (gatewayID, sessions) in sources {
+            for session in sessions where !session.isHidden {
+                let id = Self.identifier(for: session, gatewayID: gatewayID)
+                next[id] = session
+                if let old = indexed[id], old.title == session.title, old.preview == session.preview,
+                    old.lastUpdatedAt == session.lastUpdatedAt
+                {
+                    continue
+                }
+                updates.append(Self.item(for: session, gatewayID: gatewayID))
+            }
+        }
+        let stale = Set(indexed.keys).subtracting(next.keys)
         if !stale.isEmpty { index.deleteSearchableItems(withIdentifiers: Array(stale)) }
-        if !visible.isEmpty { index.indexSearchableItems(visible.map(Self.item(for:))) }
-        indexed = ids
+        if !updates.isEmpty { index.indexSearchableItems(updates) }
+        indexed = next
     }
 }

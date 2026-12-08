@@ -108,7 +108,7 @@ struct TaskCurrentWorkView: View {
                     title: $0.title, id: gatewayRows?[$0.id]?.original.id ?? $0.id, assignee: $0.assignee,
                     lane: section.lane.rawValue, rank: $0.priority)
             }
-            return tasks.isEmpty ? nil : TaskStatusSection(lane: section.lane, tasks: tasks)
+            return tasks.isEmpty ? nil : TaskStatusSection(lane: section.lane, tasks: criteria.ordered(tasks))
         }
     }
 
@@ -183,6 +183,14 @@ struct TaskCurrentWorkView: View {
                     Button(rank) { filter.priority = rank }
                 }
             }
+            DockMenu("Sort by creation date", icon: .calendarBlank) {
+                DockMenuChoices(selection: $filter.creationOrder) {
+                    DockMenuOption("Default order", value: TaskWorkFilter.CreationOrder?.none)
+                    ForEach(TaskWorkFilter.CreationOrder.allCases, id: \.self) { order in
+                        DockMenuOption(order.label, value: Optional(order))
+                    }
+                }
+            }
         } label: {
             DockIconLabel("Filter", icon: .funnel)
         }
@@ -217,7 +225,7 @@ struct TaskCurrentWorkView: View {
 
     private func resultList(wide: Bool, showUpdated: Bool, owners: KanbanBoardPresentation.Snapshot) -> some View {
         let matches = matchingSections
-        let isFiltered = filter.normalized != TaskWorkFilter()
+        let isFiltered = filter.normalized.hasFilters
         let hasOpenMatches = matches.contains { $0.lane != .done }
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {

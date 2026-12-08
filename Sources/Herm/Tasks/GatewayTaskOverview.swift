@@ -4,11 +4,24 @@ import SwiftUI
 enum GatewayTaskScope: Equatable {
     case all
     case inbox
+    case gateway(String)
     case project(gatewayID: String, projectID: String)
 
+    var gatewayID: String? {
+        switch self {
+        case .gateway(let id), .project(let id, _): id
+        case .all, .inbox: nil
+        }
+    }
+
+    var projectID: String? {
+        guard case .project(_, let id) = self else { return nil }
+        return id
+    }
+
     func includes(_ row: GatewayTaskOverview.Row) -> Bool {
-        guard case .project(let gatewayID, let projectID) = self else { return true }
-        return row.source.id == gatewayID && row.original.projectID == projectID
+        if let gatewayID, row.source.id != gatewayID { return false }
+        return projectID == nil || row.original.projectID == projectID
     }
 }
 
@@ -105,7 +118,7 @@ struct GatewayTaskOverview: View {
         let snapshot = TaskWorkspacePresentation.make(
             tasks: byID.values.map { $0.original.forCombinedBoard(id: $0.scopedID) }, projects: [], scope: .all)
         let scopedOwners = owners.filter { source, _ in
-            guard case .project(let gatewayID, _) = scope else { return true }
+            guard let gatewayID = scope.gatewayID else { return true }
             return source.id == gatewayID
         }
         let failures = scopedOwners.filter { _, projection in
@@ -128,22 +141,22 @@ struct GatewayTaskOverview: View {
             switch scope {
             case .all: snapshot.sections
             case .inbox: attention
-            case .project:
+            case .gateway, .project:
                 snapshot.sections.map { section in
                     TaskStatusSection(
                         lane: section.lane,
                         tasks: section.tasks.filter { byID[$0.id].map(scope.includes) ?? false })
                 }
             }
-        let projectGroup = groups.first { group in
-            guard case .project(let gatewayID, _) = scope else { return false }
-            return group.id == gatewayID
-        }
-        let title = projectGroup?.projectTitle(for: scope) ?? (scope == .inbox ? "Needs you" : "Tasks")
+        let scopedGroup = groups.first { $0.id == scope.gatewayID }
+        let title =
+            scopedGroup.map { group in
+                scope.projectID == nil ? group.source.name : group.projectTitle(for: scope)
+            } ?? (scope == .inbox ? "Needs you" : "Tasks")
         let visibleCount = sections.reduce(0) { $0 + $1.tasks.count }
         let openCount = sections.filter { $0.lane != .done }.reduce(0) { $0 + $1.tasks.count }
         let countLabel =
-            projectGroup.map { "\($0.source.name) · \(openCount) open" }
+            scopedGroup.map { scope.projectID == nil ? "\(openCount) open" : "\($0.source.name) · \(openCount) open" }
             ?? (scope == .inbox ? "\(attentionCount) needing attention" : "\(openCount) open across gateways")
         let sidebar = GatewayTaskSidebar(
             groups: groups, scope: $scope, scopeTitle: scope == .all ? "All tasks" : title,
@@ -159,9 +172,9 @@ struct GatewayTaskOverview: View {
                 trailing: {
                     HStack(spacing: DockSpacing.control) {
                         picker
-                        if case .project(_, let projectID) = scope, let projectGroup {
+                        if let scopedGroup {
                             Button {
-                                openNewTask(in: projectGroup, projectID: projectID)
+                                openNewTask(in: scopedGroup, projectID: scope.projectID)
                             } label: {
                                 DockIconLabel("New task", icon: .plus)
                             }
@@ -223,6 +236,9 @@ struct GatewayTaskOverview: View {
             GatewayTaskComposer(
                 destination: request.destination, projects: request.projects, projectID: request.projectID,
                 gatewayName: request.gatewayName)
+        }
+        .onChange(of: sources.map(\.id)) { _, ids in
+            if let gatewayID = scope.gatewayID, !ids.contains(gatewayID) { scope = .all }
         }
         .onReceive(
             Publishers.MergeMany(
@@ -339,7 +355,11 @@ struct GatewayTaskSidebar: View {
                         tint: DockCategoryTone.task.color
                     ) { scope = .all }
                     ForEach(groups) { group in
-                        scopeRow(group.source.name, icon: group.source.option.icon) { onNavigate(group.source, .all) }
+                        let target = GatewayTaskScope.gateway(group.id)
+                        scopeRow(group.source.name, icon: group.source.option.icon, selected: scope == target) {
+                            scope = target
+                        }
+                        .help("Show tasks from \(group.source.name) in All gateways")
                         VStack(alignment: .leading, spacing: 2) {
                             projectRows(group.activeProjects, source: group.source)
                             if !group.quietProjects.isEmpty {
@@ -384,7 +404,7 @@ struct GatewayTaskSidebar: View {
                 Button("All tasks") { scope = .all }
                 ForEach(groups) { group in
                     DockMenu(group.source.name, icon: group.source.option.icon) {
-                        Button("All tasks") { onNavigate(group.source, .all) }
+                        Button("All tasks") { scope = .gateway(group.id) }
                         projectChoices(group.activeProjects, source: group.source)
                         if !group.quietProjects.isEmpty {
                             DockMenu("Quiet projects") { projectChoices(group.quietProjects, source: group.source) }
@@ -452,4 +472,13 @@ struct GatewayTaskSidebar: View {
                 }
             }
     }
+}
+
+/// A gateway's bot inventory for assigning tasks.
+struct BotRosterSource: Identifiable {
+    let option: GatewayPagePicker.Option
+    let runtime: DockModel
+
+    var id: String { option.id ?? "" }
+    @MainActor var bots: BotModeModel { runtime.botMode }
 }

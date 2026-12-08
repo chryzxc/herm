@@ -59,7 +59,7 @@ enum OfficeHermCharacter {
         return (head, eyes)
     }
 
-    /// Inflate the shared 2D outline into a rounded, low-poly solid. Five cached meshes serve the entire roster.
+    /// Inflate the shared 2D outline into a rounded, low-poly solid, cached by silhouette.
     static func bodyMesh(_ body: HermFaceGenes.Body) -> MeshResource {
         if let mesh = meshes[body] { return mesh }
         let outline = HermFacePath.bodies[body]!

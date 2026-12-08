@@ -9,6 +9,7 @@ struct DockBotOrbitCanvas: View {
     let mood: BotMood
     let pose: BotFacePose
     var showsToolRing = true
+    var accessory: HermFaceAccessory = .none
     @ObservedObject private var themeStore = DockThemeStore.shared
     @DockChromeTheme private var chrome
 
@@ -33,7 +34,7 @@ struct DockBotOrbitCanvas: View {
             } else {
                 BotFaceMark.draw(
                     in: &avatar, id: id, size: size, mood: mood, pose: pose, theme: theme, ink: ink,
-                    showsToolRing: showsToolRing)
+                    showsToolRing: showsToolRing, accessory: accessory)
             }
         }
         .frame(width: size * 1.4, height: size * 1.4)

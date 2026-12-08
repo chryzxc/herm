@@ -301,7 +301,9 @@ final class HermesGateway: NSObject {
         }
     }
 
-    func close() {
+    func close() { close(stopRemoteBackend: true) }
+
+    private func close(stopRemoteBackend: Bool) {
         reconnectTask?.cancel()
         reconnectTask = nil
         heartbeatTask?.cancel()
@@ -316,7 +318,7 @@ final class HermesGateway: NSObject {
         backend = nil
         port = nil
         baseURL = nil
-        sshBridge?.close()
+        sshBridge?.close(stopRemoteBackend: stopRemoteBackend)
         sshBridge = nil
         backendOutput = ""
         for waiter in backendStartWaiters { waiter.resume(throwing: GatewayError.disconnected) }
@@ -330,9 +332,9 @@ final class HermesGateway: NSObject {
 
     func clearStoredSessionToken() { token = "" }
 
-    func shutdown() {
+    func shutdown(stopRemoteBackend: Bool = false) {
         hasShutDown = true
-        close()
+        close(stopRemoteBackend: stopRemoteBackend)
     }
 
     func fetchHTTP(_ path: String) async throws -> [String: Any] {

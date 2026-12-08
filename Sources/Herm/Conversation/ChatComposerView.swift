@@ -602,6 +602,7 @@ struct ChatComposerView: View {
                                                     outlined: !dictation.isRecording)
                                         )
                                         .frame(width: 32, height: 32)
+                                        .dockToggleIndicator(dictation.isRecording, ink: .dockDestructive)
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.dockHover)

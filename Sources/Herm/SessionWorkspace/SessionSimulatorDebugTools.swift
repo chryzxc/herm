@@ -46,13 +46,13 @@ struct SessionSimulatorDebugTools: View {
             DockIconButton(
                 icon: .cube,
                 label: capture.isPreviewing ? "Return to interactive screen" : "3D preview: drag to rotate",
-                isProminent: capture.isPreviewing, style: palette
+                isOn: capture.isPreviewing, style: palette
             ) { capture.setPreviewing(!capture.isPreviewing) }
             DockIconButton(icon: .copy, label: "Copy screenshot", style: palette) { copyScreenshot() }
             if !statusText.isEmpty {
                 DockIconButton(
                     icon: .info, label: statusText.isEmpty ? "Simulator feedback" : statusText,
-                    isProminent: !statusText.isEmpty, style: palette
+                    isProminent: true, style: palette
                 ) {
                     showsFeedback.toggle()
                 }
@@ -85,7 +85,7 @@ struct SessionSimulatorDebugTools: View {
         DockIconButton(
             icon: .cursorClick,
             label: diagnostics.snapshot == nil ? "Annotate: select an element to comment" : "Stop annotating (Esc)",
-            isProminent: diagnostics.snapshot != nil, style: palette
+            isOn: diagnostics.snapshot != nil, style: palette
         ) {
             notice = ""
             if diagnostics.snapshot == nil { capture.inspect() } else { diagnostics.resume() }

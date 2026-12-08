@@ -50,6 +50,11 @@ final class DockWindowController: NSObject, NSWindowDelegate {
         presentation.settingsRequest &+= 1
     }
 
+    func showGatewayPage(_ id: String, page: ControlTab) {
+        open()
+        presentation.gatewayPageRequest = .init(gatewayID: id, tab: page)
+    }
+
     func showQuota() {
         open()
         presentation.quotaRequest &+= 1

@@ -62,6 +62,6 @@ struct OfficeHermCharacterTests {
             #expect(face.eyes.allSatisfy { $0.position.z > bounds.max.z })
             seen.insert(genes.body)
         }
-        #expect(seen.count == HermFaceGenes.Body.allCases.count)
+        #expect(seen == Set(HermFaceGenes.silhouettes))
     }
 }

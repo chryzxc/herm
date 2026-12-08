@@ -151,11 +151,11 @@ enum DockBuiltInTheme: String, CaseIterable, Sendable {
         case .brutalist: "White stock, a dotted print grid, cobalt actions, and heavy black offset outlines."
         case .origami: "Ivory paper, indigo ink, clipped folds, and softly layered panels."
         case .dusk: "Plum-black surfaces, lavender accents, soft depth, and generous corners."
-        case .retro: "Silver panels, blue selection, and raised and sunken desktop bevels. No motion."
-        case .eInk: "Crisp paper, black rules, square controls, and inverted selection. No motion."
+        case .retro: "Silver panels, blue selection, and raised and sunken desktop bevels. Still controls."
+        case .eInk: "Crisp paper, black rules, square controls, and inverted selection. Still controls."
         case .swiss: "Open typographic layout, a clear canvas, red underlines, and a single-rule composer."
         case .clay: "Warm porcelain, terracotta accents, and softly molded controls."
-        case .pixel: "Indigo panels, magenta accents, stepped corners, and pixel-grid shadows. No motion."
+        case .pixel: "Indigo panels, magenta accents, stepped corners, and pixel-grid shadows. Still controls."
         case .notebook: "Ruled cream paper, blue accents, pencil outlines, and highlighter selection."
         case .hud: "Cyan instruments, crosshair grid, chamfered panels, and fine corner brackets."
         case .storm: "Storm-night indigo, matte blue controls, falling rain streaks, and crisp selection bars."
@@ -346,7 +346,7 @@ struct DockThemeStyle: Equatable {
     var material: DockThemeMaterial = .solid
     var selection: DockThemeSelection = .fill
     var chrome: DockThemeChrome = .boxed
-    /// False turns off every transition and animation, like an e-ink refresh.
+    /// False turns off shared interface transitions and effects, like an e-ink refresh.
     var animates: Bool = true
     /// Soft accent-colored halo around primary controls and cards; 0 = none.
     var glow: CGFloat = 0

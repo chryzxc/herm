@@ -9,7 +9,7 @@ extension DockModel {
     /// The app delegate owns terminal cleanup. Relying on `HermesGateway`'s
     /// deinitializer leaves its child `hermes serve` process running when
     /// AppKit tears down the application without releasing the model first.
-    func shutdown(closingTerminals: [Task<Void, Never>] = []) {
+    func shutdown(closingTerminals: [Task<Void, Never>] = [], stopRemoteBackend: Bool = false) {
         guard !hasShutDown else { return }
         hasShutDown = true
         cancelLiveTranscriptRetention()
@@ -43,19 +43,19 @@ extension DockModel {
         pendingSessionSends.removeAll()
         sessionStopAttempts.removeAll()
         if closingTerminals.isEmpty {
-            gateway?.shutdown()
+            gateway?.shutdown(stopRemoteBackend: stopRemoteBackend)
         } else {
             // Keep the authenticated transport alive briefly to close SSH-independent host terminals.
             let deadline = Task { [gateway] in
                 do { try await Task.sleep(for: .seconds(4)) } catch { return }
                 for closing in closingTerminals { closing.cancel() }
-                gateway?.shutdown()
+                gateway?.shutdown(stopRemoteBackend: stopRemoteBackend)
             }
             Task { [gateway] in
                 for closing in closingTerminals { await closing.value }
                 guard !deadline.isCancelled else { return }
                 deadline.cancel()
-                gateway?.shutdown()
+                gateway?.shutdown(stopRemoteBackend: stopRemoteBackend)
             }
         }
         detachInFlightBotActivities(as: .canceled)
@@ -91,6 +91,11 @@ extension DockModel {
     func submitQuickDraft(_ draft: QuickDraftRecord, progress: (QuickDraftRecord) throws -> Void) async throws
         -> QuickDraftRecord
     {
+        guard draft.destination.gatewayID == secondaryGatewaySettings?.id,
+            secondaryGatewaySettings == nil || isHermesConnected
+        else {
+            throw QuickSubmissionFailure(message: "The destination gateway is unavailable.", uncertain: false)
+        }
         if let reason = quickMessageUnavailableReason(for: draft.destination.session) {
             throw QuickSubmissionFailure(message: reason, uncertain: false)
         }

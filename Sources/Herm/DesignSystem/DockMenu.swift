@@ -178,17 +178,19 @@ struct DockMenuPicker<Value: Hashable, Content: View>: View {
     let title: String
     let leading: AnyView?
     let maxTitleWidth: CGFloat?
+    let reservedTitles: [String]
     @Binding var selection: Value
     let content: Content
 
     init(
         _ label: String? = nil, title: String, selection: Binding<Value>, leading: AnyView? = nil,
-        maxTitleWidth: CGFloat? = nil, @ViewBuilder content: () -> Content
+        maxTitleWidth: CGFloat? = nil, reservedTitles: [String] = [], @ViewBuilder content: () -> Content
     ) {
         self.label = label
         self.title = title
         self.leading = leading
         self.maxTitleWidth = maxTitleWidth
+        self.reservedTitles = reservedTitles
         self._selection = selection
         self.content = content()
     }
@@ -199,10 +201,14 @@ struct DockMenuPicker<Value: Hashable, Content: View>: View {
         } label: {
             HStack(spacing: 6) {
                 leading
-                Text(title)
-                    .foregroundStyle(Color.dockPrimaryText)
-                    .lineLimit(1)
-                    .frame(maxWidth: maxTitleWidth, alignment: .leading)
+                ZStack(alignment: .leading) {
+                    ForEach(reservedTitles.indices, id: \.self) { index in
+                        Text(reservedTitles[index]).hidden()
+                    }
+                    Text(title).foregroundStyle(Color.dockPrimaryText)
+                }
+                .lineLimit(1)
+                .frame(maxWidth: maxTitleWidth, alignment: .leading)
                 DockIcon(.caretUpDown, size: 11, color: Color.dockMetadataText)
             }
         }
@@ -448,7 +454,10 @@ private struct DockMenuToggleStyle: ToggleStyle {
                 Spacer(minLength: 0)
                 DockIcon(
                     configuration.isOn ? .checkSquare : .square, size: 14,
-                    color: configuration.isOn ? Color.dockPrimaryText : Color.dockSecondaryText)
+                    color: configuration.isOn ? Color.dockPrimaryText : Color.dockSecondaryText
+                )
+                .contentTransition(.opacity)
+                .dockToggleMotion(configuration.isOn)
             }
         }
         .buttonStyle(DockMenuRowStyle())

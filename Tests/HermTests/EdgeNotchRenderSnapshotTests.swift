@@ -32,6 +32,8 @@ struct EdgeNotchRenderSnapshotTests {
                 id: $0, title: $0, phase: .working, statusLabel: "Working", detail: "Reading project files",
                 updatedAt: nil, isCurrent: false, isStatusCurrent: true, session: nil, profileID: "Nexus")
         }
+        state.tasks[0].gatewayName = "Local"
+        state.tasks[1].gatewayName = "Long Remote Gateway Name"
         let size = state.panelSize
         let model = DockModel(defaults: UserDefaults(suiteName: UUID().uuidString)!, initialSessionID: "snapshot")
         defer { model.shutdown() }

@@ -12,8 +12,10 @@ struct BotProfileEditorSheet: View {
     /// reloads the profile rather than dismissing.
     var isEmbedded = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var detail: BotProfileDetail?
+    @State private var displayNameDraft: String?
     @State private var modelChoices: [(provider: String, models: [String])] = []
     @State private var selectedProvider: String = ""
     @State private var selectedModel: String = ""
@@ -30,6 +32,7 @@ struct BotProfileEditorSheet: View {
     @State private var avatarPreview: Data?
     @State private var pendingAvatarData: Data?
     @State private var clearsAvatar = false
+    @State private var faceAccessoryDraft: HermFaceAccessory?
     @State private var showsSoul = false
     @State private var showsSkills = false
     @State private var showsToolsets = false
@@ -83,8 +86,8 @@ struct BotProfileEditorSheet: View {
 
     private var modal: some View {
         DockModal(
-            badge: AnyView(BotAvatarView(bot: bot, imageData: avatarPreview ?? model.avatarImages[bot.id], size: 32)),
-            title: "Edit \(bot.name)",
+            badge: AnyView(BotAvatarView(bot: avatarBot, imageData: displayedAvatar, size: 32)),
+            title: "Edit \(currentBot.name)",
             subtitle: "Changes apply to Hermes profile \(bot.id)",
             width: 520,
             contentPadding: 0
@@ -110,6 +113,13 @@ struct BotProfileEditorSheet: View {
             VStack(alignment: .leading, spacing: 20) {
                 modalSection("IDENTITY") {
                     avatarRow
+                    labeledField("Name", hint: "Shown in Herm. Leave blank to use the Hermes profile name.") {
+                        DockTextField(
+                            "Bot name",
+                            text: Binding(get: { displayNameDraft ?? currentBot.name }, set: { displayNameDraft = $0 })
+                        )
+                        .textFieldStyle(.dockGlass)
+                    }
                     BotIdentityFields(
                         role: Binding(get: { detail?.title ?? "" }, set: { detail?.title = $0 }),
                         purpose: Binding(get: { detail?.description ?? "" }, set: { detail?.description = $0 }))
@@ -173,9 +183,20 @@ struct BotProfileEditorSheet: View {
     }
 
     private var avatarRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let preview = avatarBot
+        let identity = AvatarPreviewIdentity(
+            seed: usesHermFace ? preview.faceSeed : bot.id, accessory: selectedAccessory)
+        return VStack(spacing: 10) {
+            ZStack {
+                BotAvatarView(bot: preview, imageData: displayedAvatar, size: 96, animated: false, mood: .idle)
+                    .id(identity)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
+            }
+            .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.24), value: selectedAccessory)
+            .accessibilityHidden(true)
+            if usesHermFace { accessoryPicker }
             avatarButtons
-            if !clearsAvatar, !BotAvatarView.showsHermFace(avatarPreview ?? model.avatarImages[bot.id], id: bot.id) {
+            if !usesHermFace, displayedAvatar != nil {
                 HStack(spacing: 8) {
                     Label(
                         "This image won't animate. Blinking, spinning and reactions only work on Herm faces.",
@@ -188,6 +209,51 @@ struct BotProfileEditorSheet: View {
                         .buttonStyle(.dockSecondary)
                 }
             }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private struct AvatarPreviewIdentity: Hashable {
+        let seed: String
+        let accessory: HermFaceAccessory
+    }
+
+    private var displayedAvatar: Data? {
+        clearsAvatar ? nil : avatarPreview ?? model.avatarImages[bot.id]
+    }
+
+    private var currentBot: BotSummary { model.botsByID[bot.id] ?? bot }
+
+    private var usesHermFace: Bool {
+        if clearsAvatar { return true }
+        if let displayedAvatar { return BotAvatarView.showsHermFace(displayedAvatar, id: bot.id) }
+        return !currentBot.hasAvatar
+    }
+
+    private var selectedAccessory: HermFaceAccessory { faceAccessoryDraft ?? currentBot.liveFaceAccessory }
+
+    private var avatarBot: BotSummary {
+        var preview = currentBot
+        preview.faceAccessory = selectedAccessory
+        if let draft = displayNameDraft?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            preview.displayNameOverride = draft.isEmpty ? nil : draft
+        }
+        return preview
+    }
+
+    private var accessoryPicker: some View {
+        HStack(spacing: 12) {
+            Text("Accessory")
+                .dockFont(.body, weight: .semibold)
+            DockMenuPicker(
+                title: selectedAccessory.title,
+                selection: Binding(get: { selectedAccessory }, set: { faceAccessoryDraft = $0 })
+            ) {
+                ForEach(HermFaceAccessory.allCases, id: \.self) { accessory in
+                    DockMenuOption(accessory.title, value: accessory)
+                }
+            }
+            .accessibilityLabel("Herm face accessory")
         }
     }
 
@@ -433,6 +499,11 @@ struct BotProfileEditorSheet: View {
 
     private func save(confirm: Bool) async {
         guard var current = detail else { return }
+        let displayName = displayNameDraft?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (displayName?.count ?? 0) <= 512 else {
+            editError = "Bot names can be up to 512 characters."
+            return
+        }
         if !isChangingModel {
             current.provider = nil
             current.model = nil
@@ -447,7 +518,9 @@ struct BotProfileEditorSheet: View {
         isSaving = true
         defer { isSaving = false }
 
-        switch await model.applyProfileEdit(current, confirmExpensiveModel: confirm) {
+        switch await model.applyProfileEdit(
+            current, confirmExpensiveModel: confirm, faceAccessory: faceAccessoryDraft, displayName: displayName
+        ) {
         case .applied:
             break
         case .needsConfirmation(let message):
@@ -455,7 +528,7 @@ struct BotProfileEditorSheet: View {
             editError = nil
             return
         case .failed(let message):
-            editError = message
+            editError = HermesDiagnosticsService.safeSummary(message)
             return
         }
 
@@ -501,6 +574,8 @@ struct BotProfileEditorSheet: View {
             clearsAvatar = false
             isChangingModel = false
             fallbackDraft = nil
+            faceAccessoryDraft = nil
+            displayNameDraft = nil
             editError = nil
             await load()
         } else {
@@ -537,55 +612,6 @@ private struct BotEditorLoadingState: View {
     }
 }
 
-/// Duplicate = `profiles.create` with `clone_from`, matching Bot Mode's
-/// full-clone duplication of a profile.
-struct BotDuplicateSheet: View {
-    @ObservedObject var model: BotModeModel
-    let bot: BotSummary
-    @Environment(\.dismiss) private var dismiss
-    @State private var newName = ""
-    @State private var isDuplicating = false
-    @State private var partialID: String?
-    @State private var admissionUnconfirmed = false
-
-    var body: some View {
-        DockModal(
-            title: "Duplicate \(bot.name)",
-            subtitle: "Clones config, skills, SOUL, and memory into a new profile.", width: 400
-        ) {
-            labeledField("New profile name", hint: "Lowercase letters, numbers, dashes, or underscores") {
-                DockTextField("e.g. \(bot.name)-copy", text: $newName)
-                    .textFieldStyle(.dockGlass)
-            }
-            if let error = model.botCreationError {
-                ModalNote(text: error, icon: .warning, tone: .dockWarning)
-            }
-        } footer: {
-            modalActions(
-                primaryTitle: "Duplicate", pendingTitle: "Duplicating…",
-                isDisabled: admissionUnconfirmed || !BotCreationSheet.isValidProfileName(trimmedName) || isDuplicating,
-                isPending: isDuplicating, onCancel: { dismiss() }
-            ) {
-                Task {
-                    isDuplicating = true
-                    if let partialID {
-                        if await model.finishBotRole(profileID: partialID, title: bot.title ?? "") { dismiss() }
-                    } else if await model.duplicateBot(bot, newName: trimmedName) {
-                        dismiss()
-                    } else {
-                        partialID = model.partialCreatedBotID
-                        admissionUnconfirmed = model.creationAdmissionUnconfirmed
-                    }
-                    isDuplicating = false
-                }
-            }
-        }
-    }
-
-    private var trimmedName: String { newName.trimmingCharacters(in: .whitespacesAndNewlines) }
-}
-
-/// New routine form; Hermes stores it as a `[bot:<name>]` cron job.
 struct BotRoutineFormSheet: View {
     @ObservedObject var model: BotModeModel
     let bots: [BotSummary]

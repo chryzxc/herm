@@ -491,6 +491,7 @@ struct ExplorerToolbarIcon: View {
                         : isHovered && isEnabled ? Color.dockSurface4.opacity(0.72) : Color.clear)
         )
         .contentShape(Rectangle())
+        .dockToggleIndicator(isOn)
         .opacity(isEnabled ? 1 : 0.35)
         .onHover { isHovered = $0 }
     }

@@ -188,11 +188,10 @@ struct FilePreviewPane: View {
                     help: isAnnotating
                         ? "Stop annotating and return to the rich view. Your unsent notes are kept."
                         : "Annotate: select text to add notes on it. Notes collect as a review you can send to Hermes in one message.",
-                    isProminent: isAnnotating
+                    isOn: isAnnotating
                 ) {
-                    withAnimation(.dockEase(duration: 0.15)) { isAnnotating.toggle() }
+                    isAnnotating.toggle()
                 }
-                .accessibilityValue(isAnnotating ? "On" : "Off")
             }
             if !expanded {
                 DockIconAction(
@@ -444,8 +443,10 @@ struct AnnotateToggle: View {
     @Binding var isOn: Bool
 
     var body: some View {
-        DockTabButton(title: "Annotate", icon: .highlighter, isSelected: isOn, height: 28, font: .control) {
-            withAnimation(.dockEase(duration: 0.15)) { isOn.toggle() }
+        DockTabButton(
+            title: "Annotate", icon: .highlighter, isSelected: isOn, height: 28, font: .control, isToggle: true
+        ) {
+            isOn.toggle()
         }
         .fixedSize()
         .help(

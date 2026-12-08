@@ -24,6 +24,7 @@ struct OfficePreviewView: View {
     let subtitle: String
     let onRefresh: () -> Void
     let isRefreshing: Bool
+    let gatewayPicker: GatewayPagePicker?
     @StateObject private var simulation: OfficePreviewSimulation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -49,7 +50,7 @@ struct OfficePreviewView: View {
         onOpenSession: @escaping (String) -> Void = { _ in }, avatarImages: [String: Data] = [:],
         canAssignTasks: Bool = false, isDataCurrent: Bool = true,
         subtitle: String = "Live bot assignments in a simulated 3D office", onRefresh: @escaping () -> Void = {},
-        isRefreshing: Bool = false,
+        isRefreshing: Bool = false, gatewayPicker: GatewayPagePicker? = nil,
         onAssignTask: ((KanbanTaskSummary, String) -> Void)? = nil
     ) {
         self.kanbanTasks = kanbanTasks
@@ -70,6 +71,7 @@ struct OfficePreviewView: View {
         self.subtitle = subtitle
         self.onRefresh = onRefresh
         self.isRefreshing = isRefreshing
+        self.gatewayPicker = gatewayPicker
         self.onAssignTask = onAssignTask
         _simulation = StateObject(
             wrappedValue: OfficePreviewSimulation(
@@ -83,8 +85,10 @@ struct OfficePreviewView: View {
                 title: "Office", subtitle: subtitle,
                 onRefresh: onRefresh, isRefreshing: isRefreshing, windowBottomPadding: 0
             ) {
+                gatewayPicker
                 Button(showsDesk ? "Hide desk" : "Show desk") { showsDesk.toggle() }
                     .buttonStyle(.dockSecondary)
+                    .accessibilityValue(showsDesk ? "Shown" : "Hidden")
             }
 
             Divider()
@@ -275,6 +279,7 @@ private struct OfficeToolbar: View {
                 .background(
                     RoundedRectangle(cornerRadius: DockLayout.controlRadius).fill(isOn ? Color.dockAccentMuted : .clear)
                 )
+                .dockToggleIndicator(isOn)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)

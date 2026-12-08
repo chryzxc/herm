@@ -336,7 +336,7 @@ extension DockModel {
 
     func setCompletionNotificationsEnabled(_ enabled: Bool) {
         completionNotificationsEnabled = enabled
-        defaults.set(enabled, forKey: completionNotificationsKey)
+        notificationDefaults.set(enabled, forKey: completionNotificationsKey)
     }
 
     func markPopoverHidden() {
@@ -434,11 +434,13 @@ extension DockModel {
             HermesFeatureIDs.ID.promptSubmit.rawValue, params: ["session_id": sessionID, "text": text])
     }
 
-    func interruptionNotice(_ kind: HermNotice.Kind, owner: String? = nil, eventID: String? = nil) -> HermNotice {
+    func interruptionNotice(
+        _ kind: HermNotice.Kind, owner: String? = nil, eventID: String? = nil, profileID: String? = nil
+    ) -> HermNotice {
         let raw = owner ?? navigationSessionID ?? "activity"
         let stable = rowSessionID(raw)
         let profile =
-            quickSessionOwners[raw]?.profileID ?? sessions.first(where: { $0.id == stable })?.profileID
+            profileID ?? quickSessionOwners[raw]?.profileID ?? sessions.first(where: { $0.id == stable })?.profileID
             ?? (currentSessionIDs.contains(raw) ? sessionProfileID ?? profileScopeID : nil)
         let request = sessionAttention[raw]?.responseTarget
         let identity =
@@ -446,19 +448,52 @@ extension DockModel {
             ?? (kind.blocking ? request?.requestID : nil) ?? messages.last?.id.uuidString ?? UUID().uuidString
         return HermNotice(
             kind: kind, source: raw == "activity" ? .activity : .session,
-            profileID: profile, sourceID: stable, eventID: identity)
+            profileID: profile, sourceID: stable, eventID: identity, gatewayID: secondaryGatewaySettings?.id)
     }
+
+    func notifyRemoteDecision(_ type: String, owner: String) {
+        if type == "approval.request", let pending = pendingApprovalsBySessionID[owner] {
+            let notice = interruptionNotice(
+                .approval, owner: owner, eventID: pending.responseTarget?.requestID,
+                profileID: pending.profileID)
+            interruptionCoordinator?.remoteDecisions.send(notice)
+            notify(
+                title: pending.title, body: pending.detail, identifier: "approval:\(owner)",
+                approvalRequestID: pending.responseTarget?.requestID, origin: notice)
+        } else if type == "clarification.request" || type == "clarify.request",
+            let pending = pendingClarificationsBySessionID[owner]
+        {
+            let notice = interruptionNotice(
+                .clarification, owner: owner, eventID: pending.requestID, profileID: pending.profileID)
+            interruptionCoordinator?.remoteDecisions.send(notice)
+            notify(
+                title: notice.kind.title, body: pending.question, identifier: "clarification:\(owner)",
+                replyRequestID: pending.batch.count > 1 || pending.multiSelect ? nil : pending.requestID,
+                origin: notice)
+        }
+    }
+
+    private var notificationDefaults: UserDefaults { sharesMacWorkspace ? defaults : .standard }
+
+    var allowsCompletionBanner: Bool { notificationDefaults.bool(forKey: completionNotificationsKey) }
 
     func publishWorkflowNotice(_ notice: HermNotice, body: String, openURL: URL? = nil) {
         if interruptionCoordinator?.admit(notice, channel: .system) == false { return }
-        guard HermNotificationPreferences.allows(notice, defaults: defaults), !isPopoverVisible,
+        guard HermNotificationPreferences.allows(notice, defaults: notificationDefaults), !isPopoverVisible,
             HermesAppRuntime.supportsUserNotifications
         else { return }
         let content = UNMutableNotificationContent()
         content.title = notice.kind.title
         content.categoryIdentifier = HermNotificationAction.activityCategory
         content.body = String(body.prefix(240))
-        content.sound = HermNotificationPreferences.sound(defaults: defaults)
+        content.sound = HermNotificationPreferences.sound(defaults: notificationDefaults)
+        if let gatewayID = notice.gatewayID {
+            content.userInfo[HermNotificationAction.gatewayIDKey] = gatewayID
+            content.userInfo[HermNotificationAction.workflowKey] = notice.source.rawValue
+            content.userInfo[HermNotificationAction.resourceIDKey] = notice.sourceID
+            content.userInfo[HermNotificationAction.profileIDKey] = notice.profileID
+            content.userInfo[HermNotificationAction.boardKey] = notice.boardSlug
+        }
         if let openURL, openURL.scheme == "https", openURL.host == "github.com" {
             content.userInfo["herm.open-pr"] = openURL.absoluteString
         }
@@ -467,7 +502,9 @@ extension DockModel {
     }
 
     func notify(
-        title: String, body: String, identifier: String, approvalRequestID: String? = nil, replyRequestID: String? = nil
+        title: String, body: String, identifier: String, approvalRequestID: String? = nil,
+        replyRequestID: String? = nil,
+        origin: HermNotice? = nil
     ) {
         let kind: HermNotice.Kind =
             identifier.hasPrefix("completed:")
@@ -475,8 +512,9 @@ extension DockModel {
             : identifier.hasPrefix("failure:")
                 ? .failure : identifier.hasPrefix("approval:") ? .approval : .clarification
         let owner = identifier.split(separator: ":", maxSplits: 1).last.map(String.init)
-        let notice = interruptionNotice(kind, owner: owner)
-        guard HermNotificationPreferences.allows(notice, defaults: defaults) else { return }
+        if secondaryGatewaySettings != nil, origin == nil, !identifier.hasPrefix("prompt:") { return }
+        let notice = origin ?? interruptionNotice(kind, owner: owner)
+        guard HermNotificationPreferences.allows(notice, defaults: notificationDefaults) else { return }
         if interruptionCoordinator?.admit(notice, channel: .system) == false { return }
         // Spoken only where a banner would show, so an open Herm isn't talked over.
         if HermNotificationAction.showsBanner(
@@ -491,8 +529,24 @@ extension DockModel {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = String(body.prefix(240))
-        content.sound = HermNotificationPreferences.sound(defaults: defaults)
-        content.userInfo = ["attention_id": identifier]
+        content.sound = HermNotificationPreferences.sound(defaults: notificationDefaults)
+        content.userInfo = [
+            "attention_id": identifier,
+            HermNotificationAction.gatewayIDKey: gatewaySettings.id,
+            HermNotificationAction.sessionIDKey: notice.sourceID,
+        ]
+        if let profileID = notice.profileID {
+            content.userInfo[HermNotificationAction.profileIDKey] = profileID
+        }
+        if approvalRequestID != nil || replyRequestID != nil,
+            let target = sessionAttention[owner ?? ""]?.responseTarget
+        {
+            content.userInfo[HermNotificationAction.sessionIDKey] = target.sessionID
+            content.userInfo[HermNotificationAction.profileIDKey] = target.profileID
+        }
+        if origin != nil, secondaryGatewaySettings != nil {
+            content.userInfo[HermNotificationAction.runtimeInstanceKey] = notificationInstanceID.uuidString
+        }
         content.categoryIdentifier = HermNotificationAction.activityCategory
         if kind == .approval, let approvalRequestID, !approvalRequestID.isEmpty {
             content.categoryIdentifier = HermNotificationAction.approvalCategory
@@ -502,7 +556,7 @@ extension DockModel {
             content.userInfo[HermNotificationAction.requestIDKey] = replyRequestID
         }
         // A stable ID lets the on-device explanation below replace this banner in place.
-        let requestIdentifier = "\(identifier)-\(approvalRequestID ?? UUID().uuidString)"
+        let requestIdentifier = notice.id
         UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: requestIdentifier, content: content, trigger: nil))
         guard kind == .approval, approvalRequestID != nil, defaults.bool(forKey: OnDeviceAssist.explainApprovalsKey)
@@ -511,7 +565,7 @@ extension DockModel {
             guard let explanation = await OnDeviceAssist.explainApproval(title: title, detail: body),
                 let updated = content.mutableCopy() as? UNMutableNotificationContent
             else { return }
-            guard HermNotificationPreferences.allows(notice, defaults: defaults) else { return }
+            guard HermNotificationPreferences.allows(notice, defaults: notificationDefaults) else { return }
             updated.subtitle = "\(OnDeviceAssist.attribution) · may be inaccurate"
             updated.body = "\(explanation)\n\(content.body)"
             updated.sound = nil
@@ -534,6 +588,13 @@ enum HermNotificationAction {
     static let deny = "herm.approval.deny"
     static let clarifyCategory = "herm.clarify"
     static let reply = "herm.clarify.reply"
+    static let runtimeInstanceKey = "herm.notification.runtime"
+    static let workflowKey = "herm.notification.workflow"
+    static let resourceIDKey = "herm.notification.resource"
+    static let boardKey = "herm.notification.board"
+    static let gatewayIDKey = "herm.notification.gateway"
+    static let sessionIDKey = "herm.notification.session"
+    static let profileIDKey = "herm.notification.profile"
     static let requestIDKey = "approval_request_id"
 
     static var categories: Set<UNNotificationCategory> {
@@ -570,21 +631,27 @@ enum HermNotificationAction {
 
 extension DockModel {
     /// Answers the approval a banner announced; a no-op once that request is no longer pending.
-    func answerApproval(requestID: String, choice: String) {
+    func answerApproval(requestID: String, choice: String, sessionID: String? = nil, profileID: String? = nil) {
         guard
             let request = sessionAttention.values.compactMap(\.responseTarget).first(where: {
                 $0.requestID == requestID
+                    && (sessionID == nil
+                        || (($0.sessionID == sessionID || rowSessionID($0.sessionID) == sessionID)
+                            && $0.profileID == profileID))
             })
         else { return }
         answerAttention(request, choice: choice)
     }
 
     /// Answers a single-question clarification from a banner reply; a no-op once that request is no longer pending.
-    func answerClarification(requestID: String, text: String) {
+    func answerClarification(requestID: String, text: String, sessionID: String? = nil, profileID: String? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty,
             let request = sessionAttention.values.compactMap(\.responseTarget).first(where: {
                 $0.requestID == requestID
+                    && (sessionID == nil
+                        || (($0.sessionID == sessionID || rowSessionID($0.sessionID) == sessionID)
+                            && $0.profileID == profileID))
             })
         else { return }
         answerAttention(request, choice: text, freeText: true)

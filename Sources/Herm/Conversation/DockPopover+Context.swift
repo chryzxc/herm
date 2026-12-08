@@ -26,7 +26,6 @@ extension DockPopover {
             activeSessionID: gatewayChatWorkspace == nil ? model.navigationSessionID : nil,
             activeGlobalTab: fullscreenSurface == .global ? fullscreenGlobalTab : nil,
             isArtifactsActive: fullscreenSurface == .artifacts,
-            isBotsActive: fullscreenSurface == .bots,
             isPullRequestsActive: fullscreenSurface == .pullRequests,
             isIssuesActive: fullscreenSurface == .issues,
             onNewConversation: startNewConversation,
@@ -88,7 +87,6 @@ extension DockPopover {
                     fullscreenSurface = .artifacts
                 }
             },
-            onOpenBots: { leaveIntegrations { openBotsPage() } },
             onOpenBotChat: { bot, recent in
                 leaveIntegrations {
                     if let recent { openRecentBotSession(bot, recent: recent) } else { openBotChat(bot) }
@@ -118,17 +116,6 @@ extension DockPopover {
                     openBotsPage()
                     openGroupRoomID = ""
                     isCreatingBot = true
-                }
-            },
-            onShowBots: {
-                // Land on a bot's main chat rather than carrying the open session across.
-                leaveIntegrations {
-                    gatewayPageSelection =
-                        sessionNavNavigation.sidebarGatewayID.flatMap(gatewayWorkspaces.workspace)?.id
-                    let bots = scopedBotMode
-                    let lastID = bots.defaults.string(forKey: BotChatsOrdering.lastBotKey)
-                    let visible = bots.bots.filter { !$0.isHidden }
-                    openBotsPage(with: BotChatsOrdering.initialBot(visible, activeID: nil, lastID: lastID))
                 }
             },
             showsFullscreenToggle: true,
@@ -217,6 +204,23 @@ extension DockPopover {
         fullscreenSurface = .conversation
         let conversation = openSessionInWorkspace(session)
         showSessionRailInspector(.timeline, conversation: conversation)
+    }
+
+    private func openKanbanChat(_ session: HermesSession, gateway: SecondaryGatewayWorkspace? = nil) {
+        leaveIntegrations {
+            if let gateway, gatewayWorkspaces.workspace(gateway.id) !== gateway { return }
+            let target = SessionPaneDrag(session: session, gatewayID: gateway?.id).destination
+            if ConversationWindowStore.shared.focus(target) { return }
+            if let gateway {
+                showGatewayChat(gateway, session: session, project: nil)
+            } else {
+                sessionNavNavigation.openSession(session.id)
+                fullscreenSurface = .conversation
+                openSessionInWorkspace(session)
+            }
+            inspectorScope = .session
+            if isNarrowLayout { isNarrowControlVisible = false }
+        }
     }
 
     var currentNavigationDestination: NavigationDestination {
@@ -542,7 +546,7 @@ extension DockPopover {
         let gateway =
             hasKanbanFilter || hasTasksFilter
             ? selectedID.flatMap(gatewayWorkspaces.workspace)
-            : (fullscreenGlobalTab.usesGatewayScope && fullscreenGlobalTab != .bots ? selectedGatewayWorkspace : nil)
+            : (fullscreenGlobalTab.usesGatewayScope ? selectedGatewayWorkspace : nil)
         let picker =
             hasKanbanFilter || hasTasksFilter
             ? GatewayPagePicker(
@@ -585,26 +589,6 @@ extension DockPopover {
         }
     }
 
-    private func openRosterBot(_ source: BotRosterSource, _ bot: BotSummary) {
-        guard source.runtime.isHermesConnected, !bot.isHidden else { return }
-        if source.runtime === workspaceModel {
-            gatewayPageSelection = nil
-        } else {
-            guard gatewayWorkspaces.workspace(source.id)?.model === source.runtime else { return }
-            gatewayPageSelection = source.id
-        }
-        openBotsPage(with: bot)
-    }
-
-    private func openRosterSession(_ source: BotRosterSource, _ bot: BotSummary, _ chat: BotChatReference) {
-        guard source.runtime.isHermesConnected else { return }
-        if source.runtime === workspaceModel {
-            openRecentBotSession(bot, recent: chat)
-        } else if let gateway = gatewayWorkspaces.workspace(source.id), gateway.model === source.runtime {
-            openScopedSession(chat.sessionID, profileID: chat.profileID ?? bot.id, on: gateway)
-        }
-    }
-
     private func gatewayControlSurface(
         _ gateway: SecondaryGatewayWorkspace?, picker: GatewayPagePicker?, combinedKanban: Bool, combinedTasks: Bool
     ) -> some View {
@@ -642,18 +626,14 @@ extension DockPopover {
                 // workspace where that session is visible.
                 fullscreenSurface = .conversation
             },
-            onOpenBotChat: { bot in
-                gatewayPageSelection = gateway?.id
-                openBotsPage(with: bot)
-            },
-            onOpenRecentBotSession: { bot, chat in
+            onOpenOfficeTimeline: { session in
                 if let gateway {
-                    openScopedSession(chat.sessionID, profileID: chat.profileID, on: gateway)
+                    showGatewayChat(gateway, session: session, project: nil)
+                    showSessionRailInspector(.timeline, conversation: gateway.activeConversation)
                 } else {
-                    openRecentBotSession(bot, recent: chat)
+                    openOfficeTimeline(session)
                 }
             },
-            onOpenOfficeTimeline: openOfficeTimeline,
             showsHeader: false,
             showsModePicker: false,
             initialMode: fullscreenGlobalTab,
@@ -665,9 +645,6 @@ extension DockPopover {
             integrationGateways: integrationGateways,
             integrationGatewayID: $sessionNavNavigation.integrationGatewayID,
             rosterSources: botRosterSources,
-            activeRosterGatewayID: gatewayPageSelection,
-            onOpenRosterBot: openRosterBot,
-            onOpenRosterSession: openRosterSession,
             gatewayName: fullscreenGlobalTab.usesGatewayScope
                 ? gateway?.settings.name ?? workspaceModel.gatewaySettings.name : nil,
             gatewayPicker: fullscreenGlobalTab.usesGatewayScope ? picker : nil,
@@ -693,6 +670,7 @@ extension DockPopover {
         .id(KanbanSurfaceIdentity(model: ObjectIdentifier(gateway?.control ?? controlCenter), combined: combinedKanban))
         .id(combinedTasks)
         .environment(\.openGitHubItem, openGitHubReference)
+        .environment(\.openKanbanChat, { openKanbanChat($0, gateway: gateway) })
         .transformEnvironment(\.chatContextRouter) {
             if let gateway { $0 = chatContextRouter.scope(to: gateway, model: gateway.activeConversation) }
         }
@@ -719,24 +697,18 @@ extension DockPopover {
                 inspectedGatewayBinding: row.binding
             )
             .environment(\.openGitHubItem, openGitHubReference)
+            .environment(
+                \.openKanbanChat,
+                { session in
+                    close()
+                    openKanbanChat(session, gateway: gateway)
+                }
+            )
             .transformEnvironment(\.chatContextRouter) {
                 if let gateway { $0 = chatContextRouter.scope(to: gateway, model: gateway.activeConversation) }
             }
             .frame(idealWidth: 540, minHeight: 360, idealHeight: 600)
         )
-    }
-
-    private func openScopedSession(
-        _ sessionID: String, profileID: String? = nil, on gateway: SecondaryGatewayWorkspace
-    ) {
-        let session =
-            gateway.sessions.first {
-                $0.id == sessionID && (profileID == nil || $0.profileID == profileID)
-            }
-            ?? HermesSession(
-                id: sessionID, profileID: profileID, title: "", preview: "", startedAt: nil, messageCount: 0, source: ""
-            )
-        showGatewayChat(gateway, session: session, project: nil)
     }
 
     var desktopPluginHost: DesktopPluginBridge.Host { desktopPluginHost(for: workspaceModel) }
@@ -1000,11 +972,15 @@ extension DockPopover {
         let bots = listGateway?.bots ?? botMode
         let conversation = listGateway?.activeConversation ?? model
         let sources =
-            [GatewayBotListSource(gatewayID: nil, name: local.name, isLocal: local.mode == .local, bots: botMode)]
+            [
+                GatewayBotListSource(
+                    gatewayID: nil, name: local.name, isLocal: local.mode == .local, bots: botMode,
+                    runtime: workspaceModel)
+            ]
             + gatewayWorkspaces.workspaces.map { gateway in
                 GatewayBotListSource(
                     gatewayID: gateway.id, name: gateway.settings.name, isLocal: gateway.settings.mode == .local,
-                    bots: gateway.bots)
+                    bots: gateway.bots, runtime: gateway.model)
             }
         let picker =
             reports.count > 1
@@ -1039,7 +1015,6 @@ extension DockPopover {
                     if gatewayPageSelection == listGatewayID { isCreatingBot = creating }
                 }),
             isCollapsed: chatListCollapsed,
-            onShowSessions: startNewConversation,
             // Stays on Bots: the rail keeps Bots selected while the chat changes.
             onOpen: { bot in
                 if gatewayPageSelection == listGatewayID {
@@ -1072,6 +1047,17 @@ extension DockPopover {
                 .dockPadding(.horizontal, 8)
         } else {
             sessionIdentity(style: style)
+        }
+    }
+
+    func openBotsFromRail() {
+        guard fullscreenSurface != .bots else { return }
+        leaveIntegrations {
+            gatewayPageSelection = sessionNavNavigation.sidebarGatewayID.flatMap(gatewayWorkspaces.workspace)?.id
+            let bots = scopedBotMode
+            let lastID = bots.defaults.string(forKey: BotChatsOrdering.lastBotKey)
+            let visible = bots.bots.filter { !$0.isHidden }
+            openBotsPage(with: BotChatsOrdering.initialBot(visible, activeID: nil, lastID: lastID))
         }
     }
 
@@ -1259,12 +1245,10 @@ extension DockPopover {
                             integrationGateways: integrationGateways,
                             integrationGatewayID: $sessionNavNavigation.integrationGatewayID,
                             rosterSources: botRosterSources,
-                            activeRosterGatewayID: gatewayPageSelection,
-                            onOpenRosterBot: openRosterBot,
-                            onOpenRosterSession: openRosterSession,
                             reportSources: gatewayReportSources
                         )
                         .environment(\.openGitHubItem, openGitHubReference)
+                        .environment(\.openKanbanChat, { openKanbanChat($0) })
                     case .session:
                         sessionInspector()
                     case .artifacts:

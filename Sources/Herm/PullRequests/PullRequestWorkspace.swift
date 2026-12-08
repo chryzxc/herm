@@ -68,12 +68,11 @@ struct PullRequestWorkspace: View {
     private var listPane: some View {
         VStack(spacing: 0) {
             VStack(spacing: 8) {
+                DockSearchField(placeholder: "Search pull requests", text: $center.query)
                 GitHubBrowseControls(
                     kind: .pullRequest, client: center.api.client, repositories: center.repositories,
                     options: $center.browsing, refresh: { refreshID += 1 }, onCreated: { item in openItem(item) },
                     isLoading: center.isRefreshing)
-                DockSearchField(placeholder: "Search pull requests", text: $center.query)
-
                 PullRequestFilterPicker(selection: $center.filter)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

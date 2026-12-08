@@ -5,7 +5,7 @@ import Foundation
 protocol GatewaySSHConnecting: AnyObject {
     var isRunning: Bool { get }
     func connect(_ settings: GatewayConnectionSettings) async throws -> (URL, String)
-    func close()
+    func close(stopRemoteBackend: Bool)
     func closeAndWait() async throws
 }
 
@@ -27,6 +27,7 @@ final class GatewaySSHBridge: GatewaySSHConnecting {
     func connect(_ settings: GatewayConnectionSettings) async throws -> (URL, String) {
         if process != nil { throw GatewayConnectionError.unavailable("SSH connection is already starting.") }
         let settings = try settings.validated()
+        try Task.checkCancellation()
         guard let script = Bundle.herm.url(forResource: "HermesSSHBridge", withExtension: "mjs") else {
             throw GatewayConnectionError.unavailable("Herm's SSH helper is missing. Reinstall Herm.")
         }
@@ -146,14 +147,17 @@ final class GatewaySSHBridge: GatewaySSHConnecting {
         continuation?.resume(with: result)
     }
 
-    func close() {
+    func close(stopRemoteBackend: Bool = false) {
         finish(.failure(HermesGateway.GatewayError.disconnected))
+        // EOF releases the tunnel. Stopping the remote backend must be explicit.
+        if stopRemoteBackend, isRunning {
+            try? input?.write(contentsOf: Data("{\"id\":2,\"command\":\"close\"}\n".utf8))
+        }
         try? input?.close()
         input = nil
         guard let process else { return }
         self.process = nil
         retiringProcess = process
-        // EOF asks the helper to verify and stop only its owned remote backend.
         Task {
             try? await Task.sleep(for: .seconds(20))
             if process.isRunning { process.terminate() }
@@ -161,10 +165,10 @@ final class GatewaySSHBridge: GatewaySSHConnecting {
     }
 
     func closeAndWait() async throws {
-        close()
+        close(stopRemoteBackend: false)
         guard let retiringProcess else { return }
-        // Both helpers would use the same saved ownership ID. Let the old
-        // helper finish cleanup before a replacement can reuse that ID.
+        // Let the old helper release its SSH control connection before the
+        // replacement opens a tunnel to the same owned backend.
         let deadline = ContinuousClock.now + .seconds(24)
         while retiringProcess.isRunning, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))

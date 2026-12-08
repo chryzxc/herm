@@ -36,11 +36,9 @@ struct HermFaceTests {
 
     @Test func genesAreSeededPerProfile() {
         #expect(HermFaceGenes(id: "nexus") == HermFaceGenes(id: " Nexus "))
-        let roster = Set(
-            (0..<40).map { "\(HermFaceGenes(id: "bot-\($0)").body)\(HermFaceGenes(id: "bot-\($0)").eyes)" })
-        #expect(roster.count > 8)
-        for i in 0..<40 {
-            let genes = HermFaceGenes(id: "bot-\(i)")
+        let roster = (0..<80).map { HermFaceGenes(id: "bot-\($0)") }
+        #expect(Set(roster.map(\.body)) == Set(HermFaceGenes.silhouettes))
+        for genes in roster {
             #expect(abs(genes.tilt) <= 7)
             #expect(HermFaceGenes.palettes.indices.contains(genes.palette))
         }
@@ -82,9 +80,11 @@ struct HermFaceTests {
         #expect(abs(tile.minY - 9) < 0.01 && abs(tile.maxY - 70) < 0.01)
         let mouth = HermFacePath.parse("M-7 3 Q0 -7 7 3").boundingRect
         #expect(abs(mouth.minX + 7) < 0.01 && mouth.minY < 3)
-        for body in HermFaceGenes.Body.allCases {
-            let box = HermFacePath.bodies[body]!.boundingRect
+        for body in HermFaceGenes.silhouettes {
+            let outline = HermFacePath.bodies[body]!
+            let box = outline.boundingRect
             #expect(box.minX >= 5 && box.maxX <= 95 && box.minY >= 4 && box.maxY <= 95)
+            #expect(outline.contains(CGPoint(x: 50, y: 49)))
         }
     }
 }

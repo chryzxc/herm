@@ -12,19 +12,23 @@ struct EdgeIslandRail: View {
     var wakeStatus: EdgeWakeIndicator.Status?
     /// A reminder due within the hour, counting down beside the primary mark.
     var countdown: VoiceTimer?
+    var botAvatars: [String: BotAvatarSource] = [:]
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 0) {
                 // Extras (finished/blocked) left, the primary status right.
-                EdgeNotchStatusIndicator(activity: activity, style: displayStyle, axis: .horizontal, part: .badges)
-                    .dockPadding(.leading, EdgeNotchState.islandBadgeInset)
-                    .frame(width: ears.left, height: height)
+                EdgeNotchStatusIndicator(
+                    activity: activity, style: displayStyle, axis: .horizontal, part: .badges, botAvatars: botAvatars
+                )
+                .dockPadding(.leading, EdgeNotchState.islandBadgeInset)
+                .frame(width: ears.left, height: height)
                 Color.clear.frame(width: notchWidth, height: height)
                 HStack(spacing: 0) {
                     EdgeNotchStatusIndicator(
-                        activity: activity, style: displayStyle, axis: .horizontal, part: .primary
+                        activity: activity, style: displayStyle, axis: .horizontal, part: .primary,
+                        botAvatars: botAvatars
                     )
                     .frame(maxWidth: .infinity)
                     if let countdown {
@@ -87,7 +91,7 @@ struct EdgeIslandStatusStrip: View {
     struct CrewMember: Identifiable {
         let task: EdgeNotchTask
         let bot: BotSummary
-        var id: String { bot.id }
+        var id: String { task.botPresentationID }
     }
 
     /// One face per working Bot, in task order, so a Bot running two sessions shows once.
@@ -95,7 +99,7 @@ struct EdgeIslandStatusStrip: View {
         var seen = Set<String>()
         return tasks.compactMap { task in
             guard task.isStatusCurrent, task.phase == .working, let bot = task.bot(in: bots),
-                seen.insert(bot.id).inserted
+                seen.insert(task.botPresentationID).inserted
             else { return nil }
             return CrewMember(task: task, bot: bot)
         }
@@ -128,7 +132,8 @@ struct EdgeIslandStatusStrip: View {
             HStack(spacing: 8) {
                 if crew.isEmpty {
                     EdgeNotchStatusIndicator(
-                        activity: state.railActivity, style: displayStyle, axis: .horizontal, part: .primary)
+                        activity: state.railActivity, style: displayStyle, axis: .horizontal, part: .primary,
+                        botAvatars: state.railBotAvatars)
                 } else {
                     crewStack(crew)
                 }
@@ -144,7 +149,11 @@ struct EdgeIslandStatusStrip: View {
                         Button {
                             openTask(task)
                         } label: {
-                            title.contentShape(Rectangle())
+                            HStack(spacing: 4) {
+                                title
+                                if let name = task.gatewayName { GatewaySessionPill(name: name) }
+                            }
+                            .contentShape(Rectangle())
                         }
                     } else {
                         title.dockFont(.control)
@@ -189,7 +198,9 @@ struct EdgeIslandStatusStrip: View {
                     openTask(member.task)
                 } label: {
                     BotAvatarView(
-                        bot: member.bot, imageData: state.avatarImages[member.bot.id], size: Self.avatarSize,
+                        bot: member.bot,
+                        imageData: member.task.avatar(in: state.bots, images: state.avatarImages)?.imageData,
+                        size: Self.avatarSize,
                         orbits: true, live: true)
                 }
                 .help("\(member.bot.name) · \(member.task.title)")

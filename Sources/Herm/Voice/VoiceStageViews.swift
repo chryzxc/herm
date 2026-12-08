@@ -57,6 +57,8 @@ struct VoiceMuteControls: View {
                 tint: model.isVoiceMicMuted ? .dockWarning : nil)
         }
         .buttonStyle(.dockSecondary)
+        .dockToggleIndicator(model.isVoiceMicMuted, ink: .dockWarning)
+        .accessibilityValue(model.isVoiceMicMuted ? "Muted" : "Unmuted")
         Button(action: model.toggleVoiceReplies) {
             VoiceControlLabel(
                 title: model.voiceRepliesEnabled ? "Mute replies" : "Speak replies",
@@ -64,6 +66,8 @@ struct VoiceMuteControls: View {
                 tint: model.voiceRepliesEnabled ? nil : .dockWarning)
         }
         .buttonStyle(.dockSecondary)
+        .dockToggleIndicator(!model.voiceRepliesEnabled, ink: .dockWarning)
+        .accessibilityValue(model.voiceRepliesEnabled ? "Unmuted" : "Muted")
     }
 }
 

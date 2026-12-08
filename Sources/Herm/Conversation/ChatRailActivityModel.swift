@@ -82,23 +82,41 @@ struct ChatRailButton: View {
 
     var body: some View {
         DockRailButton(title: "Chats", icon: .chatsCircle, isSelected: isSelected, style: style, action: action)
+            .modifier(
+                RailStatusBadge(
+                    title: "Chats", summary: chatActivity.summary,
+                    state: chatActivity.isWorking ? .running : nil, unreadCount: chatActivity.unreadCount, style: style)
+            )
+    }
+}
+
+/// Keeps the badge out of the navigation button's layout and hit target.
+struct RailStatusBadge: ViewModifier {
+    let title: String
+    let summary: String
+    let state: DockActivityState?
+    let unreadCount: Int
+    let style: DockThemePalette
+
+    func body(content: Content) -> some View {
+        content
             .overlay(alignment: .topTrailing) {
-                if chatActivity.isWorking || chatActivity.unreadCount > 0 { badge }
+                if state != nil || unreadCount > 0 { badge }
             }
-            .help(chatActivity.summary.isEmpty ? "Chats" : "Chats, \(chatActivity.summary)")
-            .accessibilityValue(chatActivity.summary)
+            .help(summary.isEmpty ? title : "\(title), \(summary)")
+            .accessibilityValue(summary)
     }
 
     private var badge: some View {
         HStack(spacing: 2) {
-            if chatActivity.isWorking {
-                DockActivityIndicator(state: .running, role: .compact)
+            if let state {
+                DockActivityIndicator(state: state, role: .compact)
                     .dockPadding(.horizontal, 3)
                     .frame(minWidth: 14, minHeight: 14)
                     .background(Capsule().fill(style.sidebarBackground))
                     .overlay(Capsule().strokeBorder(style.secondaryText.opacity(0.3), lineWidth: 0.5))
             }
-            if chatActivity.unreadCount > 0 { UnreadCountPill(label: chatActivity.unreadBadgeLabel) }
+            if unreadCount > 0 { UnreadCountPill(label: unreadCount > 99 ? "99+" : "\(unreadCount)") }
         }
         .fixedSize(horizontal: true, vertical: false)
         .dockPadding(1)
@@ -106,5 +124,4 @@ struct ChatRailButton: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
-
 }

@@ -1,5 +1,10 @@
 import SwiftUI
 
+struct BotAvatarSource: Equatable {
+    let bot: BotSummary
+    let imageData: Data?
+}
+
 /// Deterministic visual identity for built-in Bot roles. Stored Hermes assets
 /// still take precedence; this only improves the local fallback avatar.
 enum BotAvatarPresentation {
@@ -88,8 +93,9 @@ struct BotAvatarView: View {
 
     private func canvas(herm: Bool, mood: BotMood, frame: DockBotIndicatorFrame, showsToolRing: Bool) -> some View {
         DockBotOrbitCanvas(
-            id: bot.id, image: herm ? nil : imageData.flatMap(BotAvatarImages.image), size: points, mood: mood,
-            pose: frame.face(id: bot.id, busy: mood.moves, animated: animated), showsToolRing: showsToolRing)
+            id: bot.faceSeed, image: herm ? nil : imageData.flatMap(BotAvatarImages.image), size: points, mood: mood,
+            pose: frame.face(id: bot.id, busy: mood.moves, animated: animated), showsToolRing: showsToolRing,
+            accessory: bot.liveFaceAccessory)
     }
 
     @ViewBuilder private func standalone(herm: Bool, mood: BotMood, showsToolRing: Bool) -> some View {
@@ -98,7 +104,9 @@ struct BotAvatarView: View {
                 .frame(width: points, height: points)
                 .clipShape(RoundedRectangle(cornerRadius: points * 0.28, style: .continuous))
         } else {
-            BotFaceMark(id: bot.id, size: points, animated: animated, mood: mood, showsToolRing: showsToolRing)
+            BotFaceMark(
+                id: bot.faceSeed, size: points, animated: animated, mood: mood, showsToolRing: showsToolRing,
+                accessory: bot.liveFaceAccessory)
         }
     }
 
@@ -126,25 +134,24 @@ struct BotAvatarView: View {
         return match
     }
 
-    /// Recognize matte and older glossy saves before falling back to the legacy blob.
+    /// A generated PNG can outlive its profile's accessory selection.
     @MainActor static func matchesHermFace(_ data: Data, id: String) -> Bool {
         guard let stored = NSBitmapImageRep(data: data), stored.pixelsWide == 160, stored.pixelsHigh == 160 else {
             return false
         }
-        if [DockThemeID?.none, .glass].contains(where: { theme in
-            BotFaceMark.still(id: id, theme: theme, legacyIdentityHue: theme == .glass).cgImage
-                .map { matches(stored, NSBitmapImageRep(cgImage: $0)) }
-                ?? false
-        }) {
-            return true
+        func matchesRender(_ image: CGImage?) -> Bool {
+            image.map { matches(stored, NSBitmapImageRep(cgImage: $0)) } ?? false
         }
-        if let previous = BotFaceMark.still(id: id, theme: .glass, originalColors: true).cgImage,
-            matches(stored, NSBitmapImageRep(cgImage: previous))
-        {
-            return true
-        }
-        return BotFaceMark.still(id: id, legacy: true).cgImage.map { matches(stored, NSBitmapImageRep(cgImage: $0)) }
-            ?? false
+        return matchesRender(BotFaceMark.still(id: id).cgImage)
+            || matchesRender(BotFaceMark.still(id: id, design: .geometric).cgImage)
+            || matchesRender(BotFaceMark.still(id: id, design: .classic).cgImage)
+            || matchesRender(
+                BotFaceMark.still(id: id, theme: .glass, legacyIdentityHue: true, design: .classic).cgImage)
+            || matchesRender(BotFaceMark.still(id: id, theme: .glass, originalColors: true, design: .classic).cgImage)
+            || matchesRender(BotFaceMark.still(id: id, legacy: true).cgImage)
+            || HermFaceAccessory.allCases.contains { accessory in
+                accessory != .none && matchesRender(BotFaceMark.still(id: id, accessory: accessory).cgImage)
+            }
     }
 
     private static func matches(_ stored: NSBitmapImageRep, _ fresh: NSBitmapImageRep) -> Bool {
@@ -247,7 +254,7 @@ struct BotWorkingAvatarView: View {
     @State private var showsActivity = false
 
     private var moves: Bool {
-        hostVisible && !hostResizing && DockMotion.isEnabled(reduceMotion: reduceMotion)
+        hostVisible && !hostResizing && !reduceMotion
     }
 
     var body: some View {
@@ -336,7 +343,7 @@ private struct BotMotion<Content: View>: View {
     @Environment(\.dockHostResizing) private var hostResizing
 
     var body: some View {
-        if animated && busy && hostVisible && !hostResizing && DockMotion.isEnabled(reduceMotion: reduceMotion) {
+        if animated && busy && hostVisible && !hostResizing && !reduceMotion {
             let phase = Double(BotAvatarPresentation.seed(for: id) % 1000) / 100
             TimelineView(.dockMotion(rate: 15)) { context in
                 content(.at(context.date.timeIntervalSinceReferenceDate + phase, busy: true))
@@ -601,6 +608,7 @@ struct BotFaceMark: View {
     /// Live faces follow the app skin; previews pass the skin they show.
     var theme: DockThemeID?
     var showsToolRing = true
+    var accessory: HermFaceAccessory = .none
     @ObservedObject private var themeStore = DockThemeStore.shared
     @DockChromeTheme private var chrome
 
@@ -614,7 +622,7 @@ struct BotFaceMark: View {
                 ctx.translateBy(x: size * 0.2, y: size * 0.2)
                 Self.draw(
                     in: &ctx, id: id, size: size, mood: mood, pose: pose, theme: theme, ink: ink,
-                    showsToolRing: showsToolRing)
+                    showsToolRing: showsToolRing, accessory: accessory)
             }
             .frame(width: size * 1.4, height: size * 1.4)
         }
@@ -622,14 +630,14 @@ struct BotFaceMark: View {
     }
 
     /// The still, skin-neutral 160px PNG saved to Hermes; `matchesHermFace` recognizes it.
-    @MainActor static func png(id: String) -> Data? {
-        guard let tiff = still(id: id).nsImage?.tiffRepresentation else { return nil }
+    @MainActor static func png(id: String, accessory: HermFaceAccessory = .none) -> Data? {
+        guard let tiff = still(id: id, accessory: accessory).nsImage?.tiffRepresentation else { return nil }
         return NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
     }
 
     @MainActor static func still(
         id: String, legacy: Bool = false, theme: DockThemeID? = nil, originalColors: Bool = false,
-        legacyIdentityHue: Bool = false
+        legacyIdentityHue: Bool = false, design: HermFaceGenes.Design = .current, accessory: HermFaceAccessory = .none
     ) -> ImageRenderer<some View> {
         let renderer = ImageRenderer(
             content: Canvas { ctx, _ in
@@ -638,7 +646,8 @@ struct BotFaceMark: View {
                 } else {
                     draw(
                         in: &ctx, id: id, size: 160, mood: .idle, pose: .rest, theme: theme,
-                        originalColors: originalColors, legacyIdentityHue: legacyIdentityHue)
+                        originalColors: originalColors, legacyIdentityHue: legacyIdentityHue, accessory: accessory,
+                        design: design)
                 }
             }.frame(width: 160, height: 160))
         renderer.scale = 1

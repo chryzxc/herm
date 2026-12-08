@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// One row on the Bots page: a bot's main chat or a group room.
@@ -61,7 +62,6 @@ struct BotChatsPage: View, Equatable {
     @Binding var openRoomID: String
     @Binding var isCreatingBot: Bool
     @Binding var isCollapsed: Bool
-    let onShowSessions: () -> Void
     let onOpen: (BotSummary) -> Void
     @ObservedObject var sessionPanes: SessionPaneStore
     @ObservedObject var folders: BotFolderStore
@@ -75,6 +75,15 @@ struct BotChatsPage: View, Equatable {
     @State private var query = ""
     @State private var collapsedGatewayIDs: Set<String> = []
     @State private var isShowingNewGroupChat = false
+    @State private var editingProfile: BotChatProfileTarget?
+    @State private var pendingBotDeletion: BotChatProfileTarget?
+    @State private var botDeletionError: String?
+    @State private var faceReplacement:
+        (source: GatewayBotListSource, client: HermesRPCClientProtocol, includeAccessories: Bool)?
+    @State private var includesFaceAccessories = true
+    @State private var isGeneratingFaces = false
+    @State private var faceGenerationResult: String?
+    @State private var isGatewayConnected = true
     @State private var hoveredBotID: String?
     @State private var hoveredFolderID: String?
     /// The folder header (by id) or "loose" area a drag is over.
@@ -141,16 +150,14 @@ struct BotChatsPage: View, Equatable {
             .dockPadding(.leading, usesWindowChrome ? DockWindowChrome.sidebarToggleLeading : 6)
             .dockPadding(.trailing, 8)
             .frame(height: usesWindowChrome ? DockWindowChrome.titleRowHeight : 44)
-            DockChatsScopeSwitch(showsBots: true, onShowSessions: onShowSessions, onShowBots: {})
-                .dockPadding(.horizontal, 12)
-                .dockPadding(.top, 8)
             if let gatewayPicker {
                 GatewaySidebarScopeBar(picker: gatewayPicker, style: style)
-                    .dockPadding(.top, 4)
+                    .dockPadding(.top, 8)
             }
             HStack(spacing: 6) {
                 searchField
                 addMenu
+                sidebarMenu
             }
             .dockPadding(.horizontal, 12)
             .dockPadding(.top, 14)
@@ -166,6 +173,49 @@ struct BotChatsPage: View, Equatable {
                 peerGateways: groupPeerGateways, onCreated: openRoom
             )
             .id(ObjectIdentifier(groups))
+        }
+        .dockSheet(item: $editingProfile) { target in
+            BotProfileEditorSheet(model: target.source.bots, bot: target.bot) {
+                Task {
+                    await target.source.bots.refreshNow(force: true)
+                    await target.source.bots.loadAvatars()
+                    await target.source.bots.loadRuntimeConfigs(force: true)
+                }
+            }
+        }
+        .onChange(of: visibleProfileClients) {
+            if let editingProfile, !owns(editingProfile) { self.editingProfile = nil }
+        }
+        .confirmationDialog(
+            "Delete Bot?",
+            isPresented: Binding(get: { pendingBotDeletion != nil }, set: { if !$0 { pendingBotDeletion = nil } }),
+            presenting: pendingBotDeletion
+        ) { target in
+            Button("Delete \(target.bot.name)", role: .destructive) {
+                pendingBotDeletion = nil
+                Task { await deleteBot(target) }
+            }
+            Button("Cancel", role: .cancel) { pendingBotDeletion = nil }
+        } message: { target in
+            Text(
+                "Permanently delete \(target.bot.name) (@\(target.bot.id)) on \(target.source.name)"
+                    + " and all its settings, credentials, memories, sessions, skills, and routines?"
+                    + " This also stops its running gateway and affects any active sessions for this Bot."
+                    + " This cannot be undone."
+            )
+        }
+        .alert(
+            "Bot Deletion Needs Attention",
+            isPresented: Binding(get: { botDeletionError != nil }, set: { if !$0 { botDeletionError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(botDeletionError ?? "")
+        }
+        .onReceive(activeGateway?.connectionChanges ?? Just(true).eraseToAnyPublisher()) { isGatewayConnected = $0 }
+        .task(id: hostVisible && isGatewayConnected ? activeGateway?.profileClient.map(ObjectIdentifier.init) : nil) {
+            guard hostVisible, isGatewayConnected, activeGateway?.profileClient != nil else { return }
+            await bots.loadBotDeletionCapability()
         }
         .task(id: hostVisible ? ObjectIdentifier(groups) : nil) {
             // ponytail: 15s room-list poll for unread dots and previews; Hermes has no room push events.
@@ -205,6 +255,36 @@ struct BotChatsPage: View, Equatable {
         .onChange(of: bots.bots, initial: true) { _, roster in folders.sync(roster, model: bots) }
     }
 
+    private var displayedGateways: [GatewayBotListSource] {
+        [activeGateway].compactMap { $0 } + peerGateways
+    }
+
+    private var visibleProfileClients: [ObjectIdentifier?] {
+        displayedGateways.map { $0.profileClient.map(ObjectIdentifier.init) }
+    }
+
+    private func owns(_ target: BotChatProfileTarget) -> Bool {
+        displayedGateways.contains(where: target.isOwned(by:))
+    }
+
+    private func editProfile(_ target: BotChatProfileTarget) {
+        guard owns(target), target.source.bots.botsByID[target.bot.id] != nil else { return }
+        editingProfile = target
+    }
+
+    private func deleteBot(_ target: BotChatProfileTarget) async {
+        let owner = target.source.bots
+        guard owns(target), let bot = owner.botsByID[target.bot.id], owner.canDeleteBot(bot) else {
+            botDeletionError = "Deletion is no longer available for this Bot on \(target.source.name)."
+            return
+        }
+        if !(await owner.deleteBot(bot)) {
+            botDeletionError = owner.botDeletionError ?? "The Bot could not be deleted."
+        } else if owner.inventory.availability == .stale {
+            botDeletionError = owner.inventory.diagnostic
+        }
+    }
+
     /// New Bot opens in the chat area; a group chat keeps its modal.
     private var addMenu: some View {
         DockMenu {
@@ -226,6 +306,75 @@ struct BotChatsPage: View, Equatable {
         .accessibilityLabel("New bot, group chat or folder")
     }
 
+    private var sidebarMenu: some View {
+        DockMenu {
+            DockMenu("Generate Herm Faces", icon: .smiley) {
+                if let source = activeGateway, let client = source.profileClient {
+                    DockMenuSection(source.name) {
+                        Toggle("Include Accessories", isOn: $includesFaceAccessories)
+                            .dockMenuKeepOpen()
+                        Divider()
+                        Button("Fill Missing", icon: .userCirclePlus) {
+                            generateFaces(
+                                on: source, client: client, all: false, includeAccessories: includesFaceAccessories)
+                        }
+                        .disabled(!bots.bots.contains { !$0.hasAvatar && !$0.hasCustomAvatar })
+                        Button("Regenerate All…", icon: .arrowsClockwise) {
+                            faceReplacement = (source, client, includesFaceAccessories)
+                        }
+                    }
+                }
+            }
+            .disabled(activeGateway?.profileClient == nil || bots.bots.isEmpty)
+        } label: {
+            DockIconButtonLabel(icon: .dotsThreeVertical, isBusy: isGeneratingFaces, size: 28, style: style)
+        }
+        .fixedSize()
+        .disabled(isGeneratingFaces)
+        .help("More Bots actions")
+        .accessibilityLabel("More Bots actions")
+        .confirmationDialog(
+            "Regenerate all Herm faces?",
+            isPresented: Binding(get: { faceReplacement != nil }, set: { if !$0 { faceReplacement = nil } }),
+            presenting: faceReplacement
+        ) { target in
+            Button("Regenerate All", role: .destructive) {
+                generateFaces(
+                    on: target.source, client: target.client, all: true, includeAccessories: target.includeAccessories)
+            }
+            Button("Cancel", role: .cancel) { faceReplacement = nil }
+        } message: { target in
+            let message = "Replace all bot avatars on \(target.source.name) with Herm faces, including uploaded images?"
+            Text(target.includeAccessories ? message + " Bots without a saved choice will get an accessory." : message)
+        }
+        .alert(
+            "Generate Herm Faces",
+            isPresented: Binding(
+                get: { faceGenerationResult != nil }, set: { if !$0 { faceGenerationResult = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(faceGenerationResult ?? "")
+        }
+    }
+
+    private func generateFaces(
+        on source: GatewayBotListSource, client: HermesRPCClientProtocol, all: Bool, includeAccessories: Bool
+    ) {
+        guard !isGeneratingFaces else { return }
+        guard activeGateway == source, source.profileClient === client else {
+            faceGenerationResult = "Herm face generation is no longer available on \(source.name)."
+            return
+        }
+        isGeneratingFaces = true
+        Task {
+            let result = HermesDiagnosticsService.safeSummary(
+                await source.bots.populateAvatars(all: all, includeAccessories: includeAccessories))
+            faceGenerationResult = "\(source.name) · \(result)"
+            isGeneratingFaces = false
+        }
+    }
+
     @ViewBuilder
     private var botList: some View {
         if visibleBots.isEmpty && groups.rooms.isEmpty && peerGateways.isEmpty {
@@ -236,7 +385,7 @@ struct BotChatsPage: View, Equatable {
                     Text("No Bots")
                         .dockFont(.body, weight: .semibold)
                         .foregroundStyle(style.primaryText)
-                    Text(bots.canCreateBots ? "Create one with the + button." : "Create one in Settings › Bots.")
+                    Text(bots.canCreateBots ? "Create one with the + button." : bots.inventory.diagnostic)
                         .dockFont(.body)
                         .foregroundStyle(style.metadataText)
                 }
@@ -282,6 +431,7 @@ struct BotChatsPage: View, Equatable {
                         GatewayBotSection(
                             source: gateway, bots: gateway.bots, folders: gateway.bots.folders,
                             query: query, style: style, onOpen: { onOpenPeer(gateway, $0) },
+                            onEditProfile: editProfile, onDeleteBot: { pendingBotDeletion = $0 },
                             isExpanded: gatewayExpansion(gateway.id))
                     }
                 }
@@ -621,40 +771,107 @@ struct BotChatsPage: View, Equatable {
 
     /// A tap gesture, not a Button: a Button's mouse tracking swallows the split-view drag.
     private func row(_ bot: BotSummary, isSelected: Bool) -> some View {
-        BotChatSidebarRowLabel(bot: bot, avatar: bots.avatarImages[bot.id], style: style, showsUnread: !isSelected)
-            .background(
-                RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? style.selectedFill : hoveredBotID == bot.id ? style.selectedFill.opacity(0.4) : .clear)
-            )
-            .onHover { hoveredBotID = $0 ? bot.id : (hoveredBotID == bot.id ? nil : hoveredBotID) }
-            .dockTapAction { open(bot) }
-            .sessionPaneDraggable(SessionPaneDrag(bot: bot, gatewayID: gatewayID))
-            .dockContextMenu {
-                Button("Open in Split View", icon: .columnsPlusRight) {
-                    if let drag = SessionPaneDrag(bot: bot, gatewayID: gatewayID) { sessionPanes.open(drag) }
-                }
-                .disabled(isSelected || bot.chat == nil)
-                Button("Pop Out Conversation", icon: .arrowSquareOut) {
-                    if let drag = SessionPaneDrag(bot: bot, gatewayID: gatewayID) {
-                        ConversationWindowStore.shared.open(drag.destination)
-                    }
-                }
-                .disabled(bot.chat == nil)
-                BotFolderMoveMenu(itemID: BotChatsItem.bot(bot).id, folders: folders) {
-                    startRename(id: $0, name: "New Folder")
-                }
+        let menu = BotChatRowMenu(
+            source: activeGateway, bot: bot, style: style,
+            onEdit: editProfile, onDelete: { pendingBotDeletion = $0 },
+            chatActions: { chatActions(for: bot, isSelected: isSelected) })
+        return HStack(spacing: 0) {
+            BotChatSidebarRowLabel(bot: bot, avatar: bots.avatarImages[bot.id], style: style, showsUnread: !isSelected)
+                .dockTapAction { open(bot) }
+                .sessionPaneDraggable(SessionPaneDrag(bot: bot, gatewayID: gatewayID))
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(
+                    [bot.name, bot.title?.trimmingCharacters(in: .whitespacesAndNewlines)]
+                        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+                )
+                .accessibilityHint("Open the main chat")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            menu
+        }
+        .background(
+            RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
+                .fill(
+                    isSelected
+                        ? style.selectedFill : hoveredBotID == bot.id ? style.selectedFill.opacity(0.4) : .clear)
+        )
+        .onHover { hoveredBotID = $0 ? bot.id : (hoveredBotID == bot.id ? nil : hoveredBotID) }
+        .dockContextMenu { menu.actions }
+    }
+
+    @ViewBuilder private func chatActions(for bot: BotSummary, isSelected: Bool) -> some View {
+        let drag = SessionPaneDrag(bot: bot, gatewayID: gatewayID)
+        Button("Open in Split View", icon: .columnsPlusRight) {
+            if let drag { sessionPanes.open(drag) }
+        }
+        .disabled(isSelected || drag == nil)
+        Button("Pop Out Conversation", icon: .arrowSquareOut) {
+            if let drag {
+                ConversationWindowStore.shared.open(drag.destination)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { open(bot) }
-            .accessibilityLabel(
-                [bot.name, bot.title?.trimmingCharacters(in: .whitespacesAndNewlines)]
-                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-            )
-            .accessibilityHint("Open the main chat")
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
+        .disabled(drag == nil)
+        BotFolderMoveMenu(itemID: BotChatsItem.bot(bot).id, folders: folders) {
+            startRename(id: $0, name: "New Folder")
+        }
+        Divider()
+    }
+}
+
+/// Keep matching profile IDs on different gateways distinct throughout an edit or deletion.
+struct BotChatProfileTarget: Identifiable {
+    let source: GatewayBotListSource
+    let bot: BotSummary
+    let client: HermesRPCClientProtocol
+
+    var id: String { "\(source.id):\(bot.id)" }
+
+    @MainActor func isOwned(by current: GatewayBotListSource) -> Bool {
+        current.id == source.id && current.bots === source.bots && current.profileClient === client
+    }
+}
+
+struct BotChatRowMenu<ChatActions: View>: View {
+    let source: GatewayBotListSource?
+    let bot: BotSummary
+    let style: DockThemePalette
+    let onEdit: (BotChatProfileTarget) -> Void
+    let onDelete: (BotChatProfileTarget) -> Void
+    @ViewBuilder let chatActions: () -> ChatActions
+
+    private var actionLabel: String {
+        let label = "More actions for \(bot.name)"
+        return source.map { "\(label) on \($0.name)" } ?? label
+    }
+
+    @ViewBuilder var actions: some View {
+        chatActions()
+        if let source {
+            let target = source.profileClient.map { BotChatProfileTarget(source: source, bot: bot, client: $0) }
+            Button("Edit Profile…", icon: .gear) {
+                if let target { onEdit(target) }
+            }
+            .disabled(target == nil || source.bots.deletingBotID == bot.id)
+            if !bot.isDefault && bot.id.lowercased() != "default" {
+                Button("Delete Bot…", icon: .trash, role: .destructive) {
+                    if let target { onDelete(target) }
+                }
+                .disabled(target == nil || !source.bots.canDeleteBot(bot))
+            }
+        }
+    }
+
+    var body: some View {
+        DockMenu {
+            actions
+        } label: {
+            DockIconButtonLabel(
+                icon: .dotsThreeVertical, isBusy: source?.bots.deletingBotID == bot.id,
+                hasBackground: false, size: 24, style: style)
+        }
+        .fixedSize()
+        .dockPadding(.trailing, 6)
+        .help(actionLabel)
+        .accessibilityLabel(actionLabel)
     }
 }
 
@@ -695,7 +912,7 @@ struct BotChatSidebarRowLabel: View {
                             .fixedSize()
                     }
                 }
-                Text(bot.chat?.preview ?? "No messages yet")
+                Text(BotRosterPresentation.chatPreview(bot.chat?.preview))
                     .dockFont(.body)
                     .foregroundStyle(style.metadataText)
                     .lineLimit(1)

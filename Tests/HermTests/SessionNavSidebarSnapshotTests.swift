@@ -6,6 +6,38 @@ import Testing
 
 @MainActor
 struct SessionNavSidebarSnapshotTests {
+    @Test func kanbanWorkersAreExcludedFromChatNavigationAndUnreadInventory() {
+        let model = DockModel(loadArchives: false)
+        defer { model.shutdown() }
+        let control = ControlCenterModel()
+        let worker = session("worker", source: "kanban")
+        let scannedWorker = session("scanned-worker", profileID: "forge", source: "Kanban")
+        let chat = session("chat", preview: "Kanban task t_123")
+        let runtime = SessionSummary(
+            id: "runtime-worker", title: "Worker", state: "running", preview: nil,
+            profileID: "forge", storedSessionID: scannedWorker.id)
+        let project = ProjectSummary(
+            id: "repo", name: "/repo", repoCount: 1, sessionCount: 2, sessionIDs: [worker.id, chat.id],
+            preview: nil, isActive: false,
+            previewSessions: [.init(id: worker.id, title: "Worker", state: "done", preview: nil)])
+        var inputs = SessionNavSidebarSnapshot.inputs(model: model, control: control)
+        inputs.sessions = [worker, chat]
+        inputs.sessionProjectionState = .ready(inputs.sessions)
+        inputs.pinnedSessions = [worker, chat]
+        inputs.allBotSessionsState = .ready([scannedWorker])
+        inputs.resolvedAllProfilePins = [worker, chat]
+        inputs.activeSessions = [runtime]
+        inputs.projects = [project]
+
+        let snapshot = SessionNavSidebarSnapshot(inputs: inputs)
+        #expect(snapshot.conversations.map(\.id) == [chat.id])
+        #expect(snapshot.linkedProjectGroups.first?.sessions.map(\.id) == [chat.id])
+        #expect(snapshot.allBotConversations.map(\.id) == [chat.id])
+        #expect(snapshot.scopedPinPresentation.sessions.map(\.id) == [chat.id])
+        #expect(snapshot.allProfilePinPresentation.sessions.map(\.id) == [chat.id])
+        #expect(Set(snapshot.unreadInventory.rows.map(\.id)) == [chat.id])
+    }
+
     @Test func statusSnapshotUpdatesWhenTheLastReplyIsSeen() async throws {
         let suite = "herm.test.sidebar-seen.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

@@ -59,15 +59,24 @@ struct GitHubBrowseControls: View {
     @State private var editing = false
     @State private var filters = false
     @State private var draft = GitHubBrowseOptions()
+
+    private var scopeTitle: String {
+        if !options.repository.isEmpty { return options.repository }
+        return kind == .issue ? "Your work" : "My work"
+    }
+
     var body: some View {
-        HStack(spacing: 6) {
-            DockMenu {
-                Button(kind == .issue ? "Your work and projects" : "My work") {
+        HStack(spacing: 4) {
+            DockMenu(outlined: true) {
+                DockMenuCheckRow(
+                    title: kind == .issue ? "Your work and projects" : "My work",
+                    isSelected: options.repository.isEmpty
+                ) {
                     options.repository = ""
                     refresh()
                 }
                 ForEach(repositories) { repo in
-                    Button(repo.id) {
+                    DockMenuCheckRow(title: repo.id, isSelected: options.repository == repo.id) {
                         options.repository = repo.id
                         refresh()
                     }
@@ -78,40 +87,30 @@ struct GitHubBrowseControls: View {
                     filters = true
                 }
             } label: {
-                HStack(spacing: 4) {
-                    DockIcon(.caretUpDown, size: 11, color: .dockSecondaryText)
-                    if !options.repository.isEmpty { Text(options.repository).lineLimit(1) }
+                menuLabel(scopeTitle, truncation: .middle)
+            }
+            .help("Repository scope: \(scopeTitle)")
+            .accessibilityLabel("Repository scope")
+            .accessibilityValue(scopeTitle)
+
+            DockMenu(outlined: true) {
+                DockMenuChoices(selection: $options.state) {
+                    ForEach(GitHubBrowseState.allCases) { state in
+                        DockMenuOption(state.rawValue, value: state)
+                    }
                 }
+            } label: {
+                menuLabel(options.state.rawValue)
             }
-            .help("Repository")
-            .accessibilityLabel(options.repository.isEmpty ? "Repository: all" : "Repository: \(options.repository)")
-            HStack(spacing: 4) {
-                DockOptionPicker(
-                    selection: $options.state, options: GitHubBrowseState.allCases.map { ($0, $0.rawValue) }
-                )
-                .accessibilityLabel("State")
-                .disabled(isLoading)
-                .onChange(of: options.state) { _, _ in refresh() }
-                DockLoadingIndicator().controlSize(.mini)
-                    .frame(width: 14, height: 14)
-                    .opacity(isLoading ? 1 : 0)
-                    .accessibilityLabel(
-                        "Loading \(options.state.rawValue.lowercased()) \(kind == .issue ? "issues" : "pull requests")"
-                    )
-                    .accessibilityHidden(!isLoading)
-            }
-            Spacer(minLength: 0)
-            Button(action: refresh) {
-                DockIcon(.arrowClockwise, size: 14, color: Color.dockSecondaryText)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        DockThemeShape(cornerRadius: DockLayout.controlRadius - 1).dockSurfaceFill(
-                            Color.dockControlSurface.opacity(0.6)))
-            }
-            .buttonStyle(.dockHover)
+            .fixedSize()
+            .layoutPriority(1)
+            .help("Filter by state")
+            .accessibilityLabel("State")
+            .accessibilityValue(options.state.rawValue)
             .disabled(isLoading)
-            .help("Refresh")
-            .accessibilityLabel("Refresh \(kind == .issue ? "issues" : "pull requests")")
+            .onChange(of: options.state) { _, _ in refresh() }
+
+            Spacer(minLength: 0)
             DockMenu {
                 DockMenuSection("Sort by") {
                     ForEach(GitHubBrowseSort.allCases) { sort in
@@ -121,16 +120,22 @@ struct GitHubBrowseControls: View {
                     }
                 }
             } label: {
-                DockIcon(.sliders, size: 14, color: Color.dockSecondaryText)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        DockThemeShape(cornerRadius: DockLayout.controlRadius - 1).dockSurfaceFill(
-                            Color.dockControlSurface.opacity(0.6)))
+                DockIconButtonLabel(icon: .sliders, hasBackground: false)
             }
+            .fixedSize()
             .help("Sort")
             .accessibilityLabel("Sort")
-            Button("New") { editing = true }.buttonStyle(.dockCompact).help(
-                kind == .issue ? "Create issue" : "Create draft pull request")
+            .accessibilityValue(options.sort.rawValue)
+            DockIconButton(
+                icon: .arrowClockwise, label: kind == .issue ? "Refresh issues" : "Refresh pull requests",
+                isBusy: isLoading, hasBackground: false, style: DockThemePalette(theme: DockThemeRuntime.current),
+                action: refresh
+            )
+            .fixedSize()
+            Button("New") { editing = true }
+                .buttonStyle(.dockSecondary)
+                .fixedSize()
+                .help(kind == .issue ? "Create issue" : "Create draft pull request")
         }.dockFont(.body)
             .dockSheet(isPresented: $editing) {
                 GitHubItemEditor(
@@ -156,5 +161,12 @@ struct GitHubBrowseControls: View {
                         !draft.repository.isEmpty && GitHubReferenceParser.repository(draft.repository) == nil)
                 }
             }
+    }
+
+    private func menuLabel(_ title: String, truncation: Text.TruncationMode = .tail) -> some View {
+        HStack(spacing: 5) {
+            Text(title).lineLimit(1).truncationMode(truncation)
+            DockIcon(.caretDown, size: 9, color: .dockMetadataText)
+        }
     }
 }

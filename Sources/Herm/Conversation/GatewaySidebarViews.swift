@@ -5,13 +5,16 @@ struct GatewaySidebarScopeBar: View {
     let style: DockThemePalette
 
     var body: some View {
+        let hasFilter = picker.selection != nil
         HStack(spacing: DockSpacing.tight) {
-            picker
-            if picker.selection != nil {
-                DockIconButton(icon: .x, label: "Clear gateway filter", hasBackground: false, style: style) {
-                    picker.selection = nil
-                }
+            picker.sidebarTrigger
+            DockIconButton(icon: .x, label: "Clear gateway filter", hasBackground: false, style: style) {
+                picker.selection = nil
             }
+            .opacity(hasFilter ? 1 : 0)
+            .disabled(!hasFilter)
+            .allowsHitTesting(hasFilter)
+            .accessibilityHidden(!hasFilter)
             Spacer(minLength: 4)
         }
         .dockPadding(.horizontal, 12)
@@ -44,17 +47,22 @@ struct GatewaySidebarBotRoster<Content: View>: View {
 
 struct GatewaySessionPill: View {
     let name: String
-    let isLocal: Bool
+    var isLocal: Bool? = nil
 
     var body: some View {
         HStack(spacing: 4) {
-            DockIcon(isLocal ? .desktop : .globe, size: 11, color: .dockSecondaryText)
+            if let isLocal {
+                DockIcon(isLocal ? .desktop : .globe, size: 11, color: .dockSecondaryText)
+                    .accessibilityHidden(true)
+            }
             Text(name).lineLimit(1)
         }
         .dockFont(.metadata, weight: .medium)
         .foregroundStyle(Color.dockSecondaryText)
-        .frame(maxWidth: 108)
+        .frame(maxWidth: isLocal == nil ? 74 : 108)
         .fixedSize(horizontal: true, vertical: false)
+        .dockPadding(.horizontal, isLocal == nil ? 2 : 0)
+        .dockPadding(.vertical, isLocal == nil ? 1 : 0)
         .dockPill(compact: true)
         .help(name)
         .accessibilityLabel("Gateway: \(name)")
@@ -221,10 +229,14 @@ struct GatewaySidebarRows: View {
             ? (attention?.status == .needsApproval
                 ? .warning
                 : attention?.status == .needsClarification ? .clarification : nil) : nil
-        let status = SidebarSessionStatusResolver.resolve(
-            session: session, summary: nil, activeSessionID: isActive ? session.id : nil,
-            activeStatus: isActive ? activeStatus : nil, attention: owningStatus, seenAt: nil, isProfileBaselined: false
-        )
+        let status =
+            gateway.reachability == .connected
+            ? SidebarSessionStatusResolver.resolve(
+                session: session, summary: nil, activeSessionID: isActive ? session.id : nil,
+                activeStatus: isActive ? activeStatus : nil, attention: owningStatus,
+                seenAt: model.sidebarSessionSeenStore.seenAt(profileID: session.profileID, sessionID: session.id),
+                isProfileBaselined: false
+            ) : .none
         let owner =
             profileScope.profileID == nil
             ? SidebarAgentGrouping.ownerBot(session, scopeProfileID: nil, bots: bots.bots) : nil
@@ -232,7 +244,10 @@ struct GatewaySidebarRows: View {
             session: session, selectedSessionID: selected ? session.id : nil, sessionStatus: status,
             style: style, repositoryName: gateway.projectName(for: session), isPinned: session.isPinned,
             isActive: isActive, isDeleting: false, isUpdatingVisibility: false, isRenaming: renamingID == session.id,
-            onSelect: { onOpen(gateway, $0) }, onTogglePin: gateway.togglePin,
+            onSelect: {
+                gateway.markRead([$0])
+                onOpen(gateway, $0)
+            }, onTogglePin: gateway.togglePin,
             onRename: gateway.rename, isPinning: pinningID == session.id,
             ownerBot: owner, ownerAvatar: owner.flatMap { bots.avatarImages[$0.id] },
             isShownInPane: detachedIDs.contains(

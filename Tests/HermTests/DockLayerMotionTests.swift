@@ -99,17 +99,17 @@ struct DockLayerMotionTests {
         }
     }
 
-    @Test func botToolRingMovesInTheRailAndConversationWithoutChangingAvatarSize() async throws {
+    @Test func botMotionSurvivesEInkWithoutChangingAvatarSize() async throws {
         _ = DockThemeStore.shared
         let previous = DockThemeRuntime.current
-        DockThemeRuntime.current = .glass
+        DockThemeRuntime.current = .eInk
         defer { DockThemeRuntime.current = previous }
         let bot = BotSummary(
             id: "nexus", name: "Nexus", title: nil, description: nil, model: nil,
             isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: false, isDefault: false)
         let railSize = DockBotRailMetrics.avatarSize
-        func root(visible: Bool) -> some View {
+        func root(visible: Bool, resizing: Bool = false) -> some View {
             VStack(spacing: 8) {
                 BotAvatarView(
                     bot: bot, imageData: nil, size: railSize, animated: false, animatesToolRing: true, mood: .tool)
@@ -119,10 +119,14 @@ struct DockLayerMotionTests {
             }
             .fixedSize()
             .environment(\.dockHostVisible, visible)
+            .environment(\.dockHostResizing, resizing)
         }
         func rings(in view: NSView) -> [DockLayerMotionView] {
             if let motion = view as? DockLayerMotionView, case .botToolRing = motion.spec?.kind { return [motion] }
             return view.subviews.flatMap { rings(in: $0) }
+        }
+        func workingAvatar(in view: NSView) -> BotNotchFaceMotion.Host? {
+            view as? BotNotchFaceMotion.Host ?? view.subviews.lazy.compactMap { workingAvatar(in: $0) }.first
         }
         let host = NSHostingView(rootView: root(visible: true))
         let window = NSWindow(
@@ -130,14 +134,16 @@ struct DockLayerMotionTests {
             defer: false)
         window.contentView = host
         defer { window.contentView = nil }
-        for visible in [true, false, true] {
-            host.rootView = root(visible: visible)
+        for (visible, resizing) in [(true, false), (false, false), (true, true), (true, false)] {
+            host.rootView = root(visible: visible, resizing: resizing)
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(30))
             #expect(host.fittingSize == CGSize(width: 40, height: railSize * 2 + 40 + 16))
             let marks = rings(in: host)
             try #require(marks.count == 2)
-            let shouldAnimate = visible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            let shouldAnimate = visible && !resizing && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            let layer = try #require(workingAvatar(in: host)?.face.layer)
+            #expect((layer.animation(forKey: "bot.statusMotion") != nil) == shouldAnimate)
             for mark in marks {
                 let orbit = try #require(mark.layer?.sublayers?.first)
                 #expect(orbit.sublayers?.count == 2)

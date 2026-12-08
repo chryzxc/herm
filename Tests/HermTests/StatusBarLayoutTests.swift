@@ -103,6 +103,29 @@ struct StatusBarLayoutTests {
         #expect(status.events.map(\.kind) == [.finished])
     }
 
+    @Test func livePeerStaysVisibleWhenThePrimaryGoesOffline() throws {
+        let domain = "StatusBarPeerTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let preferences = StatusBarPreferences(defaults: defaults)
+        preferences.isEnabled = true
+        let status = WorkspaceStatusModel(preferences: preferences)
+        let edge = EdgeNotchState()
+        let model = DockModel()
+        let control = ControlCenterModel(capabilities: [])
+        let pullRequests = PullRequestCenterModel()
+        var remote = task("peer-run", .working)
+        remote.gatewayID = "peer"
+        edge.hasSecondaryConnection = true
+        edge.tasks = [remote]
+        status.attach(edge: edge, model: model, control: control, pullRequests: pullRequests)
+        model.status = .offline
+        #expect(!status.layout.isStale)
+        #expect(status.layout.summary.running == [remote])
+        edge.hasSecondaryConnection = false
+        #expect(status.layout.isStale)
+    }
+
     @Test func unchangedActivityDoesNotRepublishTheStaleTimestamp() throws {
         let domain = "StatusBarPublications.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: domain))
