@@ -217,6 +217,14 @@ struct BotServiceTests {
         #expect(client.methods.filter { $0 == "profiles.set_asset" }.count == 2)
     }
 
+    @Test func savedTintedAccessoryStillDrawsLive() throws {
+        let id = "nexus"
+        let image = try #require(BotFaceMark.still(id: id, design: .tinted, accessory: .beret).cgImage)
+        let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        #expect(png != BotFaceMark.png(id: id, accessory: .beret))
+        #expect(BotAvatarView.matchesHermFace(png, id: id))
+    }
+
     @Test(arguments: [true, false])
     func generatedPNGsHonorAccessoryOption(includeAccessories: Bool) async throws {
         let client = BotFixtureClient(result: [
@@ -1089,6 +1097,19 @@ struct BotServiceTests {
         if accessory != .none { #expect(png != BotFaceMark.png(id: "nexus")) }
         #expect(BotAvatarView.matchesHermFace(png, id: "nexus"))
         #expect(!BotAvatarView.matchesHermFace(png, id: "cypher"))
+    }
+
+    @Test(arguments: [true, false])
+    func savedRoundedFacesWithAccessoriesStillAnimateAfterARedesign(changedBody: Bool) throws {
+        let id = try #require(
+            (0..<80).map { "bot-\($0)" }.first {
+                (HermFaceGenes(id: $0).body != HermFaceGenes(id: $0, design: .rounded).body) == changedBody
+            })
+        let tiff = try #require(
+            BotFaceMark.still(id: id, design: .rounded, accessory: .scarf).nsImage?.tiffRepresentation)
+        let image = try #require(NSBitmapImageRep(data: tiff))
+        let png = try #require(image.representation(using: .png, properties: [:]))
+        #expect(BotAvatarView.matchesHermFace(png, id: id))
     }
 }
 

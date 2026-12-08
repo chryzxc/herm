@@ -183,6 +183,7 @@ final class SessionTraceModel: ObservableObject {
         var requests: [SessionTraceTurn] = []
         for message in messages {
             if message.role == .user && !message.isSteering && message.systemEvent == nil
+                && message.peerBotReceipt == nil
                 && message.kanbanNotice == nil
             {
                 requests.append(

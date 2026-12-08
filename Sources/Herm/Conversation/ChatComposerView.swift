@@ -830,7 +830,8 @@ struct ChatComposerView: View {
 
     @ViewBuilder
     private var peerBotDeliveryLine: some View {
-        if let delivery = composer.peerBotDelivery, delivery.owner == model.composerDraftKey,
+        if let delivery = composer.peerBotDelivery, delivery.owner.sessionID == nil,
+            delivery.owner == model.composerDraftKey,
             let destination = delivery.destination, composer.text.isEmpty
         {
             HStack(spacing: 6) {
