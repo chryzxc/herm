@@ -8,6 +8,31 @@ import os
 
 @MainActor
 struct GatewayInventoryRefreshTests {
+    @Test func concurrentTurnChangesUpdateOnlyTheirRowsInALargeInventory() async throws {
+        let fixture = try await makeFixture(additionalSessions: 3_500)
+        defer { fixture.manager.stop() }
+        let gateway = fixture.gateway
+        let baseline = gateway.fullSessionProjectionCount
+        let peerRows = fixture.peer.sessions
+        let original = gateway.sessions
+        let changedIDs = Set((0..<8).map { "fixture-\($0)" })
+        for id in changedIDs {
+            let params = ["session_id": id, "profile": "default"]
+            gateway.model.eventRouter.route(type: "message.start", params: params)
+        }
+        #expect(Set(gateway.sessions.prefix(8).map(\.id)) == changedIDs)
+        let runningRows = gateway.sessions.prefix(8).filter(\.isWorking)
+        #expect(runningRows.count == 8)
+        for id in changedIDs {
+            let params = ["session_id": id, "profile": "default"]
+            gateway.model.eventRouter.route(type: "message.complete", params: params)
+        }
+        #expect(gateway.fullSessionProjectionCount == baseline)
+        #expect(gateway.sessions.prefix(8).allSatisfy { $0.hasUnreadUpdate && !$0.isWorking })
+        #expect(Array(gateway.sessions.dropFirst(8)) == original.filter { !changedIDs.contains($0.id) })
+        #expect(fixture.peer.sessions == peerRows)
+    }
+
     @Test func livePeerWorkStaysScopedAndDoesNotPollOnStreamingEvents() async throws {
         let fixture = try await makeFixture()
         defer { fixture.manager.stop() }
@@ -245,13 +270,16 @@ struct GatewayInventoryRefreshTests {
         #expect(fixture.peerRPC.reads == peerBaseline)
     }
 
-    private func makeFixture(projectBackstopDelay: Duration = .seconds(30)) async throws -> Fixture {
+    private func makeFixture(projectBackstopDelay: Duration = .seconds(30), additionalSessions: Int = 0) async throws
+        -> Fixture
+    {
         let suite = "GatewayInventoryRefreshTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         let store = GatewayConnectionStore(defaults: defaults, environment: [:])
         let ssh = try await store.saveAlongside(settings("SSH", host: "ssh.example"), token: "")
         let peer = try await store.saveAlongside(settings("Peer", host: "peer.example"), token: "")
         let rpc = InventoryClient(title: "SSH", model: "provider-one/model")
+        rpc.additionalSessions = additionalSessions
         let peerRPC = InventoryClient(title: "Peer", model: "provider-two/model")
         let manager = GatewayWorkspaces { settings in
             let workspace = SecondaryGatewayWorkspace(
@@ -314,6 +342,7 @@ private final class InventoryClient: HermesRPCClientProtocol {
     let model: String
     var updatedAt: TimeInterval = 200
     var project = "Initial project"
+    var additionalSessions = 0
     var suspendRecents = false
     var suspendProjects = false
     private(set) var reads = Reads()
@@ -351,6 +380,12 @@ private final class InventoryClient: HermesRPCClientProtocol {
     func fetchHTTP(_ path: String) async throws -> [String: Any] {
         guard path.hasPrefix("/api/profiles/sessions/sidebar?") else { return [:] }
         reads.recents += 1
+        let extra: [[String: Any]] = (0..<additionalSessions).map { index in
+            [
+                "id": "fixture-\(index)", "profile": "default", "title": "Session \(index)",
+                "message_count": 1, "updated_at": 100,
+            ]
+        }
         let result: [String: Any] = [
             "recents": [
                 "sessions": [
@@ -362,7 +397,7 @@ private final class InventoryClient: HermesRPCClientProtocol {
                         "id": "same", "profile": "other", "title": "Other profile", "message_count": 1,
                         "updated_at": 100,
                     ],
-                ]
+                ] + extra
             ]
         ]
         if suspendRecents {

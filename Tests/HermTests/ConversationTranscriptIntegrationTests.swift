@@ -989,8 +989,8 @@ struct ConversationTranscriptIntegrationTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HERM_WORKSPACE_PROFILE"] == "1"))
     func productionWorkspaceScrollUnderLoad() async throws {
         let scale = ScrollPerformanceFixture(
-            projectCount: 30, sessionCount: 3_500, messageCount: 1_200,
-            streamingBytes: 65_536, streamingCadenceMilliseconds: 100)
+            projectCount: 30, sessionCount: 3_500, messageCount: 2_200,
+            streamingBytes: 70_000, streamingCadenceMilliseconds: 100)
         _ = NSApplication.shared
         let environment = ProcessInfo.processInfo.environment
         let showsMentions = environment["HERM_WORKSPACE_PROFILE_PLAIN_MENTIONS"] != "1"
@@ -1057,7 +1057,7 @@ struct ConversationTranscriptIntegrationTests {
         main.window.orderFrontRegardless()
         try await main.settle()
 
-        let richIndex = 599
+        let richIndex = 1_199
         let rich = history[richIndex]
         main.coordinator.jump(to: richIndex)
         try await main.settle()
@@ -1124,7 +1124,7 @@ struct ConversationTranscriptIntegrationTests {
         }
         #expect(busyPages == 0, "Background turns must not page the foreground document")
 
-        main.coordinator.jump(to: 676)
+        main.coordinator.jump(to: richIndex + 77)
         try await main.settle()
         let historyPages = try await profileWorkspaceScroll(main, phase: "history-busy", peer: peer) { step in
             feed(144 + step)

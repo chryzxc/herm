@@ -6,6 +6,7 @@ import SwiftUI
 struct InlineBotMentionText: NSViewRepresentable {
     let text: String
     var botMentions: [ComposerBotMention] = []
+    var resolvesRosterMentions = true
     let themeRevision: Int
 
     /// What the rendered text depends on. Unrelated environment changes call
@@ -17,6 +18,7 @@ struct InlineBotMentionText: NSViewRepresentable {
         let themeRevision: Int
         let rosterRevision: Int
         let bodySize: CGFloat
+        let resolvesRosterMentions: Bool
     }
 
     final class Coordinator {
@@ -40,12 +42,14 @@ struct InlineBotMentionText: NSViewRepresentable {
         let key = RenderKey(
             text: text, botMentions: botMentions, colorScheme: context.environment.colorScheme,
             themeRevision: themeRevision, rosterRevision: BotMentions.revision,
-            bodySize: DockTypography.size(.conversation, scale: context.environment.dockWorkspaceScale))
+            bodySize: DockTypography.size(.conversation, scale: context.environment.dockWorkspaceScale),
+            resolvesRosterMentions: resolvesRosterMentions)
         guard key != context.coordinator.applied else { return }
         context.coordinator.applied = key
         context.coordinator.measuredSizes.removeAll(keepingCapacity: true)
         let attributed = Self.attributedString(
-            text: text, botMentions: botMentions, colorScheme: key.colorScheme, bodySize: key.bodySize)
+            text: text, botMentions: botMentions, colorScheme: key.colorScheme, bodySize: key.bodySize,
+            resolvesRosterMentions: key.resolvesRosterMentions)
         view.setMarkdownText(attributed)
         let naturalBounds = attributed.boundingRect(
             with: NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
@@ -58,7 +62,7 @@ struct InlineBotMentionText: NSViewRepresentable {
 
     static func attributedString(
         text: String, botMentions: [ComposerBotMention], colorScheme: ColorScheme? = nil,
-        bodySize: CGFloat = DockTypography.size(.conversation)
+        bodySize: CGFloat = DockTypography.size(.conversation), resolvesRosterMentions: Bool = true
     ) -> NSAttributedString {
         var palette = NativeMarkdownPalette(bodySize: bodySize)
         palette.rendersBotMentions = false
@@ -67,7 +71,8 @@ struct InlineBotMentionText: NSViewRepresentable {
         let scale = bodySize / DockTypography.size(.conversation)
         let selected = BotMentions.pilled(
             content, bots: botMentions.map(\.bot), colorScheme: colorScheme, textScale: scale)
-        return BotMentions.pilled(selected, colorScheme: colorScheme, textScale: scale)
+        return resolvesRosterMentions
+            ? BotMentions.pilled(selected, colorScheme: colorScheme, textScale: scale) : selected
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NativeMarkdownTextView, context: Context) -> CGSize? {

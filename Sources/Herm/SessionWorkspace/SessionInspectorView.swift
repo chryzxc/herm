@@ -279,15 +279,10 @@ struct SessionInspector: View {
                     )
                     .id(pluginWorkspace + ":plugin:" + plugin.id)
                 }
-                ForEach(extras) { extra in
+                if hostVisible, selectedPreview == nil, let extra = extras.first(where: { $0.id == selectedExtraID }) {
                     extraContent(extra)
-                        .environment(
-                            \.dockHostVisible,
-                            hostVisible && selectedExtraID == extra.id && selectedPreview == nil
-                        )
+                        .id(extra.id)
                         .dockPadding(.horizontal, extra.kind == .browser ? 0 : DockSpacing.inspectorInset)
-                        .opacity(selectedExtraID == extra.id && selectedPreview == nil ? 1 : 0)
-                        .allowsHitTesting(selectedExtraID == extra.id && selectedPreview == nil)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -535,25 +530,20 @@ struct SessionInspector: View {
 
     @ViewBuilder
     private func extraContent(_ extra: ExtraTab) -> some View {
-        let active = hostVisible && selectedExtraID == extra.id && selectedPreview == nil
         if extra.kind == .browser {
-            if let workspace = browserWorkspace, let browser = workspace.extras.first(where: { $0.id == extra.id }),
-                active || browser.hasWebView
-            {
+            if let workspace = browserWorkspace, let browser = workspace.extras.first(where: { $0.id == extra.id }) {
                 SessionBrowserView(model: model, workspace: workspace, browser: browser)
                     .id(browser.id)
             }
         } else if !model.sharesMacWorkspace && !isSSHTerminal {
-            if active, let path = terminalPath,
-                let gateway
-            {
+            if let path = terminalPath, let gateway {
                 gatewayTerminal(gateway, path: path, key: extraTerminalKey(extra))
-            } else if active {
+            } else {
                 unavailableSessionFolder
             }
         } else if sessionFolderUnavailable && !isSSHTerminal {
             unavailableSessionFolder
-        } else if active || TerminalWorkspaceStore.shared.existingWorkspace(key: extraTerminalKey(extra)) != nil {
+        } else {
             SessionTerminalView(
                 projectPath: terminalPath ?? sessionRepositoryPath,
                 recipes: matchingTerminalRecipes,
@@ -561,7 +551,6 @@ struct SessionInspector: View {
                 repositoryFingerprint: matchingRepositoryID == nil ? nil : workflow.repositoryFingerprint,
                 workspaceKey: WorkspaceIdentity.terminalSession(model) + ":extra:" + extra.id.uuidString,
                 workspaceOwner: WorkspaceIdentity.terminalSession(model),
-                discoveryActive: active,
                 backend: model.gatewaySettings, conversation: model
             )
         }
@@ -1183,9 +1172,9 @@ struct SessionInspector: View {
                 } else if active {
                     unavailableSessionFolder
                 }
-            } else if sessionFolderUnavailable && !isSSHTerminal {
+            } else if active, sessionFolderUnavailable && !isSSHTerminal {
                 unavailableSessionFolder
-            } else if active || TerminalWorkspaceStore.shared.existingWorkspace(key: baseTerminalKey) != nil {
+            } else if active {
                 SessionTerminalView(
                     projectPath: terminalPath ?? sessionRepositoryPath,
                     recipes: matchingTerminalRecipes,
@@ -1193,14 +1182,11 @@ struct SessionInspector: View {
                     repositoryFingerprint: matchingRepositoryID == nil ? nil : workflow.repositoryFingerprint,
                     workspaceKey: WorkspaceIdentity.terminalSession(model),
                     workspaceOwner: WorkspaceIdentity.terminalSession(model),
-                    discoveryActive: active,
                     backend: model.gatewaySettings, conversation: model
                 )
             }
         case .browser:
-            if let workspace = browserWorkspace,
-                (hostVisible && showsBaseContent) || workspace.primary.hasWebView
-            {
+            if hostVisible, showsBaseContent, let workspace = browserWorkspace {
                 SessionBrowserView(model: model, workspace: workspace)
                     .id(workspace.primary.id)
             }

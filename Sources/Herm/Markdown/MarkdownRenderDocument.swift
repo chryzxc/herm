@@ -29,6 +29,11 @@ enum MarkdownRenderSectionKind: Hashable, Sendable {
     case quote
     case code(language: String?)
     case table
+
+    @MainActor func dependsOnBotMentions(_ markdown: String) -> Bool {
+        if case .code = self { return false }
+        return BotMentions.mayContainMention(markdown)
+    }
 }
 
 struct MarkdownRenderSection: Identifiable, Equatable, Sendable {
@@ -193,9 +198,12 @@ struct NativeMarkdownDocumentHost: NSViewRepresentable, Equatable {
                 renderedSource = source
                 return
             }
+            let mentionRevision = BotMentions.revision
+            let mentionsChanged = renderedMentionRevision != mentionRevision
+            renderedMentionRevision = mentionRevision
             guard
-                renderedKey != key || renderedSource != source || renderedMentionRevision != BotMentions.revision
-                    || renderedCacheResult != cacheResult
+                renderedKey != key || renderedSource != source || renderedCacheResult != cacheResult
+                    || (mentionsChanged && BotMentions.mayContainMention(source))
             else { return }
             let started = DispatchTime.now().uptimeNanoseconds
             let prepared = cacheResult ? view.scrollController?.preparedPage?.documents[key] : nil
@@ -213,7 +221,6 @@ struct NativeMarkdownDocumentHost: NSViewRepresentable, Equatable {
             renderedCacheResult = cacheResult
             renderedKey = key
             renderedSource = source
-            renderedMentionRevision = BotMentions.revision
             let duration = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
             DebugLog.writePerformance(
                 "markdown_native_host_update sections=\(document.sections.count) duration_ms=\(String(format: "%.2f", duration))"
@@ -235,6 +242,8 @@ enum NativeMarkdownDocumentSizing {
             width = proposed
         } else if view.bounds.width > 1 {
             width = view.bounds.width
+        } else if let prepared = view.preparedSizingWidth {
+            width = prepared
         } else {
             width = fallbackWidth
         }
@@ -529,6 +538,18 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
         return NSSize(width: NSView.noIntrinsicMetric, height: measuredHeight(forWidth: width))
     }
 
+    var preparedSizingWidth: CGFloat? {
+        // SwiftUI can ask a newly mounted row for its ideal size before giving
+        // it a width. A prepared history row already knows the pane's width.
+        guard !isStreamingDocument, let key = completedDocumentKey,
+            let page = scrollController?.preparedPage, page.documents[key]?.source == source,
+            let context = page.layouts[key]?.context, context.width > 1, context.width.isFinite,
+            context.bodySize == bodySize, context.bodyWeight == bodyWeight,
+            context.themeRevision == DockThemeRuntime.revision, context.mentionRevision == BotMentions.revision
+        else { return nil }
+        return context.width
+    }
+
     func measuredHeight(forWidth proposedWidth: CGFloat) -> CGFloat {
         // Keep using the solved reply while the divider moves. The final width
         // reuses exact prepared or shared measurements on the next layout.
@@ -616,6 +637,13 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     }
 
     private var fullKeyboardAccess: Bool { NSApp?.isFullKeyboardAccessEnabled == true }
+
+    func historyPageDidLand() {
+        // The clip is at its corrected offset and the prepared page is still
+        // available. Reuse solved frames instead of relaying out every deferred row.
+        guard let clip = observedClipView else { return }
+        clipViewportDidChange(clip.bounds, keyboardAccess: fullKeyboardAccess)
+    }
 
     private func clipViewportDidChange(_ clipBounds: NSRect, keyboardAccess: Bool) {
         let keepAll = keepsAccessibilitySectionsMounted || keyboardAccess
@@ -834,14 +862,15 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
         source = document.source
         let themeRevision = DockThemeRuntime.revision
         let mentionRevision = BotMentions.revision
+        let sameTheme = renderedThemeRevision == themeRevision
+        let sameMentions = renderedMentionRevision == mentionRevision
+        renderedMentionRevision = mentionRevision
         guard
-            renderedSections != document.sections || renderedThemeRevision != themeRevision
-                || renderedMentionRevision != mentionRevision
+            renderedSections != document.sections || !sameTheme
+                || (!sameMentions && document.sections.contains { $0.kind.dependsOnBotMentions($0.source) })
         else { return }
-        let canReuseHeights = renderedThemeRevision == themeRevision && renderedMentionRevision == mentionRevision
         renderedSections = document.sections
         renderedThemeRevision = themeRevision
-        renderedMentionRevision = mentionRevision
         var previous =
             finishingStream
             ? [:] : Dictionary(entries.map { ($0.section.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -860,7 +889,9 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
                 } : previous.removeValue(forKey: section.id)
             let spacing = previousSource.map { Self.spacing(after: $0, before: section) } ?? 0
             let entry: Entry
-            if let existing, canReuseHeights, finishingStream || existing.section == section {
+            if let existing, sameTheme, sameMentions || !section.kind.dependsOnBotMentions(section.source),
+                finishingStream || existing.section == section
+            {
                 if prefix == next.count, prefix < entries.count, entries[prefix] === existing,
                     spacing == existing.spacingBefore
                 {
@@ -1030,7 +1061,9 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
         return NativeMarkdownCompletedHeightCache.Key(
             source: section.source, kind: section.kind, width: context.width,
             bodySize: context.bodySize, bodyWeight: context.bodyWeight.rawValue,
-            themeRevision: context.themeRevision, mentionRevision: context.mentionRevision, themeID: context.themeID)
+            themeRevision: context.themeRevision,
+            mentionRevision: section.kind.dependsOnBotMentions(section.source) ? context.mentionRevision : 0,
+            themeID: context.themeID)
     }
 }
 
@@ -1084,7 +1117,9 @@ enum NativeMarkdownAttributedOutputCache {
         _ markdown: String, _ kind: MarkdownRenderSectionKind, _ themeRevision: Int,
         _ bodySize: CGFloat, _ bodyWeight: NSFont.Weight, documentPart: Bool = false
     ) -> NSString {
-        "\(documentPart)|\(themeRevision)|\(bodySize)|\(bodyWeight.rawValue)|\(BotMentions.revision)|\(kind)|\(markdown)"
+        let mentionRevision = kind.dependsOnBotMentions(markdown) ? BotMentions.revision : 0
+        return
+            "\(documentPart)|\(themeRevision)|\(bodySize)|\(bodyWeight.rawValue)|\(mentionRevision)|\(kind)|\(markdown)"
             as NSString
     }
 
@@ -1609,14 +1644,15 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
         // A theme change keeps the same markdown but changes every color, so
         // the rendered theme revision is part of what makes the text current.
         let themeRevision = DockThemeRuntime.revision
+        let mentionRevision = kind.dependsOnBotMentions(markdown) ? BotMentions.revision : 0
         guard
             renderedMarkdown != markdown || renderedKind != kind || renderedThemeRevision != themeRevision
-                || renderedMentionRevision != BotMentions.revision || renderedBodySize != bodySize
+                || renderedMentionRevision != mentionRevision || renderedBodySize != bodySize
                 || renderedBodyWeight != bodyWeight
         else { return }
         renderedBodySize = bodySize
         renderedBodyWeight = bodyWeight
-        renderedMentionRevision = BotMentions.revision
+        renderedMentionRevision = mentionRevision
         renderedMarkdown = markdown
         renderedKind = kind
         renderedThemeRevision = themeRevision

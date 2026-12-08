@@ -583,7 +583,20 @@ struct GatewayWorkspaceTests {
         #expect(main.submitPeerBotMessage(workspaces: fixture.workspaces) == nil)
         await send.value
         #expect(main.draft.isEmpty)
-        #expect(main.messages.map(\.text) == ["Only on the current gateway"])
+        #expect(main.messages.count == 2)
+        #expect(main.messages.first?.text == "Only on the current gateway")
+        let handoff = try #require(main.messages.last)
+        #expect(handoff.role == .user)
+        #expect(handoff.text.hasSuffix("Check the index"))
+        #expect(handoff.peerBotReceipt?.gatewayID == fixture.ssh.id)
+        #expect(handoff.peerBotReceipt?.destination == main.composer.peerBotDelivery?.destination)
+        let originID = try #require(owner.sessionID)
+        #expect(main.transcriptWithBotActivities(Array(main.messages.prefix(1)), for: [originID]).last == handoff)
+        #expect(main.transcriptWithBotActivities(main.messages, for: [originID]) == main.messages)
+        #expect(main.transcriptWithBotActivities([], for: ["another-session"]).isEmpty)
+        main.botActivityWriter.flush()
+        let saved = try #require(main.botActivityStore.load()[originID]?.last)
+        #expect(saved.peerBotReceipt == handoff.peerBotReceipt)
         #expect(main.composer.peerBotDelivery?.destination?.gatewayID == fixture.ssh.id)
         #expect(!fixture.mainRPC.requests.contains { $0.method == "prompt.submit" })
         let submitted = fixture.sshRPC.requests.filter { $0.method == "prompt.submit" }
@@ -602,6 +615,31 @@ struct GatewayWorkspaceTests {
             fixture.mainRPC.requests.contains {
                 $0.method == "prompt.submit" && $0.params["text"] as? String == "Reply on the main gateway"
             })
+    }
+
+    @Test func peerBotReceiptBelongsToTheOriginEvenWhenSendFinishesAfterNavigation() async throws {
+        let fixture = try await makePeerBotFixture()
+        defer { fixture.close() }
+        let main = fixture.main
+        let bot = try #require(fixture.ssh.bots.visibleBots.first)
+        let origin = try #require(main.composerDraftKey.sessionID)
+        main.draft = "@default Check Kanban"
+        main.composer.selectBot(
+            bot, peerGateway: .init(id: fixture.ssh.id, name: fixture.ssh.settings.name))
+        fixture.sshRPC.onPromptSubmit = { [weak main] in
+            main?.sessionID = "another-session"
+            main?.sessionStorageID = "another-session"
+            main?.messages = [ChatMessage(role: .user, text: "A different conversation")]
+        }
+
+        let send = try #require(main.submitPeerBotMessage(workspaces: fixture.workspaces))
+        await send.value
+
+        #expect(main.messages.map(\.text) == ["A different conversation"])
+        let rows = main.transcriptWithBotActivities([], for: [origin])
+        #expect(rows.count == 1)
+        #expect(rows.first?.text == "@default Check Kanban")
+        #expect(rows.first?.peerBotReceipt?.gatewayID == fixture.ssh.id)
     }
 
     @Test func contextPickerStagesInTheSelectedBotChatWithoutSubmittingAnywhere() async throws {
@@ -1014,8 +1052,10 @@ struct GatewayWorkspaceTests {
         let settings = try await store.saveAlongside(sshSettings(), token: "")
         let mainRPC = GatewayWorkspaceClient(label: "Nexus")
         let sshRPC = GatewayWorkspaceClient(label: "Nexus")
+        let activity = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".bot-activity.json")
         let main = DockModel(
-            defaults: defaults, initialSessionID: "identical", loadArchives: false, rpcClient: mainRPC,
+            defaults: defaults, initialSessionID: "identical", botActivityFileURL: activity,
+            loadArchives: false, rpcClient: mainRPC,
             secondaryGatewaySettings: local)
         main.isHermesConnected = true
         let workspaces = GatewayWorkspaces { settings in
@@ -1054,6 +1094,7 @@ private struct PeerBotFixture {
         sshRPC.onBotResume = nil
         workspaces.stop()
         main.shutdown()
+        try? FileManager.default.removeItem(at: main.botActivityStore.fileURL)
         defaults.removePersistentDomain(forName: suite)
     }
 }
@@ -1071,6 +1112,7 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
     var savedChatIsHidden = false
     var savedChatRootTitle = ""
     var onBotResume: (() -> Void)?
+    var onPromptSubmit: (() -> Void)?
     var botResumeProfile = "default"
     private(set) var inspectorReads = [String]()
     private(set) var inspectorWrites = [String]()
@@ -1122,6 +1164,7 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
         case "session.create":
             return ["session_id": "created", "profile": params["profile"] ?? "default", "cwd": params["cwd"] ?? "/"]
         case "prompt.submit":
+            onPromptSubmit?()
             return ["status": "streaming"]
         case "session.interrupt":
             return ["status": "interrupted"]

@@ -1,10 +1,52 @@
 import AppKit
+import Combine
 import Testing
 
 @testable import Herm
 
 @MainActor
 struct ExternalTranscriptTailTests {
+    @Test func longConcurrentTranscriptsPublishOneReferencePatchPerSession() throws {
+        let models = (0..<3).map {
+            DockModel(initialSessionID: "chat-\($0)", loadArchives: false, rpcClient: ExternalReadClient())
+        }
+        defer { for model in models { model.shutdown() } }
+        for model in models {
+            let history = (0..<2_200).map { ChatMessage(role: .user, text: "Message \($0)") }
+            let live = ChatMessage(role: .hermes, text: "")
+            model.messages = history + [live]
+            model.replaceTranscriptRowIDs(Dictionary(uniqueKeysWithValues: zip(1...history.count, history.map(\.id))))
+        }
+        var publications: [Int: [[UUID: StoredMessageReference]]] = [:]
+        let observations = models.enumerated().map { index, model in
+            model.$storedMessageReferences.dropFirst().sink { publications[index, default: []].append($0) }
+        }
+        defer { for observation in observations { observation.cancel() } }
+        for (index, model) in models.enumerated() {
+            let olderIDs = model.messages.dropLast().map(\.id)
+            let live = try #require(model.messages.last)
+            let reply = ChatMessage(role: .hermes, text: "Final reply")
+            let tail = Array(model.messages.dropLast().suffix(119)) + [reply]
+            let rows = Dictionary(uniqueKeysWithValues: zip(2_082...2_201, tail.map(\.id)))
+            let references = Dictionary(
+                uniqueKeysWithValues: rows.map {
+                    ($0.value, StoredMessageReference(rowID: $0.key, uid: "session-\(index)-\($0.key)"))
+                })
+            let merge = try #require(
+                ExternalTranscriptTail.merge(
+                    current: model.messages, previousRows: model.transcriptMessageIDsByRowID, tail: tail,
+                    tailRows: rows, liveID: live.id))
+            for _ in 0..<2 {
+                model.applyExternalTail(
+                    merge, stableRows: rows, restored: .init(messages: tail, rowIDs: rows), references: references)
+            }
+            #expect(publications[index] == [references])
+            #expect(model.messages.prefix(2_200).map(\.id) == olderIDs)
+            #expect(model.messages[2_200].text == "Final reply")
+            #expect(model.messages.last?.id == live.id)
+        }
+    }
+
     @Test func simultaneousWindowsShareASessionReadButOtherProfilesDoNot() async throws {
         let client = ExternalReadClient()
         let pool = ExternalTranscriptReads()
