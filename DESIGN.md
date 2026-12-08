@@ -927,8 +927,12 @@ title row, `Color.dockSidebar`) around one rounded content card painted with
 With multiple gateways, the first slot of the Chats bot rail is a gateway menu
 with the current scope icon above a small All caption. It offers All gateways
 and individual gateways. With one gateway, the All bots control shows only
-the small All text. The avatar rows below
-follow the scope and keep each gateway’s saved bot order. When the rail is off,
+the small All text. It sits flush with the top of the rail, aligned with the
+session list. The avatar rows below follow the scope and keep each gateway’s
+saved bot order. In All gateways, the rail is one list: dragging an avatar
+moves it above or below bots of any gateway, and that cross-gateway order is
+saved separately, so single-gateway orders do not change. New bots start in
+their gateway's own order, primary gateway first. When the rail is off,
 and on the Bots page, put the shared neutral gateway chip and clear action
 at the top of the sidebar, outside the scroll view. Reserve the
 label width and clear action slot across selections so the controls and list
