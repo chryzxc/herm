@@ -604,6 +604,7 @@ struct SessionNavQueue: View, Equatable {
             ) { key in
                 if let entry = byKey[key.id] {
                     botRailRow(entry.bot, roster: entry.roster, gateway: entry.gateway, style: style)
+                        .environment(\.botActivityPresentation, entry.roster.activityPresentation)
                 }
             }
         }
