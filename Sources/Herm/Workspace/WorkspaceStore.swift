@@ -129,6 +129,8 @@ final class WorkspaceStore: ObservableObject {
     }
 
     let profilePickerOrder: DockProfilePickerOrder
+    /// The rail's "All gateways" order; keys are `GatewayBotKey` values, so bots move across gateways.
+    let allGatewaysBotOrder: DockProfilePickerOrder
     let pinnedSessionOrder: PinnedSessionOrder
     let taskProjectOrder: TaskProjectOrder
     private let fileURL: URL
@@ -160,6 +162,7 @@ final class WorkspaceStore: ObservableObject {
 
     private init(url: URL, defaults: UserDefaults, state: WorkspaceStatePersistence.LoadResult) {
         self.profilePickerOrder = DockProfilePickerOrder(defaults: defaults)
+        self.allGatewaysBotOrder = DockProfilePickerOrder(defaults: defaults, key: "herm.sidebar.allGatewaysBotOrder")
         self.pinnedSessionOrder = PinnedSessionOrder(defaults: defaults)
         self.taskProjectOrder = TaskProjectOrder(defaults: defaults)
         self.fileURL = url

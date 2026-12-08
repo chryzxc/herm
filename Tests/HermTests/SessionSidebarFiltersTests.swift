@@ -53,6 +53,7 @@ struct SessionSidebarFiltersTests {
         #expect(scoped == [primary])
         #expect(dev[sidebarSection: "archived"] != primary[sidebarSection: "archived"])
         #expect(dev[sidebarSection: "unread"] != dev[sidebarSection: "running"])
+        #expect(dev[sidebarSection: "pinned"] != dev[sidebarSection: "conversations"])
     }
 
     @Test func liveAndAttentionInputsResolveByProfileAndDoNotReviveFinishedTurns() {

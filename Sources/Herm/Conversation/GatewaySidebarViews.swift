@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 struct GatewaySidebarScopeBar: View {
@@ -42,6 +43,51 @@ struct GatewaySidebarBotRoster<Content: View>: View {
                 guard hostVisible else { return }
                 await bots.refreshNow(probeCapability: true, minimumInterval: 10)
             }
+    }
+}
+
+/// Re-renders when any remote roster changes, for views that combine several gateways' bots.
+struct GatewayRostersObserver<Content: View>: View {
+    let rosters: [BotModeModel]
+    @ViewBuilder let content: () -> Content
+    @State private var revision = 0
+
+    var body: some View {
+        // Reading the revision makes this body depend on it, without resetting drag state as `.id` would.
+        let _ = revision
+        content()
+            .onReceive(Publishers.MergeMany(rosters.map(\.objectWillChange))) { _ in revision &+= 1 }
+    }
+}
+
+/// One bot on one gateway, keyed so a single cross-gateway order can hold it.
+struct GatewayBotKey<Gateway> {
+    let key: BotSummary
+    let bot: BotSummary
+    let roster: BotModeModel
+    let gateway: Gateway?
+
+    static func id(gatewayID: String, botID: String) -> String { "\(gatewayID)\u{1F}\(botID)" }
+
+    /// Primary gateway first, then each gateway; `bots` keeps each gateway's own order. The saved
+    /// cross-gateway order then ranks these keys; unranked bots keep this default slot.
+    @MainActor static func entries(
+        primaryID: String, primary: (roster: BotModeModel, bots: [BotSummary]),
+        gateways: [(id: String, gateway: Gateway, roster: BotModeModel, bots: [BotSummary])]
+    ) -> [Self] {
+        let groups =
+            [(primaryID, Gateway?.none, primary.roster, primary.bots)]
+            + gateways.map { ($0.id, Optional($0.gateway), $0.roster, $0.bots) }
+        return groups.flatMap { id, gateway, roster, bots in
+            bots.filter { !$0.isHidden }.map { bot in
+                Self(
+                    key: BotSummary(
+                        id: Self.id(gatewayID: id, botID: bot.id), name: bot.name, title: nil, description: nil,
+                        model: nil, isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
+                        isHidden: false, hasAvatar: false, isDefault: false),
+                    bot: bot, roster: roster, gateway: gateway)
+            }
+        }
     }
 }
 
@@ -134,6 +180,11 @@ struct GatewaySidebarRows: View {
         }
     }
 
+    private var rowSection: String {
+        if case .pinned = contents { return "gateway-\(gateway.id)-pinned" }
+        return "gateway-\(gateway.id)-sessions"
+    }
+
     private func sessionRows(
         _ sessions: [HermesSession], showEmpty: Bool = false, statusOverride: SidebarSessionStatus? = nil
     ) -> some View {
@@ -141,7 +192,7 @@ struct GatewaySidebarRows: View {
             if showEmpty, sessions.isEmpty, gateway.issue == nil {
                 statusText(gateway.isRefreshing ? "Loading sessions…" : "No saved conversations")
             }
-            ForEach(showsMore ? sessions : Array(sessions.prefix(10)), id: \.scopedID) { session in
+            ForEach(showsMore ? sessions : Array(sessions.prefix(10)), id: \.[sidebarSection: rowSection]) { session in
                 sessionRow(session, statusOverride: statusOverride)
             }
             if sessions.count > 10 {

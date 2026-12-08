@@ -80,6 +80,20 @@ struct HermFaceTests {
         #expect(HermFaceTone.outline(.cartoon) != nil)
         #expect(HermFaceTone.outline(.glass) == nil)
         #expect(HermFaceTone.glossy(.glass) && !HermFaceTone.glossy(.cartoon) && !HermFaceTone.glossy(nil))
+        #expect(HermFaceTone.plush(.clay) && !HermFaceTone.plush(.glass) && !HermFaceTone.plush(nil))
+    }
+
+    @Test func accessoriesHaveDistinctMotionAndHoldStillAtRest() {
+        let rest = HermFaceAccessoryMotion()
+        let times = [0.25, 0.7, 1.2, 1.9]
+        var motions: [[HermFaceAccessoryMotion]] = []
+        for accessory in HermFaceAccessory.allCases {
+            #expect(HermFaceAccessoryMotion.at(0, accessory: accessory) == rest)
+            let motion = times.map { HermFaceAccessoryMotion.at($0, accessory: accessory) }
+            #expect(motion.allSatisfy { $0 == rest } == (accessory == .none))
+            #expect(!motions.contains(motion))
+            motions.append(motion)
+        }
     }
 
     @Test func pathReaderHandlesFaceCommands() {

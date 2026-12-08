@@ -23,6 +23,33 @@ struct SessionNavigationSelectionTests {
         #expect(navigation.selection.selection == .session("open-chat"))
     }
 
+    @Test func botRailSelectionFiltersConversationsWithoutChangingAllGateways() {
+        let navigation = SessionNavigationState()
+        let previousAll = navigation.showsAllProfiles
+        defer { navigation.showsAllProfiles = previousAll }
+        navigation.sidebarGatewayProfiles = ["linux": "forge", "other": "forge"]
+        navigation.selectSidebarBotGateway("linux")
+
+        #expect(navigation.sidebarGatewayID == nil)
+        #expect(navigation.sidebarConversationGatewayID == "linux")
+        #expect(navigation.sidebarProfile(on: "linux") == "forge")
+        #expect(navigation.sidebarProfile(on: "other") == nil)
+
+        navigation.selectSidebarBotGateway("mac")
+        #expect(navigation.sidebarGatewayID == nil)
+        #expect(navigation.sidebarConversationGatewayID == "mac")
+        #expect(navigation.sidebarProfile(on: "linux") == nil)
+
+        navigation.selectGatewayScope(nil, primaryGatewayID: "mac")
+        #expect(navigation.sidebarConversationGatewayID == nil)
+        #expect(navigation.showsAllProfiles)
+
+        navigation.selectSidebarBotGateway("linux")
+        navigation.selectGatewayScope("other", primaryGatewayID: "mac")
+        #expect(navigation.sidebarConversationGatewayID == "other")
+        #expect(navigation.sidebarProfile(on: "other") == nil)
+    }
+
     @Test func repeatedSidebarTogglesDoNotPublishWorkspaceNavigationChanges() {
         let navigation = SessionNavigationState()
         navigation.openSession("session-a")

@@ -22,6 +22,11 @@ enum BotMentions {
     private(set) static var mainChatSessionIDs: Set<String> = []
     private static let pattern = try! NSRegularExpression(pattern: #"(?<![\w@/.])@([A-Za-z0-9][A-Za-z0-9_-]*)"#)
 
+    static func mayContainMention(_ markdown: String) -> Bool {
+        // Markdown can also produce an at-sign from an HTML entity.
+        markdown.utf8.contains { $0 == 0x40 || $0 == 0x26 }
+    }
+
     static func update(bots: [BotSummary], avatars: [String: Data]) {
         mainChatSessionIDs = Set(bots.compactMap(\.chat?.sessionID))
         let index = index(bots)

@@ -56,7 +56,11 @@ struct OfficeHermCharacterTests {
             let body = try #require(face.head.findEntity(named: "herm-body") as? ModelEntity)
             let bounds = try #require(body.model?.mesh.bounds)
             #expect(bounds.extents.x > 0.9 && bounds.extents.x < 1.2)
-            #expect(bounds.extents.y > 0.9 && bounds.extents.y < 1.2)
+            if genes.body == .capsule {
+                #expect((0.68...0.71).contains(bounds.extents.y))
+            } else {
+                #expect(bounds.extents.y > 0.9 && bounds.extents.y < 1.2)
+            }
             #expect(abs(bounds.extents.z - 0.56) < 0.001)
             #expect(face.eyes.count == (genes.eyes == .visor ? 1 : 2))
             #expect(face.eyes.allSatisfy { $0.position.z > bounds.max.z })

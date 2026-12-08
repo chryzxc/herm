@@ -130,7 +130,19 @@ final class SessionNavigationState: ObservableObject {
     @Published var integrationGatewayID: String?
     private(set) var integrationsWorkspace: IntegrationsWorkspaceState?
     /// A browsing preference only. Selecting a gateway here never selects a conversation.
-    @Published var sidebarGatewayID: String?
+    @Published var sidebarGatewayID: String? {
+        didSet {
+            if sidebarBotGatewayID != nil { sidebarBotGatewayID = nil }
+        }
+    }
+    @Published private(set) var sidebarBotGatewayID: String?
+
+    var sidebarConversationGatewayID: String? { sidebarGatewayID ?? sidebarBotGatewayID }
+
+    func selectSidebarBotGateway(_ gatewayID: String) {
+        guard sidebarGatewayID == nil else { return }
+        sidebarBotGatewayID = gatewayID
+    }
     /// Remote profile IDs are only meaningful within their owning gateway.
     @Published var sidebarGatewayProfiles: [String: String] = [:]
 
@@ -144,7 +156,7 @@ final class SessionNavigationState: ObservableObject {
     }
 
     func sidebarProfile(on gatewayID: String) -> String? {
-        guard sidebarGatewayID == gatewayID else { return nil }
+        guard sidebarConversationGatewayID == gatewayID else { return nil }
         return sidebarGatewayProfiles[gatewayID]
     }
 

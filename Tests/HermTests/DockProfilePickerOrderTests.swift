@@ -473,4 +473,26 @@ struct DockProfilePickerOrderTests {
         defaults.set(["c", 42] as [Any], forKey: "herm.sidebar.profilePickerOrder")
         #expect(DockProfilePickerOrder(defaults: defaults).ordered(bots) == bots)
     }
+
+    /// "All gateways" keys the same profile id per gateway, so a remote bot can move above a local one.
+    @Test func allGatewaysOrderMovesBotsAcrossGateways() throws {
+        let suite = "all-gateways-order-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let local = BotModeModel()
+        let remote = BotModeModel()
+        let entries = GatewayBotKey<String>.entries(
+            primaryID: "local", primary: (local, profiles(["default", "coder"])),
+            gateways: [(id: "vps", gateway: "vps", roster: remote, bots: profiles(["default"]))])
+        #expect(entries.map(\.bot.id) == ["default", "coder", "default"])
+        #expect(entries.map(\.gateway) == [nil, nil, "vps"])
+
+        let keys = entries.map(\.key)
+        let order = DockProfilePickerOrder(defaults: defaults, key: "test.allGateways")
+        let remoteKey = GatewayBotKey<String>.id(gatewayID: "vps", botID: "default")
+        order.move(remoteKey, relativeTo: keys[0].id, after: false, in: keys)
+        let restored = DockProfilePickerOrder(defaults: defaults, key: "test.allGateways").ordered(keys)
+        #expect(restored.map(\.id) == [remoteKey] + keys.prefix(2).map(\.id))
+        #expect(DockProfilePickerOrder(defaults: defaults).ordered(keys) == keys, "Per-gateway order is untouched")
+    }
 }

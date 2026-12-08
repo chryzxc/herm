@@ -43,6 +43,12 @@ def default_path(core: pathlib.Path, svg: pathlib.Path) -> str:
         return path_data(core / "assets/bold" / f"{svg.stem}-bold.svg")
     return path_data(svg)
 
+def mouthless_robot(path: str, *, fill: bool) -> str:
+    # Preserve the antenna, head, and eyes from the pinned Phosphor robot.
+    parts = re.findall(r"[Mm][^Mm]+", path)
+    assert len(parts) == (6 if fill else 8), "Review robot contours when updating Phosphor"
+    return "".join(parts[:2] + (parts[3:4] if fill else parts[6:]))
+
 
 def generate(core: pathlib.Path) -> str:
     regular = sorted((core / "assets/regular").glob("*.svg"))
@@ -56,12 +62,14 @@ def generate(core: pathlib.Path) -> str:
         "// swift-format-ignore-file",
         "enum Ph: CaseIterable {",
         *(f"    case {case_name(slug)}" for slug in slugs),
+        "    case robotSimple",
         "}",
         "",
         "extension Ph {",
         "    var regularPath: String {",
         "        switch self {",
         *(f'        case .{case_name(svg.stem).strip("`")}: return "{default_path(core, svg)}"' for svg in regular),
+        f'        case .robotSimple: return "{mouthless_robot(path_data(core / "assets/regular/robot.svg"), fill=False)}"',
         "        }",
         "    }",
         "",
@@ -69,6 +77,7 @@ def generate(core: pathlib.Path) -> str:
         "        switch self {",
         *(f'        case .{case_name(slug).strip("`")}: return "{path_data(core / "assets/fill" / f"{slug}-fill.svg")}"'
           for slug in slugs),
+        f'        case .robotSimple: return "{mouthless_robot(path_data(core / "assets/fill/robot-fill.svg"), fill=True)}"',
         "        }",
         "    }",
         "}",

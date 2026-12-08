@@ -69,13 +69,20 @@ struct BotSeededRandom {
 
 /// The seeded traits of a Herm face, drawn in a 100-unit box.
 struct HermFaceGenes: Equatable {
-    enum Design { case current, geometric, classic }
-    enum Body: CaseIterable, Hashable { case pebble, orb, drop, bean, tile, hex, shield, cloud, ghost }
+    enum Design {
+        case current, tinted, rounded, geometric, classic
+        var usesExpandedBodies: Bool { self == .current || self == .tinted }
+        var usesRoundedOutlines: Bool { usesExpandedBodies || self == .rounded }
+    }
+    enum Body: Hashable { case pebble, orb, drop, bean, tile, hex, shield, cloud, ghost, capsule, triangle }
     enum Eyes: CaseIterable { case pill, dot, visor, slit }
     enum LegacyAccessory: CaseIterable { case none, cap, beanie, shades, headphones }
 
     private static let classicBodies: [Body] = [.pebble, .orb, .drop, .bean, .tile]
-    static let silhouettes: [Body] = [.pebble, .orb, .drop, .bean, .tile, .cloud]
+    private static let geometricBodies: [Body] = [.pebble, .orb, .drop, .bean, .tile, .hex, .shield, .cloud, .ghost]
+    private static let roundedBodies: [Body] = [.pebble, .orb, .drop, .bean, .tile, .cloud]
+    private static let addedBodies: [Body] = [.capsule, .triangle, .hex]
+    static let silhouettes = roundedBodies + addedBodies
     static let palettes = [
         ("#8fe3c8", "#2a957a"), ("#ffd27f", "#dd8429"), ("#ad9fff", "#5640dc"), ("#ff9f94", "#d03f37"),
         ("#8fc8ff", "#2b69dc"), ("#ffb47f", "#dc5c2a"), ("#f8a9e5", "#b93fa2"), ("#c9ea74", "#679a1a"),
@@ -104,11 +111,15 @@ struct HermFaceGenes: Equatable {
         gray = pick(Self.grays.count)
         let bodies =
             switch design {
-            case .current: Self.silhouettes
-            case .geometric: Body.allCases
+            case .current, .tinted, .rounded: Self.roundedBodies
+            case .geometric: Self.geometricBodies
             case .classic: Self.classicBodies
             }
-        body = bodies[pick(bodies.count)]
+        let originalBody = bodies[pick(bodies.count)]
+        let variant = Int((BotAvatarPresentation.seed(for: id) >> 32) % UInt64(Self.silhouettes.count))
+        body =
+            design.usesExpandedBodies && Self.addedBodies.indices.contains(variant)
+            ? Self.addedBodies[variant] : originalBody
         eyes = Eyes.allCases[pick(Eyes.allCases.count)]
         tilt = (random.next() * 2 - 1) * 7
         sparkle = random.next() < 0.35
@@ -135,12 +146,41 @@ enum HermFaceTone: Equatable {
         theme == .glass || theme == .clay
     }
 
+    static func plush(_ theme: DockThemeID?) -> Bool { theme == .clay }
+
     static func outline(_ theme: DockThemeID?) -> CGFloat? {
         switch theme {
         case .cartoon: 3.4
         case .brutalist: 4
         case .eInk: 3
         default: nil
+        }
+    }
+}
+
+/// Secondary motion follows the existing face clock. A still pose has no accessory motion.
+struct HermFaceAccessoryMotion: Equatable {
+    var x = 0.0
+    var y = 0.0
+    var angle = 0.0
+    var flex = 0.0
+
+    static func at(_ t: Double, accessory: HermFaceAccessory) -> Self {
+        guard t > 0 else { return Self() }
+        let settle = min(t * 5, 1)
+        switch accessory {
+        case .none: return Self()
+        case .beret: return Self(x: sin(t * 3.3) * 1.8, angle: sin(t * 3.3 - 0.6) * 6 * settle)
+        case .beanie: return Self(y: -abs(sin(t * 4.5)) * 1.8, flex: sin(t * 7.5 - 0.4) * settle)
+        case .roundGlasses:
+            let adjust = pow(max(0, sin(t * 1.75)), 8)
+            return Self(y: -2.7 * adjust, angle: 2 * adjust)
+        case .sunglasses:
+            let dip = pow(max(0, sin(t * 1.45)), 6)
+            return Self(x: 1.2 * dip, y: 2.8 * dip, angle: -5.5 * dip, flex: dip)
+        case .bowTie: return Self(angle: sin(t * 5.4) * 3, flex: sin(t * 10.8))
+        case .headphones: return Self(y: sin(t * 4.8) * 0.7, flex: sin(t * 4.8))
+        case .scarf: return Self(flex: sin(t * 5.2 - 0.8) * settle)
         }
     }
 }
@@ -235,6 +275,13 @@ enum HermFacePath {
         .cloud: parse(
             "M14 40 C10 25 22 14 36 18 C48 6 69 10 75 24 C90 24 97 41 89 54 C96 72 83 85 70 83 C60 96 43 94 33 86 C16 89 6 75 12 61 C5 55 7 45 14 40Z"
         ),
+        .capsule: parse(
+            "M33 33 H67 C82 33 93 45 93 62 C93 79 82 91 67 91 H33 C18 91 7 79 7 62 C7 45 18 33 33 33Z"),
+        .triangle: parse(
+            "M42 12 Q50 1 58 12 L90 73 Q99 91 81 92 H19 Q1 91 10 73Z"),
+        .hex: parse(
+            "M43 9 Q50 5 57 9 L86 25 Q92 29 92 36 V64 Q92 72 86 76 L57 92 Q50 96 43 92 L14 76 Q8 72 8 64 V36 Q8 29 14 25Z"
+        ),
     ]
 
     /// Earlier outlines are used only when identifying already-saved Herm avatar PNGs.
@@ -278,6 +325,28 @@ enum HermFacePath {
     static let scarfWrap = parse("M23 73 Q48 84 76 73 Q81 76 76 83 Q51 93 25 83 Q19 80 23 73Z")
     static let scarfTail = parse("M59 81 Q69 79 71 83 L78 93 L74 98 L72 95 L69 98 L62 89Z")
     static let scarfFold = parse("M28 78 Q50 86 73 78 M67 85 L73 93")
+    static let scarfWrapFold = parse("M28 78 Q50 86 73 78")
+    static let scarfTailFold = parse("M67 85 L73 93")
+    static let lensGlint = parse("M29 46 L38 43 M56 46 L65 43")
+
+    /// Two cached passes give the plush its nap without generating new noise each frame.
+    static let fleece: (light: Path, dark: Path) = {
+        var random = BotSeededRandom(id: "clay-fleece")
+        var light = Path()
+        var dark = Path()
+        for _ in 0..<1800 {
+            let x = random.next() * 100
+            let y = random.next() * 100
+            let length = 0.28 + random.next() * 0.85
+            let lean = (random.next() - 0.25) * 0.8
+            light.move(to: CGPoint(x: x, y: y))
+            light.addQuadCurve(
+                to: CGPoint(x: x + lean, y: y - length), control: CGPoint(x: x + 0.44, y: y - length * 0.5))
+            dark.move(to: CGPoint(x: x + 0.35, y: y + 0.45))
+            dark.addLine(to: CGPoint(x: x + lean + 0.35, y: y + 0.45 - length))
+        }
+        return (light, dark)
+    }()
     static let sheen = parse("M0 38 C28 18 72 18 100 38 V0 H0Z")
     static let happy = parse("M-7 3 Q0 -7 7 3")
     static let closed = parse("M-6.5 0 Q0 4 6.5 0")
@@ -378,7 +447,7 @@ extension BotFaceMark {
         default: break
         }
         var accessorySway = 0.0
-        if design == .current, moves {
+        if design.usesRoundedOutlines, moves {
             // Keep the base planted while the face compresses and rebounds.
             let beat = t * (mood.moves ? 5.2 : 2.6)
             let squash = sin(beat) * (mood.moves ? 0.095 : 0.045)
@@ -439,9 +508,12 @@ extension BotFaceMark {
         body.rotate(by: .degrees(tilt))
         body.scaleBy(x: sx * breath, y: sy * breath)
         body.translateBy(x: -50, y: -92)
-        let shape = (design == .current ? HermFacePath.bodies : HermFacePath.legacyBodies)[genes.body]!
+        let shape = (design.usesRoundedOutlines ? HermFacePath.bodies : HermFacePath.legacyBodies)[genes.body]!
+        let plush = design.usesExpandedBodies && HermFaceTone.plush(theme)
         if tone == .gray {
             body.fill(shape, with: .color(lite))
+        } else if plush {
+            drawPlush(shape, in: body, color: lite, showsFibers: size >= 32)
         } else {
             body.fill(
                 shape,
@@ -454,9 +526,9 @@ extension BotFaceMark {
         }
         var inside = body
         inside.clip(to: shape)
-        let glossy = tone != .gray && HermFaceTone.glossy(theme)
+        let glossy = !plush && tone != .gray && HermFaceTone.glossy(theme)
         if glossy { inside.fill(HermFacePath.sheen, with: .color(.white.opacity(0.14))) }
-        if tone != .gray {
+        if !plush, tone != .gray {
             inside.fill(Path(ellipseIn: CGRect(x: -8, y: 82, width: 116, height: 48)), with: .color(deep.opacity(0.6)))
         }
         if mood == .failed {
@@ -488,8 +560,18 @@ extension BotFaceMark {
             }
         }
 
-        if design == .current {
-            drawAccessory(accessory, in: body, sway: accessorySway)
+        if design.usesRoundedOutlines {
+            var accessoryBody = body
+            if genes.body == .capsule, accessory == .beret || accessory == .beanie {
+                accessoryBody.translateBy(x: 0, y: 13)
+            }
+            if design.usesExpandedBodies {
+                drawAccessory(
+                    accessory, in: accessoryBody, time: t, legacyPalette: design == .tinted ? colors : nil,
+                    colorized: tone != .gray)
+            } else {
+                drawRoundedAccessory(accessory, in: accessoryBody, sway: accessorySway)
+            }
         } else {
             drawLegacyAccessory(genes.legacyAccessory, in: body)
         }
@@ -638,7 +720,132 @@ extension BotFaceMark {
         }
     }
 
-    private static func drawAccessory(_ accessory: HermFaceAccessory, in body: GraphicsContext, sway: Double) {
+    private static func drawPlush(_ shape: Path, in body: GraphicsContext, color: Color, showsFibers: Bool) {
+        let light = CGPoint(x: 31, y: 25)
+        body.fill(shape, with: .color(color))
+        body.fill(
+            shape,
+            with: .radialGradient(
+                Gradient(colors: [.white.opacity(0.48), .clear, .black.opacity(0.38)]),
+                center: light, startRadius: 0, endRadius: 82))
+        guard showsFibers else { return }
+        var nap = body
+        nap.clip(to: shape)
+        let fuzzy = StrokeStyle(lineWidth: 0.43, lineCap: .round)
+        nap.stroke(HermFacePath.fleece.dark, with: .color(.black.opacity(0.31)), style: fuzzy)
+        nap.stroke(HermFacePath.fleece.light, with: .color(.white.opacity(0.21)), style: fuzzy)
+        body.stroke(
+            shape,
+            with: .linearGradient(
+                Gradient(colors: [.white.opacity(0.32), .clear, .black.opacity(0.20)]),
+                startPoint: .zero, endPoint: CGPoint(x: 90, y: 100)), lineWidth: 0.8)
+    }
+
+    private static func drawAccessory(
+        _ accessory: HermFaceAccessory, in body: GraphicsContext, time: Double,
+        legacyPalette: DockThemePalette?, colorized: Bool
+    ) {
+        guard accessory != .none else { return }
+        let ink = legacyPalette == nil ? Color.black : Self.ink
+        let motion = HermFaceAccessoryMotion.at(time, accessory: accessory)
+        let anchor: CGFloat =
+            switch accessory {
+            case .beret, .beanie: 26
+            case .scarf, .bowTie: 81
+            default: 49
+            }
+        var layer = body
+        layer.translateBy(x: 50 + motion.x, y: anchor + motion.y)
+        layer.rotate(by: .degrees(motion.angle))
+        layer.translateBy(x: -50, y: -anchor)
+        let seam = StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+        let shine = GraphicsContext.Shading.color(.white.opacity(0.43))
+
+        func quilt(_ path: Path, in layer: GraphicsContext, accent: DockAccentColor? = nil) {
+            let bounds = path.boundingRect
+            let fabric = accent.flatMap { colorized ? legacyPalette?.fill($0) : nil } ?? ink
+            layer.fill(path, with: .color(ink))
+            layer.fill(
+                path,
+                with: .linearGradient(
+                    Gradient(colors: [.white.opacity(0.32), fabric.opacity(0.87), fabric.opacity(0.50)]),
+                    startPoint: CGPoint(x: bounds.minX, y: bounds.minY),
+                    endPoint: CGPoint(x: bounds.midX, y: bounds.maxY)))
+            layer.stroke(path, with: .color(ink.opacity(0.82)), lineWidth: 1.25)
+        }
+
+        switch accessory {
+        case .none: break
+        case .beret:
+            quilt(HermFacePath.beret, in: layer, accent: .indigo)
+            quilt(Path(ellipseIn: CGRect(x: 46, y: 3, width: 7, height: 6)), in: layer, accent: .indigo)
+            layer.stroke(HermFacePath.beretFold, with: shine, style: seam)
+        case .beanie:
+            quilt(HermFacePath.knitHat, in: layer, accent: .coral)
+            layer.stroke(HermFacePath.knitSeams, with: shine, style: seam)
+            quilt(HermFacePath.knitCuff, in: layer, accent: .coral)
+            let pom = Path(ellipseIn: CGRect(x: 44, y: 0 - motion.flex * 1.8, width: 12, height: 10))
+            quilt(pom, in: layer, accent: .coral)
+        case .roundGlasses:
+            layer.stroke(HermFacePath.roundGlasses, with: .color(ink), style: seam)
+            for x in [25.0, 53.0] {
+                let lens = Path(ellipseIn: CGRect(x: x, y: 37, width: 22, height: 24))
+                layer.fill(lens, with: .color(.white.opacity(0.12)))
+                layer.stroke(lens, with: .color(ink), lineWidth: 3.2)
+                layer.stroke(lens, with: shine, lineWidth: 0.7)
+            }
+        case .sunglasses:
+            let lens = HermFacePath.sunglassLens
+            let mirrored = lens.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 100, ty: 0))
+            layer.stroke(HermFacePath.sunglassBridge, with: .color(ink), style: seam)
+            let lensColors: [Color] =
+                legacyPalette == nil
+                ? [.white.opacity(0.20), .black.opacity(0.80)]
+                : [ink.opacity(0.85), ink.opacity(0.30)]
+            for shape in [lens, mirrored] {
+                if legacyPalette == nil { layer.fill(shape, with: .color(ink)) }
+                layer.fill(
+                    shape,
+                    with: .linearGradient(
+                        Gradient(colors: lensColors),
+                        startPoint: CGPoint(x: 50, y: 42), endPoint: CGPoint(x: 50, y: 57)))
+                layer.stroke(shape, with: .color(ink), lineWidth: 2.8)
+            }
+            var reflection = layer
+            reflection.translateBy(x: motion.flex * 3, y: 0)
+            reflection.stroke(HermFacePath.lensGlint, with: shine, style: seam)
+        case .bowTie:
+            var ribbons = layer
+            ribbons.translateBy(x: 50, y: 81)
+            ribbons.scaleBy(x: 1 + 0.06 * motion.flex, y: 1 - 0.12 * motion.flex)
+            ribbons.translateBy(x: -50, y: -81)
+            quilt(HermFacePath.bowTie, in: ribbons, accent: .coral)
+            ribbons.stroke(HermFacePath.bowFold, with: shine, style: seam)
+            quilt(Path(roundedRect: CGRect(x: 45, y: 77, width: 10, height: 9), cornerRadius: 3), in: layer)
+        case .headphones:
+            layer.stroke(
+                HermFacePath.headphones, with: .color(ink), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+            layer.stroke(HermFacePath.headphones, with: shine, style: seam)
+            for side in [-1.0, 1.0] {
+                let width = 13 + side * motion.flex * 1.7
+                let cup = Path(
+                    roundedRect: CGRect(x: 50 + 35 * side - width / 2, y: 43, width: width, height: 21),
+                    cornerRadius: 5)
+                quilt(cup, in: layer)
+            }
+        case .scarf:
+            var tail = layer
+            tail.translateBy(x: 65, y: 81)
+            tail.rotate(by: .degrees(motion.flex * 13))
+            tail.translateBy(x: -65, y: -81)
+            quilt(HermFacePath.scarfTail, in: tail, accent: .teal)
+            tail.stroke(HermFacePath.scarfTailFold, with: shine, style: seam)
+            quilt(HermFacePath.scarfWrap, in: layer, accent: .teal)
+            layer.stroke(HermFacePath.scarfWrapFold, with: shine, style: seam)
+        }
+    }
+
+    private static func drawRoundedAccessory(_ accessory: HermFaceAccessory, in body: GraphicsContext, sway: Double) {
         guard accessory != .none else { return }
         let anchorY: CGFloat =
             switch accessory {

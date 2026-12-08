@@ -142,16 +142,22 @@ struct BotAvatarView: View {
         func matchesRender(_ image: CGImage?) -> Bool {
             image.map { matches(stored, NSBitmapImageRep(cgImage: $0)) } ?? false
         }
-        return matchesRender(BotFaceMark.still(id: id).cgImage)
-            || matchesRender(BotFaceMark.still(id: id, design: .geometric).cgImage)
+        func matchesRounded(_ design: HermFaceGenes.Design, includingPlain: Bool = true) -> Bool {
+            HermFaceAccessory.allCases.contains { accessory in
+                (includingPlain || accessory != .none)
+                    && matchesRender(BotFaceMark.still(id: id, design: design, accessory: accessory).cgImage)
+            }
+        }
+        if matchesRounded(.current) { return true }
+        if matchesRounded(.tinted, includingPlain: false) { return true }
+        let changedBody = HermFaceGenes(id: id).body != HermFaceGenes(id: id, design: .rounded).body
+        if matchesRounded(.rounded, includingPlain: changedBody) { return true }
+        return matchesRender(BotFaceMark.still(id: id, design: .geometric).cgImage)
             || matchesRender(BotFaceMark.still(id: id, design: .classic).cgImage)
             || matchesRender(
                 BotFaceMark.still(id: id, theme: .glass, legacyIdentityHue: true, design: .classic).cgImage)
             || matchesRender(BotFaceMark.still(id: id, theme: .glass, originalColors: true, design: .classic).cgImage)
             || matchesRender(BotFaceMark.still(id: id, legacy: true).cgImage)
-            || HermFaceAccessory.allCases.contains { accessory in
-                accessory != .none && matchesRender(BotFaceMark.still(id: id, accessory: accessory).cgImage)
-            }
     }
 
     private static func matches(_ stored: NSBitmapImageRep, _ fresh: NSBitmapImageRep) -> Bool {

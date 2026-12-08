@@ -35,7 +35,7 @@ enum DockRailDestination: String, CaseIterable, Identifiable {
         switch self {
         case .github: .githubLogo
         case .artifacts: .files
-        case .bots: .robot
+        case .bots: .robotSimple
         default: tab?.icon ?? .dotsThree
         }
     }
