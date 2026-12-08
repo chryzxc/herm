@@ -435,12 +435,12 @@ struct DockIconButton: View {
     var body: some View {
         Button(action: action) {
             DockIconButtonLabel(
-                icon: icon, isProminent: isProminent || isOn == true, isBusy: isBusy,
+                icon: icon, isProminent: isProminent, isBusy: isBusy,
                 hasBackground: hasBackground, size: size, style: style
             )
-            .dockToggleIndicator(isOn, ink: hasBackground ? style.onAccent : style.primaryText)
         }
         .buttonStyle(.dockHover)
+        .dockToggleIndicator(isOn, ink: isProminent && hasBackground ? style.onAccent : style.primaryText)
         .disabled(isBusy)
         .help(help ?? label)
         .accessibilityLabel(label)

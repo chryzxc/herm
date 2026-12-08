@@ -614,10 +614,10 @@ struct ChatComposerView: View {
                                                     outlined: !dictation.isRecording)
                                         )
                                         .frame(width: 32, height: 32)
-                                        .dockToggleIndicator(dictation.isRecording, ink: .dockDestructive)
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.dockHover)
+                                    .dockToggleIndicator(dictation.isRecording, ink: .dockDestructive)
                                     .disabled(model.isRestoringSession || dictation.isStarting)
                                     .help(dictation.isRecording ? "Stop dictation" : "Dictate")
                                     .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate")

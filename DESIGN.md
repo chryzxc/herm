@@ -731,10 +731,10 @@ will appear or what to do next.
 - Menu toggle labels use the normal leading row inset, with a visible checked
   or unchecked box at the trailing edge. Do not reserve a blank leading gutter
   for an invisible checkmark.
-- Action buttons for on/off modes use the shared active marker at the bottom
-  of their existing control footprint. It opens once from the center and
-  stays visible while on. Expand, collapse, panel visibility, and popover
-  controls use their own glyph or action label for state. Switches use thumb
+- Action buttons for on/off modes keep their size during presses and state
+  changes. The shared marker fades in at the bottom of the existing control
+  footprint and stays visible while on. Expand, collapse, panel visibility, and
+  popover controls use their own glyph or action label for state. Switches use thumb
   position and a check or mechanical ridges.
   Checkboxes retain their checkmark reveal. Use `DockMotion` for these state
   changes so Reduce Motion and motion-free skins show the settled state

@@ -352,7 +352,7 @@ Actions use visible buttons, including compact buttons in dense panes. Inline
 navigation and Show more links stay underlined before hover, and linked GitHub
 metadata carries a navigation arrow so it is distinct from static metadata.
 Mode buttons such as **Annotate** show a short line while active. The line
-animates once when the state changes and stays visible with Reduce Motion.
+fades in without resizing the button and stays visible with Reduce Motion.
 Expand and collapse controls signal their state with their icon or label.
 Session Pull Request and Issue warnings keep vertical spacing below the filter divider.
 

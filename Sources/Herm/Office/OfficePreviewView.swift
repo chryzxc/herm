@@ -259,7 +259,7 @@ private struct OfficeToolbar: View {
                     .users, help: showsAgents ? "Hide bots" : "Show bots",
                     isOn: showsAgents, action: onToggleAgents)
                 separator
-                iconButton(.arrowCounterClockwise, help: "Reset camera", isOn: false, action: onResetCamera)
+                iconButton(.arrowCounterClockwise, help: "Reset camera", action: onResetCamera)
             }
             .dockPadding(5)
         }
@@ -270,19 +270,20 @@ private struct OfficeToolbar: View {
         Rectangle().fill(Color.dockBorder).frame(width: 1, height: 18).dockPadding(.horizontal, 2)
     }
 
-    private func iconButton(_ symbol: Ph, help: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+    private func iconButton(_ symbol: Ph, help: String, isOn: Bool? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             DockIcon(symbol)
                 .dockFont(.navigation, weight: .medium)
-                .foregroundStyle(isOn ? Color.dockAccent : Color.dockSecondaryText)
+                .foregroundStyle(isOn == true ? Color.dockAccent : Color.dockSecondaryText)
                 .frame(width: 44, height: 44)
                 .background(
-                    RoundedRectangle(cornerRadius: DockLayout.controlRadius).fill(isOn ? Color.dockAccentMuted : .clear)
+                    RoundedRectangle(cornerRadius: DockLayout.controlRadius).fill(
+                        isOn == true ? Color.dockAccentMuted : .clear)
                 )
-                .dockToggleIndicator(isOn)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)
+        .dockToggleIndicator(isOn)
         .help(help)
         .accessibilityLabel(help)
     }

@@ -29,11 +29,15 @@ struct VoiceControlLabel: View {
     let title: String
     let icon: Ph
     var tint: Color?
+    var alternateTitle: String? = nil
 
     var body: some View {
         HStack(spacing: 6) {
             DockIcon(icon, size: 13, color: tint)
-            Text(title)
+            ZStack {
+                if let alternateTitle { Text(alternateTitle).hidden().accessibilityHidden(true) }
+                Text(title)
+            }
         }
     }
 }
@@ -54,7 +58,8 @@ struct VoiceMuteControls: View {
             VoiceControlLabel(
                 title: model.isVoiceMicMuted ? "Unmute mic" : "Mute mic",
                 icon: model.isVoiceMicMuted ? .microphoneSlash : .microphone,
-                tint: model.isVoiceMicMuted ? .dockWarning : nil)
+                tint: model.isVoiceMicMuted ? .dockWarning : nil,
+                alternateTitle: model.isVoiceMicMuted ? "Mute mic" : "Unmute mic")
         }
         .buttonStyle(.dockSecondary)
         .dockToggleIndicator(model.isVoiceMicMuted, ink: .dockWarning)
@@ -63,7 +68,8 @@ struct VoiceMuteControls: View {
             VoiceControlLabel(
                 title: model.voiceRepliesEnabled ? "Mute replies" : "Speak replies",
                 icon: model.voiceRepliesEnabled ? .speakerSimpleHigh : .speakerSimpleSlash,
-                tint: model.voiceRepliesEnabled ? nil : .dockWarning)
+                tint: model.voiceRepliesEnabled ? nil : .dockWarning,
+                alternateTitle: model.voiceRepliesEnabled ? "Speak replies" : "Mute replies")
         }
         .buttonStyle(.dockSecondary)
         .dockToggleIndicator(!model.voiceRepliesEnabled, ink: .dockWarning)

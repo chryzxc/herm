@@ -814,6 +814,7 @@ struct DockPressButtonStyle: ButtonStyle {
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dockPreservesControlSize) private var preservesControlSize
     @DockChromeTheme private var theme
     @State private var isHovering = false
 
@@ -835,7 +836,8 @@ struct DockPressButtonStyle: ButtonStyle {
             .contentShape(shape)
             .scaleEffect(
                 DockMotion.pressScale(
-                    isPressed: configuration.isPressed, isEnabled: isEnabled, reduceMotion: reduceMotion)
+                    isPressed: configuration.isPressed && !preservesControlSize,
+                    isEnabled: isEnabled, reduceMotion: reduceMotion)
             )
             .opacity(!isEnabled ? 0.42 : configuration.isPressed ? 0.86 : 1)
             .animation(reduceMotion ? nil : .dockFeedback(configuration.isPressed), value: configuration.isPressed)
@@ -885,6 +887,7 @@ struct DockHoverButtonStyle: ButtonStyle {
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dockPreservesControlSize) private var preservesControlSize
     @State private var isHovering = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -896,7 +899,8 @@ struct DockHoverButtonStyle: ButtonStyle {
             // Squash on press, spring back on release.
             .scaleEffect(
                 DockMotion.pressScale(
-                    isPressed: configuration.isPressed, isEnabled: isEnabled, reduceMotion: reduceMotion)
+                    isPressed: configuration.isPressed && !preservesControlSize,
+                    isEnabled: isEnabled, reduceMotion: reduceMotion)
             )
             .offset(
                 y: DockMotion.hoverOffset(
@@ -1135,11 +1139,11 @@ struct DockPrimaryButtonStyle: ButtonStyle {
 struct DockSecondaryButtonStyle: ButtonStyle {
     /// Keep the button face and edge separate from the fill of an inset well.
     var onWell = false
-    var isOn = false
 
     @Environment(\.isFocused) private var isFocused
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dockPreservesControlSize) private var preservesControlSize
     @DockChromeTheme private var theme
     @State private var isHovering = false
 
@@ -1147,35 +1151,27 @@ struct DockSecondaryButtonStyle: ButtonStyle {
         let shape = DockThemeShape(theme: theme)
         let palette = DockThemePalette(theme: theme)
         let highlighted = isHovering && isEnabled
-        let activeFill = Color.dockAccent.opacity(configuration.isPressed ? 0.3 : highlighted ? 0.24 : 0.16)
         configuration.label
             .foregroundStyle(configuration.role == .destructive ? Color.dockDestructive : Color.dockPrimaryText)
             .dockButtonMetrics()
             .background {
                 // Keep actions distinct without stacking native drop shadows.
                 if theme.style.material == .glass {
-                    Color.clear.dockLiquidGlass(shape, interactive: true)
+                    Color.clear.dockLiquidGlass(shape, interactive: !preservesControlSize)
                         .overlay(
                             shape.fill(
-                                isOn
-                                    ? activeFill
-                                    : Color.dockPrimaryText.opacity(
-                                        !isEnabled ? 0 : configuration.isPressed ? 0.12 : isHovering ? 0.07 : 0))
+                                Color.dockPrimaryText.opacity(
+                                    !isEnabled ? 0 : configuration.isPressed ? 0.12 : isHovering ? 0.07 : 0))
                         )
-                        .overlay(shape.stroke(Color.dockAccent.opacity(isOn ? 0.65 : 0), lineWidth: 1))
                 } else {
                     let restingFill = onWell ? palette.surface2 : Color.dockControlSurface.opacity(0.6)
                     let hoverFill = onWell ? palette.surface : Color.dockSurface4
                     shape.fill(
-                        isOn
-                            ? activeFill
-                            : configuration.isPressed
-                                ? Color.dockSurface6
-                                : highlighted ? hoverFill : restingFill
+                        configuration.isPressed ? Color.dockSurface6 : highlighted ? hoverFill : restingFill
                     )
                     .overlay(
                         shape.stroke(
-                            isOn ? Color.dockAccent : onWell ? palette.metadataText : Color.dockBorder,
+                            onWell ? palette.metadataText : Color.dockBorder,
                             lineWidth: max(DockLayout.hairline, theme.style.outlineWidth)))
                 }
             }
@@ -1191,7 +1187,8 @@ struct DockSecondaryButtonStyle: ButtonStyle {
             .opacity(isEnabled ? 1 : 0.42)
             .scaleEffect(
                 DockMotion.pressScale(
-                    isPressed: configuration.isPressed, isEnabled: isEnabled, reduceMotion: reduceMotion)
+                    isPressed: configuration.isPressed && !preservesControlSize,
+                    isEnabled: isEnabled, reduceMotion: reduceMotion)
             )
             .offset(
                 y: DockMotion.hoverOffset(
@@ -1200,7 +1197,6 @@ struct DockSecondaryButtonStyle: ButtonStyle {
             )
             .animation(reduceMotion ? nil : .dockFeedback(configuration.isPressed), value: configuration.isPressed)
             .animation(reduceMotion ? nil : .dockFeedback(isHovering), value: isHovering)
-            .dockToggleMotion(isOn)
             .onHover { isHovering = $0 }
             .dockPointerCursor(isEnabled)
     }
@@ -1993,6 +1989,10 @@ extension DockEmptyState where Actions == EmptyView {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var dockPreservesControlSize = false
+}
+
 extension View {
     /// A persistent state mark inside the control's existing footprint.
     func dockToggleIndicator(_ isOn: Bool?, ink: Color = .dockPrimaryText) -> some View {
@@ -2001,6 +2001,7 @@ extension View {
                 DockToggleIndicator(isOn: isOn, ink: ink)
             }
         }
+        .environment(\.dockPreservesControlSize, isOn != nil)
     }
 }
 
@@ -2014,7 +2015,6 @@ private struct DockToggleIndicator: View {
         DockThemeShape(cornerRadius: 1, geometry: theme.style.geometry)
             .fill(ink)
             .frame(width: 9, height: 2)
-            .scaleEffect(x: isOn ? 1 : 0.2)
             .opacity(isOn ? (isEnabled ? 1 : 0.42) : 0)
             .dockToggleMotion(isOn)
             .padding(.bottom, 2)
@@ -2038,7 +2038,7 @@ struct DockIconAction: View {
         Button(action: action) {
             DockIcon(icon, size: iconSize)
         }
-        .buttonStyle(DockSecondaryButtonStyle(isOn: isOn == true))
+        .buttonStyle(.dockSecondary)
         .dockIconOnlyAction()
         .dockToggleIndicator(isOn)
         .help(help ?? label)
@@ -2437,12 +2437,12 @@ struct DockTabButton: View {
             isToggle: isToggle, action: action
         ) {
             HStack(spacing: 4) {
-                if showsSelectionMark && isSelected {
+                if showsSelectionMark && isSelected && !isToggle {
                     DockIcon(
                         .check, size: 11,
                         color: theme.style.selection == .invert ? Color.dockCanvas : Color.dockPrimaryText)
                 }
-                if let icon { DockIcon(icon, size: 13, weight: isSelected ? .fill : .regular) }
+                if let icon { DockIcon(icon, size: 13, weight: isSelected && !isToggle ? .fill : .regular) }
                 Text(title)
             }
         }
@@ -2466,12 +2466,13 @@ struct DockTabSegment<Label: View>: View {
 
     var body: some View {
         let style = theme.style
+        let selected = isSelected && !isToggle
         let shape = DockThemeShape(theme: theme, delta: -1)
         Button(action: action) {
             label()
-                .dockFont(font, weight: isSelected ? .medium : .regular)
+                .dockFont(font, weight: selected ? .medium : .regular)
                 .foregroundStyle(
-                    isSelected
+                    selected
                         ? (style.selection == .invert ? Color.dockCanvas : Color.dockPrimaryText)
                         : Color.dockSecondaryText
                 )
@@ -2480,7 +2481,7 @@ struct DockTabSegment<Label: View>: View {
                 .frame(height: height)
                 .contentShape(Rectangle())
                 .dockSelectionBackground(
-                    shape, active: isSelected,
+                    shape, active: selected,
                     fill: style.material == .glass
                         ? (colorScheme == .light ? Color.white.opacity(0.9) : Color.dockPrimaryText.opacity(0.14))
                         : style.emphasizesOutlines ? DockThemePalette(theme: theme).selectedFill : Color.dockSurface4,
@@ -2488,16 +2489,14 @@ struct DockTabSegment<Label: View>: View {
                 )
                 .overlay(
                     shape.stroke(
-                        isSelected && style.material != .glass && !style.emphasizesOutlines
+                        selected && style.material != .glass && !style.emphasizesOutlines
                             && (showsSelectionMark || style.outlineWidth > 1) ? Color.dockBorderStrong : .clear,
                         lineWidth: style.outlineWidth)
                 )
-                .dockToggleIndicator(
-                    isToggle ? isSelected : nil,
-                    ink: style.selection == .invert ? .dockCanvas : .dockPrimaryText)
         }
         .buttonStyle(.dockHover)
-        .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.18), value: isSelected)
+        .dockToggleIndicator(isToggle ? isSelected : nil)
+        .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.18), value: selected)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

@@ -76,17 +76,31 @@ struct DockButtonSizingTests {
         }
     }
 
-    @Test func iconToggleKeepsTheSameFootprint() {
+    @Test func toggleButtonsKeepTheSameFootprint() {
+        let palette = DockThemePalette(theme: .clean)
         for scale: CGFloat in [1, 1.25] {
-            let sizes = [false, true].map { isOn in
-                NSHostingView(
-                    rootView: DockIconAction(icon: .highlighter, label: "Annotate", isOn: isOn, action: {})
-                        .environment(\.dockWorkspaceScale, scale)
-                        .fixedSize()
-                ).fittingSize
+            for disabled in [false, true] {
+                let sizes = [false, true].map { isOn in
+                    let buttons = [
+                        AnyView(DockIconAction(icon: .highlighter, label: "Annotate", isOn: isOn, action: {})),
+                        AnyView(
+                            DockIconButton(
+                                icon: .highlighter, label: "Annotate", isOn: isOn, style: palette, action: {})),
+                        AnyView(
+                            DockTabButton(
+                                title: "Annotate", icon: .highlighter, isSelected: isOn, isToggle: true, action: {})),
+                    ]
+                    return buttons.map { fittingSize($0.disabled(disabled), scale: scale) }
+                }
+                #expect(sizes[0] == sizes[1])
             }
-            #expect(sizes[0] == sizes[1])
         }
+    }
+
+    @Test func voiceToggleReservesSpaceForBothLabels() {
+        let muted = VoiceControlLabel(title: "Unmute mic", icon: .microphoneSlash, alternateTitle: "Mute mic")
+        let live = VoiceControlLabel(title: "Mute mic", icon: .microphone, alternateTitle: "Unmute mic")
+        #expect(fittingSize(muted, scale: 1) == fittingSize(live, scale: 1))
     }
 
     @Test func gatewayTextAndIconActionsShareCompactHeight() {
