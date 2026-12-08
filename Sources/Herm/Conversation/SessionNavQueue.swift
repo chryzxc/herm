@@ -1397,22 +1397,26 @@ struct SessionNavQueue: View, Equatable {
     private func pollSidebarLiveStatus(_ request: SidebarLiveRequest?) async {
         guard !Task.isCancelled, let request else { return }
         // Each gateway publishes independently so a slow peer cannot hold back other rows.
-        await withTaskGroup(of: Void.self) { group in
-            for (id, source) in request.sources {
-                guard let owner = id == primaryGatewayID ? model : gatewayWorkspaces.workspace(id)?.model
-                else { continue }
-                let sections = id == primaryGatewayID ? request.sections : [.needsYou]
-                group.addTask { @MainActor in
-                    while !Task.isCancelled {
-                        let statuses = await owner.interruptRPC.sidebarLiveStatus(
-                            for: sections, profiles: source.profiles)
-                        guard !Task.isCancelled else { return }
-                        let result = SidebarLiveResult(source: source, statuses: statuses)
-                        if sidebarLiveResults[id] != result { sidebarLiveResults[id] = result }
-                        try? await Task.sleep(for: .seconds(10))
+        while !Task.isCancelled {
+            await withTaskGroup(of: (String, SidebarLiveResult).self) { group in
+                for (id, source) in request.sources {
+                    guard
+                        let rpc = id == primaryGatewayID
+                            ? model.interruptRPC : gatewayWorkspaces.workspace(id)?.model.interruptRPC
+                    else { continue }
+                    let sections = id == primaryGatewayID ? request.sections : [.needsYou]
+                    group.addTask {
+                        let statuses = await rpc.sidebarLiveStatus(for: sections, profiles: source.profiles)
+                        return (id, SidebarLiveResult(source: source, statuses: statuses))
+                    }
+                }
+                for await (id, result) in group {
+                    if !Task.isCancelled, sidebarLiveResults[id] != result {
+                        sidebarLiveResults[id] = result
                     }
                 }
             }
+            try? await Task.sleep(for: .seconds(10))
         }
     }
 
