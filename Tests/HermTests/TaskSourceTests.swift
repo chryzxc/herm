@@ -70,7 +70,8 @@ struct TaskSourceTests {
             .deletingLastPathComponent()
         let inspectorFile = "Sources/Herm/ControlCenter/WorkspaceActivitySidebar+KanbanInspector.swift"
         let inspector = try String(contentsOf: root.appendingPathComponent(inspectorFile), encoding: .utf8)
-        #expect(inspector.contains("Text(verbatim: body)"))
+        #expect(inspector.contains("rendersMarkdown: TaskSourceLink.find(in: body) == nil"))
+        #expect(inspector.contains("Text(verbatim: text).dockFont(role)"))
         let checkButton =
             "Button(failed ? \"Retry GitHub status\" : \"Check GitHub status\") {"
             + "\n                        taskSources.loadState(of: source, tracking: tracking)\n                    }"

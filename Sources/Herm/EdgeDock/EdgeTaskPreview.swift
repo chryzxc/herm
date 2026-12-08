@@ -125,8 +125,7 @@ struct EdgeNotchTask: Identifiable, Equatable {
         }
     }
 
-    /// The Bot running this session row: its profile's Bot, else the default Bot.
-    /// Nil for rows with no session (Kanban, routines) or when no Bots are loaded.
+    /// Use the owning gateway and profile. Only an unscoped local session uses the default Bot.
     func bot(in bots: [BotSummary]) -> BotSummary? {
         if gatewayID != nil { return gatewayBot }
         if let assignee = kanbanTask?.assignee, !assignee.isEmpty {

@@ -1797,10 +1797,11 @@ struct EdgeNotchActivity: Equatable {
         if responseCompleted { return "Response completed" }
         if runningCount > 0 { return "\(runningCount) background \(runningCount == 1 ? "task" : "tasks") running" }
         if status == .working || status == .offline { return status.title }
-        if workingCount > 0 || !workingBotIDs.isEmpty { return "Working" }
+        if workingCount > kanbanRunningCount { return "Working" }
         if kanbanRunningCount > 0 {
             return "\(kanbanRunningCount) Kanban \(kanbanRunningCount == 1 ? "card" : "cards") running"
         }
+        if !workingBotIDs.isEmpty { return "Working" }
         if kanbanHasUpdate { return "Kanban activity updated" }
         return "Open Herm"
     }

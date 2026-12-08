@@ -11,7 +11,7 @@ struct ControlTabBadgeStateTests {
         #expect(ControlTab.toolsNavigation == [.automations, .search, .officePreview, .core])
         #expect(
             ControlTab.globalNavigation.map(\.rawValue) == [
-                "Tasks", "Kanban", "Projects", "Integrations", "Quota", "Usage", "Calendar", "Bots",
+                "Tasks", "Kanban", "Projects", "Integrations", "Quota", "Usage", "Calendar",
             ])
         #expect(Set(ControlTab.globalNavigation + ControlTab.secondaryNavigation) == Set(ControlTab.allCases))
     }
@@ -22,12 +22,8 @@ struct ControlTabBadgeStateTests {
         #expect(badges.count(for: .changes) == 3)
         #expect(badges.count(for: .kanban) == 0)
         #expect(badges.isUrgent(for: .changes))
-        if let bots = ControlTab(rawValue: "Bots") {
-            #expect(badges.count(for: bots) == 0)
-            #expect(!badges.isUrgent(for: bots))
-            #expect(bots.icon == .robot)
-        } else {
-            Issue.record("Bots global destination is missing")
-        }
+        #expect(ControlTab(rawValue: "Bots") == nil)
+        #expect(DockRailDestination.bots.tab == nil)
+        #expect(DockRailDestination.bots.icon == .robot)
     }
 }

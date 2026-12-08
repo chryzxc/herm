@@ -71,7 +71,8 @@ struct DockThemeStoreTests {
             isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: true, isDefault: true)
         let tiff = try #require(
-            BotFaceMark.still(id: bot.id, theme: .glass, originalColors: true).nsImage?.tiffRepresentation)
+            BotFaceMark.still(id: bot.id, theme: .glass, originalColors: true, design: .classic)
+                .nsImage?.tiffRepresentation)
         let savedFace = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
         let faces = [
             AnyView(BotFaceMark(id: "nexus", size: 80)),
