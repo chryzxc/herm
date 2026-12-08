@@ -31,6 +31,10 @@ extension DockPopover {
             beginVoiceConversation()
         }
         .onDisappear { stageModel.mountedTalkStages -= 1 }
+        // The Talk tab can mount before the session is ready; start voice once it is.
+        .onChange(of: stageModel.sessionActionsReady) { _, ready in
+            if ready { beginVoiceConversation() }
+        }
         .id(ObjectIdentifier(stageModel))
     }
 
@@ -410,6 +414,12 @@ extension DockPopover {
     }
 
     func beginVoiceConversation() {
+        // A Talk tab left open across a session switch or a late-ready session is not in
+        // voice mode, and every stage control is a no-op until it is.
+        if sessionWorkspaceMode != .voice {
+            guard model.sessionActionsReady else { return }
+            selectSessionMode(.voice)
+        }
         if case .localFallback = model.voiceState {
             resumeVoiceConversationIfReady()
         } else {
