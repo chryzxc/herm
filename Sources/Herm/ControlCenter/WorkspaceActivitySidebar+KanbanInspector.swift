@@ -505,15 +505,9 @@ extension WorkspaceActivitySidebar {
     }
 
     func kanbanCopyButton(_ text: String, help: String) -> some View {
-        Button {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-        } label: {
-            DockIcon(.copy).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-        }
-        .buttonStyle(.dockHover)
-        .help(help)
-        .accessibilityLabel(help)
+        DockCopyButton(text, accessibilityLabel: help, presentation: .icon, iconSize: 12)
+            .buttonStyle(.dockHover)
+            .help(help)
     }
 
     // MARK: Dependencies
@@ -541,13 +535,13 @@ extension WorkspaceActivitySidebar {
         let linked = inspectedGatewayTask != nil ? inAll : inBoard ?? inAll
         let title = related?.title ?? linked?.title ?? id
         let status = related?.status ?? linked?.status
-        return HStack(alignment: .top, spacing: 10) {
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(relation)
                 .dockFont(.metadata)
                 .foregroundStyle(Color.dockMetadataText)
-                .frame(width: 78, alignment: .leading)
+                .frame(width: 64, alignment: .leading)
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if let linked {
                         Button(title, icon: .arrowRight) {
                             if selectedMode == .kanban, inBoard == nil {
@@ -557,13 +551,10 @@ extension WorkspaceActivitySidebar {
                             }
                         }
                         .buttonStyle(.dockLink)
+                        .multilineTextAlignment(.leading)
                     } else {
                         Text(verbatim: title)
                         kanbanCopyButton(id, help: "Copy linked task ID")
-                    }
-                    if let status {
-                        Text(KanbanInspectorPresentation.eventStatusTitle(status))
-                            .foregroundStyle(Color.dockMetadataText)
                     }
                 }
                 if let result = related?.result, !result.isEmpty {
@@ -573,7 +564,14 @@ extension WorkspaceActivitySidebar {
                 }
             }
             .dockFont(.metadata)
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let status {
+                kanbanMetadataPill(
+                    KanbanInspectorPresentation.eventStatusTitle(status),
+                    tint: KanbanBoardPresentation.lane(for: status).color
+                )
+                .fixedSize()
+            }
         }
         .dockPadding(.vertical, 6)
         .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
