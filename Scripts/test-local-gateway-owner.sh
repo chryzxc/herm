@@ -45,7 +45,8 @@ else
 fi
 "$bin/python" -B Tests/HermTests/Fixtures/local_gateway_provider.py "$root/provider-port" "$root/counts" &
 provider=$!
-for ((i=0; i<50; i++)); do [[ -s $root/provider-port ]] && break; kill -0 "$provider"; sleep 0.1; done
+# A fresh CI interpreter can take seconds on its first launch.
+for ((i=0; i<600; i++)); do [[ -s $root/provider-port ]] && break; kill -0 "$provider"; sleep 0.1; done
 port=$(<"$root/provider-port")
 [[ $port =~ ^[0-9]+$ ]]
 fixture=(env -i HOME="$root/home" HERMES_HOME="$root/home/.hermes" PATH="$bin:/usr/bin:/bin" PYTHONDONTWRITEBYTECODE=1 HERMES_DISABLE_LAZY_INSTALLS=1 OPENAI_BASE_URL="http://127.0.0.1:$port/v1" OPENAI_API_KEY=offline-fixture)
@@ -72,12 +73,12 @@ PY
 "${fixture[@]}" python -m gateway.run >"$root/owner.log" 2>&1 &
 owner=$!
 ready=false
-for ((i=0; i<30; i++)); do
-    kill -0 "$owner" || exit 1
+for ((i=0; i<120; i++)); do
+    kill -0 "$owner" || { cat "$root/owner.log" >&2; exit 1; }
     if "${fixture[@]}" hermes -p default gateway attach --json --timeout 2 >/dev/null 2>&1; then ready=true; break; fi
     sleep 1
 done
-[[ $ready == true ]]
+[[ $ready == true ]] || { cat "$root/owner.log" >&2; exit 1; }
 export HERM_TEST_OWNER_ISOLATED=yes HERM_TEST_OWNER_ROOT="$root" HERM_TEST_OWNER_HOME="$root/home"
 export HERM_TEST_OWNER_HERMES_HOME="$root/home/.hermes" HERM_TEST_OWNER_BIN="$bin" HERM_TEST_OWNER_PROFILE=default
 export HERM_TEST_OWNER_EXPECTED_PROFILE_ID="$root/home/.hermes"
