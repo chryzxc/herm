@@ -2128,7 +2128,10 @@ smoothed routes. The gait has counter-swinging arms, a forward lean, torso
 twist and a speed-scaled stride. Bots yield to a colleague just ahead and
 replan if blocked. Walking routes and leisure reachability checks run off the main
 actor. Drag input accumulates between scene updates so the camera moves once per
-rendered frame. Reduce Motion snaps bots to their destination pose and
+rendered frame. Releasing a moving drag lets the camera glide and ease to a stop
+(grabbing, keys or Reset stop it; Reduce Motion never glides). A mouse wheel zooms;
+two-finger trackpad scrolling pans like a map, pinch zooms, a two-finger twist orbits,
+and Command- or Option-scroll zooms on any device. Reduce Motion snaps bots to their destination pose and
 disables leisure and chats.
 
 Workstations are real cubicles. Floor-standing panels with trim caps, end
@@ -2189,13 +2192,11 @@ lights; each one lays an unlit, transparent glow pool on the floor, which the
 static mesh batcher leaves unmerged (merged meshes carry no UVs) and which
 never registers as an obstacle. A screen-space finish (`OfficePostProcess`)
 applies a light warm grade, bloom on near-white lamps, signs and screens, a
-soft vignette, and a tilt-shift blur at the top and bottom of wide views. Cached
-Metal pipelines run both blur passes at quarter resolution. The full-resolution
-composite samples the finished blur and bloom once each. Working textures change only with viewport
+and a soft vignette. The scene itself is never blurred: no tilt-shift or depth of
+field. Cached Metal pipelines run the two bloom passes at quarter resolution, and the
+full-resolution composite samples the bloom once. Working textures change only with viewport
 size or GPU; frame rendering builds no Core Image filter graph. If the effect is
-unavailable, the original frame still renders. The
-tilt-shift fades out as the camera moves in, so close views of a bot stay
-sharp. Apart from cloud drift and the clock-driven sky, none of it animates.
+unavailable, the original frame still renders. Apart from cloud drift and the clock-driven sky, none of it animates.
 
 The office palette is derived from the selected Herm theme (`OfficeScenePalette`).
 Only the shell follows the theme: plaster, floors, trim, paving and ground take
@@ -2206,17 +2207,33 @@ dim the same materials; light and sky follow the clock in every theme. The theme
 in both appearances. The Glass skin follows the system appearance. Changing the theme
 rebuilds the room materials, lights and background in place. Rooms are
 identified by numbered hanging signs with a title and a short subtitle that
-names the room's work (for example, QA Lab: Tests & verification). Bots using Herm Faces are small 3D Herm characters:
-their shared seeded face outline becomes a rounded body with matching eyes, lean,
-and skin-aware identity color, plus short arms and feet. Missing avatars and recognized
-saved Herm Faces use this model. Custom artwork retains the white robot with a dark
-visor, glowing eyes and accent-colored headphones; a main-session robot wears gold
-with a compass badge. Main sessions share the default bot's face identity. Avatar and
+names the room's work (for example, QA Lab: Tests & verification). Every bot is the same
+white robot with a dark visor (with a soft glint), glowing eyes, accent-colored headphones, a
+back battery pack and an antenna whose bulb shows the status color; the face
+silhouette is never extruded into a body. Bots with a Herm Face (including missing
+avatars) use their skin-aware face color as the accent, custom artwork uses a seeded
+accent, and a main-session robot wears gold with a compass badge. Main sessions share the default bot's face identity. Avatar and
 skin changes replace the visual in place, preserving travel, placement, and selection.
 A single status vocabulary (`OfficeAgentStatus`, mapped onto `DockStatusTone`: Blocked,
 Working, Review, Queued, Idle, Not current) drives robot eye color, bubble tint, HUD
-dots and roster order. Selecting a bot shows a floor selection ring. Head motion
-and blinking follow the reported phase and stop under Reduce Motion.
+dots and roster order. Selecting a bot shows a floor selection ring, and the
+selected bot turns its head toward the camera (within ±0.9 rad) unless it is chatting.
+Between blinks the visor eyes open to the status (`OfficeAgentStatus.eyeOpenness`):
+wide and pulsing when blocked, relaxed when idle or queued, dim when not current.
+The antenna sways faster with activity; its bulb pulses while working and flashes when
+blocked or celebrating. Work routines are paced loops, offset per bot: typing comes in
+bursts broken by a lean back with a hand at the chin and a mouse reach; review reads line
+by line with a head sweep, scroll, chin rub and nod; planning points, ponders and counts
+off; resting bots look around and sometimes stretch and yawn. Seated idle bots nod off
+about once a minute (eyes closed, head drooping, rising sleep bubbles) and jolt awake;
+charging bots sleep the same way. Strolling bots check a phone and look around the room.
+A status change Hermes reports plays one short reaction (`OfficeBotReaction`) layered
+over the routine and faded out: entering Blocked raises a hand, finishing work
+(Working to Idle or Review, Review to Idle) raises both arms with a hop (a chair
+bounce when seated) and a squint, and starting work nods. The first sighting and any
+change into or out of Not current never react. A bot that stops walking within 3 m of
+a colleague waves hello unless a scripted chat already does. Reactions never play
+while walking. Head motion, blinking and reactions stop under Reduce Motion.
 
 Each bot carries an AppKit task bubble instead of an icon. The full tier shows
 a status dot, bot name, reported status with time elapsed since the task
@@ -2230,11 +2247,41 @@ Reduce Motion.
 The Office desk is a docked leading pane, divided from the scene by a single
 hairline. It never overlaps the scene. In narrow containers, the same layout
 slot switches between desk and scene without losing the tab, filter, bot
-selection, or camera state. The header toggle frees the full scene on demand.
+selection, or camera state. The page header's leading sidebar toggle, beside the
+back and forward buttons, collapses the desk with a slide so the scene takes the full width; selecting
+a bot or the board reopens it. When Hermes can create tasks, a `.dockSecondary`
+**New task** button follows the gateway picker and opens the shared task composer sheet.
 Only show/hide bots and camera reset float over the scene.
+
+Desk content uses `.dockCard` sections with sentence-case 12pt semibold titles and an
+optional metadata count, never uppercase tracking labels. Work rows are hover cards
+(`.dockCard(isActive:)`) with a status dot on the avatar; the status label stays
+neutral except Blocked. Every bot row has a chat icon button when the host can open
+bot chats.
+
+Office work goes through the same paths as Kanban and Tasks (`OfficeWorkActions`); a
+command the connected Hermes cannot run is hidden, never shown disabled without reason:
+- **Task actions** (outlined `DockMenu`) list the lane's status changes (Mark Done,
+  Block, Retry, Archive) and edits (comment, assign or reassign, schedule, promote,
+  reclaim) that pass the Kanban capability checks. Each opens the existing Kanban
+  confirmation or `KanbanMutationEditor`; pending writes disable the items. Delete stays
+  in the Kanban inspector. Nothing in the Office navigates to another page.
+- **Chat with a bot** is a `.dockSecondary` Chat button beside the quick message field
+  (one row) and opens its
+  persistent bot chat in the desk side panel, in place of the details: an
+  `OfficeInspectorHeader` (avatar, name, back) above `SessionPaneChat`, the split
+  pane's transcript and composer. It opens the chat with `resumeBotChat` in the Office
+  gateway's workspace conversation, the same path as the sidebar's Bot Chat, so the
+  workspace selects that chat too. Drag the desk's edge (column-resize cursor) to resize
+  it from 300pt to 70% of the window; the width is remembered and double-click restores 364pt.
+- **Quick message** is a field at the row's compact button height (it matches the Chat
+  button on every skin) with a 22pt send `DockIconButton`. Sending starts a new session for the bot; a failure shows the
+  `safeSummary` text under the field, success shows a relative "Sent … ago" line. It is
+  hidden while Hermes is offline.
 
 - **Work** groups bots by needs attention, working now, and review or queue.
   A bot appears once, at its highest-priority status. Rows use the bot avatar,
+  a `DockStatusPill` (status icon and label) for the status, Crew rows included,
   up to two lines of reported work and step, and a concurrent-work count only
   when there are multiple active items. Idle bots do not fill the work list.
 - **Activity** mixes real session steps, recorded bot handoffs, and reported
@@ -2243,14 +2290,50 @@ Only show/hide bots and camera reset float over the scene.
   other kinds. Offline events are last reported, not live.
 - **Crew** is a searchable directory. Selecting a bot focuses its workstation
   or current scene position and opens the same desk details.
-- **Kanban** retains the read-only board with populated lanes, counts, and card
-  fields. An unavailable board shows last reported tasks or an unavailable
+- **Kanban** shows populated lanes as cards with counts. Task rows show title,
+  priority bars, assignee and reported step; selecting one expands its fields and
+  task actions. An unavailable board shows last reported tasks or an unavailable
   state. The physical Kanban wall opens this tab.
 - **Bot details** are a drill-in within the desk. Each concurrent session or
   dispatch has its own state and reported step, with recent events and recorded
   handoff origins when available. Known stored sessions open the existing
-  Timeline inspector. Kanban task evidence and the confirmed assignment action
-  remain separate.
+  Timeline inspector. The header subtitle carries role and availability (no separate
+  status pill). The current task is one card: a `DockStatusPill` lane and priority
+  bars, title, step, running time, a three-line description with Show more, then the
+  key/value fields in a collapsed Details disclosure and the task actions. "Assign a
+  task" is an outlined menu shown only when assignable tasks exist; other assigned
+  tasks lead with a status dot.
+
+Scene tools sit in the bottom HUD toolbar: show bots, **Follow** the selected bot
+(the camera's ground target eases after it; any drag, key or Reset stops it), the
+**map**, the **activity heatmap**, and **Snapshot** (Copy image or Save image…).
+The minimap is a top-trailing HUD panel with the authored room floors, one status
+dot per visible bot and a ring at the camera target; clicking it glides the camera
+there. The heatmap tints each room by how many bots with reported work stand in it
+(working, review or blocked; the smallest enclosing floor wins), in the most urgent
+status hue, both on the floor and on the minimap. Idle and not-current bots never
+add heat. When Hermes reports a bot newly blocked, a top HUD toast names it with
+**Show** (focus and open details) and dismiss; it clears after eight seconds.
+Dotted teal arcs join the bot or main session that started a piece of work (its
+origin session) to the bot doing it, and only when both are on the roster.
+Assignable Kanban tasks in the desk can be dragged onto a bot to assign them,
+through the usual confirmation, when Hermes supports assignment and data is
+current. Clicking a lane row on the Kanban wall opens that lane in the desk.
+Activity has a replay bar that steps or plays through the recorded events oldest
+first, moving the camera to each event's bot without leaving the desk; it replays
+only what was recorded.
+
+The front of house has a reception counter by the entrance and two phone booths
+under the neon sign; the operations corner has a printer and a plant, and the
+west console is a hot desk with a laptop.
+
+Idle bots spread through the whole office. Every room floor of at least 9m² without an
+authored activity gets up to two standing spots near its middle, clear of furniture, and
+spot choice ranks down rooms that already hold bots and the room a bot just left. When an
+idle bot has arrived somewhere, its bubble names what it is doing (Getting coffee,
+Reading, Recharging, Playing arcade, Chatting, Napping…) and floats gently; the compact
+bubble shows it after the name, the full bubble as its last line. Bubbles over real work
+never show it.
 
 No percentages, invented timelines, or resource meters are shown.
 
@@ -4056,8 +4139,7 @@ Live faces squash and stretch at the base. On the shared face clock, berets
 rock, beanie poms rebound, round glasses nudge up, shades dip and catch light,
 bow ties flutter, headphone pads pulse, and scarf tails swing. The preview
 crossfades and scales when its choice changes. Reduce Motion suppresses these
-effects. Office uses the same
-body silhouette and palette. Live full-color faces use an approved fill
+effects. Office robots use the face color as their accent. Live full-color faces use an approved fill
 from the seeded face palette. The notch status and preview resolve the same gateway-owned
 bot and avatar bytes as the conversation list. Each `BotMood` maps to something Hermes or
 Herm actually knows: tool (busy or `working`), clarify (`waiting`), queued,

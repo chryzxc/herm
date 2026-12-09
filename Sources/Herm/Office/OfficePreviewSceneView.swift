@@ -119,6 +119,8 @@ final class OfficePreviewTaskBubble: NSView {
     var onSelect: (() -> Void)?
     private(set) var tier: Tier = .full
     private(set) var content: Content?
+    /// What an idle bot is doing in the simulation; never shown over real work.
+    private(set) var activity: String?
     private var reduceMotion = false
     private var measuredSizes: [Tier: CGSize] = [:]
     private let card = CALayer()
@@ -219,6 +221,24 @@ final class OfficePreviewTaskBubble: NSView {
         if changedState && !isHidden { pop() }
     }
 
+    private var shownActivity: String? { content?.isWorking == true ? nil : activity }
+    private var shownDetail: String? { content?.detail ?? shownActivity }
+    private var compactName: String {
+        guard let content else { return "" }
+        return shownActivity.map { "\(content.name) · \($0)" } ?? content.name
+    }
+
+    /// Returns true when the bubble's size changed, so the coordinator can re-place it.
+    @discardableResult
+    func setActivity(_ text: String?) -> Bool {
+        guard text != activity else { return false }
+        activity = text
+        measuredSizes.removeAll(keepingCapacity: true)
+        apply()
+        if text != nil && !isHidden { pop() }
+        return true
+    }
+
     /// Elapsed time is refreshed by the coordinator about once per second.
     @discardableResult
     func refreshClock(now: Date = Date()) -> Bool {
@@ -250,14 +270,14 @@ final class OfficePreviewTaskBubble: NSView {
         switch tier {
         case .dot: size = CGSize(width: 14, height: 14)
         case .compact:
-            let text = width(nameLabel, content.name)
-            size = CGSize(width: min(170, max(56, 23 + text)), height: 22 + Self.tailHeight)
+            let text = width(nameLabel, compactName)
+            size = CGSize(width: min(200, max(56, 23 + text)), height: 22 + Self.tailHeight)
         case .full:
             let rows = [
                 width(nameLabel, content.name) + 15, width(statusLabel, statusLabel.stringValue),
-                width(titleLabel, content.title), content.detail.map { width(detailLabel, $0) } ?? 0,
+                width(titleLabel, content.title), shownDetail.map { width(detailLabel, $0) } ?? 0,
             ]
-            let height: CGFloat = 8 + 15 + 14 + 14 + (content.detail == nil ? 0 : 14) + (content.isWorking ? 6 : 0) + 7
+            let height: CGFloat = 8 + 15 + 14 + 14 + (shownDetail == nil ? 0 : 14) + (content.isWorking ? 6 : 0) + 7
             size = CGSize(width: min(220, max(128, (rows.max() ?? 0) + 20)), height: height + Self.tailHeight)
         }
         measuredSizes[tier] = size
@@ -319,14 +339,14 @@ final class OfficePreviewTaskBubble: NSView {
         guard let content else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        nameLabel.stringValue = content.name
+        nameLabel.stringValue = tier == .compact ? compactName : content.name
         if content.startedAt != nil {
             refreshClock()
         } else {
             statusLabel.stringValue = content.status
         }
         titleLabel.stringValue = content.title
-        detailLabel.stringValue = content.detail ?? ""
+        detailLabel.stringValue = shownDetail ?? ""
         dot.backgroundColor = content.tint.cgColor
         card.borderColor =
             content.tint.withAlphaComponent(content.needsAttention || content.isEmphasized ? 0.9 : 0.35).cgColor
@@ -335,7 +355,7 @@ final class OfficePreviewTaskBubble: NSView {
         nameLabel.isHidden = !showsText
         statusLabel.isHidden = tier != .full
         titleLabel.isHidden = tier != .full
-        detailLabel.isHidden = tier != .full || content.detail == nil
+        detailLabel.isHidden = tier != .full || shownDetail == nil
         shimmerTrack.isHidden = tier != .full || !content.isWorking
         tail.isHidden = tier == .dot
         shimmer.colors = [
@@ -351,7 +371,20 @@ final class OfficePreviewTaskBubble: NSView {
     private func updateLoops() {
         dot.removeAllAnimations()
         shimmer.removeAllAnimations()
+        layer?.removeAnimation(forKey: "bob")
         guard let content, !reduceMotion else { return }
+        if shownActivity != nil, tier != .dot {
+            // Idle bubbles float gently, so leisure reads apart from work at a glance.
+            let bob = CABasicAnimation(keyPath: "transform.translation.y")
+            bob.fromValue = 0
+            bob.toValue = -3
+            bob.isAdditive = true
+            bob.duration = 1.3
+            bob.autoreverses = true
+            bob.repeatCount = .infinity
+            bob.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            layer?.add(bob, forKey: "bob")
+        }
         if content.isWorking || content.needsAttention {
             let pulse = CABasicAnimation(keyPath: "opacity")
             pulse.fromValue = 1
@@ -423,11 +456,17 @@ enum OfficePreviewCameraGesture {
 @MainActor
 final class OfficePreviewARView: ARView {
     var onCameraDrag: ((OfficePreviewCameraGesture, CGFloat, CGFloat) -> Void)?
+    /// `true` when a drag grabs the camera, `false` when it lets go (so it can glide).
+    var onCameraGrab: ((Bool) -> Void)?
     var onCameraZoom: ((CGFloat) -> Void)?
     var onSceneClick: ((NSPoint) -> Void)?
     var onSceneHover: ((NSPoint?) -> Void)?
     var onLayout: (() -> Void)?
     var onCameraReset: (() -> Void)?
+    /// Kanban tasks dragged from the desk drop onto a bot: the first answers whether a bot is under the point.
+    var onDropTarget: ((NSPoint) -> Bool)?
+    var onDropTask: ((String, NSPoint) -> Bool)?
+    static let taskDragPrefix = "herm-office-task:"
     private var heldKeys: Set<UInt16> = []
     private var fastMovement = false
     private let cameraKeys: Set<UInt16> = [0, 1, 2, 13, 12, 14, 3, 15, 24, 27, 123, 124, 125, 126]
@@ -514,6 +553,7 @@ final class OfficePreviewARView: ARView {
         mouseDownPoint = convert(event.locationInWindow, from: nil)
         lastDragPoint = mouseDownPoint
         didDrag = false
+        onCameraGrab?(true)
         cameraGesture = event.modifierFlags.contains(.option) || event.modifierFlags.contains(.control) ? .orbit : .pan
     }
 
@@ -522,13 +562,18 @@ final class OfficePreviewARView: ARView {
         cameraGesture = .orbit
     }
     override func rightMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
-    override func rightMouseUp(with event: NSEvent) { didDrag = false }
+    override func rightMouseUp(with event: NSEvent) { releaseDrag() }
     override func otherMouseDown(with event: NSEvent) {
         mouseDown(with: event)
         cameraGesture = .pan
     }
     override func otherMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
-    override func otherMouseUp(with event: NSEvent) { didDrag = false }
+    override func otherMouseUp(with event: NSEvent) { releaseDrag() }
+
+    private func releaseDrag() {
+        if didDrag { onCameraGrab?(false) }
+        didDrag = false
+    }
 
     override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
@@ -543,11 +588,41 @@ final class OfficePreviewARView: ARView {
     override func mouseUp(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if !didDrag && cameraGesture == .pan { onSceneClick?(point) }
-        didDrag = false
+        releaseDrag()
     }
 
+    /// A mouse wheel zooms. Two-finger trackpad scrolling pans the floor like a map (pinch
+    /// zooms); hold Command or Option while scrolling to zoom instead.
     override func scrollWheel(with event: NSEvent) {
-        onCameraZoom?(event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 10))
+        let zoomModifier = !event.modifierFlags.intersection([.command, .option]).isEmpty
+        guard event.hasPreciseScrollingDeltas, !zoomModifier else {
+            onCameraZoom?(event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 10))
+            return
+        }
+        guard event.momentumPhase.isEmpty else { return }  // The camera glides on its own.
+        if event.phase.contains(.began) { onCameraGrab?(true) }
+        let flip: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
+        onCameraDrag?(.pan, event.scrollingDeltaX * flip, event.scrollingDeltaY * -flip)
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) { onCameraGrab?(false) }
+    }
+
+    private func draggedTaskID(_ info: NSDraggingInfo) -> String? {
+        guard let text = info.draggingPasteboard.string(forType: .string), text.hasPrefix(Self.taskDragPrefix)
+        else { return nil }
+        return String(text.dropFirst(Self.taskDragPrefix.count))
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard draggedTaskID(sender) != nil, onDropTarget?(convert(sender.draggingLocation, from: nil)) == true
+        else { return [] }
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let id = draggedTaskID(sender) else { return false }
+        return onDropTask?(id, convert(sender.draggingLocation, from: nil)) ?? false
     }
 }
 
@@ -561,7 +636,10 @@ struct OfficePreviewSceneView: NSViewRepresentable {
     var wholeOffice = false
     var focusAgentID: String? = nil
     let onSelectAgent: (String) -> Void
-    var onSelectBoard: () -> Void = {}
+    var onSelectBoard: (OfficePreviewLane?) -> Void = { _ in }
+    /// Asks the host to assign a dragged task (by ID) to a bot; false when it cannot.
+    var onDropTask: ((String, String) -> Bool)? = nil
+    var control: OfficeSceneControl? = nil
     var boardLanes: [OfficePreviewBoardLane] = []
     var showsAgents = false
     var isDataCurrent = true
@@ -578,6 +656,9 @@ struct OfficePreviewSceneView: NSViewRepresentable {
         view.onCameraDrag = { [weak coordinator = context.coordinator] gesture, x, y in
             coordinator?.applyCameraGesture(gesture, x: x, y: y)
         }
+        view.onCameraGrab = { [weak coordinator = context.coordinator] grabbed in
+            coordinator?.cameraGrab(grabbed)
+        }
         view.onCameraZoom = { [weak coordinator = context.coordinator] delta in
             coordinator?.applyCameraZoom(delta: delta)
         }
@@ -590,9 +671,21 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 reduceMotion: coordinator.lastReduceMotion, wholeOffice: coordinator.wholeOfficePreset)
         }
         view.onLayout = { [weak coordinator = context.coordinator] in coordinator?.layoutLabels() }
+        view.registerForDraggedTypes([.string])
+        view.onDropTarget = { [weak coordinator = context.coordinator] point in
+            coordinator?.onDropTask != nil && coordinator?.botID(at: point) != nil
+        }
+        view.onDropTask = { [weak coordinator = context.coordinator] taskID, point in
+            guard let coordinator, let botID = coordinator.botID(at: point) else { return false }
+            return coordinator.onDropTask?(taskID, botID) ?? false
+        }
+        context.coordinator.attach(control: control)
         let magnify = NSMagnificationGestureRecognizer(
             target: context.coordinator, action: #selector(Coordinator.handleMagnification(_:)))
         view.addGestureRecognizer(magnify)
+        view.addGestureRecognizer(
+            NSRotationGestureRecognizer(
+                target: context.coordinator, action: #selector(Coordinator.handleRotation(_:))))
         context.coordinator.hostVisible = hostVisible
         context.coordinator.showsAgents = showsAgents
         context.coordinator.isDataCurrent = isDataCurrent
@@ -608,6 +701,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
         context.coordinator.isDataCurrent = isDataCurrent
         context.coordinator.avatarImages = avatarImages
         context.coordinator.onSelectBoard = onSelectBoard
+        context.coordinator.onDropTask = onDropTask
         context.coordinator.apply(palette: palette)
         context.coordinator.updateBoard(boardLanes)
         context.coordinator.wholeOfficePreset = wholeOffice
@@ -624,10 +718,14 @@ struct OfficePreviewSceneView: NSViewRepresentable {
         coordinator.stop()
         view.onLayout = nil
         view.onCameraDrag = nil
+        view.onCameraGrab = nil
         view.onCameraZoom = nil
         view.onSceneClick = nil
         view.onSceneHover = nil
         view.onCameraReset = nil
+        view.onDropTarget = nil
+        view.onDropTask = nil
+        coordinator.attach(control: nil)
         view.renderCallbacks.postProcess = nil
     }
 
@@ -645,7 +743,15 @@ struct OfficePreviewSceneView: NSViewRepresentable {
         private var lastCharacterTheme: DockThemeID?
         private var lastDataCurrent = true
         var onSelectAgent: (String) -> Void
-        var onSelectBoard: () -> Void = {}
+        var onSelectBoard: (OfficePreviewLane?) -> Void = { _ in }
+        var onDropTask: ((String, String) -> Bool)?
+        private var control: OfficeSceneControl?
+        private var lastMapPublish: TimeInterval = 0
+        private var heatRoot: Entity?
+        private var renderedHeat: [OfficeRoomHeat] = []
+        private var handoffLinks: [OfficeHandoffLink] = []
+        private var handoffArcs: [OfficeHandoffLink: [ModelEntity]] = [:]
+        private lazy var arcDotMesh = MeshResource.generateSphere(radius: 0.045)
         private var roomLayout = OfficePreviewLayout()
         private var roomGeometry: Entity?
         private var desiredAgents: [String: OfficePreviewAgentPresentation] = [:]
@@ -665,6 +771,10 @@ struct OfficePreviewSceneView: NSViewRepresentable {
         private var walkedDistances: [String: Float] = [:]
         fileprivate var lastReduceMotion = false
         private var zoomTarget: Float?
+        private var glide: (gesture: OfficePreviewCameraGesture, velocity: SIMD2<Float>)?
+        private var dragVelocity = SIMD2<Float>.zero
+        private var dragGesture = OfficePreviewCameraGesture.pan
+        private var lastDragTime: TimeInterval = 0
         private var labels: [String: OfficePreviewTaskBubble] = [:]
         private var characterFaces: [String: (head: Entity, eyes: [ModelEntity])] = [:]
         private var eyeColors: [String: NSColor] = [:]
@@ -700,9 +810,16 @@ struct OfficePreviewSceneView: NSViewRepresentable {
         private var lastShowsAgents = true
         private var walkSpeeds: [String: Float] = [:]
         private var walkingNow: Set<String> = []
+        /// Last status per bot, so a change Hermes reports can play one short reaction.
+        private var lastStatuses: [String: OfficeAgentStatus] = [:]
+        private var reactions: [String: (kind: OfficeBotReaction, start: TimeInterval)] = [:]
+        private var wasWalking: Set<String> = []
         private var upperBodies: [String: Entity] = [:]
         private var chatBubbles: [String: Entity] = [:]
         private var handProps: [String: (cup: Entity, book: Entity)] = [:]
+        private var antennas: [String: (pivot: Entity, bulb: ModelEntity)] = [:]
+        private var sleepBubbles: [String: Entity] = [:]
+        private var sleepingNow: Set<String> = []
         private var socialPartners: [String: String] = [:]
         private var conversationStarts: [String: TimeInterval] = [:]
         private var conversationInvites: [String: TimeInterval] = [:]
@@ -770,6 +887,8 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                         self?.animateStationary(delta: event.deltaTime)
                     }
                     self?.animateMusic(delta: event.deltaTime)
+                    self?.updateHandoffArcs()
+                    self?.publishMap()
                     self?.refreshBubbleClocks()
                     if HermPerformanceRecorder.active {
                         let start = CACurrentMediaTime()
@@ -786,7 +905,40 @@ struct OfficePreviewSceneView: NSViewRepresentable {
 
         func applyCameraGesture(_ gesture: OfficePreviewCameraGesture, x: CGFloat, y: CGFloat) {
             manuallyMovedCamera = true
+            stopFollowing()
             resetTask?.cancel()
+            glide = nil
+            let now = CACurrentMediaTime()
+            let dt = Float(max(1.0 / 240, min(0.1, now - lastDragTime)))
+            lastDragTime = now
+            let sample = SIMD2(Float(x), Float(y)) / dt
+            dragVelocity = dragGesture == gesture ? dragVelocity * 0.35 + sample * 0.65 : sample
+            dragGesture = gesture
+            moveCamera(gesture, x: x, y: y)
+        }
+
+        /// Grabbing stops any glide; letting go of a moving drag keeps the camera
+        /// coasting and easing to a stop. Reduce Motion stops it where it is.
+        func cameraGrab(_ grabbed: Bool) {
+            glide = nil
+            if grabbed {
+                dragVelocity = .zero
+                lastDragTime = CACurrentMediaTime()
+                return
+            }
+            let speed = simd_length(dragVelocity)
+            guard !lastReduceMotion, CACurrentMediaTime() - lastDragTime < 0.08, speed > 80 else { return }
+            glide = (dragGesture, dragVelocity * min(1, 2400 / speed))
+        }
+
+        @objc func handleRotation(_ recognizer: NSRotationGestureRecognizer) {
+            // Two-finger twist spins the office with the fingers.
+            applyCameraGesture(.orbit, x: -CGFloat(recognizer.rotation) / 0.008, y: 0)
+            recognizer.rotation = 0
+            if recognizer.state == .ended || recognizer.state == .cancelled { cameraGrab(false) }
+        }
+
+        private func moveCamera(_ gesture: OfficePreviewCameraGesture, x: CGFloat, y: CGFloat) {
             switch gesture {
             case .orbit: cameraState.applyDrag(deltaX: x, deltaY: y)
             case .pan:
@@ -814,14 +966,31 @@ struct OfficePreviewSceneView: NSViewRepresentable {
         private func advanceCamera(delta: TimeInterval) {
             guard let view, view.window?.isVisible == true else { return }
             let input = view.cameraInput()
+            if var coast = glide, !input.isActive {
+                let step = coast.velocity * Float(delta)
+                moveCamera(coast.gesture, x: CGFloat(step.x), y: CGFloat(step.y))
+                coast.velocity *= exp(-Float(delta) * 5)
+                glide = simd_length(coast.velocity) < 15 ? nil : coast
+            } else {
+                glide = nil
+            }
             if input.isActive {
                 manuallyMovedCamera = true
+                stopFollowing()
                 resetTask?.cancel()
                 if input.zoom != 0 { zoomTarget = nil }
                 cameraState.advance(
                     input: input, delta: delta,
                     xRange: (roomLayout.minX - 5)...(roomLayout.maxX + 5),
                     zRange: (roomLayout.back - 5)...(roomLayout.front + 5), maximumDistance: maximumCameraDistance)
+            }
+            if let id = control?.followID {
+                if let root = avatarRoots[id], showsAgents {
+                    let target = root.position + [0, 0.55, 0]
+                    cameraState.orbitTarget += (target - cameraState.orbitTarget) * Float(min(1, delta * 4))
+                } else {
+                    stopFollowing()
+                }
             }
             if let target = zoomTarget {
                 cameraState.easeZoom(toward: target, delta: delta)
@@ -835,6 +1004,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
 
         func resetCamera(reduceMotion: Bool, wholeOffice: Bool = false, focusAgentID: String? = nil) {
             manuallyMovedCamera = false
+            glide = nil
             resetTask?.cancel()
             zoomTarget = nil
             let old = cameraState
@@ -855,6 +1025,11 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 return
             }
             cameraState = old
+            animateCamera(from: old, to: destination)
+        }
+
+        private func animateCamera(from old: OfficePreviewCameraState, to destination: OfficePreviewCameraState) {
+            resetTask?.cancel()
             resetTask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 for frame in 1...14 {
@@ -910,6 +1085,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 if wholeOfficePreset && !manuallyMovedCamera { resetCamera(reduceMotion: true, wholeOffice: true) }
             }
             desiredAgents = Dictionary(uniqueKeysWithValues: agents.map { ($0.id, $0) })
+            handoffLinks = OfficeHandoffLink.make(agents: agents)
             interactionPlan =
                 isDataCurrent ? .make(agents: agents) : OfficePreviewInteractionPlan()
             for id in Array(avatarRoots.keys) where desiredAgents[id] == nil {
@@ -917,12 +1093,17 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 endConversation(id)
                 movementTasks.removeValue(forKey: id)?.cancel()
                 avatarRoots.removeValue(forKey: id)?.removeFromParent()
+                lastStatuses[id] = nil
+                reactions[id] = nil
                 labels.removeValue(forKey: id)?.removeFromSuperview()
                 characterVisuals.removeValue(forKey: id)
                 upperBodies.removeValue(forKey: id)
                 chatBubbles.removeValue(forKey: id)
                 limbEntities.removeValue(forKey: id)
                 handProps.removeValue(forKey: id)
+                antennas.removeValue(forKey: id)
+                sleepBubbles.removeValue(forKey: id)
+                sleepingNow.remove(id)
                 characterFaces.removeValue(forKey: id)
                 characterAppearances.removeValue(forKey: id)
                 eyeColors.removeValue(forKey: id)
@@ -1008,6 +1189,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 }
                 label.update(agent: agent, reduceMotion: reduceMotion, isDataCurrent: isDataCurrent)
                 tintEyes(agent: agent)
+                react(to: agent)
             }
             updateComputers()
             layoutLabels()
@@ -1069,6 +1251,9 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 avatarRoots.filter { $0.key != agent.id }.map(\.value.position)
                 + leisureTargets.filter { $0.key != agent.id }.values.map { roomLayout.position($0) }
             let epoch = UInt64(max(0, animationTime) / 30)
+            func flat(_ p: SIMD3<Float>) -> SIMD2<Float> { [p.x, p.z] }
+            let otherRooms = others.map { authored.rooms.smallestRoom(containing: flat($0)) }
+            let here = avatarRoots[agent.id].flatMap { authored.rooms.smallestRoom(containing: flat($0.position)) }
             let scored = authored.leisureSpots.indices.compactMap { index -> (Int, Float)? in
                 guard index != current?.leisureIndex, !reserved.contains(index), !chatSpots.contains(index) else {
                     return nil
@@ -1076,9 +1261,13 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 let spot = authored.leisureSpots[index]
                 let crowd = Float(others.filter { simd_distance($0, spot.station.position) < 5 }.count)
                 let repeatPenalty: Float = lastLeisureAction[agent.id] == spot.action ? 2.5 : 0
+                // Bots spread across rooms: a room with company, or the one a bot just left, ranks lower.
+                let room = authored.rooms.smallestRoom(containing: flat(spot.station.position))
+                let roomCrowd = Float(otherRooms.filter { $0 == room }.count)
+                let sameRoom: Float = room != nil && room == here ? 2 : 0
                 let jitter =
                     Float((agent.identitySeed &+ UInt64(index) &* 2_654_435_761 &+ epoch &* 40_503) % 1000) / 250
-                return (index, crowd * 3 + repeatPenalty + jitter)
+                return (index, crowd * 3 + roomCrowd * 1.5 + sameRoom + repeatPenalty + jitter)
             }
             return scored.sorted { $0.1 < $1.1 }.map {
                 OfficePreviewLayout.Node(slot: slot, index: 0, isStation: true, leisureIndex: $0.0)
@@ -1529,10 +1718,18 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 updateComputers()
             }
             guard showsAgents else { return }
+            greetArrivals()
             for (id, agent) in desiredAgents {
                 guard dataCurrent(for: agent) || agent.canWander || walkingNow.contains(id), let root = avatarRoots[id]
                 else { continue }
-                let target = targetPose(for: agent, time: animationTime)
+                var target = targetPose(for: agent, time: animationTime)
+                if !walkingNow.contains(id) {
+                    if reactions[id] != nil {
+                        applyReaction(&target.pose, id: id, seated: isSeated(agent))
+                    } else if id == selectedAgentID, !target.pose.chatting {
+                        lookAtCamera(&target.pose, root: root)
+                    }
+                }
                 applyPose(target.pose, agentID: id, amount: 1 - exp(-dt * (walkingNow.contains(id) ? 16 : 7)))
                 if let yaw = target.yaw {
                     root.orientation = simd_slerp(
@@ -1542,6 +1739,68 @@ struct OfficePreviewSceneView: NSViewRepresentable {
             for (id, agent) in desiredAgents { blink(agentID: id, seed: agent.identitySeed) }
         }
 
+        /// Queues a reaction when Hermes reports a status change. The first sighting only records it.
+        private func react(to agent: OfficePreviewAgentPresentation) {
+            let status = OfficeAgentStatus(agent: agent, isDataCurrent: isDataCurrent)
+            defer { lastStatuses[agent.id] = status }
+            guard !lastReduceMotion,
+                let kind = OfficeBotReaction.forTransition(from: lastStatuses[agent.id], to: status)
+            else { return }
+            reactions[agent.id] = (kind, animationTime)
+        }
+
+        /// A bot that stops walking next to an idle colleague waves hello, unless a chat already does.
+        private func greetArrivals() {
+            for id in wasWalking.subtracting(walkingNow) where reactions[id] == nil && socialPartners[id] == nil {
+                guard let root = avatarRoots[id] else { continue }
+                let hasNeighbor = avatarRoots.contains { other in
+                    other.key != id && !walkingNow.contains(other.key)
+                        && simd_distance(other.value.position, root.position) < 3
+                }
+                if hasNeighbor { reactions[id] = (.wave, animationTime) }
+            }
+            wasWalking = walkingNow
+        }
+
+        /// Layers a reaction over the routine pose and fades out, so the routine resumes without a pop.
+        private func applyReaction(_ pose: inout RigPose, id: String, seated: Bool) {
+            guard let reaction = reactions[id] else { return }
+            let e = animationTime - reaction.start
+            guard e >= 0, e < reaction.kind.duration else {
+                reactions[id] = nil
+                return
+            }
+            let u = Float(e)
+            let amount = gesture(e, 0, reaction.kind.duration, fade: 0.3)
+            switch reaction.kind {
+            case .celebrate:
+                // Both arms up and a hop; seated bots bounce in the chair.
+                pose.leftArm = simd_slerp(pose.leftArm, pitch(-2.8) * roll(-0.35), amount)
+                pose.rightArm = simd_slerp(pose.rightArm, pitch(-2.8) * roll(0.35), amount)
+                pose.head = simd_slerp(pose.head, pitch(-0.2), amount)
+                pose.height += abs(sin(u * 9)) * (seated ? 0.015 : 0.06) * amount
+            case .alert:
+                // Hand up to flag the blocker, with a small attention wave.
+                pose.rightArm = simd_slerp(pose.rightArm, pitch(-2.9) * roll(0.15 + sin(u * 8) * 0.12), amount)
+                pose.head = simd_slerp(pose.head, pitch(-0.12) * roll(0.1), amount)
+                pose.upper = simd_slerp(pose.upper, pitch(-0.05), amount)
+            case .nod:
+                pose.head = pose.head * pitch(max(0, sin(u * 10)) * 0.22 * amount)
+            case .wave:
+                pose.leftArm = simd_slerp(pose.leftArm, pitch(-2.6) * roll(-0.3 - sin(u * 11) * 0.3), amount)
+                pose.head = simd_slerp(pose.head, roll(-0.1), amount)
+            }
+        }
+
+        /// The selected bot turns its head toward the viewer, within the neck's reach.
+        private func lookAtCamera(_ pose: inout RigPose, root: Entity) {
+            guard let camera else { return }
+            let delta = camera.position(relativeTo: nil) - root.position(relativeTo: nil)
+            let bodyYaw = 2 * atan2(root.orientation.imag.y, root.orientation.real)
+            let relative = atan2(delta.x, delta.z) - bodyYaw
+            pose.head = turn(max(-0.9, min(0.9, atan2(sin(relative), cos(relative))))) * pitch(-0.1)
+        }
+
         /// Visor eyes report the same lane colors as the task bubble.
         private func tintEyes(agent: OfficePreviewAgentPresentation) {
             guard characterAppearances[agent.id] == "", let face = characterFaces[agent.id] else { return }
@@ -1549,6 +1808,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
             guard eyeColors[agent.id] != color else { return }
             eyeColors[agent.id] = color
             for eye in face.eyes { eye.model?.materials = [unlitMaterial(color)] }
+            antennas[agent.id]?.bulb.model?.materials = [unlitMaterial(color)]
         }
 
         /// Clouds drift every frame; the sun is re-read from the clock twice a
@@ -1565,7 +1825,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
             lighting?.apply(next)
             sky?.apply(next)
             OfficeSceneLighting.applyEnvironment(to: view, daylight: next)
-            postProcess.update(cameraDistance: cameraState.distance, isDark: next.isDark)
+            postProcess.update(isDark: next.isDark)
         }
 
         /// Theme changes rebuild static scenery once; agents keep their places.
@@ -1587,12 +1847,43 @@ struct OfficePreviewSceneView: NSViewRepresentable {
             layoutLabels()
         }
 
-        /// A brief, identity-offset blink every few seconds.
+        /// A brief, identity-offset blink every few seconds; between blinks the visor
+        /// opens to the reported status (wide and pulsing when blocked, dim when stale).
         private func blink(agentID: String, seed: UInt64) {
             guard let face = characterFaces[agentID] else { return }
             let cycle = (animationTime + Double(seed % 7) * 0.61).truncatingRemainder(dividingBy: 4.3)
-            let height: Float = cycle < 0.14 ? 0.15 : 1
-            for eye in face.eyes where eye.scale.y != height { eye.scale.y = height }
+            let status = lastStatuses[agentID] ?? .idle
+            var open = status.eyeOpenness
+            if status == .blocked { open += 0.12 * sin(Float(animationTime) * 6) }
+            if reactions[agentID]?.kind == .celebrate { open = 0.45 }
+            if sleepingNow.contains(agentID) { open = 0.12 }
+            let height: Float = cycle < 0.14 ? 0.15 : open
+            for eye in face.eyes where abs(eye.scale.y - height) > 0.001 { eye.scale.y = height }
+            swayAntenna(agentID: agentID, status: status)
+        }
+
+        /// The antenna sways faster with more activity; its bulb pulses while working and
+        /// flashes while blocked or celebrating.
+        private func swayAntenna(agentID: String, status: OfficeAgentStatus) {
+            guard let antenna = antennas[agentID] else { return }
+            let t = Float(animationTime)
+            let (speed, swing): (Float, Float) =
+                switch status {
+                case .blocked: (9, 0.16)
+                case .working: (6, 0.09)
+                case .reviewing: (3, 0.06)
+                default: (1.6, 0.04)
+                }
+            var glow: Float =
+                switch status {
+                case .working: 1 + 0.18 * max(0, sin(t * 4))
+                case .blocked: sin(t * 8) > 0 ? 1.25 : 0.85
+                default: 1
+                }
+            if reactions[agentID]?.kind == .celebrate { glow = 1.2 + 0.3 * abs(sin(t * 12)) }
+            if sleepingNow.contains(agentID) { glow = 0.7 + 0.1 * sin(t * 1.2) }
+            antenna.pivot.orientation = roll(sin(t * speed) * swing) * pitch(sin(t * speed * 0.7 + 1) * swing * 0.5)
+            antenna.bulb.scale = SIMD3(repeating: 0.08 * glow)
         }
 
         private func refreshBubbleClocks() {
@@ -1633,6 +1924,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
             var height: Float = 0
             var leftLift: Float = 0, rightLift: Float = 0
             var chatting = false
+            var sleeping = false
         }
 
         private func pitch(_ angle: Float) -> simd_quatf { simd_quatf(angle: angle, axis: [1, 0, 0]) }
@@ -1717,11 +2009,17 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                     pose.rightArm = pitch(-1.1 - sin(Float(t) * 7) * 0.12)
                     pose.head = pitch(0.12 + wave * 0.03)
                 case .strolling, .socializing:
-                    let stretch = gesture(t.truncatingRemainder(dividingBy: 14), 9, 11.2)
+                    // Checks a phone, looks around the room, then stretches.
+                    let cycle = t.truncatingRemainder(dividingBy: 14)
+                    let phone = leisure == .strolling ? gesture(cycle, 1.5, 6, fade: 0.5) : 0
+                    let thumb = time == 0 ? Float(0) : max(0, sin(Float(t) * 8)) * 0.06 * phone
+                    let stretch = gesture(cycle, 9, 11.2)
                     pose.leftArm = pose.leftArm * pitch(-2.9 * stretch)
-                    pose.rightArm = pose.rightArm * pitch(-2.9 * stretch)
-                    pose.upper = pose.upper * pitch(-0.08 * stretch) * roll(slow * 0.04)
-                    pose.head = turn(slow * 0.6 * (1 - stretch)) * pitch(-0.15 * stretch)
+                    pose.rightArm = pose.rightArm * pitch(-2.9 * stretch - 1.25 * phone - thumb) * roll(-0.35 * phone)
+                    pose.upper = pose.upper * pitch(-0.08 * stretch + 0.04 * phone) * roll(slow * 0.04)
+                    pose.head =
+                        turn(sin(Float(t) * 0.7) * 0.7 * (1 - stretch) * (1 - phone))
+                        * pitch(-0.15 * stretch + 0.4 * phone)
                 case .charging:
                     // Powered down on the dock: head bowed, slow breathing.
                     let doze = time == 0 ? Float(0) : sin(Float(t) * 0.8)
@@ -1729,6 +2027,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                     pose.upper = pitch(0.05 + doze * 0.01)
                     pose.leftArm = pitch(0.12) * roll(-0.03)
                     pose.rightArm = pitch(0.12) * roll(0.03)
+                    pose.sleeping = true
                 case .tinkering:
                     let work = time == 0 ? Float(0) : sin(Float(t) * 5)
                     let inspect = gesture(t.truncatingRemainder(dividingBy: 9), 6, 8)
@@ -1759,28 +2058,70 @@ struct OfficePreviewSceneView: NSViewRepresentable {
             }
             switch agent.phase {
             case .implementing:
-                // Alternating key taps with a short look-back every few seconds.
-                let pause = gesture(t.truncatingRemainder(dividingBy: 8), 6, 7.6)
-                let left = time == 0 ? Float(0) : max(0, sin(Float(t) * 13)) * 0.09
-                let right = time == 0 ? Float(0) : max(0, sin(Float(t) * 13 + 1.9)) * 0.09
-                pose.leftArm = pitch(-1.08 + left + 0.3 * pause)
-                pose.rightArm = pitch(-1.08 + right + 0.3 * pause)
-                pose.upper = pitch(0.07 - 0.1 * pause)
-                pose.head = pitch(0.14 + (time == 0 ? 0 : max(0, wave) * 0.05) - 0.12 * pause)
+                // An 11-second routine: typing bursts, a lean back to think with a hand
+                // at the chin, then a reach for the mouse before typing again.
+                let cycle = t.truncatingRemainder(dividingBy: 11)
+                let think = gesture(cycle, 4.4, 6.2, fade: 0.4)
+                let mouse = gesture(cycle, 8.8, 10.2, fade: 0.3)
+                let typing = (1 - think) * (1 - mouse)
+                let burst = time == 0 ? Float(0) : 0.6 + 0.4 * sin(Float(t) * 1.7)
+                let left = time == 0 ? Float(0) : max(0, sin(Float(t) * 13)) * 0.1 * burst * typing
+                let right = time == 0 ? Float(0) : max(0, sin(Float(t) * 13 + 1.9)) * 0.1 * burst * typing
+                let click = time == 0 ? Float(0) : max(0, sin(Float(t) * 9)) * 0.05 * mouse
+                pose.leftArm = pitch(-1.08 + left + 0.5 * think) * roll(-0.05 * think)
+                pose.rightArm =
+                    pitch(-1.08 + right - 0.95 * think + 0.18 * mouse + click) * roll(-0.32 * think + 0.28 * mouse)
+                pose.upper = pitch(0.08 * typing - 0.1 * think) * roll((left - right) * 0.12) * turn(0.07 * mouse)
+                pose.head =
+                    pitch(0.15 * typing + left * 0.15 - 0.14 * think) * roll(0.12 * think)
+                    * turn(slow * 0.06 + 0.12 * mouse)
             case .testing, .reading, .reviewing:
-                let scroll = time == 0 ? Float(0) : sin(Float(t) * 3.1) * 0.05
-                let chin = gesture(t.truncatingRemainder(dividingBy: 11), 7, 9.2)
+                // Reads line by line: the head sweeps across, snaps back and scrolls,
+                // with an approving nod or a chin rub every few lines.
+                let line = Float((t / 2.2).truncatingRemainder(dividingBy: 1))
+                let sweep = line < 0.85 ? line / 0.85 : 1 - (line - 0.85) / 0.15
+                let scroll = gesture(Double(line), 0.82, 1, fade: 0.08)
+                let cycle = t.truncatingRemainder(dividingBy: 13)
+                let chin = gesture(cycle, 7, 9.2)
+                let nod = gesture(cycle, 11, 12.2, fade: 0.25)
+                let reading = (1 - chin) * (1 - nod)
                 pose.leftArm = pitch(-0.8)
-                pose.rightArm = pitch(-1.0 + scroll - 1.3 * chin) * roll(-0.3 * chin)
-                pose.head = pitch(0.1 - 0.05 * chin) * turn(slow * 0.18)
+                pose.rightArm = pitch(-1.0 - 0.08 * scroll - 1.3 * chin) * roll(-0.3 * chin)
+                pose.upper = pitch(0.05 * reading)
+                pose.head =
+                    pitch(0.12 - 0.05 * chin + max(0, sin(Float(t) * 9)) * 0.14 * nod)
+                    * turn((sweep - 0.5) * 0.26 * reading)
             case .planning:
-                let point = gesture(t.truncatingRemainder(dividingBy: 7), 3, 5)
-                pose.rightArm = pitch(-0.5 + wave * 0.1 - 1.5 * point)
-                pose.leftArm = pitch(-0.25) * roll(-0.35)
-                pose.head = pitch(-0.1 - 0.08 * point) * roll(slow * 0.08)
+                // Points at a card, ponders with a hand at the chin, then counts it off.
+                let cycle = t.truncatingRemainder(dividingBy: 12)
+                let point = gesture(cycle, 2, 4.2)
+                let ponder = gesture(cycle, 5.5, 8.5, fade: 0.6)
+                let count = gesture(cycle, 9.2, 11.2, fade: 0.3)
+                let tap = time == 0 ? Float(0) : max(0, sin(Float(t) * 7)) * 0.12 * count
+                pose.rightArm =
+                    pitch(-0.5 + wave * 0.1 * (1 - ponder) - 1.5 * point - 1.85 * ponder - 0.6 * count - tap)
+                    * roll(-0.3 * ponder)
+                pose.leftArm = pitch(-0.25 - 0.75 * count) * roll(-0.35 + 0.25 * count)
+                pose.upper = roll(0.03 * ponder)
+                pose.head = pitch(-0.1 - 0.08 * point + 0.12 * count) * roll(slow * 0.08 + 0.1 * ponder)
             case .resting:
-                pose.upper = pitch(seated ? -0.08 : 0) * roll(slow * 0.03)
-                pose.head = turn(slow * 0.45) * pitch(-0.03)
+                // Looks around, with a full stretch and yawn now and then.
+                // Every minute or so a seated bot nods off, then jolts awake.
+                let offset = time + Double(seed % 60)
+                let doze = seated ? gesture(offset.truncatingRemainder(dividingBy: 60), 34, 50, fade: 2.5) : 0
+                let jolt = seated ? gesture(offset.truncatingRemainder(dividingBy: 60), 49.6, 50.4, fade: 0.15) : 0
+                let yawn =
+                    gesture((time + Double(seed % 20)).truncatingRemainder(dividingBy: 20), 12, 15, fade: 0.7)
+                    * (1 - doze)
+                pose.upper =
+                    pitch((seated ? -0.08 : 0) - 0.1 * yawn + 0.12 * doze) * roll(slow * 0.03 * (1 - yawn - doze))
+                pose.head =
+                    turn(slow * 0.45 * (1 - yawn - doze)) * pitch(-0.03 - 0.3 * yawn + 0.45 * doze - 0.2 * jolt)
+                    * roll(0.12 * doze)
+                pose.height += 0.04 * jolt
+                pose.sleeping = doze > 0.6
+                pose.leftArm = pose.leftArm * pitch(-2.7 * yawn) * roll(-0.2 * yawn)
+                pose.rightArm = pose.rightArm * pitch(-2.7 * yawn) * roll(0.2 * yawn)
             case .waiting:
                 // A quiet 24-second routine, offset by identity. These gestures
                 // are presentation only; Hermes alone clears the blocker.
@@ -1878,6 +2219,21 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                     props.book.isEnabled = arrived && action == .reading
                 }
             }
+            if pose.sleeping { sleepingNow.insert(agentID) } else { sleepingNow.remove(agentID) }
+            let activity: String? =
+                desiredAgents[agentID]?.canWander != true
+                ? nil : pose.sleeping ? "Napping" : pose.chatting ? "Chatting" : arrived ? action?.activityLabel : nil
+            if labels[agentID]?.setActivity(activity) == true { layoutLabels() }
+            if let sleep = sleepBubbles[agentID] {
+                if sleep.isEnabled != pose.sleeping { sleep.isEnabled = pose.sleeping }
+                if pose.sleeping {
+                    for (index, z) in sleep.children.enumerated() {
+                        let phase = Float((animationTime * 0.4 + Double(index) / 3).truncatingRemainder(dividingBy: 1))
+                        z.position = [phase * 0.22, phase * 0.5, 0]
+                        z.scale = SIMD3(repeating: (0.04 + 0.07 * phase) * sin(.pi * phase))
+                    }
+                }
+            }
             if let bubble = chatBubbles[agentID] {
                 if bubble.isEnabled != pose.chatting { bubble.isEnabled = pose.chatting }
                 if pose.chatting {
@@ -1906,11 +2262,10 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 onSelectAgent(id)
                 return
             }
-            let entity = view.entity(at: point)
-            var cursor = entity
+            var cursor = view.entity(at: point)
             while let current = cursor {
                 if current.name == "office-kanban-board" {
-                    onSelectBoard()
+                    onSelectBoard(lane(on: current, at: point))
                     return
                 }
                 if let id = avatarRoots.first(where: { $0.value === current })?.key {
@@ -1918,6 +2273,129 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                     return
                 }
                 cursor = current.parent
+            }
+        }
+
+        /// The bot under a view point, for clicks and task drops.
+        func botID(at point: NSPoint) -> String? {
+            guard showsAgents, let view else { return nil }
+            var cursor = view.entity(at: point)
+            while let current = cursor {
+                if let id = avatarRoots.first(where: { $0.value === current })?.key { return id }
+                cursor = current.parent
+            }
+            return nil
+        }
+
+        /// The lane row of the wall board's count list under a click, matching `renderBoardCounts`.
+        private func lane(on board: Entity, at point: NSPoint) -> OfficePreviewLane? {
+            guard let hit = view?.hitTest(point, query: .nearest).first else { return nil }
+            let local = board.convert(position: hit.position, from: nil)
+            let row = Int(((0.39 + 0.09 - local.y) / 0.105).rounded(.down))
+            guard local.x < 0.2, boardSummary.indices.contains(row) else { return nil }
+            return boardSummary[row].lane
+        }
+
+        func attach(control: OfficeSceneControl?) {
+            guard control !== self.control else { return }
+            self.control?.flyTo = nil
+            self.control?.snapshot = nil
+            self.control = control
+            control?.flyTo = { [weak self] point in self?.fly(to: point) }
+            control?.snapshot = { [weak self] done in
+                guard let view = self?.view else { return done(nil) }
+                view.snapshot(saveToHDR: false) { image in
+                    nonisolated(unsafe) let image = image
+                    Task { @MainActor in done(image) }
+                }
+            }
+        }
+
+        private func stopFollowing() {
+            if control?.followID != nil { control?.followID = nil }
+        }
+
+        /// Minimap clicks glide the camera's ground target there, keeping the angle and zoom.
+        private func fly(to point: SIMD2<Float>) {
+            manuallyMovedCamera = true
+            stopFollowing()
+            glide = nil
+            var destination = cameraState
+            destination.orbitTarget = [point.x, 0.55, point.y]
+            guard !lastReduceMotion else {
+                cameraState = destination
+                applyCameraTransform()
+                return
+            }
+            animateCamera(from: cameraState, to: destination)
+        }
+
+        /// Publishes the minimap at 4 Hz and keeps the floor heatmap in step with it.
+        private func publishMap() {
+            guard let control else { return }
+            let now = CACurrentMediaTime()
+            guard now - lastMapPublish >= 0.25 else { return }
+            lastMapPublish = now
+            let rooms = roomLayout.authored?.rooms ?? []
+            let dots = avatarRoots.compactMap { id, root -> OfficeSceneMap.Dot? in
+                guard showsAgents, let agent = desiredAgents[id] else { return nil }
+                return .init(
+                    id: id, point: [root.position.x, root.position.z],
+                    status: OfficeAgentStatus(agent: agent, isDataCurrent: isDataCurrent))
+            }.sorted { $0.id < $1.id }
+            let map = OfficeSceneMap(
+                minX: roomLayout.minX, maxX: roomLayout.maxX, back: roomLayout.back, front: roomLayout.front,
+                rooms: rooms, dots: dots, camera: [cameraState.orbitTarget.x, cameraState.orbitTarget.z])
+            if control.map != map { control.map = map }
+            renderHeat(control.showsHeatmap ? OfficeRoomHeat.make(rooms: rooms, dots: dots) : [], rooms: rooms)
+        }
+
+        private func renderHeat(_ heat: [OfficeRoomHeat], rooms: [OfficePreviewLayout.Footprint]) {
+            guard heat != renderedHeat, let anchor else { return }
+            renderedHeat = heat
+            heatRoot?.removeFromParent()
+            heatRoot = nil
+            guard !heat.isEmpty else { return }
+            let root = Entity()
+            for item in heat where rooms.indices.contains(item.room) {
+                let room = rooms[item.room]
+                let plane = ModelEntity(
+                    mesh: .generatePlane(width: room.size.x, depth: room.size.y, cornerRadius: 0.3),
+                    materials: [fade(min(0.5, 0.18 + 0.08 * Float(item.count)), item.status.nsColor)])
+                plane.position = [room.center.x, 0.08, room.center.y]
+                root.addChild(plane)
+            }
+            anchor.addChild(root)
+            heatRoot = root
+        }
+
+        /// Dotted arcs from whoever started a piece of work to the bot doing it, marching toward the receiver.
+        private func updateHandoffArcs() {
+            guard let anchor else { return }
+            let live = showsAgents ? Set(handoffLinks) : []
+            for (link, dots) in handoffArcs where !live.contains(link) {
+                for dot in dots { dot.removeFromParent() }
+                handoffArcs[link] = nil
+            }
+            let phase = Float(animationTime.truncatingRemainder(dividingBy: 1))
+            for link in live {
+                guard let from = avatarRoots[link.from], let to = avatarRoots[link.to] else { continue }
+                let dots =
+                    handoffArcs[link]
+                    ?? (0..<14).map { _ in
+                        let dot = ModelEntity(mesh: arcDotMesh, materials: [unlitMaterial(OfficePreviewPalette.teal)])
+                        anchor.addChild(dot)
+                        return dot
+                    }
+                handoffArcs[link] = dots
+                let start = from.position + [0, 1.1, 0]
+                let end = to.position + [0, 1.1, 0]
+                let mid = (start + end) / 2 + [0, 0.8 + simd_distance(start, end) * 0.18, 0]
+                for (index, dot) in dots.enumerated() {
+                    let t = (Float(index) + phase) / Float(dots.count)
+                    let u = 1 - t
+                    dot.position = u * u * start + 2 * u * t * mid + t * t * end
+                }
             }
         }
         private func makeAvatar(agent: OfficePreviewAgentPresentation, herm: Bool) -> Entity {
@@ -1931,13 +2409,15 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 nsColor(0.98, 0.62, 0.72), nsColor(0.58, 0.72, 0.98), nsColor(0.62, 0.86, 0.74),
                 nsColor(0.99, 0.78, 0.52), nsColor(0.78, 0.66, 0.96), nsColor(0.52, 0.84, 0.90),
             ]
+            // Every agent is a robot; a Herm-face bot wears its face color as the robot's accent.
             let accent =
-                herm
-                ? NSColor(BotFaceMark.bodyColor(id: agent.faceID, theme: palette.theme))
-                : agent.mainSession != nil
-                    ? nsColor(0.98, 0.80, 0.38) : accents[Int(agent.identitySeed % UInt64(accents.count))]
-            let shell = herm ? accent : nsColor(0.97, 0.96, 0.98)
-            let joint = herm ? accent : nsColor(0.80, 0.80, 0.87)
+                agent.mainSession != nil
+                ? nsColor(0.98, 0.80, 0.38)
+                : herm
+                    ? NSColor(BotFaceMark.bodyColor(id: agent.faceID, theme: palette.theme))
+                    : accents[Int(agent.identitySeed % UInt64(accents.count))]
+            let shell = nsColor(0.97, 0.96, 0.98)
+            let joint = nsColor(0.80, 0.80, 0.87)
             let visor = nsColor(0.10, 0.12, 0.22)
 
             // A soft contact shadow grounds the bot without real-time shadows.
@@ -1967,11 +2447,9 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 addToonPart(
                     to: hip, name: "robot-foot", size: [0.19, 0.11, 0.26], position: [0, -0.24, 0.04], color: shell,
                     radius: 0.05)
-                if !herm {
-                    addToonPart(
-                        to: hip, name: "robot-sole", size: [0.195, 0.03, 0.265], position: [0, -0.285, 0.04],
-                        color: accent, radius: 0.014)
-                }
+                addToonPart(
+                    to: hip, name: "robot-sole", size: [0.195, 0.03, 0.265], position: [0, -0.285, 0.04],
+                    color: accent, radius: 0.014)
                 legs.append(hip)
             }
             let upper = Entity()
@@ -1979,67 +2457,87 @@ struct OfficePreviewSceneView: NSViewRepresentable {
             upper.position = [0, Self.hipHeight, 0]
             root.addChild(upper)
             upperBodies[agent.id] = upper
-            if !herm {
-                addToonPart(
-                    to: upper, name: "robot-body", size: [0.52, 0.46, 0.40], position: [0, 0.22, 0], color: shell,
-                    radius: 0.17)
-                addToonPart(
-                    to: upper, name: "robot-belt", size: [0.50, 0.06, 0.39], position: [0, 0.06, 0], color: joint,
-                    radius: 0.03)
+            addToonPart(
+                to: upper, name: "robot-body", size: [0.52, 0.46, 0.40], position: [0, 0.22, 0], color: shell,
+                radius: 0.17)
+            addToonPart(
+                to: upper, name: "robot-belt", size: [0.50, 0.06, 0.39], position: [0, 0.06, 0], color: joint,
+                radius: 0.03)
+            addToonOval(
+                to: upper, name: "robot-chest-light", size: [0.10, 0.10, 0.03], position: [0.12, 0.30, 0.20],
+                color: accent)
+            if agent.mainSession != nil {
                 addToonOval(
-                    to: upper, name: "robot-chest-light", size: [0.10, 0.10, 0.03], position: [0.12, 0.30, 0.20],
+                    to: upper, name: "nexus-compass-badge", size: [0.13, 0.13, 0.025],
+                    position: [-0.08, 0.28, 0.20],
                     color: accent)
-                if agent.mainSession != nil {
-                    addToonOval(
-                        to: upper, name: "nexus-compass-badge", size: [0.13, 0.13, 0.025],
-                        position: [-0.08, 0.28, 0.20],
-                        color: accent)
-                    let needle = addToonPart(
-                        to: upper, name: "nexus-compass-needle", size: [0.025, 0.09, 0.012],
-                        position: [-0.08, 0.28, 0.217], color: visor, radius: 0.008)
-                    needle.orientation = simd_quatf(angle: -.pi / 5, axis: [0, 0, 1])
-                }
-                addToonPart(
-                    to: upper, name: "robot-neck", size: [0.18, 0.08, 0.16], position: [0, 0.48, 0], color: joint,
-                    radius: 0.04)
+                let needle = addToonPart(
+                    to: upper, name: "nexus-compass-needle", size: [0.025, 0.09, 0.012],
+                    position: [-0.08, 0.28, 0.217], color: visor, radius: 0.008)
+                needle.orientation = simd_quatf(angle: -.pi / 5, axis: [0, 0, 1])
             }
+            // A battery pack on the back gives the silhouette depth from behind.
+            addToonPart(
+                to: upper, name: "robot-pack", size: [0.34, 0.30, 0.10], position: [0, 0.24, -0.22], color: joint,
+                radius: 0.04)
+            for y: Float in [0.18, 0.28] {
+                addToonPart(
+                    to: upper, name: "robot-pack-cell", size: [0.22, 0.035, 0.02], position: [0, y, -0.275],
+                    color: accent, radius: 0.012)
+            }
+            addToonPart(
+                to: upper, name: "robot-neck", size: [0.18, 0.08, 0.16], position: [0, 0.48, 0], color: joint,
+                radius: 0.04)
 
-            let face = herm ? OfficeHermCharacter.makeFace(id: agent.faceID, theme: palette.theme, ink: visor) : nil
-            let head = face?.head ?? Entity()
-            if !herm {
-                head.name = "robot-head"
-            }
-            head.position = [0, herm ? 0.5 : 0.78, 0]
+            let head = Entity()
+            head.name = "robot-head"
+            head.position = [0, 0.78, 0]
             upper.addChild(head)
-            var eyes: [ModelEntity] = face?.eyes ?? []
-            if !herm {
-                addToonPart(
-                    to: head, name: "robot-head-shell", size: [0.74, 0.58, 0.60], position: .zero, color: shell,
-                    radius: 0.24)
-                addToonPart(
-                    to: head, name: "robot-visor", size: [0.58, 0.34, 0.04], position: [0, -0.01, 0.29], color: visor,
-                    radius: 0.12)
-                for x: Float in [-0.13, 0.13] {
-                    let eye = ModelEntity(
-                        mesh: boxMesh(size: [0.13, 0.11, 0.02], radius: 0.05),
-                        materials: [unlitMaterial(nsColor(0.45, 0.93, 1.0))])
-                    eye.name = "robot-eye"
-                    eye.position = [x, 0.01, 0.315]
-                    head.addChild(eye)
-                    eyes.append(eye)
-                }
-                addToonPart(
-                    to: head, name: "headphone-band", size: [0.80, 0.07, 0.12], position: [0, 0.29, 0], color: accent,
-                    radius: 0.035)
-                for side: Float in [-1, 1] {
-                    addToonPart(
-                        to: head, name: "headphone-cup", size: [0.09, 0.26, 0.24], position: [side * 0.39, 0.02, 0],
-                        color: accent, radius: 0.045)
-                    addToonPart(
-                        to: head, name: "headphone-strap", size: [0.05, 0.24, 0.07], position: [side * 0.39, 0.19, 0],
-                        color: accent, radius: 0.02)
-                }
+            var eyes: [ModelEntity] = []
+            addToonPart(
+                to: head, name: "robot-head-shell", size: [0.74, 0.58, 0.60], position: .zero, color: shell,
+                radius: 0.24)
+            addToonPart(
+                to: head, name: "robot-visor", size: [0.58, 0.34, 0.04], position: [0, -0.01, 0.29], color: visor,
+                radius: 0.12)
+            for x: Float in [-0.13, 0.13] {
+                let eye = ModelEntity(
+                    mesh: boxMesh(size: [0.13, 0.11, 0.02], radius: 0.05),
+                    materials: [unlitMaterial(nsColor(0.45, 0.93, 1.0))])
+                eye.name = "robot-eye"
+                eye.position = [x, 0.01, 0.315]
+                head.addChild(eye)
+                eyes.append(eye)
             }
+            addToonPart(
+                to: head, name: "headphone-band", size: [0.80, 0.07, 0.12], position: [0, 0.29, 0], color: accent,
+                radius: 0.035)
+            for side: Float in [-1, 1] {
+                addToonPart(
+                    to: head, name: "headphone-cup", size: [0.09, 0.26, 0.24], position: [side * 0.39, 0.02, 0],
+                    color: accent, radius: 0.045)
+                addToonPart(
+                    to: head, name: "headphone-strap", size: [0.05, 0.24, 0.07], position: [side * 0.39, 0.19, 0],
+                    color: accent, radius: 0.02)
+            }
+            // A soft glint keeps the visor reading as glass.
+            addToonOval(
+                to: head, name: "robot-visor-glint", size: [0.12, 0.035, 0.01], position: [-0.18, 0.11, 0.312],
+                color: nsColor(0.62, 0.68, 0.86))
+            // The antenna bulb shows the same status color as the eyes and sways with activity.
+            let antenna = Entity()
+            antenna.name = "robot-antenna"
+            antenna.position = [0.2, 0.3, -0.06]
+            head.addChild(antenna)
+            addToonPart(
+                to: antenna, name: "robot-antenna-stalk", size: [0.03, 0.16, 0.03], position: [0, 0.08, 0],
+                color: joint, radius: 0.012)
+            let bulb = ModelEntity(mesh: toonSphere, materials: [unlitMaterial(nsColor(0.45, 0.93, 1.0))])
+            bulb.name = "robot-antenna-bulb"
+            bulb.scale = [0.08, 0.08, 0.08]
+            bulb.position = [0, 0.18, 0]
+            antenna.addChild(bulb)
+            antennas[agent.id] = (antenna, bulb)
             characterFaces[agent.id] = (head, eyes)
             eyeColors[agent.id] = nil
 
@@ -2047,16 +2545,14 @@ struct OfficePreviewSceneView: NSViewRepresentable {
             for side: Float in [-1, 1] {
                 let shoulder = Entity()
                 shoulder.name = side < 0 ? "left-arm" : "right-arm"
-                shoulder.position = [side * (herm ? 0.47 : 0.33), 0.40, 0]
+                shoulder.position = [side * 0.33, 0.40, 0]
                 upper.addChild(shoulder)
                 addToonPart(
                     to: shoulder, name: "robot-arm", size: [0.12, 0.30, 0.13], position: [0, -0.15, 0], color: shell,
                     radius: 0.06)
-                if !herm {
-                    addToonPart(
-                        to: shoulder, name: "robot-shoulder", size: [0.13, 0.07, 0.14], position: [0, -0.03, 0],
-                        color: accent, radius: 0.03)
-                }
+                addToonPart(
+                    to: shoulder, name: "robot-shoulder", size: [0.13, 0.07, 0.14], position: [0, -0.03, 0],
+                    color: accent, radius: 0.03)
                 addToonOval(
                     to: shoulder, name: "robot-hand", size: [0.13, 0.13, 0.13], position: [0, -0.34, 0.01], color: joint
                 )
@@ -2098,6 +2594,18 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 }
             }
             chatBubbles[agent.id] = bubble
+            // Rising sleep bubbles while a bot dozes or charges.
+            let sleep = Entity()
+            sleep.name = "sleep-bubbles"
+            sleep.position = [0.3, 1.62, 0]
+            sleep.isEnabled = false
+            avatar.addChild(sleep)
+            for _ in 0..<3 {
+                let z = ModelEntity(mesh: toonSphere, materials: [matteMaterial(nsColor(0.78, 0.84, 0.98))])
+                z.name = "sleep-bubble"
+                sleep.addChild(z)
+            }
+            sleepBubbles[agent.id] = sleep
             // One selection volume per bot. Limb-by-limb collision hulls make
             // every typing frame update dozens of unnecessary physics shapes.
             avatar.components.set(
@@ -2544,7 +3052,7 @@ struct OfficePreviewSceneView: NSViewRepresentable {
             camera.look(at: cameraState.orbitTarget, from: cameraState.position, relativeTo: nil)
             if renderedCameraState?.distance != cameraState.distance {
                 lighting?.updateShadow(cameraDistance: cameraState.distance)
-                postProcess.update(cameraDistance: cameraState.distance, isDark: daylight.isDark)
+                postProcess.update(isDark: daylight.isDark)
             }
             renderedCameraState = cameraState
             layoutLabels()

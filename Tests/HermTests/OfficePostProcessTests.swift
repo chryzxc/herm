@@ -57,7 +57,7 @@ struct OfficePostProcessTests {
         let queue = try #require(device.makeCommandQueue())
         let finish = OfficePostProcess()
         #expect(finish.prepare(device: device))
-        for (width, height, distance, dark) in [(128, 96, Float(3), false), (160, 112, 44, true), (128, 96, 3, false)] {
+        for (width, height, dark) in [(128, 96, false), (160, 112, true), (128, 96, false)] {
             let source = try texture(device, width: width, height: height)
             let destination = try texture(device, width: width, height: height)
             let depth = try texture(device, width: width, height: height)
@@ -68,7 +68,7 @@ struct OfficePostProcessTests {
             source.replace(
                 region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: &pixels,
                 bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride)
-            finish.update(cameraDistance: distance, isDark: dark)
+            finish.update(isDark: dark)
             let command = try #require(queue.makeCommandBuffer())
             finish.process(.init(device, command, source, depth, destination, matrix_identity_float4x4, 0))
             command.commit()
@@ -97,7 +97,7 @@ struct OfficePostProcessTests {
             region: MTLRegionMake2D(0, 0, 1600, 1000), mipmapLevel: 0, withBytes: &pixels, bytesPerRow: 1600 * 4)
         let finish = OfficePostProcess()
         #expect(finish.prepare(device: device))
-        finish.update(cameraDistance: 44, isDark: false)
+        finish.update(isDark: false)
         let clock = ContinuousClock()
         var durations: [Double] = []
         let began = clock.now

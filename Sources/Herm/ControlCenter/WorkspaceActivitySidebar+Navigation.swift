@@ -412,7 +412,14 @@ extension WorkspaceActivitySidebar {
                 control.refresh()
                 botMode.refresh()
             },
-            isRefreshing: control.isKanbanRefreshPending, gatewayPicker: pageGatewayPicker
+            isRefreshing: control.isKanbanRefreshPending, gatewayPicker: pageGatewayPicker,
+            workActions: officeWorkActions,
+            chatPanel: officeChatBot.map { bot in
+                AnyView(
+                    OfficeBotChatPanel(bot: bot, runtime: model, control: control, bots: botMode) {
+                        officeChatBot = nil
+                    }.id(bot.id))
+            }
         ) { task, botID in
             guard control.capabilityAvailable("kanban.assign") else { return }
             kanbanMutationRequest = KanbanMutationRequest(
@@ -420,6 +427,54 @@ extension WorkspaceActivitySidebar {
         }
         .task { await botMode.refreshNow(force: true) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(isPresented: $isShowingTaskComposer) {
+            GatewayTaskComposer(
+                destination: TaskComposerDestination(control: control),
+                projects: TaskWorkspacePresentation.make(
+                    tasks: control.globalKanbanTasks, projects: control.projects, scope: .all
+                ).projects,
+                projectID: nil)
+        }
+    }
+
+    /// Office work routes through the same confirmation, editor and composer as Kanban and
+    /// Tasks, so a change made in the Office follows the same capability gates.
+    private var officeWorkActions: OfficeWorkActions {
+        let isOnline = model.status != .offline
+        return OfficeWorkActions(
+            taskCommands: { id in officeTaskCommands(id) },
+            newTask: control.canCreateTasks(projectID: nil, assigned: false) ? { isShowingTaskComposer = true } : nil,
+            openBotChat: { officeChatBot = $0 },
+            sendToBot: isOnline
+                ? { text, bot, done in
+                    model.sendQuickMessage(text, profileID: bot.id) { error in
+                        done(error.map(HermesDiagnosticsService.safeSummary))
+                    }
+                } : nil)
+    }
+
+    private func officeTaskCommands(_ id: String) -> [OfficeTaskCommand] {
+        guard let task = control.globalKanbanTasks.first(where: { $0.id == id }) else { return [] }
+        let lane = KanbanBoardPresentation.lane(for: task.status)
+        let pending = control.isActionPending(control.kanbanWriteID(task))
+        let hasAssignee = task.assignee?.isEmpty == false
+        let edits = KanbanInspectorPresentation.mutationKinds(lane: lane, hasAssignee: hasAssignee)
+            .filter { control.canRunKanbanMutation($0, task: task, scoped: false) }
+            .map { kind in
+                OfficeTaskCommand(
+                    title: kanbanMutationTitle(kind, hasAssignee: hasAssignee), icon: kanbanMutationIcon(kind),
+                    isDisabled: pending
+                ) { requestKanbanMutation(task, kind) }
+            }
+        let changes = KanbanInspectorPresentation.statusActions(for: lane)
+            .filter { $0 != .delete && control.canMutateKanbanTask($0, task: task) }
+            .map { action in
+                OfficeTaskCommand(
+                    title: kanbanActionTitle(for: action), icon: kanbanActionIcon(for: action),
+                    isDestructive: action == .archive, isDisabled: pending
+                ) { requestKanbanAction(task, action: action) }
+            }
+        return changes + edits
     }
 
     private func officeHandoffTitles(_ origins: Set<String>) -> [String: String] {
