@@ -203,7 +203,9 @@ enum LocalGatewayOwnerFixture {
                         header = bytes([129, len(payload)]) if len(payload) < 126 else bytes([129, 126]) + struct.pack('!H', len(payload))
                         c.sendall(header + payload)
                     print('lists=' + str(index + 1), flush=True)
-                read_non_ping()
+                # The client may close cleanly or reset; either ends the session.
+                try: read_non_ping()
+                except (OSError, EOFError): pass
         finally:
             c.close()
             s.close()
