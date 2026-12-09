@@ -9,6 +9,16 @@ enum HermesNativeChatAdapter {
         let payload: [String: Any]
     }
 
+    /// Native turn controls that refuse a request without the running turn's `execution_generation`.
+    static let generationFenced: Set<String> = ["session.interrupt", "session.steer", "session.redirect"]
+
+    /// Native `session.interrupt` answers with the session handle, not the classic `status`; a refusal
+    /// arrives as an RPC error, so any handle means the Stop was accepted.
+    static func interruptResult(_ value: [String: Any]) throws -> [String: Any] {
+        guard value["execution_generation"] is Int, value["execution_state"] is String else { throw Invalid.response }
+        return ["status": "interrupted", "execution_state": value["execution_state"] as Any]
+    }
+
     static func mutation(_ method: String, params: [String: Any]) throws -> Mutation? {
         switch method {
         case "session.title" where params["title"] != nil:
@@ -91,8 +101,8 @@ enum HermesNativeChatAdapter {
                 let replayEpoch = value["replay_epoch"] as? String, !replayEpoch.isEmpty,
                 let sequence = value["last_sequence"] as? Int, sequence >= 0,
                 value["revision"] is Int, value["execution_generation"] is Int,
-                value["pending"] is [Any], value["prompts"] is [Any], value["info"] is [String: Any],
-                method != "session.resume" || session == params["session_id"] as? String
+                // Resume may name a different id: Hermes attaches a compressed chat (Bot Chat) at its lineage tip.
+                value["pending"] is [Any], value["prompts"] is [Any], value["info"] is [String: Any]
             else { throw Invalid.response }
             var normalized = value
             normalized["session_id"] = session

@@ -549,6 +549,18 @@ final class HermesGateway: NSObject {
             guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
             return try reply.acknowledged(result.object)
         }
+        // Turn controls are fenced by the running turn's generation; without it the
+        // gateway refuses with `stale_generation` (Stop, steer and redirect all failed).
+        if HermesNativeChatAdapter.generationFenced.contains(method), params["execution_generation"] == nil {
+            guard let session = params["session_id"] as? String else { throw HermesNativeChatAdapter.Invalid.request }
+            var resume: [String: Any] = ["session_id": session, "omit_messages": true]
+            resume["profile"] = profile
+            let snapshot = try await nativeChatRequest("session.resume", params: resume, identity: identity)
+            guard let generation = snapshot["execution_generation"] as? Int else {
+                throw GatewayError.malformedResponse
+            }
+            params["execution_generation"] = generation
+        }
         if let edit = try HermesNativeChatAdapter.mutation(method, params: params) {
             guard let session = (params["session_id"] ?? params["session_key"]) as? String,
                 session.range(of: #"\A[A-Za-z0-9_-]+\z"#, options: .regularExpression) != nil, session != "empty"
@@ -575,6 +587,7 @@ final class HermesGateway: NSObject {
         guard ["session.create", "session.resume", "prompt.submit"].contains(canonical) else {
             let response = try await send(method: canonical, params: params)
             guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
+            if canonical == "session.interrupt" { return try HermesNativeChatAdapter.interruptResult(response.object) }
             if canonical == "session.list", params["scope"] as? String == "stored" {
                 guard response.object["scope"] as? String == "stored", response.object["sessions"] is [[String: Any]],
                     response.object["next_cursor"] is NSNull || response.object["next_cursor"] is String
