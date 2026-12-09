@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 @MainActor
 final class HermesConnectionGate {
@@ -529,7 +530,7 @@ final class HermesGateway: NSObject {
             guard let cli = attachedCLI else { throw GatewayError.backendUnavailable }
             let scope = try await nativeSiblingScope(profile, cli: cli, identity: identity)
             profileID = scope.profileID
-            epoch = scope.authorityEpoch
+            epoch = nil
         }
         func key(_ session: String) -> ProfileScopedID { ProfileScopedID(profileID: profileID, resourceID: session) }
         if method == "approval.respond" || method == "clarify.lock"
@@ -1110,7 +1111,17 @@ final class HermesGateway: NSObject {
                     if !Task.isCancelled { current.cancel(with: .goingAway, reason: nil) }
                 }
                 let alive = await withCheckedContinuation { continuation in
-                    current.sendPing { continuation.resume(returning: $0 == nil) }
+                    // A socket cancelled mid-ping can call this handler twice; resume once.
+                    let resumed = OSAllocatedUnfairLock(initialState: false)
+                    current.sendPing { error in
+                        guard
+                            resumed.withLock({ done in
+                                defer { done = true }
+                                return !done
+                            })
+                        else { return }
+                        continuation.resume(returning: error == nil)
+                    }
                 }
                 deadline.cancel()
                 guard !Task.isCancelled, let self, self.socket === current else { return }
