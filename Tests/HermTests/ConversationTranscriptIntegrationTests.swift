@@ -192,6 +192,11 @@ struct ConversationTranscriptIntegrationTests {
             }
         }
 
+        /// Settles until `condition` holds, for slow CI runners; gives up after about 5 s.
+        func settle(until condition: () -> Bool) async throws {
+            for _ in 0..<25 where !condition() { try await settle() }
+        }
+
         func move(to top: CGFloat) throws {
             let clip = try #require(controller.clipView)
             let geometry = try #require(controller.geometry)
@@ -545,6 +550,7 @@ struct ConversationTranscriptIntegrationTests {
         try fixture.move(to: anchor.minY + 40)
         try fixture.move(to: anchor.minY + 20)
         let offset = anchor.minY - (try #require(fixture.controller.geometry)).visibleTop
+        try await fixture.settle(until: { requested && fixture.coordinator.pendingPage == nil })
         try await fixture.settle()
         #expect(requested)
         #expect(fixture.coordinator.mountedRange.lowerBound == 0)
