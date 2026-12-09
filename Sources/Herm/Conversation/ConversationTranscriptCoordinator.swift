@@ -108,6 +108,8 @@ final class ConversationTranscriptCoordinator: ObservableObject {
     private var historyFrame: Task<Void, Never>?
     var hasHistoryRequest: Bool { historyRequest != nil }
     private var deferredScroll: Task<Void, Never>?
+    /// A tail landing's reveal must survive a later scroll replacing its deferred task.
+    private var revealsAfterDeferredScroll = false
     var onEarlierHistory: () -> Void = {}
     var onTailSettled: () -> Void = {}
     var onAcceptedLayout: (String?) -> Void = { _ in }
@@ -276,6 +278,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         onPreparationInvalidated()
         deferredScroll?.cancel()
         deferredScroll = nil
+        revealsAfterDeferredScroll = false
         controller.cancelPendingAdjustments()
     }
 
@@ -361,7 +364,12 @@ final class ConversationTranscriptCoordinator: ObservableObject {
                 if self.presentation.isAtBottom { self.controller.scrollToBottom() }
                 self.controller.isConcealed = false
             }
-            if afterAttachment { self.scheduleScroll(land) } else { land() }
+            if afterAttachment {
+                self.revealsAfterDeferredScroll = true
+                self.scheduleScroll(land)
+            } else {
+                land()
+            }
         }
     }
 
@@ -905,6 +913,10 @@ final class ConversationTranscriptCoordinator: ObservableObject {
             await Task.yield()
             guard let self, !Task.isCancelled, self.generation == token else { return }
             action()
+            if self.revealsAfterDeferredScroll {
+                self.revealsAfterDeferredScroll = false
+                self.controller.isConcealed = false
+            }
         }
     }
 }
