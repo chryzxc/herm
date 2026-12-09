@@ -24,7 +24,8 @@ extension DockModel {
             var params: [String: Any] = ["session_id": origin.resourceID]
             params["profile"] = origin.profileID
             guard
-                let response = try? await sessionRPCClient.request("process.list", params: params),
+                let response = try? await sessionRPCClient.request(
+                    HermesFeatureIDs.ID.processList.rawValue, params: params),
                 let rows = response["processes"] as? [[String: Any]]
             else { continue }
             guard current() else { return }

@@ -8,6 +8,7 @@ import Testing
 private final class ComposerQueueRPCClient: HermesRPCClientProtocol {
     var onEvent: ((String, [String: Any]) -> Void)?
     var requests: [(method: String, params: [String: Any])] = []
+    var nativeVerified = false
     var holdRedirect = false
     var redirectStatus = "redirected"
     var steerStatus: String?
@@ -189,6 +190,7 @@ struct ComposerQueueOrderingTests {
 
     @Test func steeringCarriesTheRunningTurnGeneration() async throws {
         let client = ComposerQueueRPCClient()
+        client.nativeVerified = true
         let model = model(client)
         parkFirstMessage(model)
         model.currentTurnRuntimeID = model.sessionID

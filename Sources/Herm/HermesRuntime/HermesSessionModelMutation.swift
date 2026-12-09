@@ -27,7 +27,7 @@ enum HermesSessionModelMutation {
                 sessionID: sessionID, value: "\(option.model) --provider \(option.provider) --session\(reasoningFlag)"
             ).parameters
             params["profile"] = profileID
-            let result = try await client.request("config.set", params: params)
+            let result = try await client.request(HermesFeatureIDs.ID.configSet.rawValue, params: params)
             guard result["key"] as? String == "model", result["scope"] as? String == "session",
                 result["confirm_required"] as? Bool != true, result["deferred"] as? Bool != true,
                 let model = result["value"] as? String, !model.isEmpty
@@ -51,7 +51,7 @@ enum HermesSessionModelMutation {
             "operation": "model", "payload": payload,
         ]
         params["profile"] = profileID
-        let result = try await client.request("session.mutate", params: params)
+        let result = try await client.request(HermesFeatureIDs.ID.sessionMutate.rawValue, params: params)
         if result["status"] as? String == "confirmation_required" || result["confirm_required"] as? Bool == true {
             throw QuickDraftError.message(
                 result["confirm_message"] as? String ?? "Hermes requires confirmation for this model change.")

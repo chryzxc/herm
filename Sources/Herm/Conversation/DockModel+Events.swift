@@ -614,7 +614,8 @@ extension DockModel {
                     HermesFeatureIDs.ID.sessionEventsSince.rawValue, params: cursor)
                 guard !self.hasShutDown, self.sessionResumeGeneration == generation else { return }
                 if native {
-                    let snapshot = try await self.sessionRPCClient.request("session.resume", params: scope)
+                    let snapshot = try await self.sessionRPCClient.request(
+                        HermesFeatureIDs.ID.sessionResume.rawValue, params: scope)
                     guard
                         !self.hasShutDown, self.sessionResumeGeneration == generation,
                         self.botSelectionConnectionEpoch == connectionEpoch

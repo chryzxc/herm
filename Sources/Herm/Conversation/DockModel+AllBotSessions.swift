@@ -31,7 +31,7 @@ extension DockModel {
                 let loaded = try await Task.detached(priority: .utility) {
                     try Self.parseAllBotSessions(response.value)
                 }.value
-                guard !Task.isCancelled, !hasShutDown, generation == sessionLoadGeneration else { return }
+                guard !Task.isCancelled, !hasShutDown else { return }
                 allBotSessionsLoadedAt = Date()
                 let incomplete =
                     !(body["errors"] as? [[String: Any]] ?? []).isEmpty

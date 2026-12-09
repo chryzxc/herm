@@ -57,7 +57,7 @@ struct ConversationApprovalTests {
         #expect(model.botActivityBySessionID["current"]?.map(\.state) == [.completed, .failed, .working, .working])
     }
 
-    @Test func nativeDispatchWithoutOriginProfileDoesNotScanOtherSessions() async {
+    @Test func nativeDispatchWithoutOriginProfileReadsOnlyTheAttachedScope() async {
         let rpc = ConversationApprovalRPC()
         rpc.nativeVerified = true
         let model = makeModel(rpc)
@@ -67,7 +67,10 @@ struct ConversationApprovalTests {
         record.processID = "proc_fixture"
         model.insertBotActivity(record)
         await model.reconcileBotDispatches()
-        #expect(!rpc.requests.contains { $0.0 == "agents.list" || $0.0 == "process.list" })
+        #expect(!rpc.requests.contains { $0.0 == "agents.list" })
+        let reads = rpc.requests.filter { $0.0 == "process.list" }
+        #expect(reads.count == 1)
+        #expect(reads.first?.1["session_id"] as? String == "current")
         #expect(model.botActivityBySessionID["current"]?.first?.state == .working)
     }
 

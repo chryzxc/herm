@@ -1032,7 +1032,8 @@ final class HermesControlRPC {
         try await client.connect()
         if client.nativeVerified {
             guard command.words.first == "hermes", command.words.count > 1 else { throw HermesCLIError.invalidCommand }
-            let result = try await client.request("cli.exec", params: ["argv": Array(command.words.dropFirst())])
+            let result = try await client.request(
+                HermesFeatureIDs.ID.cliExec.rawValue, params: ["argv": Array(command.words.dropFirst())])
             guard result["blocked"] as? Bool == false, result["code"] is Int, result["output"] is String
             else { throw HermesGateway.GatewayError.backendUnavailable }
             return Self.normalizedShellResult(result)
