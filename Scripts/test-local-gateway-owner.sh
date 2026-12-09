@@ -12,8 +12,14 @@ else
     runtime_bin=
     parent=$RUNNER_TEMP
 fi
-bundles=(.build/debug/*.xctest/Contents/MacOS/*)
-[[ ${#bundles[@]} == 1 && -x ${bundles[0]} ]] || { echo 'Missing built test executable' >&2; exit 1; }
+# A restored .build cache can hold stale bundles; the one just built is newest.
+bundle=$(ls -td .build/debug/*.xctest 2>/dev/null | head -n 1)
+bundles=("$bundle"/Contents/MacOS/*)
+[[ -n $bundle && ${#bundles[@]} == 1 && -x ${bundles[0]} ]] || {
+    echo 'Missing built test executable' >&2
+    ls -ld .build/debug/*.xctest .build/debug/*.xctest/Contents/MacOS/* >&2 || :
+    exit 1
+}
 umask 077
 root=$(mktemp -d "${parent%/}/herm-owner.XXXXXXXX")
 root=$(cd "$root" && pwd -P)
@@ -29,10 +35,14 @@ mkdir "$root/home" "$root/home/.hermes"
 if [[ -n $runtime_bin ]]; then
     bin=$runtime_bin
 else
-    python3 -m venv "$root/env"
-    bin=$root/env/bin
+    # Hermes refuses wheel builds and pins its dependencies in uv.lock; install that.
     release=a6d60eda2aa6d0bf59189a79647ca8e35600a141
-    "$bin/pip" install --disable-pip-version-check "hermes-agent[web,messaging] @ git+https://github.com/NousResearch/hermes-agent.git@$release"
+    git init -q "$root/src"
+    git -C "$root/src" fetch -q --depth 1 https://github.com/NousResearch/hermes-agent.git "$release"
+    git -C "$root/src" checkout -q FETCH_HEAD
+    python3 -m pip install -q --disable-pip-version-check uv
+    (cd "$root/src" && UV_PYTHON=$(command -v python3) python3 -m uv sync -q --frozen --extra web --extra messaging)
+    bin=$root/src/.venv/bin
 fi
 "$bin/python" -B Tests/HermTests/Fixtures/local_gateway_provider.py "$root/provider-port" "$root/counts" &
 provider=$!
@@ -88,6 +98,6 @@ for test in testRowsKeepOwningProfileAndSkipFeedsAndDuplicates testFailedScanIsN
     grep -Eq "Test Case .*AllBotSessionsParsingTests[. ]${test}.* passed" "$root/test.log"
 done
 grep -Fxq '{"turns": 1, "answers": 1, "approvals": 1, "denials": 1, "dm_start": 1, "dm_finish": 1, "dm_child": 1}' "$root/counts"
-check_group 'ConversationApprovalTests/(nativeDispatchReconcilesOnlyItsOriginAndExactHandle|nativeDispatchWithoutOriginProfileDoesNotScanOtherSessions|resolvedCardDoesNotLeakAcrossProfiles|controlApprovalWithoutRecordRejectsMalformedAcknowledgment)' \
-    nativeDispatchReconcilesOnlyItsOriginAndExactHandle nativeDispatchWithoutOriginProfileDoesNotScanOtherSessions resolvedCardDoesNotLeakAcrossProfiles controlApprovalWithoutRecordRejectsMalformedAcknowledgment
+check_group 'ConversationApprovalTests/(nativeDispatchReconcilesOnlyItsOriginAndExactHandle|nativeDispatchWithoutOriginProfileReadsOnlyTheAttachedScope|resolvedCardDoesNotLeakAcrossProfiles|controlApprovalWithoutRecordRejectsMalformedAcknowledgment)' \
+    nativeDispatchReconcilesOnlyItsOriginAndExactHandle nativeDispatchWithoutOriginProfileReadsOnlyTheAttachedScope resolvedCardDoesNotLeakAcrossProfiles controlApprovalWithoutRecordRejectsMalformedAcknowledgment
 kill -0 "$owner"
