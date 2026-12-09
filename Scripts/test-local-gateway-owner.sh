@@ -14,8 +14,7 @@ else
 fi
 # A restored .build cache can hold stale bundles; the one just built is newest.
 bundle=$(ls -td .build/debug/*.xctest 2>/dev/null | head -n 1)
-bundles=("$bundle"/Contents/MacOS/*)
-[[ -n $bundle && ${#bundles[@]} == 1 && -x ${bundles[0]} ]] || {
+[[ -n $bundle && -x $bundle/Contents/MacOS/$(basename "$bundle" .xctest) ]] || {
     echo 'Missing built test executable' >&2
     ls -ld .build/debug/*.xctest .build/debug/*.xctest/Contents/MacOS/* >&2 || :
     exit 1
