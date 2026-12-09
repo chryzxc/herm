@@ -434,11 +434,11 @@ extension DockModel {
         let mentionProfiles = composerMentionProfiles
         // The shared gateway refuses steer/redirect without the running turn's generation.
         var correctionParams: [String: Any] = ["session_id": sessionID, "text": submittedText]
-        if sessionRPCClient.nativeVerified {
-            correctionParams["profile"] = queueProfile
-            if currentTurnRuntimeID == sessionID, let generation = currentTurnExecutionGeneration {
-                correctionParams["execution_generation"] = generation
-            }
+        if sessionRPCClient.nativeVerified { correctionParams["profile"] = queueProfile }
+        // Not native-gated: a legacy-attached local gateway serves the same fenced handler
+        // (missing generation = `invalid_params`), and the classic gateway ignores the key.
+        if currentTurnRuntimeID == sessionID, let generation = currentTurnExecutionGeneration {
+            correctionParams["execution_generation"] = generation
         }
         if interruptState == .requesting {
             requeueRedirect(text, sessionID: queueSessionID, profileID: queueProfile, mentionProfiles: mentionProfiles)

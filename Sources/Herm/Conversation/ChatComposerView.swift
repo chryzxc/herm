@@ -728,10 +728,23 @@ struct ChatComposerView: View {
                         .dockPadding(.top, 2)
                     }
                     if let requestError = model.interruptState.failureMessage ?? model.steeringError {
-                        Text(requestError)
-                            .dockFont(.metadata)
-                            .foregroundStyle(Color.dockWarning)
-                            .dockPadding(.top, 2)
+                        HStack(spacing: 8) {
+                            Text(requestError)
+                                .dockFont(.metadata)
+                                .foregroundStyle(Color.dockWarning)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                if model.interruptState.isFailed { model.interruptState = .idle }
+                                model.steeringError = nil
+                            } label: {
+                                DockIcon(.x, size: 12)
+                                    .frame(width: 24, height: 24)
+                            }
+                            .buttonStyle(.dockHover)
+                            .accessibilityLabel("Dismiss warning")
+                        }
+                        .dockPadding(.top, 2)
                     }
                     if let clarificationResponseError = model.clarificationResponseError {
                         Text(clarificationResponseError)

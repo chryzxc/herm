@@ -189,8 +189,8 @@ struct ComposerQueueOrderingTests {
     }
 
     @Test func steeringCarriesTheRunningTurnGeneration() async throws {
+        // Not native-verified: a legacy-attached local gateway still fences steer by generation.
         let client = ComposerQueueRPCClient()
-        client.nativeVerified = true
         let model = model(client)
         parkFirstMessage(model)
         model.currentTurnRuntimeID = model.sessionID
