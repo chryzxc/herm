@@ -466,11 +466,14 @@ extension DockModel {
         let resumedRowID = hadLiveStream ? streamingMessageID : nil
 
         Task {
-            let result =
-                sessionStopAttempts[stopOwner]?.id == previousStop
-                ? try? await sessionRPCClient.request(
-                    HermesFeatureIDs.ID.sessionRedirect.rawValue, params: correctionParams)
-                : nil
+            var failure: Error?
+            var result: [String: Any]?
+            if sessionStopAttempts[stopOwner]?.id == previousStop {
+                do {
+                    result = try await sessionRPCClient.request(
+                        HermesFeatureIDs.ID.sessionRedirect.rawValue, params: correctionParams)
+                } catch { failure = error }
+            }
             var redirectStatus = (result?["status"] as? String)?.lowercased()
             var hermesHasNoLiveTurn = false
             // Redirect is refused between model requests (or on an agent without it)
@@ -479,8 +482,11 @@ extension DockModel {
                 sessionStopAttempts[stopOwner]?.id == previousStop,
                 self.sessionResumeGeneration == steeringGeneration, self.sessionID == sessionID, self.status == .working
             {
-                let steered = try? await sessionRPCClient.request(
-                    HermesFeatureIDs.ID.sessionSteer.rawValue, params: correctionParams)
+                var steered: [String: Any]?
+                do {
+                    steered = try await sessionRPCClient.request(
+                        HermesFeatureIDs.ID.sessionSteer.rawValue, params: correctionParams)
+                } catch { failure = error }
                 let steerStatus = (steered?["status"] as? String)?.lowercased()
                 if steerStatus == "queued" { redirectStatus = "redirected" }
                 // Hermes rejects steer only when no turn is running.
@@ -540,6 +546,12 @@ extension DockModel {
                 }
                 requeueRedirect(
                     text, sessionID: queueSessionID, profileID: queueProfile, mentionProfiles: mentionProfiles)
+                // A refusal used to re-queue silently; say why, so the Steer click isn't a no-op.
+                if !hermesHasNoLiveTurn {
+                    steeringError =
+                        "Couldn't steer the running turn; kept in the queue."
+                        + (failure.map { " " + HermesDiagnosticsService.safeSummary($0.localizedDescription) } ?? "")
+                }
                 // Replies share the event stream, so a turn end would already have
                 // landed: still working here means the end was missed. Settle it so
                 // the prompt sends now instead of waiting on a turn that is gone.
