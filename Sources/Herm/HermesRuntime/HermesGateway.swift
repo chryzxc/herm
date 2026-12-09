@@ -506,7 +506,7 @@ final class HermesGateway: NSObject {
         guard isCurrentNativeIdentity(identity) else { throw GatewayError.disconnected }
         var params = params
         if params["profile"] == nil, ["session.create", "session.list"].contains(method), attachedCLI != nil {
-            params["profile"] = localCLI?.profile ?? UserDefaults.standard.string(forKey: DockModel.selectedProfileKey)
+            params["profile"] = attachedCLI?.profile
         }
         let profile = params["profile"] as? String
         guard params["profile"] == nil || profile != nil else { throw GatewayError.backendUnavailable }
@@ -559,9 +559,9 @@ final class HermesGateway: NSObject {
         switch method {
         case "session.activate": canonical = "session.resume"
         case "session.close":
-            guard let session = params["session_id"] as? String,
-                let subscription = nativeChatSubscriptions[key(session)]
-            else { throw GatewayError.backendUnavailable }
+            guard let session = params["session_id"] as? String else { throw GatewayError.backendUnavailable }
+            // Reconnects drop every subscription, so a missing one is already detached.
+            guard let subscription = nativeChatSubscriptions[key(session)] else { return [:] }
             var detach: [String: Any] = ["session_id": session, "subscription_id": subscription]
             detach["profile"] = profile
             let result = try await send(method: "session.detach", params: detach)
@@ -645,10 +645,11 @@ final class HermesGateway: NSObject {
         let signature = try JSONSerialization.data(
             withJSONObject: [edit.operation, edit.payload], options: .sortedKeys)
         let path = "/api/sessions/" + key.resourceID
-        let query = profile.map { "?profile=" + $0 } ?? ""
+        let query =
+            profile.map { "?profile=" + ($0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? $0) } ?? ""
         let receipt: EditReceipt
-        if let prior = pendingEdits[key], prior.signature == signature {
-            guard prior.instance == identity.instanceID else { throw GatewayError.disconnected }
+        // A receipt from an earlier owner instance can't be replayed; take a fresh snapshot instead.
+        if let prior = pendingEdits[key], prior.signature == signature, prior.instance == identity.instanceID {
             receipt = prior
         } else {
             let data = try await nativeRequest(path + "/mutation-snapshot" + query, identity: identity, timeout: 15)

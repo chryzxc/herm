@@ -988,7 +988,7 @@ struct HermesSession: Identifiable, Equatable, Sendable {
     var sourceBadgeTitle: String? {
         let value = source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch value {
-        case "", "herm", "hermes", "local", "cli", "tui", "desktop", "web", "api", "conversation",
+        case "", "herm", "hermes", "local", "cli", "tui", "desktop", "gui", "web", "api", "conversation",
             "project", "projects", "branch", "unknown", "subagent", "bot_room":
             return nil
         case "cron": return "Cron"

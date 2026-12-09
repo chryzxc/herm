@@ -52,14 +52,15 @@ enum HermesSessionModelMutation {
         ]
         params["profile"] = profileID
         let result = try await client.request("session.mutate", params: params)
-        if result["confirm_required"] as? Bool == true {
+        if result["status"] as? String == "confirmation_required" || result["confirm_required"] as? Bool == true {
             throw QuickDraftError.message(
                 result["confirm_message"] as? String ?? "Hermes requires confirmation for this model change.")
         }
         guard result["session_id"] as? String == sessionID, result["operation"] as? String == "model",
-            result["status"] as? String != "deferred", result["deferred"] as? Bool != true,
-            let model = result["model"] as? String, !model.isEmpty
+            result["status"] as? String != "deferred", result["deferred"] as? Bool != true
         else { throw QuickDraftError.message("Hermes has not acknowledged the model change. Refresh before retrying.") }
-        return model
+        // SessionMutateResult does not guarantee `model`; a committed mutate applied the requested one.
+        if let model = result["model"] as? String, !model.isEmpty { return model }
+        return option.model
     }
 }

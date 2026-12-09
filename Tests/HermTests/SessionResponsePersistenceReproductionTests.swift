@@ -209,6 +209,30 @@ struct SessionResponsePersistenceReproductionTests {
         expect(model.pendingSessionSends.count == 1)
     }
 
+    @Test func storedPromptWithSimulatorPreferenceResolvesItsPendingSend() {
+        let model = DockModel(rpcClient: ResponsePersistenceRPCClient())
+        defer { model.delegationMonitoringTask?.cancel() }
+        let pending = ChatMessage(role: .user, text: "Yes go ahead")
+        model.pendingSessionSends.append(
+            SessionPendingSend(
+                id: UUID(), owner: model.composerDraftKey,
+                snapshot: SessionComposerDraft(
+                    text: pending.text, images: [], pdfURLs: [], contexts: [], replyQuote: nil,
+                    attachmentError: nil, pdfError: nil), message: pending, baselineRowID: 7))
+        let stored = DockModel.parseMessages([
+            [
+                "role": "user", "row_id": 8,
+                "text": "Yes go ahead\n\n<herm-simulator-preference>\nHerm setting — ON.\n</herm-simulator-preference>",
+            ],
+            ["role": "assistant", "row_id": 9, "text": "Done."],
+        ])
+        #expect(stored.messages.first?.text == "Yes go ahead")
+        let visible = model.reconcilePendingSends(
+            for: model.composerDraftKey, restored: stored.messages, rowIDs: stored.rowIDs)
+        #expect(visible.unmatchedMessages.isEmpty)
+        #expect(model.pendingSessionSends.isEmpty)
+    }
+
     @Test func unresolvedSendDoesNotCreateAnAssistantWarning() {
         let model = DockModel(rpcClient: ResponsePersistenceRPCClient())
         defer { model.delegationMonitoringTask?.cancel() }

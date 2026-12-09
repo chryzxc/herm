@@ -29,5 +29,8 @@ final class SessionRecentsPresentationTests: XCTestCase {
         XCTAssertEqual(sessions[1].sourceBadgeTitle, "Cron")
         XCTAssertEqual(sessions[2].sourceBadgeTitle, "Cron output")
         XCTAssertEqual(sessions[3].sourceBadgeTitle, "Automation")
+        // The native gateway stores Herm's own chats as `gui`.
+        let herm = HermesSession(id: "gui", title: "", preview: "", startedAt: nil, messageCount: 0, source: "gui")
+        XCTAssertNil(herm.sourceBadgeTitle)
     }
 }

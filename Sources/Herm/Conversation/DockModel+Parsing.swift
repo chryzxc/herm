@@ -363,7 +363,12 @@ extension DockModel {
             let persisted = persistedImageContent(from: messageText(row["text"] ?? row["content"]))
             let imageURLs =
                 persisted.imageFileURLs.isEmpty ? embeddedTranscriptImages(row["content"]) : persisted.imageFileURLs
-            let text = role == "user" ? userTextWithoutRecalledMemory(persisted.text) : persisted.text
+            // Stored prompts carry Herm's transport-only blocks; keep the typed text so
+            // pending sends reconcile with their stored row instead of trailing the reply.
+            let text =
+                role == "user"
+                ? GenerativeUIIntegration.displayUserText(userTextWithoutRecalledMemory(persisted.text))
+                : persisted.text
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !imageURLs.isEmpty
             else {
                 if role == "assistant", commentary.isEmpty, pendingActivityRowID == nil,
