@@ -511,7 +511,10 @@ final class HermesGateway: NSObject {
         let profile = params["profile"] as? String
         guard params["profile"] == nil || profile != nil else { throw GatewayError.backendUnavailable }
         var profileID = identity.profileID
-        var epoch = identity.authorityEpoch
+        // A sibling profile's authority keeps the epoch it booted with; its attach grant reports the
+        // process epoch, so the two can differ (every bot chat then failed to load). Siblings are only
+        // checked for a valid epoch; the owner's is fenced exactly.
+        var epoch: Int? = identity.authorityEpoch
         // runtime.describe has no profile parameter. The primary owner is
         // already verified on connect, and siblings use local attach receipts.
         if method == "runtime.describe" {

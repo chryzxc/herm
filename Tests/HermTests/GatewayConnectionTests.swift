@@ -229,13 +229,14 @@ struct GatewayConnectionTests {
                 nativeStaging: .init(
                     profile: selector, expectedProfileAuthority: authority,
                     discover: { (0, receipt) }, onLegacyStart: { launches += 1 }))
-            if mode == "canonical" {
+            // A profile authority may keep an older epoch than the grant's process epoch; the described one wins.
+            if mode == "canonical" || mode == "epoch-mismatch" {
                 try await gateway.connect()
                 #expect(gateway.nativeVerified)
                 let identity = try #require(gateway.nativeIdentity)
                 #expect(identity.profileID.utf8.elementsEqual(advertised.utf8))
                 #expect(identity.instanceID == "fixture-owner")
-                #expect(identity.authorityEpoch == 1)
+                #expect(identity.authorityEpoch == (mode == "canonical" ? 1 : 2))
             } else {
                 await #expect(throws: (any Error).self) { try await gateway.connect() }
                 #expect(!gateway.nativeVerified)

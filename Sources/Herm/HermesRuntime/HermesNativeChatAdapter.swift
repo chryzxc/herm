@@ -2,7 +2,15 @@ import Foundation
 
 /// The two canonical write contracts used by Herm chat. A write is never retried here.
 enum HermesNativeChatAdapter {
-    enum Invalid: Error { case request, response }
+    enum Invalid: LocalizedError {
+        case request, response
+        var errorDescription: String? {
+            switch self {
+            case .request: "Herm built a request Hermes Agent can't accept."
+            case .response: "Hermes Agent sent an unexpected reply."
+            }
+        }
+    }
 
     struct Mutation {
         let operation: String
@@ -91,12 +99,18 @@ enum HermesNativeChatAdapter {
         }
     }
 
-    static func result(_ method: String, params: [String: Any], value: [String: Any], profileID: String, epoch: Int)
+    /// `nil` epoch: a sibling profile whose authority epoch Herm cannot know in advance.
+    private static func fenced(_ value: [String: Any], _ epoch: Int?) -> Bool {
+        guard let actual = value["authority_epoch"] as? Int else { return false }
+        return epoch.map { $0 == actual } ?? (actual > 0)
+    }
+
+    static func result(_ method: String, params: [String: Any], value: [String: Any], profileID: String, epoch: Int?)
         throws -> [String: Any]
     {
         if method == "session.create" || method == "session.resume" {
             guard let session = value["session_id"] as? String, !session.isEmpty,
-                value["authority_epoch"] as? Int == epoch,
+                fenced(value, epoch),
                 let subscription = value["subscription_id"] as? String, !subscription.isEmpty,
                 let replayEpoch = value["replay_epoch"] as? String, !replayEpoch.isEmpty,
                 let sequence = value["last_sequence"] as? Int, sequence >= 0,
@@ -118,7 +132,7 @@ enum HermesNativeChatAdapter {
         guard method == "prompt.submit", let ref = value["ref"] as? [String: Any],
             ref["profile_id"] as? String == profileID,
             ref["session_id"] as? String == params["session_id"] as? String,
-            value["authority_epoch"] as? Int == epoch,
+            fenced(value, epoch),
             let admission = value["admission_id"] as? String, !admission.isEmpty,
             let status = value["status"] as? String,
             ["queued", "started", "unknown", "terminal"].contains(status)

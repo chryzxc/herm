@@ -141,9 +141,11 @@ enum HermesLocalGatewayAttach {
             case sessionCreate = "session_create"
         }
 
+        /// The grant carries the process epoch; a profile authority keeps the epoch it booted with, so the
+        /// two can differ on one instance. The described epoch is the one later replies are fenced on.
         func matches(_ endpoint: Endpoint) -> Bool {
             profileID.utf8.elementsEqual(endpoint.profileID.utf8) && instanceID == endpoint.instanceID
-                && authorityEpoch == endpoint.authorityEpoch && sessionCreate.sources.contains("gui")
+                && authorityEpoch > 0 && sessionCreate.sources.contains("gui")
                 && Set(["durable-admission-v1", "event-replay-v1", "session-transcript-v1"])
                     .isSubset(of: Set(capabilities))
         }
