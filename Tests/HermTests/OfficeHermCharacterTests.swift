@@ -5,6 +5,7 @@ import Testing
 @testable import Herm
 
 struct OfficeHermCharacterTests {
+    /// Every agent is a robot; a Herm-face bot only tints its accent parts.
     @MainActor @Test func avatarChangesKeepPlacementSelectionAndWorldEntity() throws {
         let suite = "OfficeHermCharacterTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -19,53 +20,38 @@ struct OfficeHermCharacterTests {
         let anchor = try #require(view.scene.anchors.first)
         let root = try #require(anchor.findEntity(named: "office-agent-cypher"))
         let originalTransform = root.transform
-        #expect(root.findEntity(named: "herm-body") != nil)
-        #expect(root.findEntity(named: "robot-head-shell") == nil)
+        #expect(root.findEntity(named: "robot-head-shell") != nil)
+        let hermAccent = try #require(accentColor(root))
 
         coordinator.avatarImages = [agent.id: try #require(BotFaceMark.png(id: agent.id))]
         coordinator.update(agents: [agent], reduceMotion: true)
-        #expect(root.findEntity(named: "herm-body") != nil)
+        #expect(accentColor(root) == hermAccent)
 
         // Another profile's artwork is a custom image for this bot.
         coordinator.avatarImages = [agent.id: try #require(BotFaceMark.png(id: "nexus"))]
         coordinator.update(agents: [agent], reduceMotion: true)
         #expect(anchor.findEntity(named: root.name) === root)
         #expect(root.transform == originalTransform)
-        #expect(root.findEntity(named: "herm-body") == nil)
         #expect(root.findEntity(named: "robot-head-shell") != nil)
+        #expect(accentColor(root) != hermAccent)
         #expect(root.findEntity(named: "selection-ring")?.isEnabled == true)
 
         coordinator.avatarImages = [:]
         coordinator.update(agents: [agent], reduceMotion: true)
-        #expect(root.findEntity(named: "herm-body") != nil)
+        #expect(accentColor(root) == hermAccent)
         #expect(root.transform == originalTransform)
         #expect(root.findEntity(named: "selection-ring")?.isEnabled == true)
-        let body = root.findEntity(named: "herm-body")
+        let shell = root.findEntity(named: "robot-head-shell")
         coordinator.apply(palette: OfficeScenePalette(theme: .mono, isDark: false))
         coordinator.update(agents: [agent], reduceMotion: true)
-        #expect(root.findEntity(named: "herm-body") !== body)
+        #expect(root.findEntity(named: "robot-head-shell") !== shell)
         #expect(root.transform == originalTransform)
     }
 
-    @MainActor @Test func everySeededBodyHasDepthAndMatchingEyes() throws {
-        var seen = Set<HermFaceGenes.Body>()
-        for index in 0..<40 {
-            let id = "bot-\(index)"
-            let genes = HermFaceGenes(id: id)
-            let face = OfficeHermCharacter.makeFace(id: id, theme: .glass, ink: .black)
-            let body = try #require(face.head.findEntity(named: "herm-body") as? ModelEntity)
-            let bounds = try #require(body.model?.mesh.bounds)
-            #expect(bounds.extents.x > 0.9 && bounds.extents.x < 1.2)
-            if genes.body == .capsule {
-                #expect((0.68...0.71).contains(bounds.extents.y))
-            } else {
-                #expect(bounds.extents.y > 0.9 && bounds.extents.y < 1.2)
-            }
-            #expect(abs(bounds.extents.z - 0.56) < 0.001)
-            #expect(face.eyes.count == (genes.eyes == .visor ? 1 : 2))
-            #expect(face.eyes.allSatisfy { $0.position.z > bounds.max.z })
-            seen.insert(genes.body)
-        }
-        #expect(seen == Set(HermFaceGenes.silhouettes))
+    @MainActor private func accentColor(_ root: Entity) -> NSColor? {
+        let band = root.findEntity(named: "headphone-band")
+        let part = band as? ModelEntity ?? band?.children.compactMap { $0 as? ModelEntity }.first
+        return (part?.model?.materials.first as? SimpleMaterial)?.color.tint
     }
+
 }

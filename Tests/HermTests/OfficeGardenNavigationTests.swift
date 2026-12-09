@@ -20,7 +20,11 @@ struct OfficeGardenNavigationTests {
         }
         #expect(countWestWallWindows(in: root) == 4)
         #expect(root.findEntity(named: "staircase") == nil)
-        #expect(root.findEntity(named: "reception-desk") == nil)
+        #expect(root.findEntity(named: "reception-desk") != nil)
+        #expect(root.findEntity(named: "phone-booth") != nil)
+        #expect(root.findEntity(named: "service-drone") == nil)
+        #expect(authored.rooms.contains { $0.name == "cafe" })
+        #expect(!authored.rooms.contains { $0.name == "site-sidewalk" })
         let west = try #require(root.findEntity(named: "west-wing-floor")).visualBounds(relativeTo: root)
         let east = try #require(root.findEntity(named: "east-wing-floor")).visualBounds(relativeTo: root)
         #expect(abs(east.max.x - west.min.x - 43) < 0.01)

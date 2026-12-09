@@ -112,13 +112,14 @@ struct OfficePreviewLayout {
         station(slot: slot, location: .desk) + [0, 0, slot % 4 < 2 ? 0.85 : -0.85]
     }
 
-    struct Footprint {
+    struct Footprint: Equatable {
         let name: String
         let center: SIMD2<Float>
         let size: SIMD2<Float>
         func contains(_ point: SIMD2<Float>, clearance: Float = 0) -> Bool {
             abs(point.x - center.x) < size.x / 2 + clearance && abs(point.y - center.y) < size.y / 2 + clearance
         }
+        var area: Float { size.x * size.y }
     }
 
     var walls: [Footprint] {

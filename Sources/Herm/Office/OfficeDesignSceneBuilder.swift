@@ -86,7 +86,8 @@ final class OfficeDesignSceneBuilder {
         box(root, "expansion-bay-floor", [11.6, 0.025, 7.2], [13.6, 0.014, -6.5], finish(0.78, 0.78, 0.76))
         for z: Float in [-9.9, -3.1] { box(root, "safety-line", [11.4, 0.006, 0.07], [13.6, 0.03, z], caution) }
         assemblyCradle(root, at: [13.9, 0, -10.8])
-        robotArm(root, at: [16.3, 0, -10.8], yaw: .pi)
+        printer(root, at: [16.3, 0, -10.9])
+        plant(root, at: [17.4, 0, -11.1], height: 1.2)
         for x: Float in [12.7, 15.1] {
             workStation(.assemblyBay, [x, 0, -9.6], approach: [x, 0, -9.0], yaw: .pi, seated: false)
         }
@@ -200,11 +201,14 @@ final class OfficeDesignSceneBuilder {
         ceilingLights(root)
         roomActivities()
         bringWingsTogether(root)
-        neonSign(root, text: "Ship it together", at: [0, 2.0, -11.86])
-        // One parked delivery drone hovers over the central hall; static, no loops.
-        drone(root, at: [0, 2.6, -4], yaw: 0.4)
+        neonSign(root, text: "Ship it together", at: [0, 2.45, -11.86])
+        // Front-of-house: a reception counter by the entrance and two phone
+        // booths under the sign. The hall is unshifted, so these stay put.
+        receptionDesk(root, at: [1.05, 0, 12.4])
+        for x: Float in [-0.75, 0.75] { phoneBooth(root, at: [x, 0, -10.9]) }
         countryside(root)
         captureObstacles(in: root)
+        fillEmptyRooms()
         return navigation
     }
 
@@ -225,14 +229,6 @@ final class OfficeDesignSceneBuilder {
             }
         }
         fireExtinguisher(root, at: [27.3, 0, 6.12], yaw: 0)
-        // Assembly Bay: painted safety line around the robot arm's reach.
-        for (size, p) in [
-            (SIMD3<Float>(2.5, 0.006, 0.07), SIMD3<Float>(16.25, 0.012, -9.75)),
-            ([0.07, 0.006, 1.9], [15.0, 0.012, -10.7]),
-            ([0.07, 0.006, 1.9], [17.5, 0.012, -10.7]),
-        ] {
-            box(root, "safety-line", size, p, caution)
-        }
         // QA Lab: a wall rail of small-parts bins beside the repair stand.
         let bins = group(root, "parts-bin-rail", [-27.88, 1.35, 5.9], yaw: .pi / 2)
         box(bins, "bin-rail", [1.1, 0.05, 0.04], [0, 0.14, 0], steel)
@@ -355,9 +351,10 @@ final class OfficeDesignSceneBuilder {
 
     /// Static props share the builder's cached meshes/materials; no new update loops or lights.
     private func interiorDetails(_ root: Entity) {
-        // A docked courier drone rests on the quiet west-corridor console.
+        // A hot desk on the quiet west-corridor console.
         table(root, size: [3, 0.1, 0.65], at: [-10.5, 0, 13.2], height: 0.85, color: wood)
-        drone(root, at: [-11.3, 1.05, 13.2], yaw: 0.3, scale: 0.55)
+        laptop(root, at: [-11.3, 0.92, 13.2])
+        mug(root, at: [-10.6, 0.9, 13.3], color: orange)
         plant(root, at: [-9.5, 0.91, 13.2], height: 0.55)
         wallArt(root, at: [25.6, 1.8, 5.85], yaw: .pi, color: green)
 
@@ -1011,6 +1008,48 @@ final class OfficeDesignSceneBuilder {
         plant(huddle, at: [0, 0.79, 0], height: 0.4)
         rollingWhiteboard(root, at: [19.35, 0, -0.9])
         pottedTree(root, at: [19.3, 0, 7.3], height: 2.1)
+        // A wall screen and soundbar for meetings at the huddle table.
+        let screen = group(root, "meeting-screen", [15.5, 1.6, 7.87], yaw: .pi)
+        box(screen, "meeting-screen-bezel", [1.7, 0.98, 0.06], .zero, trim, radius: 0.02)
+        box(screen, "meeting-screen-display", [1.6, 0.88, 0.012], [0, 0, 0.036], palette.idleScreen)
+        box(screen, "meeting-soundbar", [1.1, 0.08, 0.1], [0, -0.6, 0.04], trim, radius: 0.03)
+        glowBox(screen, "meeting-camera-light", [0.03, 0.03, 0.01], [0, 0.52, 0.04], green)
+    }
+
+    /// An unstaffed reception counter with a visitor book, a bell and a wall sign.
+    private func receptionDesk(_ root: Entity, at p: SIMD3<Float>) {
+        let desk = group(root, "reception-desk", p, yaw: -.pi / 2)
+        box(desk, "reception-counter", [2.0, 1.0, 0.55], [0, 0.5, 0], oak, radius: 0.04)
+        box(desk, "reception-front-panel", [1.9, 0.6, 0.02], [0, 0.55, 0.285], paper, radius: 0.02)
+        box(desk, "reception-ledge", [2.1, 0.05, 0.3], [0, 1.08, 0.12], paper, radius: 0.02)
+        box(desk, "visitor-book", [0.3, 0.03, 0.22], [-0.4, 1.12, 0.12], blue, radius: 0.01)
+        oval(desk, "reception-bell", [0.1, 0.06, 0.1], [0.35, 1.13, 0.14], steel)
+        plant(desk, at: [0.8, 1.1, 0.05], height: 0.45)
+        let rounded = NSFont.systemFont(ofSize: 0.2, weight: .semibold)
+        let mesh = MeshResource.generateText("Reception", extrusionDepth: 0.01, font: rounded)
+        let sign = ModelEntity(mesh: mesh, materials: [unlit(neon)])
+        sign.position = [-mesh.bounds.center.x, 1.95, -0.25]
+        desk.addChild(sign)
+    }
+
+    /// A glazed single-person phone booth with a stool and a ceiling light.
+    private func phoneBooth(_ root: Entity, at p: SIMD3<Float>) {
+        let booth = group(root, "phone-booth", p)
+        box(booth, "booth-floor-plate", [1.1, 0.06, 1.0], [0, 0.03, 0], trim, radius: 0.02)
+        box(booth, "booth-back-panel", [1.1, 2.0, 0.08], [0, 1.0, -0.46], lilac, radius: 0.02)
+        box(booth, "booth-roof", [1.14, 0.08, 1.04], [0, 2.04, 0], trim, radius: 0.02)
+        for x: Float in [-0.53, 0.53] {
+            box(booth, "booth-upright", [0.05, 2.0, 0.05], [x, 1.0, 0.47], oak)
+            let pane = ModelEntity(
+                mesh: .generateBox(size: [0.018, 1.9, 0.9]),
+                materials: [SimpleMaterial(color: palette.glass, roughness: 0.3, isMetallic: false)])
+            pane.position = [x, 1.0, 0]
+            booth.addChild(pane)
+        }
+        box(booth, "booth-shelf", [0.7, 0.04, 0.25], [0, 1.0, -0.3], oak, radius: 0.01)
+        oval(booth, "booth-stool", [0.36, 0.08, 0.36], [0, 0.55, 0.05], orange)
+        box(booth, "booth-stool-post", [0.05, 0.5, 0.05], [0, 0.27, 0.05], steel)
+        glowBox(booth, "booth-light", [0.5, 0.02, 0.2], [0, 1.99, 0], glow, radius: 0.01)
     }
 
     /// Room 10: warehouse racking, a loaded pallet and a packing bench.
@@ -1296,24 +1335,6 @@ final class OfficeDesignSceneBuilder {
         }
     }
 
-    /// A bolted-down industrial arm reaching toward the assembly platform.
-    private func robotArm(_ root: Entity, at p: SIMD3<Float>, yaw: Float) {
-        let arm = group(root, "floor-detail", p, yaw: yaw)
-        oval(arm, "arm-base", [0.8, 0.2, 0.8], [0, 0.1, 0], trim)
-        box(arm, "arm-turret", [0.5, 0.35, 0.5], [0, 0.37, 0], orange, radius: 0.1)
-        let shoulder = SIMD3<Float>(0, 0.62, 0)
-        let elbow = SIMD3<Float>(0.3, 1.55, 0)
-        let wrist = SIMD3<Float>(0.95, 1.3, 0)
-        strut(arm, "arm-upper", from: shoulder, to: elbow, width: 0.18, color: orange)
-        strut(arm, "arm-fore", from: elbow, to: wrist, width: 0.14, color: orange)
-        for joint in [shoulder, elbow, wrist] { oval(arm, "arm-joint", [0.26, 0.26, 0.26], joint, trim) }
-        box(arm, "gripper-palm", [0.1, 0.08, 0.2], wrist + [0.1, -0.08, 0], steel)
-        for z: Float in [-0.07, 0.07] {
-            box(arm, "gripper-finger", [0.04, 0.16, 0.035], wrist + [0.14, -0.18, z], steel)
-        }
-        glowBox(arm, "arm-status-light", [0.12, 0.04, 0.02], [0, 0.45, 0.26], green)
-    }
-
     /// A retro tin robot on a plinth: the main agent's desk trophy.
     private func robotTrophy(_ root: Entity, at p: SIMD3<Float>) {
         let trophy = group(root, "floor-detail", p)
@@ -1328,24 +1349,6 @@ final class OfficeDesignSceneBuilder {
         box(trophy, "tin-mouth", [0.16, 0.03, 0.02], [0, 1.64, 0.145], trim)
         box(trophy, "tin-antenna", [0.02, 0.18, 0.02], [0, 1.95, 0], trim)
         oval(trophy, "tin-antenna-ball", [0.07, 0.07, 0.07], [0, 2.06, 0], orange)
-    }
-
-    /// A small quadcopter, hovering or parked. Never a floor obstacle.
-    private func drone(_ root: Entity, at p: SIMD3<Float>, yaw: Float = 0, scale: Float = 1) {
-        let drone = group(root, "service-drone", p, yaw: yaw)
-        drone.scale = [scale, scale, scale]
-        box(drone, "drone-body", [0.46, 0.18, 0.46], .zero, paper, radius: 0.08)
-        box(drone, "drone-camera", [0.14, 0.1, 0.1], [0, -0.1, 0.2], signInk, radius: 0.03)
-        for index in 0..<4 {
-            let angle = Float.pi / 4 + Float(index) * .pi / 2
-            let tip = SIMD3<Float>(cos(angle) * 0.5, 0.04, sin(angle) * 0.5)
-            strut(
-                drone, "drone-arm", from: [cos(angle) * 0.15, 0.04, sin(angle) * 0.15], to: tip, width: 0.05,
-                color: trim)
-            box(drone, "drone-motor", [0.08, 0.08, 0.08], tip + [0, 0.04, 0], trim, radius: 0.03)
-            oval(drone, "drone-rotor", [0.34, 0.015, 0.34], tip + [0, 0.1, 0], steel)
-        }
-        glowBox(drone, "drone-light", [0.06, 0.03, 0.02], [0, 0.02, 0.24], green)
     }
 
     private func dataSlate(_ root: Entity, at p: SIMD3<Float>, yaw: Float) {
@@ -1912,6 +1915,38 @@ final class OfficeDesignSceneBuilder {
         }
     }
 
+    /// Gives every sizeable room without an activity a couple of standing spots near its
+    /// middle, clear of furniture, so idle bots spread through the whole office.
+    /// Appended last, so authored indices stay stable; unreachable spots are skipped at runtime.
+    private func fillEmptyRooms() {
+        let rooms = navigation.rooms
+        func center(_ spot: OfficeDesignNavigation.LeisureSpot) -> SIMD2<Float> {
+            [spot.station.position.x, spot.station.position.z]
+        }
+        let used = Set(navigation.leisureSpots.compactMap { rooms.smallestRoom(containing: center($0)) })
+        for (index, room) in rooms.enumerated() where room.area >= 9 && !used.contains(index) {
+            // Nearest-to-centre clear points on a 1m grid, so furnished rooms still get a spot.
+            let half = room.size / 2
+            let offsets = stride(from: -half.x, through: half.x, by: 1).flatMap { x in
+                stride(from: -half.y, through: half.y, by: 1).map { SIMD2<Float>(x, $0) }
+            }.sorted { simd_length($0) < simd_length($1) }
+            var added = 0
+            for offset in offsets where added < 2 {
+                let point = room.center + offset
+                guard room.contains(point, clearance: -0.6), rooms.smallestRoom(containing: point) == index,
+                    !navigation.obstacles.contains(where: { $0.contains(point, clearance: 0.55) }),
+                    !navigation.leisureSpots.contains(where: { simd_distance(center($0), point) < 1.2 })
+                else { continue }
+                let p = SIMD3<Float>(point.x, 0, point.y)
+                navigation.leisureSpots.append(
+                    .init(
+                        station: .init(position: p, approach: p, yaw: atan2(-offset.x, -offset.y), seated: false),
+                        action: added == 0 ? .strolling : .browsing))
+                added += 1
+            }
+        }
+    }
+
     private func captureObstacles(in root: Entity) {
         let groups: Set<String> = [
             "wall", "glazed-partition", "open-door", "task-chair", "garden-chair", "garden-bench", "garden-tree",
@@ -1919,13 +1954,22 @@ final class OfficeDesignSceneBuilder {
             "arcade-cabinet", "games-sofa", "visitor-armchair", "coffee-counter", "music-player", "landscape-planter",
             "landscape-shrub", "landscape-light", "entry-directory", "bike-rack", "parked-bicycle", "campus-bench",
             "courtyard-fountain", "campus-planting-bed", "water-cooler", "waste-bin", "cleaning-cart", "staircase",
-            "charging-cradle", "radio-mast",
+            "charging-cradle", "radio-mast", "phone-booth",
         ]
         let parts: Set<String> = [
             "tabletop", "beanbag", "beanbag-back", "stall-partition", "vanity", "toilet-tank", "toilet-bowl",
             "coat-stand", "pergola-post", "post-footing", "cross-divider-x", "cross-divider-z",
         ]
+        let walkways: Set<String> = ["floor", "site-sidewalk-floor", "entrance-path-floor", "entrance-promenade-floor"]
         func visit(_ node: Entity) {
+            if node.name.hasSuffix("floor"), !walkways.contains(node.name) {
+                let bounds = node.visualBounds(relativeTo: root)
+                navigation.rooms.append(
+                    .init(
+                        name: String(node.name.dropLast("-floor".count)), center: [bounds.center.x, bounds.center.z],
+                        size: [bounds.extents.x, bounds.extents.z]))
+                return
+            }
             if ["server-rack", "storage-shelf", "refrigerator", "reception-desk", "floor-detail"].contains(node.name) {
                 let bounds = node.visualBounds(relativeTo: root)
                 navigation.obstacles.append(

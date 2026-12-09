@@ -2,7 +2,23 @@ import Foundation
 
 /// Navigation captured from the same authored furniture and walls that are rendered.
 struct OfficeDesignNavigation {
-    enum LeisureAction { case coffee, arcade, reading, strolling, socializing, charging, tinkering, browsing }
+    enum LeisureAction {
+        case coffee, arcade, reading, strolling, socializing, charging, tinkering, browsing
+
+        /// The idle bubble's line for a bot that has arrived at this spot.
+        var activityLabel: String {
+            switch self {
+            case .coffee: "Getting coffee"
+            case .arcade: "Playing arcade"
+            case .reading: "Reading"
+            case .strolling: "Stretching legs"
+            case .socializing: "Chatting"
+            case .charging: "Recharging"
+            case .tinkering: "Tinkering"
+            case .browsing: "Looking around"
+            }
+        }
+    }
     struct LeisureSpot {
         let station: Station
         let action: LeisureAction
@@ -21,6 +37,8 @@ struct OfficeDesignNavigation {
     var maxX: Float = 23
     var back: Float = -16
     var leisureSpots: [LeisureSpot] = []
+    /// Named room floors for the minimap and heatmap, named without the "-floor" suffix.
+    var rooms: [OfficePreviewLayout.Footprint] = []
 
     func station(slot: Int, location: OfficePreviewLocation) -> Station {
         if let candidates = stations[location], candidates.indices.contains(slot) { return candidates[slot] }
