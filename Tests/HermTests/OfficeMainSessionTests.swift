@@ -11,7 +11,7 @@ struct OfficeMainSessionTests {
         ])
         #expect(simulation.agents.count == 2)
         #expect(simulation.agents.map(\.name) == ["Herm · Code", "Herm · Review"])
-        #expect(simulation.agents.allSatisfy { $0.faceID == "nexus" })
+        #expect(simulation.agents.allSatisfy { $0.faceID == "default" })
         #expect(simulation.agents[0].phase == .implementing)
         #expect(simulation.agents[1].phase == .waiting)
         #expect(simulation.agents.allSatisfy { $0.location == .desk && !$0.hasNoPendingTasks && $0.tasks.isEmpty })
@@ -28,21 +28,21 @@ struct OfficeMainSessionTests {
     }
 
     @MainActor @Test func defaultProfileSuppliesTheFaceAndIsNotDuplicatedAsAWorker() {
-        let nexus = BotSummary(
-            id: "custom-main", name: "Atlas", title: "Orchestrator", description: nil, model: nil,
+        let pilot = BotSummary(
+            id: "custom-main", name: "Aster", title: "Orchestrator", description: nil, model: nil,
             isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil, isHidden: false,
             hasAvatar: false, isDefault: true)
         let simulation = OfficePreviewSimulation(
-            bots: [nexus],
+            bots: [pilot],
             sessions: [
                 .init(id: "chat", title: "Feature", state: "working", isCurrent: true, activities: [])
             ])
         #expect(simulation.agents.count == 1)
-        #expect(simulation.agents[0].name == "Atlas")
-        #expect(simulation.agents[0].id == nexus.id)
+        #expect(simulation.agents[0].name == "Aster")
+        #expect(simulation.agents[0].id == pilot.id)
         #expect(simulation.agents[0].mainSession?.id == "chat")
         #expect(simulation.agents[0].reportedWork.map(\.sessionID) == ["chat"])
-        #expect(simulation.agents[0].faceID == nexus.id)
+        #expect(simulation.agents[0].faceID == pilot.id)
     }
 
     @MainActor @Test func unknownStateDoesNotPretendToWorkOrWander() {

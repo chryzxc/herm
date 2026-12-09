@@ -134,7 +134,7 @@ private final class DashboardBotVisualRPC: HermesRPCClientProtocol {
     func close() {}
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
         if method == "profiles.list" {
-            return ["profiles": [["name": "default", "display_name": "Nexus"]]]
+            return ["profiles": [["name": "default", "display_name": "Pilot"]]]
         }
         return [:]
     }

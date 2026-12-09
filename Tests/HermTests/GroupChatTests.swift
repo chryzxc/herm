@@ -84,19 +84,19 @@ struct GroupChatTests {
             ["seq": 1, "event_id": "a", "kind": "room.created", "payload": [:]],
             [
                 "seq": 2, "event_id": "b", "kind": "message.user",
-                "payload": ["text": "@cypher hey", "thread_id": "main"],
+                "payload": ["text": "@zephyr hey", "thread_id": "main"],
             ],
-            ["seq": 3, "event_id": "c", "kind": "turn.started", "payload": ["member_id": "cypher"]],
-            ["seq": 4, "event_id": "d", "kind": "message.member", "payload": ["member_id": "cypher", "text": "hi"]],
-            ["seq": 5, "event_id": "e", "kind": "turn.failed", "payload": ["member_id": "forge", "error": "boom"]],
-            ["seq": 6, "event_id": "f", "kind": "turn.settled", "payload": ["member_id": "cypher"]],
+            ["seq": 3, "event_id": "c", "kind": "turn.started", "payload": ["member_id": "zephyr"]],
+            ["seq": 4, "event_id": "d", "kind": "message.member", "payload": ["member_id": "zephyr", "text": "hi"]],
+            ["seq": 5, "event_id": "e", "kind": "turn.failed", "payload": ["member_id": "rook", "error": "boom"]],
+            ["seq": 6, "event_id": "f", "kind": "turn.settled", "payload": ["member_id": "zephyr"]],
         ]
         let events = rows.compactMap(GroupRoomEvent.init)
         #expect(
             events.map(\.kind) == [
-                .user, .started(memberID: "cypher"), .member(memberID: "cypher"), .failed(memberID: "forge"),
+                .user, .started(memberID: "zephyr"), .member(memberID: "zephyr"), .failed(memberID: "rook"),
             ])
-        #expect(events[0].text == "@cypher hey")
+        #expect(events[0].text == "@zephyr hey")
         #expect(events[3].text == "boom")
     }
 
@@ -162,11 +162,11 @@ struct GroupChatTests {
         let action = try #require(store.retries["r"]?.first)
         await store.retry(action, in: "r")
         #expect(client.retryParams?["task_id"] as? String == "t9")
-        #expect(client.retryParams?["member_id"] as? String == "cypher")
+        #expect(client.retryParams?["member_id"] as? String == "zephyr")
         #expect(client.retryParams?["execution_generation"] as? Int == 3)
         let stale = try #require(
             GroupRoomRetry([
-                "kind": "retry", "task_id": "t9", "member_id": "cypher", "execution_generation": 2,
+                "kind": "retry", "task_id": "t9", "member_id": "zephyr", "execution_generation": 2,
             ]))
         client.retryParams = nil
         await store.retry(stale, in: "r")
@@ -845,10 +845,10 @@ struct GroupChatTests {
         let store = GroupChatStore(defaults: freshDefaults())
         store.bind(to: client)
         let requestCode = RoomLinkCode.encode(
-            RemoteMemberRequest(roomID: "r", homeInstallID: "home", memberID: "peer-1", handle: "scout"))
+            RemoteMemberRequest(roomID: "r", homeInstallID: "home", memberID: "peer-1", handle: "kite"))
         let request = try #require(RoomLinkCode.decode(RemoteMemberRequest.self, from: " \(requestCode)\n"))
         let bot = BotSummary(
-            id: "scout", name: "Scout", title: nil, description: nil, model: nil, isActive: false, chat: nil,
+            id: "kite", name: "Kite", title: nil, description: nil, model: nil, isActive: false, chat: nil,
             avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
         let inviteCode = try #require(await store.invite(request, bot: bot))
         #expect(client.invited?["authority_epoch"] as? Int == 1)
@@ -859,7 +859,7 @@ struct GroupChatTests {
         #expect(target?["installation_id"] as? String == "far")
 
         let local = BotSummary(
-            id: "forge", name: "Forge", title: nil, description: nil, model: nil, isActive: false, chat: nil,
+            id: "rook", name: "Rook", title: nil, description: nil, model: nil, isActive: false, chat: nil,
             avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
         guard
             case .complete(let roomID) = await store.create(
@@ -1022,7 +1022,7 @@ private final class RoomClient: HermesRPCClientProtocol {
         case "groups.peer.invite":
             invited = params
             return [
-                "grant": "g", "target_profile": "scout",
+                "grant": "g", "target_profile": "kite",
                 "catalog": ["installation_id": "far", "catalog_digest": "abc"],
                 "endpoint": ["available": true, "url": "https://far.example/roomlink"],
             ]
@@ -1057,9 +1057,9 @@ private final class RoomClient: HermesRPCClientProtocol {
                 "driver_status": [
                     "working": true, "blocked": true,
                     "pending_actions": [
-                        ["kind": "retry", "task_id": "t9", "member_id": "cypher", "execution_generation": 3],
+                        ["kind": "retry", "task_id": "t9", "member_id": "zephyr", "execution_generation": 3],
                         [
-                            "kind": "approval", "member_id": "cypher", "task_id": "t", "execution_generation": 1,
+                            "kind": "approval", "member_id": "zephyr", "task_id": "t", "execution_generation": 1,
                             "request_id": "q", "approval": ["command": "rm -rf build"],
                         ],
                     ],

@@ -37,13 +37,13 @@ struct SessionBotActivityTests {
     @Test func activityIsSessionScopedAndNewestUpdateFirst() {
         let records = [
             BotActivityRecord(
-                id: "old", originSessionID: "s1", botID: "forge", botName: "Forge", summary: "Old", state: .completed,
+                id: "old", originSessionID: "s1", botID: "rook", botName: "Rook", summary: "Old", state: .completed,
                 createdAt: Date(timeIntervalSince1970: 10), updatedAt: Date(timeIntervalSince1970: 20)),
             BotActivityRecord(
-                id: "other", originSessionID: "s2", botID: "cypher", botName: "Cypher", summary: "Other",
+                id: "other", originSessionID: "s2", botID: "zephyr", botName: "Zephyr", summary: "Other",
                 state: .working, createdAt: Date(timeIntervalSince1970: 30), updatedAt: Date(timeIntervalSince1970: 40)),
             BotActivityRecord(
-                id: "new", originSessionID: "s1", botID: "forge", botName: "Forge", summary: "New", state: .working,
+                id: "new", originSessionID: "s1", botID: "rook", botName: "Rook", summary: "New", state: .working,
                 createdAt: Date(timeIntervalSince1970: 50), updatedAt: Date(timeIntervalSince1970: 60)),
         ]
 
@@ -58,7 +58,7 @@ struct SessionBotActivityTests {
         let states = BotActivityState.allCases
         let records = states.enumerated().map { index, state in
             BotActivityRecord(
-                id: "r\(index)", originSessionID: "s1", botID: "forge", botName: "Forge", summary: state.label,
+                id: "r\(index)", originSessionID: "s1", botID: "rook", botName: "Rook", summary: state.label,
                 state: state, createdAt: .distantPast, updatedAt: Date(timeIntervalSince1970: Double(index)))
         }
 
@@ -81,7 +81,7 @@ struct SessionBotActivityTests {
             "bot-activity-\(UUID().uuidString).json")
         let store = BotActivityStore(fileURL: url)
         let record = BotActivityRecord(
-            id: "persisted", originSessionID: "session-a", botID: "forge", botName: "Forge", summary: "Persist me",
+            id: "persisted", originSessionID: "session-a", botID: "rook", botName: "Rook", summary: "Persist me",
             state: .working)
         let writer = BotActivityWriter(store: store)
         writer.enqueue([record], for: "session-a")
@@ -140,32 +140,32 @@ struct SessionBotActivityTests {
 
     @Test @MainActor func botDispatchRecognizesMessageAgentAndHermesChatCommands() {
         #expect(
-            DockModel.botDispatch(toolName: "message_agent", args: ["target": "@Sentry", "message": "review"])! == (
-                "sentry", "review"
+            DockModel.botDispatch(toolName: "message_agent", args: ["target": "@Lumen", "message": "review"])! == (
+                "lumen", "review"
             ))
         #expect(
             DockModel.botDispatch(
-                toolName: "terminal", args: ["command": "hermes -p forge chat -Q --query-file /tmp/brief-x.md --in ~"])!
-                == ("forge", "Brief: brief-x.md"))
+                toolName: "terminal", args: ["command": "hermes -p rook chat -Q --query-file /tmp/brief-x.md --in ~"])!
+                == ("rook", "Brief: brief-x.md"))
         #expect(
-            DockModel.botDispatch(toolName: "terminal", args: ["command": "hermes -p sentry chat -q 'check CRX'"])!
+            DockModel.botDispatch(toolName: "terminal", args: ["command": "hermes -p lumen chat -q 'check CRX'"])!
                 .summary == "check CRX")
         #expect(DockModel.botDispatch(toolName: "terminal", args: ["command": "hermes chat -q hi"]) == nil)
     }
 
     @Test func chatProfileFollowsEveryFormHermesAccepts() {
-        let alias: (String) -> String? = { $0 == "forge" ? "forge" : nil }
+        let alias: (String) -> String? = { $0 == "rook" ? "rook" : nil }
         func profile(_ command: String) -> String? { DockModel.chatProfile(command, alias: alias) }
-        #expect(profile("hermes --profile Archon chat -Q") == "archon")
-        #expect(profile("/usr/local/bin/hermes chat -p sentry -q 'x'") == "sentry")
-        #expect(profile("hermes --profile=cypher chat") == "cypher")
+        #expect(profile("hermes --profile Ember chat -Q") == "ember")
+        #expect(profile("/usr/local/bin/hermes chat -p lumen -q 'x'") == "lumen")
+        #expect(profile("hermes --profile=zephyr chat") == "zephyr")
         #expect(profile("HERMES_HOME=/Users/a/.hermes/profiles/canvas hermes chat -Q") == "canvas")
-        #expect(profile("sh step.sh run wt build 1 3600 3900 hermes -p forge chat --reasoning high") == "forge")
-        #expect(profile("cd /repo && forge chat -Q --query-file brief.md") == "forge")
-        #expect(profile("hermes chat -q 'ask with -p forge'") == nil)
-        #expect(profile("hermes -p forge kanban list") == nil)
+        #expect(profile("sh step.sh run wt build 1 3600 3900 hermes -p rook chat --reasoning high") == "rook")
+        #expect(profile("cd /repo && rook chat -Q --query-file brief.md") == "rook")
+        #expect(profile("hermes chat -q 'ask with -p rook'") == nil)
+        #expect(profile("hermes -p rook kanban list") == nil)
         #expect(profile("git chat") == nil)
-        #expect(profile("sh step.sh run wt build 1 3600 3900 -p forge") == nil)
+        #expect(profile("sh step.sh run wt build 1 3600 3900 -p rook") == nil)
     }
 
     @Test @MainActor func foregroundBotChatCompletesFromItsOwnResult() {
@@ -175,7 +175,7 @@ struct SessionBotActivityTests {
             initialSessionID: "origin", botActivityFileURL: url,
             rpcClient: SessionBotActivityRPCClient(relaySessionID: "unused"))
         model.recordBotDispatch(
-            toolCallID: "c1", toolName: "terminal", args: ["command": "hermes -p sentry chat -q 'check'"])
+            toolCallID: "c1", toolName: "terminal", args: ["command": "hermes -p lumen chat -q 'check'"])
         model.bindBotDispatch(toolCallID: "c1", result: #"{"output": "LGTM", "exit_code": 0, "error": null}"#)
         #expect(model.botActivityBySessionID["origin"]?.first?.state == .completed)
         #expect(model.botActivityBySessionID["origin"]?.first?.result == "LGTM")
@@ -192,10 +192,10 @@ struct SessionBotActivityTests {
             rpcClient: SessionBotActivityRPCClient(relaySessionID: "unused"))
         #expect(DockModel.botDispatch(toolName: "kanban_create", args: ["title": "x"]) == nil)
         model.recordBotDispatch(
-            toolCallID: "k1", toolName: "kanban_create", args: ["assignee": "@Sentry", "title": "Review PR"])
+            toolCallID: "k1", toolName: "kanban_create", args: ["assignee": "@Lumen", "title": "Review PR"])
         model.bindBotDispatch(toolCallID: "k1", result: #"{"ok": true, "task_id": "t_cd4daccd", "status": "ready"}"#)
         #expect(model.workingBotDispatches.first?.linkedCardID == "t_cd4daccd")
-        #expect(model.workingBotDispatches.first?.botID == "sentry")
+        #expect(model.workingBotDispatches.first?.botID == "lumen")
         await model.reconcileKanbanAssignments { _ in ("running", nil) }
         #expect(model.workingBotDispatches.first?.state == .working)
         await model.reconcileKanbanAssignments { _ in ("done", "Approved") }
@@ -212,9 +212,9 @@ struct SessionBotActivityTests {
             initialSessionID: "origin", botActivityFileURL: url,
             rpcClient: SessionBotActivityRPCClient(relaySessionID: "unused"))
         model.recordBotDispatch(
-            toolCallID: "c1", toolName: "terminal", args: ["command": "hermes -p sentry chat -q 'a'"])
+            toolCallID: "c1", toolName: "terminal", args: ["command": "hermes -p lumen chat -q 'a'"])
         model.recordBotDispatch(
-            toolCallID: "c2", toolName: "terminal", args: ["command": "hermes -p forge chat -q 'b'"])
+            toolCallID: "c2", toolName: "terminal", args: ["command": "hermes -p rook chat -q 'b'"])
         model.bindBotDispatch(
             toolCallID: "c1", result: #"{"output": "Background process started", "session_id": "proc_aaa111"}"#)
         model.bindBotDispatch(
@@ -236,14 +236,14 @@ struct SessionBotActivityTests {
             initialSessionID: "origin", botActivityFileURL: url,
             rpcClient: SessionBotActivityRPCClient(relaySessionID: "unused"))
         model.recordBotDispatch(
-            toolCallID: "c1", toolName: "terminal", args: ["command": "hermes -p sentry chat -Q --query-file b.md"])
-        #expect(model.workingBotDispatches.map(\.botID) == ["sentry"])
+            toolCallID: "c1", toolName: "terminal", args: ["command": "hermes -p lumen chat -Q --query-file b.md"])
+        #expect(model.workingBotDispatches.map(\.botID) == ["lumen"])
         model.bindBotDispatch(
             toolCallID: "c1",
             result: #"{"output": "Background process started", "session_id": "proc_abc123", "error": null}"#)
         model.completeBotDispatch(
             from:
-                "[IMPORTANT: Background process proc_abc123 completed normally (exit code 0).\nCommand: hermes -p sentry chat\nOutput:\nAPPROVED\n\nsession_id: 20261019_013550_afadee\n]"
+                "[IMPORTANT: Background process proc_abc123 completed normally (exit code 0).\nCommand: hermes -p lumen chat\nOutput:\nAPPROVED\n\nsession_id: 20261019_013550_afadee\n]"
         )
         let record = model.botActivityBySessionID["origin"]?.first
         #expect(record?.state == .completed)
@@ -259,7 +259,7 @@ struct SessionBotActivityTests {
             "bot-lifecycle-\(UUID().uuidString).json")
         let rpc = SessionBotActivityRPCClient(relaySessionID: "bot-session")
         let model = DockModel(initialSessionID: "origin", botActivityFileURL: url, rpcClient: rpc)
-        model.sendDirectBotRequest(profileID: "forge", displayName: "Forge", text: "work")
+        model.sendDirectBotRequest(profileID: "rook", displayName: "Rook", text: "work")
         for _ in 0..<50 where model.botActivityBySessionID["origin"]?.first?.botChatSessionID == nil {
             try? await Task.sleep(for: .milliseconds(10))
         }
@@ -280,7 +280,7 @@ struct SessionBotActivityTests {
         let rpc = SessionBotActivityRPCClient(promptError: true)
         let model = DockModel(initialSessionID: "origin", botActivityFileURL: url, rpcClient: rpc)
 
-        model.sendDirectBotRequest(profileID: "forge", displayName: "Forge", text: "work")
+        model.sendDirectBotRequest(profileID: "rook", displayName: "Rook", text: "work")
         try await waitUntilActivity(model) { $0.state == .failed }
 
         #expect(model.botActivityBySessionID["origin"]?.first?.state == .failed)
@@ -294,7 +294,7 @@ struct SessionBotActivityTests {
         let rpc = SessionBotActivityRPCClient(relaySessionID: "bot-session")
         let model = DockModel(initialSessionID: "origin", botActivityFileURL: url, rpcClient: rpc)
 
-        model.sendDirectBotRequest(profileID: "forge", displayName: "Forge", text: "work")
+        model.sendDirectBotRequest(profileID: "rook", displayName: "Rook", text: "work")
         try await waitUntilActivity(model) { $0.state == .working }
 
         #expect(rpc.requests.filter { $0 == "prompt.submit" }.count == 1)
@@ -309,7 +309,7 @@ struct SessionBotActivityTests {
         let rpc = SessionBotActivityRPCClient()
         let model = DockModel(initialSessionID: "origin", botActivityFileURL: url, rpcClient: rpc)
 
-        model.sendDirectBotRequest(profileID: "forge", displayName: "Forge", text: "work")
+        model.sendDirectBotRequest(profileID: "rook", displayName: "Rook", text: "work")
         try await waitUntilActivity(model) { $0.state == .working }
         model.receiveGatewayEvent(
             "message.complete", params: ["session_id": "bot-session", "payload": ["text": "Done"]])
@@ -327,14 +327,14 @@ struct SessionBotActivityTests {
         let rpc = SessionBotActivityRPCClient()
         let model = DockModel(initialSessionID: "origin", botActivityFileURL: url, rpcClient: rpc)
 
-        model.sendDirectBotRequest(profileID: "forge", displayName: "Forge", text: "work", chatSessionID: "forge-chat")
+        model.sendDirectBotRequest(profileID: "rook", displayName: "Rook", text: "work", chatSessionID: "rook-chat")
         for _ in 0..<50 where !rpc.requests.contains(where: { $0 == "prompt.submit" }) {
             try? await Task.sleep(for: .milliseconds(10))
         }
 
-        #expect(rpc.sessionResumeIDs == ["forge-chat"])
+        #expect(rpc.sessionResumeIDs == ["rook-chat"])
         #expect(rpc.requests.filter { $0 == "prompt.submit" }.count == 1)
-        #expect(model.botActivityBySessionID["origin"]?.first?.botChatSessionID == "forge-chat")
+        #expect(model.botActivityBySessionID["origin"]?.first?.botChatSessionID == "rook-chat")
         model.shutdown()
         try? FileManager.default.removeItem(at: url)
     }
@@ -363,7 +363,7 @@ struct SessionBotActivityTests {
         let rpc = SessionBotActivityRPCClient(relaySessionID: "bot-session")
         let model = DockModel(initialSessionID: "origin", botActivityFileURL: url, rpcClient: rpc)
 
-        model.sendDirectBotRequest(profileID: "forge", displayName: "Forge", text: "work")
+        model.sendDirectBotRequest(profileID: "rook", displayName: "Rook", text: "work")
         try await waitUntilActivity(model) { $0.state == .working }
         model.receiveGatewayEvent(
             "clarification.request",
@@ -391,7 +391,7 @@ struct SessionBotActivityTests {
         let rpc = SessionBotActivityRPCClient(resumeErrorAfterSwitch: true)
         let model = DockModel(initialSessionID: "origin", botActivityFileURL: url, rpcClient: rpc)
 
-        model.sendDirectBotRequest(profileID: "forge", displayName: "Forge", text: "work")
+        model.sendDirectBotRequest(profileID: "rook", displayName: "Rook", text: "work")
         try await waitUntilActivity(model) { $0.state == .queued }
         model.newChat()
         try await Task.sleep(for: .milliseconds(50))
@@ -406,7 +406,7 @@ struct SessionBotActivityTests {
             "dock-bot-activity-\(UUID().uuidString).json")
         let store = BotActivityStore(fileURL: url)
         let record = BotActivityRecord(
-            id: "reload", originSessionID: "session-reentry", botID: "cypher", botName: "Cypher", summary: "Reload me")
+            id: "reload", originSessionID: "session-reentry", botID: "zephyr", botName: "Zephyr", summary: "Reload me")
         store.saveEncoded(try #require(store.encoded(["session-reentry": [record]])))
         let model = DockModel(initialSessionID: "session-reentry", botActivityFileURL: url)
         let loaded = try #require(model.botActivityBySessionID["session-reentry"]?.first)

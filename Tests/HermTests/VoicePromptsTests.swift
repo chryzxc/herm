@@ -347,37 +347,37 @@ struct VoicePromptsTests {
     }
 
     @Test func wakePhraseUsesTheBotAndKeepsHermAsADefaultAlias() {
-        let names = VoiceWakeShortcut.wakeNames("  ", botName: "Data Scout")
-        #expect(names == ["Data Scout", "Herm"])
-        #expect(VoicePrompts.afterWakePhrase("Hey Data Scout, open the browser", names: names) == "open the browser")
+        let names = VoiceWakeShortcut.wakeNames("  ", botName: "Data Kite")
+        #expect(names == ["Data Kite", "Herm"])
+        #expect(VoicePrompts.afterWakePhrase("Hey Data Kite, open the browser", names: names) == "open the browser")
         #expect(VoicePrompts.afterWakePhrase("Hey Herm", names: names) == "")
         #expect(VoiceWakeShortcut.wakeNames(nil) == ["Herm"])
     }
 
     @Test func aCustomWakeNameOverridesTheBotAndDefaultAlias() {
-        let names = VoiceWakeShortcut.wakeNames("Jarvis", botName: "Data Scout")
+        let names = VoiceWakeShortcut.wakeNames("Jarvis", botName: "Data Kite")
         #expect(names == ["Jarvis"])
         #expect(VoicePrompts.afterWakePhrase("Hey Jarvis, open the browser", names: names) == "open the browser")
         #expect(VoicePrompts.afterWakePhrase("Hey Herm", names: names) == nil)
-        #expect(VoicePrompts.afterWakePhrase("Hey Data Scout", names: names) == nil)
+        #expect(VoicePrompts.afterWakePhrase("Hey Data Kite", names: names) == nil)
     }
 
     @Test func switchToABotFindsItEvenWhenTheNameIsMisheard() {
-        let names = ["Juniper", "Cypher", "Data Scout"]
-        #expect(VoicePrompts.botSwitchTarget("switch to Cypher", among: names) == 1)
-        #expect(VoicePrompts.botSwitchTarget("Switch to cipher.", among: names) == 1)
-        #expect(VoicePrompts.botSwitchTarget("let me talk to the Data Scout bot", among: names) == 2)
+        let names = ["Juniper", "Zephyr", "Data Kite"]
+        #expect(VoicePrompts.botSwitchTarget("switch to Zephyr", among: names) == 1)
+        #expect(VoicePrompts.botSwitchTarget("Switch to zefir.", among: names) == 1)
+        #expect(VoicePrompts.botSwitchTarget("let me talk to the Data Kite bot", among: names) == 2)
         #expect(VoicePrompts.botSwitchTarget("switch to dark mode", among: names) == nil)
-        #expect(VoicePrompts.botSwitchTarget("tell Cypher to switch to Juniper later", among: names) == nil)
+        #expect(VoicePrompts.botSwitchTarget("tell Zephyr to switch to Juniper later", among: names) == nil)
         #expect(VoicePrompts.botSwitchTarget("get the weather", among: names) == nil)
     }
 }
 
 struct VoiceBotSwitchRequestTests {
     @Test func switchPhrasingsNameTheBotAndOnlyClearOnesAreExplicit() {
-        #expect(VoicePrompts.botSwitchRequest("Switch to Cypher.")?.name == "cypher")
-        #expect(VoicePrompts.botSwitchRequest("please talk to the Data Scout bot")?.name == "data scout")
-        #expect(VoicePrompts.botSwitchRequest("switch to Cypher")?.explicit == true)
+        #expect(VoicePrompts.botSwitchRequest("Switch to Zephyr.")?.name == "zephyr")
+        #expect(VoicePrompts.botSwitchRequest("please talk to the Data Kite bot")?.name == "data kite")
+        #expect(VoicePrompts.botSwitchRequest("switch to Zephyr")?.explicit == true)
         #expect(VoicePrompts.botSwitchRequest("get the weather")?.explicit == false)
         #expect(VoicePrompts.botSwitchRequest("what's the weather tomorrow") == nil)
         #expect(VoicePrompts.botSwitchRequest("switch to the browser tab and search for flights") == nil)

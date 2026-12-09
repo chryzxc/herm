@@ -25,12 +25,12 @@ struct EdgeNotchRenderSnapshotTests {
         let state = EdgeNotchState()
         state.expanded = true
         state.side = .top
-        state.bots = ["Nexus", "Forge", "Scout"].map { BotActivityBoardTests.bot($0, sessions: true) }
+        state.bots = ["Pilot", "Rook", "Kite"].map { BotActivityBoardTests.bot($0, sessions: true) }
         state.botActivity = BotActivityBoard.resolve(roster: state.bots, live: [:], signals: BotActivitySignals())
         state.tasks = ["Review the release", "Plan the next update"].map {
             EdgeNotchTask(
                 id: $0, title: $0, phase: .working, statusLabel: "Working", detail: "Reading project files",
-                updatedAt: nil, isCurrent: false, isStatusCurrent: true, session: nil, profileID: "Nexus")
+                updatedAt: nil, isCurrent: false, isStatusCurrent: true, session: nil, profileID: "Pilot")
         }
         state.tasks[0].gatewayName = "Local"
         state.tasks[1].gatewayName = "Long Remote Gateway Name"

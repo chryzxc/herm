@@ -97,11 +97,11 @@ struct KanbanHandoffTests {
         var events: [[String: Any]] = [["kind": "claimed", "run_id": eventRunID]] + receipts
         events.append([
             "kind": outcome, "run_id": eventRunID,
-            "payload": ["implementer": "forge", "reviewer": reviewer as Any? ?? NSNull()],
+            "payload": ["implementer": "rook", "reviewer": reviewer as Any? ?? NSNull()],
         ])
         var runs: [[String: Any]] = [
             [
-                "id": runID, "profile": "forge", "status": review ? "review" : "done", "outcome": outcome,
+                "id": runID, "profile": "rook", "status": review ? "review" : "done", "outcome": outcome,
                 "summary": "Focused tests passed; full flow not exercised.", "started_at": 100, "ended_at": 110,
                 "metadata": metadata ?? ["commit": head, "tests_run": 4],
             ]

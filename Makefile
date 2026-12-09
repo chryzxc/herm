@@ -3,7 +3,7 @@ SHELL := /bin/sh
 PROJECT_ROOT := $(CURDIR)
 SWIFT_FORMAT ?= $(shell xcrun --find swift-format 2>/dev/null)
 
-.PHONY: test build build-release run guard lint format smoke-contract color-contract button-contract card-contract shell-contract theme-surface-contract naming-contract resource-contract design-contract plugin-host-contract icon-contract perf-contract check package plugin-host
+.PHONY: test build build-release run guard lint format smoke-contract color-contract button-contract card-contract shell-contract theme-surface-contract naming-contract private-names resource-contract design-contract plugin-host-contract icon-contract perf-contract check package plugin-host
 
 test:
 	# Native UI fixtures share the main actor; serialize to keep their deadlines meaningful.
@@ -66,6 +66,9 @@ design-contract:
 	python3 Scripts/test-design-doc.py
 	python3 Scripts/check-design-doc.py
 
+private-names:
+	python3 Scripts/check-private-names.py
+
 naming-contract:
 	python3 Scripts/test-naming-contract.py
 	python3 Scripts/check-naming-contract.py
@@ -83,7 +86,7 @@ icon-contract:
 	@! grep -rnE '(^|[^A-Za-z0-9_])\.sparkle\b|"sparkles?"' Sources --include='*.swift' | grep -v '^Sources/Herm/DesignSystem/PhosphorIcons.swift:' || \
 		{ echo 'Do not use the sparkle icon; pick one that names the action or object.'; exit 1; }
 
-guard: color-contract button-contract card-contract shell-contract theme-surface-contract naming-contract design-contract plugin-host-contract resource-contract icon-contract perf-contract lint
+guard: color-contract button-contract card-contract shell-contract theme-surface-contract naming-contract private-names design-contract plugin-host-contract resource-contract icon-contract perf-contract lint
 	git diff --check
 
 check: guard test smoke-contract build-release

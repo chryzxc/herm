@@ -5,15 +5,15 @@ import Testing
 struct ComposerMentionTests {
     @Test func annotatesEmbeddedAndMultipleMentionsWithCanonicalToolTargets() {
         let prompt = ComposerMentionPresentation.annotatedPrompt(
-            "Ask @CYPHER and @forge to audit", profileIDs: ["cypher", "forge"])
-        #expect(prompt.hasPrefix("Ask @CYPHER and @forge to audit\n\n"))
-        #expect(prompt.contains("message_agent target: \"cypher\""))
-        #expect(prompt.contains("message_agent target: \"forge\""))
+            "Ask @ZEPHYR and @rook to audit", profileIDs: ["zephyr", "rook"])
+        #expect(prompt.hasPrefix("Ask @ZEPHYR and @rook to audit\n\n"))
+        #expect(prompt.contains("message_agent target: \"zephyr\""))
+        #expect(prompt.contains("message_agent target: \"rook\""))
         #expect(prompt.contains("If this session has no message_agent tool"))
         #expect(
             ComposerMentionPresentation.annotatedPrompt(
-                "email@cypher.com @unknown @file:path", profileIDs: ["cypher", "file"])
-                == "email@cypher.com @unknown @file:path")
+                "email@zephyr.com @unknown @file:path", profileIDs: ["zephyr", "file"])
+                == "email@zephyr.com @unknown @file:path")
     }
 
     @Test func detectsUnfinishedMentionAtCursor() {
@@ -24,52 +24,52 @@ struct ComposerMentionTests {
     }
 
     @Test func replacesUnfinishedMentionWithProfileIDAndTrailingSpace() {
-        #expect(ComposerMentionPresentation.replacingActiveToken(in: "Ask @cy", with: "cypher") == "Ask @cypher ")
+        #expect(ComposerMentionPresentation.replacingActiveToken(in: "Ask @cy", with: "zephyr") == "Ask @zephyr ")
     }
 
     @Test func resolvesOneLeadingRosterMentionAsADirectBotRequest() {
         let request = ComposerMentionPresentation.directBotRequest(
-            in: "@sentry audit the codebase for regressions",
-            profileIDs: ["sentry", "cypher"]
+            in: "@lumen audit the codebase for regressions",
+            profileIDs: ["lumen", "zephyr"]
         )
 
-        #expect(request?.profileID == "sentry")
+        #expect(request?.profileID == "lumen")
         #expect(request?.text == "audit the codebase for regressions")
         #expect(
-            ComposerMentionPresentation.directBotRequest(in: "Please @sentry audit this", profileIDs: ["sentry"]) == nil
+            ComposerMentionPresentation.directBotRequest(in: "Please @lumen audit this", profileIDs: ["lumen"]) == nil
         )
         #expect(
             ComposerMentionPresentation.directBotRequest(
-                in: "@sentry audit this with @cypher", profileIDs: ["sentry", "cypher"]) == nil)
-        #expect(ComposerMentionPresentation.directBotRequest(in: "@unknown audit this", profileIDs: ["sentry"]) == nil)
-        #expect(ComposerMentionPresentation.directBotRequest(in: "@sentry", profileIDs: ["sentry"]) == nil)
+                in: "@lumen audit this with @zephyr", profileIDs: ["lumen", "zephyr"]) == nil)
+        #expect(ComposerMentionPresentation.directBotRequest(in: "@unknown audit this", profileIDs: ["lumen"]) == nil)
+        #expect(ComposerMentionPresentation.directBotRequest(in: "@lumen", profileIDs: ["lumen"]) == nil)
     }
 
     @Test func relaysOneEmbeddedRosterMentionWithTheWholeMessage() {
-        let ids = ["nexus", "cypher"]
-        let text = "i think 03 is done. @Nexus please work on 36"
+        let ids = ["pilot", "zephyr"]
+        let text = "i think 03 is done. @Pilot please work on 36"
         #expect(
             ComposerMentionPresentation.botRelayRequest(in: text, profileIDs: ids)
-                == .init(profileID: "nexus", text: text))
+                == .init(profileID: "pilot", text: text))
         #expect(
-            ComposerMentionPresentation.botRelayRequest(in: "@nexus audit this", profileIDs: ids)?.text == "audit this")
+            ComposerMentionPresentation.botRelayRequest(in: "@pilot audit this", profileIDs: ids)?.text == "audit this")
         #expect(
-            ComposerMentionPresentation.botRelayRequest(in: "@nexus do it, then @nexus report", profileIDs: ids)?
-                .profileID == "nexus")
-        #expect(ComposerMentionPresentation.botRelayRequest(in: "ask @nexus and @cypher", profileIDs: ids) == nil)
-        #expect(ComposerMentionPresentation.botRelayRequest(in: "mail me@nexus.dev", profileIDs: ids) == nil)
-        #expect(ComposerMentionPresentation.botRelayRequest(in: "@nexus", profileIDs: ids) == nil)
+            ComposerMentionPresentation.botRelayRequest(in: "@pilot do it, then @pilot report", profileIDs: ids)?
+                .profileID == "pilot")
+        #expect(ComposerMentionPresentation.botRelayRequest(in: "ask @pilot and @zephyr", profileIDs: ids) == nil)
+        #expect(ComposerMentionPresentation.botRelayRequest(in: "mail me@pilot.dev", profileIDs: ids) == nil)
+        #expect(ComposerMentionPresentation.botRelayRequest(in: "@pilot", profileIDs: ids) == nil)
     }
 
     @Test func explainsWhenAPickedBotWouldNotBeReached() {
         func notice(_ draft: String, attachments: Bool = false, queued: Bool = false) -> String? {
             ComposerMentionPresentation.relayNotice(
-                draft: draft, profileIDs: ["nexus", "cypher"], hasAttachments: attachments,
+                draft: draft, profileIDs: ["pilot", "zephyr"], hasAttachments: attachments,
                 isQueued: queued)
         }
         #expect(notice("please @ne") == nil)
-        #expect(notice("@nexus") == nil)
-        #expect(notice("ask @nexus and @cy")?.hasPrefix("Select one Bot per message") == true)
+        #expect(notice("@pilot") == nil)
+        #expect(notice("ask @pilot and @cy")?.hasPrefix("Select one Bot per message") == true)
         #expect(notice("ask @ne", attachments: true)?.hasPrefix("Bots get text only") == true)
         #expect(notice("ask @ne", queued: true)?.contains("wait behind queued prompts") == true)
     }

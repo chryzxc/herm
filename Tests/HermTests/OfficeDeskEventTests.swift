@@ -5,7 +5,7 @@ import Testing
 
 struct OfficeDeskEventTests {
     @Test func officeActivityOnlyUsesStepsReportedForTheSameProfile() {
-        let sessions = ["atlas", "nova"].map { profile in
+        let sessions = ["aster", "nova"].map { profile in
             SessionSummary(
                 id: "runtime-\(profile)", title: profile, state: "working", preview: nil,
                 profileID: profile, storedSessionID: "shared")
@@ -19,7 +19,7 @@ struct OfficeDeskEventTests {
             id: "unknown", sessionID: "shared", sessionTitle: "", state: "working",
             activityName: "Unverified", timestamp: .distantPast)
         let activity = OfficeSessionActivity(items + [unowned], sessions: sessions)
-        #expect(activity.steps[ProfileScopedID(profileID: "atlas", resourceID: "shared")] == [items[0]])
+        #expect(activity.steps[ProfileScopedID(profileID: "aster", resourceID: "shared")] == [items[0]])
         #expect(activity.steps[ProfileScopedID(profileID: "nova", resourceID: "shared")] == [items[1]])
         #expect(activity.steps.count == 2)
     }
@@ -30,20 +30,20 @@ struct OfficeDeskEventTests {
             id: "same", sessionID: "chat", sessionTitle: "Incident review", state: "working",
             activityName: "Inspect logs", timestamp: start.addingTimeInterval(20))
         let handoff = BotActivityRecord(
-            id: "same", originSessionID: "chat", botID: "atlas", botName: "Atlas",
+            id: "same", originSessionID: "chat", botID: "aster", botName: "Aster",
             summary: "Verify the fix", state: .completed, createdAt: start, updatedAt: start.addingTimeInterval(10))
         let reference = BotActivityRecord(
             id: "reference", originSessionID: "chat", botID: "kanban-reference", botName: "Kanban",
             summary: "Linked task", state: .working, createdAt: start, updatedAt: start, linkedCardID: "card")
         let task = KanbanTaskSummary(
-            id: "card", title: "Deploy fix", status: "review", detail: nil, priority: nil, assignee: "atlas",
+            id: "card", title: "Deploy fix", status: "review", detail: nil, priority: nil, assignee: "aster",
             latestEventKind: "submitted", latestEventNote: "Ready for review", latestEventAt: start)
         let result = OfficeDeskEvent.recent(
             activity: [step, step], handoffs: [handoff, reference], tasks: [task],
             originTitles: ["chat": "Incident review"])
         #expect(result.map(\.kind) == [.step, .handoff, .kanban])
         #expect(result.map(\.title) == ["Inspect logs", "Verify the fix", "Ready for review"])
-        #expect(result[1].context == "Incident review → Atlas · Completed")
+        #expect(result[1].context == "Incident review → Aster · Completed")
     }
 
     @Test func frequentSessionStepsCannotCrowdOutHandoffs() {
@@ -54,7 +54,7 @@ struct OfficeDeskEventTests {
                 activityName: "Step \($0)", timestamp: start.addingTimeInterval(Double($0)))
         }
         let handoff = BotActivityRecord(
-            originSessionID: "chat", botID: "atlas", botName: "Atlas", summary: "Try this",
+            originSessionID: "chat", botID: "aster", botName: "Aster", summary: "Try this",
             state: .working, createdAt: start, updatedAt: start)
         let result = OfficeDeskEvent.recent(activity: activity, handoffs: [handoff], tasks: [], originTitles: [:])
         #expect(result.count == 13)

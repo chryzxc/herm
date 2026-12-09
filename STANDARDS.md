@@ -1,6 +1,6 @@
 # Herm — Engineering Standards
 
-updated: 2026-09-15 · enforced-by: Sentry review · exceptions: none without an ADR
+updated: 2026-09-15 · enforced-by: code review · exceptions: none without an ADR
 
 ## Style & naming
 

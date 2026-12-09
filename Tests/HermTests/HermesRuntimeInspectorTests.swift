@@ -144,9 +144,9 @@ struct HermesRuntimeInspectorTests {
     }
 
     @Test func readsAgentNameFromSoulHeading() {
-        let soul = "# Nexus\n\nYou are the primary coordinator."
+        let soul = "# Pilot\n\nYou are the primary coordinator."
 
-        #expect(HermesRuntimeInspector.parseAgentName(soul) == "Nexus")
+        #expect(HermesRuntimeInspector.parseAgentName(soul) == "Pilot")
     }
 
     @Test func ignoresSoulWithoutPrimaryIdentityHeading() {

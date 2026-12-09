@@ -154,29 +154,29 @@ struct GatewayWorkspaceTests {
     @Test func sidebarKeepsBotFiltersOnTheirOwningGatewayWithoutSelectingAChat() {
         let navigation = SessionNavigationState()
         navigation.selectSession("open-chat")
-        navigation.sidebarGatewayProfiles = ["linux": "scout", "build": "default"]
+        navigation.sidebarGatewayProfiles = ["linux": "kite", "build": "default"]
 
         navigation.sidebarGatewayID = "linux"
         let linux = GatewaySidebarProfileScope(profileID: navigation.sidebarProfile(on: "linux"))
-        #expect(linux.includes("scout"))
+        #expect(linux.includes("kite"))
         #expect(!linux.includes("default"))
         #expect(navigation.sidebarProfile(on: "build") == nil)
 
         navigation.sidebarGatewayID = "build"
         let build = GatewaySidebarProfileScope(profileID: navigation.sidebarProfile(on: "build"))
         #expect(build.includes(nil))
-        #expect(!build.includes("scout"))
+        #expect(!build.includes("kite"))
 
         navigation.sidebarGatewayID = nil
         #expect(navigation.sidebarProfile(on: "linux") == nil)
         #expect(navigation.sidebarProfile(on: "build") == nil)
         navigation.sidebarGatewayID = "linux"
-        #expect(navigation.sidebarProfile(on: "linux") == "scout")
+        #expect(navigation.sidebarProfile(on: "linux") == "kite")
         #expect(navigation.selectedSessionID == "open-chat")
     }
 
     @Test func remoteBotChatIsRoutableButDoesNotAppearInSessions() async throws {
-        let client = GatewayWorkspaceClient(label: "Scout continued")
+        let client = GatewayWorkspaceClient(label: "Kite continued")
         client.savedChatRootTitle = "Bot Chat"
         let gateway = SecondaryGatewayWorkspace(settings: sshSettings(), client: client)
         defer { gateway.stop() }
@@ -186,7 +186,7 @@ struct GatewayWorkspaceTests {
 
         #expect(gateway.sessions.map(\.id) == ["identical"])
         #expect(gateway.sidebarSessions.isEmpty)
-        #expect(gateway.matchingSessions("Scout").isEmpty)
+        #expect(gateway.matchingSessions("Kite").isEmpty)
     }
 
     @Test func splitPanesResumeOnlyThroughTheirOwningGateway() async throws {
@@ -1015,12 +1015,12 @@ struct GatewayWorkspaceTests {
         try await waitUntil { workspace.canStartChat }
         workspace.model.sessionProfileID = "default"
 
-        workspace.newChat(profileID: "scout")
+        workspace.newChat(profileID: "kite")
         workspace.model.draft = "Check the brief"
         workspace.model.send()
         try await waitUntil { client.requests.contains { $0.method == "session.create" } }
         let request = try #require(client.requests.first { $0.method == "session.create" })
-        #expect(request.params["profile"] as? String == "scout")
+        #expect(request.params["profile"] as? String == "kite")
     }
 
     private func settings(_ name: String, host: String) -> GatewayConnectionSettings {
@@ -1050,8 +1050,8 @@ struct GatewayWorkspaceTests {
         local.name = "Macbook"
         try await store.save(local, token: "")
         let settings = try await store.saveAlongside(sshSettings(), token: "")
-        let mainRPC = GatewayWorkspaceClient(label: "Nexus")
-        let sshRPC = GatewayWorkspaceClient(label: "Nexus")
+        let mainRPC = GatewayWorkspaceClient(label: "Pilot")
+        let sshRPC = GatewayWorkspaceClient(label: "Pilot")
         let activity = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".bot-activity.json")
         let main = DockModel(
             defaults: defaults, initialSessionID: "identical", botActivityFileURL: activity,

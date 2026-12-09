@@ -49,7 +49,7 @@ struct DockHoverTipTests {
             DockThemeRuntime.revision &+= 1
         }
         let bot = BotSummary(
-            id: "cypher", name: "Cypher", title: "Security",
+            id: "zephyr", name: "Zephyr", title: "Security",
             description: "Reviews security risks and remediation evidence. Reports findings and suggested fixes.",
             model: nil, isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: false, isDefault: false)
@@ -212,9 +212,9 @@ struct DockHoverTipTests {
         let content = ScrollView {
             HStack {
                 // `.help` mounts its anchor only under the pointer; mount it directly.
-                Button("Sentry") {}.background(
+                Button("Lumen") {}.background(
                     DockHoverTipAnchor(
-                        text: String(repeating: "Sentry is running. Crypto is done. ", count: 8),
+                        text: String(repeating: "Lumen is running. Crypto is done. ", count: 8),
                         edge: .bottom, gap: 6, hovering: false))
                 Spacer()
             }

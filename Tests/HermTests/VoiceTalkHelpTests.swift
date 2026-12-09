@@ -6,8 +6,8 @@ import Testing
 struct VoiceTalkHelpTests {
     @Test func tooltipListsTheConfiguredWaysToStartTalking() {
         #expect(
-            VoiceWakeShortcut.talkHelp(chord: .optionShiftSpace, wakeName: "Scout")
-                == "Start voice in the notch\nShortcut: ⌥⇧ Space, from any app\nOr say “Hey Scout”")
+            VoiceWakeShortcut.talkHelp(chord: .optionShiftSpace, wakeName: "Kite")
+                == "Start voice in the notch\nShortcut: ⌥⇧ Space, from any app\nOr say “Hey Kite”")
         #expect(
             VoiceWakeShortcut.talkHelp(chord: .off, wakeName: nil)
                 == "Start voice in the notch\nShortcut: off (set one in Settings → Keyboard shortcuts)")
@@ -15,16 +15,16 @@ struct VoiceTalkHelpTests {
 
     @Test func wakeWordTooltipFollowsTheToggleAndAvailability() {
         #expect(
-            VoiceWakeShortcut.wakeWordHelp(on: true, available: true, wakeName: "Scout")
-                == "Listening for “Hey Scout” on this Mac\nClick to stop listening")
+            VoiceWakeShortcut.wakeWordHelp(on: true, available: true, wakeName: "Kite")
+                == "Listening for “Hey Kite” on this Mac\nClick to stop listening")
         #expect(
-            VoiceWakeShortcut.wakeWordHelp(on: false, available: true, wakeName: "Scout")
-                == "Always listen for “Hey Scout”\nListening stays on this Mac")
+            VoiceWakeShortcut.wakeWordHelp(on: false, available: true, wakeName: "Kite")
+                == "Always listen for “Hey Kite”\nListening stays on this Mac")
         #expect(
-            VoiceWakeShortcut.wakeWordHelp(on: false, available: false, wakeName: "Scout").contains(
+            VoiceWakeShortcut.wakeWordHelp(on: false, available: false, wakeName: "Kite").contains(
                 "may ask for Speech Recognition"))
         #expect(
-            VoiceWakeShortcut.wakeWordHelp(on: true, available: false, wakeName: "Scout").contains("unavailable"))
+            VoiceWakeShortcut.wakeWordHelp(on: true, available: false, wakeName: "Kite").contains("unavailable"))
     }
 
     @Test(arguments: [true, false], [true, false])

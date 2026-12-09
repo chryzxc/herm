@@ -105,7 +105,7 @@ struct DockLayerMotionTests {
         DockThemeRuntime.current = .eInk
         defer { DockThemeRuntime.current = previous }
         let bot = BotSummary(
-            id: "nexus", name: "Nexus", title: nil, description: nil, model: nil,
+            id: "pilot", name: "Pilot", title: nil, description: nil, model: nil,
             isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: false, isDefault: false)
         let railSize = DockBotRailMetrics.avatarSize

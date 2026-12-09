@@ -466,7 +466,7 @@ final class OfficePreviewSimulation: ObservableObject {
         var seen = Set<String>()
         // The default bot's current name; users can rename it in Hermes.
         let defaultBot = bots.first(where: \.isDefault)
-        let defaultProfileID = defaultBot?.id ?? "nexus"
+        let defaultProfileID = defaultBot?.id ?? "default"
         var workByBot = Dictionary(grouping: liveWork, by: \.profileID)
         let main = sessions.filter { seen.insert($0.id).inserted }.sorted { $0.id < $1.id }
         var unrostered: [OfficePreviewAgentPresentation] = []

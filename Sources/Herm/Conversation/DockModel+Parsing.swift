@@ -555,7 +555,7 @@ extension DockModel {
         return (displayName, profileID, body)
     }
 
-    /// Hermes' kanban wake text, e.g. `✔ [board] @sentry Kanban t_c891be93 done — …`.
+    /// Hermes' kanban wake text, e.g. `✔ [board] @lumen Kanban t_c891be93 done — …`.
     /// Hermes tags these rows with nothing, so match only the stable parts: a
     /// leading status glyph and a card id (`t_` + 8 hex). The wording around
     /// them may change. One notice per head line; following lines belong to it.

@@ -68,7 +68,7 @@ struct KanbanMoveTests {
         client.status = "blocked"
         let creator = parked ? ControlCenterModel.tasksCreator : "default"
         client.detailReply = [
-            "task": ["id": "task", "status": "blocked", "created_by": creator, "assignee": "forge"],
+            "task": ["id": "task", "status": "blocked", "created_by": creator, "assignee": "rook"],
             "links": ["parents": [String]()],
             "events": [
                 [

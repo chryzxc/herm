@@ -95,7 +95,7 @@ struct WorkCalendarIndexTests {
             },
             tasks: recordedDays.map {
                 KanbanTaskSummary(
-                    id: "t\($0)", title: "Task", status: "done", detail: nil, priority: nil, assignee: "forge",
+                    id: "t\($0)", title: "Task", status: "done", detail: nil, priority: nil, assignee: "rook",
                     completedAt: date($0, 10))
             },
             commits: recordedDays.map {
@@ -131,7 +131,7 @@ struct WorkCalendarIndexTests {
             #expect(range.runs.filter(\.isFailure).count == (expectedDays.contains(4) ? 1 : 0))
             #expect(range.pullRequestsByRepository.reduce(0) { $0 + $1.count } == expectedDays.count)
             #expect(range.repos == [WorkCount(id: "owner/repo", count: expectedDays.count)])
-            #expect(range.assignees == [WorkCount(id: "forge", count: expectedDays.count)])
+            #expect(range.assignees == [WorkCount(id: "rook", count: expectedDays.count)])
             #expect(range.tokens == expectedDays.count * 150)
             #expect(range.inputTokens == expectedDays.count * 100)
             #expect(range.outputTokens == expectedDays.count * 50)
@@ -204,15 +204,15 @@ struct WorkCalendarIndexTests {
         var day = WorkDay()
         day.doneTasks = [
             KanbanTaskSummary(
-                id: "p", title: "Plan: Ship it", status: "done", detail: nil, priority: nil, assignee: "archon",
+                id: "p", title: "Plan: Ship it", status: "done", detail: nil, priority: nil, assignee: "ember",
                 completedAt: date(5, 9)),
             KanbanTaskSummary(
-                id: "t", title: "Ship it", status: "done", detail: nil, priority: nil, assignee: "forge",
+                id: "t", title: "Ship it", status: "done", detail: nil, priority: nil, assignee: "rook",
                 completedAt: date(5, 10)),
         ]
         day.sessions = [SessionSummary(id: "s", title: "Calendar tab", state: "idle", preview: nil)]
         let text = WorkCalendarIndex.standupMarkdown(for: date(5), day: day)
-        #expect(text.contains("**Shipped**\n- Plan: Ship it (archon)\n- Ship it (forge)"))
+        #expect(text.contains("**Shipped**\n- Plan: Ship it (ember)\n- Ship it (rook)"))
         #expect(text.contains("**Worked on**\n- Calendar tab"))
         #expect(!text.contains("Automations"))
     }

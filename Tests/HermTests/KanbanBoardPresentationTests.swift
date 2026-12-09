@@ -30,8 +30,8 @@ struct KanbanBoardPresentationTests {
 
     @Test func botLookupIsCaseInsensitive() {
         let bot = BotSummary(
-            id: "Forge",
-            name: "Forge",
+            id: "Rook",
+            name: "Rook",
             title: nil,
             description: nil,
             model: nil,
@@ -46,7 +46,7 @@ struct KanbanBoardPresentationTests {
         )
         let snapshot = KanbanBoardPresentation.makeSnapshot(tasks: [], bots: [bot])
 
-        #expect(snapshot.bot(for: " forge ")?.id == "Forge")
+        #expect(snapshot.bot(for: " rook ")?.id == "Rook")
     }
 
     @Test func cardDetailRemovesProtocolMetadata() {

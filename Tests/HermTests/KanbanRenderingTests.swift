@@ -74,7 +74,7 @@ struct KanbanRenderingTests {
             #expect(Set(evaluations.counts.keys) == ["task-1"])
 
             evaluations.counts = [:]
-            fixture.tasks[2].assignee = "forge"
+            fixture.tasks[2].assignee = "rook"
             try await settle()
             #expect(Set(evaluations.counts.keys) == ["task-2"])
 

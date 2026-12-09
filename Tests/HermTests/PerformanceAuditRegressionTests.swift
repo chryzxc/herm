@@ -454,8 +454,8 @@ struct PerformanceAuditRegressionTests {
             #expect(client.messageReads == expectedReads)
         }
         #expect(control.latestActivities.count == 1)
-        #expect(control.latestActivities.first?.profileID == "atlas")
-        #expect(client.messagePaths == Array(repeating: "/api/sessions/s/messages?limit=500&profile=atlas", count: 2))
+        #expect(control.latestActivities.first?.profileID == "aster")
+        #expect(client.messagePaths == Array(repeating: "/api/sessions/s/messages?limit=500&profile=aster", count: 2))
     }
 
     @Test func deletingBrowserWorkspaceReleasesOnlyItsOwnTabs() {
@@ -578,7 +578,7 @@ private final class ActivityCacheClient: HermesRPCClientProtocol {
             return [
                 "data": [
                     [
-                        "id": "s", "title": "Session", "updated_at": 100, "profile": "atlas",
+                        "id": "s", "title": "Session", "updated_at": 100, "profile": "aster",
                         "message_count": messageCount,
                     ]
                 ], "has_more": false,

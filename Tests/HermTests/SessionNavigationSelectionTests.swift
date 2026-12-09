@@ -11,12 +11,12 @@ struct SessionNavigationSelectionTests {
         let previousAll = navigation.showsAllProfiles
         defer { navigation.showsAllProfiles = previousAll }
         navigation.openSession("open-chat")
-        navigation.sidebarGatewayProfiles = ["remote": "forge", "other": "scout"]
+        navigation.sidebarGatewayProfiles = ["remote": "rook", "other": "kite"]
 
         navigation.selectGatewayScope("remote", primaryGatewayID: "mac")
         #expect(navigation.sidebarGatewayID == "remote")
         #expect(navigation.sidebarProfile(on: "remote") == nil)
-        #expect(navigation.sidebarGatewayProfiles["other"] == "scout")
+        #expect(navigation.sidebarGatewayProfiles["other"] == "kite")
         navigation.selectGatewayScope(nil, primaryGatewayID: "mac")
         #expect(navigation.sidebarGatewayID == nil)
         #expect(navigation.showsAllProfiles)
@@ -27,12 +27,12 @@ struct SessionNavigationSelectionTests {
         let navigation = SessionNavigationState()
         let previousAll = navigation.showsAllProfiles
         defer { navigation.showsAllProfiles = previousAll }
-        navigation.sidebarGatewayProfiles = ["linux": "forge", "other": "forge"]
+        navigation.sidebarGatewayProfiles = ["linux": "rook", "other": "rook"]
         navigation.selectSidebarBotGateway("linux")
 
         #expect(navigation.sidebarGatewayID == nil)
         #expect(navigation.sidebarConversationGatewayID == "linux")
-        #expect(navigation.sidebarProfile(on: "linux") == "forge")
+        #expect(navigation.sidebarProfile(on: "linux") == "rook")
         #expect(navigation.sidebarProfile(on: "other") == nil)
 
         navigation.selectSidebarBotGateway("mac")

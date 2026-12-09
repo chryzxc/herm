@@ -102,10 +102,10 @@ struct TranscriptHistoryPagingTests {
     }
     @Test func pagePathRequestsLatestDisplayPageForProfile() throws {
         let path = try #require(
-            TranscriptHistoryPaging.pagePath(sessionID: "a/b c", profileID: "forge", limit: 120, offset: 240))
+            TranscriptHistoryPaging.pagePath(sessionID: "a/b c", profileID: "rook", limit: 120, offset: 240))
         #expect(
             path
-                == "/api/sessions/a%2Fb%20c/messages?limit=120&offset=240&order=latest&include_compacted=true&profile=forge"
+                == "/api/sessions/a%2Fb%20c/messages?limit=120&offset=240&order=latest&include_compacted=true&profile=rook"
         )
         let unscoped = try #require(
             TranscriptHistoryPaging.pagePath(sessionID: "s1", profileID: nil, limit: 120, offset: 0))

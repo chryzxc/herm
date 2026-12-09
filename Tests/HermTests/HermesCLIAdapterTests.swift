@@ -127,11 +127,11 @@ struct HermesCLIAdapterTests {
         let adapter = HermesCLIAdapter(rpc: HermesControlRPC(client: client))
 
         _ = try await adapter.kanbanCreate(
-            title: "Wire it", body: nil, projectID: "p_1", parentID: "t_abc", assignee: "forge")
+            title: "Wire it", body: nil, projectID: "p_1", parentID: "t_abc", assignee: "rook")
 
         #expect(
             client.commands.last
-                == "'hermes' 'kanban' 'create' '--json' '--project=p_1' '--parent=t_abc' '--assignee=forge' '--' 'Wire it'"
+                == "'hermes' 'kanban' 'create' '--json' '--project=p_1' '--parent=t_abc' '--assignee=rook' '--' 'Wire it'"
         )
     }
 

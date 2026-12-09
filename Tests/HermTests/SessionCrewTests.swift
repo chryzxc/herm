@@ -47,12 +47,12 @@ struct SessionCrewTests {
 
     @Test func lanesGroupHermBotProfilesAndSubagents() {
         var bot = row("bot-1", .agent, parent: "two", start: 40, end: 50)
-        bot.crewProfileID = "sentry"
+        bot.crewProfileID = "lumen"
         var again = row("bot-2", .agent, parent: "three", start: 70, end: 80)
-        again.crewProfileID = "sentry"
+        again.crewProfileID = "lumen"
         let dispatch = row("turn:bot-dispatch:job", .turn, start: 5, end: 9)
         var direct = row("bot-dispatch:job", .agent, parent: dispatch.id, start: 5, end: 9)
-        direct.crewProfileID = "archon"
+        direct.crewProfileID = "ember"
         let rows = [
             row("one", .turn), row("tool", .tool, parent: "one"), row("sub", .agent, parent: "one", start: 2, end: 8),
             row("two", .turn, start: 40, end: 60), bot, row("three", .turn, start: 70, end: 90), again,
@@ -61,7 +61,7 @@ struct SessionCrewTests {
         let lanes = SessionActivityLanes(SessionCrewProjection(rows: rows))
         #expect(lanes.lanes.map(\.kind) == [.main, .subagent, .bot, .bot])
         #expect(lanes.lanes[0].actorIDs == ["one", "two", "three"])
-        #expect(lanes.lanes.map(\.identity).suffix(2) == ["archon", "sentry"])
+        #expect(lanes.lanes.map(\.identity).suffix(2) == ["ember", "lumen"])
         #expect(lanes.lanes[3].actorIDs == ["bot-1", "bot-2"])
         #expect(lanes.lane(owning: "tool")?.kind == .main)
     }
@@ -182,10 +182,10 @@ struct SessionCrewTests {
     @Test func staleBotRequestsStopTheClock() {
         let later = origin.addingTimeInterval(SessionCrewProjection.staleBotActivity + 1)
         let orphan = BotActivityRecord(
-            id: "orphan", originSessionID: "origin", botID: "cypher", botName: "Cypher",
+            id: "orphan", originSessionID: "origin", botID: "zephyr", botName: "Zephyr",
             summary: "Audit", state: .working, createdAt: origin, updatedAt: origin)
         let card = BotActivityRecord(
-            id: "card", originSessionID: "origin", botID: "forge", botName: "Forge",
+            id: "card", originSessionID: "origin", botID: "rook", botName: "Rook",
             summary: "Build", state: .queued, createdAt: origin, updatedAt: origin, linkedCardID: "t_1")
         let rows = SessionCrewProjection.botTurns([orphan, card], connected: true, now: later).flatMap(\.rows)
         #expect(rows.allSatisfy { !$0.active })

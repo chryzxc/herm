@@ -18,10 +18,10 @@ struct EdgeNotchTests {
     }
 
     @Test @MainActor func statusAndPreviewUseTheOwningGatewaysAvatar() throws {
-        let local = BotActivityBoardTests.bot("forge", sessions: true)
+        let local = BotActivityBoardTests.bot("rook", sessions: true)
         var remote = local
         remote.faceAccessory = .roundGlasses
-        remote.displayNameOverride = "Remote Forge"
+        remote.displayNameOverride = "Remote Rook"
         let image = Data([0x01])
         let localImage = Data([0x02])
         let task = EdgeNotchTask(
@@ -36,7 +36,7 @@ struct EdgeNotchTests {
         let preview = try #require(task.avatar(in: state.bots, images: state.avatarImages))
         #expect(state.railBotAvatars[task.botPresentationID] == preview)
         #expect(preview.imageData == image)
-        #expect(preview.bot.faceSeed == "Remote Forge")
+        #expect(preview.bot.faceSeed == "Remote Rook")
         #expect(preview.bot.liveFaceAccessory == .roundGlasses)
         state.tasks[0].gatewayBotImage = nil
         #expect(state.railBotAvatars[task.botPresentationID]?.imageData == nil)
@@ -593,22 +593,22 @@ struct EdgeNotchTests {
             _ id: String, _ state: BotActivityState, age: TimeInterval = 60, card: String? = nil, session: String? = nil
         ) -> BotActivityRecord {
             BotActivityRecord(
-                id: id, originSessionID: "s", botID: "forge", botName: "Forge", summary: "Brief \(id)", state: state,
+                id: id, originSessionID: "s", botID: "rook", botName: "Rook", summary: "Brief \(id)", state: state,
                 createdAt: now.addingTimeInterval(-age), updatedAt: now.addingTimeInterval(-age),
                 result: "Build green\nmore", linkedCardID: card, botChatSessionID: session)
         }
         let rows = EdgeNotchTask.botRows(
             records: [
-                record("live", .working, session: "forge-1"),
+                record("live", .working, session: "rook-1"),
                 record("done", .completed),
                 record("old", .completed, age: 3600),
                 record("card", .working, card: "t_1"),
-                record("listed", .working, session: "forge-2"),
-            ], steps: ["live": "Running swift build"], isOnline: true, listedSessionIDs: ["forge-2"], now: now)
+                record("listed", .working, session: "rook-2"),
+            ], steps: ["live": "Running swift build"], isOnline: true, listedSessionIDs: ["rook-2"], now: now)
         #expect(rows.map(\.id) == ["bot:live", "bot:done"])
-        #expect(rows[0].phase == .working && rows[0].detail == "Forge · Running swift build")
-        #expect(rows[0].session?.profileID == "forge" && rows[0].profileID == "forge")
-        #expect(rows[1].phase == .finished && rows[1].detail == "Forge · Build green")
+        #expect(rows[0].phase == .working && rows[0].detail == "Rook · Running swift build")
+        #expect(rows[0].session?.profileID == "rook" && rows[0].profileID == "rook")
+        #expect(rows[1].phase == .finished && rows[1].detail == "Rook · Build green")
     }
 
     @Test func botsStyleNamesTheBotPerStateAndCountsFinished() {
@@ -634,7 +634,7 @@ struct EdgeNotchTests {
     }
 
     @Test func botsStyleShowsEveryWorkingBotLikeTheBotPicker() {
-        let roster = ["nexus", "coder", "idle", "ghost", "chat", "fourth"].map {
+        let roster = ["pilot", "coder", "idle", "ghost", "chat", "fourth"].map {
             BotActivityBoardTests.bot(
                 $0, sessions: $0 != "idle" && $0 != "chat", chat: $0 == "chat", hidden: $0 == "ghost")
         }
@@ -645,7 +645,7 @@ struct EdgeNotchTests {
         var activity = EdgeNotchActivity()
         activity.applyBots(from: [task], board: board)
         // Task rows first, then the shared board, deduplicated and capped at three.
-        #expect(activity.workingBotIDs == ["coder", "nexus", "chat"])
+        #expect(activity.workingBotIDs == ["coder", "pilot", "chat"])
         #expect(activity.working)
         #expect(activity.slots(for: .bots).primary == 3)
         #expect(activity.slots(for: .count).primary == 1)
@@ -654,14 +654,14 @@ struct EdgeNotchTests {
         boardOnly.applyBots(
             from: [],
             board: .resolve(
-                roster: [BotActivityBoardTests.bot("nexus", sessions: true)], live: [:],
+                roster: [BotActivityBoardTests.bot("pilot", sessions: true)], live: [:],
                 signals: BotActivitySignals()))
-        #expect(boardOnly.working && boardOnly.workingBotIDs == ["nexus"])
+        #expect(boardOnly.working && boardOnly.workingBotIDs == ["pilot"])
     }
 
     @MainActor @Test func previewIncludesEveryWorkingBotAndKeepsItsSessionRows() {
         let state = EdgeNotchState()
-        let roster = ["nexus", "coder", "scout", "writer", "blocked", "idle", "hidden"].map {
+        let roster = ["pilot", "coder", "kite", "writer", "blocked", "idle", "hidden"].map {
             BotActivityBoardTests.bot($0, sessions: $0 != "idle", hidden: $0 == "hidden")
         }
         state.botActivity = BotActivityBoard.resolve(
@@ -670,11 +670,11 @@ struct EdgeNotchTests {
         state.tasks = ["one", "two"].map {
             EdgeNotchTask(
                 id: $0, title: $0, phase: .working, statusLabel: "Working", detail: nil, updatedAt: nil,
-                isCurrent: false, isStatusCurrent: true, session: nil, profileID: "nexus")
+                isCurrent: false, isStatusCurrent: true, session: nil, profileID: "pilot")
         }
 
         let summaryRows = state.previewTasks.filter(\.isBotStatusOnly)
-        #expect(Set(summaryRows.compactMap(\.botProfileID)) == Set(["coder", "scout", "writer"]))
+        #expect(Set(summaryRows.compactMap(\.botProfileID)) == Set(["coder", "kite", "writer"]))
         #expect(summaryRows.allSatisfy { $0.session == nil && $0.section == .inProgress })
         #expect(state.previewTasks.filter { !$0.isBotStatusOnly } == state.tasks)
         #expect(state.sessionRailActivity.workingBotIDs.count == 3)
@@ -717,34 +717,34 @@ struct BotActivityBoardTests {
     @Test func liveSessionsBeyondEachBotsLatestChatStillCount() {
         // Hermes' live list names no profile; session rows map it to its Bot.
         let board = BotActivityBoard.resolve(
-            roster: [Self.bot("nexus", recent: "n-latest"), Self.bot("coder")],
+            roster: [Self.bot("pilot", recent: "n-latest"), Self.bot("coder")],
             live: ["n-older": .working, "c-1": .waiting],
             signals: BotActivitySignals(sessions: [
-                Self.session("n-older", profile: "nexus"), Self.session("c-1", profile: "coder"),
+                Self.session("n-older", profile: "pilot"), Self.session("c-1", profile: "coder"),
             ]))
-        #expect(board.working == ["nexus"])
+        #expect(board.working == ["pilot"])
         #expect(board.blocked == ["coder"])
     }
 
     @Test func sessionEventsFlipStatusBeforeTheNextRosterPoll() {
-        let roster = [Self.bot("nexus"), Self.bot("coder"), Self.bot("scout")]
+        let roster = [Self.bot("pilot"), Self.bot("coder"), Self.bot("kite")]
         let board = BotActivityBoard.resolve(
             roster: roster, live: [:],
             signals: BotActivitySignals(
                 sessions: [
-                    Self.session("a", profile: "nexus", working: true),
+                    Self.session("a", profile: "pilot", working: true),
                     Self.session("b", profile: "coder", unread: true),
                 ],
-                attention: ["s": "scout"]))
-        #expect(board.working == ["nexus"])
+                attention: ["s": "kite"]))
+        #expect(board.working == ["pilot"])
         #expect(board.finished == ["coder"])
-        #expect(board.blocked == ["scout"])
+        #expect(board.blocked == ["kite"])
     }
 
     @Test func streamedPreviewAndTimestampChangesLeaveTheSignalEqual() {
         func row(preview: String, at seconds: TimeInterval, working: Bool) -> HermesSession {
             HermesSession(
-                id: "a", profileID: "nexus", title: "", preview: preview, startedAt: nil,
+                id: "a", profileID: "pilot", title: "", preview: preview, startedAt: nil,
                 updatedAt: Date(timeIntervalSince1970: seconds), messageCount: 0, source: "", isHidden: false,
                 isWorking: working, hasUnreadUpdate: false)
         }
@@ -759,26 +759,26 @@ struct BotActivityBoardTests {
 
     @Test func updatingOneSessionKeepsOtherBotsAndOtherSessionsWorking() {
         var projection = BotActivityBoard.Projection()
-        projection.setRoster([Self.bot("nexus"), Self.bot("coder")], live: [:])
-        projection.update(Self.session("a", profile: "nexus", working: true))
-        projection.update(Self.session("b", profile: "nexus", working: true))
+        projection.setRoster([Self.bot("pilot"), Self.bot("coder")], live: [:])
+        projection.update(Self.session("a", profile: "pilot", working: true))
+        projection.update(Self.session("b", profile: "pilot", working: true))
         projection.update(Self.session("c", profile: "coder", working: true))
 
-        projection.update(Self.session("a", profile: "nexus", unread: true))
-        #expect(projection.board.working == ["nexus", "coder"])
-        projection.update(Self.session("b", profile: "nexus"))
+        projection.update(Self.session("a", profile: "pilot", unread: true))
+        #expect(projection.board.working == ["pilot", "coder"])
+        projection.update(Self.session("b", profile: "pilot"))
         #expect(projection.board.working == ["coder"])
-        #expect(projection.board.finished == ["nexus"])
+        #expect(projection.board.finished == ["pilot"])
     }
 
     @Test func blockedOutranksWorkingAndHiddenBotsStayOut() {
         let board = BotActivityBoard.resolve(
-            roster: [Self.bot("nexus", sessions: true), Self.bot("ghost", sessions: true, hidden: true)],
+            roster: [Self.bot("pilot", sessions: true), Self.bot("ghost", sessions: true, hidden: true)],
             live: [:],
-            signals: BotActivitySignals(attention: ["x": nil], scopeProfileID: "nexus"))
-        #expect(board.status(of: "nexus") == .blocked)
+            signals: BotActivitySignals(attention: ["x": nil], scopeProfileID: "pilot"))
+        #expect(board.status(of: "pilot") == .blocked)
         #expect(board.status(of: "ghost") == .idle)
-        #expect(board.order == ["nexus"])
+        #expect(board.order == ["pilot"])
     }
 
     @Test func liveStatusParsesWaitingAsBlockedAndKeepsTheStrongest() {

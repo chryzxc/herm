@@ -11,11 +11,11 @@ struct SessionNavSidebarSnapshotTests {
         defer { model.shutdown() }
         let control = ControlCenterModel()
         let worker = session("worker", source: "kanban")
-        let scannedWorker = session("scanned-worker", profileID: "forge", source: "Kanban")
+        let scannedWorker = session("scanned-worker", profileID: "rook", source: "Kanban")
         let chat = session("chat", preview: "Kanban task t_123")
         let runtime = SessionSummary(
             id: "runtime-worker", title: "Worker", state: "running", preview: nil,
-            profileID: "forge", storedSessionID: scannedWorker.id)
+            profileID: "rook", storedSessionID: scannedWorker.id)
         let project = ProjectSummary(
             id: "repo", name: "/repo", repoCount: 1, sessionCount: 2, sessionIDs: [worker.id, chat.id],
             preview: nil, isActive: false,

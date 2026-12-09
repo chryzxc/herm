@@ -74,15 +74,15 @@ struct ControlCenterProjectTests {
         let job = ControlCenterModel.parseCronJobs([
             "jobs": [
                 [
-                    "job_id": "41915f3f2593", "name": "Beacon", "schedule": "every 1440m",
-                    "prompt_preview": "Audit the beacon", "model": "gpt-5.6-luna", "provider": "openai-codex",
+                    "job_id": "41915f3f2593", "name": "Heron", "schedule": "every 1440m",
+                    "prompt_preview": "Audit the heron", "model": "gpt-5.6-luna", "provider": "openai-codex",
                     "skills": ["audit"], "enabled_toolsets": ["web"], "script": "scan.sh", "repeat": "forever",
                     "last_delivery_error": "", "last_fire_error": "no gateway", "workdir": NSNull(),
                 ]
             ]
         ]).first
 
-        #expect(job?.prompt == "Audit the beacon")
+        #expect(job?.prompt == "Audit the heron")
         #expect(job?.editableFields.contains(.prompt) == false)
         #expect(
             job?.details
@@ -814,7 +814,7 @@ struct ControlCenterProjectTests {
     @Test func globalKanbanFilterNeverRetainsSessionScope() {
         let scoped = KanbanListFilter(
             status: "running",
-            assignee: "forge",
+            assignee: "rook",
             mine: true,
             sessionID: "session-a",
             includeArchived: true,
@@ -823,7 +823,7 @@ struct ControlCenterProjectTests {
         let global = ControlCenterModel.globalKanbanFilter(scoped)
         #expect(global.sessionID == nil)
         #expect(global.status == "running")
-        #expect(global.assignee == "forge")
+        #expect(global.assignee == "rook")
         #expect(global.mine)
         #expect(global.includeArchived)
         #expect(global.sort == "updated")
@@ -958,7 +958,7 @@ struct ControlCenterProjectTests {
 
     @Test func presentsConfiguredBotModelAndProviderForKanbanAssignee() {
         let bot = BotSummary(
-            id: "forge", name: "Forge", title: nil, description: nil, model: "gpt-5", provider: "openai",
+            id: "rook", name: "Rook", title: nil, description: nil, model: "gpt-5", provider: "openai",
             isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false,
             isDefault: false)
 
@@ -970,7 +970,7 @@ struct ControlCenterProjectTests {
 
     @Test func marksKanbanCardModelOverrideDistinctFromBotConfiguration() {
         let bot = BotSummary(
-            id: "forge", name: "Forge", title: nil, description: nil, model: "gpt-5", provider: "openai",
+            id: "rook", name: "Rook", title: nil, description: nil, model: "gpt-5", provider: "openai",
             isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false,
             isDefault: false)
 
@@ -990,7 +990,7 @@ struct ControlCenterProjectTests {
 
     @Test func normalizesEmptyKanbanModelMetadata() {
         let bot = BotSummary(
-            id: "forge", name: "Forge", title: nil, description: nil, model: "  gpt-5  ", provider: " \n",
+            id: "rook", name: "Rook", title: nil, description: nil, model: "  gpt-5  ", provider: " \n",
             isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false,
             isDefault: false)
 
@@ -1002,11 +1002,11 @@ struct ControlCenterProjectTests {
 
     @Test func resolvesKanbanMetadataFromHiddenAssignedBot() {
         let bot = BotSummary(
-            id: "forge", name: "Forge", title: nil, description: nil, model: "gpt-5", provider: "openai",
+            id: "rook", name: "Rook", title: nil, description: nil, model: "gpt-5", provider: "openai",
             isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil, isHidden: true, hasAvatar: false,
             isDefault: false)
 
-        let resolved = KanbanModelMetadataPresentation.bot(for: "FORGE", in: [bot])
+        let resolved = KanbanModelMetadataPresentation.bot(for: "ROOK", in: [bot])
 
         #expect(resolved == bot)
         #expect(
@@ -1017,7 +1017,7 @@ struct ControlCenterProjectTests {
     @Test func parsesKanbanModelOverrideMetadata() {
         let task = ControlCenterModel.parseKanbanTasks(
             """
-            [{"id":"k-model","title":"Use alternate model","status":"ready","assignee":"forge","model_override":"claude-sonnet","provider_override":"anthropic"}]
+            [{"id":"k-model","title":"Use alternate model","status":"ready","assignee":"rook","model_override":"claude-sonnet","provider_override":"anthropic"}]
             """
         ).first
 
@@ -1089,7 +1089,7 @@ struct ControlCenterProjectTests {
             id: "k-model", title: "Fallback", status: "todo", detail: nil, priority: nil, assignee: nil)
         let detail = ControlCenterModel.parseKanbanTaskDetail(
             """
-            {"id":"k-model","title":"Use alternate model","status":"running","assignee":"forge","model_override":"claude-sonnet","provider_override":"anthropic"}
+            {"id":"k-model","title":"Use alternate model","status":"running","assignee":"rook","model_override":"claude-sonnet","provider_override":"anthropic"}
             """, fallback: fallback)
         let runs = ControlCenterModel.parseKanbanRuns("[]")
 
@@ -1141,14 +1141,14 @@ struct ControlCenterProjectTests {
             status: "blocked",
             detail: "Waiting on a dependency",
             priority: "1",
-            assignee: "forge"
+            assignee: "rook"
         )
         let detail = ControlCenterModel.fallbackKanbanTaskDetail(task)
 
         #expect(detail.title == "Summary task")
         #expect(detail.body == "Waiting on a dependency")
         #expect(detail.status == "blocked")
-        #expect(detail.assignee == "forge")
+        #expect(detail.assignee == "rook")
     }
 
     @Test func selectingKanbanTaskPublishesFallbackBeforeHermesIsAvailable() {
@@ -1160,7 +1160,7 @@ struct ControlCenterProjectTests {
             status: "ready",
             detail: "Authoritative board summary",
             priority: "2",
-            assignee: "forge"
+            assignee: "rook"
         )
 
         control.loadKanbanTask(task)
@@ -1177,16 +1177,16 @@ struct ControlCenterProjectTests {
             id: "t_1", title: "Fallback", status: "todo", detail: nil, priority: nil, assignee: nil)
         let detail = ControlCenterModel.parseKanbanTaskDetail(
             """
-            {"task":{"id":"t_1","title":"Audit login flow","body":"Check auth","status":"running","assignee":"sentinel",
+            {"task":{"id":"t_1","title":"Audit login flow","body":"Check auth","status":"running","assignee":"pike",
               "skills":["security-audit","web-research"],"workflow_template_id":"audit","current_step_key":"scan",
               "workspace_kind":"worktree","workspace_path":"/tmp/ws","branch_name":"audit/login","session_id":"s_9",
-              "created_by":"nexus","created_at":1789000000,"started_at":1789000100,"completed_at":null,
+              "created_by":"pilot","created_at":1789000000,"started_at":1789000100,"completed_at":null,
               "result":null,"last_failure_error":"  "},
              "latest_summary":"Found two issues","parents":["t_0"],"children":["t_2","t_3"],
              "comments":[{"author":"alice","body":"Focus on tokens","created_at":1789000200},{"author":"x","body":"  ","created_at":1}],
              "events":[{"kind":"claimed","payload":null,"created_at":1789000100,"run_id":7},
                        {"kind":"blocked","payload":"{\\"reason\\": \\"needs creds\\"}","created_at":1789000300,"run_id":7}],
-             "runs":[{"id":7,"profile":"sentinel","step_key":"scan","status":"running","outcome":null,"summary":null,
+             "runs":[{"id":7,"profile":"pike","step_key":"scan","status":"running","outcome":null,"summary":null,
                       "error":null,"metadata":null,"worker_pid":42,"started_at":1789000100,"ended_at":null}]}
             """, fallback: fallback, boardSlug: "sec")
 
@@ -1241,7 +1241,7 @@ struct ControlCenterProjectTests {
         let value = try JSONSerialization.jsonObject(
             with: Data(
                 """
-                [{"id":4,"filename":"report.pdf","content_type":"application/pdf","size":2048,"uploaded_by":"forge",
+                [{"id":4,"filename":"report.pdf","content_type":"application/pdf","size":2048,"uploaded_by":"rook",
                   "stored_path":"/Users/me/.hermes/kanban/attachments/t_1/report.pdf","created_at":1789000000}]
                 """.utf8))
 
@@ -1249,7 +1249,7 @@ struct ControlCenterProjectTests {
 
         #expect(attachments.first?.id == "4")
         #expect(attachments.first?.kind == "application/pdf")
-        #expect(attachments.first?.uploadedBy == "forge")
+        #expect(attachments.first?.uploadedBy == "rook")
         #expect(attachments.first?.storedPath?.hasSuffix("report.pdf") == true)
     }
 
@@ -1257,7 +1257,7 @@ struct ControlCenterProjectTests {
         let control = ControlCenterModel()
         let task = KanbanTaskSummary(
             id: "t_office", boardSlug: "default", title: "Office task", status: "running",
-            detail: "Summary body", priority: nil, assignee: "forge")
+            detail: "Summary body", priority: nil, assignee: "rook")
 
         control.inspectKanbanTask(task)
 
@@ -1280,7 +1280,7 @@ struct ControlCenterProjectTests {
     @Test func parsesShownKanbanTaskAndCanAttributeExactObservedTaskToSession() {
         let task = ControlCenterModel.parseKanbanTaskSummary(
             """
-            {"task":{"id":"t_33604ca9","title":"Correct communications authorization review findings","status":"running","assignee":"forge","started_at":1789015230,"current_step_key":"review"},"events":[{"kind":"heartbeat","created_at":1789015231,"payload":{"note":"still working"}}]}
+            {"task":{"id":"t_33604ca9","title":"Correct communications authorization review findings","status":"running","assignee":"rook","started_at":1789015230,"current_step_key":"review"},"events":[{"kind":"heartbeat","created_at":1789015231,"payload":{"note":"still working"}}]}
             """, boardSlug: "default", sessionID: "session-a")
 
         #expect(task?.id == "t_33604ca9")

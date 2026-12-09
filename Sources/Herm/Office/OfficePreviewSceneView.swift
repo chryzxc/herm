@@ -2468,11 +2468,11 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 color: accent)
             if agent.mainSession != nil {
                 addToonOval(
-                    to: upper, name: "nexus-compass-badge", size: [0.13, 0.13, 0.025],
+                    to: upper, name: "herm-compass-badge", size: [0.13, 0.13, 0.025],
                     position: [-0.08, 0.28, 0.20],
                     color: accent)
                 let needle = addToonPart(
-                    to: upper, name: "nexus-compass-needle", size: [0.025, 0.09, 0.012],
+                    to: upper, name: "herm-compass-needle", size: [0.025, 0.09, 0.012],
                     position: [-0.08, 0.28, 0.217], color: visor, radius: 0.008)
                 needle.orientation = simd_quatf(angle: -.pi / 5, axis: [0, 0, 1])
             }

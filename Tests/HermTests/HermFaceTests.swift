@@ -7,7 +7,7 @@ import Testing
 struct HermFaceTests {
     @Test func expandingPickerChoicesDoesNotChangeAutomaticAccessories() {
         let original: [HermFaceAccessory] = [.beret, .roundGlasses, .bowTie, .headphones]
-        for id in ["nexus", "forge", "jobfinder", "scout"] {
+        for id in ["pilot", "rook", "jobfinder", "kite"] {
             let index = Int(BotAvatarPresentation.seed(for: id) % UInt64(original.count))
             #expect(HermFaceAccessory.seeded(for: id) == original[index])
         }
@@ -17,7 +17,7 @@ struct HermFaceTests {
     @Test(arguments: [ColorScheme.light, .dark])
     func namedBotOptionsHaveDistinctFaceFill(scheme: ColorScheme) throws {
         let delta = try Self.namedBotOptionFillDelta(scheme: scheme)
-        #expect(delta >= 0.15, "Forge and Sentinel should not share the same apparent body fill: \(delta)")
+        #expect(delta >= 0.15, "Rook and Pike should not share the same apparent body fill: \(delta)")
     }
 
     @MainActor
@@ -34,16 +34,16 @@ struct HermFaceTests {
             let pixels = NSBitmapImageRep(cgImage: image)
             return try #require(pixels.colorAt(x: 10, y: 17)?.usingColorSpace(.sRGB))
         }
-        let forge = try fill(for: "forge")
-        let sentinel = try fill(for: "sentinel")
+        let rook = try fill(for: "rook")
+        let pike = try fill(for: "pike")
         return max(
-            abs(forge.redComponent - sentinel.redComponent),
-            abs(forge.greenComponent - sentinel.greenComponent),
-            abs(forge.blueComponent - sentinel.blueComponent))
+            abs(rook.redComponent - pike.redComponent),
+            abs(rook.greenComponent - pike.greenComponent),
+            abs(rook.blueComponent - pike.blueComponent))
     }
 
     @Test func genesAreSeededPerProfile() {
-        #expect(HermFaceGenes(id: "nexus") == HermFaceGenes(id: " Nexus "))
+        #expect(HermFaceGenes(id: "pilot") == HermFaceGenes(id: " Pilot "))
         let roster = (0..<80).map { HermFaceGenes(id: "bot-\($0)") }
         #expect(Set(roster.map(\.body)) == Set(HermFaceGenes.silhouettes))
         for genes in roster {

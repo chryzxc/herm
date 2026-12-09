@@ -301,7 +301,7 @@ struct EdgeVoiceIslandRenderTests {
         guard let directory = ProcessInfo.processInfo.environment["VOICE_WIDGET_SNAPSHOT_DIR"] else { return }
         let reading = VoiceMeterReading()
         reading.level = 0.4
-        let helpers = ["Scout", "Builder"].map {
+        let helpers = ["Kite", "Builder"].map {
             HermesSubagent(id: $0, name: $0, goal: "Look things up", status: "running")
         }
         let modes: [VoiceOrbMode] = [.idle, .listening, .thinking, .speaking]

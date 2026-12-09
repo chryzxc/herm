@@ -5,8 +5,8 @@ import Testing
 
 struct OfficePreviewSimulationTests {
     @MainActor @Test func canonicalSnapshotsDetermineActivityWithoutScriptedAdvancement() throws {
-        let bots = [bot("profile-atlas")]
-        let task = task("blocked-task", status: "blocked", assignee: "profile-atlas")
+        let bots = [bot("profile-aster")]
+        let task = task("blocked-task", status: "blocked", assignee: "profile-aster")
         let simulation = OfficePreviewSimulation(bots: bots, tasks: [task])
         let blocked = try #require(simulation.agents.first)
         #expect(blocked.phase == .waiting)
@@ -113,22 +113,22 @@ struct OfficePreviewSimulationTests {
 
     @Test func rosterUsesStableVisibleBotIDsAndExactAssigneeMatching() throws {
         let bots = [
-            bot("profile-nova", name: "Nova"), bot("profile-atlas", name: "Atlas"),
-            bot("hidden", hidden: true), bot("profile-atlas", name: "Atlas"),
+            bot("profile-nova", name: "Nova"), bot("profile-aster", name: "Aster"),
+            bot("hidden", hidden: true), bot("profile-aster", name: "Aster"),
         ]
         let tasks = [
-            task("owned", status: "running", assignee: "profile-atlas"),
-            task("name-match", status: "running", assignee: "Atlas"),
-            task("case-match", status: "running", assignee: "PROFILE-ATLAS"),
+            task("owned", status: "running", assignee: "profile-aster"),
+            task("name-match", status: "running", assignee: "Aster"),
+            task("case-match", status: "running", assignee: "PROFILE-ASTER"),
             task("unassigned", status: "todo"),
             task("unknown-owner", status: "running", assignee: "missing"),
             task("hidden-owner", status: "running", assignee: "hidden"),
         ]
         let agents = OfficePreviewResolver.agents(bots: bots, tasks: tasks)
-        #expect(agents.map(\.id) == ["hidden", "profile-atlas", "profile-nova"])
-        let atlas = try #require(agents.first(where: { $0.id == "profile-atlas" }))
-        #expect(atlas.name == "Atlas")
-        #expect(atlas.tasks.map(\.id) == ["owned"])
+        #expect(agents.map(\.id) == ["hidden", "profile-aster", "profile-nova"])
+        let aster = try #require(agents.first(where: { $0.id == "profile-aster" }))
+        #expect(aster.name == "Aster")
+        #expect(aster.tasks.map(\.id) == ["owned"])
         #expect(agents.first(where: { $0.id == "hidden" })?.tasks.map(\.id) == ["hidden-owner"])
         #expect(agents.last?.tasks.isEmpty == true)
         #expect(agents.last?.location == .lounge)
@@ -260,17 +260,17 @@ struct OfficePreviewSimulationTests {
 
     @Test func roomSlotsSurviveReorderingAdditionRemovalAndReturn() {
         var layout = OfficePreviewLayout()
-        layout.reconcile(ids: ["nova", "atlas"])
+        layout.reconcile(ids: ["nova", "aster"])
         let original = layout.slots
         var reordered = OfficePreviewLayout()
-        reordered.reconcile(ids: ["atlas", "nova"])
+        reordered.reconcile(ids: ["aster", "nova"])
         #expect(reordered.slots == original)
-        layout.reconcile(ids: ["atlas", "nova", "new-bot"])
-        #expect(layout.slots["atlas"] == original["atlas"])
+        layout.reconcile(ids: ["aster", "nova", "new-bot"])
+        #expect(layout.slots["aster"] == original["aster"])
         #expect(layout.slots["nova"] == original["nova"])
         let expanded = layout.slots
         layout.reconcile(ids: ["new-bot"])
-        layout.reconcile(ids: ["nova", "atlas", "new-bot"])
+        layout.reconcile(ids: ["nova", "aster", "new-bot"])
         #expect(layout.slots == expanded)
         #expect(Set(layout.slots.values).count == 3)
     }
@@ -358,7 +358,7 @@ struct OfficePreviewSimulationTests {
 
     @Test func routingDetoursAroundReservedCorridorPositions() throws {
         var layout = OfficePreviewLayout()
-        layout.reconcile(ids: ["atlas", "nova"])
+        layout.reconcile(ids: ["aster", "nova"])
         let start = layout.node(slot: 0, location: .desk)
         let end = layout.node(slot: 0, location: .lounge)
         let original = layout.route(from: start, to: end)

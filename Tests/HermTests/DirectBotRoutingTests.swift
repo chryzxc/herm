@@ -19,7 +19,7 @@ private final class DirectBotRoutingRPCClient: HermesRPCClientProtocol {
         requests.append((method, params))
         switch method {
         case "profiles.list":
-            return ["profiles": [["id": "default", "display_name": "Nexus"]]]
+            return ["profiles": [["id": "default", "display_name": "Pilot"]]]
         case "session.resume":
             onResume?()
             return resumeResult ?? [
@@ -44,14 +44,14 @@ private final class DirectBotRoutingRPCClient: HermesRPCClientProtocol {
 
 @MainActor
 struct DirectBotRoutingTests {
-    private var nexus: BotSummary {
+    private var pilot: BotSummary {
         BotSummary(
-            id: "default", name: "Nexus", title: nil, description: nil, model: nil,
+            id: "default", name: "Pilot", title: nil, description: nil, model: nil,
             isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: false, isDefault: true)
     }
 
-    private func pickNexus(in model: DockModel) {
+    private func pickPilot(in model: DockModel) {
         let controller = ComposerCompletionController()
         model.draft = "@ne"
         controller.configure(
@@ -60,8 +60,8 @@ struct DirectBotRoutingTests {
             onBotSelected: { model.composer.selectBot($0.bot, range: $0.range) })
         controller.update(for: model.draft, caret: model.draft.utf16.count)
         let items = ComposerCompletion.mentionResult(
-            from: ["items": [["text": "@Nexus"]]],
-            bots: [ComposerCompletionItem(text: "@default", display: "Nexus", meta: "", group: "", bot: nexus)]
+            from: ["items": [["text": "@Pilot"]]],
+            bots: [ComposerCompletionItem(text: "@default", display: "Pilot", meta: "", group: "", bot: pilot)]
         ).items
         controller.accept(items[0])
         model.draft += "hey"
@@ -69,7 +69,7 @@ struct DirectBotRoutingTests {
 
     private func model(_ rpc: DirectBotRoutingRPCClient) -> DockModel {
         DockModel(
-            initialSessionID: "cypher-chat",
+            initialSessionID: "zephyr-chat",
             botActivityFileURL: FileManager.default.temporaryDirectory.appendingPathComponent(
                 "direct-bot-\(UUID().uuidString).json"),
             rpcClient: rpc)
@@ -88,7 +88,7 @@ struct DirectBotRoutingTests {
         let bots = BotModeModel()
         bots.bind(to: rpc, capabilityAvailable: true)
         await bots.refreshNow(force: true)
-        bots.searchText = "Cypher"
+        bots.searchText = "Zephyr"
         #expect(bots.visibleBots.isEmpty)
         let controller = ComposerCompletionController()
         controller.configure(
@@ -97,7 +97,7 @@ struct DirectBotRoutingTests {
         model.draft = "@default"
         controller.update(for: model.draft, caret: model.draft.utf16.count)
 
-        #expect(controller.result.items.first?.display == "Nexus")
+        #expect(controller.result.items.first?.display == "Pilot")
         #expect(controller.result.items.first?.text == "@default")
         #expect(controller.handleKey(.enter))
         #expect(model.composer.selectedBots.map(\.id) == ["default"])
@@ -115,7 +115,7 @@ struct DirectBotRoutingTests {
             onBotSelected: { model.composer.selectBot($0.bot, range: $0.range) })
         model.draft = "@default and @ne hey"
         controller.update(for: model.draft, caret: 16)
-        controller.accept(ComposerCompletionItem(text: "@default", display: "Nexus", meta: "", group: "", bot: nexus))
+        controller.accept(ComposerCompletionItem(text: "@default", display: "Pilot", meta: "", group: "", bot: pilot))
 
         #expect(model.draft == "@default and @default hey")
         #expect(model.composer.botMentions.map(\.range) == [NSRange(location: 13, length: 8)])
@@ -125,8 +125,8 @@ struct DirectBotRoutingTests {
         let rpc = DirectBotRoutingRPCClient()
         let model = model(rpc)
         defer { model.shutdown() }
-        model.sessionProfileID = "cypher"
-        pickNexus(in: model)
+        model.sessionProfileID = "zephyr"
+        pickPilot(in: model)
 
         model.submitComposerInput(bots: [])
         await waitForSubmission(rpc)
@@ -139,9 +139,9 @@ struct DirectBotRoutingTests {
         #expect(model.messages.first?.botMentions.map(\.bot.id) == ["default"])
         #expect(model.composer.selectedBots.isEmpty)
         model.receiveGatewayEvent(
-            "message.complete", params: ["session_id": "recipient-chat", "payload": ["text": "Hello from Nexus."]])
+            "message.complete", params: ["session_id": "recipient-chat", "payload": ["text": "Hello from Pilot."]])
         #expect(model.messages.last?.botProfileID == "default")
-        #expect(model.messages.last?.botDisplayName == "Nexus")
+        #expect(model.messages.last?.botDisplayName == "Pilot")
     }
 
     @Test func typedHandleRoutesWithoutPickerMetadata() async throws {
@@ -150,7 +150,7 @@ struct DirectBotRoutingTests {
         defer { model.shutdown() }
         model.draft = "@default hey"
 
-        model.submitComposerInput(bots: [nexus])
+        model.submitComposerInput(bots: [pilot])
         await waitForSubmission(rpc)
 
         #expect(model.messages.first?.text == "@default hey")
@@ -170,7 +170,7 @@ struct DirectBotRoutingTests {
         }
 
         model.sendDirectBotRequest(
-            profileID: "default", displayName: "Nexus", text: request, chatSessionID: "recipient-chat")
+            profileID: "default", displayName: "Pilot", text: request, chatSessionID: "recipient-chat")
         await waitForSubmission(rpc)
 
         let submit = try #require(rpc.requests.first { $0.method == "prompt.submit" })
@@ -178,21 +178,21 @@ struct DirectBotRoutingTests {
             submit.params["text"] as? String
                 == request)
         #expect(!requestedVisualContext)
-        #expect(model.sessionID == "cypher-chat")
-        #expect(model.messages.first?.text == "@Nexus " + request)
+        #expect(model.sessionID == "zephyr-chat")
+        #expect(model.messages.first?.text == "@Pilot " + request)
     }
 
     @Test func pickedBotOwnsDeliveryWhenTheRequestAlsoTypesAnotherHandle() async throws {
         let rpc = DirectBotRoutingRPCClient()
         let model = model(rpc)
         defer { model.shutdown() }
-        pickNexus(in: model)
-        model.draft += ", ask @cypher about the audit"
-        let cypher = BotSummary(
-            id: "cypher", name: "Cypher", title: nil, description: nil, model: nil, isActive: false, chat: nil,
+        pickPilot(in: model)
+        model.draft += ", ask @zephyr about the audit"
+        let zephyr = BotSummary(
+            id: "zephyr", name: "Zephyr", title: nil, description: nil, model: nil, isActive: false, chat: nil,
             avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
 
-        model.submitComposerInput(bots: [nexus, cypher])
+        model.submitComposerInput(bots: [pilot, zephyr])
         await waitForSubmission(rpc)
 
         #expect(rpc.requests.last?.params["profile"] as? String == "default")
@@ -207,8 +207,8 @@ struct DirectBotRoutingTests {
         model.isSending = true
         model.draft = "Earlier message"
         model.queueDraft()
-        pickNexus(in: model)
-        model.submitComposerInput(bots: [nexus])
+        pickPilot(in: model)
+        model.submitComposerInput(bots: [pilot])
         #expect(model.currentSessionQueuedPrompts.last?.botRecipient?.id == "default")
         #expect(model.currentSessionQueuedPrompts.last?.botMentions.map(\.bot.id) == ["default"])
         #expect(!model.canSteerQueuedPrompt(try #require(model.currentSessionQueuedPrompts.last)))
@@ -217,7 +217,7 @@ struct DirectBotRoutingTests {
         model.draft = "Unsent draft"
         for count in 1...2 {
             model.receiveGatewayEvent(
-                "message.complete", params: ["session_id": "cypher-chat", "payload": ["text": "Done"]])
+                "message.complete", params: ["session_id": "zephyr-chat", "payload": ["text": "Done"]])
             for _ in 0..<50 where rpc.requests.filter({ $0.method == "prompt.submit" }).count < count {
                 try await Task.sleep(for: .milliseconds(10))
             }
@@ -235,7 +235,7 @@ struct DirectBotRoutingTests {
         for _ in 0..<50 where rpc.requests.filter({ $0.method == "prompt.submit" }).count < 3 {
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(rpc.requests.last { $0.method == "prompt.submit" }?.params["session_id"] as? String == "cypher-chat")
+        #expect(rpc.requests.last { $0.method == "prompt.submit" }?.params["session_id"] as? String == "zephyr-chat")
         #expect(model.draft == "Unsent draft")
     }
 
@@ -243,10 +243,10 @@ struct DirectBotRoutingTests {
         let rpc = DirectBotRoutingRPCClient()
         let model = model(rpc)
         defer { model.shutdown() }
-        pickNexus(in: model)
+        pickPilot(in: model)
         model.pendingPDFURLs = [URL(fileURLWithPath: "/tmp/mention-document.pdf")]
 
-        model.submitComposerInput(bots: [nexus])
+        model.submitComposerInput(bots: [pilot])
 
         #expect(rpc.requests.isEmpty)
         #expect(model.draft == "@default hey")
@@ -259,14 +259,14 @@ struct DirectBotRoutingTests {
         let rpc = DirectBotRoutingRPCClient()
         let model = model(rpc)
         defer { model.shutdown() }
-        model.sessionProfileID = "cypher"
+        model.sessionProfileID = "zephyr"
         model.draft = text
-        let nexus = BotSummary(
-            id: "default", name: "Nexus", title: nil, description: nil, model: nil,
+        let pilot = BotSummary(
+            id: "default", name: "Pilot", title: nil, description: nil, model: nil,
             isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: false, isDefault: true)
 
-        model.submitComposerInput(bots: [nexus])
+        model.submitComposerInput(bots: [pilot])
         await waitForSubmission(rpc)
 
         let resume = try #require(rpc.requests.first(where: { $0.method == "session.resume" }))
@@ -277,15 +277,15 @@ struct DirectBotRoutingTests {
         #expect(submit.params["session_id"] as? String == "recipient-chat")
         #expect((submit.params["text"] as? String)?.contains("start working on RO2 using /cpipe") == true)
         #expect(!rpc.requests.contains(where: { $0.method == "bot_relay.deliver" }))
-        #expect(model.sessionID == "cypher-chat")
-        #expect(model.sessionProfileID == "cypher")
+        #expect(model.sessionID == "zephyr-chat")
+        #expect(model.sessionProfileID == "zephyr")
 
         model.receiveGatewayEvent(
             "message.complete", params: ["session_id": "recipient-chat", "payload": ["text": "I’ll handle RO2."]])
         #expect(model.messages.last?.text == "I’ll handle RO2.")
         #expect(model.messages.last?.botProfileID == "default")
-        #expect(model.messages.last?.botDisplayName == "Nexus")
-        #expect(model.botActivityBySessionID["cypher-chat"]?.first?.state == .completed)
+        #expect(model.messages.last?.botDisplayName == "Pilot")
+        #expect(model.botActivityBySessionID["zephyr-chat"]?.first?.state == .completed)
     }
 
     @Test func explicitBotChatIsValidatedBeforeOneSubmission() async throws {
@@ -294,13 +294,13 @@ struct DirectBotRoutingTests {
         defer { model.shutdown() }
 
         model.sendDirectBotRequest(
-            profileID: "sentry", displayName: "Sentry", text: "audit", chatSessionID: "sentry-chat")
+            profileID: "lumen", displayName: "Lumen", text: "audit", chatSessionID: "lumen-chat")
         await waitForSubmission(rpc)
 
         #expect(rpc.requests.map(\.method) == ["session.resume", "prompt.submit"])
-        #expect(rpc.requests.first?.params["session_id"] as? String == "sentry-chat")
-        #expect(rpc.requests.last?.params["profile"] as? String == "sentry")
-        #expect(model.botActivityBySessionID["cypher-chat"]?.first?.botChatSessionID == "recipient-chat")
+        #expect(rpc.requests.first?.params["session_id"] as? String == "lumen-chat")
+        #expect(rpc.requests.last?.params["profile"] as? String == "lumen")
+        #expect(model.botActivityBySessionID["zephyr-chat"]?.first?.botChatSessionID == "recipient-chat")
     }
 
     @Test func botRequestDuringBusyTurnDoesNotIdleTheCurrentBot() async throws {
@@ -310,12 +310,12 @@ struct DirectBotRoutingTests {
         model.status = .working
         model.isSending = true
 
-        model.sendDirectBotRequest(profileID: "default", displayName: "Nexus", text: "start task 4")
+        model.sendDirectBotRequest(profileID: "default", displayName: "Pilot", text: "start task 4")
         await waitForSubmission(rpc)
         model.receiveGatewayEvent(
             "message.complete", params: ["session_id": "recipient-chat", "payload": ["text": "Done"]])
 
-        #expect(model.messages.last?.botDisplayName == "Nexus")
+        #expect(model.messages.last?.botDisplayName == "Pilot")
         #expect(model.status == .working)
         #expect(model.isSending)
     }
@@ -324,20 +324,20 @@ struct DirectBotRoutingTests {
         let rpc = DirectBotRoutingRPCClient()
         let model = model(rpc)
         defer { model.shutdown() }
-        model.sendDirectBotRequest(profileID: "sentry", displayName: "Sentry", text: "audit")
+        model.sendDirectBotRequest(profileID: "lumen", displayName: "Lumen", text: "audit")
         await waitForSubmission(rpc)
 
         model.receiveGatewayEvent(
             "message.complete", params: ["session_id": "unrelated", "payload": ["text": "Wrong bot"]])
         #expect(model.messages.count == 1)
-        #expect(model.botActivityBySessionID["cypher-chat"]?.first?.state == .working)
+        #expect(model.botActivityBySessionID["zephyr-chat"]?.first?.state == .working)
     }
 
     @Test func streamedReplyCompletesOnceWithoutCompletionText() async throws {
         let rpc = DirectBotRoutingRPCClient()
         let model = model(rpc)
         defer { model.shutdown() }
-        model.sendDirectBotRequest(profileID: "sentry", displayName: "Sentry", text: "audit")
+        model.sendDirectBotRequest(profileID: "lumen", displayName: "Lumen", text: "audit")
         await waitForSubmission(rpc)
 
         model.receiveGatewayEvent(
@@ -348,15 +348,15 @@ struct DirectBotRoutingTests {
             model.receiveGatewayEvent(
                 "message.complete", params: ["session_id": "recipient-chat", "payload": ["text": ""]])
         }
-        #expect(model.messages.map(\.text) == ["@Sentry audit", "Audit complete."])
-        #expect(model.botActivityBySessionID["cypher-chat"]?.first?.result == "Audit complete.")
+        #expect(model.messages.map(\.text) == ["@Lumen audit", "Audit complete."])
+        #expect(model.botActivityBySessionID["zephyr-chat"]?.first?.result == "Audit complete.")
     }
 
     @Test func mentionedBotActivityReachesTheLoadingAreaAndSurvivesNavigation() async throws {
         let rpc = DirectBotRoutingRPCClient()
         let model = model(rpc)
         defer { model.shutdown() }
-        model.sendDirectBotRequest(profileID: "default", displayName: "Nexus", text: "audit")
+        model.sendDirectBotRequest(profileID: "default", displayName: "Pilot", text: "audit")
         await waitForSubmission(rpc)
         let id = try #require(model.pendingBotMentions.first?.id)
         let source = ConversationTranscriptSource(
@@ -386,11 +386,11 @@ struct DirectBotRoutingTests {
         source.refresh()
         #expect(source.snapshot.context.botSteps.isEmpty)
         #expect(model.messages.isEmpty)
-        rpc.resumeResult = ["session_id": "cypher-chat", "messages": [], "running": false]
+        rpc.resumeResult = ["session_id": "zephyr-chat", "messages": [], "running": false]
         #expect(
             await model.resumeSession(
                 HermesSession(
-                    id: "cypher-chat", title: "Cypher", preview: "", startedAt: nil, messageCount: 0, source: "herm"),
+                    id: "zephyr-chat", title: "Zephyr", preview: "", startedAt: nil, messageCount: 0, source: "herm"),
                 reportFailure: true))
         source.refresh()
         #expect(source.snapshot.context.botSteps == [id: "Run swift build"])
@@ -422,13 +422,13 @@ struct DirectBotRoutingTests {
         let rpc = DirectBotRoutingRPCClient()
         let model = model(rpc)
         defer { model.shutdown() }
-        model.sendDirectBotRequest(profileID: "default", displayName: "Nexus", text: "audit")
+        model.sendDirectBotRequest(profileID: "default", displayName: "Pilot", text: "audit")
         await waitForSubmission(rpc)
         let id = try #require(model.pendingBotMentions.first?.id)
         model.botLiveSteps[id] = "Earlier step"
         model.insertBotActivity(
             BotActivityRecord(
-                id: "bot-dispatch:other", originSessionID: "cypher-chat", botID: "sentry", botName: "Sentry",
+                id: "bot-dispatch:other", originSessionID: "zephyr-chat", botID: "lumen", botName: "Lumen",
                 summary: "Other work", state: .working, botChatSessionID: "other-recipient"))
         rpc.onFetchHTTP = { _ in
             model.receiveGatewayEvent(
@@ -444,7 +444,7 @@ struct DirectBotRoutingTests {
         let rpc = DirectBotRoutingRPCClient()
         let model = model(rpc)
         defer { model.shutdown() }
-        model.sendDirectBotRequest(profileID: "default", displayName: "Nexus", text: "audit")
+        model.sendDirectBotRequest(profileID: "default", displayName: "Pilot", text: "audit")
         await waitForSubmission(rpc)
         let followUp = ChatMessage(role: .user, text: "Second request")
         let reply = ChatMessage(role: .hermes, text: "")
@@ -453,24 +453,24 @@ struct DirectBotRoutingTests {
         let source = ConversationTranscriptSource(
             model: model, bots: BotModeModel(), actions: ConversationMessageActionState(),
             voice: VoiceOutput(), coordinator: ConversationTranscriptCoordinator())
-        let roster = [nexus.id: nexus]
+        let roster = [pilot.id: pilot]
         #expect(source.snapshot.context.streamingID == reply.id)
-        #expect(source.snapshot.context.streamingCrew(botsByID: roster) == [nexus])
+        #expect(source.snapshot.context.streamingCrew(botsByID: roster) == [pilot])
         let dispatch = BotActivityRecord(
-            id: "bot-dispatch:other", originSessionID: "cypher-chat", botID: nexus.id, botName: nexus.name,
+            id: "bot-dispatch:other", originSessionID: "zephyr-chat", botID: pilot.id, botName: pilot.name,
             summary: "Other work", state: .working)
         model.insertBotActivity(dispatch)
         source.refresh()
-        #expect(source.snapshot.context.streamingCrew(botsByID: roster) == [nexus])
+        #expect(source.snapshot.context.streamingCrew(botsByID: roster) == [pilot])
         model.updateBotActivity(id: dispatch.id, state: .completed)
         model.receiveGatewayEvent(
             "message.complete", params: ["session_id": "recipient-chat", "payload": ["text": "Done"]])
         source.refresh()
-        let expected = ["@Nexus audit", "Done", followUp.text, reply.text]
+        let expected = ["@Pilot audit", "Done", followUp.text, reply.text]
         #expect(model.messages.map(\.text) == expected)
         model.messages = [followUp, reply]
-        model.mergePersistedBotActivities(for: ["cypher-chat"])
-        model.mergePersistedBotActivities(for: ["cypher-chat"])
+        model.mergePersistedBotActivities(for: ["zephyr-chat"])
+        model.mergePersistedBotActivities(for: ["zephyr-chat"])
         #expect(model.messages.map(\.text) == expected)
         #expect(source.snapshot.context.streamingCrew(botsByID: roster).isEmpty)
         #expect(source.snapshot.context.streamingID == reply.id)
@@ -478,10 +478,10 @@ struct DirectBotRoutingTests {
 
     @Test func mentionLoadingAreaIncludesTheReplyingBotsOwnActivity() {
         let row = BotCrewRow(
-            from: nexus, partners: [], since: .now, repliesToUser: true, steps: ["default": "Read README.md"])
+            from: pilot, partners: [], since: .now, repliesToUser: true, steps: ["default": "Read README.md"])
         #expect(row.activitySteps.map(\.bot.id) == ["default"])
         #expect(row.activitySteps.map(\.step) == ["Read README.md"])
-        let handoff = BotCrewRow(from: nexus, partners: [], since: .now, steps: ["default": "Old lead step"])
+        let handoff = BotCrewRow(from: pilot, partners: [], since: .now, steps: ["default": "Old lead step"])
         #expect(handoff.activitySteps.isEmpty)
     }
 
@@ -490,8 +490,8 @@ struct DirectBotRoutingTests {
         let rpc = DirectBotRoutingRPCClient()
         let model = model(rpc)
         defer { model.shutdown() }
-        model.sessionProfileID = "cypher"
-        model.sendDirectBotRequest(profileID: "sentry", displayName: "Sentry", text: "audit")
+        model.sessionProfileID = "zephyr"
+        model.sendDirectBotRequest(profileID: "lumen", displayName: "Lumen", text: "audit")
         await waitForSubmission(rpc)
         model.receiveGatewayEvent(
             "message.delta", params: ["session_id": "recipient-chat", "payload": ["delta": "Audit "]])
@@ -502,7 +502,7 @@ struct DirectBotRoutingTests {
                 HermesSession(
                     id: "other-chat", title: "Other", preview: "", startedAt: nil, messageCount: 0, source: "herm"),
                 reportFailure: true))
-        #expect(model.botActivityBySessionID["cypher-chat"]?.first?.state == .working)
+        #expect(model.botActivityBySessionID["zephyr-chat"]?.first?.state == .working)
         #expect(model.pendingBotMentions.isEmpty)
         if completesWhileAway {
             model.receiveGatewayEvent(
@@ -510,23 +510,23 @@ struct DirectBotRoutingTests {
         }
         #expect(model.messages.isEmpty)
 
-        rpc.resumeResult = ["session_id": "cypher-chat", "messages": [], "running": false]
+        rpc.resumeResult = ["session_id": "zephyr-chat", "messages": [], "running": false]
         #expect(
             await model.resumeSession(
                 HermesSession(
-                    id: "cypher-chat", title: "Cypher", preview: "", startedAt: nil, messageCount: 0, source: "herm"),
+                    id: "zephyr-chat", title: "Zephyr", preview: "", startedAt: nil, messageCount: 0, source: "herm"),
                 reportFailure: true))
         if !completesWhileAway {
-            #expect(model.pendingBotMentions.map(\.botID) == ["sentry"])
+            #expect(model.pendingBotMentions.map(\.botID) == ["lumen"])
             model.receiveGatewayEvent(
                 "message.delta", params: ["session_id": "recipient-chat", "payload": ["delta": "complete."]])
             model.receiveGatewayEvent(
                 "message.complete", params: ["session_id": "recipient-chat", "payload": ["text": ""]])
         }
-        model.mergePersistedBotActivities(for: ["cypher-chat"])
-        #expect(model.messages.map(\.text) == ["@Sentry audit", "Audit complete."])
-        #expect(model.messages.last?.botProfileID == "sentry")
-        #expect(model.messages.last?.botDisplayName == "Sentry")
+        model.mergePersistedBotActivities(for: ["zephyr-chat"])
+        #expect(model.messages.map(\.text) == ["@Lumen audit", "Audit complete."])
+        #expect(model.messages.last?.botProfileID == "lumen")
+        #expect(model.messages.last?.botDisplayName == "Lumen")
         #expect(model.pendingBotMentions.isEmpty)
     }
 
@@ -534,14 +534,14 @@ struct DirectBotRoutingTests {
         let model = model(DirectBotRoutingRPCClient())
         defer { model.shutdown() }
         model.messages = [
-            ChatMessage(role: .hermes, text: "Done", botProfileID: "cypher", botDisplayName: "Cypher"),
-            ChatMessage(role: .hermes, text: "Done", botProfileID: "default", botDisplayName: "Nexus"),
+            ChatMessage(role: .hermes, text: "Done", botProfileID: "zephyr", botDisplayName: "Zephyr"),
+            ChatMessage(role: .hermes, text: "Done", botProfileID: "default", botDisplayName: "Pilot"),
         ]
         model.projectBotMessagesIntoActivity()
         model.messages = []
-        model.mergePersistedBotActivities(for: ["cypher-chat"])
-        model.mergePersistedBotActivities(for: ["cypher-chat"])
-        #expect(model.messages.map(\.botProfileID) == ["cypher", "default"])
+        model.mergePersistedBotActivities(for: ["zephyr-chat"])
+        model.mergePersistedBotActivities(for: ["zephyr-chat"])
+        #expect(model.messages.map(\.botProfileID) == ["zephyr", "default"])
     }
 
     @Test func mentionedBotReplyRehydratesFromSavedActivity() async throws {
@@ -549,13 +549,13 @@ struct DirectBotRoutingTests {
         let model = model(rpc)
         defer { model.shutdown() }
         let report = "    Audit complete.\n"
-        model.sendDirectBotRequest(profileID: "sentry", displayName: "Sentry", text: "first audit")
+        model.sendDirectBotRequest(profileID: "lumen", displayName: "Lumen", text: "first audit")
         await waitForSubmission(rpc)
         model.receiveGatewayEvent(
             "message.delta", params: ["session_id": "recipient-chat", "payload": ["delta": report]])
         model.receiveGatewayEvent(
             "message.complete", params: ["session_id": "recipient-chat", "payload": ["text": ""]])
-        model.sendDirectBotRequest(profileID: "default", displayName: "Nexus", text: "second audit")
+        model.sendDirectBotRequest(profileID: "default", displayName: "Pilot", text: "second audit")
         for _ in 0..<50 where rpc.requests.filter({ $0.method == "prompt.submit" }).count < 2 {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -568,21 +568,21 @@ struct DirectBotRoutingTests {
 
         let restored = DockModel(botActivityFileURL: model.botActivityStore.fileURL, rpcClient: rpc)
         defer { restored.shutdown() }
-        rpc.resumeResult = ["session_id": "cypher-chat", "messages": [], "running": false]
+        rpc.resumeResult = ["session_id": "zephyr-chat", "messages": [], "running": false]
         #expect(
             await restored.resumeSession(
                 HermesSession(
-                    id: "cypher-chat", title: "Cypher", preview: "", startedAt: nil, messageCount: 0, source: "herm"),
+                    id: "zephyr-chat", title: "Zephyr", preview: "", startedAt: nil, messageCount: 0, source: "herm"),
                 reportFailure: true))
-        #expect(restored.messages.map(\.text) == ["@Sentry first audit", report, "@Nexus second audit", report])
-        #expect(restored.messages.filter { $0.role == .hermes }.map(\.botProfileID) == ["sentry", "default"])
+        #expect(restored.messages.map(\.text) == ["@Lumen first audit", report, "@Pilot second audit", report])
+        #expect(restored.messages.filter { $0.role == .hermes }.map(\.botProfileID) == ["lumen", "default"])
     }
 
     @Test func botCompletionDuringNavigationStaysOutOfTheLoadingConversation() async {
         let rpc = DirectBotRoutingRPCClient()
         let model = model(rpc)
         defer { model.shutdown() }
-        model.sendDirectBotRequest(profileID: "sentry", displayName: "Sentry", text: "audit")
+        model.sendDirectBotRequest(profileID: "lumen", displayName: "Lumen", text: "audit")
         await waitForSubmission(rpc)
         rpc.onResume = {
             model.receiveGatewayEvent(
@@ -596,7 +596,7 @@ struct DirectBotRoutingTests {
                     id: "other-chat", title: "Other", preview: "", startedAt: nil, messageCount: 0, source: "herm"),
                 reportFailure: true))
         #expect(model.messages.isEmpty)
-        #expect(model.botActivityBySessionID["cypher-chat"]?.first?.result == "Audit complete.")
+        #expect(model.botActivityBySessionID["zephyr-chat"]?.first?.result == "Audit complete.")
     }
 
     @Test func rehydratedBotRequestPrecedesItsReplyWhenTimestampsMatch() {
@@ -605,10 +605,10 @@ struct DirectBotRoutingTests {
         let timestamp = Date(timeIntervalSince1970: 1_000)
         model.insertBotActivity(
             BotActivityRecord(
-                originSessionID: "cypher-chat", botID: "sentry", botName: "Sentry", summary: "audit",
+                originSessionID: "zephyr-chat", botID: "lumen", botName: "Lumen", summary: "audit",
                 state: .completed, createdAt: timestamp, updatedAt: timestamp, result: "Audit complete."))
-        model.mergePersistedBotActivities(for: ["cypher-chat"])
-        #expect(model.messages.map(\.text) == ["@Sentry audit", "Audit complete."])
+        model.mergePersistedBotActivities(for: ["zephyr-chat"])
+        #expect(model.messages.map(\.text) == ["@Lumen audit", "Audit complete."])
     }
 
     @Test func submissionFailureAfterNavigationUpdatesOnlyTheOriginActivity() async throws {
@@ -617,19 +617,19 @@ struct DirectBotRoutingTests {
         defer { model.shutdown() }
         rpc.onSubmit = { model.newChat() }
         rpc.submitError = NSError(domain: "Hermes", code: 408, userInfo: [NSLocalizedDescriptionKey: "connection lost"])
-        model.sendDirectBotRequest(profileID: "default", displayName: "Nexus", text: "audit")
+        model.sendDirectBotRequest(profileID: "default", displayName: "Pilot", text: "audit")
         await waitForSubmission(rpc)
         #expect(model.messages.isEmpty)
-        #expect(model.botActivityBySessionID["cypher-chat"]?.first?.state == .failed)
+        #expect(model.botActivityBySessionID["zephyr-chat"]?.first?.state == .failed)
         #expect(
-            model.botActivityBySessionID["cypher-chat"]?.first?.result?.contains("submission was not confirmed") == true
+            model.botActivityBySessionID["zephyr-chat"]?.first?.result?.contains("submission was not confirmed") == true
         )
         rpc.onSubmit = nil
-        rpc.resumeResult = ["session_id": "cypher-chat", "messages": [], "running": false]
+        rpc.resumeResult = ["session_id": "zephyr-chat", "messages": [], "running": false]
         #expect(
             await model.resumeSession(
                 HermesSession(
-                    id: "cypher-chat", title: "Cypher", preview: "", startedAt: nil, messageCount: 0, source: "herm"),
+                    id: "zephyr-chat", title: "Zephyr", preview: "", startedAt: nil, messageCount: 0, source: "herm"),
                 reportFailure: true))
         #expect(model.messages.last?.isError == true)
         #expect(model.messages.last?.botProfileID == "default")
@@ -640,17 +640,17 @@ struct DirectBotRoutingTests {
         let rpc = DirectBotRoutingRPCClient()
         rpc.resumeResult = [
             "session_id": "recipient-chat", "resumed": reason == "wrong-session" ? "other" : "Bot Chat",
-            "profile": reason == "wrong-profile" ? "cypher" : "default", "running": reason == "busy",
+            "profile": reason == "wrong-profile" ? "zephyr" : "default", "running": reason == "busy",
         ]
         let model = model(rpc)
         defer { model.shutdown() }
-        model.sendDirectBotRequest(profileID: "default", displayName: "Nexus", text: "start task 4")
+        model.sendDirectBotRequest(profileID: "default", displayName: "Pilot", text: "start task 4")
         for _ in 0..<50 where model.messages.last?.isError != true {
             try? await Task.sleep(for: .milliseconds(10))
         }
         #expect(model.messages.last?.isError == true)
         #expect(!rpc.requests.contains(where: { $0.method == "prompt.submit" }))
-        #expect(model.botActivityBySessionID["cypher-chat"]?.first?.state == .failed)
+        #expect(model.botActivityBySessionID["zephyr-chat"]?.first?.state == .failed)
     }
 
     @Test func submissionFailureNeverRetriesOrUsesTheCurrentBot() async throws {
@@ -658,26 +658,26 @@ struct DirectBotRoutingTests {
         rpc.submitError = NSError(domain: "Hermes", code: 408, userInfo: [NSLocalizedDescriptionKey: "connection lost"])
         let model = model(rpc)
         defer { model.shutdown() }
-        model.sendDirectBotRequest(profileID: "default", displayName: "Nexus", text: "start task 4")
+        model.sendDirectBotRequest(profileID: "default", displayName: "Pilot", text: "start task 4")
         for _ in 0..<50 where model.messages.last?.isError != true {
             try? await Task.sleep(for: .milliseconds(10))
         }
         #expect(rpc.requests.map(\.method) == ["session.resume", "prompt.submit"])
         #expect(model.messages.last?.isError == true)
-        #expect(model.sessionID == "cypher-chat")
+        #expect(model.sessionID == "zephyr-chat")
     }
 
     @Test func recipientFailureIsAttributedToTheMentionedBot() async throws {
         let rpc = DirectBotRoutingRPCClient()
         let model = model(rpc)
         defer { model.shutdown() }
-        model.sendDirectBotRequest(profileID: "default", displayName: "Nexus", text: "start task 4")
+        model.sendDirectBotRequest(profileID: "default", displayName: "Pilot", text: "start task 4")
         await waitForSubmission(rpc)
         model.receiveGatewayEvent(
             "error", params: ["session_id": "recipient-chat", "payload": ["error": "Request failed"]])
         #expect(model.messages.last?.isError == true)
-        #expect(model.messages.last?.botDisplayName == "Nexus")
-        #expect(model.botActivityBySessionID["cypher-chat"]?.first?.state == .failed)
+        #expect(model.messages.last?.botDisplayName == "Pilot")
+        #expect(model.botActivityBySessionID["zephyr-chat"]?.first?.state == .failed)
     }
 
     @Test(arguments: [nil, "recipient-chat"] as [String?])
@@ -687,13 +687,13 @@ struct DirectBotRoutingTests {
         defer { model.shutdown() }
         rpc.onResume = { model.newChat() }
         model.sendDirectBotRequest(
-            profileID: "default", displayName: "Nexus", text: "start task 4", chatSessionID: chatSessionID)
+            profileID: "default", displayName: "Pilot", text: "start task 4", chatSessionID: chatSessionID)
         for _ in 0..<50 where !rpc.requests.contains(where: { $0.method == "session.resume" }) {
             try? await Task.sleep(for: .milliseconds(10))
         }
         #expect(!rpc.requests.contains(where: { $0.method == "prompt.submit" }))
         #expect(model.messages.isEmpty)
-        #expect(model.botActivityBySessionID["cypher-chat"]?.first?.state == .canceled)
+        #expect(model.botActivityBySessionID["zephyr-chat"]?.first?.state == .canceled)
     }
 
     @Test func everyBotReceivesTheCurrentSessionContext() {

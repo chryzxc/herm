@@ -311,7 +311,7 @@ struct SessionSwitchCacheTests {
 
         model.insertBotActivity(
             BotActivityRecord(
-                originSessionID: "a", botID: "cypher", botName: "Cypher", summary: "Bot response",
+                originSessionID: "a", botID: "zephyr", botName: "Zephyr", summary: "Bot response",
                 state: .completed, createdAt: .distantFuture, updatedAt: .distantFuture, result: "Report"))
         rpc.holdNextA = true
         model.resumeSession(session("a"))

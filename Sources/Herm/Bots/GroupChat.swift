@@ -623,7 +623,7 @@ final class GroupChatStore: ObservableObject {
         return generation == bindingGeneration && refresh == roomRefreshGeneration
     }
 
-    /// Sidebar preview: "You: …" or "Forge: …" from the newest message event.
+    /// Sidebar preview: "You: …" or "Rook: …" from the newest message event.
     private func updateLastMessage(_ roomID: String, from events: [GroupRoomEvent]) {
         guard
             let event = events.last(where: {

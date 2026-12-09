@@ -68,6 +68,10 @@ make check                     # full gate: guard + tests + smoke + release buil
 - Every failure gets an honest unavailable/stale state. Never invent data.
   External errors go through `HermesDiagnosticsService.safeSummary`.
 - No secrets in Herm state, logs, tests or commits.
+- Never copy the maintainer's local Bot or profile names (from `~/.hermes`,
+  live sessions, or screenshots) into code, tests, comments or docs. Use
+  neutral fixture names. `make private-names` enforces this locally from
+  `~/.hermes/profiles` plus the gitignored `.private-names` file.
 
 ## Commits and PRs
 

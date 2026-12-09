@@ -44,7 +44,7 @@ struct OfficeWorkZoneTests {
                 .init(id: "1", name: "terminal", timestamp: now.addingTimeInterval(-60)),
                 .init(id: "2", name: "web_search", timestamp: now),
             ])
-        let agent = OfficePreviewAgentPresentation(id: "main-session:s", name: "Nexus", tasks: [], mainSession: session)
+        let agent = OfficePreviewAgentPresentation(id: "main-session:s", name: "Pilot", tasks: [], mainSession: session)
         #expect(agent.work == .init(kind: .research, source: .tool, signal: "web_search"))
         // Room travel for the main agent is a later phase; it keeps its office.
         #expect(agent.location == .desk)

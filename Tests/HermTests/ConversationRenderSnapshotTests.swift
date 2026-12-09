@@ -277,7 +277,7 @@ struct ConversationRenderSnapshotTests {
             DockThemeRuntime.revision &+= 1
         }
         let bot = BotSummary(
-            id: "default", name: "Nexus", title: nil, description: nil, model: nil, isActive: true, chat: nil,
+            id: "default", name: "Pilot", title: nil, description: nil, model: nil, isActive: true, chat: nil,
             avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: true)
         for theme: DockThemeID in [.warmLight, .island, .glass, .mono] {
             DockThemeRuntime.current = theme

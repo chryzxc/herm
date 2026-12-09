@@ -682,8 +682,8 @@ struct ChatMessage: Identifiable, Equatable {
     enum Role { case user, hermes }
 }
 
-/// A feed status line split for display: `▶ **Fix 2** started · @forge \`t_1\``
-/// becomes headline "**Fix 2** started", bots ["forge"], id "t_1". Segments
+/// A feed status line split for display: `▶ **Fix 2** started · @rook \`t_1\``
+/// becomes headline "**Fix 2** started", bots ["rook"], id "t_1". Segments
 /// after the first ` · ` lose their mentions and ids and become tags.
 struct FeedLine: Equatable {
     var headline: String

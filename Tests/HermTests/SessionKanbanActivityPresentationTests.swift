@@ -43,26 +43,26 @@ struct SessionKanbanActivityPresentationTests {
     @Test func botWorkIncludesOnlySessionTasksAssignedToKnownBots() {
         let tasks = [
             KanbanTaskSummary(
-                id: "t1", title: "Implement fix", status: "running", detail: nil, priority: nil, assignee: "forge",
+                id: "t1", title: "Implement fix", status: "running", detail: nil, priority: nil, assignee: "rook",
                 sessionID: "session-1"),
             KanbanTaskSummary(
-                id: "t2", title: "Other session", status: "running", detail: nil, priority: nil, assignee: "cypher",
+                id: "t2", title: "Other session", status: "running", detail: nil, priority: nil, assignee: "zephyr",
                 sessionID: "session-2"),
             KanbanTaskSummary(
                 id: "t3", title: "Generic task", status: "running", detail: nil, priority: nil, assignee: "delegate",
                 sessionID: "session-1"),
         ]
-        let bots = [bot(id: "forge", name: "Forge"), bot(id: "cypher", name: "Cypher")]
+        let bots = [bot(id: "rook", name: "Rook"), bot(id: "zephyr", name: "Zephyr")]
 
         let rows = SessionKanbanActivityPresentation.botWork(tasks: tasks, bots: bots, sessionID: "session-1")
 
         #expect(rows.map(\.taskID) == ["t1"])
-        #expect(rows.first?.botName == "Forge")
+        #expect(rows.first?.botName == "Rook")
         #expect(rows.first?.status == .running)
     }
 
     @Test func botWorkDoesNotUseBotRecencyWithoutAnAssignedSessionTask() {
-        let bots = [bot(id: "forge", name: "Forge")]
+        let bots = [bot(id: "rook", name: "Rook")]
 
         let rows = SessionKanbanActivityPresentation.botWork(tasks: [], bots: bots, sessionID: "session-1")
 

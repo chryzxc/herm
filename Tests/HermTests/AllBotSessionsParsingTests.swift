@@ -8,16 +8,16 @@ final class AllBotSessionsParsingTests: XCTestCase {
         let body: [String: Any] = [
             "recents": [
                 "sessions": [
-                    ["id": "a", "title": "Fix pin popover", "profile": "nexus", "last_active": 200.0],
-                    ["id": "a", "title": "Fix pin popover", "profile": "nexus", "last_active": 200.0],
+                    ["id": "a", "title": "Fix pin popover", "profile": "pilot", "last_active": 200.0],
+                    ["id": "a", "title": "Fix pin popover", "profile": "pilot", "last_active": 200.0],
                     // Same id in another profile is a different session.
-                    ["id": "a", "title": "Find jobs", "profile": "scout", "last_active": 100.0],
-                    ["id": "feed", "profile": "nexus", "message_count": 3, "api_call_count": 0],
+                    ["id": "a", "title": "Find jobs", "profile": "kite", "last_active": 100.0],
+                    ["id": "feed", "profile": "pilot", "message_count": 3, "api_call_count": 0],
                 ]
             ]
         ]
         let sessions = try DockModel.parseAllBotSessions(body)
-        XCTAssertEqual(sessions.map(\.profileID), ["nexus", "scout"])
+        XCTAssertEqual(sessions.map(\.profileID), ["pilot", "kite"])
         XCTAssertEqual(sessions.map(\.title), ["Fix pin popover", "Find jobs"])
         XCTAssertEqual(sessions.first?.updatedAt, Date(timeIntervalSince1970: 200))
     }

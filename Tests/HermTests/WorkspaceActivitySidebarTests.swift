@@ -73,7 +73,7 @@ struct WorkspaceActivitySidebarTests {
                 status: index == 23 ? "done" : "running",
                 detail: "Representative card content that must remain reachable.",
                 priority: "1",
-                assignee: "forge"
+                assignee: "rook"
             )
         }
         control.setKanbanTasksForTesting(tasks)

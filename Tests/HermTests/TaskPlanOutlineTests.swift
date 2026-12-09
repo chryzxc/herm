@@ -108,14 +108,14 @@ struct TaskPlanOutlineTests {
             #expect(String(draft[range]) == expected)
         }
         #expect(TaskPlanOutline.draftMention(in: "Email name@example.com") == nil)
-        #expect(TaskPlanOutline.draftMention(in: "Fix login @nexus ") == nil)
+        #expect(TaskPlanOutline.draftMention(in: "Fix login @pilot ") == nil)
     }
 
     @Test func draftAssigneeIsAKnownBotMention() {
-        let known = TaskPlanOutline.parseDraft("Fix login @Forge now", botIDs: ["forge"])
+        let known = TaskPlanOutline.parseDraft("Fix login @Rook now", botIDs: ["rook"])
         #expect(known.title == "Fix login now")
-        #expect(known.assignee == "forge")
-        let unknown = TaskPlanOutline.parseDraft("Email @someone", botIDs: ["forge"])
+        #expect(known.assignee == "rook")
+        let unknown = TaskPlanOutline.parseDraft("Email @someone", botIDs: ["rook"])
         #expect(unknown.title == "Email @someone")
         #expect(unknown.assignee == nil)
     }

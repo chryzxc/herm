@@ -771,15 +771,15 @@ struct SessionConversationIsolationTests {
         let rpc = SessionIsolationRPCClient()
         rpc.resumeResponses = [
             [
-                "session_id": "sentry-session",
+                "session_id": "lumen-session",
                 "session_key": BotService.canonicalBotChatTitle,
                 "messages": [],
             ]
         ]
         let model = DockModel(rpcClient: rpc)
-        let sentry = BotSummary(
-            id: "sentry",
-            name: "Sentry",
+        let lumen = BotSummary(
+            id: "lumen",
+            name: "Lumen",
             title: nil,
             description: nil,
             model: nil,
@@ -792,8 +792,8 @@ struct SessionConversationIsolationTests {
             hasAvatar: false,
             isDefault: false
         )
-        model.resumeBotChat(sentry)
-        try await waitUntil { model.sessionID == "sentry-session" }
+        model.resumeBotChat(lumen)
+        try await waitUntil { model.sessionID == "lumen-session" }
 
         #expect(model.messages.isEmpty)
     }
@@ -1001,7 +1001,7 @@ struct SessionConversationIsolationTests {
         send("tool.start", ["id": "t1", "name": "terminal", "context": "done before"])
         send("tool.complete", ["id": "t1", "name": "terminal"])
         send("tool.start", ["id": "t2", "name": "terminal", "context": "still running"])
-        send("status.update", ["kind": "process", "text": "✔ [default] @sentry Kanban t_c891be93 done — Fix it"])
+        send("status.update", ["kind": "process", "text": "✔ [default] @lumen Kanban t_c891be93 done — Fix it"])
         send("tool.complete", ["id": "t2", "name": "terminal"])
         send("tool.start", ["id": "t3", "name": "search", "context": "after"])
         send("message.complete", ["text": "Done."])
@@ -1152,31 +1152,31 @@ struct SessionConversationIsolationTests {
         let rpc = SessionIsolationRPCClient()
         rpc.missingResumeIDs = [BotService.canonicalBotChatTitle]
         rpc.canonicalCreationResponse = [
-            "session_id": "fresh-runtime", "stored_session_id": "fresh-chat", "info": ["profile_name": "scout"],
+            "session_id": "fresh-runtime", "stored_session_id": "fresh-chat", "info": ["profile_name": "kite"],
         ]
         rpc.resumeResponses = [
             [:],
-            ["session_id": "fresh-runtime", "session_key": "fresh-chat", "profile": "scout", "messages": []],
+            ["session_id": "fresh-runtime", "session_key": "fresh-chat", "profile": "kite", "messages": []],
         ]
         var gateway = GatewayConnectionSettings()
         gateway.mode = .ssh
         let model = DockModel(loadArchives: false, rpcClient: rpc, secondaryGatewaySettings: remote ? gateway : nil)
         defer { model.shutdown() }
         model.isHermesConnected = true
-        let scout = BotSummary(
-            id: "scout", name: "Scout", title: nil, description: nil, model: nil, isActive: false, chat: nil,
+        let kite = BotSummary(
+            id: "kite", name: "Kite", title: nil, description: nil, model: nil, isActive: false, chat: nil,
             avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
 
-        model.resumeBotChat(scout)
+        model.resumeBotChat(kite)
         let opening = try #require(model.sessionResumeTask)
         #expect(await opening.value)
         #expect(model.messages.isEmpty)
         #expect(model.sessionActionsReady)
         #expect(model.sessionStorageID == "fresh-chat")
-        #expect(model.activeBotProfileID == "scout")
-        #expect(model.workspaceChatBot(in: [scout.id: scout])?.id == scout.id)
+        #expect(model.activeBotProfileID == "kite")
+        #expect(model.workspaceChatBot(in: [kite.id: kite])?.id == kite.id)
         let create = try #require(rpc.requests.first { $0.method == "session.create" })
-        #expect(create.params["profile"] as? String == "scout")
+        #expect(create.params["profile"] as? String == "kite")
         #expect(create.params["title"] as? String == "Bot Chat")
         #expect(create.params["hidden"] as? Bool == true)
         #expect(create.params["follow_profile_config"] as? Bool == true)
@@ -1184,13 +1184,13 @@ struct SessionConversationIsolationTests {
         #expect(title.params["session_id"] as? String == "fresh-runtime")
         #expect(!rpc.requests.contains { $0.method == "prompt.submit" })
 
-        model.draft = "Hello, Scout"
+        model.draft = "Hello, Kite"
         model.send()
         try await waitUntil { rpc.requests.contains { $0.method == "prompt.submit" } }
         let send = try #require(rpc.requests.first { $0.method == "prompt.submit" })
         #expect(send.params["session_id"] as? String == "fresh-runtime")
-        #expect(send.params["profile"] as? String == "scout")
-        #expect(send.params["text"] as? String == "Hello, Scout")
+        #expect(send.params["profile"] as? String == "kite")
+        #expect(send.params["text"] as? String == "Hello, Kite")
     }
 
     @Test func missingStoredBotChatDoesNotSilentlyCreateAnotherConversation() async throws {
@@ -1210,15 +1210,15 @@ struct SessionConversationIsolationTests {
         let rpc = SessionIsolationRPCClient()
         rpc.canonicalRegistryRows = [["title": "Bot Chat", "id": "registered-chat"]]
         rpc.resumeResponses = [
-            ["session_id": "bot-runtime", "session_key": "registered-chat", "profile": "scout", "messages": []]
+            ["session_id": "bot-runtime", "session_key": "registered-chat", "profile": "kite", "messages": []]
         ]
         let model = DockModel(loadArchives: false, rpcClient: rpc)
         defer { model.shutdown() }
-        let scout = BotSummary(
-            id: "scout", name: "Scout", title: nil, description: nil, model: nil, isActive: false, chat: nil,
+        let kite = BotSummary(
+            id: "kite", name: "Kite", title: nil, description: nil, model: nil, isActive: false, chat: nil,
             avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
 
-        model.resumeBotChat(scout)
+        model.resumeBotChat(kite)
         let opening = try #require(model.sessionResumeTask)
         #expect(await opening.value)
         #expect(model.sessionStorageID == "registered-chat")
@@ -1236,13 +1236,13 @@ struct SessionConversationIsolationTests {
             ]
         ]
         let model = DockModel(rpcClient: rpc)
-        let sentry = BotSummary(
-            id: "sentry", name: "Sentry", title: nil, description: nil, model: nil,
+        let lumen = BotSummary(
+            id: "lumen", name: "Lumen", title: nil, description: nil, model: nil,
             isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: false, isDefault: false
         )
 
-        model.resumeBotChat(sentry)
+        model.resumeBotChat(lumen)
         try await waitUntil { !model.isRestoringSession && !model.messages.isEmpty }
 
         #expect(model.sessionID == BotService.canonicalBotChatTitle)

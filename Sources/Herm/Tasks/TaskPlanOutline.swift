@@ -168,7 +168,7 @@ enum TaskPlanOutline {
         lines.last.map { $0.depth + 1 } ?? 0
     }
 
-    /// Splits "@forge Fix login" into the bot to assign and the title. Only a
+    /// Splits "@rook Fix login" into the bot to assign and the title. Only a
     /// known bot name counts; any other "@word" stays in the title.
     static func draftMention(in text: String) -> Range<String.Index>? {
         guard let last = text.last, !last.isWhitespace else { return nil }

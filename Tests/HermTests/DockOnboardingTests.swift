@@ -155,10 +155,10 @@ struct DockOnboardingTests {
         let client = OnboardingClient()
         client.status = "enabled"
         client.profiles += [
-            ["name": "aegis", "title": "DevOps"],
-            ["name": "archon", "title": "Planner"],
-            ["name": "atlas", "title": "Researcher"],
-            ["name": "beacon", "title": "Auditor"],
+            ["name": "quill", "title": "DevOps"],
+            ["name": "ember", "title": "Planner"],
+            ["name": "aster", "title": "Researcher"],
+            ["name": "heron", "title": "Auditor"],
             ["name": "very-long-bot-profile-name", "title": "Long role label for layout coverage"],
         ]
         let model = DockOnboardingModel(client: client, defaults: defaults())

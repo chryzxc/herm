@@ -114,7 +114,7 @@ struct VoiceConversationStateTests {
     @Test func pausedAndTranscribingKeepNativeVoiceActive() {
         #expect(HermesVoiceState.paused.isNativeConversationActive)
         #expect(HermesVoiceState.transcribing.isNativeConversationActive)
-        #expect(HermesVoiceState.paused.label(agentName: "Nexus") == "PAUSED — TAP TO RESUME")
+        #expect(HermesVoiceState.paused.label(agentName: "Pilot") == "PAUSED — TAP TO RESUME")
         #expect(HermesVoiceState.listening.label(agentName: " ") == "HERM IS LISTENING")
     }
 

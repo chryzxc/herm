@@ -4,7 +4,7 @@ import Testing
 
 struct ReplyQuoteTests {
     @Test func roundTripsThroughMessageText() throws {
-        let quote = ReplyQuote(author: "Forge", text: "line one\nline two: with colon")
+        let quote = ReplyQuote(author: "Rook", text: "line one\nline two: with colon")
         let (parsed, body) = try #require(ReplyQuote.split(quote.composing("my reply\nsecond line")))
         #expect(parsed == quote)
         #expect(body == "my reply\nsecond line")

@@ -638,7 +638,7 @@ struct NewGroupChatSheet: View {
                 memberID: seat.wrappedValue.id, handle: handle))
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                DockTextField("Handle, e.g. scout", text: seat.handle).textFieldStyle(.dockGlass)
+                DockTextField("Handle, e.g. kite", text: seat.handle).textFieldStyle(.dockGlass)
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(request, forType: .string)

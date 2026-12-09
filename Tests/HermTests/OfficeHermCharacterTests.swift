@@ -14,11 +14,11 @@ struct OfficeHermCharacterTests {
         let coordinator = OfficePreviewSceneView.Coordinator(
             placementStore: OfficePlacementStore(defaults: defaults), onSelectAgent: { _ in })
         defer { coordinator.stop() }
-        let agent = OfficePreviewAgentPresentation(id: "cypher", name: "Cypher", tasks: [])
+        let agent = OfficePreviewAgentPresentation(id: "zephyr", name: "Zephyr", tasks: [])
         coordinator.install(in: view, agents: [agent], reduceMotion: true)
         coordinator.select(agent.id)
         let anchor = try #require(view.scene.anchors.first)
-        let root = try #require(anchor.findEntity(named: "office-agent-cypher"))
+        let root = try #require(anchor.findEntity(named: "office-agent-zephyr"))
         let originalTransform = root.transform
         #expect(root.findEntity(named: "robot-head-shell") != nil)
         let hermAccent = try #require(accentColor(root))
@@ -28,7 +28,7 @@ struct OfficeHermCharacterTests {
         #expect(accentColor(root) == hermAccent)
 
         // Another profile's artwork is a custom image for this bot.
-        coordinator.avatarImages = [agent.id: try #require(BotFaceMark.png(id: "nexus"))]
+        coordinator.avatarImages = [agent.id: try #require(BotFaceMark.png(id: "pilot"))]
         coordinator.update(agents: [agent], reduceMotion: true)
         #expect(anchor.findEntity(named: root.name) === root)
         #expect(root.transform == originalTransform)

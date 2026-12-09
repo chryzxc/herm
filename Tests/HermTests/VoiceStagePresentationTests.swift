@@ -37,8 +37,8 @@ struct VoiceStagePresentationTests {
         #expect(paused.statusText == "PAUSED — TAP TO RESUME")
         paused.wakesByVoice = true
         #expect(paused.statusText == "SAY “HEY HERM” OR TAP")
-        paused.wakeName = "Atlas"
-        #expect(paused.statusText == "SAY “HEY ATLAS” OR TAP")
+        paused.wakeName = "Aster"
+        #expect(paused.statusText == "SAY “HEY ASTER” OR TAP")
         paused.isMicMuted = true
         #expect(paused.statusText == "MIC MUTED — TAP TO RESUME")
         #expect(paused.interactionHint == "Your microphone is off.")
@@ -225,9 +225,9 @@ struct VoiceStagePromptAndRoleTests {
     }
 
     @Test func botOrbShowsRoleUnlessItRepeatsTheName() {
-        var agent = HermesSubagent(id: "a", name: "Scout", goal: "Find docs", role: "Researcher", status: "running")
+        var agent = HermesSubagent(id: "a", name: "Kite", goal: "Find docs", role: "Researcher", status: "running")
         #expect(VoiceSubagentOrbs.roleLabel(agent) == "Researcher")
-        agent.role = "scout"
+        agent.role = "kite"
         #expect(VoiceSubagentOrbs.roleLabel(agent) == nil)
         agent.role = "  "
         #expect(VoiceSubagentOrbs.roleLabel(agent) == nil)

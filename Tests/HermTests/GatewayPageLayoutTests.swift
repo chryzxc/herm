@@ -57,7 +57,7 @@ struct GatewayPageLayoutTests {
     @Test func renderTheSharedBotPickerForContextDestinations() async throws {
         guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
         let bot = BotSummary(
-            id: "default", name: "Nexus", title: nil, description: nil, model: nil,
+            id: "default", name: "Pilot", title: nil, description: nil, model: nil,
             isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: false, isDefault: true)
         let choices = [
@@ -109,8 +109,8 @@ struct GatewayPageLayoutTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let local = BotModeModel(defaults: defaults, publishesGlobalMentions: false)
-        let localRPC = SettingsLayoutGatewayRPC(botNames: ["Nexus"])
-        let remoteRPC = SettingsLayoutGatewayRPC(botNames: ["Nexus"])
+        let localRPC = SettingsLayoutGatewayRPC(botNames: ["Pilot"])
+        let remoteRPC = SettingsLayoutGatewayRPC(botNames: ["Pilot"])
         let remoteRuntime = DockModel(defaults: defaults, loadArchives: false, rpcClient: remoteRPC)
         defer { remoteRuntime.shutdown() }
         remoteRuntime.isHermesConnected = true
@@ -137,7 +137,7 @@ struct GatewayPageLayoutTests {
         #expect(!remoteTarget.isOwned(by: linux))
 
         remoteRuntime.isHermesConnected = true
-        remote.bind(to: SettingsLayoutGatewayRPC(botNames: ["Nexus"]), capabilityAvailable: true)
+        remote.bind(to: SettingsLayoutGatewayRPC(botNames: ["Pilot"]), capabilityAvailable: true)
         #expect(!remoteTarget.isOwned(by: linux))
     }
 
@@ -178,8 +178,8 @@ struct GatewayPageLayoutTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let local = BotModeModel(defaults: defaults, publishesGlobalMentions: false)
         let remote = BotModeModel(defaults: defaults, publishesGlobalMentions: false)
-        local.bind(to: SettingsLayoutGatewayRPC(botNames: ["Nexus", "Forge"]), capabilityAvailable: true)
-        remote.bind(to: SettingsLayoutGatewayRPC(botNames: ["Scout"]), capabilityAvailable: true)
+        local.bind(to: SettingsLayoutGatewayRPC(botNames: ["Pilot", "Rook"]), capabilityAvailable: true)
+        remote.bind(to: SettingsLayoutGatewayRPC(botNames: ["Kite"]), capabilityAvailable: true)
         await local.refreshNow(force: true)
         await remote.refreshNow(force: true)
         try #require(local.visibleBots.count == 2 && remote.visibleBots.count == 1)
@@ -204,7 +204,7 @@ struct GatewayPageLayoutTests {
     @Test func renderSharedMentionPickerWithDuplicateHandles() async throws {
         guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
         let bot = BotSummary(
-            id: "default", name: "Nexus", title: "Developer", description: "Works on repository tasks",
+            id: "default", name: "Pilot", title: "Developer", description: "Works on repository tasks",
             model: nil, isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: false, isDefault: true)
         let items =
@@ -364,7 +364,7 @@ struct GatewayPageLayoutTests {
             messagePinStore: MessagePinStore(fileURL: root.appendingPathComponent("pins.json")))
         primary.messagePinStore.save([.init(rowID: 12, uid: nil, role: "user")], profile: nil, sessionID: "fixture")
         let remoteClient = SettingsLayoutGatewayRPC(
-            hasSavedChat: true, botNames: ["Scout", "Forge"], projectPath: "/srv/Agent setup", savedChatProfile: "scout"
+            hasSavedChat: true, botNames: ["Kite", "Rook"], projectPath: "/srv/Agent setup", savedChatProfile: "kite"
         )
         let workspaces = GatewayWorkspaces { config in
             let gateway = SecondaryGatewayWorkspace(
@@ -380,7 +380,7 @@ struct GatewayPageLayoutTests {
         let workspace = try #require(workspaces.workspace(remote.id))
         workspace.bots.bind(to: remoteClient, capabilityAvailable: true)
         await workspace.bots.refreshNow(force: true)
-        let scout = try #require(workspace.bots.visibleBots.first { $0.name == "Scout" })
+        let kite = try #require(workspace.bots.visibleBots.first { $0.name == "Kite" })
         let deadline = ContinuousClock.now + .seconds(3)
         while workspace.isRefreshing && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
@@ -410,8 +410,8 @@ struct GatewayPageLayoutTests {
         #expect(navigation.selectedSessionID == "fixture")
         try await Self.capture(sidebar, width: 340, file: "sessions-home-linux", directory: directory, light: true)
         themes.selectedThemeID = .slate
-        navigation.sidebarGatewayProfiles[remote.id] = scout.id
-        try await Self.capture(sidebar, width: 300, file: "sessions-home-linux-scout", directory: directory)
+        navigation.sidebarGatewayProfiles[remote.id] = kite.id
+        try await Self.capture(sidebar, width: 300, file: "sessions-home-linux-kite", directory: directory)
         navigation.sidebarGatewayID = nil
         workspace.model.isHermesConnected = false
         #expect(workspace.issue != nil)

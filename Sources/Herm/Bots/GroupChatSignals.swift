@@ -394,7 +394,7 @@ extension GroupReplying {
 
 @MainActor
 enum GroupHandoff {
-    /// "Aegis is taking this one" / "Ada gave this to Linus" for the thread's open
+    /// "Quill is taking this one" / "Ada gave this to Linus" for the thread's open
     /// discussion, while its routed members are still to answer.
     static func line(
         signals: [GroupRoomSignal], events: [GroupRoomEvent], thread: String, names: (String) -> String

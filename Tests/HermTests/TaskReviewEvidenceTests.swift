@@ -17,8 +17,8 @@ struct TaskReviewEvidenceTests {
                        "workspace_path":"/fixture/repo", "session_id":"creator-not-worker"},
               "events": [\(claim)
                 {"kind":"review_requested", "run_id":2, "created_at":1795582045,
-                 "payload":{"implementer":"forge", "reviewer":\(reviewer)}}\(after)],
-              "runs": [{"id":2, "profile":"forge", "status":"review", "outcome":"review_requested",
+                 "payload":{"implementer":"rook", "reviewer":\(reviewer)}}\(after)],
+              "runs": [{"id":2, "profile":"rook", "status":"review", "outcome":"review_requested",
                         "started_at":1795582043, "ended_at":1795582045,
                         "metadata":{"worker_session_id":"worker-not-creator", "herm_review":{
                             "version":1, "base_sha":"\(base)", "head_sha":"\(head)"}}}]
@@ -30,7 +30,7 @@ struct TaskReviewEvidenceTests {
     @Test func bindsTheExactClosedRunWithoutCallingUnassignedAHumanRequest() throws {
         let request = try #require(TaskReviewEvidence.parse(fixture(), task: identity))
         #expect(request.runID == 2)
-        #expect(request.implementer == "forge")
+        #expect(request.implementer == "rook")
         #expect(request.workerSessionCandidate == "worker-not-creator")
         #expect(request.range == TaskReviewRange(base: base, head: head))
         #expect(request.identity == identity)
@@ -38,7 +38,7 @@ struct TaskReviewEvidenceTests {
 
     @Test func rejectsAssignedReviewersSynthesizedRunsAndLaterWork() {
         let inputs = [
-            fixture(reviewer: "\"sentry\""),
+            fixture(reviewer: "\"lumen\""),
             fixture(claimed: false),
             fixture(after: #",{"kind":"changes_requested","run_id":3,"created_at":1795582045}"#),
             fixture(after: #",{"kind":"claimed","run_id":3,"created_at":1795582045}"#),

@@ -37,17 +37,17 @@ struct EdgeIslandCrewTests {
     }
 
     @Test func showsEachWorkingBotOnceAndSkipsStaleOrIdleRows() {
-        let bots = [bot("nexus", isDefault: true), bot("scout")]
+        let bots = [bot("pilot", isDefault: true), bot("kite")]
         let crew = EdgeIslandStatusStrip.crew(
             [
-                task("a", phase: .working, profile: "scout"),
-                task("b", phase: .working, profile: "scout"),
-                task("c", phase: .finished, profile: "nexus"),
-                task("d", phase: .working, profile: "nexus", current: false),
+                task("a", phase: .working, profile: "kite"),
+                task("b", phase: .working, profile: "kite"),
+                task("c", phase: .finished, profile: "pilot"),
+                task("d", phase: .working, profile: "pilot", current: false),
                 task("e", phase: .working, profile: "unknown"),
-                task("f", phase: .working, profile: "nexus"),
+                task("f", phase: .working, profile: "pilot"),
             ], bots: bots)
-        #expect(crew.map(\.bot.id) == ["scout", "nexus"])
+        #expect(crew.map(\.bot.id) == ["kite", "pilot"])
         #expect(crew.map(\.task.id) == ["a", "f"])
     }
 }

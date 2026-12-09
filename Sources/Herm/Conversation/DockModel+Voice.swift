@@ -685,7 +685,7 @@ extension DockModel {
             nativeVoiceCapture.receivedTranscript(hasText: true)
             voiceTelemetry.receivedTranscript()
             if !isVoicePromptActive, consumesVoicePreviewCommand(spoken) {
-                // A command that answers aloud ("Cypher here.") listens again after it speaks.
+                // A command that answers aloud ("Zephyr here.") listens again after it speaks.
                 if voiceState != .speaking { resumeVoiceListening(force: true) }
             } else if isVoicePromptActive {
                 if voiceSpokenCaption == VoiceAssistantSession.pendingPromptMessage { voiceSpokenCaption = nil }
@@ -1520,7 +1520,7 @@ extension DockModel {
         return true
     }
 
-    /// "Switch to Cypher" opens that Bot's chat; the call hands over instead of ending.
+    /// "Switch to Zephyr" opens that Bot's chat; the call hands over instead of ending.
     /// It never reaches the agent, which can't switch Herm's chats.
     private func switchesVoiceBot(_ spoken: String) -> Bool {
         guard let request = VoicePrompts.botSwitchRequest(spoken) else { return false }

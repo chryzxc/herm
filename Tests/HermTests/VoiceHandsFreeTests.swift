@@ -69,8 +69,8 @@ struct VoiceHandsFreeTests {
         meter.ingestAudioLevel(0.05, at: 2.6)
         meter.ingestAudioLevel(0.05, at: 5.7)
         #expect(completions.isEmpty)
-        meter.receiveRecognitionResult("Hey Scout", ended: true, requestID: id)
-        #expect(completions == ["Hey Scout"])
+        meter.receiveRecognitionResult("Hey Kite", ended: true, requestID: id)
+        #expect(completions == ["Hey Kite"])
     }
 
     private struct MicrophoneScopeFixture: View {

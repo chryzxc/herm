@@ -85,12 +85,12 @@ struct ComposerCompletionTests {
     }
 
     @Test func runtimeDisplayNameRowsKeepThePickersCanonicalBotIdentity() throws {
-        let nexus = BotSummary(
-            id: "default", name: "Nexus", title: nil, description: nil, model: nil, isActive: true, chat: nil,
+        let pilot = BotSummary(
+            id: "default", name: "Pilot", title: nil, description: nil, model: nil, isActive: true, chat: nil,
             avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: true)
-        let item = ComposerCompletionItem(text: "@default", display: "Nexus", meta: "", group: "", bot: nexus)
+        let item = ComposerCompletionItem(text: "@default", display: "Pilot", meta: "", group: "", bot: pilot)
         let result = ComposerCompletion.mentionResult(
-            from: ["items": [["text": "@Nexus", "meta": "agent profile"], ["text": "@default"]]], bots: [item])
+            from: ["items": [["text": "@Pilot", "meta": "agent profile"], ["text": "@default"]]], bots: [item])
 
         #expect(result.items.count == 1)
         #expect(result.items.first?.text == "@default")

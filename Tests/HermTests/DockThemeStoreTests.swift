@@ -67,7 +67,7 @@ struct DockThemeStoreTests {
         }
         store.selectedThemeID = .clean
         let bot = BotSummary(
-            id: "nexus", name: "Nexus", title: nil, description: nil, model: nil,
+            id: "pilot", name: "Pilot", title: nil, description: nil, model: nil,
             isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: true, isDefault: true)
         let tiff = try #require(
@@ -75,13 +75,13 @@ struct DockThemeStoreTests {
                 .nsImage?.tiffRepresentation)
         let savedFace = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
         let faces = [
-            AnyView(BotFaceMark(id: "nexus", size: 80)),
-            AnyView(DockBotOrbitCanvas(id: "nexus", image: nil, size: 80, mood: .idle, pose: .rest)),
+            AnyView(BotFaceMark(id: "pilot", size: 80)),
+            AnyView(DockBotOrbitCanvas(id: "pilot", image: nil, size: 80, mood: .idle, pose: .rest)),
             AnyView(BotAvatarView(bot: bot, imageData: savedFace, size: 80, animated: false)),
             AnyView(
                 BotAvatarView(bot: bot, imageData: savedFace, size: 80, animated: false)
                     .environment(\.dockBotIndicatorFrame, DockBotIndicatorFrame(date: .distantPast, moves: false))),
-            AnyView(BotFaceMark(id: "nexus", size: 80, theme: .cartoon)),
+            AnyView(BotFaceMark(id: "pilot", size: 80, theme: .cartoon)),
         ]
         let hosts = faces.map { NSHostingView(rootView: $0.frame(width: 120, height: 120)) }
         let windows = hosts.map { host in
@@ -198,7 +198,7 @@ struct DockThemeStoreTests {
         func render(_ skin: DockThemeID, _ surface: DockThemeSurface) async throws -> Data {
             store.selectedThemeID = skin
             let (window, host) = Self.host(
-                BotFaceMark(id: "nexus", size: 80, animated: false).dockThemedRoot(surface: surface),
+                BotFaceMark(id: "pilot", size: 80, animated: false).dockThemedRoot(surface: surface),
                 appearance: surface.windowAppearance)
             defer { window.close() }
             try await Task.sleep(for: .milliseconds(120))

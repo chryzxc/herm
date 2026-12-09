@@ -81,17 +81,17 @@ struct OfficeActivityRegressionTests {
 
     @Test func defaultProfileKeepsItsDeskWhenTheMainSessionIsIdle() {
         let bot = BotSummary(
-            id: "nexus", name: "Nexus", title: nil, description: nil, model: nil,
+            id: "pilot", name: "Pilot", title: nil, description: nil, model: nil,
             isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: false, isDefault: true)
         let simulation = OfficePreviewSimulation(bots: [bot])
-        #expect(simulation.agents.map(\.id) == ["nexus"])
+        #expect(simulation.agents.map(\.id) == ["pilot"])
         simulation.update(
             bots: [bot], tasks: [],
             sessions: [
                 .init(id: "chat", title: "Chat", state: "idle", isCurrent: true, activities: [])
             ])
-        #expect(simulation.agents.map(\.id) == ["nexus"])
+        #expect(simulation.agents.map(\.id) == ["pilot"])
         #expect(simulation.agents.first?.ownsMainOffice == true)
         #expect(simulation.agents.first?.reportedWork.isEmpty == true)
         #expect(simulation.agents.first?.isAtWork == false)

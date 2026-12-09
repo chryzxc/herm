@@ -62,11 +62,11 @@ struct SessionTraceRenderTests {
             live: [], agents: agents, working: false, connected: true)
         turns[0].rows.append(contentsOf: [
             SessionTraceRow(
-                id: "bot:archon", kind: .agent, title: "Archon", timing: .unavailable,
-                outcome: "Appeared in conversation", crewProfileID: "archon"),
+                id: "bot:ember", kind: .agent, title: "Ember", timing: .unavailable,
+                outcome: "Appeared in conversation", crewProfileID: "ember"),
             SessionTraceRow(
-                id: "bot:sentry", kind: .agent, title: "Sentry", timing: .unavailable,
-                outcome: "Appeared in conversation", crewProfileID: "sentry"),
+                id: "bot:lumen", kind: .agent, title: "Lumen", timing: .unavailable,
+                outcome: "Appeared in conversation", crewProfileID: "lumen"),
         ])
         for theme: DockThemeID in [.clean, .island, .glass, .mono, .eInk] {
             DockThemeRuntime.current = theme

@@ -490,8 +490,8 @@ enum VoicePrompts {
         return SessionInspector.Section(agentTab: tab)
     }
 
-    /// "Switch to Cypher", "talk to Cypher", "let me talk to the Cypher bot": the roster index of
-    /// the Bot asked for, else nil. Names match loosely, since a recognizer spells "Cypher" as "cipher".
+    /// "Switch to Zephyr", "talk to Zephyr", "let me talk to the Zephyr bot": the roster index of
+    /// the Bot asked for, else nil. Names match loosely, since a recognizer spells "Zephyr" as "zefir".
     static func botSwitchTarget(_ spoken: String, among names: [String]) -> Int? {
         guard let asked = botSwitchRequest(spoken)?.name else { return nil }
         let key = soundKey(tokens(asked).joined())

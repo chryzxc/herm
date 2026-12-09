@@ -53,31 +53,31 @@ struct VoiceTranscriptTests {
     }
 
     @Test func wakeAlternativesRequireTheWholeAddressAndLeaveTheCommandAlone() {
-        let names = ["Scout"]
+        let names = ["Kite"]
         #expect(
             VoiceTranscriptText.wakeAlternative(
-                ["I asked Scout", "Hey Scout open Calendar", "Hey Scout open Maps"],
-                matching: "Hey Shout open Calendar.", names: names) == "Hey Scout open Calendar.")
+                ["I asked Kite", "Hey Kite open Calendar", "Hey Kite open Maps"],
+                matching: "Hey Shout open Calendar.", names: names) == "Hey Kite open Calendar.")
         #expect(
             VoiceTranscriptText.wakeAlternative(
-                ["Hey Scout"], matching: "Scout", names: names, after: "Please tell them") == nil)
+                ["Hey Kite"], matching: "Kite", names: names, after: "Please tell them") == nil)
         #expect(
             VoiceTranscriptText.wakeAlternative(
-                ["Shout", "Scout open Calendar"], matching: "Shout open Calendar", names: names, after: "Hey")
-                == "Scout open Calendar")
+                ["Shout", "Kite open Calendar"], matching: "Shout open Calendar", names: names, after: "Hey")
+                == "Kite open Calendar")
     }
 
     @Test func conflictingWakeAlternativeCanWakeButCannotSupplyANewAction() {
-        let names = ["Scout"]
+        let names = ["Kite"]
         #expect(
             VoiceTranscriptText.wakeAlternative(
-                ["Hey Scout open Calendar"], matching: "Hey Shout open Maps", names: names) == "Hey Scout")
+                ["Hey Kite open Calendar"], matching: "Hey Shout open Maps", names: names) == "Hey Kite")
         #expect(
             VoiceTranscriptText.wakeAlternative(
-                ["Hey Scout open Maps"], matching: "Hey Shout don't open Maps", names: names) == "Hey Scout")
+                ["Hey Kite open Maps"], matching: "Hey Shout don't open Maps", names: names) == "Hey Kite")
         #expect(
             VoiceTranscriptText.wakeAlternative(
-                ["Hey shout", "Scout"], matching: "Hey Shout", names: names) == nil)
+                ["Hey shout", "Kite"], matching: "Hey Shout", names: names) == nil)
     }
 }
 

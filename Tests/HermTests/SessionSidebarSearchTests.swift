@@ -46,22 +46,22 @@ struct SessionSidebarSearchTests {
 
     @Test func botChatExclusionUsesTheCanonicalTitleLineageAndProfileScopedRoster() throws {
         let bot = BotSummary(
-            id: "scout", name: "Scout", title: nil, description: nil, model: nil, isActive: false,
-            chat: BotChatReference(sessionID: "shared", profileID: "scout"), avatarURL: nil, preview: nil,
+            id: "kite", name: "Kite", title: nil, description: nil, model: nil, isActive: false,
+            chat: BotChatReference(sessionID: "shared", profileID: "kite"), avatarURL: nil, preview: nil,
             lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
         let filter = SessionSidebarBotChats([bot])
-        #expect(!filter.includes(session("shared", title: "Renamed"), fallbackProfileID: "scout"))
+        #expect(!filter.includes(session("shared", title: "Renamed"), fallbackProfileID: "kite"))
         #expect(filter.includes(session("shared", title: "Ordinary chat"), fallbackProfileID: "another"))
         #expect(
-            SessionSidebarBotChats().includes(session("shared", title: "Other gateway"), fallbackProfileID: "scout"))
+            SessionSidebarBotChats().includes(session("shared", title: "Other gateway"), fallbackProfileID: "kite"))
         #expect(!filter.includes(session("stored", title: "Bot Chat")))
-        #expect(!filter.includes(session("Bot Chat", title: "Scout")))
+        #expect(!filter.includes(session("Bot Chat", title: "Kite")))
         let compacted = try #require(
             DockModel.parseSession(
                 [
                     "id": "compacted", "title": "Follow-up", "root_title": "Bot Chat",
-                ], profileID: "scout"))
-        #expect(!filter.includes(compacted.withPinned(true, profileID: "scout")))
+                ], profileID: "kite"))
+        #expect(!filter.includes(compacted.withPinned(true, profileID: "kite")))
         #expect(filter.includes(session("other", title: "Discuss Bot Chat improvements")))
     }
 

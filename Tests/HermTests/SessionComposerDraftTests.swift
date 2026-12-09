@@ -45,7 +45,7 @@ struct SessionComposerDraftTests {
     @Test func nativeEditsKeepSelectionOnOneOccurrenceAndClearItWhenThatOccurrenceIsDeleted() {
         let composer = ComposerText()
         let bot = BotSummary(
-            id: "default", name: "Nexus", title: nil, description: nil, model: nil,
+            id: "default", name: "Pilot", title: nil, description: nil, model: nil,
             isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: false, isDefault: true)
         composer.text = "@default @default hey"
@@ -61,7 +61,7 @@ struct SessionComposerDraftTests {
     @Test func editingInsideASelectedTokenDoesNotSelectTheTypedReplacement() {
         let composer = ComposerText()
         let bot = BotSummary(
-            id: "default", name: "Nexus", title: nil, description: nil, model: nil,
+            id: "default", name: "Pilot", title: nil, description: nil, model: nil,
             isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: false, isDefault: true)
         composer.text = "@default hey"
@@ -80,7 +80,7 @@ struct SessionComposerDraftTests {
         let model = model(rpc)
         defer { model.shutdown() }
         let bot = BotSummary(
-            id: "default", name: "Nexus", title: nil, description: nil, model: nil,
+            id: "default", name: "Pilot", title: nil, description: nil, model: nil,
             isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: false, isDefault: true)
         model.sessionID = "origin"

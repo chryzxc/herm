@@ -43,3 +43,6 @@ patches/
 
 # Built from Hermes Desktop by Scripts/build-desktop-plugin-host.sh
 Sources/Herm/Resources/DesktopPluginHost/sdk/
+
+# Local Bot names for Scripts/check-private-names.py
+.private-names

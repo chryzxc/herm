@@ -218,7 +218,7 @@ struct BotServiceTests {
     }
 
     @Test func savedTintedAccessoryStillDrawsLive() throws {
-        let id = "nexus"
+        let id = "pilot"
         let image = try #require(BotFaceMark.still(id: id, design: .tinted, accessory: .beret).cgImage)
         let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
         #expect(png != BotFaceMark.png(id: id, accessory: .beret))
@@ -229,8 +229,8 @@ struct BotServiceTests {
     func generatedPNGsHonorAccessoryOption(includeAccessories: Bool) async throws {
         let client = BotFixtureClient(result: [
             "profiles": [
-                ["name": "nexus", "ui_meta": ["hermes-bots": ["hermFaceAccessory": "beret"]]],
-                ["name": "cypher", "ui_meta": ["hermes-bots": ["hermFaceAccessory": "none"]]],
+                ["name": "pilot", "ui_meta": ["hermes-bots": ["hermFaceAccessory": "beret"]]],
+                ["name": "zephyr", "ui_meta": ["hermes-bots": ["hermFaceAccessory": "none"]]],
             ]
         ])
         let model = BotModeModel()
@@ -244,25 +244,25 @@ struct BotServiceTests {
         #expect(configurations.count == (includeAccessories ? 0 : 1))
         if let update = configurations.first?.1 {
             let meta = (update["ui_meta"] as? [String: Any])?["hermes-bots"] as? [String: Any]
-            #expect(update["name"] as? String == "nexus")
+            #expect(update["name"] as? String == "pilot")
             #expect(meta?["hermFaceAccessoriesDisabled"] as? Bool == true)
             #expect(meta?["hermFaceAccessory"] as? String == "beret")
         }
         for (_, params) in writes {
             let id = try #require(params["name"] as? String)
             let png = try #require((params["data"] as? String).flatMap(BotService.decodeDataURL))
-            let accessory: HermFaceAccessory = includeAccessories && id == "nexus" ? .beret : .none
+            let accessory: HermFaceAccessory = includeAccessories && id == "pilot" ? .beret : .none
             let image = try #require(NSBitmapImageRep(data: png))
             let expectedPNG = try #require(BotFaceMark.png(id: id, accessory: accessory))
             let expected = try #require(NSBitmapImageRep(data: expectedPNG))
-            // The beret covers transparent pixels along this row on the Nexus fixture.
+            // The beret covers transparent pixels along this row on the Pilot fixture.
             for x in [56, 96, 104] {
                 let alpha = try #require(image.colorAt(x: x, y: 18)).alphaComponent
                 let expectedAlpha = try #require(expected.colorAt(x: x, y: 18)).alphaComponent
                 #expect(abs(alpha - expectedAlpha) < 0.1)
             }
         }
-        #expect(model.botsByID["nexus"]?.faceAccessory == .beret)
+        #expect(model.botsByID["pilot"]?.faceAccessory == .beret)
     }
 
     @Test(arguments: [true, false])
@@ -328,13 +328,13 @@ struct BotServiceTests {
     @Test func fallbackEditWritesProfileScopedChainAndBlanksLegacyKey() async throws {
         let client = BotFixtureClient(result: [:])
         try await BotService(client: client).setFallbacks(
-            profileID: "aegis",
+            profileID: "quill",
             [
                 .init(provider: "anthropic", model: "claude-opus-5-5", baseURL: "process://x"),
                 .init(provider: "openrouter", model: "gpt-6"),
             ])
         #expect(client.methods == ["PUT /api/config"])
-        #expect(client.lastHTTPBody?["profile"] as? String == "aegis")
+        #expect(client.lastHTTPBody?["profile"] as? String == "quill")
         let config = try #require(client.lastHTTPBody?["config"] as? [String: Any])
         let chain = try #require(config["fallback_providers"] as? [[String: Any]])
         #expect(chain.map { $0["model"] as? String } == ["claude-opus-5-5", "gpt-6"])
@@ -730,7 +730,7 @@ struct BotServiceTests {
         let client = BotFixtureClient(result: [
             "profiles": [
                 [
-                    "name": "forge",
+                    "name": "rook",
                     "worker_session": [
                         "id": "worker-old", "source": "kanban", "last_active": Date().timeIntervalSince1970 - 360,
                     ],
@@ -1005,8 +1005,8 @@ struct BotServiceTests {
 
     @Test func rosterPresentationPrioritizesRoleAndHonestActivity() {
         let bot = BotSummary(
-            id: "cypher",
-            name: "Cypher",
+            id: "zephyr",
+            name: "Zephyr",
             title: "Security Reviewer",
             description: "Security review specialist",
             model: "gpt-5.6-terra",
@@ -1023,7 +1023,7 @@ struct BotServiceTests {
         #expect(BotRosterPresentation.role(for: bot) == "Security Reviewer")
         #expect(
             BotRosterPresentation.railTooltip(for: bot)
-                == "Cypher\nSecurity Reviewer\n\nSecurity review specialist")
+                == "Zephyr\nSecurity Reviewer\n\nSecurity review specialist")
     }
 
     @Test func futureLastActiveTimestampIsNotRecentlyActive() {
@@ -1050,53 +1050,53 @@ struct BotServiceTests {
         let renderer = ImageRenderer(
             content: Canvas { context, _ in
                 BotFaceMark.draw(
-                    in: &context, id: "nexus", size: 160, mood: .idle, pose: .rest, theme: .glass,
+                    in: &context, id: "pilot", size: 160, mood: .idle, pose: .rest, theme: .glass,
                     legacyIdentityHue: true, design: .classic)
             }.frame(width: 160, height: 160))
         renderer.scale = 1
         let tiff = try #require(renderer.nsImage?.tiffRepresentation)
         let png = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
-        #expect(BotAvatarView.showsHermFace(png, id: "nexus"))
-        #expect(!BotAvatarView.showsHermFace(png, id: "cypher"))
+        #expect(BotAvatarView.showsHermFace(png, id: "pilot"))
+        #expect(!BotAvatarView.showsHermFace(png, id: "zephyr"))
     }
 
     /// Saved Herm faces are drawn live; another Bot's face or other art stays an image.
     @MainActor @Test func previousGlossyPaletteStillRecognizesSavedFaces() throws {
         let image = try #require(
-            BotFaceMark.still(id: "nexus", theme: .glass, originalColors: true, design: .classic).nsImage)
+            BotFaceMark.still(id: "pilot", theme: .glass, originalColors: true, design: .classic).nsImage)
         let tiff = try #require(image.tiffRepresentation)
         let bitmap = try #require(NSBitmapImageRep(data: tiff))
         let png = try #require(bitmap.representation(using: .png, properties: [:]))
-        #expect(BotAvatarView.matchesHermFace(png, id: "nexus"))
-        #expect(!BotAvatarView.matchesHermFace(png, id: "cypher"))
+        #expect(BotAvatarView.matchesHermFace(png, id: "pilot"))
+        #expect(!BotAvatarView.matchesHermFace(png, id: "zephyr"))
     }
 
     @MainActor @Test func savedHermFaceIsRecognizedOnlyForItsOwnBot() throws {
-        let png = try #require(BotFaceMark.png(id: "nexus"))
-        #expect(BotAvatarView.matchesHermFace(png, id: "nexus"))
-        #expect(!BotAvatarView.matchesHermFace(png, id: "cypher"))
+        let png = try #require(BotFaceMark.png(id: "pilot"))
+        #expect(BotAvatarView.matchesHermFace(png, id: "pilot"))
+        #expect(!BotAvatarView.matchesHermFace(png, id: "zephyr"))
         // Blob faces saved before Herm Faces still count as Herm faces.
-        let tiff = try #require(BotFaceMark.still(id: "nexus", legacy: true).nsImage?.tiffRepresentation)
+        let tiff = try #require(BotFaceMark.still(id: "pilot", legacy: true).nsImage?.tiffRepresentation)
         let legacy = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
-        #expect(BotAvatarView.matchesHermFace(legacy, id: "nexus"))
-        #expect(!BotAvatarView.matchesHermFace(legacy, id: "cypher"))
-        #expect(!BotAvatarView.matchesHermFace(Data("not an image".utf8), id: "nexus"))
+        #expect(BotAvatarView.matchesHermFace(legacy, id: "pilot"))
+        #expect(!BotAvatarView.matchesHermFace(legacy, id: "zephyr"))
+        #expect(!BotAvatarView.matchesHermFace(Data("not an image".utf8), id: "pilot"))
     }
 
     @MainActor @Test(arguments: [HermFaceGenes.Design.classic, .geometric])
     func earlierMatteHermFaceStillDrawsLive(design: HermFaceGenes.Design) throws {
-        let tiff = try #require(BotFaceMark.still(id: "nexus", design: design).nsImage?.tiffRepresentation)
+        let tiff = try #require(BotFaceMark.still(id: "pilot", design: design).nsImage?.tiffRepresentation)
         let png = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
-        #expect(BotAvatarView.showsHermFace(png, id: "nexus"))
-        #expect(!BotAvatarView.showsHermFace(png, id: "cypher"))
+        #expect(BotAvatarView.showsHermFace(png, id: "pilot"))
+        #expect(!BotAvatarView.showsHermFace(png, id: "zephyr"))
     }
 
     @Test(arguments: HermFaceAccessory.allCases)
     func savedAccessoriesStillAllowLiveRedrawing(accessory: HermFaceAccessory) throws {
-        let png = try #require(BotFaceMark.png(id: "nexus", accessory: accessory))
-        if accessory != .none { #expect(png != BotFaceMark.png(id: "nexus")) }
-        #expect(BotAvatarView.matchesHermFace(png, id: "nexus"))
-        #expect(!BotAvatarView.matchesHermFace(png, id: "cypher"))
+        let png = try #require(BotFaceMark.png(id: "pilot", accessory: accessory))
+        if accessory != .none { #expect(png != BotFaceMark.png(id: "pilot")) }
+        #expect(BotAvatarView.matchesHermFace(png, id: "pilot"))
+        #expect(!BotAvatarView.matchesHermFace(png, id: "zephyr"))
     }
 
     @Test(arguments: [true, false])

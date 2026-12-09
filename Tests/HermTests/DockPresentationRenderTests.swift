@@ -18,15 +18,15 @@ struct DockPresentationRenderTests {
             NSApplication.shared.appearance = savedAppearance
         }
         let member = GroupRoom.Member(
-            memberID: "nexus", profile: "default", handle: "hermes", displayName: "Nexus")
+            memberID: "pilot", profile: "default", handle: "hermes", displayName: "Pilot")
         let bot = BotSummary(
-            id: "default", name: "Nexus", title: "Coordinator",
+            id: "default", name: "Pilot", title: "Coordinator",
             description: "Primary assistant and coordinator. Handles routine requests and routes work to specialists.",
             model: "gpt-6.1-terra", isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
             isHidden: false, hasAvatar: false, isDefault: true)
         let reply = GroupRoomEvent(
             id: "reply", seq: 1, kind: .member(memberID: member.memberID),
-            text: "@scout, the published pages give us a **clear starting point** for the first prototype.",
+            text: "@kite, the published pages give us a **clear starting point** for the first prototype.",
             createdAt: .now.addingTimeInterval(-24))
         for (theme, dark, full) in [
             (DockThemeID.clean, false, true), (.dusk, true, true), (.glass, true, true), (.mono, true, true),
@@ -69,7 +69,7 @@ struct DockPresentationRenderTests {
         defer { model.shutdown() }
         let botMode = BotModeModel()
         let bot = BotSummary(
-            id: "default", name: "Nexus", title: nil, description: nil, model: nil, isActive: true, chat: nil,
+            id: "default", name: "Pilot", title: nil, description: nil, model: nil, isActive: true, chat: nil,
             avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: true)
         for (theme, dark) in [(DockThemeID.glass, false), (.glass, true), (.clean, false), (.mono, true)] {
             DockThemeRuntime.current = theme
@@ -154,7 +154,7 @@ private struct PresentationFixture: View {
             }
             Text("Floating panel").dockFont(.body).padding(16)
                 .dockFloatingSurface(DockThemeShape(cornerRadius: DockLayout.paneRadius, role: .pane))
-            Button("Forward to Nexus") { state.recipient = bot }
+            Button("Forward to Pilot") { state.recipient = bot }
                 .buttonStyle(.dockPrimary)
                 .dockPopover(item: $state.recipient, arrowEdge: .bottom) { bot in
                     ForwardToBotPopover(

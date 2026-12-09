@@ -4,11 +4,11 @@ import Testing
 
 struct OfficeLiveActivityTests {
     @MainActor @Test func blockedSessionDoesNotStopCurrentKanbanWork() throws {
-        let bots = [bot("atlas")]
+        let bots = [bot("aster")]
         let tasks = [
             KanbanTaskSummary(
                 id: "card", title: "Deploy", status: "running", detail: nil, priority: nil,
-                assignee: "atlas")
+                assignee: "aster")
         ]
         let work = live([row(phase: .attention)])
         let simulation = OfficePreviewSimulation(bots: bots, tasks: tasks, liveWork: work)
@@ -24,10 +24,10 @@ struct OfficeLiveActivityTests {
     }
 
     @MainActor @Test func notchStepsDriveTheSameBotThroughWorkAttentionAndCompletion() throws {
-        let bots = [bot("atlas"), bot("nova")]
+        let bots = [bot("aster"), bot("nova")]
         let simulation = OfficePreviewSimulation(bots: bots)
         let session = HermesSession(
-            id: "chat", profileID: "atlas", title: "Check the deployment", preview: "", startedAt: nil,
+            id: "chat", profileID: "aster", title: "Check the deployment", preview: "", startedAt: nil,
             messageCount: 1, source: HermesFeatureIDs.sessionSource, isWorking: true)
         let rows = EdgeNotchTask.build(
             current: nil, sessions: [session], activity: ["chat": "Running tests · swift test"],
@@ -35,13 +35,13 @@ struct OfficeLiveActivityTests {
         )
         simulation.update(bots: bots, tasks: [], liveWork: live(rows), kanbanCurrent: false)
 
-        let atlas = try #require(simulation.agents.first)
-        #expect(atlas.id == "atlas")
-        #expect(OfficeAgentStatus(agent: atlas, isDataCurrent: false) == .working)
-        #expect(atlas.monitorTitle == "Check the deployment")
-        #expect(atlas.monitorDetail == "Running tests · swift test")
-        #expect(atlas.location == .desk)
-        #expect(!atlas.canWander)
+        let aster = try #require(simulation.agents.first)
+        #expect(aster.id == "aster")
+        #expect(OfficeAgentStatus(agent: aster, isDataCurrent: false) == .working)
+        #expect(aster.monitorTitle == "Check the deployment")
+        #expect(aster.monitorDetail == "Running tests · swift test")
+        #expect(aster.location == .desk)
+        #expect(!aster.canWander)
         #expect(simulation.agents.last?.canWander == true)
 
         let attention = row(phase: .attention, detail: "Approve the next command")
@@ -49,7 +49,7 @@ struct OfficeLiveActivityTests {
         blockedWork.sessionID = session.id
         simulation.update(bots: bots, tasks: [], liveWork: [blockedWork] + live(rows))
         let blocked = try #require(simulation.agents.first)
-        #expect(blocked.id == atlas.id)
+        #expect(blocked.id == aster.id)
         #expect(OfficeAgentStatus(agent: blocked, isDataCurrent: true) == .blocked)
         #expect(blocked.monitorDetail == "Approve the next command")
         #expect(blocked.phase == .waiting)
@@ -60,13 +60,13 @@ struct OfficeLiveActivityTests {
     }
 
     @MainActor @Test func statusOnlyWorkDoesNotBorrowDetailsFromAnotherTask() throws {
-        let bots = [bot("atlas")]
+        let bots = [bot("aster")]
         let board = BotActivityBoard.resolve(
             roster: bots, live: ["chat": .working],
-            signals: BotActivitySignals(sessions: [.init(id: "chat", profileID: "atlas")]))
+            signals: BotActivitySignals(sessions: [.init(id: "chat", profileID: "aster")]))
         let card = KanbanTaskSummary(
             id: "card", title: "Kanban deploy", status: "running", detail: nil, priority: nil,
-            assignee: "atlas", startedAt: nil, currentStepKey: "deploy")
+            assignee: "aster", startedAt: nil, currentStepKey: "deploy")
         let simulation = OfficePreviewSimulation(bots: bots, tasks: [card], botActivity: board)
         let kanban = try #require(simulation.agents.first)
         #expect(kanban.monitorTitle == "Kanban deploy")
@@ -86,15 +86,15 @@ struct OfficeLiveActivityTests {
     }
 
     @MainActor @Test func concurrentDefaultSessionsUseOneCharacterAndKeepTheirOwnStatus() throws {
-        let bots = [bot("atlas", isDefault: true)]
+        let bots = [bot("aster", isDefault: true)]
         let session = OfficeMainSession(id: "chat", title: "Chat", state: "unknown", isCurrent: true, activities: [])
         let other = OfficeMainSession(
             id: "other", title: "Deploy", state: "needs_approval", isCurrent: false, activities: [])
         let row = EdgeNotchTask(
             id: "runtime-alias", title: "Chat", phase: .working, statusLabel: "Working", detail: "Reading files",
-            updatedAt: nil, isCurrent: true, isStatusCurrent: true, session: nil, profileID: "atlas")
+            updatedAt: nil, isCurrent: true, isStatusCurrent: true, session: nil, profileID: "aster")
         let simulation = OfficePreviewSimulation(bots: bots, sessions: [session, other], liveWork: live([row]))
-        #expect(simulation.agents.map(\.id) == ["atlas"])
+        #expect(simulation.agents.map(\.id) == ["aster"])
         let main = try #require(simulation.agents.first)
         #expect(OfficeAgentStatus(agent: main, isDataCurrent: false) == .blocked)
         #expect(main.reportedWork.map(\.sessionID) == ["other", "chat"])
@@ -107,27 +107,27 @@ struct OfficeLiveActivityTests {
 
     @MainActor @Test func botKeepsBothSessionsAndDoesNotCountAHandoffTwice() throws {
         let work = [
-            BotLiveWork(profileID: "atlas", sessionID: "one", status: .working, title: "Check tests"),
-            BotLiveWork(profileID: "atlas", sessionID: "two", status: .working, title: "Read logs"),
+            BotLiveWork(profileID: "aster", sessionID: "one", status: .working, title: "Check tests"),
+            BotLiveWork(profileID: "aster", sessionID: "two", status: .working, title: "Read logs"),
             BotLiveWork(
-                profileID: "atlas", sessionID: "one", status: .blocked, title: "Check tests", originSessionID: "sender"),
+                profileID: "aster", sessionID: "one", status: .blocked, title: "Check tests", originSessionID: "sender"),
         ]
-        let simulation = OfficePreviewSimulation(bots: [bot("atlas")], liveWork: work)
-        let atlas = try #require(simulation.agents.first)
-        #expect(atlas.reportedWork.map(\.sessionID) == ["one", "two"])
-        #expect(atlas.reportedWork.first?.originSessionID == "sender")
-        #expect(atlas.reportedWork.map(\.status) == [.blocked, .working])
+        let simulation = OfficePreviewSimulation(bots: [bot("aster")], liveWork: work)
+        let aster = try #require(simulation.agents.first)
+        #expect(aster.reportedWork.map(\.sessionID) == ["one", "two"])
+        #expect(aster.reportedWork.first?.originSessionID == "sender")
+        #expect(aster.reportedWork.map(\.status) == [.blocked, .working])
     }
 
     @MainActor @Test func theDeskGroupsAMixedBotOnlyOnceAndKeepsIdleBotsOutOfWork() {
         let work = [
-            BotLiveWork(profileID: "atlas", sessionID: "one", status: .working),
-            BotLiveWork(profileID: "atlas", sessionID: "two", status: .blocked),
+            BotLiveWork(profileID: "aster", sessionID: "one", status: .working),
+            BotLiveWork(profileID: "aster", sessionID: "two", status: .blocked),
             BotLiveWork(profileID: "nova", sessionID: "other", status: .working),
         ]
-        let simulation = OfficePreviewSimulation(bots: [bot("atlas"), bot("nova"), bot("idle")], liveWork: work)
+        let simulation = OfficePreviewSimulation(bots: [bot("aster"), bot("nova"), bot("idle")], liveWork: work)
         let desk = OfficeDeskWorkGroups(agents: simulation.agents, kanbanCurrent: false)
-        #expect(desk.attention.map(\.id) == ["atlas"])
+        #expect(desk.attention.map(\.id) == ["aster"])
         #expect(desk.working.map(\.id) == ["nova"])
         #expect(desk.board.isEmpty)
     }
@@ -151,10 +151,10 @@ struct OfficeLiveActivityTests {
     private func row(phase: EdgeNotchTask.Phase, detail: String? = nil, current: Bool = true) -> EdgeNotchTask {
         EdgeNotchTask(
             id: "dispatch", title: "Direct request", phase: phase, statusLabel: "Work", detail: detail,
-            updatedAt: nil, isCurrent: false, isStatusCurrent: current, session: nil, profileID: "atlas")
+            updatedAt: nil, isCurrent: false, isStatusCurrent: current, session: nil, profileID: "aster")
     }
 
     private func live(_ rows: [EdgeNotchTask]) -> [BotLiveWork] {
-        rows.compactMap { $0.liveBotWork(scopeProfileID: "atlas", currentSessionID: "chat") }
+        rows.compactMap { $0.liveBotWork(scopeProfileID: "aster", currentSessionID: "chat") }
     }
 }

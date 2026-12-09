@@ -7,7 +7,7 @@ struct DockSkinSpecimen: View {
     let theme: DockThemeID
     /// Sample Bots in states that show each skin's face tone, ring and badges.
     static let faces: [(id: String, mood: BotMood)] = [
-        ("nexus", .idle), ("forge", .tool), ("comms", .approval), ("atlas", .done),
+        ("herm", .idle), ("rook", .tool), ("comms", .approval), ("aster", .done),
     ]
     @Environment(\.colorScheme) private var colorScheme
 
