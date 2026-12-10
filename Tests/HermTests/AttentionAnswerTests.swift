@@ -171,7 +171,8 @@ struct AttentionAnswerTests {
         try #require(scheduled.last).1.perform()
         controller.applyDeliveryQuestions([second])
         #expect(!controller.state.expanded)
-        controller.decisionCollapseCompleted()
+        let host = try #require(controller.panel.contentView?.subviews.first as? EdgeDockHostingView<EdgeNotchView>)
+        host.rootView.onCollapseCompleted()
         #expect(controller.state.expanded)
         #expect(controller.state.glimpseTasks.first?.deliveryQuestion == second)
     }
@@ -203,7 +204,8 @@ struct AttentionAnswerTests {
         #expect(!controller.state.expanded)
         interruptions.end()
         #expect(!controller.state.expanded)
-        controller.decisionCollapseCompleted()
+        let host = try #require(controller.panel.contentView?.subviews.first as? EdgeDockHostingView<EdgeNotchView>)
+        host.rootView.onCollapseCompleted()
         try await waitUntil { controller.state.showingDigest }
         #expect(interruptions.entries.contains { $0.id == notice.id })
         #expect(controller.state.showingDigest)
