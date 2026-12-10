@@ -734,6 +734,12 @@ struct ConversationTranscriptIntegrationTests {
         fixture.model.botActivityBySessionID = ["scroll-integration": [record]]
         fixture.model.botLiveSteps = [record.id: "Original step"]
         try await fixture.settle()
+        // A cold runner can still be mounting rows; take the baseline once evaluations stop changing.
+        for _ in 0..<25 {
+            let before = (fixture.evaluations.messageBodies, fixture.evaluations.activityBodies)
+            try await fixture.settle()
+            if (fixture.evaluations.messageBodies, fixture.evaluations.activityBodies) == before { break }
+        }
         let bodies = fixture.evaluations.messageBodies
         let activity = fixture.evaluations.activityBodies
         #if DEBUG
