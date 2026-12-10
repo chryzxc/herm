@@ -198,10 +198,13 @@ struct AttentionAnswerTests {
         let notice = HermNotice(kind: .information, source: .activity, profileID: nil, sourceID: "fixture", eventID: "event")
         interruptions.remoteDecisions.send(notice)
         try await waitUntil { interruptions.entries.contains { $0.id == notice.id } }
+        #expect(!controller.state.expanded)
         interruptions.end()
+        #expect(!controller.state.expanded)
         controller.decisionCollapseCompleted()
         #expect(interruptions.entries.contains { $0.id == notice.id })
         #expect(controller.state.showingDigest)
+        #expect(!controller.state.glimpseIDs.contains(notice.sourceID))
     }
 
     @Test func deliveryDecisionSurvivesCollapse() throws {
