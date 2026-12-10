@@ -1148,6 +1148,7 @@ extension DockModel {
         if let activityProjection {
             recordAgentActivity(activityProjection.kind, params: params, payload: activityProjection.payload)
             mergeAgentEvent(activityProjection.kind, payload: activityProjection.payload)
+            if Self.isDelegationLifecycleEvent(activityProjection.kind) { refreshDelegationStatus() }
             cacheCurrentAgentState()
             if activityProjection.consumesParentEvent { return }
         }
@@ -1768,6 +1769,7 @@ extension DockModel {
                 ))
             if Self.isDelegationTool(name) {
                 synthesizeSubagent(toolCallID: id, args: argsDict)
+                refreshDelegationStatus()
             }
             recordBotDispatch(toolCallID: id, toolName: name, args: argsDict)
         case "tool.result", "tool_result", "tool.complete", "tool_complete":
@@ -1783,6 +1785,7 @@ extension DockModel {
                 ?? ""
             let result = Self.eventText(payload["result"] ?? payload["output"])
             let diffPreview = Self.diffPreview(from: payload)
+            var completedDelegation = false
             if Self.isVisionUnsupportedError(result) {
                 activeToolCalls.removeAll { $0.name.lowercased().contains("vision") }
             } else if let index = activeToolCallIndex(id) {
@@ -1826,7 +1829,10 @@ extension DockModel {
                     call.args = Self.textArgs(Self.parseArgsDict(payload["args"]))
                 }
                 recordActiveToolCall(call)
-                if wasDelegation { completeSynthesizedSubagent(toolCallID: id, result: result, payload: payload) }
+                if wasDelegation {
+                    completeSynthesizedSubagent(toolCallID: id, result: result, payload: payload)
+                    completedDelegation = true
+                }
                 bindBotDispatch(toolCallID: id, result: result)
             } else if !activeToolCalls.isEmpty, let last = activeToolCalls.lastIndex(where: { !$0.isComplete }) {
                 let wasDelegation = Self.isDelegationTool(activeToolCalls[last].name)
@@ -1848,8 +1854,16 @@ extension DockModel {
                 recordActiveToolCall(call)
                 if wasDelegation {
                     completeSynthesizedSubagent(toolCallID: activeToolCalls[last].id, result: result, payload: payload)
+                    completedDelegation = true
                 }
                 bindBotDispatch(toolCallID: activeToolCalls[last].id, result: result)
+            }
+            // A pane attached mid-turn might receive a result without its matching start.
+            if completedDelegation
+                || ((payload["name"] as? String ?? payload["tool"] as? String ?? payload["tool_name"] as? String)
+                    .map(Self.isDelegationTool) == true)
+            {
+                refreshDelegationStatus()
             }
             if let todos = payload["todos"] as? [[String: Any]], let sessionID {
                 applyTodos(todos, sessionID: sessionID, revision: payload["revision"] as? Int ?? 0)
@@ -1863,12 +1877,9 @@ extension DockModel {
             DebugLog.write("model: unknown event type: \(type) params: \(params.keys.sorted().joined(separator: ", "))")
             break
         }
-        if type == "sessions.changed" || type.hasPrefix("tool.") || type.hasPrefix("subagent.")
-            || type == "message.start" || type == "message.complete"
-        {
-            refreshDelegationStatus()
-            cacheCurrentAgentState()
-        }
+        let turnBoundary = type == "sessions.changed" || type == "message.start" || type == "message.complete"
+        if turnBoundary { refreshDelegationStatus() }
+        if turnBoundary || type.hasPrefix("tool.") || type.hasPrefix("subagent.") { cacheCurrentAgentState() }
     }
 
     func appendTerminalErrorMessage(_ text: String) {

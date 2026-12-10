@@ -98,9 +98,30 @@ struct StreamingPerformanceTests {
             #expect(model.streamingTurnActivity.map(\.id) == ordered)
             #expect(model.streamingTurnActivity.count(where: \.isComplete) == count)
             #expect(model.streamingTurnActivity.last?.result == "result \(count - 1)")
+            #expect(model.delegationRefreshTask == nil)
             model.handleEvent("tool.start", params: ["payload": ["id": ordered[0], "name": "terminal"]])
             #expect(model.streamingTurnActivity.map(\.id) == ordered)
         }
+    }
+
+    @Test func delegationStillRefreshesForToolAliasesAndWorkerBoundaries() {
+        let client = StreamingAttachmentRPCClient()
+        let model = DockModel(initialSessionID: "worker-fixture", loadArchives: false, rpcClient: client)
+        defer { model.shutdown() }
+        model.handleEvent("tool_use", params: ["payload": ["id": "parent", "name": "delegate_task"]])
+        #expect(model.delegationRefreshTask != nil)
+        model.delegationRefreshTask?.cancel()
+        model.delegationRefreshTask = nil
+        model.handleEvent("tool_complete", params: ["payload": ["id": "parent", "result": "Done"]])
+        #expect(model.delegationRefreshTask != nil)
+        model.delegationRefreshTask?.cancel()
+        model.delegationRefreshTask = nil
+        model.handleEvent(
+            "tool.result", params: ["payload": ["id": "unseen-start", "name": "delegate_task", "result": "Done"]])
+        #expect(model.delegationRefreshTask != nil)
+        #expect(DockModel.isDelegationLifecycleEvent("subagent.start"))
+        #expect(DockModel.isDelegationLifecycleEvent("subagent.complete"))
+        #expect(!DockModel.isDelegationLifecycleEvent("subagent.progress"))
     }
 
     @Test func midTurnTextRedirectsAndLandsAsPlainUserMessageBelowStreamedOutput() async throws {

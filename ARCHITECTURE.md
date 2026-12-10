@@ -21,7 +21,9 @@ not publish transcript updates. Each mounted pane keeps its native scroll view
 when its session changes. Row identity and accepted layout remain session-scoped.
 Column focus swaps the header and active-only actions without changing the
 mounted transcript or its composer. Live tool updates update indexed calls in
-arrival order, without replaying the turn log on each event.
+arrival order, without replaying the turn log on each event. Delegation reads
+are driven by delegation tools, worker lifecycle events and turn boundaries,
+with periodic reconciliation for older gateways.
 Bounds changes during landing do not affect reading state.
 Bot activity and live steps are filtered to the selected session before they
 can schedule a transcript snapshot.

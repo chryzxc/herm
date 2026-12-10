@@ -10,25 +10,40 @@ extension DockModel {
         delegationMonitoringTask?.cancel()
         guard sessionID != nil else { return }
         delegationMonitoringTask = Task { @MainActor [weak self] in
-            guard let self else { return }
             while !Task.isCancelled {
-                let hasLiveWorkers = self.activeSubagents.contains {
-                    AgentActivityPresentation.isActiveStatus($0.status)
-                }
-                let interval = Self.delegationPollInterval(
-                    hasLiveWorkers: hasLiveWorkers, working: self.status == .working,
-                    visible: self.presentationDemand.hasVisibleHost)
+                guard let interval = self?.currentDelegationPollInterval else { return }
                 try? await Task.sleep(for: interval)
-                guard !Task.isCancelled, self.sessionID != nil else { return }
+                guard !Task.isCancelled, let self, self.sessionID != nil else { return }
                 self.refreshDelegationStatus()
             }
         }
+    }
+
+    var hasLiveDelegationWorkers: Bool {
+        activeSubagents.contains { AgentActivityPresentation.isActiveStatus($0.status) }
+    }
+
+    private var currentDelegationPollInterval: Duration {
+        Self.delegationPollInterval(
+            hasLiveWorkers: hasLiveDelegationWorkers, working: status == .working,
+            visible: presentationDemand.hasVisibleHost)
     }
 
     static func delegationPollInterval(hasLiveWorkers: Bool, working: Bool, visible: Bool) -> Duration {
         if hasLiveWorkers { return .seconds(3) }
         if working { return .seconds(visible ? 15 : 60) }
         return .seconds(visible ? 60 : 300)
+    }
+
+    static func isDelegationLifecycleEvent(_ type: String) -> Bool {
+        switch type {
+        case "subagent.spawn_requested", "subagent.start",
+            "subagent.complete", "subagent.completed", "subagent.done", "subagent.finished", "subagent.finish",
+            "subagent.error", "subagent.failed", "subagent.fail", "subagent.interrupt", "subagent.interrupted":
+            true
+        default:
+            false
+        }
     }
 
     func refreshDelegationStatus() {
