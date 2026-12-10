@@ -265,6 +265,14 @@ final class SecondaryGatewayWorkspace: Identifiable {
             }
     }
 
+    var railActivitySessions: [HermesSession] {
+        let indexed = indexedSessions.map(presentedSession)
+        let keys = Set(indexed.map(\.scopedID))
+        return indexed + liveSessions.values.filter { !keys.contains($0.scopedID) }
+    }
+
+    var railLiveSessionKeys: Set<ProfileScopedID> { Set(liveSessions.keys) }
+
     private func updateSessionPresentation() {
         fullSessionProjectionCount &+= 1
         let rows = indexedSessions.lazy.filter { !$0.isHidden && !$0.isKanbanWorkerSession }.map(presentedSession)

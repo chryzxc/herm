@@ -370,6 +370,10 @@ extension DockModel {
     var sidebarPresentationChanges: AnyPublisher<Void, Never> {
         Publishers.MergeMany(
             $sessionID.map { _ in () }.eraseToAnyPublisher(),
+            $sessionProfileID.map { _ in () }.eraseToAnyPublisher(),
+            $sessionStorageID.map { _ in () }.eraseToAnyPublisher(),
+            $activeBotProfileID.map { _ in () }.eraseToAnyPublisher(),
+            $kanbanAttributionSessionID.map { _ in () }.eraseToAnyPublisher(),
             $profileScopeID.map { _ in () }.eraseToAnyPublisher(),
             $runtimeConfiguration.map { _ in () }.eraseToAnyPublisher(),
             $status.map { _ in () }.eraseToAnyPublisher(),

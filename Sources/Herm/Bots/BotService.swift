@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 
@@ -808,6 +809,9 @@ final class BotModeModel: ObservableObject {
     let activityPresentation = BotActivityPresentation()
     var activity: BotActivityBoard { activityPresentation.board }
     private var activityProjection = BotActivityBoard.Projection()
+    let railActivityChanges = PassthroughSubject<Void, Never>()
+    private(set) var railActivitySignals = BotActivitySignals()
+    var railLiveSessions: [String: BotLiveSessionStatus] { activityProjection.live }
     private var polledSessionStatuses: [String: BotLiveSessionStatus] = [:]
     @Published private(set) var isRefreshing = false
     private var isPolling = false
@@ -1043,12 +1047,24 @@ final class BotModeModel: ObservableObject {
 
     /// Session events (turn started, finished, waiting on you) land here the
     /// moment Herm sees them, ahead of the next roster poll.
-    func updateActivitySignals(_ signals: BotActivitySignals) {
+    func updateActivitySignals(_ signals: BotActivitySignals, railSessions: [BotSessionSignal]? = nil) {
+        railActivitySignals = BotActivitySignals(
+            sessions: railSessions ?? signals.sessions, attention: signals.attention,
+            scopeProfileID: signals.scopeProfileID)
         activityProjection.replace(signals)
         publishActivity()
     }
 
     func updateActivitySession(_ signal: BotSessionSignal) {
+        let key = ProfileScopedID(
+            profileID: signal.profileID ?? railActivitySignals.scopeProfileID, resourceID: signal.id)
+        if let index = railActivitySignals.sessions.firstIndex(where: {
+            ProfileScopedID(profileID: $0.profileID ?? railActivitySignals.scopeProfileID, resourceID: $0.id) == key
+        }) {
+            railActivitySignals.sessions[index] = signal
+        } else {
+            railActivitySignals.sessions.append(signal)
+        }
         activityProjection.update(signal)
         publishActivity()
     }
@@ -1062,6 +1078,7 @@ final class BotModeModel: ObservableObject {
 
     private func publishActivity() {
         activityPresentation.update(activityProjection.board)
+        railActivityChanges.send()
     }
 
     private func finishProfileResolution() {

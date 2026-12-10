@@ -1236,6 +1236,9 @@ Setup: run `Scripts/setup-simulator-bridge.sh` (plus `brew install facebook/fb/i
 
 ### Bots
 
+The Chats rail badge follows regular conversations. The Bots rail badge follows
+Bot Chats, bot workers, and group rooms; work on both can appear at once.
+
 Recognized bot mentions show their avatar-and-name pill inside your sent message bubble, whether picked from the **@** menu or typed manually. Saved history uses the current bot roster to recognize mentions. Picker selections follow unsent drafts and queued messages. A single resolved bot mention is submitted to that profile’s canonical Bot Chat, including when sent from another bot’s session. Queued mentions retain their recipient and wait their turn. Herm verifies the recipient’s profile and session before sending, and shows its reply in the current conversation. A busy or unconfirmed recipient shows an error. Selected bots accept one text request per message; attachments or multiple recipients keep the draft with an explanation.
 
 [![A Herm group chat with several bots replying](docs/media/bots-demo-poster.webp)](docs/media/bots-demo.mp4)

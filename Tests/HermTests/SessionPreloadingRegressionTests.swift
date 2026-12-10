@@ -10,6 +10,10 @@ private final class PreloadingRegressionRPC: HermesRPCClientProtocol {
     var failScan = false
     var holdTranscript = false
     var pendingTranscript: CheckedContinuation<Void, Never>?
+    var holdScan = false
+    var collision = false
+    var partialScan = false
+    var pendingScan: CheckedContinuation<Void, Never>?
 
     func connect() async throws {}
     func close() {}
@@ -27,13 +31,14 @@ private final class PreloadingRegressionRPC: HermesRPCClientProtocol {
         fetchedPaths.append(path)
         if path.hasPrefix("/api/profiles/sessions/sidebar") {
             if failScan { throw HermesGateway.GatewayError.malformedResponse }
+            if holdScan { await withCheckedContinuation { pendingScan = $0 } }
+            let rows: [[String: Any]] = (partialScan ? [] : [
+                ["id": "shared", "profile": "two", "title": "Other", "pinned": true]
+            ]) + (collision ? [["id": "shared", "profile": "one", "title": "Sibling"]] : [])
+                + [["id": "unknown", "title": "Unknown", "pinned": true]]
             return [
-                "recents": [
-                    "sessions": [
-                        ["id": "shared", "profile": "two", "title": "Other", "pinned": true],
-                        ["id": "unknown", "title": "Unknown", "pinned": true],
-                    ]
-                ]
+                "recents": ["sessions": rows],
+                "errors": partialScan ? [["profile": "two"]] : [],
             ]
         }
         if path.hasPrefix("/api/sessions/") {
@@ -49,6 +54,93 @@ private final class PreloadingRegressionRPC: HermesRPCClientProtocol {
 
 @MainActor
 struct SessionPreloadingRegressionTests {
+    @Test func heldScanPreservesScopedTurnTransitions() async throws {
+        let suite = "SessionPreloadingRegressionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let client = PreloadingRegressionRPC()
+        client.collision = true
+        let model = DockModel(defaults: defaults, rpcClient: client)
+        defer { model.shutdown(); defaults.removePersistentDomain(forName: suite) }
+        for working in [true, false] {
+            client.holdScan = true
+            model.loadAllBotSessions(force: true)
+            for _ in 0..<1000 where client.pendingScan == nil { await Task.yield() }
+            let pending = try #require(client.pendingScan)
+            model.receiveGatewayEvent(
+                working ? "message.start" : "message.complete",
+                params: ["session_id": "shared", "profile": "two"])
+            client.pendingScan = nil
+            client.holdScan = false
+            pending.resume()
+            await model.allBotSessionsTask?.value
+            guard case .ready(let rows) = model.allBotSessionsState else {
+                Issue.record("Expected scanned rows")
+                return
+            }
+            #expect(rows.first(where: { $0.id == "shared" && $0.profileID == "two" })?.isWorking == working)
+            #expect(rows.first(where: { $0.id == "shared" && $0.profileID == "one" })?.isWorking == false)
+            if working {
+                client.partialScan = true
+                model.loadAllBotSessions(force: true)
+                await model.allBotSessionsTask?.value
+                guard case .stale(let partial, _) = model.allBotSessionsState else {
+                    Issue.record("Expected partial scan")
+                    return
+                }
+                #expect(partial.first(where: { $0.profileID == "two" })?.isWorking == true)
+                client.partialScan = false
+            }
+            model.loadAllBotSessions(force: true)
+            await model.allBotSessionsTask?.value
+            guard case .ready(let afterRescan) = model.allBotSessionsState else {
+                Issue.record("Expected rescanned rows")
+                return
+            }
+            #expect(afterRescan.first(where: { $0.id == "shared" && $0.profileID == "two" })?.isWorking == working)
+        }
+        client.partialScan = true
+        client.holdScan = true
+        model.loadAllBotSessions(force: true)
+        for _ in 0..<1000 where client.pendingScan == nil { await Task.yield() }
+        let pending = try #require(client.pendingScan)
+        model.receiveGatewayEvent("message.start", params: ["session_id": "shared", "profile": "two"])
+        client.pendingScan = nil
+        client.holdScan = false
+        pending.resume()
+        await model.allBotSessionsTask?.value
+        guard case .stale(let partial, _) = model.allBotSessionsState else {
+            Issue.record("Expected partial scan")
+            return
+        }
+        #expect(partial.first(where: { $0.profileID == "two" })?.isWorking == true)
+        client.partialScan = false
+        model.loadAllBotSessions(force: true)
+        await model.allBotSessionsTask?.value
+        guard case .ready(let recovered) = model.allBotSessionsState else {
+            Issue.record("Expected recovered scan")
+            return
+        }
+        #expect(recovered.first(where: { $0.profileID == "two" })?.isWorking == true)
+        model.allBotSessionsState = .ready(recovered.filter { $0.profileID != "two" })
+        client.partialScan = true
+        client.holdScan = true
+        model.loadAllBotSessions(force: true)
+        for _ in 0..<1000 where client.pendingScan == nil { await Task.yield() }
+        let missing = try #require(client.pendingScan)
+        model.receiveGatewayEvent("message.start", params: ["session_id": "shared", "profile": "two"])
+        client.pendingScan = nil
+        client.holdScan = false
+        missing.resume()
+        await model.allBotSessionsTask?.value
+        client.partialScan = false
+        model.loadAllBotSessions(force: true)
+        await model.allBotSessionsTask?.value
+        guard case .ready(let discovered) = model.allBotSessionsState else {
+            Issue.record("Expected recovered session")
+            return
+        }
+        #expect(discovered.first(where: { $0.profileID == "two" })?.isWorking == true)
+    }
     @Test func sidebarSwitchCachesTheTailBeforeMarkingItLoading() async throws {
         let suite = "SessionPreloadingRegressionTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

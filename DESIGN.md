@@ -4026,6 +4026,9 @@ switcher's working and done badges follow only the bot's other sessions and
 workers, so main-chat work never appears there. Main chats themselves are
 hidden from Chats Recents, Chats search, and the rail Chats badge; they open
 only from the Bots page.
+The Bots rail badge follows main chats, bot workers, and group rooms; the Chats
+rail badge follows ordinary conversations. Concurrent activity can mark both.
+Session identity is scoped to its owning gateway and profile.
 
 Bot rail hover cards show a compact owning-gateway pill when multiple gateways
 are registered, including when the rail is filtered to one gateway. In All gateways, a small desktop or globe badge beside each avatar identifies

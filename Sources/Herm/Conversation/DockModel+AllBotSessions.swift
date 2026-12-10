@@ -25,17 +25,45 @@ extension DockModel {
                 guard await sessionTranscriptCache.waitForBackgroundReadWindow() else { return }
             }
             do {
-                let generation = sessionLoadGeneration
+                let previous: [HermesSession]
+                switch allBotSessionsState {
+                case .ready(let rows), .stale(let rows, _): previous = rows
+                case .loading, .empty, .unavailable, .failed: previous = []
+                }
+                let previousActivity: [ProfileScopedID: (working: Bool?, unread: Bool?)] = Dictionary(
+                    previous.filter { $0.isWorking || $0.hasUnreadUpdate }.map {
+                        ($0.scopedID, (working: $0.isWorking ? true : nil, unread: $0.hasUnreadUpdate ? true : nil))
+                    }, uniquingKeysWith: { first, _ in first })
+                allBotScanActivity = previousActivity.merging(allBotPendingActivity) { _, pending in pending }
+                defer { allBotScanActivity = nil }
                 let body = try await interruptRPC.allProfileSidebarSessions(limit: Self.allBotSessionsLimit)
                 let response = UncheckedTranscriptValue(value: body)
-                let loaded = try await Task.detached(priority: .utility) {
+                let scanned = try await Task.detached(priority: .utility) {
                     try Self.parseAllBotSessions(response.value)
                 }.value
                 guard !Task.isCancelled, !hasShutDown else { return }
-                allBotSessionsLoadedAt = Date()
                 let incomplete =
                     !(body["errors"] as? [[String: Any]] ?? []).isEmpty
                     || !(body["storage"] as? [String: String] ?? [:]).isEmpty
+                let scannedIDs = Set(scanned.map(\.scopedID))
+                let retained = incomplete ? previous.filter {
+                    let delta = allBotScanActivity?[$0.scopedID]
+                    return !scannedIDs.contains($0.scopedID)
+                        && ((delta?.working ?? $0.isWorking) || (delta?.unread ?? $0.hasUnreadUpdate))
+                } : []
+                let loaded = (scanned + retained).map { row in
+                    guard let delta = allBotScanActivity?[row.scopedID] else { return row }
+                    return HermesSession(
+                        id: row.id, profileID: row.profileID, title: row.title, preview: row.preview,
+                        startedAt: row.startedAt, updatedAt: row.updatedAt, messageCount: row.messageCount,
+                        source: row.source, isHidden: row.isHidden, isWorking: delta.working ?? row.isWorking,
+                        hasUnreadUpdate: delta.unread ?? row.hasUnreadUpdate, isPinned: row.isPinned,
+                        modelName: row.modelName, hasBotChatRoot: row.hasBotChatRoot)
+                }
+                allBotPendingActivity = incomplete
+                    ? (allBotScanActivity ?? [:]).filter { !scannedIDs.contains($0.key) }
+                    : [:]
+                allBotSessionsLoadedAt = Date()
                 let projection: HermesProjectionState<[HermesSession]> =
                     incomplete
                     ? .stale(loaded, safeMessage: "Some profile histories are unavailable.")

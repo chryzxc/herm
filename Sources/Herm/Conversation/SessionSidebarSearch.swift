@@ -22,6 +22,48 @@ struct SessionSidebarBotChats: Equatable, Sendable {
     }
 }
 
+struct BotRailSessionOwnership {
+    let bots: [BotSummary]
+
+    func owner(id: String, profileID: String?, canonical: Bool = false, worker: Bool = false) -> String? {
+        let pointers = bots.filter { $0.chat?.sessionID == id || $0.worker?.sessionID == id }
+        let scoped =
+            profileID.map { profile in
+                pointers.filter {
+                    ($0.chat?.sessionID == id && $0.chat?.profileID == profile)
+                        || ($0.worker?.sessionID == id && $0.id == profile)
+                }
+            } ?? pointers
+        if scoped.count == 1, let bot = scoped.first, !bot.isHidden { return bot.id }
+        if !scoped.isEmpty { return nil }
+        guard canonical || worker, let profileID,
+            let bot = bots.first(where: { $0.id == profileID }), !bot.isHidden
+        else { return nil }
+        return bot.id
+    }
+
+    func owner(_ session: HermesSession, fallbackProfileID: String? = nil) -> String? {
+        guard !session.isHidden else { return nil }
+        return owner(
+            id: session.id, profileID: session.profileID ?? fallbackProfileID,
+            canonical: session.hasBotChatRoot || session.title == BotService.canonicalBotChatTitle,
+            worker: session.isKanbanWorkerSession)
+    }
+
+    func foregroundOwner(ids: [String], profileID: String?, signals: [BotSessionSignal]) -> String? {
+        for id in ids {
+            let row = signals.first { $0.id == id && ($0.profileID == nil || $0.profileID == profileID) }
+            if row?.isHidden == true { continue }
+            if let owner = owner(
+                id: id, profileID: profileID, canonical: row?.isCanonical == true, worker: row?.isWorker == true)
+            {
+                return owner
+            }
+        }
+        return nil
+    }
+}
+
 enum SessionSidebarSearch {
     struct Scope: Equatable, Sendable {
         let mainChatIDs: Set<String>
