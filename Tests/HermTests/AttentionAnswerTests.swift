@@ -195,7 +195,8 @@ struct AttentionAnswerTests {
         controller.applyDeliveryQuestions([question])
         try #require(scheduled.last).1.perform()
         interruptions.start()
-        let notice = HermNotice(kind: .information, source: .activity, profileID: nil, sourceID: "fixture", eventID: "event")
+        let notice = HermNotice(
+            kind: .information, source: .activity, profileID: nil, sourceID: "fixture", eventID: "event")
         interruptions.remoteDecisions.send(notice)
         try await waitUntil { interruptions.entries.contains { $0.id == notice.id } }
         #expect(!controller.state.expanded)

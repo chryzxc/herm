@@ -160,8 +160,9 @@ final class HermInterruptionCoordinator: ObservableObject {
             return false
         }
         guard channel != .record else { return false }
-        let instance = channel == .notch && notice.source == .session
-            && (notice.kind == .approval || notice.kind == .clarification)
+        let instance =
+            channel == .notch && notice.source == .session
+                && (notice.kind == .approval || notice.kind == .clarification)
             ? notice.gatewayInstanceID?.uuidString ?? "" : ""
         let identity = notice.id + "/" + channel.rawValue + "/" + instance
         guard admittedChannels.insert(identity).inserted else { return false }

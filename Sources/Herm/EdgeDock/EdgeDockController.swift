@@ -1601,7 +1601,8 @@ final class EdgeDockController: NSObject {
                 self.state.activity = activity
             }
             if self.state.expanded,
-                self.state.decisionGlimpse != nil || !self.deferredDecisions.isEmpty || !self.deferredAnnouncements.isEmpty
+                self.state.decisionGlimpse != nil || !self.deferredDecisions.isEmpty
+                    || !self.deferredAnnouncements.isEmpty
             {
                 self.decisionCollapsePending = true
             }
@@ -1615,7 +1616,7 @@ final class EdgeDockController: NSObject {
     private func presentDeferredDecision() {
         guard !decisionCollapsePending, !workspacePresented, !dragging, !petDragging,
             !state.composing, !state.isReadingDetail, !state.voiceLive,
-            state.previewInteraction.mode == .passive, (!hovering || state.expanded)
+            state.previewInteraction.mode == .passive, !hovering || state.expanded
         else { return }
         while !deferredDecisions.isEmpty {
             let (notice, decision) = deferredDecisions.removeFirst()
