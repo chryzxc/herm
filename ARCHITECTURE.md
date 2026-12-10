@@ -83,8 +83,10 @@ and streaming message. Views of the same session share in-flight reads and
 one-second results with the same gateway and profile. A paginated one-row tail
 check skips unchanged work. Bounded reconciliation merges stored row identities
 into the local transcript without replacing older pages, changing their cursor,
-or moving a reader to the tail. Failed reads back off to 24 seconds without
-extending the idle deadline. Switching sessions or shutting down cancels the watch.
+or moving a reader to the tail. Tail merge preparation runs off the main actor,
+and applies only if the turn, transcript, and row identities are still current.
+Failed reads back off to 24 seconds without extending the idle deadline.
+Switching sessions or shutting down cancels the watch.
 `ConversationMessageWindow` sets 16-message preparation batches, a 12-message
 initial window, and a 36-row backstop with visible-row protection. The
 coordinator installs at most four prepared rows per layout and yields after each

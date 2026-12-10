@@ -303,59 +303,59 @@ extension DockModel {
                 guard generation == self.sessionResumeGeneration, self.streamingMessageID == watchedMessage,
                     revision == self.messagesRevision, !Task.isCancelled
                 else { continue }
+                let version = self.externalTailVersion
+                let rowIDs = self.transcriptMessageIDsByRowID
+                // The worker only reads value snapshots and carries image references unchanged.
+                let input = UncheckedTranscriptValue(
+                    value: (self.messages, restored, references, self.streamingTurnActivity))
+                let worker = Task.detached(priority: .utility) {
+                    let (messages, restored, references, activity) = input.value
+                    return UncheckedTranscriptValue(
+                        value: ExternalTranscriptTail.prepare(
+                            current: messages, previousRows: rowIDs, restored: restored, references: references,
+                            liveActivity: activity, liveID: watchedMessage))
+                }
+                let prepared = await withTaskCancellationHandler {
+                    await worker.value.value
+                } onCancel: {
+                    worker.cancel()
+                }
+                guard self.applyExternalTail(prepared, ifCurrent: version) else { continue }
                 previousTail = tail
                 lastFullRead = .now
-                let stable = Self.keepingMessageIDs(
-                    restored, previous: self.transcriptMessageIDsByRowID, previousMessages: self.messages)
-                let activityChanged = !ExternalTranscriptTail.sameActivity(
-                    self.streamingTurnActivity, restored.trailingActivity)
-                if tailChanged || activityChanged { lastChange = .now }
-                let merge = ExternalTranscriptTail.merge(
-                    current: self.messages, previousRows: self.transcriptMessageIDsByRowID,
-                    tail: stable.messages, tailRows: stable.rowIDs, liveID: watchedMessage)
-                if let merge {
-                    lastChange = .now
-                    self.applyExternalTail(merge, stableRows: stable.rowIDs, restored: restored, references: references)
-                }
+                if tailChanged || prepared.activityChanged || prepared.merge != nil { lastChange = .now }
                 self.transcriptHistoryCursor = ExternalTranscriptTail.cursor(
                     keeping: self.transcriptHistoryCursor, observing: loaded.cursor)
                 if restored.trailingActivity.isEmpty {
                     guard !loaded.rows.isEmpty else { continue }
-                    let replyPresent =
-                        stable.messages.last.map { last in
-                            last.role == .hermes && last.hasBodyText && self.messages.contains { $0.id == last.id }
-                        } ?? false
-                    self.endExternalTurn(commit: !replyPresent && merge?.inserted.isEmpty != false)
+                    self.endExternalTurn(commit: !prepared.hasStoredReply && prepared.merge?.inserted.isEmpty != false)
                     return
                 }
-                if activityChanged { self.streamingTurnActivity = restored.trailingActivity }
+                if prepared.activityChanged { self.streamingTurnActivity = restored.trailingActivity }
             }
         }
     }
 
+    var externalTailVersion: ExternalTranscriptTail.Version {
+        .init(
+            resume: sessionResumeGeneration, messages: messagesRevision, rowIDs: transcriptRowIDRevision,
+            activity: streamingTurnActivityRevision, reply: streamingMessageBufferRevision, liveID: streamingMessageID)
+    }
+
+    @discardableResult
     func applyExternalTail(
-        _ merge: ExternalTranscriptTail.Merge, stableRows: [Int: UUID], restored: RestoredTranscript,
-        references: [UUID: StoredMessageReference]
-    ) {
-        let renamed = Dictionary(
-            restored.rowIDs.compactMap { row, id in stableRows[row].map { (id, $0) } },
-            uniquingKeysWith: { first, _ in first })
-        let existing = Set(messages.map(\.id))
-        mergeTranscriptRowIDs(stableRows.filter { existing.contains($0.value) || merge.inserted.contains($0.value) })
-        var changedReferences: [UUID: StoredMessageReference] = [:]
-        for (id, reference) in references {
-            let stableID = renamed[id] ?? id
-            guard existing.contains(stableID) || merge.inserted.contains(stableID),
-                storedMessageReferences[stableID] != reference
-            else { continue }
-            changedReferences[stableID] = reference
-        }
-        // A stored page may update many pin and delivery references. Publish the
-        // patch once so every transcript observer sees the whole page together.
-        if !changedReferences.isEmpty {
-            storedMessageReferences.merge(changedReferences) { _, incoming in incoming }
-        }
+        _ prepared: ExternalTranscriptTail.Prepared, ifCurrent version: ExternalTranscriptTail.Version
+    )
+        -> Bool
+    {
+        guard !Task.isCancelled, !hasShutDown, externalTailVersion == version else { return false }
+        guard let merge = prepared.merge else { return true }
+        mergeTranscriptRowIDs(prepared.rowIDs)
+        let changed = prepared.references.filter { storedMessageReferences[$0.key] != $0.value }
+        // Publish one patch so every observer sees the whole page together.
+        if !changed.isEmpty { storedMessageReferences.merge(changed) { _, incoming in incoming } }
         messages = merge.messages
+        return true
     }
 
     static func externalTurnPollDelay(failures: Int, remaining: Duration) -> Duration {
@@ -365,7 +365,7 @@ extension DockModel {
     /// A re-read transcript keeps the IDs its stored rows already had, so
     /// SwiftUI updates rows in place instead of rebuilding and re-measuring
     /// every message on each 3s poll of a running Bot turn.
-    static func keepingMessageIDs(
+    nonisolated static func keepingMessageIDs(
         _ restored: RestoredTranscript, previous: [Int: UUID], previousMessages: [ChatMessage] = []
     ) -> (
         messages: [ChatMessage], rowIDs: [Int: UUID]

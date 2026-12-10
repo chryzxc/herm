@@ -386,7 +386,7 @@ final class DockModel: ObservableObject {
             guard activeCalls.calls != newValue else { return }
             activeCalls = ConversationToolCallLog(newValue)
             if streamingMessageID != nil {
-                for call in newValue where !splitOffCallIDs.contains(call.id) { turnCalls.upsert(call) }
+                for call in newValue where !splitOffCallIDs.contains(call.id) { recordTurnActivity(call) }
             }
             activeCallsDidChange(updateBrowser: true)
         }
@@ -396,7 +396,7 @@ final class DockModel: ObservableObject {
 
     func recordActiveToolCall(_ call: ActiveToolCall) {
         guard activeCalls.upsert(call) else { return }
-        if streamingMessageID != nil, !splitOffCallIDs.contains(call.id) { turnCalls.upsert(call) }
+        if streamingMessageID != nil, !splitOffCallIDs.contains(call.id) { recordTurnActivity(call) }
         activeCallsDidChange(updateBrowser: call.name.hasPrefix("browser_"))
     }
 
@@ -431,10 +431,16 @@ final class DockModel: ObservableObject {
     /// its message.
     var streamingTurnActivity: [ActiveToolCall] {
         get { turnCalls.calls }
-        set { turnCalls = ConversationToolCallLog(newValue) }
+        set {
+            turnCalls = ConversationToolCallLog(newValue)
+            streamingTurnActivityRevision &+= 1
+        }
     }
+    private(set) var streamingTurnActivityRevision: UInt64 = 0
 
-    func recordTurnActivity(_ call: ActiveToolCall) { turnCalls.upsert(call) }
+    func recordTurnActivity(_ call: ActiveToolCall) {
+        if turnCalls.upsert(call) { streamingTurnActivityRevision &+= 1 }
+    }
     /// Calls already committed to an earlier row of a split live turn, so
     /// `activeToolCalls` doesn't re-add them to the new row.
     var splitOffCallIDs: Set<String> = []
@@ -662,7 +668,10 @@ final class DockModel: ObservableObject {
     var isAwaitingClarificationResume = false
     // Keep one append-only buffer. Joining every received chunk during each
     // UI flush made long responses progressively more expensive.
-    var streamingMessageBuffer = ""
+    var streamingMessageBuffer = "" {
+        didSet { streamingMessageBufferRevision &+= 1 }
+    }
+    private(set) var streamingMessageBufferRevision: UInt64 = 0
     var streamingMessagePendingPresentationDelta = ""
     var streamingMessagePublishedSuffix = ""
     var streamingMessageFlushTask: Task<Void, Never>?
@@ -792,7 +801,10 @@ final class DockModel: ObservableObject {
             transcriptPresentationChanges.send()
         }
     }
-    private(set) var transcriptMessageIDsByRowID: [Int: UUID] = [:]
+    private(set) var transcriptMessageIDsByRowID: [Int: UUID] = [:] {
+        didSet { transcriptRowIDRevision &+= 1 }
+    }
+    private(set) var transcriptRowIDRevision: UInt64 = 0
     private var transcriptRowsByMessageID: [UUID: (first: Int, additional: [Int])] = [:]
 
     func replaceTranscriptRowIDs(_ rows: [Int: UUID]) {
