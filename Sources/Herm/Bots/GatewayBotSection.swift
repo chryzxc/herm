@@ -46,17 +46,27 @@ struct GatewayBotSection: View {
     let query: String
     let style: DockThemePalette
     let onOpen: (BotSummary) -> Void
+    var onOpenRoom: (String) -> Void = { _ in }
     let onEditProfile: (BotChatProfileTarget) -> Void
     let onDeleteBot: (BotChatProfileTarget) -> Void
     @Environment(\.dockHostVisible) private var hostVisible
     @State private var isConnected = true
+    @State private var roomRevision = 0
     @Binding var isExpanded: Bool
 
+    private var groups: GroupChatStore { bots.groupChats }
+
     var body: some View {
+        let _ = roomRevision
         let visible = bots.visibleBots
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = { (name: String) in needle.isEmpty || name.localizedCaseInsensitiveContains(needle) }
+        // Rooms ride along so group chats, and folders that hold only rooms, show on every gateway.
         let items = BotChatsOrdering.items(
-            visible.filter { needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle) }, rooms: [])
+            visible.filter { matches($0.name) },
+            rooms: groups.rooms.filter { matches($0.name) }.map {
+                ($0, groups.lastMessages[$0.id]?.date ?? $0.updatedAt)
+            })
         let sections = BotChatsOrdering.sections(
             items, folders: folders.folders, botSections: folders.botSections, isSearching: !needle.isEmpty)
         VStack(spacing: DockSidebarListMetrics.rowSpacing) {
@@ -67,35 +77,47 @@ struct GatewayBotSection: View {
                         .dockFont(.body).foregroundStyle(style.metadataText)
                         .frame(maxWidth: .infinity, alignment: .leading).dockPadding(.horizontal, 12)
                 } else {
-                    ForEach(sections.folders) { folder in
-                        DisclosureGroup(
-                            isExpanded: Binding(
-                                get: { !folder.folder.isCollapsed },
-                                set: { expanded in
-                                    if expanded == folder.folder.isCollapsed {
-                                        folders.toggleCollapsed(folder.folder.id)
-                                    }
-                                })
-                        ) {
-                            ForEach(folder.items) { item in botRow(item) }
-                        } label: {
-                            DockIconLabel(folder.folder.name, icon: .folderSimple)
-                                .dockFont(.navigation).foregroundStyle(style.secondaryText)
+                    // Inset under the header so the gateway's folders and rows read as its contents.
+                    VStack(spacing: DockSidebarListMetrics.rowSpacing) {
+                        ForEach(sections.folders) { folder in
+                            DisclosureGroup(
+                                isExpanded: Binding(
+                                    get: { !folder.folder.isCollapsed },
+                                    set: { expanded in
+                                        if expanded == folder.folder.isCollapsed {
+                                            folders.toggleCollapsed(folder.folder.id)
+                                        }
+                                    })
+                            ) {
+                                ForEach(folder.items) { item in botRow(item) }
+                                if folder.items.isEmpty {
+                                    Text("No chats in this folder")
+                                        .dockFont(.body).foregroundStyle(style.metadataText)
+                                        .frame(maxWidth: .infinity, alignment: .leading).dockPadding(.horizontal, 12)
+                                }
+                            } label: {
+                                DockIconLabel(folder.folder.name, icon: .folderSimple)
+                                    .dockFont(.navigation).foregroundStyle(style.secondaryText)
+                            }
+                            .disclosureGroupStyle(DockDisclosureGroupStyle())
                         }
-                        .disclosureGroupStyle(DockDisclosureGroupStyle())
+                        ForEach(sections.loose) { item in botRow(item) }
                     }
-                    ForEach(sections.loose) { item in botRow(item) }
+                    .dockPadding(.leading, DockSidebarListMetrics.gatewayContentInset)
                 }
             }
         }
         .task(id: hostVisible) {
             guard hostVisible else { return }
             await bots.refreshNow(probeCapability: true, minimumInterval: 10)
+            await groups.refreshRooms()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(10)) } catch { return }
                 await bots.refreshNow(probeCapability: true, minimumInterval: 10)
+                await groups.refreshRooms()
             }
         }
+        .onReceive(groups.sidebarInventoryChanges) { _ in roomRevision &+= 1 }
         .onChange(of: bots.bots, initial: true) { _, roster in folders.sync(roster, model: bots) }
         .onReceive(source.connectionChanges) { isConnected = $0 }
         .task(id: hostVisible && isConnected ? source.profileClient.map(ObjectIdentifier.init) : nil) {
@@ -111,7 +133,11 @@ struct GatewayBotSection: View {
     }
 
     @ViewBuilder private func botRow(_ item: BotChatsItem) -> some View {
-        if case .bot(let bot) = item {
+        if case .room(let room, let date) = item {
+            GroupChatSidebarRow(
+                room: room, store: groups, botMode: bots, style: style, isSelected: false, date: date,
+                onOpen: { onOpenRoom(room.id) }, onOpenRoom: onOpenRoom)
+        } else if case .bot(let bot) = item {
             let menu = BotChatRowMenu(
                 source: source, bot: bot, style: style, onEdit: onEditProfile, onDelete: onDeleteBot,
                 chatActions: { EmptyView() })

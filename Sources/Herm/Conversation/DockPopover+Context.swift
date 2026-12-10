@@ -1035,6 +1035,11 @@ extension DockPopover {
             onOpenPeer: { gateway, bot in
                 gatewayPageSelection = gateway.gatewayID
                 openBotsPage(with: bot)
+            },
+            onOpenPeerRoom: { gateway, roomID in
+                gatewayPageSelection = gateway.gatewayID
+                isCreatingBot = false
+                openGroupRoomID = roomID
             }
         )
     }

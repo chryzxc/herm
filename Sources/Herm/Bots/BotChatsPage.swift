@@ -72,6 +72,7 @@ struct BotChatsPage: View, Equatable {
     var groupPeerGateways: [GatewayBotListSource] = []
     var showsActiveGateway = true
     var onOpenPeer: (GatewayBotListSource, BotSummary) -> Void = { _, _ in }
+    var onOpenPeerRoom: (GatewayBotListSource, String) -> Void = { _, _ in }
     @State private var query = ""
     @State private var collapsedGatewayIDs: Set<String> = []
     @State private var isShowingNewGroupChat = false
@@ -424,18 +425,24 @@ struct BotChatsPage: View, Equatable {
                                 isExpanded: isSearching ? nil : gatewayExpansion(headerGateway.id), style: style)
                         }
                         if isSearching || (headerGateway.map { !collapsedGatewayIDs.contains($0.id) } ?? true) {
-                            if headerGateway != nil, items.isEmpty {
-                                Text(bots.isRefreshing ? "Loading Bots…" : "No bots or group chats to show")
-                                    .dockFont(.body).foregroundStyle(style.metadataText)
-                                    .frame(maxWidth: .infinity, alignment: .leading).dockPadding(.horizontal, 12)
+                            Group {
+                                if headerGateway != nil, items.isEmpty {
+                                    Text(bots.isRefreshing ? "Loading Bots…" : "No bots or group chats to show")
+                                        .dockFont(.body).foregroundStyle(style.metadataText)
+                                        .frame(maxWidth: .infinity, alignment: .leading).dockPadding(.horizontal, 12)
+                                }
+                                activeRoster(sections, selectedRoomID: selectedRoomID)
                             }
-                            activeRoster(sections, selectedRoomID: selectedRoomID)
+                            // Under a gateway header, its folders and rows sit inset as that gateway's contents.
+                            .dockPadding(
+                                .leading, headerGateway == nil ? 0 : DockSidebarListMetrics.gatewayContentInset)
                         }
                     }
                     ForEach(peerGateways) { gateway in
                         GatewayBotSection(
                             source: gateway, bots: gateway.bots, folders: gateway.bots.folders,
                             query: query, style: style, onOpen: { onOpenPeer(gateway, $0) },
+                            onOpenRoom: { onOpenPeerRoom(gateway, $0) },
                             onEditProfile: editProfile, onDeleteBot: { pendingBotDeletion = $0 },
                             isExpanded: gatewayExpansion(gateway.id))
                     }

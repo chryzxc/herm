@@ -3912,7 +3912,10 @@ the menu bare.
 
 Bots shows each enabled gateway's roster in one scrollable list. The active
 gateway and its peers use the same collapsible section header with an icon and
-count. Disclosure follows the gateway when a different bot opens. Search matches
+count. Under a header, the gateway's folders, Other heading and rows sit
+12pt further in, so they read as that section's contents. Every section
+lists its group chats as well as its bots, so a folder holding only rooms is
+never blank, and an empty folder says so. Disclosure follows the gateway when a different bot opens. Search matches
 bots across gateways and keeps results visible even in previously collapsed
 sections. The labeled gateway picker above search shares its selection with
 Sessions. Its menu shows All gateways and the individual gateways, with a check

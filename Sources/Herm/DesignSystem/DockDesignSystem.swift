@@ -80,6 +80,8 @@ enum DockSpacing {
 enum DockSidebarListMetrics {
     /// Space between the list's edge and its rows.
     static let listInset: CGFloat = 6
+    /// Extra lead for a gateway section's folders and rows, so they read as that gateway's contents.
+    static let gatewayContentInset: CGFloat = 12
     /// Breathing room above and below each row's highlight; adjacent rows sit `2 × rowGap` apart.
     static let rowGap: CGFloat = 2
     /// The Recents `List` adds this above and below each row on top of `rowGap`.
