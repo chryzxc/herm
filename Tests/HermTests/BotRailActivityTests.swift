@@ -116,7 +116,7 @@ struct BotRailActivityTests {
             BotActivitySignals(sessions: [ordinary]), railSessions: [ordinary, bot])
         model.updateActivitySession(BotSessionSignal(id: "main", profileID: "pilot", isWorking: true))
         #expect(model.railActivitySignals.sessions.count == 2)
-        #expect(model.railActivitySignals.sessions.allSatisfy(\.isWorking))
+        #expect(model.railActivitySignals.sessions.allSatisfy { $0.isWorking })
         model.updateActivitySession(bot)
         #expect(model.railActivitySignals.sessions.first(where: { $0.profileID == "other" })?.isWorking == true)
         #expect(model.railActivitySignals.sessions.first(where: { $0.profileID == "pilot" })?.isWorking == false)
