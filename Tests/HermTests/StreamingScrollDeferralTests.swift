@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import Testing
@@ -6,6 +7,62 @@ import Testing
 
 @MainActor
 struct StreamingScrollDeferralTests {
+    @Test func threeRichRepliesShareTheScrollingWindowWithoutStallingAnotherWindow() async throws {
+        _ = NSApplication.shared
+        let workspace = NSWindow()
+        let detached = NSWindow()
+        let windows = [workspace, workspace, workspace, detached]
+        let size = ScrollPerformanceFixture(
+            projectCount: 0, sessionCount: 4, messageCount: 0, streamingBytes: 70_000,
+            streamingCadenceMilliseconds: 0)
+        let source = size.idleLongMarkdown
+        let controllers = windows.map { window in
+            let clip = NSClipView(frame: NSRect(x: 0, y: 0, width: 375, height: 600))
+            window.contentView?.addSubview(clip)
+            let controller = ConversationScrollController()
+            controller.clipView = clip
+            return controller
+        }
+        try #require(controllers[2].clipView?.window === workspace)
+        let streams = controllers.map { _ in StreamingText() }
+        let presentations = zip(streams, controllers).map { stream, controller in
+            stream.appendPresentation(source)
+            let presentation = StreamingTextPresentation()
+            presentation.observe(stream, controller: controller)
+            return presentation
+        }
+        defer {
+            for presentation in presentations { presentation.stopObserving() }
+        }
+        var redraws = streams.map { _ in 0 }
+        let observations = presentations.enumerated().map { index, view in
+            view.objectWillChange.sink { redraws[index] += 1 }
+        }
+        controllers[0].userScrollDidMove()
+        for batch in 0..<5 {
+            DockScrollActivity.recordScroll(in: workspace, at: ProcessInfo.processInfo.systemUptime)
+            for (index, stream) in streams.enumerated() {
+                stream.appendPresentation("\n\n- **Batch \(batch)** in pane \(index), `updated`.\n")
+            }
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        #expect(redraws == [0, 0, 0, 5])
+        #expect(presentations[1].snapshot(for: streams[1]).text == source)
+        #expect(presentations[2].snapshot(for: streams[2]).chunks.map(\.text).joined() == source)
+        #expect(presentations[3].snapshot(for: streams[3]).text == streams[3].text)
+        controllers[0].userScrollDidSettle()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while redraws.prefix(3).contains(0), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(redraws == [1, 1, 1, 5])
+        for (view, stream) in zip(presentations, streams) {
+            #expect(view.snapshot(for: stream).text == stream.text)
+            #expect(view.snapshot(for: stream).chunks == stream.chunks)
+        }
+        withExtendedLifetime(observations) {}
+    }
+
     @Test func manualScrollDefersUpdatesAndSettlePresentsTheLatestTextOnce() {
         let streaming = StreamingText()
         streaming.appendPresentation("# Heading\n\nBefore scrolling.")

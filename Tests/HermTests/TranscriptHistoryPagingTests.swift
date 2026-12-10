@@ -319,10 +319,10 @@ struct TranscriptHistoryPagingTests {
 
     @Test func resumeAndRefillsBufferTwoHundredFortyStoredRows() async throws {
         let rpc = PagedTranscriptRPCClient()
-        rpc.storedRows = storedTranscript(turns: 240)
+        rpc.storedRows = storedTranscript(turns: 400)
         let model = DockModel(rpcClient: rpc)
         let loaded = await model.startSessionResume(
-            HermesSession(id: "long", title: "Long", preview: "", startedAt: nil, messageCount: 720, source: "test"),
+            HermesSession(id: "long", title: "Long", preview: "", startedAt: nil, messageCount: 1_200, source: "test"),
             reportFailure: false, reviewUnread: false
         ).value
         try #require(loaded)
@@ -332,14 +332,14 @@ struct TranscriptHistoryPagingTests {
         #expect(resume.params["omit_messages"] as? Bool == true)
         // 240 stored rows are 80 turns and 160 displayed messages.
         #expect(model.messages.count == 160)
-        #expect(model.messages.last?.text == "answer 239")
+        #expect(model.messages.last?.text == "answer 399")
         #expect(model.canLoadEarlierTranscript)
 
         let newestIDs = model.messages.map(\.id)
         model.loadEarlierTranscriptIfAvailable()
         model.loadEarlierTranscriptIfAvailable()
         try await waitUntil { model.messages.count == 320 }
-        #expect(model.messages.first?.text == "question 80")
+        #expect(model.messages.first?.text == "question 240")
         #expect(Array(model.messages.suffix(newestIDs.count).map(\.id)) == newestIDs)
         #expect(model.lastTranscriptPrepend?.count == 160)
         #expect(model.lastTranscriptPrepend?.resultingCount == 320)
@@ -347,14 +347,22 @@ struct TranscriptHistoryPagingTests {
         try await waitUntil { model.canLoadEarlierTranscript }
         model.loadEarlierTranscriptIfAvailable()
         try await waitUntil { model.messages.count == 480 && model.canLoadEarlierTranscript }
+        model.loadEarlierTranscriptIfAvailable()
+        try await waitUntil { model.messages.count == 640 && model.canLoadEarlierTranscript }
+        let retained = model.messages.map(\.id)
+        model.loadEarlierTranscriptIfAvailable()
+        try await waitUntil { model.messages.count == 800 && model.canLoadEarlierTranscript }
+        #expect(Array(model.messages.suffix(retained.count).map(\.id)) == retained)
+        #expect(model.lastTranscriptPrepend?.resultingCount == 800)
+        #expect(model.lastTranscriptPrepend?.removedCount == 0)
         // A full final page cannot know it was the last; one empty read settles it.
         model.loadEarlierTranscriptIfAvailable()
         try await waitUntil { !model.canLoadEarlierTranscript && !model.hasUnloadedTranscript }
         let pages = rpc.fetchedPaths.filter { $0.contains("/messages") }
-        #expect(pages.count == 4)
+        #expect(pages.count == 6)
         #expect(pages.allSatisfy { $0.contains("limit=240&") })
-        #expect(zip(pages, [0, 240, 480, 720]).allSatisfy { $0.contains("offset=\($1)&") })
-        #expect(model.messages.count == 480)
+        #expect(zip(pages, [0, 240, 480, 720, 960, 1_200]).allSatisfy { $0.contains("offset=\($1)&") })
+        #expect(model.messages.count == 800)
         #expect(model.messages.first?.text == "question 0")
         #expect(!model.canLoadEarlierTranscript)
     }

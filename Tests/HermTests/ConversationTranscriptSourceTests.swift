@@ -277,6 +277,7 @@ struct ConversationTranscriptSourceTests {
             model: model, bots: BotModeModel(),
             actions: ConversationMessageActionState(), voice: VoiceOutput(), coordinator: coordinator,
             needsNavigator: false)
+        let evaluations = source.evaluationCount
         for batch in 0..<5 {
             model.streamingTurnActivity.append(
                 ActiveToolCall(
@@ -287,6 +288,7 @@ struct ConversationTranscriptSourceTests {
             try await Task.sleep(for: .milliseconds(20))
         }
         #expect(source.publicationCount == 0)
+        #expect(source.evaluationCount == evaluations)
         #expect(source.snapshot.context.streamingActivity.isEmpty)
         coordinator.jumpToLatest()
         try await Task.sleep(for: .milliseconds(20))
@@ -298,6 +300,46 @@ struct ConversationTranscriptSourceTests {
         try await Task.sleep(for: .milliseconds(20))
         #expect(source.publicationCount == before + 1)
         #expect(source.snapshot.context.streamingActivity[0].isComplete)
+    }
+
+    @Test func liveToolBurstsReuseCompletedRowsAndRefreshWhenTheTurnEnds() async throws {
+        let model = DockModel(initialSessionID: "tool-burst", loadArchives: false)
+        defer { model.shutdown() }
+        let stored = ActiveToolCall(
+            id: "stored-edit", name: "patch", input: "", context: "", startedAt: .distantPast,
+            isComplete: true, diffPreview: "a/stored → b/stored\n-old\n+new")
+        let current = ActiveToolCall(
+            id: "live-edit", name: "patch", input: "", context: "", startedAt: .distantPast,
+            isComplete: true, diffPreview: "a/live → b/live\n-old\n+new")
+        model.messages = (0..<1_200).map { ChatMessage(role: .hermes, text: "Earlier reply \($0)") }
+        model.messages += [
+            ChatMessage(role: .user, text: "Previous request"),
+            ChatMessage(role: .hermes, text: "Previous reply", activity: [stored]),
+            ChatMessage(role: .user, text: "Current request"),
+            ChatMessage(role: .hermes, text: "Current reply", activity: [current]),
+        ]
+        model.streamingMessageID = model.messages.last?.id
+        let source = ConversationTranscriptSource(
+            model: model, bots: BotModeModel(), actions: ConversationMessageActionState(),
+            voice: VoiceOutput(), coordinator: ConversationTranscriptCoordinator(), needsNavigator: false)
+        #expect(source.snapshot.rows.flatMap(\.changes).map(\.path) == ["stored"])
+        let builds = source.rowProjectionCount
+        for index in 0..<10 {
+            var step = current
+            step.result = "Tool progress \(index)"
+            model.streamingTurnActivity = [step]
+            model.activityPresentationRevision &+= 1
+            let deadline = ContinuousClock.now + .seconds(3)
+            while source.snapshot.context.streamingActivity != [step], ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(source.snapshot.context.streamingActivity == [step])
+        }
+        #expect(source.rowProjectionCount == builds)
+        model.streamingMessageID = nil
+        source.refresh()
+        #expect(source.snapshot.rows.flatMap(\.changes).map(\.path) == ["stored", "live"])
+        #expect(source.rowProjectionCount == builds + 1)
     }
 
     @Test func onlyRelevantChangesPublishAndOnlyMountedRowsGetDescriptors() async throws {

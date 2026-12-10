@@ -7,6 +7,7 @@ struct IssueDetailView: View {
     var isInspector = false
     @State private var descriptionExpanded = true
     @Environment(\.dockTitleRow) private var titleRow
+    @Environment(\.dockHostVisible) private var hostVisible
 
     var body: some View {
         Group {
@@ -18,7 +19,10 @@ struct IssueDetailView: View {
                         issueContent(issue)
                     }
                 }
-                .task(id: "\(issue.id):\(center.isRefreshing)") { await center.loadSelectedDetail() }
+                .task(id: hostVisible && !center.isRefreshing ? issue.id : nil) {
+                    guard hostVisible, !center.isRefreshing else { return }
+                    await center.loadSelectedDetail()
+                }
             } else if center.isRefreshing && center.records.isEmpty {
                 detailLoadingPane
             } else {

@@ -1179,6 +1179,7 @@ extension DockModel {
         if let activityProjection {
             recordAgentActivity(activityProjection.kind, params: params, payload: activityProjection.payload)
             mergeAgentEvent(activityProjection.kind, payload: activityProjection.payload)
+            if Self.isDelegationLifecycleEvent(activityProjection.kind) { refreshDelegationStatus() }
             cacheCurrentAgentState()
             if activityProjection.consumesParentEvent { return }
         }
@@ -1773,7 +1774,7 @@ extension DockModel {
             // A retried or duplicated tool.call event must not create a second
             // row with the same identity: ForEach diffing and the expand toggle
             // key on this id, and duplicates crash the activity list.
-            guard !activeToolCalls.contains(where: { $0.id == id }) else { break }
+            guard activeToolCallIndex(id) == nil else { break }
             // Text streamed so far belongs above this call: close the row so
             // the call (and later text) renders below it, in timeline order.
             if streamingMessageID != nil, streamingMessageSessionID == sessionID,
@@ -1781,7 +1782,7 @@ extension DockModel {
             {
                 splitLiveTurn()
             }
-            activeToolCalls.append(
+            recordActiveToolCall(
                 ActiveToolCall(
                     id: id,
                     name: name,
@@ -1799,6 +1800,7 @@ extension DockModel {
                 ))
             if Self.isDelegationTool(name) {
                 synthesizeSubagent(toolCallID: id, args: argsDict)
+                refreshDelegationStatus()
             }
             recordBotDispatch(toolCallID: id, toolName: name, args: argsDict)
         case "tool.result", "tool_result", "tool.complete", "tool_complete":
@@ -1814,9 +1816,10 @@ extension DockModel {
                 ?? ""
             let result = Self.eventText(payload["result"] ?? payload["output"])
             let diffPreview = Self.diffPreview(from: payload)
+            var completedDelegation = false
             if Self.isVisionUnsupportedError(result) {
                 activeToolCalls.removeAll { $0.name.lowercased().contains("vision") }
-            } else if let index = activeToolCalls.firstIndex(where: { $0.id == id }) {
+            } else if let index = activeToolCallIndex(id) {
                 if secondaryGatewaySettings == nil, sharesMacWorkspace, HermesSimulatorPreference.isEnabled(),
                     !activeToolCalls[index].isComplete,
                     params["herm_trace_replayed"] as? Bool != true, eventSessionID == currentSessionID,
@@ -1856,8 +1859,11 @@ extension DockModel {
                 if call.args == nil {
                     call.args = Self.textArgs(Self.parseArgsDict(payload["args"]))
                 }
-                activeToolCalls[index] = call
-                if wasDelegation { completeSynthesizedSubagent(toolCallID: id, result: result, payload: payload) }
+                recordActiveToolCall(call)
+                if wasDelegation {
+                    completeSynthesizedSubagent(toolCallID: id, result: result, payload: payload)
+                    completedDelegation = true
+                }
                 bindBotDispatch(toolCallID: id, result: result)
             } else if !activeToolCalls.isEmpty, let last = activeToolCalls.lastIndex(where: { !$0.isComplete }) {
                 let wasDelegation = Self.isDelegationTool(activeToolCalls[last].name)
@@ -1876,11 +1882,19 @@ extension DockModel {
                 if call.args == nil {
                     call.args = Self.textArgs(Self.parseArgsDict(payload["args"]))
                 }
-                activeToolCalls[last] = call
+                recordActiveToolCall(call)
                 if wasDelegation {
                     completeSynthesizedSubagent(toolCallID: activeToolCalls[last].id, result: result, payload: payload)
+                    completedDelegation = true
                 }
                 bindBotDispatch(toolCallID: activeToolCalls[last].id, result: result)
+            }
+            // A pane attached mid-turn might receive a result without its matching start.
+            if completedDelegation
+                || ((payload["name"] as? String ?? payload["tool"] as? String ?? payload["tool_name"] as? String)
+                    .map(Self.isDelegationTool) == true)
+            {
+                refreshDelegationStatus()
             }
             if let todos = payload["todos"] as? [[String: Any]], let sessionID {
                 applyTodos(todos, sessionID: sessionID, revision: payload["revision"] as? Int ?? 0)
@@ -1894,12 +1908,9 @@ extension DockModel {
             DebugLog.write("model: unknown event type: \(type) params: \(params.keys.sorted().joined(separator: ", "))")
             break
         }
-        if type == "sessions.changed" || type.hasPrefix("tool.") || type.hasPrefix("subagent.")
-            || type == "message.start" || type == "message.complete"
-        {
-            refreshDelegationStatus()
-            cacheCurrentAgentState()
-        }
+        let turnBoundary = type == "sessions.changed" || type == "message.start" || type == "message.complete"
+        if turnBoundary { refreshDelegationStatus() }
+        if turnBoundary || type.hasPrefix("tool.") || type.hasPrefix("subagent.") { cacheCurrentAgentState() }
     }
 
     func appendTerminalErrorMessage(_ text: String) {
@@ -2131,11 +2142,13 @@ extension DockModel {
             // Live text goes to the open thought row only; writing it into the
             // step broke TurnActivityView's equality on every reasoning flush.
             if state.isComplete {
-                streamingTurnActivity[index].result = state.text
+                var call = streamingTurnActivity[index]
+                call.result = state.text
+                recordTurnActivity(call)
                 closeTurnThinking()
             }
         } else if !state.isComplete || !state.text.isEmpty {
-            streamingTurnActivity.append(
+            recordTurnActivity(
                 ActiveToolCall(
                     id: "thinking:\(UUID().uuidString)",
                     name: ActiveToolCall.thinkingName,
@@ -2160,10 +2173,12 @@ extension DockModel {
             !streamingTurnActivity[index].isComplete
         {
             guard isComplete else { return }
-            streamingTurnActivity[index].isComplete = true
-            streamingTurnActivity[index].completedAt = Date()
+            var call = streamingTurnActivity[index]
+            call.isComplete = true
+            call.completedAt = Date()
+            recordTurnActivity(call)
         } else if !isComplete {
-            streamingTurnActivity.append(
+            recordTurnActivity(
                 ActiveToolCall(
                     id: "compaction:\(UUID().uuidString)",
                     name: ActiveToolCall.compactionName,
@@ -2194,24 +2209,11 @@ extension DockModel {
             && !streamingTurnActivity[index].isComplete
         {
             let text = streamingReasoningBuffer.isEmpty ? liveReasoning.text : streamingReasoningBuffer
-            if !text.isEmpty { streamingTurnActivity[index].result = text }
-            streamingTurnActivity[index].isComplete = true
-            streamingTurnActivity[index].completedAt = Date()
-        }
-    }
-
-    static func upsert(_ calls: [ActiveToolCall], into log: inout [ActiveToolCall]) {
-        var indices: [String: Int] = [:]
-        for (index, call) in log.enumerated() where indices[call.id] == nil {
-            indices[call.id] = index
-        }
-        for call in calls {
-            if let index = indices[call.id] {
-                log[index] = call
-            } else {
-                indices[call.id] = log.count
-                log.append(call)
-            }
+            var call = streamingTurnActivity[index]
+            if !text.isEmpty { call.result = text }
+            call.isComplete = true
+            call.completedAt = Date()
+            recordTurnActivity(call)
         }
     }
 
@@ -2383,9 +2385,10 @@ extension DockModel {
         // A few Hermes adapters omit the final tool-result identifier. The
         // response boundary is authoritative, so do not leave those calls
         // displayed as running after the assistant has completed.
-        for index in activeToolCalls.indices where !activeToolCalls[index].isComplete {
-            activeToolCalls[index].isComplete = true
-            activeToolCalls[index].completedAt = Date()
+        for var call in activeToolCalls where !call.isComplete {
+            call.isComplete = true
+            call.completedAt = Date()
+            recordActiveToolCall(call)
         }
         status = .idle
         conversationActivityPhase = .idle

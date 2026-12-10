@@ -49,6 +49,7 @@ final class IssueCenterModel: ObservableObject {
     @Published private(set) var repositories: [GitHubRepositoryReference] = []
     private var generation = UUID()
     private var detailNeedsRefresh = Set<String>()
+    private var detailAttempt: UUID?
     private var stateVersions: [String: UUID] = [:]
     private var conversations: [String: GitHubConversationModel] = [:]
     private var projection: IssueListProjection?
@@ -349,13 +350,18 @@ final class IssueCenterModel: ObservableObject {
         else { return }
         let token = generation
         let stateVersion = stateVersions[issue.id]
+        let attempt = UUID()
+        detailAttempt = attempt
         loadingDetailID = issue.id
         detailErrorMessage = nil
         defer {
-            if token == generation, loadingDetailID == issue.id { loadingDetailID = nil }
+            if token == generation, detailAttempt == attempt {
+                detailAttempt = nil
+                loadingDetailID = nil
+            }
         }
         let detail = await api.detail(issue)
-        guard token == generation, !Task.isCancelled, selectedIssueID == issue.id,
+        guard token == generation, detailAttempt == attempt, !Task.isCancelled, selectedIssueID == issue.id,
             stateVersion == stateVersions[issue.id]
         else { return }
         detailNeedsRefresh.remove(issue.id)

@@ -13,6 +13,15 @@ final class EdgeQuickConversationModel: ObservableObject {
     private var projection: DisposableChatProjection?
     private var statusLink: AnyCancellable?
     private var identityLink: AnyCancellable?
+    private let preservesTabDrafts: Bool
+    private var parkedDrafts: [String: SessionComposerDraft] = [:]
+    private var readyConnectionEpoch: Int?
+    private var warmDeadline: ContinuousClock.Instant?
+    private var warmExpiryTask: Task<Void, Never>?
+
+    init(preservesTabDrafts: Bool = false) {
+        self.preservesTabDrafts = preservesTabDrafts
+    }
 
     var onSessionIdentityChange: ((DockModel) -> Void)?
 
@@ -40,7 +49,7 @@ final class EdgeQuickConversationModel: ObservableObject {
         if projection?.isOwned(by: runtime) == true, destinationKey == destination.sessionKey, let conversation {
             return conversation
         }
-        shutdown()
+        park()
         destinationKey = destination.sessionKey
         let projection = DisposableChatProjection(
             surface: .quick, profileID: destination.profileID, sessionID: destination.sessionID,
@@ -78,16 +87,22 @@ final class EdgeQuickConversationModel: ObservableObject {
     @discardableResult
     func startLoad(_ destination: QuickDestination, runtime: DockModel) -> Task<Bool, Never>? {
         guard runtime.secondaryGatewaySettings?.id == destination.gatewayID, let session = destination.session else {
-            shutdown()
+            park()
             return nil
         }
+        cancelWarmExpiry()
+        warmDeadline = nil
         let model = prepare(destination, runtime: runtime)
         let request = UUID()
         generation = request
         isLoading = true
         loadFailed = false
         model.isRestoringSession = true
+        let epoch = runtime.botSelectionConnectionEpoch
         let resume = model.startSessionResume(session, reportFailure: true)
+        if let parked = parkedDrafts.removeValue(forKey: destination.sessionKey) {
+            model.applyComposerDraft(parked)
+        }
         return Task { [weak self, weak model] in
             let loaded = await withTaskCancellationHandler {
                 await resume.value
@@ -97,6 +112,7 @@ final class EdgeQuickConversationModel: ObservableObject {
             guard let self, let model, generation == request else { return false }
             model.isRestoringSession = false
             loadFailed = !loaded
+            readyConnectionEpoch = loaded ? epoch : nil
             isLoading = false
             if loaded { onSessionIdentityChange?(model) }
             return loaded
@@ -105,15 +121,82 @@ final class EdgeQuickConversationModel: ObservableObject {
 
     func retarget(_ destination: QuickDestination) { destinationKey = destination.sessionKey }
 
+    func canReuse(
+        _ destination: QuickDestination, runtime: DockModel, now: ContinuousClock.Instant = .now
+    ) -> Bool {
+        guard let conversation, projection?.isOwned(by: runtime) == true,
+            destinationKey == destination.sessionKey, conversation.navigationSessionID == destination.sessionID,
+            readyConnectionEpoch == runtime.botSelectionConnectionEpoch, warmDeadline.map({ now < $0 }) != false
+        else { return false }
+        return runtime.isHermesConnected && !isLoading && !paneLoadFailed && conversation.sessionActionsReady
+    }
+
+    func parkWarm() {
+        conversation?.markPopoverHidden()
+        // A bounded grace period avoids retaining long transcripts or serving old
+        // data indefinitely when another client writes without gateway events.
+        let deadline = warmDeadline ?? (.now + .seconds(30))
+        warmDeadline = deadline
+        cancelWarmExpiry()
+        warmExpiryTask = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            self?.park()
+        }
+    }
+
+    func reuseWarm(_ destination: QuickDestination, runtime: DockModel) -> Bool {
+        guard canReuse(destination, runtime: runtime) else { return false }
+        cancelWarmExpiry()
+        return true
+    }
+
+    private func cancelWarmExpiry() {
+        warmExpiryTask?.cancel()
+        warmExpiryTask = nil
+    }
+
+    var canParkWarm: Bool {
+        guard let conversation else { return false }
+        return !isLoading && !paneLoadFailed && conversation.sessionActionsReady
+            && conversation.status == .idle && !conversation.isSending && !conversation.hasQueuedOrRedirectingPrompt
+            && !conversation.hasLiveDelegationWorkers
+            && !conversation.voiceState.isNativeConversationActive && conversation.voiceSessionID == nil
+    }
+
     func markGatewayUnavailable() {
-        shutdown()
+        park()
         gatewayUnavailable = true
         loadFailed = true
     }
 
+    /// Hidden tabs keep their draft, not their full transcript or a second editor.
+    func park() {
+        if preservesTabDrafts, let destinationKey, let snapshot = conversation?.takeComposerDraft() {
+            parkedDrafts[destinationKey] = snapshot
+        }
+        unload()
+    }
+
+    func discardTabDraft(_ destination: QuickDestination) {
+        guard preservesTabDrafts else { return }
+        let key = destination.sessionKey
+        parkedDrafts.removeValue(forKey: key)?.discardAttachments()
+        if key == destinationKey { conversation?.takeComposerDraft()?.discardAttachments() }
+    }
+
     func shutdown() {
+        if preservesTabDrafts { conversation?.takeComposerDraft()?.discardAttachments() }
+        for snapshot in parkedDrafts.values { snapshot.discardAttachments() }
+        parkedDrafts.removeAll()
+        unload()
+    }
+
+    private func unload() {
+        cancelWarmExpiry()
+        warmDeadline = nil
         gatewayUnavailable = false
         generation = UUID()
+        readyConnectionEpoch = nil
         statusLink = nil
         identityLink = nil
         projection?.shutdown(invalidateResume: true)

@@ -19,9 +19,19 @@ activity for unmounted streaming rows; canonical activity remains in `DockModel`
 transaction, navigation generation, and deferred native scroll work. Geometry does
 not publish transcript updates. Each mounted pane keeps its native scroll view
 when its session changes. Row identity and accepted layout remain session-scoped.
+Column focus swaps the header and active-only actions without changing the
+mounted transcript or its composer. Live tool updates update indexed calls in
+arrival order, without replaying the turn log on each event. Delegation reads
+are driven by delegation tools, worker lifecycle events and turn boundaries,
+with periodic reconciliation for older gateways.
+Each pane keeps its open tabs' drafts independently of their live models.
+A parked Chats or Bots layout keeps at most one ready, idle projection warm,
+with reuse limited to the same gateway connection epoch and a 30-second window.
 Bounds changes during landing do not affect reading state.
 Bot activity and live steps are filtered to the selected session before they
 can schedule a transcript snapshot.
+Split-tab badges reuse the sidebar's indexed session and status records. Each
+tab strip receives only changes to the tabs it displays.
 The live Bot status board uses a separate presentation source. Workspaces pass
 its stable reference through the environment, so Bot status changes update the
 badges and faces that read them without publishing through the workspace shell.
@@ -42,6 +52,7 @@ stays valid. New views mount within a short lookahead. Previously mounted
 sections keep a wider retention band so reversing direction reuses them.
 Small movements inside the lookahead reuse the previous mount plan, and
 page readiness assembles cached section frames in bounded main-actor slices.
+History and reply completion share that foreground preparation budget.
 Cursor resets reuse TextKit's visible glyph range until local geometry or text
 changes. The transcript's native reader phase also gates row hit-testing.
 Completed replies reuse their current layout during an active resize
@@ -50,6 +61,8 @@ rows in both directions so the outgoing cache gathers metadata for its 36
 retained messages directly.
 `DockModel` buffers stored transcript history in 240-row pages by default.
 The coordinator requests a refill before its mounted window reaches the oldest loaded rows.
+For large disjoint prepends, the combined array is built off the main actor and
+adopted only if the transcript revision, owner and cursor are still current.
 The first recent-session publication starts a bounded warm-up for two pinned or
 recent chats. The all-profile scan can fill the remaining preview cache. A foreground
 open can join the matching first-page read while it is in flight. New speculative
@@ -66,6 +79,7 @@ boundary. The split supplies exact geometry without measuring the pane's content
 to decide its size. Divider input is coalesced on the owning window's display link.
 The viewport reflows content on a slower shared clock during the gesture and
 commits the exact bounds on release, preserving the transcript's reading anchor.
+Split chats stagger their rich-content reflows on that shared tick grid.
 Session column layout and inspector
 selection observe separately, so changing a tab title does not rebuild the split.
 An externally running turn's history watch belongs to the selected transcript
@@ -73,8 +87,10 @@ and streaming message. Views of the same session share in-flight reads and
 one-second results with the same gateway and profile. A paginated one-row tail
 check skips unchanged work. Bounded reconciliation merges stored row identities
 into the local transcript without replacing older pages, changing their cursor,
-or moving a reader to the tail. Failed reads back off to 24 seconds without
-extending the idle deadline. Switching sessions or shutting down cancels the watch.
+or moving a reader to the tail. Tail merge preparation runs off the main actor,
+and applies only if the turn, transcript, and row identities are still current.
+Failed reads back off to 24 seconds without extending the idle deadline.
+Switching sessions or shutting down cancels the watch.
 `ConversationMessageWindow` sets 16-message preparation batches, a 12-message
 initial window, and a 36-row backstop with visible-row protection. The
 coordinator installs at most four prepared rows per layout and yields after each

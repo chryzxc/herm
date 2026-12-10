@@ -10,9 +10,9 @@ enum EdgeDockLayout {
     /// clear the 18pt shoulder and its top clears the menu bar it hangs over.
     static let islandSideInset: CGFloat = 22
 
-    static func insets(for side: EdgeDockSide, menuBarHeight: CGFloat = 0) -> EdgeInsets {
+    static func insets(for side: EdgeDockSide, topBandHeight: CGFloat = 0) -> EdgeInsets {
         side == .top
-            ? EdgeInsets(top: menuBarHeight + 8, leading: islandSideInset, bottom: 6, trailing: islandSideInset)
+            ? EdgeInsets(top: topBandHeight, leading: islandSideInset, bottom: 6, trailing: islandSideInset)
             : EdgeInsets(
                 top: workspaceVerticalInset, leading: 0,
                 bottom: workspaceVerticalInset, trailing: workspaceHorizontalInset)
@@ -46,9 +46,11 @@ struct EdgeDockPlacement: Equatable {
     var fraction: CGFloat = 0.5
     var screenFrame: NSRect
     var visibleFrame: NSRect
+    var topIslandHeight: CGFloat = 0
 
     var workspaceInsets: EdgeInsets {
-        EdgeDockLayout.insets(for: side, menuBarHeight: screenFrame.maxY - visibleFrame.maxY)
+        // Auto-hiding the menu bar can make the visible frame reach the screen edge.
+        EdgeDockLayout.insets(for: side, topBandHeight: max(topIslandHeight, screenFrame.maxY - visibleFrame.maxY))
     }
 
     func frame(width: CGFloat, height: CGFloat) -> NSRect {

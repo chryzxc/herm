@@ -126,6 +126,25 @@ struct HermesControlTransportTests {
         #expect(client.calls.compactMap { $0.params["profile"] as? String } == profiles.flatMap { [$0, $0] })
     }
 
+    @Test func sidebarWindowsShareMatchingReadsButNeverAcrossAReconnect() async {
+        let client = RecordingRPCClient()
+        client.responses = [
+            ["sessions": [["id": "worker", "session_key": "running", "status": "working"]]],
+            ["sessions": []],
+        ]
+        let rpc = HermesControlRPC(client: client)
+        async let first = rpc.sharedSidebarLiveStatus(for: [.running], profiles: ["work"], connectionEpoch: 1)
+        async let second = rpc.sharedSidebarLiveStatus(for: [.running], profiles: ["work"], connectionEpoch: 1)
+        let (a, b) = await (first, second)
+        #expect(a == b)
+        #expect(a[.running]?.ids == [.init(profileID: "work", resourceID: "running")])
+        #expect(client.calls.count == 1)
+        let afterReconnect = await rpc.sharedSidebarLiveStatus(
+            for: [.running], profiles: ["work"], connectionEpoch: 2)
+        #expect(afterReconnect[.running]?.ids.isEmpty == true)
+        #expect(client.calls.count == 2)
+    }
+
     @Test func sidebarNeedsYouUsesExplicitWaitStatesButOmitsIdleAndRunningSessions() async throws {
         let client = RecordingRPCClient()
         client.responses = [

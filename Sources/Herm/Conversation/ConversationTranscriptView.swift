@@ -15,6 +15,7 @@ struct ConversationTranscriptView: View, Equatable {
     let conversationHermFaceID: String?
     let trailingContentInset: CGFloat
     let latestJumpRequest: Int
+    let handlesLatestJumpRequest: Bool
     @Binding var isShowingMessageSearch: Bool
     @Binding var pinnedMessageJumpID: UUID?
     @Binding var selectedChatImage: ChatImagePreview?
@@ -39,6 +40,7 @@ struct ConversationTranscriptView: View, Equatable {
         selectedChatImage: Binding<ChatImagePreview?>,
         trailingContentInset: CGFloat = 0,
         latestJumpRequest: Int = 0,
+        handlesLatestJumpRequest: Bool = true,
         animatesEmptyState: Bool = true,
         coordinator: @autoclosure @escaping () -> ConversationTranscriptCoordinator =
             ConversationTranscriptCoordinator()
@@ -52,6 +54,7 @@ struct ConversationTranscriptView: View, Equatable {
         self.conversationHermFaceID = conversationHermFaceID
         self.trailingContentInset = trailingContentInset
         self.latestJumpRequest = latestJumpRequest
+        self.handlesLatestJumpRequest = handlesLatestJumpRequest
         self.animatesEmptyState = animatesEmptyState
         self._isShowingMessageSearch = isShowingMessageSearch
         self._pinnedMessageJumpID = pinnedMessageJumpID
@@ -73,6 +76,7 @@ struct ConversationTranscriptView: View, Equatable {
             && lhs.conversationHermFaceID == rhs.conversationHermFaceID
             && lhs.trailingContentInset == rhs.trailingContentInset
             && lhs.latestJumpRequest == rhs.latestJumpRequest
+            && lhs.handlesLatestJumpRequest == rhs.handlesLatestJumpRequest
             && lhs.animatesEmptyState == rhs.animatesEmptyState
             && lhs.searchPresented == rhs.searchPresented && lhs.jumpID == rhs.jumpID
             && lhs.themeRevision == rhs.themeRevision
@@ -206,6 +210,7 @@ struct ConversationTranscriptView: View, Equatable {
                         if coordinator.presentation.isAtBottom { coordinator.jumpToLatest() }
                     }
                     .onChange(of: latestJumpRequest) { _, _ in
+                        guard handlesLatestJumpRequest else { return }
                         coordinator.jumpToLatest(animated: true, reduceMotion: reduceMotion)
                     }
                     ConversationLatestMessageControl(

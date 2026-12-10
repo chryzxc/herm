@@ -41,7 +41,7 @@ final class ExplorerTreeIndex: Sendable {
 /// A view-local cache of the explorer's filtered and disclosed rows.
 @MainActor
 final class ExplorerVisibleTree {
-    struct Result {
+    struct Result: Sendable {
         let entries: [ProjectFileEntry]
         let fileCount: Int
         let firstFile: ProjectFileEntry?
@@ -58,7 +58,16 @@ final class ExplorerVisibleTree {
         if previousIndex === index, previousExpanded == expanded, previousQuery == query, let previousResult {
             return previousResult
         }
+        let result = Self.project(index: index, expanded: expanded, query: query)
         previousIndex = index
+        previousExpanded = expanded
+        previousQuery = query
+        previousResult = result
+        buildCount += 1
+        return result
+    }
+
+    nonisolated static func project(index: ExplorerTreeIndex, expanded: Set<String>, query: String) -> Result {
         let entries = index.entries
         let ancestors = index.ancestors
         let paths = index.paths
@@ -79,13 +88,8 @@ final class ExplorerVisibleTree {
                 matches[i] || (entries[i].isDirectory && directories.contains(entries[i].path)) ? entries[i] : nil
             }
         }
-        let result = Result(
+        return Result(
             entries: visible, fileCount: visible.count { !$0.isDirectory }, firstFile: visible.first { !$0.isDirectory }
         )
-        previousExpanded = expanded
-        previousQuery = query
-        previousResult = result
-        buildCount += 1
-        return result
     }
 }

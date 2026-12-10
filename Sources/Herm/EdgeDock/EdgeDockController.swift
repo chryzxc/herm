@@ -509,7 +509,7 @@ final class EdgeDockController: NSObject {
         if state.notchSize != notch { state.notchSize = notch }
         return EdgeDockPlacement(
             side: state.side, fraction: fraction,
-            screenFrame: screen.frame, visibleFrame: screen.visibleFrame)
+            screenFrame: screen.frame, visibleFrame: screen.visibleFrame, topIslandHeight: notch.height)
     }
 
     func prepareForWorkspace() {

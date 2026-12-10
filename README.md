@@ -481,6 +481,7 @@ theme, including Light/Dark, Monochrome, and E-Ink.
 The desktop workspace card clears the full toolbar in both density settings.
 
 The expanded floating workspace fills the panel vertically without extra top or bottom shell padding.
+When docked at the top, the workspace starts directly below the status strip, which stays visible during startup.
 
 PR lists use green for open work; Issues uses blue status icons with neutral state text.
 Ordinary IDs, branches, and drafts keep neutral ink. PR readiness is colored separately from lifecycle.
@@ -519,7 +520,11 @@ conversation, and inspector. Session rows stay visible while scrolling, and live
 keep their place above the composer. The session title uses the available header space,
 with actions inside the conversation pane; the inspector's tabs extend to the top of its own pane.
 Visible status and loading animations continue during scrolling.
-Older chat pages parse in the background and reuse the navigator's existing rows.
+With several chats open side by side, ongoing replies collect text while you
+scroll and show the latest text when the gesture settles. Other windows keep updating.
+Focusing an open column keeps each chat’s reading position. Open tabs keep their
+unsent drafts when you switch tabs or move between Chats and Bots. Older chat
+pages prepare in the background and reuse the navigator’s existing rows.
 Waiting history continues preparing if you resize the conversation at the edge.
 The session sidebar places **New chat** above Pinned. Navigation distinguishes Chats (speech bubbles), Integrations (puzzle piece),
 Artifacts (stacked files), and Bots (a robot). Chats shows a small

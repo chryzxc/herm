@@ -14,6 +14,14 @@ sleep. For a separate display-link run on an attached screen, set
 `HERM_WORKSPACE_PROFILE_DISPLAY_LINK=1` to record callback gaps and missed
 callback intervals. Attaching a display link adds work to the main run loop.
 
+The split-column regression fixture also checks that moving focus between
+three mounted columns preserves their native clip views and scroll offsets.
+A separate replay test delivers 300 tool starts and results per conversation
+to three models in an interleaved sequence. Neither fixture measures displayed
+frames. For a live comparison, keep three long conversations side by side and
+capture loaded scroll, the history boundary, a focus switch, and divider
+dragging as separate actions. Include tables, code and Bot avatar mentions.
+
 Enable the fixture with `HERM_WORKSPACE_PROFILE=1`. An optional
 `HERM_HISTORY_P95_BUDGET_MS=16.7` makes the run fail when history-reveal work
 exceeds a 60 Hz frame at p95. Use 8.3 for a 120 Hz reference machine. Compare

@@ -32,6 +32,15 @@ struct SessionFilesView: View {
     @State private var error: String?
     @State private var filterText = ""
     @State private var selectedPath: String?
+    private struct FileSearch: Equatable, Sendable {
+        let index: ExplorerTreeIndex
+        let query: String
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.index === rhs.index && lhs.query == rhs.query }
+    }
+
+    @State private var searchResult: (FileSearch, ExplorerVisibleTree.Result)?
+    @State private var submittedSearch: FileSearch?
     @State private var visibleTree = ExplorerVisibleTree()
     @State private var showsGeneratedFiles = false
     @State private var openRequestID = UUID()
@@ -134,6 +143,9 @@ struct SessionFilesView: View {
                             gateway != nil || showsGeneratedFiles
                                 ? "The selected project folder has no readable files."
                                 : "Generated folders are hidden. Use Explorer options to show them.")
+                    } else if let search = largeTreeSearch, searchResult?.0 != search {
+                        DockLoadingIndicator().accessibilityLabel("Searching files")
+                            .dockPadding(12)
                     } else if visibleTreeResult.entries.isEmpty {
                         Text("No files match “\(filterText)”")
                             .dockFont(.body)
@@ -147,6 +159,24 @@ struct SessionFilesView: View {
                 }
                 .dockPadding(.bottom, 8)
             }
+        }
+        .task(id: largeTreeSearch) {
+            guard let search = largeTreeSearch, searchResult?.0 != search else { return }
+            do { try await Task.sleep(for: .milliseconds(70)) } catch { return }
+            let worker = Task.detached(priority: .userInitiated) {
+                ExplorerVisibleTree.project(index: search.index, expanded: [], query: search.query)
+            }
+            let result = await worker.value
+            guard !Task.isCancelled, largeTreeSearch == search else { return }
+            searchResult = (search, result)
+            if submittedSearch == search {
+                submittedSearch = nil
+                if let first = result.firstFile { open(first) }
+            }
+        }
+        .onChange(of: largeTreeSearch) { _, search in
+            if submittedSearch != search { submittedSearch = nil }
+            if search == nil { searchResult = nil }
         }
     }
 
@@ -310,9 +340,15 @@ struct SessionFilesView: View {
                 .textFieldStyle(.plain)
                 .dockFont(.body)
                 .foregroundStyle(Color.dockPrimaryText)
-                .onSubmit { if let first = visibleTreeResult.firstFile { open(first) } }
+                .onSubmit {
+                    if let search = largeTreeSearch, searchResult?.0 != search {
+                        submittedSearch = search
+                    } else if let first = visibleTreeResult.firstFile {
+                        open(first)
+                    }
+                }
             if !filterText.isEmpty {
-                Text("\(visibleTreeResult.fileCount)")
+                Text(isSearchingLargeTree ? "…" : "\(visibleTreeResult.fileCount)")
                     .dockFont(.metadata, weight: .regular, design: .monospaced)
                     .foregroundStyle(Color.dockMetadataText)
                 Button {
@@ -399,8 +435,23 @@ struct SessionFilesView: View {
         filterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    private var largeTreeSearch: FileSearch? {
+        let query = filterQuery
+        guard fileIndex.entries.count >= 1_000, !query.isEmpty else { return nil }
+        return FileSearch(index: fileIndex, query: query)
+    }
+
+    private var isSearchingLargeTree: Bool {
+        guard let search = largeTreeSearch else { return false }
+        return searchResult?.0 != search
+    }
+
     private var visibleTreeResult: ExplorerVisibleTree.Result {
-        visibleTree.resolve(index: fileIndex, expanded: expandedDirectories, query: filterText)
+        if let search = largeTreeSearch {
+            if let result = searchResult, result.0 == search { return result.1 }
+            return .init(entries: [], fileCount: 0, firstFile: nil)
+        }
+        return visibleTree.resolve(index: fileIndex, expanded: expandedDirectories, query: filterText)
     }
 
     /// Folders before files at every level, each group in Finder order.

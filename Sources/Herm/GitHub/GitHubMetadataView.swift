@@ -54,6 +54,7 @@ struct GitHubMetadataView: View {
     @StateObject private var model: GitHubMetadataModel
     @State private var editing: GitHubMetadataSection?
     @Environment(\.openGitHubItem) private var openItem
+    @Environment(\.dockHostVisible) private var hostVisible
     var embedded = false
     let onChanged: () -> Void
     private var style: DockThemePalette { DockThemePalette(theme: DockThemeRuntime.current) }
@@ -161,7 +162,10 @@ struct GitHubMetadataView: View {
         }
         .dockFont(.body).foregroundStyle(Color.dockPrimaryText).tint(Color.dockAccent)
         .modifier(GitHubMetadataSurface(embedded: embedded))
-        .task { await model.refresh() }
+        .task(id: hostVisible) {
+            guard hostVisible, !Task.isCancelled, model.refreshedAt == nil, model.loading.isEmpty else { return }
+            await Task { await model.refresh() }.value
+        }
         .dockSheet(item: $editing) { section in
             GitHubMetadataEditor(model: model, section: section) { onChanged() }
         }

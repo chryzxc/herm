@@ -476,6 +476,37 @@ final class HermesControlRPC {
         return !approvals.isEmpty
     }
 
+    private struct SidebarReadKey: Hashable {
+        let sections: Set<SessionRailSection>
+        let profiles: [String]
+        let connectionEpoch: Int
+    }
+
+    private typealias SidebarStatuses = [SessionRailSection: SessionSidebarLiveStatus]
+    private var sidebarReads: [SidebarReadKey: Task<SidebarStatuses, Never>] = [:]
+    private var recentSidebarReads: [SidebarReadKey: (at: ContinuousClock.Instant, statuses: SidebarStatuses)] = [:]
+
+    /// Separate windows use the same transport. One poll owns their matching snapshot.
+    func sharedSidebarLiveStatus(
+        for sections: Set<SessionRailSection>, profiles: [String], connectionEpoch: Int
+    ) async -> [SessionRailSection: SessionSidebarLiveStatus] {
+        guard !Task.isCancelled else { return [:] }
+        let key = SidebarReadKey(
+            sections: sections, profiles: Array(Set(profiles)).sorted(),
+            connectionEpoch: connectionEpoch)
+        recentSidebarReads = recentSidebarReads.filter { $0.value.at.duration(to: .now) < .seconds(2) }
+        if let recent = recentSidebarReads[key] { return recent.statuses }
+        if let task = sidebarReads[key] { return await task.value }
+        let task = Task(priority: .utility) { await sidebarLiveStatus(for: sections, profiles: key.profiles) }
+        sidebarReads[key] = task
+        let result = await task.value
+        sidebarReads[key] = nil
+        if result.values.allSatisfy({ !$0.isIncomplete }), recentSidebarReads.count < 8 {
+            recentSidebarReads[key] = (.now, result)
+        }
+        return result
+    }
+
     func sidebarLiveStatus(
         for sections: Set<SessionRailSection>, profiles: [String]
     ) async -> [SessionRailSection: SessionSidebarLiveStatus] {

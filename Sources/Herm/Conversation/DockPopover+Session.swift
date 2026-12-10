@@ -945,14 +945,6 @@ extension DockPopover {
         return project.name
     }
 
-    @ViewBuilder
-    func conversation(trailingContentInset: CGFloat, centersWelcome: Bool) -> some View {
-        if speechInput.isRecording {
-            voiceMode.padding(.trailing, trailingContentInset)
-        } else {
-            chatScroll(trailingContentInset: trailingContentInset, centersWelcome: centersWelcome)
-        }
-    }
 }
 
 private struct SessionPickerSnapshotReader<Content: View>: View {

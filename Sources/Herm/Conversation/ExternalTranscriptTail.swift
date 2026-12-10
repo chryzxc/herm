@@ -40,6 +40,52 @@ enum ExternalTranscriptTail {
         let inserted: Set<UUID>
     }
 
+    struct Version: Equatable, Sendable {
+        let resume: Int
+        let messages: UInt64
+        let rowIDs: UInt64
+        let activity: UInt64
+        let reply: UInt64
+        let liveID: UUID?
+    }
+
+    struct Prepared {
+        let merge: Merge?
+        let rowIDs: [Int: UUID]
+        let references: [UUID: StoredMessageReference]
+        let hasStoredReply: Bool
+        let activityChanged: Bool
+    }
+
+    static func prepare(
+        current: [ChatMessage], previousRows: [Int: UUID], restored: RestoredTranscript,
+        references: [UUID: StoredMessageReference], liveActivity: [ActiveToolCall], liveID: UUID
+    ) -> Prepared {
+        let stable = DockModel.keepingMessageIDs(restored, previous: previousRows, previousMessages: current)
+        let merge = Self.merge(
+            current: current, previousRows: previousRows, tail: stable.messages, tailRows: stable.rowIDs, liveID: liveID
+        )
+        let hasStoredReply =
+            stable.messages.last.map { last in
+                restored.trailingActivity.isEmpty && last.role == .hermes && last.hasBodyText
+                    && (merge?.messages ?? current).contains { $0.id == last.id }
+            } ?? false
+        var acceptedRows: [Int: UUID] = [:]
+        var acceptedReferences: [UUID: StoredMessageReference] = [:]
+        if let merge {
+            let known = Set(merge.messages.lazy.map(\.id))
+            for (row, id) in stable.rowIDs where known.contains(id) {
+                acceptedRows[row] = id
+                if let originalID = restored.rowIDs[row], let reference = references[originalID] {
+                    acceptedReferences[id] = reference
+                }
+            }
+        }
+        return Prepared(
+            merge: merge, rowIDs: acceptedRows, references: acceptedReferences, hasStoredReply: hasStoredReply,
+            activityChanged: !sameActivity(liveActivity, restored.trailingActivity))
+    }
+
     /// Ignore timestamps the parser supplies for older tool records that have none.
     static func sameActivity(_ lhs: [ActiveToolCall], _ rhs: [ActiveToolCall]) -> Bool {
         lhs.elementsEqual(rhs) {

@@ -1311,9 +1311,12 @@ Within each provider, the picker and model editor show model names in descending
 
 Floating panels expose chat-list collapse/restore and Switch to window; the side navigation omits Expand panel.
 Side-attached workspaces use 24pt vertical and 12pt trailing clearance; the navigation
-rail owns its leading padding. The top island retains its menu-bar clearance as a reserved status band, not empty black: left of the
-camera, up to three overlapping 22pt faces of the Bots working now (one per Bot, `+N` beyond; each opens its session) and the
-running headline; right of it, attention, finished and quota chips, each shown only when it has a real count. Opening the
+rail owns its leading padding. The top island uses one status band for menu-bar
+and camera clearance, with no extra spacer. It stays visible during startup,
+with actions disabled until the workspace opens. Left of the camera, show up
+to three overlapping 22pt faces of the Bots working now (one per Bot, `+N`
+beyond; each opens its session) and the running headline. To its right, show
+attention, finished and quota chips, each only when it has a real count. Opening the
 workspace from the notch commits the collapsed notch shape first, then grows it with the island spring. The sidebar surface fills the side panel’s outer clearance,
 so decorative gutters do not surround the navigation and conversation list. Navigation destinations scroll on short displays while
 connection and window actions remain reachable. When a desktop chat cannot fit its list,
@@ -4238,6 +4241,11 @@ transcript while it runs. A newer reply does not erase the opening unread marker
 Honor an explicit jump as soon as its target row loads, even while the unread
 search continues. Land on the marker only if the reader has not chosen a different position.
 
+While scrolling a split chat window, keep already-visible live reply text stable
+across its panes and catch up to the latest text when scrolling settles. First
+text, reply completion, and status animations remain visible. Separate windows
+keep receiving live text updates.
+
 With Chats collapsed and the inspector open, pane widths follow window resizing
 without revisiting the workspace root for every minimum-width change.
 Once the split has assigned widths, position its panes from those widths
@@ -4389,9 +4397,13 @@ only that column; clicking a column's inspector toggle (or a sidebar session
 already in it) makes it the active column, so the header moves there. While
 split, the inspector (one at a time, 360pt) sits directly beside the active
 column instead of at the window's trailing edge, and follows the active column
-when it changes. Focusing an already-loaded column keeps both conversations'
-live turns and drafts in their columns. When the columns would drop below 280pt with the inspector
-beside them, it floats over the columns next to the active one instead, so
+when it changes. Focusing an already-loaded column keeps each native transcript
+in place, including its reading position, live turn and draft. Unsent drafts
+and attachments also stay with open tabs when switching tabs or moving between
+Chats and Bots. During a divider drag, rich columns reflow on separate ticks
+and settle at the exact divider position on release. Search and session
+controls follow the focused column. When the columns would drop below 280pt
+with the inspector beside them, it floats over the columns next to the active one instead, so
 columns keep their widths. The leftmost column carries the sidebar toggle and
 history controls when the chat list is hidden. Tab titles truncate with an
 ellipsis rather than collapsing to icons, and the selected tab keeps its title
@@ -6336,6 +6348,10 @@ Pull request descriptions display task-list states, separators, and embedded rem
 ### GitHub workspace navigation
 
 Pull requests, Issues, and Repositories share a compact switcher in the page toolbar. At narrow widths it becomes a labeled menu. The list and detail panes use the recovered workspace width.
+
+The Issue inspector keeps its displayed details while covered by another tab.
+Automatic issue, metadata and discussion reads start only while that surface
+is visible. An already-started metadata or discussion read can finish.
 
 Repository detail Overview aligns commit titles in a fixed SHA column and folds an empty release state into its section header. Activity keeps its title, count, sort, and filters in the same reading column as its rows; the 30-entry cap note sits after the list.
 
