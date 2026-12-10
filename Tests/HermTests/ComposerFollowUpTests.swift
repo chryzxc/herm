@@ -70,13 +70,17 @@ struct ComposerFollowUpTests {
                 .init(role: .hermes, text: "Understood. We can \(evidence)."),
             ]))
         #expect(OnDeviceAssist.cleanFollowUp("\n\(draft) ", evidence: evidence, in: context) == draft)
+        #expect(
+            OnDeviceAssist.cleanFollowUp("Show the `gutter` **now**.", evidence: evidence, in: context)
+                == "Show the gutter now.")
         #expect(OnDeviceAssist.cleanFollowUp(draft, evidence: "", in: context) == nil)
         #expect(OnDeviceAssist.cleanFollowUp(draft, evidence: "explain the entire layout", in: context) == nil)
         #expect(OnDeviceAssist.cleanFollowUp(draft, evidence: "Review the layout", in: context) == nil)
         #expect(OnDeviceAssist.cleanFollowUp(draft, evidence: "show the old and new positions", in: context) == nil)
         for invalid in [
             "", "NO_SUGGESTION", "no_suggestion.", "One\nTwo", "/help", "@bot", "User: Show the gutter.",
-            "\"Show the gutter.\"", "- Show the gutter.", String(repeating: "x", count: 121),
+            "\"Show the gutter.\"", "- Show the gutter.", String(repeating: "x", count: 91),
+            "Should I show the gutter?", "Do you want me to show the gutter?", "I'll show the gutter.",
         ] {
             #expect(OnDeviceAssist.cleanFollowUp(invalid, evidence: evidence, in: context) == nil)
         }

@@ -16,7 +16,9 @@ import os
     private struct FollowUpDraft {
         @Guide(description: "An exact quote from the latest assistant reply showing the work is still open, or empty")
         var evidence: String
-        @Guide(description: "A newly written request naming the next action and its target, up to 12 words, or empty")
+        @Guide(
+            description:
+                "A newly written plain-text request naming the next action and its target, up to 10 words, or empty")
         var draft: String
     }
 #endif
@@ -148,7 +150,11 @@ enum OnDeviceAssist {
                         If the latest reply parks, declines, completes, or blocks the work, leave both fields empty
                         even if an earlier message offered a next step. When unsure, leave both fields empty.
                         Start the draft with a concrete action in the user's language. Do not repeat an earlier request
-                        or copy the assistant's wording. Do not grant permission or make commitments for the user.
+                        or copy the assistant's wording. Write as the user giving an instruction, never as the assistant
+                        asking: do not start with "Should I", "Shall I", "Do you want me" or "Would you like".
+                        If the latest reply asks permission for a step, the draft tells the assistant to do that step.
+                        Keep it short: refer to "the PR", "the commits" or "the test" instead of copying branch names,
+                        paths, commit hashes or code. Plain text only, no markdown.
 
                         Example transcript:
                         User: Review the address form.
@@ -157,6 +163,10 @@ enum OnDeviceAssist {
                         Latest assistant reply: That missing test is the next step.
                         Example evidence: That missing test is the next step.
                         Example draft: Add a keyboard navigation test for the postal code field.
+
+                        Example latest reply: The fix is committed locally. Should I push it and open a PR to main?
+                        Example evidence: Should I push it and open a PR to main?
+                        Example draft: Push the fix and open the PR.
                         """)
                 let transcript = context.messages.dropLast().map { message in
                     "\(message.isUser ? "User" : "Assistant"): \(String(reflecting: message.text))"
@@ -180,9 +190,11 @@ enum OnDeviceAssist {
 
     static func cleanFollowUp(_ text: String, evidence: String, in context: ComposerFollowUp.Context) -> String? {
         let quote = evidence.trimmingCharacters(in: .whitespacesAndNewlines)
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The hint renders as plain text, so inline markdown would show as literal backticks and asterisks.
+        let value = text.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "**", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !quote.isEmpty, context.messages.last?.text.contains(quote) == true,
-            !value.isEmpty, value.count <= 120,
+            !value.isEmpty, value.count <= 90,
             !value.contains(where: \.isNewline)
         else { return nil }
         let normalized = value.lowercased()
@@ -191,7 +203,11 @@ enum OnDeviceAssist {
                 where: normalized.hasPrefix)
         else { return nil }
         let draft = normalizedWords(value)
-        guard !draft.isEmpty,
+        // The draft is the user's turn; an assistant-voiced question is the model echoing the reply.
+        let assistantVoice = [
+            "should i ", "shall i ", "do you want me ", "would you like ", "want me to ", "i ll ", "i will ",
+        ]
+        guard !draft.isEmpty, !assistantVoice.contains(where: { "\(draft) ".hasPrefix($0) }),
             !context.messages.contains(where: {
                 " \(normalizedWords($0.text)) ".contains(" \(draft) ")
             })
@@ -292,7 +308,9 @@ enum OnDeviceAssist {
 
     static func cleanSummary(_ text: String?) -> String? {
         guard let text else { return nil }
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The hint renders as plain text, so inline markdown would show as literal backticks and asterisks.
+        let value = text.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "**", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return nil }
         return value.count > 1000 ? String(value.prefix(999)) + "…" : value
     }
