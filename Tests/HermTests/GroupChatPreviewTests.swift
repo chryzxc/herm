@@ -97,6 +97,29 @@ struct GroupChatPreviewTests {
         #expect(store.completedRooms.contains("r"))
     }
 
+    @Test func disconnectedInFlightStateCannotRestoreRoomStatus() async {
+        let client = PreviewRoomClient()
+        guard let store = await boundStore(client) else { return }
+        client.working = true
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (pause, release) = AsyncStream<Void>.makeStream()
+        client.stateStarted = signal
+        client.statePause = pause
+        let poll = Task { await store.poll("r", retainsHistory: false) }
+        guard await waitForLog(started, continuation: signal) else {
+            Issue.record("State request did not start")
+            release.finish()
+            await poll.value
+            return
+        }
+        store.invalidateConnection()
+        release.yield(())
+        release.finish()
+        await poll.value
+        #expect(store.roomRunStatus["r"] == nil)
+        #expect(!store.completedRooms.contains("r"))
+    }
+
     @Test func oldForegroundStateCannotOverwriteNewerRoomHead() async {
         let client = PreviewRoomClient()
         guard let store = await boundStore(client) else { return }
