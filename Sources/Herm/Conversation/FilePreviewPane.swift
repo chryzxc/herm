@@ -13,7 +13,18 @@ enum FilePreviewKind {
     ]
 
     init?(url: URL) {
-        guard url.isFileURL else { return nil }
+        if !url.isFileURL {
+            if url.absoluteString.hasPrefix("data:image/") {
+                guard url.absoluteString.count <= RichDocument.maximumBytes else { return nil }
+                self = .image
+                return
+            }
+            guard RichResourcePolicy.url(url.absoluteString, image: true) == url,
+                ArtifactService.kind(for: url.path) == .image
+            else { return nil }
+            self = .image
+            return
+        }
         let ext = url.pathExtension.lowercased()
         if Self.markdownExtensions.contains(ext) {
             self = .markdown
@@ -23,6 +34,68 @@ enum FilePreviewKind {
             self = .image
         } else {
             return nil
+        }
+    }
+}
+
+struct FilePreviewZoom {
+    static let minimum = 0.25
+    static let maximum = 4.0
+    private(set) var scale = 1.0
+
+    mutating func increase() { scale = min(Self.maximum, scale * 2) }
+    mutating func decrease() { scale = max(Self.minimum, scale / 2) }
+
+    static func fittedSize(image: CGSize, viewport: CGSize, scale: CGFloat) -> CGSize {
+        guard image.width > 0, image.height > 0 else { return .zero }
+        let fit = min(max(1, viewport.width) / image.width, max(1, viewport.height) / image.height)
+        return CGSize(width: image.width * fit * scale, height: image.height * fit * scale)
+    }
+}
+
+private struct FilePreviewImage: View {
+    let url: URL
+    let scale: CGFloat
+    @State private var image: CGImage?
+    @State private var failed = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollView([.horizontal, .vertical]) {
+                if let image {
+                    let size = FilePreviewZoom.fittedSize(
+                        image: CGSize(width: image.width, height: image.height),
+                        viewport: CGSize(width: geometry.size.width - 32, height: geometry.size.height - 32),
+                        scale: scale)
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .frame(width: size.width, height: size.height)
+                        .dockPadding(16)
+                } else if failed {
+                    VStack {
+                        Text("Image preview unavailable")
+                        if url.scheme == "https" {
+                            Button("Open image in browser") { InAppBrowser.open(url) }
+                                .buttonStyle(.dockLink)
+                        }
+                    }
+                    .foregroundStyle(Color.dockSecondaryText)
+                    .dockPadding(16)
+                }
+            }
+        }
+        .task(id: url) {
+            image = nil
+            failed = false
+            let loaded =
+                if url.isFileURL || url.scheme == "data" {
+                    await AttachmentThumbnailLoader.shared.image(at: url, maximumPixelSize: 2_400)
+                } else {
+                    await AttachmentThumbnailLoader.shared.galleryImage(at: url, loadRequested: true)
+                }
+            guard !Task.isCancelled else { return }
+            image = loaded
+            failed = loaded == nil
         }
     }
 }
@@ -48,6 +121,7 @@ struct FilePreviewPane: View {
     @State private var isLinked = false
     @State private var focus: SpecMapFocus?
     @State private var showsFullScreen = false
+    @State private var zoom = FilePreviewZoom()
     @State private var mapSelection: String?
     /// Titles Hermes changed since they were last seen; cleared per node on selection.
     @State private var updatedTitles: Set<String> = []
@@ -86,7 +160,7 @@ struct FilePreviewPane: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text(url.lastPathComponent)
+            Text(url.scheme == "data" ? "Image" : url.lastPathComponent)
                 .dockFont(.body, weight: .semibold)
                 .foregroundStyle(Color.dockPrimaryText)
                 .lineLimit(1)
@@ -119,7 +193,15 @@ struct FilePreviewPane: View {
                     )
                 }
             }
-            openInMenu
+            if kind == .image {
+                Button("Zoom out") { zoom.decrease() }
+                    .buttonStyle(.dockSecondary)
+                    .disabled(zoom.scale <= FilePreviewZoom.minimum)
+                Button("Zoom in") { zoom.increase() }
+                    .buttonStyle(.dockSecondary)
+                    .disabled(zoom.scale >= FilePreviewZoom.maximum)
+            }
+            if url.isFileURL { openInMenu }
         }
         .dockPadding(.horizontal, 16)
         .frame(height: 48)
@@ -245,7 +327,7 @@ struct FilePreviewPane: View {
     @ViewBuilder
     private var bodyContent: some View {
         if kind == .image {
-            ScrollView { AttachmentThumbnailView(url: url, maximumPixelSize: 2_400).dockPadding(16) }
+            FilePreviewImage(url: url, scale: zoom.scale)
         } else {
             switch content {
             case .text(let text, let truncated):
