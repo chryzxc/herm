@@ -334,7 +334,7 @@ struct EdgeNotchTests {
         let frame = top.frame(width: 400, height: 32)
         #expect(frame.midX == screen.midX)
         #expect(frame.maxY == screen.maxY)
-        #expect(top.workspaceInsets.top == 40)
+        #expect(top.workspaceInsets.top == 32)
         // The top corners away from the camera still dock to the side.
         #expect(
             EdgeDockPlacement.dragged(to: NSPoint(x: 1550, y: 990), screenFrame: screen, visibleFrame: visible).side
@@ -344,6 +344,22 @@ struct EdgeNotchTests {
             EdgeDockPlacement.dragged(
                 to: NSPoint(x: 820, y: 990), screenFrame: screen, visibleFrame: visible, allowsTop: false
             ).side == .right)
+    }
+
+    @Test func floatingWorkspaceUsesOneBandForTheMenuBarOrCameraHousing() {
+        let screen = NSRect(x: 0, y: 0, width: 1_600, height: 1_000)
+        let menuBarVisible = NSRect(x: 0, y: 0, width: 1_600, height: 968)
+        var top = EdgeDockPlacement(side: .top, screenFrame: screen, visibleFrame: menuBarVisible, topIslandHeight: 24)
+        #expect(top.workspaceInsets.top == 32)
+        #expect(top.frame(width: 1_200, height: 720).maxY - top.workspaceInsets.top == menuBarVisible.maxY)
+
+        top.visibleFrame = screen
+        top.topIslandHeight = 38
+        #expect(top.workspaceInsets.top == 38)
+        #expect(top.frame(width: 1_200, height: 720).maxY - top.workspaceInsets.top == 962)
+
+        top.side = .right
+        #expect(top.workspaceInsets.top == EdgeDockLayout.workspaceVerticalInset)
     }
 
     @MainActor @Test func announcementGlimpsesOnlyTheUpdatedRow() {

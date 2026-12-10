@@ -247,7 +247,7 @@ extension DockPopover {
             width: isFullscreen ? nil : min(popupWidth, panelPresentation.compactWidth),
             height: isFullscreen ? nil : panelPresentation.compactHeight
         )
-        .dockPadding(
+        .padding(
             panelPresentation.isEdgeAttached && !usesWindowChrome && !isFullscreen
                 ? panelPresentation.edgeInsets
                 : EdgeInsets()
@@ -265,16 +265,17 @@ extension DockPopover {
             }
         }
         .overlay(alignment: .top) {
-            if !showsStartupScreen, let status = panelPresentation.islandStatus, panelPresentation.edgeSide == .top,
+            if let status = panelPresentation.islandStatus, panelPresentation.edgeSide == .top,
                 panelPresentation.isEdgeAttached, !usesWindowChrome, !isFullscreen
             {
                 EdgeIslandStatusStrip(
                     state: status, control: controlCenter,
-                    height: panelPresentation.edgeInsets.top - 8,
+                    height: panelPresentation.edgeInsets.top,
                     openTask: panelPresentation.openIslandTask,
                     openQuota: { panelPresentation.quotaRequest &+= 1 }
                 )
                 .dockPadding(.horizontal, EdgeDockLayout.islandSideInset + 12)
+                .disabled(showsStartupScreen)
                 .environment(\.colorScheme, .dark)
             }
         }

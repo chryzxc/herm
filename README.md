@@ -479,6 +479,7 @@ theme, including Light/Dark, Monochrome, and E-Ink.
 The desktop workspace card clears the full toolbar in both density settings.
 
 The expanded floating workspace fills the panel vertically without extra top or bottom shell padding.
+When docked at the top, the workspace starts directly below the status strip, which stays visible during startup.
 
 PR lists use green for open work; Issues uses blue status icons with neutral state text.
 Ordinary IDs, branches, and drafts keep neutral ink. PR readiness is colored separately from lifecycle.
