@@ -520,7 +520,8 @@ with actions inside the conversation pane; the inspector's tabs extend to the to
 Visible status and loading animations continue during scrolling.
 With several chats open side by side, ongoing replies collect text while you
 scroll and show the latest text when the gesture settles. Other windows keep updating.
-Focusing an open column keeps each chat’s reading position and draft. Older chat
+Focusing an open column keeps each chat’s reading position. Open tabs keep their
+unsent drafts when you switch tabs or move between Chats and Bots. Older chat
 pages prepare in the background and reuse the navigator’s existing rows.
 Waiting history continues preparing if you resize the conversation at the edge.
 The session sidebar places **New chat** above Pinned. Navigation distinguishes Chats (speech bubbles), Integrations (puzzle piece),

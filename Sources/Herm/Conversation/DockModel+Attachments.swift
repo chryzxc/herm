@@ -174,7 +174,11 @@ extension DockModel {
     }
 
     func cleanupImageAttachment(_ attachment: ImageAttachment?) {
-        guard let attachment, attachment.ownsTemporaryFile else { return }
+        if let attachment { Self.removeOwnedImageFile(attachment) }
+    }
+
+    nonisolated static func removeOwnedImageFile(_ attachment: ImageAttachment) {
+        guard attachment.ownsTemporaryFile else { return }
         try? FileManager.default.removeItem(at: attachment.fileURL)
     }
 }

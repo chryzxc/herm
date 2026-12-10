@@ -24,6 +24,9 @@ mounted transcript or its composer. Live tool updates update indexed calls in
 arrival order, without replaying the turn log on each event. Delegation reads
 are driven by delegation tools, worker lifecycle events and turn boundaries,
 with periodic reconciliation for older gateways.
+Each pane keeps its open tabs' drafts independently of their live models.
+A parked Chats or Bots layout keeps at most one ready, idle projection warm,
+with reuse limited to the same gateway connection epoch and a 30-second window.
 Bounds changes during landing do not affect reading state.
 Bot activity and live steps are filtered to the selected session before they
 can schedule a transcript snapshot.
