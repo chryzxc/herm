@@ -464,6 +464,7 @@ final class GroupChatStore: ObservableObject {
     private var finishedCandidateSeq: [String: Int] = [:]
     private var unreadCountRevision: [String: (seen: Int, latest: Int)] = [:]
     private var roomStateRevision: [String: Int] = [:]
+    private var roomStateHead: [String: Int] = [:]
     /// This gateway's install identity and whether RoomLink peers are usable.
     @Published private(set) var installID: String?
     @Published private(set) var isRoomLinkEnabled = false
@@ -552,6 +553,7 @@ final class GroupChatStore: ObservableObject {
         finishedCandidateSeq = [:]
         unreadCountRevision = [:]
         roomStateRevision = [:]
+        roomStateHead = [:]
         lastMessages = [:]
         approvals = [:]
         retries = [:]
@@ -632,6 +634,16 @@ final class GroupChatStore: ObservableObject {
         }
         // A room first seen here starts read; only later activity marks it unread.
         for room in listed where seenSeq[room.id] == nil { markSeen(room.id, through: room.latestSeq) }
+        for room in listed {
+            if let head = roomStateHead[room.id], head < room.latestSeq {
+                roomRunStatus[room.id] = nil
+                completedRooms.remove(room.id)
+            }
+            if let cached = unreadCountRevision[room.id], cached.latest < room.latestSeq {
+                unreadReplyCounts[room.id] = nil
+                unreadCountRevision[room.id] = nil
+            }
+        }
         if listed != rooms { rooms = listed }
         for room in listed where room.latestSeq != previewSeq[room.id] {
             guard foregroundAtStart[room.id] == roomStateRevision[room.id] else { continue }
@@ -683,6 +695,7 @@ final class GroupChatStore: ObservableObject {
             return
         }
         if working == false, finishedCandidateSeq[room.id] == room.latestSeq { completedRooms.insert(room.id) }
+        roomStateHead[room.id] = room.latestSeq
         recordRoomWorking(working, in: room.id)
 
         guard let seen = seenSeq[room.id], seen < room.latestSeq else {
@@ -766,6 +779,7 @@ final class GroupChatStore: ObservableObject {
         unreadCountRevision = [:]
         finishedCandidateSeq = [:]
         previewSeq = [:]
+        roomStateHead = [:]
     }
 
     /// Sidebar preview: "You: …" or "Rook: …" from the newest message event.
@@ -1035,6 +1049,7 @@ final class GroupChatStore: ObservableObject {
         guard let state else { recordRoomWorking(nil, in: roomID); return }
         let status = state["driver_status"] as? [String: Any]
         guard let working = status?["working"] as? Bool else { recordRoomWorking(nil, in: roomID); return }
+        roomStateHead[roomID] = (state["room"] as? [String: Any])?["latest_seq"] as? Int
         if let latest = (state["room"] as? [String: Any])?["latest_seq"] as? Int,
             latest == previewSeq[roomID], finishedCandidateSeq[roomID] == latest, !working {
             completedRooms.insert(roomID)
