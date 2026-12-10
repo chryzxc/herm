@@ -8,6 +8,75 @@ import Testing
 
 @MainActor
 struct BotServiceTests {
+    @Test func failedRosterRefreshInvalidatesFinishedWithoutAffectingPeerOrNewerEvent() async throws {
+        let result: [String: Any] = [
+            "profiles": [["name": "bot", "chat": ["id": "main"]]], "sessions": [],
+        ]
+        let client = BotFixtureClient(result: result)
+        let peerClient = BotFixtureClient(result: result)
+        let model = BotModeModel()
+        let peer = BotModeModel()
+        model.bind(to: client, capabilityAvailable: true)
+        peer.bind(to: peerClient, capabilityAvailable: true)
+        await model.refreshNow(force: true)
+        await peer.refreshNow(force: true)
+        let chat = try #require(model.bots.first?.chat)
+        model.canonicalChatActivity.record(sessionID: "main", profileID: "bot", state: .finished)
+        peer.canonicalChatActivity.record(sessionID: "main", profileID: "bot", state: .finished)
+        client.failingMethod = "profiles.list"
+        await model.refreshNow(force: true)
+        #expect(model.inventory.availability == .ready)
+        #expect(model.canonicalChatActivity.status(for: chat) == nil)
+        #expect(peer.canonicalChatActivity.status(for: chat) == .finished)
+
+        model.canonicalChatActivity.record(sessionID: "main", profileID: "bot", state: .finished)
+        let (started, startedSignal) = AsyncStream<Void>.makeStream()
+        let (release, releaseSignal) = AsyncStream<Void>.makeStream()
+        client.onProfileRequest = {
+            startedSignal.yield(())
+            for await _ in release { break }
+        }
+        let refresh = Task { await model.refreshNow(force: true) }
+        var iterator = started.makeAsyncIterator()
+        await iterator.next()
+        model.canonicalChatActivity.record(sessionID: "main", profileID: "bot", state: .running)
+        releaseSignal.yield(())
+        await refresh.value
+        startedSignal.finish()
+        releaseSignal.finish()
+        #expect(model.canonicalChatActivity.status(for: chat) == .running)
+        #expect(peer.canonicalChatActivity.status(for: chat) == .finished)
+    }
+
+    @Test func canonicalBotActivityRejectsStalePollAndOtherOwners() {
+        let activity = CanonicalBotChatActivity()
+        let peer = CanonicalBotChatActivity()
+        let chat = BotChatReference(sessionID: "main", profileID: "bot")
+        activity.setChats([chat])
+        peer.setChats([chat])
+        let oldPoll = activity.revision
+        activity.record(sessionID: "worker", profileID: "bot", state: .running)
+        #expect(activity.status(for: chat) == nil)
+        activity.record(sessionID: "main", profileID: "other", state: .running)
+        #expect(activity.status(for: chat) == nil)
+        activity.record(sessionID: "main", profileID: "bot", state: .running)
+        activity.record(sessionID: "main", profileID: "bot", state: .finished)
+        activity.applyPoll(["main": .working], succeeded: true, startedAt: oldPoll)
+        #expect(activity.status(for: chat) == .finished)
+        #expect(peer.status(for: chat) == nil)
+        activity.record(sessionID: "main", profileID: "bot", state: .running)
+        #expect(activity.status(for: chat) == .running)
+        let currentPoll = activity.revision
+        activity.applyPoll([:], succeeded: false, startedAt: currentPoll)
+        #expect(activity.status(for: chat) == nil)
+        activity.record(sessionID: "main", profileID: "bot", state: .running)
+        activity.record(sessionID: "main", profileID: "bot", state: nil)
+        #expect(activity.status(for: chat) == nil)
+        activity.record(sessionID: "main", profileID: "bot", state: .finished)
+        activity.reset()
+        #expect(activity.status(for: chat) == nil)
+    }
+
     @Test func botRosterUsesPlaceholderForMissingMessagePreview() {
         #expect(BotRosterPresentation.chatPreview(nil) == "No message yet")
         #expect(BotRosterPresentation.chatPreview("") == "No message yet")

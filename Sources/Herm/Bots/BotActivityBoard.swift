@@ -187,6 +187,58 @@ struct BotActivityBoard: Equatable, Sendable {
     }
 }
 
+@MainActor @Observable
+final class CanonicalBotChatActivity {
+    enum State { case running, finished }
+    private(set) var revision = 0
+    private(set) var generation = 0
+    private var chats = Set<ProfileScopedID>()
+    private var states: [ProfileScopedID: State] = [:]
+    private var changedAt: [ProfileScopedID: Int] = [:]
+
+    func setChats(_ references: [BotChatReference]) {
+        let next = Set(references.map { ProfileScopedID(profileID: $0.profileID, resourceID: $0.sessionID) })
+        guard next != chats else { return }
+        revision += 1
+        for key in next.subtracting(chats) { changedAt[key] = revision }
+        chats = next
+        states = states.filter { next.contains($0.key) }
+        changedAt = changedAt.filter { next.contains($0.key) }
+    }
+
+    func status(for chat: BotChatReference) -> State? {
+        states[ProfileScopedID(profileID: chat.profileID, resourceID: chat.sessionID)]
+    }
+
+    func record(sessionID: String, profileID: String?, state: State?) {
+        let matches = chats.filter { $0.resourceID == sessionID && (profileID == nil || $0.profileID == profileID) }
+        guard matches.count == 1, let key = matches.first else { return }
+        revision += 1
+        changedAt[key] = revision
+        states[key] = state
+    }
+
+    func applyPoll(_ statuses: [String: BotLiveSessionStatus], succeeded: Bool, startedAt: Int) {
+        for key in chats where (changedAt[key] ?? 0) <= startedAt {
+            guard succeeded else { states[key] = nil; continue }
+            guard chats.filter({ $0.resourceID == key.resourceID }).count == 1 else { states[key] = nil; continue }
+            if let status = statuses[key.resourceID], status != .idle {
+                states[key] = .running
+            } else if states[key] == .running {
+                states[key] = nil
+            }
+        }
+    }
+
+    func reset() {
+        revision += 1
+        generation += 1
+        chats = []
+        states = [:]
+        changedAt = [:]
+    }
+}
+
 /// Bot status changes are independent of roster and workspace layout changes.
 @MainActor @Observable
 final class BotActivityPresentation {

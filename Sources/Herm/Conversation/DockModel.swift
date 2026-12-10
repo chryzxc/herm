@@ -51,7 +51,10 @@ final class DockModel: ObservableObject {
     @Published var status: HermesStatus = .idle
     @Published var isHermesConnected = false {
         didSet {
-            if oldValue != isHermesConnected { botSelectionConnectionEpoch &+= 1 }
+            if oldValue != isHermesConnected {
+                botSelectionConnectionEpoch &+= 1
+                if !isHermesConnected, isBotModeLoaded { botMode.canonicalChatActivity.reset() }
+            }
         }
     }
     private(set) var botSelectionConnectionEpoch = 0

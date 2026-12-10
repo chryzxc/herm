@@ -5,6 +5,82 @@ import Testing
 
 @MainActor
 struct GroupChatPreviewTests {
+    @Test func finishedOutcomeRejectsOutOfOrderAndNewerFailure() {
+        let reply: [String: Any] = [
+            "seq": 2, "event_id": "e2", "created_at": 2.0, "kind": "message.member",
+            "payload": ["member_id": "bot", "text": "reply"],
+        ]
+        let failure: [String: Any] = ["seq": 3, "kind": "turn.failed"]
+        #expect(GroupChatStore.hasVerifiedFinishedOutcome([reply], cursor: 2, latest: 2))
+        #expect(!GroupChatStore.hasVerifiedFinishedOutcome([reply, failure], cursor: 3, latest: 3))
+        #expect(!GroupChatStore.hasVerifiedFinishedOutcome([failure, reply], cursor: 3, latest: 3))
+    }
+
+    @Test func closedRoomTracksRunningAndFinishedWithoutOpening() async {
+        let client = PreviewRoomClient()
+        guard let store = await boundStore(client) else { return }
+        client.working = true
+        await store.refreshRooms()
+        #expect(store.workingRooms.contains("r"))
+        client.working = false
+        await store.refreshRooms()
+        #expect(!store.workingRooms.contains("r"))
+        #expect(!store.completedRooms.contains("r"))
+        client.revision = 2
+        client.previewKind = "message.member"
+        await store.refreshRooms()
+        #expect(store.completedRooms.contains("r"))
+        client.malformedState = true
+        await store.refreshRooms()
+        #expect(store.roomRunStatus["r"] == nil)
+    }
+
+    @Test func unreadCountExcludesBookkeepingAndUserMessages() async {
+        let client = PreviewRoomClient()
+        guard let store = await boundStore(client) else { return }
+        client.revision = 4
+        client.countEvents = [
+            ["seq": 2, "kind": "message.member", "payload": ["member_id": "bot", "text": "reply"]],
+            ["seq": 3, "kind": "turn.started", "payload": ["member_id": "bot"]],
+            ["seq": 4, "kind": "message.user", "payload": ["text": "hello"]],
+        ]
+        await store.refreshRooms()
+        #expect(store.unreadReplyCounts["r"] == 1)
+        let reads = client.countReads
+        await store.refreshRooms()
+        #expect(client.countReads == reads)
+        store.markSeen("r", through: 4)
+        #expect(store.unreadReplyCounts["r"] == nil)
+    }
+
+    @Test func unavailableUnreadHistoryDoesNotPublishACount() async {
+        let client = PreviewRoomClient()
+        guard let store = await boundStore(client) else { return }
+        client.revision = 2
+        client.failCount = true
+        await store.refreshRooms()
+        #expect(store.unreadReplyCounts["r"] == nil)
+    }
+
+    @Test func newerRoomHeadWithholdsFinishedAndCachedCount() async {
+        let client = PreviewRoomClient()
+        guard let store = await boundStore(client) else { return }
+        client.revision = 2
+        client.previewKind = "message.member"
+        client.countEvents = [["seq": 2, "kind": "message.member", "payload": ["member_id": "bot", "text": "reply"]]]
+        await store.refreshRooms()
+        #expect(store.completedRooms.contains("r"))
+        #expect(store.unreadReplyCounts["r"] == 1)
+        client.stateRevision = 3
+        await store.refreshRooms()
+        #expect(!store.completedRooms.contains("r"))
+        #expect(store.unreadReplyCounts["r"] == nil)
+        client.stateRevision = nil
+        client.logRevision = 3
+        await store.refreshRooms()
+        #expect(store.unreadReplyCounts["r"] == nil)
+    }
+
     @Test func failedPreviewRetriesTheSameRevision() async {
         let client = PreviewRoomClient()
         guard let store = await boundStore(client) else { return }
@@ -93,6 +169,14 @@ struct GroupChatPreviewTests {
 private final class PreviewRoomClient: HermesRPCClientProtocol {
     var onEvent: ((String, [String: Any]) -> Void)?
     var revision = 1
+    var stateRevision: Int?
+    var logRevision: Int?
+    var working = false
+    var malformedState = false
+    var failCount = false
+    var countEvents: [[String: Any]] = []
+    private(set) var countReads = 0
+    var previewKind = "message.user"
     var failPreview = false
     var logStarted: AsyncStream<Void>.Continuation?
     var logPause: AsyncStream<Void>?
@@ -105,8 +189,17 @@ private final class PreviewRoomClient: HermesRPCClientProtocol {
         switch method {
         case "groups.capabilities": return ["driver": true]
         case "groups.list": return ["rooms": [["room_id": "r", "latest_seq": revision, "members": []]]]
+        case "groups.state":
+            return malformedState ? [:] : [
+                "driver_status": ["working": working], "room": ["latest_seq": stateRevision ?? revision],
+            ]
         case "groups.log":
             let seq = revision
+            if params["limit"] as? Int == 500 {
+                countReads += 1
+                if failCount { throw HermesGateway.GatewayError.httpRefused(500, "refused") }
+                return ["events": countEvents, "cursor": seq, "latest_seq": logRevision ?? seq, "has_more": false]
+            }
             previewRevisions.append(seq)
             logStarted?.yield(())
             logStarted?.finish()
@@ -119,8 +212,8 @@ private final class PreviewRoomClient: HermesRPCClientProtocol {
             return [
                 "events": [
                     [
-                        "seq": seq, "event_id": "e\(seq)", "kind": "message.user", "created_at": Double(seq),
-                        "payload": ["text": "message \(seq)\nsecond line"],
+                        "seq": seq, "event_id": "e\(seq)", "kind": previewKind, "created_at": Double(seq),
+                        "payload": ["member_id": "bot", "text": "message \(seq)\nsecond line"],
                     ]
                 ],
                 "cursor": seq, "latest_seq": seq, "has_more": false,
