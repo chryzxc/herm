@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.7.0](https://github.com/chryzxc/herm/compare/v0.6.0...v0.7.0) (2026-12-10)
+
+
+### Features
+
+* expand workspace tools and desktop integrations ([#383](https://github.com/chryzxc/herm/issues/383)) ([04fa80d](https://github.com/chryzxc/herm/commit/04fa80d25b4afa4d89f3f05c4435df80058db25e))
+* open desktop plugin panes in the inspector ([#381](https://github.com/chryzxc/herm/issues/381)) ([8cc2c86](https://github.com/chryzxc/herm/commit/8cc2c8636396809fc006ca05287bc4db3962e6ce))
+* refine gateway workspace routing and conversation rendering ([#386](https://github.com/chryzxc/herm/issues/386)) ([633a85e](https://github.com/chryzxc/herm/commit/633a85ed4b821fd46f8d6c4371721abf9f56d076))
+* refine GitHub, Kanban, and simulator workflows ([83773c1](https://github.com/chryzxc/herm/commit/83773c1b17a578bf10ead273d9e0ef37ecce0e11))
+* **tasks:** add task workspace and planning ([#379](https://github.com/chryzxc/herm/issues/379)) ([1c704a2](https://github.com/chryzxc/herm/commit/1c704a21f4906bda203fee3d14621623c63068cf))
+* unify gateway activity and workspace navigation ([#387](https://github.com/chryzxc/herm/issues/387)) ([c8a9a1e](https://github.com/chryzxc/herm/commit/c8a9a1e0b073f3757594018e684b2d08cbb6fb51))
+* work and chat with bots from the office desk ([#390](https://github.com/chryzxc/herm/issues/390)) ([1e504f0](https://github.com/chryzxc/herm/commit/1e504f088dc703329f253f11ade146a65ad51f84))
+
+
+### Bug Fixes
+
+* accept a profile authority's own epoch on attach and resume ([2c502dd](https://github.com/chryzxc/herm/commit/2c502dd8925709a644247b657ae07837fbefab2a))
+* align kanban inspector dependency rows and show status as a pill ([bdfbb3f](https://github.com/chryzxc/herm/commit/bdfbb3f325922a1278de31481100d71744872542))
+* **ci:** find the test executable beside its dsym bundle ([c4f3981](https://github.com/chryzxc/herm/commit/c4f3981702a5d1cd6a5cfea933414f748a9ae039))
+* **ci:** give the stock gateway fixture time to start on cold runners ([c5de84e](https://github.com/chryzxc/herm/commit/c5de84e29b05c9ed95f5c49aa80f0b5f6e335722))
+* **ci:** install the pinned stock gateway from its lockfile ([c95ca75](https://github.com/chryzxc/herm/commit/c95ca753fd7b85b1e4253297386ab7021d8797a9))
+* draft composer follow-ups as the user's instruction, not the assistant's question ([c67a718](https://github.com/chryzxc/herm/commit/c67a7181835189cf6cee7d0612b9f8bf21996281))
+* harden native gateway edits, closes and model switches ([4e02c99](https://github.com/chryzxc/herm/commit/4e02c9922ddaa244591f2f732461b7eef59a9d86))
+* keep markdown bold labels in work activity summaries ([59e41ab](https://github.com/chryzxc/herm/commit/59e41ab97948675d31dc6419d2e35d6737695b47))
+* let gateway fixture peer exit cleanly on socket reset ([64a3507](https://github.com/chryzxc/herm/commit/64a3507da67b08d554498e04b4d6eb1045f5e385))
+* **models:** reverse picker model order ([#380](https://github.com/chryzxc/herm/issues/380)) ([2426dc3](https://github.com/chryzxc/herm/commit/2426dc363e90d1c372e80cb83a3fac07bc39374b))
+* restore main ci after gateway hardening ([d52e9cd](https://github.com/chryzxc/herm/commit/d52e9cdb62c5210508d45860411bc0ca9628a7d7))
+* resume the heartbeat ping continuation once ([ed18350](https://github.com/chryzxc/herm/commit/ed18350fec92c5dacd2b8941cb532453a6e38569))
+* reuse the running local Hermes gateway ([#388](https://github.com/chryzxc/herm/issues/388)) ([cb7362f](https://github.com/chryzxc/herm/commit/cb7362ffad815aaa7b9944af563d8d6a84f0a5b7))
+* reveal the transcript when a later scroll replaces its tail landing ([2b81183](https://github.com/chryzxc/herm/commit/2b81183056c068ba60f85a51338c7f83dde08f35))
+* say why a steer was refused instead of re-queuing silently ([7258881](https://github.com/chryzxc/herm/commit/7258881e11a5a21a5a3f1cd863c26b21d8ae2d4a))
+* send the steer generation to legacy-attached gateways and let warnings be dismissed ([5c69f77](https://github.com/chryzxc/herm/commit/5c69f7712bfd42dc3cb5a2e81ddfbfb865e03ec3))
+* show group chats in every gateway section on bots and inset gateway contents ([fc3df27](https://github.com/chryzxc/herm/commit/fc3df2749dba79c8a3ea204d7432734d5352d6b9))
+
+
+### Performance Improvements
+
+* reduce browser, group chat, and repository overhead ([a023ca1](https://github.com/chryzxc/herm/commit/a023ca110a95e3dd91c57693091d15fd316a601c))
+* skip stale simulator preview frames ([00e5766](https://github.com/chryzxc/herm/commit/00e5766f021e73a51a27b5a939f66db5fc7e6da9))
+
 ## [0.6.0](https://github.com/chryzxc/herm/compare/v0.5.3...v0.6.0) (2026-11-30)
 
 
