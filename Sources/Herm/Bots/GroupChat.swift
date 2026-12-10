@@ -764,8 +764,8 @@ final class GroupChatStore: ObservableObject {
     private func recordRoomWorking(_ working: Bool?, in roomID: String) {
         if working == true { completedRooms.remove(roomID) }
         roomRunStatus[roomID] = working
-        guard let working else { return }
         roomStateRevision[roomID, default: 0] += 1
+        guard let working else { return }
         if working { lastBusyAt[roomID] = .now }
         if working { workingRooms.insert(roomID) } else { workingRooms.remove(roomID) }
     }
@@ -1049,14 +1049,23 @@ final class GroupChatStore: ObservableObject {
         guard let state else { recordRoomWorking(nil, in: roomID); return }
         let status = state["driver_status"] as? [String: Any]
         guard let working = status?["working"] as? Bool else { recordRoomWorking(nil, in: roomID); return }
-        roomStateHead[roomID] = (state["room"] as? [String: Any])?["latest_seq"] as? Int
-        if let latest = (state["room"] as? [String: Any])?["latest_seq"] as? Int,
-            latest == previewSeq[roomID], finishedCandidateSeq[roomID] == latest, !working {
-            completedRooms.insert(roomID)
-        } else {
+        let stateHead = (state["room"] as? [String: Any])?["latest_seq"] as? Int
+        let listedHead = rooms.first(where: { $0.id == roomID })?.latestSeq
+        if stateHead == nil {
             completedRooms.remove(roomID)
+            roomStateHead[roomID] = nil
+            recordRoomWorking(working, in: roomID)
+            roomRunStatus[roomID] = nil
         }
-        recordRoomWorking(working, in: roomID)
+        if let stateHead, listedHead.map({ stateHead >= $0 }) ?? true {
+            roomStateHead[roomID] = stateHead
+            if stateHead == previewSeq[roomID], finishedCandidateSeq[roomID] == stateHead, !working {
+                completedRooms.insert(roomID)
+            } else {
+                completedRooms.remove(roomID)
+            }
+            recordRoomWorking(working, in: roomID)
+        }
         let activity = GroupMemberActivity.list(from: status)
         if memberActivity[roomID] != activity { memberActivity[roomID] = activity }
         let now = Date.now
@@ -1074,7 +1083,8 @@ final class GroupChatStore: ObservableObject {
             if blocked { blockedRooms.insert(roomID) } else { blockedRooms.remove(roomID) }
         }
         if let room = (state["room"] as? [String: Any]).flatMap(GroupRoom.init),
-            let index = rooms.firstIndex(where: { $0.id == roomID }), rooms[index] != room
+            let index = rooms.firstIndex(where: { $0.id == roomID }),
+            room.latestSeq >= rooms[index].latestSeq, rooms[index] != room
         {
             rooms[index] = room
         }

@@ -96,6 +96,53 @@ struct GroupChatPreviewTests {
         #expect(store.completedRooms.contains("r"))
     }
 
+    @Test func oldForegroundStateCannotOverwriteNewerRoomHead() async {
+        let client = PreviewRoomClient()
+        guard let store = await boundStore(client) else { return }
+        client.working = true
+        let (started, didStart) = AsyncStream<Void>.makeStream()
+        let (pause, release) = AsyncStream<Void>.makeStream()
+        client.stateStarted = didStart
+        client.statePause = pause
+        let oldPoll = Task { await store.poll("r", retainsHistory: false) }
+        guard await waitForLog(started, continuation: didStart) else {
+            Issue.record("Foreground state request did not start")
+            release.finish()
+            await oldPoll.value
+            return
+        }
+        client.revision = 2
+        client.working = false
+        client.previewKind = "message.member"
+        await store.refreshRooms()
+        #expect(store.completedRooms.contains("r"))
+        release.yield(())
+        release.finish()
+        await oldPoll.value
+        #expect(store.rooms.first?.latestSeq == 2)
+        #expect(store.roomRunStatus["r"] == false)
+        #expect(store.completedRooms.contains("r"))
+    }
+
+    @Test func missingForegroundHeadDoesNotKeepFinished() async {
+        let client = PreviewRoomClient()
+        guard let store = await boundStore(client) else { return }
+        client.revision = 2
+        client.previewKind = "message.member"
+        await store.refreshRooms()
+        #expect(store.completedRooms.contains("r"))
+        client.missingStateHead = true
+        client.working = true
+        await store.poll("r", retainsHistory: false)
+        #expect(store.roomRunStatus["r"] == nil)
+        #expect(!store.completedRooms.contains("r"))
+        #expect(store.workingRooms.contains("r"))
+        client.working = false
+        await store.poll("r", retainsHistory: false)
+        #expect(!store.workingRooms.contains("r"))
+        #expect(store.roomRunStatus["r"] == nil)
+    }
+
     @Test func failedPreviewRetriesTheSameRevision() async {
         let client = PreviewRoomClient()
         guard let store = await boundStore(client) else { return }
@@ -188,6 +235,7 @@ private final class PreviewRoomClient: HermesRPCClientProtocol {
     var logRevision: Int?
     var working = false
     var malformedState = false
+    var missingStateHead = false
     var failCount = false
     var countEvents: [[String: Any]] = []
     private(set) var countReads = 0
@@ -195,6 +243,8 @@ private final class PreviewRoomClient: HermesRPCClientProtocol {
     var failPreview = false
     var logStarted: AsyncStream<Void>.Continuation?
     var logPause: AsyncStream<Void>?
+    var stateStarted: AsyncStream<Void>.Continuation?
+    var statePause: AsyncStream<Void>?
     private(set) var previewRevisions: [Int] = []
 
     func connect() async throws {}
@@ -205,9 +255,18 @@ private final class PreviewRoomClient: HermesRPCClientProtocol {
         case "groups.capabilities": return ["driver": true]
         case "groups.list": return ["rooms": [["room_id": "r", "latest_seq": revision, "members": []]]]
         case "groups.state":
-            return malformedState ? [:] : [
-                "driver_status": ["working": working], "room": ["latest_seq": stateRevision ?? revision],
+            let result: [String: Any] = malformedState ? [:] : [
+                "driver_status": ["working": working],
+                "room": missingStateHead ? [:] : ["latest_seq": stateRevision ?? revision],
             ]
+            if let statePause {
+                self.statePause = nil
+                stateStarted?.yield(())
+                stateStarted?.finish()
+                stateStarted = nil
+                for await _ in statePause { break }
+            }
+            return result
         case "groups.log":
             let seq = revision
             if params["limit"] as? Int == 500 {
