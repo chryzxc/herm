@@ -229,9 +229,12 @@ struct GroupChatTests {
         let client = RoomClient()
         client.latest = GroupChatStore.historyWindow + 1
         client.logOverrides[0] = ["events": [], "cursor": 0, "latest_seq": client.latest, "has_more": false]
-        let tail: [String: Any] = hasNewerMessage
-            ? ["seq": client.latest, "event_id": "newer", "kind": "message.member",
-               "payload": ["member_id": "bot", "text": "newer"]]
+        let tail: [String: Any] =
+            hasNewerMessage
+            ? [
+                "seq": client.latest, "event_id": "newer", "kind": "message.member",
+                "payload": ["member_id": "bot", "text": "newer"],
+            ]
             : ["seq": client.latest, "event_id": "notice", "kind": "room.renamed", "payload": ["name": "room"]]
         client.logOverrides[1] = [
             "events": [tail], "cursor": client.latest, "latest_seq": client.latest, "has_more": false,
@@ -717,8 +720,12 @@ struct GroupChatTests {
         let id = try #require(client.inFlightSend?["event_id"] as? String)
         client.latest = 3
         client.logOverrides[2] = [
-            "events": [["seq": 3, "event_id": "other", "kind": "message.user",
-                        "payload": ["text": "same text", "thread_id": "topic"]]],
+            "events": [
+                [
+                    "seq": 3, "event_id": "other", "kind": "message.user",
+                    "payload": ["text": "same text", "thread_id": "topic"],
+                ]
+            ],
             "cursor": 3, "latest_seq": 3, "has_more": false,
         ]
         await store.poll("r")
@@ -727,8 +734,12 @@ struct GroupChatTests {
         let replayID = "user:" + SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
         client.latest = 4
         client.logOverrides[3] = [
-            "events": [["seq": 4, "event_id": replayID, "kind": "message.user",
-                        "payload": ["text": "same text", "thread_id": "topic"]]],
+            "events": [
+                [
+                    "seq": 4, "event_id": replayID, "kind": "message.user",
+                    "payload": ["text": "same text", "thread_id": "topic"],
+                ]
+            ],
             "cursor": 4, "latest_seq": 4, "has_more": false,
         ]
         await store.poll("r")
@@ -755,8 +766,12 @@ struct GroupChatTests {
         let id = try #require(client.sent?["event_id"] as? String)
         client.latest = 3
         client.logOverrides[2] = [
-            "events": [["seq": 3, "event_id": id, "kind": "message.user", "created_at": 1.0,
-                        "payload": ["text": "newer"]]],
+            "events": [
+                [
+                    "seq": 3, "event_id": id, "kind": "message.user", "created_at": 1.0,
+                    "payload": ["text": "newer"],
+                ]
+            ],
             "cursor": 3, "latest_seq": 3, "has_more": false,
         ]
         await store.poll("r")
@@ -816,8 +831,12 @@ struct GroupChatTests {
         let id = try #require(client.sent?["event_id"] as? String)
         client.latest = 3
         client.logOverrides[2] = [
-            "events": [["seq": 3, "event_id": id, "kind": "message.user",
-                        "payload": ["text": "", "attachments": [attachment.manifest]]]],
+            "events": [
+                [
+                    "seq": 3, "event_id": id, "kind": "message.user",
+                    "payload": ["text": "", "attachments": [attachment.manifest]],
+                ]
+            ],
             "cursor": 3, "latest_seq": 3, "has_more": false,
         ]
         await store.poll("r")

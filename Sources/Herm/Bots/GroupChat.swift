@@ -841,7 +841,8 @@ final class GroupChatStore: ObservableObject {
         var event = GroupRoomEvent(id: id, seq: 0, kind: .user, text: trimmed, threadID: thread)
         event.attachments = attachments
         let outgoing = GroupOutgoingMessage(
-            event: event, previewDate: max(.now, lastMessages[roomID]?.date.addingTimeInterval(0.000001) ?? .distantPast))
+            event: event,
+            previewDate: max(.now, lastMessages[roomID]?.date.addingTimeInterval(0.000001) ?? .distantPast))
         outgoingMessages[roomID, default: []].append(outgoing)
         publishPreview(roomID)
         guard let client else {
