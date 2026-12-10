@@ -46,11 +46,13 @@ extension DockModel {
                     !(body["errors"] as? [[String: Any]] ?? []).isEmpty
                     || !(body["storage"] as? [String: String] ?? [:]).isEmpty
                 let scannedIDs = Set(scanned.map(\.scopedID))
-                let retained = incomplete ? previous.filter {
-                    let delta = allBotScanActivity?[$0.scopedID]
-                    return !scannedIDs.contains($0.scopedID)
-                        && ((delta?.working ?? $0.isWorking) || (delta?.unread ?? $0.hasUnreadUpdate))
-                } : []
+                let retained =
+                    incomplete
+                    ? previous.filter {
+                        let delta = allBotScanActivity?[$0.scopedID]
+                        return !scannedIDs.contains($0.scopedID)
+                            && ((delta?.working ?? $0.isWorking) || (delta?.unread ?? $0.hasUnreadUpdate))
+                    } : []
                 let loaded = (scanned + retained).map { row in
                     guard let delta = allBotScanActivity?[row.scopedID] else { return row }
                     return HermesSession(
@@ -60,7 +62,8 @@ extension DockModel {
                         hasUnreadUpdate: delta.unread ?? row.hasUnreadUpdate, isPinned: row.isPinned,
                         modelName: row.modelName, hasBotChatRoot: row.hasBotChatRoot)
                 }
-                allBotPendingActivity = incomplete
+                allBotPendingActivity =
+                    incomplete
                     ? (allBotScanActivity ?? [:]).filter { !scannedIDs.contains($0.key) }
                     : [:]
                 allBotSessionsLoadedAt = Date()

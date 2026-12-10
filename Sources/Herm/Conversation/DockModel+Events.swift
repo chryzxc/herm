@@ -989,9 +989,10 @@ extension DockModel {
         case .ready(let rows), .stale(let rows, _): scanned = rows
         case .loading, .empty, .unavailable, .failed: scanned = []
         }
-        var profiles = Set((sessions + pinnedSessions + scanned).filter { $0.id == sessionID }.map {
-            $0.profileID ?? profileScopeID ?? "default"
-        })
+        var profiles = Set(
+            (sessions + pinnedSessions + scanned).filter { $0.id == sessionID }.map {
+                $0.profileID ?? profileScopeID ?? "default"
+            })
         if let owner = quickSessionOwners[sessionID]?.profileID { profiles.insert(owner) }
         for key in allBotPendingActivity.keys where key.resourceID == sessionID {
             if let profile = key.profileID { profiles.insert(profile) }

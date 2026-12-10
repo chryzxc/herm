@@ -32,9 +32,12 @@ private final class PreloadingRegressionRPC: HermesRPCClientProtocol {
         if path.hasPrefix("/api/profiles/sessions/sidebar") {
             if failScan { throw HermesGateway.GatewayError.malformedResponse }
             if holdScan { await withCheckedContinuation { pendingScan = $0 } }
-            let rows: [[String: Any]] = (partialScan ? [] : [
-                ["id": "shared", "profile": "two", "title": "Other", "pinned": true]
-            ]) + (collision ? [["id": "shared", "profile": "one", "title": "Sibling"]] : [])
+            let rows: [[String: Any]] =
+                (partialScan
+                    ? []
+                    : [
+                        ["id": "shared", "profile": "two", "title": "Other", "pinned": true]
+                    ]) + (collision ? [["id": "shared", "profile": "one", "title": "Sibling"]] : [])
                 + [["id": "unknown", "title": "Unknown", "pinned": true]]
             return [
                 "recents": ["sessions": rows],
@@ -60,7 +63,10 @@ struct SessionPreloadingRegressionTests {
         let client = PreloadingRegressionRPC()
         client.collision = true
         let model = DockModel(defaults: defaults, rpcClient: client)
-        defer { model.shutdown(); defaults.removePersistentDomain(forName: suite) }
+        defer {
+            model.shutdown()
+            defaults.removePersistentDomain(forName: suite)
+        }
         for working in [true, false] {
             client.holdScan = true
             model.loadAllBotSessions(force: true)

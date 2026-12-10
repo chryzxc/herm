@@ -368,7 +368,7 @@ extension DockModel {
     /// separate from `objectWillChange` prevents transcript deltas and other
     /// workspace activity from invalidating the navigation projection.
     var sidebarPresentationChanges: AnyPublisher<Void, Never> {
-        Publishers.MergeMany(
+        let changes: [AnyPublisher<Void, Never>] = [
             $sessionID.map { _ in () }.eraseToAnyPublisher(),
             $sessionProfileID.map { _ in () }.eraseToAnyPublisher(),
             $sessionStorageID.map { _ in () }.eraseToAnyPublisher(),
@@ -389,8 +389,9 @@ extension DockModel {
             $pinningSessionID.map { _ in () }.eraseToAnyPublisher(),
             $isCreatingSession.map { _ in () }.eraseToAnyPublisher(),
             $allBotSessionsState.map { _ in () }.eraseToAnyPublisher(),
-            sidebarPinChanges.eraseToAnyPublisher()
-        ).eraseToAnyPublisher()
+            sidebarPinChanges.eraseToAnyPublisher(),
+        ]
+        return Publishers.MergeMany(changes).eraseToAnyPublisher()
     }
 
     struct InFlightBotActivity: Equatable {

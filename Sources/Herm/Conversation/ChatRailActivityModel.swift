@@ -124,8 +124,10 @@ final class ChatRailActivityModel: ObservableObject {
             }
         let activeProfile = model.sessionProfileID ?? snapshot.inputs.profileScopeID
         let foregroundBot = model.railForegroundBot
-        var profiles = Dictionary(grouping: snapshot.conversations + snapshot.inputs.sessions + scanned
-            + snapshot.allProfilePinned, by: \.id).mapValues {
+        var profiles = Dictionary(
+            grouping: snapshot.conversations + snapshot.inputs.sessions + scanned
+                + snapshot.allProfilePinned, by: \.id
+        ).mapValues {
             Set($0.map { $0.profileID ?? snapshot.inputs.profileScopeID ?? "default" })
         }
         for bot in model.botMode.bots {
