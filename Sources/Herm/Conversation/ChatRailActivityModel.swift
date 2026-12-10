@@ -32,6 +32,8 @@ final class ChatRailActivityModel: ObservableObject {
             model.$sessionProfileID.map { _ in () }.eraseToAnyPublisher(),
             model.$sessionStorageID.map { _ in () }.eraseToAnyPublisher(),
             model.$activeBotProfileID.map { _ in () }.eraseToAnyPublisher(),
+            model.$status.map { _ in () }.eraseToAnyPublisher(),
+            model.$isSending.map { _ in () }.eraseToAnyPublisher(),
             model.kanbanAttributionChanges.eraseToAnyPublisher()
         )
         .receive(on: DispatchQueue.main)
@@ -158,7 +160,8 @@ final class ChatRailActivityModel: ObservableObject {
         }
         return ChatRailActivity(
             statuses: statuses,
-            foregroundWorking: snapshot.inputs.activeStatus == .working && foregroundBot == nil,
+            foregroundWorking: (model.status == .working || (model.isSending && model.status == .idle))
+                && foregroundBot == nil,
             isConnected: model.isHermesConnected)
     }
 }
