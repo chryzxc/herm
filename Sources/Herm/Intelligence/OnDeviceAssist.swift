@@ -308,9 +308,8 @@ enum OnDeviceAssist {
 
     static func cleanSummary(_ text: String?) -> String? {
         guard let text else { return nil }
-        // The hint renders as plain text, so inline markdown would show as literal backticks and asterisks.
-        let value = text.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "**", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // The activity summary is asked for and rendered as Markdown, so its bold labels stay.
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return nil }
         return value.count > 1000 ? String(value.prefix(999)) + "…" : value
     }
