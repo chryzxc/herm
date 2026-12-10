@@ -761,9 +761,9 @@ final class GroupChatStore: ObservableObject {
         return true
     }
 
-    private func recordRoomWorking(_ working: Bool?, in roomID: String) {
+    private func recordRoomWorking(_ working: Bool?, in roomID: String, publishStatus: Bool = true) {
         if working == true { completedRooms.remove(roomID) }
-        roomRunStatus[roomID] = working
+        roomRunStatus[roomID] = publishStatus ? working : nil
         roomStateRevision[roomID, default: 0] += 1
         guard let working else { return }
         if working { lastBusyAt[roomID] = .now }
@@ -1054,8 +1054,7 @@ final class GroupChatStore: ObservableObject {
         if stateHead == nil {
             completedRooms.remove(roomID)
             roomStateHead[roomID] = nil
-            recordRoomWorking(working, in: roomID)
-            roomRunStatus[roomID] = nil
+            recordRoomWorking(working, in: roomID, publishStatus: false)
         }
         if let stateHead, listedHead.map({ stateHead >= $0 }) ?? true {
             roomStateHead[roomID] = stateHead

@@ -143,6 +143,49 @@ struct GroupChatPreviewTests {
         #expect(store.roomRunStatus["r"] == nil)
     }
 
+    @Test func missingHeadInvalidatesInFlightSidebarState() async {
+        let client = PreviewRoomClient()
+        guard let store = await boundStore(client) else { return }
+        client.revision = 2
+        client.previewKind = "message.member"
+        await store.refreshRooms()
+        #expect(store.completedRooms.contains("r"))
+        client.missingStateHead = true
+        let (foregroundStarted, foregroundSignal) = AsyncStream<Void>.makeStream()
+        let (foregroundPause, foregroundRelease) = AsyncStream<Void>.makeStream()
+        client.stateStarted = foregroundSignal
+        client.statePause = foregroundPause
+        let foreground = Task { await store.poll("r", retainsHistory: false) }
+        guard await waitForLog(foregroundStarted, continuation: foregroundSignal) else {
+            Issue.record("Foreground request did not start")
+            foregroundRelease.finish()
+            await foreground.value
+            return
+        }
+        client.missingStateHead = false
+        let (sidebarStarted, sidebarSignal) = AsyncStream<Void>.makeStream()
+        let (sidebarPause, sidebarRelease) = AsyncStream<Void>.makeStream()
+        client.stateStarted = sidebarSignal
+        client.statePause = sidebarPause
+        let sidebar = Task { await store.refreshRooms() }
+        guard await waitForLog(sidebarStarted, continuation: sidebarSignal) else {
+            Issue.record("Sidebar request did not start")
+            foregroundRelease.finish()
+            sidebarRelease.finish()
+            await foreground.value
+            await sidebar.value
+            return
+        }
+        foregroundRelease.yield(())
+        foregroundRelease.finish()
+        await foreground.value
+        sidebarRelease.yield(())
+        sidebarRelease.finish()
+        await sidebar.value
+        #expect(store.roomRunStatus["r"] == nil)
+        #expect(!store.completedRooms.contains("r"))
+    }
+
     @Test func failedPreviewRetriesTheSameRevision() async {
         let client = PreviewRoomClient()
         guard let store = await boundStore(client) else { return }
