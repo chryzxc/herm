@@ -448,7 +448,8 @@ extension DockModel {
             ?? (kind.blocking ? request?.requestID : nil) ?? messages.last?.id.uuidString ?? UUID().uuidString
         return HermNotice(
             kind: kind, source: raw == "activity" ? .activity : .session,
-            profileID: profile, sourceID: stable, eventID: identity, gatewayID: secondaryGatewaySettings?.id)
+            profileID: profile, sourceID: stable, eventID: identity, gatewayID: secondaryGatewaySettings?.id,
+            gatewayInstanceID: secondaryGatewaySettings == nil ? nil : notificationInstanceID)
     }
 
     func notifyRemoteDecision(_ type: String, owner: String) {

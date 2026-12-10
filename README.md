@@ -178,6 +178,8 @@ The Tasks preview opens on **Activity** by default. Its list/grid toggle switche
 
 The Activity preview separates **Needs your attention**, **In progress**, and **Finished, not opened**. **In progress** shows the same working Bot count as the Bot picker. Working Bots without session rows appear by name and avatar above the session list. Approval requests and clarification questions show their own status and a short summary, including requests from other sessions. New requests open the preview; select the row to review and respond in the workspace.
 
+An automatic decision preview stays open for about six seconds and remains actionable while hovered. It collapses without dismissing the request, which remains available in Activity or its conversation.
+
 Working and waiting Bots keep animating in every skin while you scroll or switch to another app. Core Animation handles whole-face movement. Reduce Motion pauses these animations.
 
 The expanded top island fits its toolbar beside the camera housing, with Tasks, Quota, and the mic on the left and the ear and tab actions on the right. The toolbar moves below the housing when it needs more room.

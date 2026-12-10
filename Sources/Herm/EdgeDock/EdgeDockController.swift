@@ -23,6 +23,9 @@ final class EdgeDockController: NSObject {
     private var interactionMonitors: [Any] = []
     private var previousApplication: NSRunningApplication?
     private var collapseTask: DispatchWorkItem?
+    private var deferredDecisions: [(HermNotice, EdgeNotchDecisionGlimpse)] = []
+    private var deferredAnnouncements: [(Bool, HermNotice)] = []
+    private var decisionCollapsePending = false
     private var deferredCompletionDetail: DispatchWorkItem?
     private var expandTask: DispatchWorkItem?
     private lazy var frameTransition = EdgePanelFrameTransition(panel: panel)
@@ -69,12 +72,18 @@ final class EdgeDockController: NSObject {
     private var displayID: NSNumber?
     private var fraction: CGFloat = 0.5
     private let defaults: UserDefaults
+    private let scheduleCollapseWork: (TimeInterval, DispatchWorkItem) -> Void
+    private let pointerInPanel: (NSPanel) -> Bool
 
     init(
         model: DockModel, controlCenter: ControlCenterModel, defaults: UserDefaults = .standard,
         interruptions: HermInterruptionCoordinator? = nil, openQuota: @escaping () -> Void,
         openKanban: @escaping (KanbanTaskSummary) -> Void, openDock: @escaping () -> Void,
-        openGatewayPage: @escaping (String, ControlTab) -> Void = { _, _ in }, startsRuntime: Bool = true
+        openGatewayPage: @escaping (String, ControlTab) -> Void = { _, _ in }, startsRuntime: Bool = true,
+        scheduleCollapseWork: @escaping (TimeInterval, DispatchWorkItem) -> Void = {
+            DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1)
+        },
+        pointerInPanel: @escaping (NSPanel) -> Bool = { $0.frame.contains(NSEvent.mouseLocation) }
     ) {
         self.model = model
         state = EdgeNotchState(store: .shared, interruptions: interruptions)
@@ -84,6 +93,8 @@ final class EdgeDockController: NSObject {
         self.defaults = defaults
         self.openDock = openDock
         self.openGatewayPage = openGatewayPage
+        self.scheduleCollapseWork = scheduleCollapseWork
+        self.pointerInPanel = pointerInPanel
         super.init()
         petWindow = HermesPetWindow(pet: controlCenter.pet, defaults: defaults)
         state.externalPet = true
@@ -92,6 +103,8 @@ final class EdgeDockController: NSObject {
         petWindow?.onDragProgress = { [weak self] dragging, pull in
             guard let self else { return }
             if dragging && !self.petDragging {
+                self.state.decisionGlimpse = nil
+                self.state.showingAnnouncement = false
                 self.petDragging = true
                 self.expandTask?.cancel()
                 self.setExpanded(false)
@@ -140,6 +153,7 @@ final class EdgeDockController: NSObject {
                 onResultReply: { [weak self] target in self?.beginQuickReply(target.task, target: target.session) },
                 onOpenDigest: { [weak self] notice in self?.openDigestSource(notice) },
                 onAnswer: { [weak self] task, choice in self?.answer(task, choice: choice) },
+                onCollapseCompleted: { [weak self] in self?.decisionCollapseCompleted() },
                 openDock: { [weak self] in self?.openWorkspace() },
                 onOpenTask: { [weak self] task in self?.openTask(task) },
                 onDrag: { [weak self] ended in self?.moveNotch(ended: ended) },
@@ -150,7 +164,10 @@ final class EdgeDockController: NSObject {
                     self.persistPlacement()
                     self.position(animated: true)
                 }))
-        host.onHoverChanged = { [weak self] value in self?.hoverChanged(value) }
+        host.onHoverChanged = { [weak self] value in
+            guard let self, self.runtimeStarted else { return }
+            self.hoverChanged(value)
+        }
         host.sizingOptions = []
         notchHost = host
         panel.contentView = host.panelContainer()
@@ -255,7 +272,8 @@ final class EdgeDockController: NSObject {
                         self.announce(
                             notice: self.model.interruptionNotice(
                                 request.status == .needsApproval ? .approval : .clarification,
-                                owner: owner, eventID: request.requestID))
+                                owner: owner, eventID: request.requestID,
+                                profileID: request.responseTarget?.profileID))
                     }
                 }
             }.store(in: &subscriptions)
@@ -514,6 +532,8 @@ final class EdgeDockController: NSObject {
 
     func prepareForWorkspace() {
         frameTransition.cancel()
+        state.decisionGlimpse = nil
+        state.showingAnnouncement = false
         collapseTask?.cancel()
         expandTask?.cancel()
         state.composing = false
@@ -534,6 +554,8 @@ final class EdgeDockController: NSObject {
         state.activity.backgroundCompleted = false
         state.activity.responseCompleted = false
         ensureNotchVisible()
+        decisionCollapsePending = false
+        presentDeferredAnnouncements()
         surfaceDigestIfPossible()
         updateVoiceStage()
     }
@@ -607,6 +629,7 @@ final class EdgeDockController: NSObject {
             collapseTask?.cancel()
             expandTask?.cancel()
             if inNotch {
+                state.decisionGlimpse = nil
                 state.previewInteraction.mode = .passive
                 state.clearPreviewDetails()
                 state.composing = false
@@ -658,6 +681,7 @@ final class EdgeDockController: NSObject {
     }
 
     private func setQuickMessageFocus(_ active: Bool) {
+        state.decisionGlimpse = nil
         if active { state.showingDigest = false }
         state.composing = active
         collapseTask?.cancel()
@@ -894,6 +918,9 @@ final class EdgeDockController: NSObject {
             state.tasks = tasks
             position(animated: true)
         }
+        if !decisionCollapsePending, let current = state.decisionGlimpse, !decisionIsLive(current) {
+            presentDeferredDecision()
+        }
         controlCenter.pet.updateNotchActivity(
             working: state.railActivity.working || tasks.contains { $0.isStatusCurrent && $0.phase == .working },
             attention: state.railActivity.attention || tasks.contains { $0.isStatusCurrent && $0.phase == .attention })
@@ -960,22 +987,25 @@ final class EdgeDockController: NSObject {
                 self.pollDeliveryQuestions()
                 return
             }
-            guard questions != self.deliveryQuestions else { return }
-            let isNew = questions.contains { !self.deliveryQuestions.contains($0) }
-            self.deliveryQuestions = questions
-            self.state.deliveryAnswers = self.state.deliveryAnswers.filter { questions.contains($0.key) }
-            self.rebuildTasks()
-            if isNew {
-                for question in questions {
-                    self.announce(
-                        notice: self.model.interruptionNotice(
-                            .clarification, owner: question.row.session?.id, eventID: String(question.hashValue)))
-                }
-            }
+            self.applyDeliveryQuestions(questions)
         }
     }
 
-    private func answer(_ task: EdgeNotchTask, choice: String) {
+    func applyDeliveryQuestions(_ questions: [EdgeDeliveryQuestion]) {
+        guard questions != deliveryQuestions else { return }
+        let added = questions.filter { !deliveryQuestions.contains($0) }
+        deliveryQuestions = questions
+        state.deliveryAnswers = state.deliveryAnswers.filter { questions.contains($0.key) }
+        rebuildTasks()
+        for question in added {
+            announce(
+                notice: model.interruptionNotice(
+                    .clarification, owner: question.row.session?.id, eventID: String(question.hashValue)),
+                decision: .delivery(question))
+        }
+    }
+
+    func answer(_ task: EdgeNotchTask, choice: String) {
         guard task.isStatusCurrent, task.choices.contains(choice) else { return }
         if let question = task.deliveryQuestion {
             guard deliveryQuestions.contains(question), let session = task.session,
@@ -1104,7 +1134,10 @@ final class EdgeDockController: NSObject {
         if state.activity.shouldAnnounce(after: previous) {
             announce(
                 notice: model.interruptionNotice(
-                    status == .needsApproval ? .approval : .clarification))
+                    status == .needsApproval ? .approval : .clarification,
+                    profileID: model.currentSessionIDs.compactMap {
+                        model.sessionAttention[$0]?.responseTarget?.profileID
+                    }.first))
         } else {
             position(animated: true)
         }
@@ -1386,7 +1419,8 @@ final class EdgeDockController: NSObject {
 
     private func surfaceDigestIfPossible() {
         guard state.interruptions.pendingDigest, !workspacePresented, !dragging, !petDragging,
-            !state.composing, !hovering, !state.isReadingDetail, state.previewInteraction.mode == .passive
+            !state.composing, !hovering, !state.isReadingDetail, state.previewInteraction.mode == .passive,
+            !decisionCollapsePending, !(state.expanded && state.decisionGlimpse != nil)
         else { return }
         state.showingDigest = true
         state.interruptions.consumeDigestAnnouncement()
@@ -1396,11 +1430,43 @@ final class EdgeDockController: NSObject {
                 sourceID: "digest", eventID: String(state.interruptions.digestPresentationRevision)))
     }
 
-    private func announce(quota: Bool = false, notice: HermNotice? = nil) {
+    func decision(for notice: HermNotice, owner: DockModel) -> EdgeNotchDecisionGlimpse? {
+        guard notice.source == .session, notice.kind == .approval || notice.kind == .clarification else { return nil }
+        if notice.gatewayID != nil, notice.gatewayInstanceID != owner.notificationInstanceID { return nil }
+        let matches = Set(
+            owner.sessionAttention.compactMap { key, attention -> AttentionRequest? in
+                guard owner.rowSessionID(key) == notice.sourceID,
+                    (attention.status == .needsApproval ? HermNotice.Kind.approval : .clarification) == notice.kind,
+                    let target = attention.responseTarget, target.profileID == notice.profileID,
+                    target.requestID == notice.eventID
+                else { return nil }
+                return target
+            })
+        guard matches.count == 1, let request = matches.first else { return nil }
+        return .request(
+            request, gatewayID: notice.gatewayID,
+            instanceID: notice.gatewayInstanceID)
+    }
+
+    private func decisionIsLive(_ decision: EdgeNotchDecisionGlimpse) -> Bool {
+        switch decision {
+        case .delivery(let question):
+            return deliveryQuestions.contains(question)
+        case .request(let request, let gatewayID, let instanceID):
+            let owner = gatewayID == nil ? model : gatewayID.flatMap(GatewayWorkspaces.shared.runtime)
+            guard let owner, gatewayID == nil || owner.notificationInstanceID == instanceID else { return false }
+            return owner.sessionAttention.values.contains { $0.responseTarget == request }
+        }
+    }
+
+    private func announce(
+        quota: Bool = false, notice: HermNotice? = nil, decision: EdgeNotchDecisionGlimpse? = nil,
+        alreadyAdmitted: Bool = false
+    ) {
         let reference =
             notice ?? model.interruptionNotice(state.sessionRailActivity.attention ? .failure : .information)
         let gateway = reference.gatewayID.flatMap(GatewayWorkspaces.shared.workspace)
-        if reference.gatewayID == nil || gateway != nil {
+        if !alreadyAdmitted, reference.gatewayID == nil || (!alreadyAdmitted && gateway != nil) {
             let owner = gateway?.model ?? model
             switch reference.source {
             case .kanban:
@@ -1413,14 +1479,49 @@ final class EdgeDockController: NSObject {
             default: break
             }
         }
-        guard state.interruptions.admit(reference, channel: .notch) else { return }
+        let owner = reference.gatewayID == nil ? model : gateway?.model
+        let incoming = decision ?? owner.flatMap { self.decision(for: reference, owner: $0) }
+        let isDecision = reference.kind == .approval || reference.kind == .clarification
+        if isDecision && incoming == nil { return }
+        if decisionCollapsePending {
+            guard let incoming else {
+                if state.interruptions.admit(reference, channel: .notch) {
+                    deferredAnnouncements.append((quota, reference))
+                }
+                return
+            }
+            if !deferredDecisions.contains(where: { $0.0.kind == reference.kind && $0.1 == incoming }) {
+                deferredDecisions.append((reference, incoming))
+            }
+            return
+        }
+        if state.expanded, let current = state.decisionGlimpse, let incoming,
+            incoming != current, decisionIsLive(current)
+        {
+            if !deferredDecisions.contains(where: { $0.0.kind == reference.kind && $0.1 == incoming }) {
+                deferredDecisions.append((reference, incoming))
+            }
+            return
+        }
+        guard alreadyAdmitted || state.interruptions.admit(reference, channel: .notch) else { return }
         guard !workspacePresented, !dragging, !petDragging, !state.composing, !state.isReadingDetail,
             !state.voiceLive, state.previewInteraction.mode == .passive
         else { return }
         // Every notch announcement, including future sources, reaches the pet here.
         controlCenter.pet.react(.announcement(activity: state.sessionRailActivity, quota: quota))
         DebugLog.write("workflow: notch announcement presented")
+        if state.expanded, let current = state.decisionGlimpse {
+            guard let incoming, incoming != current, !decisionIsLive(current) else { return }
+            state.decisionGlimpse = incoming
+            if !hovering { scheduleCollapse(after: 6) }
+            return
+        }
+        if !state.expanded {
+            state.decisionGlimpse = nil
+            state.showingAnnouncement = false
+        }
         if !hovering {
+            state.decisionGlimpse = incoming
             // Updates landing while one is showing join it rather than replace it.
             if !state.showingAnnouncement {
                 state.announcesTasks = false
@@ -1442,8 +1543,8 @@ final class EdgeDockController: NSObject {
         scheduleCollapse(after: 6)
     }
 
-    private func hoverChanged(_ value: Bool) {
-        guard runtimeStarted, !workspacePresented, !dragging, !petDragging else { return }
+    func hoverChanged(_ value: Bool) {
+        guard !workspacePresented, !dragging, !petDragging else { return }
         // Voice holds the notch open; hovering neither swaps nor collapses it.
         if state.voiceLive {
             hovering = value
@@ -1452,7 +1553,12 @@ final class EdgeDockController: NSObject {
         hovering = value
         collapseTask?.cancel()
         expandTask?.cancel()
+        if state.expanded && state.decisionGlimpse != nil {
+            if !value { scheduleCollapse(after: 0.4) }
+            return
+        }
         if value {
+            state.decisionGlimpse = nil
             state.showingAnnouncement = false
             // Delay expansion long enough for a drag gesture to register before
             // the view hierarchy changes from rail (with drag gesture) to preview;
@@ -1466,6 +1572,10 @@ final class EdgeDockController: NSObject {
             expandTask = task
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: task)
         } else {
+            if !state.expanded, !decisionCollapsePending {
+                presentDeferredAnnouncements()
+                if state.expanded { return }
+            }
             surfaceDigestIfPossible()
             if !state.showingAnnouncement { scheduleCollapse(after: 0.4) }
         }
@@ -1476,13 +1586,13 @@ final class EdgeDockController: NSObject {
         let task = DispatchWorkItem { [weak self] in
             guard let self, !self.hovering, !self.dragging, !self.workspacePresented, !self.state.composing,
                 !self.state.voiceLive, self.state.previewInteraction.mode == .passive,
-                !self.panel.frame.contains(NSEvent.mouseLocation)
+                !self.pointerInPanel(self.panel)
             else { return }
             guard self.panel.attachedSheet == nil, !self.panel.dockHasInteractiveChildWindow else {
                 self.scheduleCollapse(after: 0.4)
                 return
             }
-            self.state.showingAnnouncement = false
+            if self.state.decisionGlimpse == nil { self.state.showingAnnouncement = false }
             var activity = self.state.activity
             let clearsCompletion = activity.backgroundCompleted || activity.responseCompleted
             if clearsCompletion {
@@ -1490,11 +1600,51 @@ final class EdgeDockController: NSObject {
                 activity.responseCompleted = false
                 self.state.activity = activity
             }
+            if self.state.expanded,
+                self.state.decisionGlimpse != nil || !self.deferredDecisions.isEmpty || !self.deferredAnnouncements.isEmpty
+            {
+                self.decisionCollapsePending = true
+            }
             self.setExpanded(false)
             if clearsCompletion { self.scheduleCompletionDetailRefresh() }
         }
         collapseTask = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
+        scheduleCollapseWork(delay, task)
+    }
+
+    private func presentDeferredDecision() {
+        guard !decisionCollapsePending, !workspacePresented, !dragging, !petDragging,
+            !state.composing, !state.isReadingDetail, !state.voiceLive,
+            state.previewInteraction.mode == .passive, (!hovering || state.expanded)
+        else { return }
+        while !deferredDecisions.isEmpty {
+            let (notice, decision) = deferredDecisions.removeFirst()
+            guard decisionIsLive(decision) else { continue }
+            if case .request = decision {
+                let owner = notice.gatewayID == nil ? model : notice.gatewayID.flatMap(GatewayWorkspaces.shared.runtime)
+                guard let owner, self.decision(for: notice, owner: owner) == decision else { continue }
+            }
+            announce(notice: notice, decision: decision)
+            if state.decisionGlimpse == decision, state.expanded { return }
+        }
+    }
+
+    func decisionCollapseCompleted() {
+        guard decisionCollapsePending else { return }
+        decisionCollapsePending = false
+        presentDeferredAnnouncements()
+        surfaceDigestIfPossible()
+    }
+
+    private func presentDeferredAnnouncements() {
+        presentDeferredDecision()
+        if !state.expanded, !workspacePresented, !hovering, !dragging, !petDragging,
+            !state.composing, !state.isReadingDetail, !state.voiceLive,
+            state.previewInteraction.mode == .passive, !deferredAnnouncements.isEmpty
+        {
+            let (quota, notice) = deferredAnnouncements.removeFirst()
+            announce(quota: quota, notice: notice, alreadyAdmitted: true)
+        }
     }
 
     private func scheduleCompletionDetailRefresh() {
@@ -1516,6 +1666,7 @@ final class EdgeDockController: NSObject {
             previousApplication = nil
         }
         expandTask?.cancel()
+        state.decisionGlimpse = nil
         state.previewInteraction.mode = .keyboard
         state.previewInteraction.reconcile(
             previous: [], current: state.tasks.map { $0.previewIdentity(currentProfileID: model.sessionProfileID) })
@@ -1534,6 +1685,7 @@ final class EdgeDockController: NSObject {
             previousApplication = nil
         }
         expandTask?.cancel()
+        state.decisionGlimpse = nil
         state.previewInteraction.mode = .keyboard
         state.previewInteraction.reconcile(
             previous: [], current: state.tasks.map { $0.previewIdentity(currentProfileID: model.sessionProfileID) })
@@ -1583,6 +1735,9 @@ final class EdgeDockController: NSObject {
         if state.voiceLive {
             minimizeVoiceStage()
         } else {
+            if state.expanded, !deferredDecisions.isEmpty || !deferredAnnouncements.isEmpty {
+                decisionCollapsePending = true
+            }
             setExpanded(false)
         }
         if returnFocus, let previous, !previous.isTerminated,
@@ -1632,6 +1787,8 @@ final class EdgeDockController: NSObject {
 
     func shutdown() {
         runtimeStarted = false
+        collapseTask?.cancel()
+        state.decisionGlimpse = nil
         voiceIsland.show(false)
         notchVoiceIsland.show(false)
         notchVoiceModel.refreshIdleWake(suspended: true)
@@ -1661,6 +1818,8 @@ final class EdgeDockController: NSObject {
 
     private func moveNotch(ended: Bool) {
         guard !workspacePresented else { return }
+        state.decisionGlimpse = nil
+        state.showingAnnouncement = false
         collapseTask?.cancel()
         expandTask?.cancel()
         if dragging != !ended {
@@ -2330,6 +2489,7 @@ final class EdgeNotchState: ObservableObject {
     @Published var showsQuota = false
     @Published var refreshingSessions = false
     @Published var showingAnnouncement = false
+    @Published var decisionGlimpse: EdgeNotchDecisionGlimpse?
     /// Which tab a temporary announcement shows; the user's choice returns after.
     @Published var announcesQuota = false
     @Published var announcesTasks = false
@@ -2376,6 +2536,7 @@ final class EdgeNotchState: ObservableObject {
     /// Voice is wider than the task preview on an edge so the spoken line has room.
     static let voiceSideWidth: CGFloat = 420
     var glimpseTasks: [EdgeNotchTask] {
+        if let decisionGlimpse { return decisionGlimpse.select(from: tasks) }
         guard announcesTasks else { return [] }
         let ids = Set(glimpseIDs)
         let hits = tasks.filter {
@@ -2386,7 +2547,7 @@ final class EdgeNotchState: ObservableObject {
     }
     var glimpsing: Bool {
         showingAnnouncement && !showingDigest && !composing && !isReadingDetail
-            && (!glimpseTasks.isEmpty || announcedQuotaChange != nil)
+            && (decisionGlimpse != nil || !glimpseTasks.isEmpty || announcedQuotaChange != nil)
     }
     @Published var detail = "Open your conversation"
     /// Sessions in progress or finished with a result not yet opened,
@@ -2551,6 +2712,7 @@ struct EdgeNotchView: View {
     var onResultReply: (EdgeResultTarget) -> Void = { _ in }
     var onOpenDigest: (HermNotice) -> Void = { _ in }
     var onAnswer: (EdgeNotchTask, String) -> Void = { _, _ in }
+    var onCollapseCompleted: () -> Void = {}
     @ObservedObject private var theme = DockThemeStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Visual open state. It trails `state.expanded` by one run-loop turn so the
@@ -2669,8 +2831,14 @@ struct EdgeNotchView: View {
         .onChange(of: state.expanded) { _, expanded in
             DispatchQueue.main.async {
                 guard state.expanded == expanded else { return }
-                withAnimation(!expanded && state.side == .top && !reduceMotion ? EdgeDockMotion.islandCollapse : morph)
-                { open = expanded }
+                withAnimation(
+                    !expanded && state.side == .top && !reduceMotion ? EdgeDockMotion.islandCollapse : morph,
+                    completionCriteria: .removed
+                ) {
+                    open = expanded
+                } completion: {
+                    if !expanded { onCollapseCompleted() }
+                }
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: state.isQuiet)
@@ -2863,7 +3031,8 @@ struct EdgeNotchView: View {
                 EdgeTaskPreview(
                     tasks: state.glimpsing ? state.glimpseTasks : state.previewTasks,
                     isOffline: state.allGatewaysOffline,
-                    quotaChange: state.displaysStatus || state.glimpsing ? state.announcedQuotaChange : nil,
+                    quotaChange: state.decisionGlimpse == nil && (state.displaysStatus || state.glimpsing)
+                        ? state.announcedQuotaChange : nil,
                     kanbanUnavailable: state.kanbanUnavailable,
                     bots: state.bots, avatarImages: state.avatarImages,
                     workingBotCount: state.activity.status == .offline ? 0 : state.botActivity.working.count,
