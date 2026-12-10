@@ -213,7 +213,10 @@ struct BotChatsPage: View, Equatable {
         } message: {
             Text(botDeletionError ?? "")
         }
-        .onReceive(activeGateway?.connectionChanges ?? Just(true).eraseToAnyPublisher()) { isGatewayConnected = $0 }
+        .onReceive(activeGateway?.connectionChanges ?? Just(true).eraseToAnyPublisher()) {
+            isGatewayConnected = $0
+            if !$0 { groups.invalidateConnection() }
+        }
         .task(id: hostVisible && isGatewayConnected ? activeGateway?.profileClient.map(ObjectIdentifier.init) : nil) {
             guard hostVisible, isGatewayConnected, activeGateway?.profileClient != nil else { return }
             await bots.loadBotDeletionCapability()

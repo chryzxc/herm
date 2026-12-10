@@ -79,6 +79,21 @@ struct GroupChatPreviewTests {
         client.logRevision = 3
         await store.refreshRooms()
         #expect(store.unreadReplyCounts["r"] == nil)
+        #expect(!store.completedRooms.contains("r"))
+    }
+
+    @Test func disconnectInvalidatesRoomProjectionUntilRefresh() async {
+        let client = PreviewRoomClient()
+        guard let store = await boundStore(client) else { return }
+        client.revision = 2
+        client.previewKind = "message.member"
+        await store.refreshRooms()
+        #expect(store.completedRooms.contains("r"))
+        store.invalidateConnection()
+        #expect(!store.completedRooms.contains("r"))
+        #expect(store.roomRunStatus["r"] == nil)
+        await store.refreshRooms()
+        #expect(store.completedRooms.contains("r"))
     }
 
     @Test func failedPreviewRetriesTheSameRevision() async {

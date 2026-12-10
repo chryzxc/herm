@@ -119,7 +119,10 @@ struct GatewayBotSection: View {
         }
         .onReceive(groups.sidebarInventoryChanges) { _ in roomRevision &+= 1 }
         .onChange(of: bots.bots, initial: true) { _, roster in folders.sync(roster, model: bots) }
-        .onReceive(source.connectionChanges) { isConnected = $0 }
+        .onReceive(source.connectionChanges) {
+            isConnected = $0
+            if !$0 { groups.invalidateConnection() }
+        }
         .task(id: hostVisible && isConnected ? source.profileClient.map(ObjectIdentifier.init) : nil) {
             guard hostVisible, isConnected, source.profileClient != nil else { return }
             await bots.loadBotDeletionCapability()
