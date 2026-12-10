@@ -7,10 +7,22 @@ private actor GitHubPageTransport: GitHubIssueTransport {
     private var responses: [String: Data]
     private var paths: [String] = []
     private var activeSearches = 0
+    private var holdResponses: Bool
+    private var replies: [CheckedContinuation<Void, Never>] = []
     private(set) var peakSearches = 0
 
-    init(responses: [String: Any]) throws {
+    init(responses: [String: Any], holdResponses: Bool = false) throws {
         self.responses = try responses.mapValues { try JSONSerialization.data(withJSONObject: $0) }
+        self.holdResponses = holdResponses
+    }
+
+    func releaseResponse() {
+        if !replies.isEmpty { replies.removeFirst().resume() }
+    }
+
+    func releaseAllResponses() {
+        holdResponses = false
+        while !replies.isEmpty { releaseResponse() }
     }
 
     func count(_ path: String) -> Int { paths.filter { $0 == path }.count }
@@ -29,7 +41,11 @@ private actor GitHubPageTransport: GitHubIssueTransport {
             peakSearches = max(peakSearches, activeSearches)
         }
         defer { if isSearch { activeSearches -= 1 } }
-        try await Task.sleep(for: .milliseconds(30))
+        if holdResponses {
+            await withCheckedContinuation { replies.append($0) }
+        } else {
+            try await Task.sleep(for: .milliseconds(30))
+        }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value
         let key = query.map { "\(path)?\($0)" } ?? path
         let page = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "page" }?
@@ -501,6 +517,68 @@ struct GitHubPageLoadingTests {
         #expect(center.detailByID.count == 1)  // Retain stale content until replacement succeeds.
         await center.loadSelectedDetail()
         #expect(await transport.count("/repos/owner/repo/issues/19") == 2)
+    }
+
+    @MainActor @Test func cancelledIssueReadCannotClearTheNewReadsLoadingState() async throws {
+        let path = "/repos/owner/repo/issues/19"
+        let transport = try GitHubPageTransport(
+            responses: [
+                path: ["number": 19, "title": "Full issue", "state": "open", "repository": ["full_name": "owner/repo"]]
+            ], holdResponses: true)
+        let repository = try #require(GitHubReferenceParser.repository("owner/repo"))
+        let issue = GitHubIssueRecord(
+            repository: repository, localPath: "", number: 19, title: "Summary", body: "",
+            state: "open", author: "fixture", assignee: nil, updatedAt: nil, webURL: nil)
+        let center = IssueCenterModel(api: GitHubIssueCenterAPI(transport: transport))
+        center.records = [issue]
+        center.selectedIssueID = issue.id
+
+        func waitForRequests(_ count: Int) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while await transport.count(path) < count, .now < deadline {
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            try #require(await transport.count(path) == count)
+        }
+        defer { Task { await transport.releaseAllResponses() } }
+        let old = Task { await center.loadSelectedDetail() }
+        try await waitForRequests(1)
+        old.cancel()
+        let current = Task { await center.loadSelectedDetail() }
+        try await waitForRequests(2)
+        await transport.releaseResponse()
+        await old.value
+        #expect(center.loadingDetailID == issue.id)
+        await transport.releaseResponse()
+        await current.value
+        #expect(center.loadingDetailID == nil)
+        #expect(center.detailByID[issue.id]?.title == "Full issue")
+    }
+
+    @MainActor @Test func coveringDiscussionDoesNotStrandItsInFlightLoad() async throws {
+        let comments = "/repos/owner/repo/issues/19/comments"
+        let timeline = "/repos/owner/repo/issues/19/timeline"
+        let transport = try GitHubPageTransport(responses: [
+            comments: [["id": 1, "body": "Discussion"]],
+            timeline: [],
+        ])
+        let repository = try #require(GitHubReferenceParser.repository("owner/repo"))
+        let reference = GitHubItemReference(repository: repository, number: 19, kind: .issue)
+        let model = GitHubConversationModel(
+            reference: reference, client: GitHubClient(transport: transport, tokenReader: { nil }))
+        let visible = Task { await model.loadIfNeeded() }
+        for _ in 0..<100 {
+            if model.loading { break }
+            await Task.yield()
+        }
+        try #require(model.loading)
+        visible.cancel()
+        await model.loadIfNeeded()
+        await visible.value
+        #expect(model.loaded)
+        #expect(model.items.map(\.body) == ["Discussion"])
+        #expect(await transport.count(comments) == 1)
+        #expect(await transport.count(timeline) == 1)
     }
 
     @MainActor @Test func emptyPullRequestResultIsLoadedAndConcurrentRefreshesAreShared() async throws {

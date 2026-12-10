@@ -6336,6 +6336,10 @@ Pull request descriptions display task-list states, separators, and embedded rem
 
 Pull requests, Issues, and Repositories share a compact switcher in the page toolbar. At narrow widths it becomes a labeled menu. The list and detail panes use the recovered workspace width.
 
+The Issue inspector keeps its displayed details while covered by another tab.
+Automatic issue, metadata and discussion reads start only while that surface
+is visible. An already-started metadata or discussion read can finish.
+
 Repository detail Overview aligns commit titles in a fixed SHA column and folds an empty release state into its section header. Activity keeps its title, count, sort, and filters in the same reading column as its rows; the 30-entry cap note sits after the list.
 
 ### Models & tools settings

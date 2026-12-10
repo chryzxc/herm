@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Keeps image loading local to GitHub descriptions; code fences remain literal Markdown.
 enum PullRequestDescriptionContent {
-    enum Part: Equatable {
+    enum Part: Equatable, Sendable {
         case markdown(String)
         case image(URL, alt: String)
         case task(checked: Bool, text: String)
@@ -52,27 +52,33 @@ enum PullRequestDescriptionContent {
                 text = text.replacingOccurrences(
                     of: pattern, with: template, options: [.regularExpression, .caseInsensitive])
             }
-            replace(#"<!--[\s\S]*?-->"#, "")
-            replace(#"<pre[^>]*>\s*(?:<code[^>]*>)?([\s\S]*?)(?:</code>)?\s*</pre>"#, "\n```\n$1\n```\n")
-            replace(#"<summary[^>]*>([\s\S]*?)</summary>"#, "\n**$1**\n")
-            for level in 1...6 {
+            if text.contains("<") {
+                replace(#"<!--[\s\S]*?-->"#, "")
+                replace(#"<pre[^>]*>\s*(?:<code[^>]*>)?([\s\S]*?)(?:</code>)?\s*</pre>"#, "\n```\n$1\n```\n")
+                replace(#"<summary[^>]*>([\s\S]*?)</summary>"#, "\n**$1**\n")
+                for level in 1...6 {
+                    replace(
+                        #"<h\#(level)[^>]*>([\s\S]*?)</h\#(level)>"#,
+                        "\n" + String(repeating: "#", count: level) + " $1\n")
+                }
+                replace(#"<(strong|b)>([\s\S]*?)</\1>"#, "**$2**")
+                replace(#"<(em|i)>([\s\S]*?)</\1>"#, "*$2*")
+                replace(#"<code>([\s\S]*?)</code>"#, "`$1`")
+                replace(#"<a\b[^>]*?href=["']([^"']+)["'][^>]*>((?:(?!<img)[\s\S])*?)</a>"#, "[$2]($1)")
+                replace(#"<li[^>]*>\s*"#, "\n- ")
+                replace(#"<br\s*/?>"#, "  \n")
+                replace(#"<hr\s*/?>"#, "\n---\n")
+                replace(#"</p>"#, "\n\n")
                 replace(
-                    #"<h\#(level)[^>]*>([\s\S]*?)</h\#(level)>"#, "\n" + String(repeating: "#", count: level) + " $1\n")
+                    #"</?(?:p|div|span|details|blockquote|ul|ol|li|table|thead|tbody|tr|td|th|sup|sub|picture|source|kbd|relative-time)\b[^>]*>"#,
+                    "")
             }
-            replace(#"<(strong|b)>([\s\S]*?)</\1>"#, "**$2**")
-            replace(#"<(em|i)>([\s\S]*?)</\1>"#, "*$2*")
-            replace(#"<code>([\s\S]*?)</code>"#, "`$1`")
-            replace(#"<a\b[^>]*?href=["']([^"']+)["'][^>]*>((?:(?!<img)[\s\S])*?)</a>"#, "[$2]($1)")
-            replace(#"<li[^>]*>\s*"#, "\n- ")
-            replace(#"<br\s*/?>"#, "  \n")
-            replace(#"<hr\s*/?>"#, "\n---\n")
-            replace(#"</p>"#, "\n\n")
-            replace(
-                #"</?(?:p|div|span|details|blockquote|ul|ol|li|table|thead|tbody|tr|td|th|sup|sub|picture|source|kbd|relative-time)\b[^>]*>"#,
-                "")
-            for (entity, character) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")]
-            {
-                text = text.replacingOccurrences(of: entity, with: character)
+            if text.contains("&") {
+                for (entity, character) in [
+                    ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&"),
+                ] {
+                    text = text.replacingOccurrences(of: entity, with: character)
+                }
             }
             replace(#"\n[ \t]*\n(?:[ \t]*\n)+"#, "\n\n")
             output.append(text)
@@ -186,15 +192,27 @@ struct PullRequestDescription: View {
     let markdown: String
     var html: String?
 
+    private struct Input: Equatable, Sendable {
+        let markdown: String
+        let html: String?
+
+        func parts() -> [PullRequestDescriptionContent.Part] {
+            PullRequestDescriptionContent.parts(
+                PullRequestDescriptionContent.markdownFromHTML(
+                    PullRequestDescriptionContent.resolvingImages(markdown, html: html)))
+        }
+    }
+
+    @State private var prepared: (input: Input, parts: [PullRequestDescriptionContent.Part])?
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(
-                Array(
-                    PullRequestDescriptionContent.parts(
-                        PullRequestDescriptionContent.markdownFromHTML(
-                            PullRequestDescriptionContent.resolvingImages(markdown, html: html))
-                    ).enumerated()), id: \.offset
-            ) { _, part in
+        let input = Input(markdown: markdown, html: html)
+        return VStack(alignment: .leading, spacing: 12) {
+            if prepared?.input != input {
+                DockLoadingIndicator().accessibilityLabel("Loading description")
+            }
+            ForEach(Array((prepared?.input == input ? prepared?.parts ?? [] : []).enumerated()), id: \.offset) {
+                _, part in
                 switch part {
                 case .markdown(let text):
                     MarkdownMessageView(markdown: text)
@@ -218,6 +236,13 @@ struct PullRequestDescription: View {
                     }
                 }
             }
+        }
+        .task(id: input) {
+            guard prepared?.input != input else { return }
+            let worker = Task.detached(priority: .userInitiated) { input.parts() }
+            let parts = await worker.value
+            guard !Task.isCancelled else { return }
+            prepared = (input, parts)
         }
     }
 }

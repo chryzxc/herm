@@ -101,6 +101,13 @@ final class GitHubConversationModel: ObservableObject {
         self.reference = reference
         service = GitHubConversationService(client: client)
     }
+    func loadIfNeeded() async {
+        guard !Task.isCancelled, !loaded, !loading else { return }
+        // The view can be covered and uncovered before the request completes.
+        // Let the already-started read finish for the model it belongs to.
+        await Task { await refresh() }.value
+    }
+
     func refresh() async {
         guard !loading else { return }
         loading = true
@@ -217,6 +224,7 @@ struct GitHubTimelineView: View {
 
 struct GitHubConversationView: View {
     @ObservedObject var model: GitHubConversationModel
+    @Environment(\.dockHostVisible) private var hostVisible
     @State private var confirm = false
     @State private var preview = false
     private var style: DockThemePalette { DockThemePalette(theme: DockThemeRuntime.current) }
@@ -294,7 +302,9 @@ struct GitHubConversationView: View {
             }.dockCard(padding: 12)
         }
         .dockFont(.body).foregroundStyle(Color.dockPrimaryText)
-        .task { if !model.loaded { await model.refresh() } }
+        .task(id: hostVisible) {
+            if hostVisible { await model.loadIfNeeded() }
+        }
         .confirmationDialog(
             "Post comment to \(model.reference.title)?", isPresented: $confirm, titleVisibility: .visible
         ) {

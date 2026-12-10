@@ -147,6 +147,13 @@ struct PullRequestDescriptionTests {
         #expect(!markdown.contains("<details>") && !markdown.contains("</li>"))
     }
 
+    @Test func markdownOnlySegmentsKeepSpacingAndEntitiesWithoutHTMLTagConversion() {
+        let source = "**Title**\n\n\n- Work &amp; review\n\n```html\n<b>&amp;</b>\n```"
+        #expect(
+            PullRequestDescriptionContent.markdownFromHTML(source)
+                == "**Title**\n\n- Work & review\n\n```html\n<b>&amp;</b>\n```")
+    }
+
     @Test func unsupportedSourcesStayVisibleAsMarkdown() {
         let source = "![local](file:///tmp/image.png)\n![relative](image.png)"
         #expect(PullRequestDescriptionContent.parts(source) == [.markdown(source)])

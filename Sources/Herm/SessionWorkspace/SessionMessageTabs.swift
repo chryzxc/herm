@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import SwiftUI
 
@@ -79,16 +80,22 @@ struct SessionPreviewTab: Identifiable {
 }
 
 enum SessionPreviewContent {
-    case message(ChatMessage)
+    case message(SessionMessagePreview)
     case bot(BotSummary)
     /// The bot's profile editor (Settings › Bots' editor) as a tab.
     case botSettings(BotSummary)
     case dispatch(BotActivityRecord)
     case tool(ActiveToolCall)
-    case activity(ChatMessage, [ActiveToolCall])
+    case activity(SessionActivityPreview, [ActiveToolCall])
     case output(ArtifactRecord)
     case file(URL)
     case pullRequest(GitHubItemReference)
+
+    static func message(_ message: ChatMessage) -> Self { .message(SessionMessagePreview(message)) }
+
+    static func activity(_ message: ChatMessage, _ calls: [ActiveToolCall]) -> Self {
+        .activity(SessionActivityPreview(message), calls)
+    }
 
     var key: String {
         switch self {
@@ -142,6 +149,41 @@ enum SessionPreviewContent {
     }
 }
 
+/// Keep only the fields drawn by the preview, not the transcript row and all its tool payloads.
+struct SessionMessagePreview {
+    let id: UUID
+    let role: ChatMessage.Role
+    let text: String
+    let images: [NSImage]
+    let restoredImageURLs: [URL]
+    let botDisplayName: String?
+    let timeLabel: String
+    let deliveredFiles: [String]
+
+    init(_ message: ChatMessage) {
+        id = message.id
+        role = message.role
+        text = message.text
+        images = message.images
+        restoredImageURLs = message.restoredImageURLs
+        botDisplayName = message.botDisplayName
+        timeLabel = message.timeLabel
+        deliveredFiles = role == .user ? [] : ArtifactService.deliveredFiles(in: message.activity)
+    }
+}
+
+struct SessionActivityPreview {
+    let id: UUID
+    let timeLabel: String
+    let duration: TimeInterval?
+
+    init(_ message: ChatMessage) {
+        id = message.id
+        timeLabel = message.timeLabel
+        duration = message.responseDuration
+    }
+}
+
 private struct SessionPreviewWorkspaceKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
@@ -165,7 +207,7 @@ extension EnvironmentValues {
 /// A chat message in its own tab. Annotate swaps the rich rendering (images,
 /// attachment cards) for the shared text annotator over the message text.
 struct SessionMessageTabView: View {
-    let message: ChatMessage
+    let message: SessionMessagePreview
     @ObservedObject var model: DockModel
     @State private var isAnnotating = false
     @State private var imagePreview: ChatImagePreview?
@@ -220,7 +262,7 @@ struct SessionMessageTabView: View {
                     ForEach(
                         Array(
                             ChatMediaSegment.split(
-                                message.text, delivered: ArtifactService.deliveredFiles(in: message.activity)
+                                message.text, delivered: message.deliveredFiles
                             ).enumerated()), id: \.offset
                     ) { _, segment in
                         switch segment {

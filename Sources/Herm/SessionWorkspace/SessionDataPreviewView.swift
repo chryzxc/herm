@@ -112,7 +112,7 @@ struct SessionDataPreviewView: View {
             DockChipFlow {
                 DockMetadataPill(text: "\(calls.count) \(calls.count == 1 ? "step" : "steps")")
                 DockMetadataPill(text: "\(calls.count(where: \.isComplete)) finished")
-                if let duration = (current ?? message).responseDuration {
+                if let duration = current?.responseDuration ?? message.duration {
                     DockMetadataPill(text: TurnActivityView.stepDuration(duration))
                 }
             }
