@@ -623,8 +623,12 @@ final class DockModel: ObservableObject {
     /// The durable identifier selected by the user for session-scoped durable
     /// projections. Gateway resume may return a transient alias for streaming,
     /// which must not replace the Kanban attribution boundary.
-    @Published var kanbanAttributionSessionID: String? {
-        didSet { sessionEventOwnersChanged?() }
+    let kanbanAttributionChanges = PassthroughSubject<Void, Never>()
+    var kanbanAttributionSessionID: String? {
+        didSet {
+            sessionEventOwnersChanged?()
+            if oldValue != kanbanAttributionSessionID { kanbanAttributionChanges.send(()) }
+        }
     }
     /// A Kanban task may legitimately have no `session_id` in Hermes' durable
     /// store. Keep only exact task IDs seen in a tool command/result for the

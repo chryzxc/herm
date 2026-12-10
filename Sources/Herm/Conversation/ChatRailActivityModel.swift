@@ -32,7 +32,7 @@ final class ChatRailActivityModel: ObservableObject {
             model.$sessionProfileID.map { _ in () }.eraseToAnyPublisher(),
             model.$sessionStorageID.map { _ in () }.eraseToAnyPublisher(),
             model.$activeBotProfileID.map { _ in () }.eraseToAnyPublisher(),
-            model.$kanbanAttributionSessionID.map { _ in () }.eraseToAnyPublisher()
+            model.kanbanAttributionChanges.eraseToAnyPublisher()
         )
         .receive(on: DispatchQueue.main)
         .debounce(for: .milliseconds(1), scheduler: DispatchQueue.main)

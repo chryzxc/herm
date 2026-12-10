@@ -373,7 +373,7 @@ extension DockModel {
             $sessionProfileID.map { _ in () }.eraseToAnyPublisher(),
             $sessionStorageID.map { _ in () }.eraseToAnyPublisher(),
             $activeBotProfileID.map { _ in () }.eraseToAnyPublisher(),
-            $kanbanAttributionSessionID.map { _ in () }.eraseToAnyPublisher(),
+            kanbanAttributionChanges.eraseToAnyPublisher(),
             $profileScopeID.map { _ in () }.eraseToAnyPublisher(),
             $runtimeConfiguration.map { _ in () }.eraseToAnyPublisher(),
             $status.map { _ in () }.eraseToAnyPublisher(),
