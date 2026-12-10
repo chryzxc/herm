@@ -77,6 +77,13 @@ struct PaneLayoutBudgetTests {
             DockHostLayoutTiming.layoutObserver = nil
             DockScrollActivity.recordScroll(in: window, at: -.infinity)
         }
+        // A cold runner can still be finishing the first layout; count only once the window is idle.
+        for _ in 0..<20 {
+            counts = [:]
+            try await settle(window)
+            if counts.isEmpty { break }
+        }
+        counts = [:]
 
         for step in 1...Self.steps {
             if wheel { DockScrollActivity.recordScroll(in: window, at: ProcessInfo.processInfo.systemUptime) }
