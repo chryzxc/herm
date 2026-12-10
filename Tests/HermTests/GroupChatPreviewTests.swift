@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 
@@ -133,7 +134,13 @@ struct GroupChatPreviewTests {
         #expect(store.completedRooms.contains("r"))
         client.missingStateHead = true
         client.working = true
+        var publishedRunning = false
+        let observation = store.$roomRunStatus.sink { statuses in
+            if statuses["r"] == true { publishedRunning = true }
+        }
         await store.poll("r", retainsHistory: false)
+        observation.cancel()
+        #expect(!publishedRunning)
         #expect(store.roomRunStatus["r"] == nil)
         #expect(!store.completedRooms.contains("r"))
         #expect(store.workingRooms.contains("r"))
