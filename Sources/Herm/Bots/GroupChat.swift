@@ -385,6 +385,7 @@ enum RoomLinkCode {
 struct GroupLastMessage: Equatable {
     let text: String
     let date: Date
+    var delivery: GroupOutgoingDelivery = .confirmed
 }
 
 /// Ephemeral composer state belongs to the room, not a particular mounted view.
@@ -422,6 +423,53 @@ final class GroupChatStore: ObservableObject {
     /// Turn receipts, routing answers and outcomes from the loaded log window.
     @Published private(set) var signals: [String: [GroupRoomSignal]] = [:]
     private var transcripts: [String: GroupRoomTranscript] = [:]
+    @Published private(set) var outgoingMessages: [String: [GroupOutgoingMessage]] = [:]
+    private var confirmedInFlight: Set<String> = []
+    private var inFlightOutgoing: Set<String> = []
+    private var canonicalMessages: [String: GroupLastMessage] = [:]
+    private var canonicalMessageIDs: [String: String] = [:]
+    private var canonicalMessageSeqs: [String: Int] = [:]
+
+    func transcriptRows(in roomID: String, thread: String) -> [GroupRoomEvent] {
+        transcript(in: roomID).selection(thread).rows
+            + (outgoingMessages[roomID] ?? [])
+            .filter { ($0.event.threadID ?? Self.mainThreadID) == thread }.map(\.event)
+    }
+
+    func outgoingDelivery(for eventID: String, in roomID: String) -> GroupOutgoingDelivery? {
+        outgoingMessages[roomID]?.first { $0.event.id == eventID }?.delivery
+    }
+
+    private func publishPreview(_ roomID: String) {
+        let local = outgoingMessages[roomID]?.last(where: { !$0.supersededInPreview })?.preview
+        let canonical = canonicalMessages[roomID]
+        let preview =
+            local.flatMap { candidate in
+                canonical.map { candidate.date >= $0.date ? candidate : $0 } ?? candidate
+            } ?? canonical
+        if lastMessages[roomID] != preview { lastMessages[roomID] = preview }
+    }
+
+    private func reconcile(_ incoming: [GroupRoomEvent], in roomID: String, retire: Bool) {
+        guard var outgoing = outgoingMessages[roomID], !outgoing.isEmpty else { return }
+        var matched = Set<String>()
+        var newestMatchedIndex: Int?
+        for index in outgoing.indices {
+            guard incoming.contains(where: { outgoing[index].matches($0) }) else { continue }
+            outgoing[index].delivery = .confirmed
+            matched.insert(outgoing[index].event.id)
+            newestMatchedIndex = index
+            if inFlightOutgoing.contains(outgoing[index].event.id) {
+                confirmedInFlight.insert(outgoing[index].event.id)
+            }
+        }
+        if let newestMatchedIndex {
+            for index in 0...newestMatchedIndex { outgoing[index].supersededInPreview = true }
+        }
+        if retire { outgoing.removeAll { matched.contains($0.event.id) } }
+        outgoingMessages[roomID] = outgoing.isEmpty ? nil : outgoing
+        publishPreview(roomID)
+    }
 
     func transcript(in roomID: String) -> GroupRoomTranscript {
         if let current = transcripts[roomID] { return current }
@@ -540,6 +588,12 @@ final class GroupChatStore: ObservableObject {
         pollGenerations = [:]
         previewSeq = [:]
         lastMessages = [:]
+        canonicalMessages = [:]
+        canonicalMessageIDs = [:]
+        canonicalMessageSeqs = [:]
+        outgoingMessages = [:]
+        confirmedInFlight = []
+        inFlightOutgoing = []
         approvals = [:]
         retries = [:]
         workingRooms = []
@@ -617,6 +671,7 @@ final class GroupChatStore: ObservableObject {
             previewSeq[room.id] = room.latestSeq
             let recent = (page["events"] as? [[String: Any]] ?? []).compactMap(GroupRoomEvent.init)
             updateLastMessage(room.id, from: recent)
+            reconcile(recent, in: room.id, retire: viewers[room.id] == nil)
             // Rooms on screen announce from their own poll.
             if (viewers[room.id] ?? 0) == 0 { announce(recent, in: room.id) }
         }
@@ -637,9 +692,16 @@ final class GroupChatStore: ObservableObject {
         if case .member(let id) = event.kind {
             author = rooms.first { $0.id == roomID }?.member(id)?.displayName ?? id
         }
-        let line = event.text.drop(while: \.isNewline).prefix(240).prefix { !$0.isNewline }
-        let preview = GroupLastMessage(text: "\(author): \(line)", date: event.createdAt)
-        if lastMessages[roomID] != preview { lastMessages[roomID] = preview }
+        let text = event.text.isEmpty ? (event.attachments.first?.name ?? "") : event.text
+        let line = text.drop(while: \.isNewline).prefix(240).prefix { !$0.isNewline }
+        let localDate = outgoingMessages[roomID]?.first(where: { $0.matches(event) })?.previewDate
+        let previousDate = canonicalMessageIDs[roomID] == event.id ? canonicalMessages[roomID]?.date : nil
+        let date = max(event.createdAt, localDate ?? previousDate ?? .distantPast)
+        let preview = GroupLastMessage(text: "\(author): \(line)", date: date)
+        canonicalMessageIDs[roomID] = event.id
+        canonicalMessageSeqs[roomID] = event.seq
+        canonicalMessages[roomID] = preview
+        publishPreview(roomID)
     }
 
     static func handle(for profile: String) -> String { profile == "default" ? "hermes" : profile }
@@ -774,17 +836,40 @@ final class GroupChatStore: ObservableObject {
             }
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let client, !trimmed.isEmpty || !attachments.isEmpty else {
-            if client == nil { errorMessage = "Couldn't send: The gateway is unavailable." }
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return false }
+        let id = UUID().uuidString.lowercased()
+        var event = GroupRoomEvent(id: id, seq: 0, kind: .user, text: trimmed, threadID: thread)
+        event.attachments = attachments
+        let outgoing = GroupOutgoingMessage(
+            event: event, previewDate: max(.now, lastMessages[roomID]?.date.addingTimeInterval(0.000001) ?? .distantPast))
+        outgoingMessages[roomID, default: []].append(outgoing)
+        publishPreview(roomID)
+        guard let client else {
+            if let index = outgoingMessages[roomID]?.firstIndex(where: { $0.event.id == id }) {
+                outgoingMessages[roomID]?[index].delivery = .failed
+            }
+            publishPreview(roomID)
+            errorMessage = "Couldn't send: The gateway is unavailable."
             return false
         }
         var payload: [String: Any] = ["text": trimmed, "thread_id": thread]
         if !attachments.isEmpty { payload["attachments"] = attachments.map(\.manifest) }
+        inFlightOutgoing.insert(id)
+        defer {
+            inFlightOutgoing.remove(id)
+            confirmedInFlight.remove(id)
+        }
         do {
-            _ = try await client.request(
+            let result = try await client.request(
                 HermesFeatureIDs.ID.groupsSend.rawValue,
-                params: ["room_id": roomID, "event_id": UUID().uuidString.lowercased(), "payload": payload])
+                params: ["room_id": roomID, "event_id": id, "payload": payload])
             guard generation == bindingGeneration else { return false }
+            if let index = outgoingMessages[roomID]?.firstIndex(where: { $0.event.id == id }),
+                outgoing.accepts(result)
+            {
+                outgoingMessages[roomID]?[index].delivery = .confirmed
+                publishPreview(roomID)
+            }
             workingRooms.insert(roomID)
             lastBusyAt[roomID] = .now
             errorMessage = nil
@@ -792,6 +877,14 @@ final class GroupChatStore: ObservableObject {
             return true
         } catch {
             guard generation == bindingGeneration else { return false }
+            let confirmed = confirmedInFlight.contains(id)
+            if let index = outgoingMessages[roomID]?.firstIndex(where: { $0.event.id == id }),
+                outgoingMessages[roomID]?[index].delivery != .confirmed, !confirmed
+            {
+                outgoingMessages[roomID]?[index].delivery = .failed
+                publishPreview(roomID)
+            }
+            if confirmed { return true }
             errorMessage = "Couldn't send: \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
             return false
         }
@@ -877,13 +970,14 @@ final class GroupChatStore: ObservableObject {
             if !appended.isEmpty { events[roomID, default: []] += appended }
             if !appendedSignals.isEmpty { signals[roomID, default: []] += appendedSignals }
         }
+        updateLastMessage(roomID, from: appended)
+        reconcile(appended, in: roomID, retire: retainsHistory || viewers[roomID] == nil)
         if initialLoad, announcedSeq[roomID] == nil {
             announcedSeq[roomID] = cursor
         } else {
             announce(appended, in: roomID)
         }
         if markRead && !Task.isCancelled { markSeen(roomID, through: cursor) }
-        updateLastMessage(roomID, from: appended)
 
         guard
             let state = try? await client.request(HermesFeatureIDs.ID.groupsState.rawValue, params: ["room_id": roomID])
@@ -1062,6 +1156,13 @@ final class GroupChatStore: ObservableObject {
             guard hasMore else { break }
         }
         events[roomID] = older + (events[roomID] ?? [])
+        if older.contains(where: { event in
+            outgoingMessages[roomID]?.contains(where: { $0.matches(event) }) == true
+        }) {
+            let currentSeq = canonicalMessageSeqs[roomID] ?? -1
+            updateLastMessage(roomID, from: older.filter { $0.seq > currentSeq })
+        }
+        reconcile(older, in: roomID, retire: true)
         signals[roomID] = olderSignals + (signals[roomID] ?? [])
         transcripts[roomID] = nil
         earliestLoadedSeq[roomID] = start
@@ -1194,6 +1295,11 @@ final class GroupChatStore: ObservableObject {
                 errorMessage = "Hermes reported disbanding the group, but its removal could not be verified."
             } else {
                 releaseRoomPresentation(roomID)
+                outgoingMessages[roomID] = nil
+                canonicalMessages[roomID] = nil
+                canonicalMessageIDs[roomID] = nil
+                canonicalMessageSeqs[roomID] = nil
+                lastMessages[roomID] = nil
                 errorMessage = nil
             }
         } catch {
