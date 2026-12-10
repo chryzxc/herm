@@ -83,6 +83,29 @@ private struct Fixtures {
 
 @MainActor
 struct SessionConversationIsolationTests {
+    @Test func canonicalBotEventsStayWithTheirGatewayAndProfile() {
+        let first = DockModel(rpcClient: SessionIsolationRPCClient())
+        let second = DockModel(rpcClient: SessionIsolationRPCClient())
+        let chat = BotChatReference(sessionID: "main", profileID: "bot")
+        first.botMode.canonicalChatActivity.setChats([chat])
+        second.botMode.canonicalChatActivity.setChats([chat])
+        first.receiveGatewayEvent("message.start", params: ["session_id": "main", "profile": "bot"])
+        #expect(first.botMode.canonicalChatActivity.status(for: chat) == .running)
+        #expect(second.botMode.canonicalChatActivity.status(for: chat) == nil)
+        first.receiveGatewayEvent("message.complete", params: [
+            "session_id": "main", "profile": "other", "payload": ["session_id": "main"],
+        ])
+        #expect(first.botMode.canonicalChatActivity.status(for: chat) == .running)
+        first.receiveGatewayEvent("message.complete", params: [
+            "session_id": "main", "profile": "bot", "payload": ["session_id": "other"],
+        ])
+        #expect(first.botMode.canonicalChatActivity.status(for: chat) == .running)
+        first.receiveGatewayEvent("message.complete", params: [
+            "session_id": "main", "profile": "", "payload": ["session_id": "main", "profile_id": "bot"],
+        ])
+        #expect(first.botMode.canonicalChatActivity.status(for: chat) == .finished)
+        #expect(second.botMode.canonicalChatActivity.status(for: chat) == nil)
+    }
     @Test func completedReplyUsesTheProviderFromItsScopedReceipt() async throws {
         let rpc = SessionIsolationRPCClient()
         rpc.promptReceipt = [
