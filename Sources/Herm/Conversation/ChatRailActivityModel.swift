@@ -50,7 +50,8 @@ final class ChatRailActivityModel: ObservableObject {
         let remote = peers.map { peer in
             Self.peerActivity(
                 sessions: peer.railActivitySessions, bots: peer.bots.bots, prompts: peer.sidebarPrompts,
-                foregroundWorking: (peer.model.isSending || peer.model.status == .working)
+                foregroundWorking: (peer.model.status == .working
+                    || (peer.model.isSending && peer.model.status == .idle))
                     && peer.model.railForegroundBot == nil,
                 connected: peer.model.isHermesConnected)
         }

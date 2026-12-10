@@ -974,16 +974,19 @@ extension DockModel {
         if let reported { return reported }
         let profiles = sessionProfiles(sessionID)
         guard profiles.count <= 1 else { return nil }
-        if let known = quickSessionOwners[sessionID]?.profileID { return known }
+        if let known = quickSessionOwners[sessionID]?.profileID {
+            return known == "default" && profileScopeID == nil ? nil : known
+        }
         if promptSessionIDs.contains(sessionID) { return sessionProfileID ?? profileScopeID }
-        return profiles.first ?? nil
+        if profiles.first == "default", profileScopeID == nil { return nil }
+        return profiles.first
     }
 
     private func sessionProfileIsAmbiguous(_ sessionID: String) -> Bool {
         sessionProfiles(sessionID).count > 1
     }
 
-    func sessionProfiles(_ sessionID: String) -> Set<String?> {
+    func sessionProfiles(_ sessionID: String) -> Set<String> {
         let scanned: [HermesSession]
         switch allBotSessionsState {
         case .ready(let rows), .stale(let rows, _): scanned = rows
@@ -991,7 +994,7 @@ extension DockModel {
         }
         var profiles = Set(
             (sessions + pinnedSessions + scanned).filter { $0.id == sessionID }.map {
-                $0.profileID ?? profileScopeID
+                $0.profileID ?? profileScopeID ?? "default"
             })
         if let owner = quickSessionOwners[sessionID]?.profileID { profiles.insert(owner) }
         for key in allBotPendingActivity.keys where key.resourceID == sessionID {

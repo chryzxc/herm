@@ -116,6 +116,30 @@ struct SessionActivityStatusTests {
         await model.sessionLoadTask?.value
     }
 
+    @Test func unscopedAndDefaultCopiesShareAnOwner() throws {
+        let suite = "SessionActivityStatusTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = DockModel(defaults: defaults, rpcClient: SessionActivityStatusRPCClient())
+        model.pinnedSessions = [session("a")]
+        model.allBotSessionsState = .ready([
+            HermesSession(
+                id: "a", profileID: "default", title: "A", preview: "", startedAt: nil, messageCount: 1,
+                source: "test")
+        ])
+        #expect(model.sessionProfiles("a").count == 1)
+        model.receiveGatewayEvent("message.start", params: ["session_id": "a", "payload": [:]])
+        #expect(model.pinnedSessions.first?.isWorking == true)
+        model.allBotSessionsState = .ready([
+            HermesSession(
+                id: "a", profileID: "other", title: "A", preview: "", startedAt: nil, messageCount: 1,
+                source: "test")
+        ])
+        #expect(model.sessionProfiles("a").count == 2)
+        model.receiveGatewayEvent("message.complete", params: ["session_id": "a", "payload": [:]])
+        #expect(model.pinnedSessions.first?.isWorking == true)
+    }
+
     @Test func pinnedOnlyActivity() throws {
         let suite = "SessionActivityStatusTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
