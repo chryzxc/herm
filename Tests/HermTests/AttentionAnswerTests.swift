@@ -178,6 +178,7 @@ struct AttentionAnswerTests {
 
     @Test func quietNoticeDuringDecisionCollapseStaysInDigest() async throws {
         let model = makeModel(AttentionAnswerRPC())
+        model.isHermesConnected = true
         let interruptions = HermInterruptionCoordinator()
         var scheduled: [(TimeInterval, DispatchWorkItem)] = []
         let controller = EdgeDockController(
@@ -203,6 +204,7 @@ struct AttentionAnswerTests {
         interruptions.end()
         #expect(!controller.state.expanded)
         controller.decisionCollapseCompleted()
+        try await waitUntil { controller.state.showingDigest }
         #expect(interruptions.entries.contains { $0.id == notice.id })
         #expect(controller.state.showingDigest)
         #expect(!controller.state.glimpseIDs.contains(notice.sourceID))
