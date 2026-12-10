@@ -49,7 +49,9 @@ struct GroupChatSidebarRow: View {
                     if unreadCount > 0 {
                         UnreadCountPill(label: "\(unreadCount)")
                             .accessibilityLabel("\(unreadCount) unread replies")
-                    } else if !isSelected && store.isUnread(room) && (!isConnected || store.unreadReplyCounts[room.id] == nil) {
+                    } else if !isSelected && store.isUnread(room)
+                        && (!isConnected || store.unreadReplyCounts[room.id] == nil)
+                    {
                         Text("?").dockFont(.metadata).foregroundStyle(style.metadataText)
                             .help("Unread count unavailable")
                             .accessibilityLabel("Unread count unavailable")
@@ -57,7 +59,8 @@ struct GroupChatSidebarRow: View {
                     if let activity {
                         DockActivityIndicator(state: activity)
                             .accessibilityLabel(
-                                !(store.approvals[room.id] ?? []).isEmpty ? "Approval required"
+                                !(store.approvals[room.id] ?? []).isEmpty
+                                    ? "Approval required"
                                     : isWorking ? "Running" : "Finished")
                     }
                     if isHovered {
@@ -100,8 +103,14 @@ struct GroupChatSidebarRow: View {
         .contentShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
         .dockHoverable().onTapGesture(perform: onOpen)
         .focusable()
-        .onKeyPress(.return) { onOpen(); return .handled }
-        .onKeyPress(.space) { onOpen(); return .handled }
+        .onKeyPress(.return) {
+            onOpen()
+            return .handled
+        }
+        .onKeyPress(.space) {
+            onOpen()
+            return .handled
+        }
         .accessibilityAction { onOpen() }
         .onReceive(store.sidebarRowChanges(room.id)) { _ in roomRevision &+= 1 }
         .onHover { isHovered = $0 }

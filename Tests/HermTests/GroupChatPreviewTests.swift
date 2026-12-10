@@ -328,10 +328,13 @@ private final class PreviewRoomClient: HermesRPCClientProtocol {
         case "groups.capabilities": return ["driver": true]
         case "groups.list": return ["rooms": [["room_id": "r", "latest_seq": revision, "members": []]]]
         case "groups.state":
-            let result: [String: Any] = malformedState ? [:] : [
-                "driver_status": ["working": working],
-                "room": missingStateHead ? [:] : ["latest_seq": stateRevision ?? revision],
-            ]
+            let result: [String: Any] =
+                malformedState
+                ? [:]
+                : [
+                    "driver_status": ["working": working],
+                    "room": missingStateHead ? [:] : ["latest_seq": stateRevision ?? revision],
+                ]
             if let statePause {
                 self.statePause = nil
                 stateStarted?.yield(())

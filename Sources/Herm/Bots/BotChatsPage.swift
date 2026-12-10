@@ -793,16 +793,23 @@ struct BotChatsPage: View, Equatable {
         return HStack(spacing: 0) {
             BotChatSidebarRowLabel(
                 bot: bot, avatar: bots.avatarImages[bot.id], style: style, showsUnread: !isSelected,
-                source: activeGateway)
-                .dockTapAction { open(bot) }
-                .sessionPaneDraggable(SessionPaneDrag(bot: bot, gatewayID: gatewayID))
-                .focusable()
-                .onKeyPress(.return) { open(bot); return .handled }
-                .onKeyPress(.space) { open(bot); return .handled }
-                .accessibilityAction { open(bot) }
-                .accessibilityElement(children: .combine)
-                .accessibilityHint("Open the main chat")
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                source: activeGateway
+            )
+            .dockTapAction { open(bot) }
+            .sessionPaneDraggable(SessionPaneDrag(bot: bot, gatewayID: gatewayID))
+            .focusable()
+            .onKeyPress(.return) {
+                open(bot)
+                return .handled
+            }
+            .onKeyPress(.space) {
+                open(bot)
+                return .handled
+            }
+            .accessibilityAction { open(bot) }
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Open the main chat")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
             menu
         }
         .background(
@@ -909,12 +916,16 @@ struct BotChatSidebarRowLabel: View {
                         SessionUnreadReplyBadge(session: session, seenStore: runtime.sidebarSessionSeenStore)
                             .environment(
                                 \.sessionUnreadReplies,
-                                SessionUnreadReplyContext(replies: runtime.sessionUnreadReplies, profileID: bot.id))
-                            .id("\(ObjectIdentifier(runtime)):\(runtime.botSelectionConnectionEpoch):\(bot.id):\(session.id)")
+                                SessionUnreadReplyContext(replies: runtime.sessionUnreadReplies, profileID: bot.id)
+                            )
+                            .id(
+                                "\(ObjectIdentifier(runtime)):\(runtime.botSelectionConnectionEpoch):\(bot.id):\(session.id)"
+                            )
                             .onAppear {
                                 if let updatedAt = session.lastUpdatedAt {
                                     runtime.sidebarSessionSeenStore.baselineCanonicalChat(
-                                        profileID: session.profileID ?? bot.id, sessionID: session.id, updatedAt: updatedAt)
+                                        profileID: session.profileID ?? bot.id, sessionID: session.id,
+                                        updatedAt: updatedAt)
                                 }
                             }
                             .offset(x: 5, y: 4)

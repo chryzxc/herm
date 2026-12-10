@@ -92,17 +92,23 @@ struct SessionConversationIsolationTests {
         first.receiveGatewayEvent("message.start", params: ["session_id": "main", "profile": "bot"])
         #expect(first.botMode.canonicalChatActivity.status(for: chat) == .running)
         #expect(second.botMode.canonicalChatActivity.status(for: chat) == nil)
-        first.receiveGatewayEvent("message.complete", params: [
-            "session_id": "main", "profile": "other", "payload": ["session_id": "main"],
-        ])
+        first.receiveGatewayEvent(
+            "message.complete",
+            params: [
+                "session_id": "main", "profile": "other", "payload": ["session_id": "main"],
+            ])
         #expect(first.botMode.canonicalChatActivity.status(for: chat) == .running)
-        first.receiveGatewayEvent("message.complete", params: [
-            "session_id": "main", "profile": "bot", "payload": ["session_id": "other"],
-        ])
+        first.receiveGatewayEvent(
+            "message.complete",
+            params: [
+                "session_id": "main", "profile": "bot", "payload": ["session_id": "other"],
+            ])
         #expect(first.botMode.canonicalChatActivity.status(for: chat) == .running)
-        first.receiveGatewayEvent("message.complete", params: [
-            "session_id": "main", "profile": "", "payload": ["session_id": "main", "profile_id": "bot"],
-        ])
+        first.receiveGatewayEvent(
+            "message.complete",
+            params: [
+                "session_id": "main", "profile": "", "payload": ["session_id": "main", "profile_id": "bot"],
+            ])
         #expect(first.botMode.canonicalChatActivity.status(for: chat) == .finished)
         #expect(second.botMode.canonicalChatActivity.status(for: chat) == nil)
     }

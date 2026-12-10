@@ -220,8 +220,14 @@ final class CanonicalBotChatActivity {
 
     func applyPoll(_ statuses: [String: BotLiveSessionStatus], succeeded: Bool, startedAt: Int) {
         for key in chats where (changedAt[key] ?? 0) <= startedAt {
-            guard succeeded else { states[key] = nil; continue }
-            guard chats.filter({ $0.resourceID == key.resourceID }).count == 1 else { states[key] = nil; continue }
+            guard succeeded else {
+                states[key] = nil
+                continue
+            }
+            guard chats.filter({ $0.resourceID == key.resourceID }).count == 1 else {
+                states[key] = nil
+                continue
+            }
             if let status = statuses[key.resourceID], status != .idle {
                 states[key] = .running
             } else if states[key] == .running {

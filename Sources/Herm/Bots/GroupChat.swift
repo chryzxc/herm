@@ -685,7 +685,8 @@ final class GroupChatStore: ObservableObject {
         let poll = pollGenerations[room.id]
         let state = try? await client.request(HermesFeatureIDs.ID.groupsState.rawValue, params: ["room_id": room.id])
         guard generation == bindingGeneration, refresh == roomRefreshGeneration,
-            poll == pollGenerations[room.id], stateRevision == roomStateRevision[room.id] else { return }
+            poll == pollGenerations[room.id], stateRevision == roomStateRevision[room.id]
+        else { return }
         let working = (state?["driver_status"] as? [String: Any])?["working"] as? Bool
         guard (state?["room"] as? [String: Any])?["latest_seq"] as? Int == room.latestSeq else {
             completedRooms.remove(room.id)
@@ -703,7 +704,10 @@ final class GroupChatStore: ObservableObject {
             return
         }
         if let cached = unreadCountRevision[room.id], cached.seen == seen, cached.latest == room.latestSeq,
-            unreadReplyCounts[room.id] != nil { return }
+            unreadReplyCounts[room.id] != nil
+        {
+            return
+        }
         unreadReplyCounts[room.id] = nil
         unreadCountRevision[room.id] = nil
         let countStateRevision = roomStateRevision[room.id]
@@ -714,7 +718,8 @@ final class GroupChatStore: ObservableObject {
                 HermesFeatureIDs.ID.groupsLog.rawValue,
                 params: ["room_id": room.id, "since_seq": cursor, "limit": 500])
             guard generation == bindingGeneration, refresh == roomRefreshGeneration,
-                seenSeq[room.id] == seen, roomStateRevision[room.id] == countStateRevision else { return }
+                seenSeq[room.id] == seen, roomStateRevision[room.id] == countStateRevision
+            else { return }
             if let latest = page?["latest_seq"] as? Int, latest != room.latestSeq {
                 completedRooms.remove(room.id)
                 roomRunStatus[room.id] = nil
@@ -722,11 +727,13 @@ final class GroupChatStore: ObservableObject {
             guard let rows = page?["events"] as? [[String: Any]],
                 let next = page?["cursor"] as? Int, next >= cursor,
                 (page?["latest_seq"] as? Int) == room.latestSeq,
-                let more = page?["has_more"] as? Bool, !more || next > cursor else { return }
+                let more = page?["has_more"] as? Bool, !more || next > cursor
+            else { return }
             var previous = cursor
             for row in rows {
                 guard let seq = row["seq"] as? Int, seq > previous, seq <= next,
-                    let kind = row["kind"] as? String else { return }
+                    let kind = row["kind"] as? String
+                else { return }
                 previous = seq
                 if kind == "message.member", seq <= room.latestSeq {
                     guard let event = GroupRoomEvent(row), case .member = event.kind else { return }
@@ -753,7 +760,8 @@ final class GroupChatStore: ObservableObject {
         var last: [String: Any]?
         for row in rows {
             guard let seq = row["seq"] as? Int, seq > previous, seq <= latest,
-                let kind = row["kind"] as? String else { return false }
+                let kind = row["kind"] as? String
+            else { return false }
             previous = seq
             if relevant.contains(kind) { last = row }
         }
@@ -1046,9 +1054,15 @@ final class GroupChatStore: ObservableObject {
 
         let state = try? await client.request(HermesFeatureIDs.ID.groupsState.rawValue, params: ["room_id": roomID])
         guard generation == bindingGeneration, pollGenerations[roomID] == pollGeneration else { return }
-        guard let state else { recordRoomWorking(nil, in: roomID); return }
+        guard let state else {
+            recordRoomWorking(nil, in: roomID)
+            return
+        }
         let status = state["driver_status"] as? [String: Any]
-        guard let working = status?["working"] as? Bool else { recordRoomWorking(nil, in: roomID); return }
+        guard let working = status?["working"] as? Bool else {
+            recordRoomWorking(nil, in: roomID)
+            return
+        }
         let stateHead = (state["room"] as? [String: Any])?["latest_seq"] as? Int
         let listedHead = rooms.first(where: { $0.id == roomID })?.latestSeq
         if stateHead == nil {

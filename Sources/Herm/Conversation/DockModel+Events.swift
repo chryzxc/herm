@@ -229,11 +229,14 @@ extension DockModel {
             type == "error" || type == "message.error"
             || (type == "message.complete" && Self.messageCompletionError(from: noticePayload) != nil)
         func acceptsCanonicalOwner(_ owner: String) -> Bool {
-            let profiles = [params["profile"], params["profile_id"], noticePayload["profile"], noticePayload["profile_id"]]
-                .compactMap { $0 as? String }.filter { !$0.isEmpty }
-            return Set(profiles).count <= 1 && Self.eventBelongsToSession(
-                type: type, envelopeSessionID: params["session_id"] as? String,
-                eventSessionID: owner, payload: noticePayload, currentSessionID: owner, agents: [])
+            let profiles = [
+                params["profile"], params["profile_id"], noticePayload["profile"], noticePayload["profile_id"],
+            ]
+            .compactMap { $0 as? String }.filter { !$0.isEmpty }
+            return Set(profiles).count <= 1
+                && Self.eventBelongsToSession(
+                    type: type, envelopeSessionID: params["session_id"] as? String,
+                    eventSessionID: owner, payload: noticePayload, currentSessionID: owner, agents: [])
         }
         func canonicalProfile(_ owner: String) -> String? {
             [params["profile"], params["profile_id"], noticePayload["profile"], noticePayload["profile_id"]]
