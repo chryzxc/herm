@@ -57,6 +57,32 @@ private final class PreloadingRegressionRPC: HermesRPCClientProtocol {
 
 @MainActor
 struct SessionPreloadingRegressionTests {
+    @Test func heldScanKeepsDefaultActivityOnUnscopedRow() async throws {
+        let suite = "SessionPreloadingRegressionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let client = PreloadingRegressionRPC()
+        let model = DockModel(defaults: defaults, rpcClient: client)
+        defer {
+            model.shutdown()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        client.holdScan = true
+        model.loadAllBotSessions(force: true)
+        for _ in 0..<1000 where client.pendingScan == nil { await Task.yield() }
+        let pending = try #require(client.pendingScan)
+        model.receiveGatewayEvent("message.start", params: ["session_id": "unknown", "profile": "default"])
+        model.profileScopeID = "other"
+        client.pendingScan = nil
+        client.holdScan = false
+        pending.resume()
+        await model.allBotSessionsTask?.value
+        guard case .ready(let rows) = model.allBotSessionsState else {
+            Issue.record("Expected scanned rows")
+            return
+        }
+        #expect(rows.first(where: { $0.id == "unknown" })?.isWorking == true)
+    }
+
     @Test func heldScanPreservesScopedTurnTransitions() async throws {
         let suite = "SessionPreloadingRegressionTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

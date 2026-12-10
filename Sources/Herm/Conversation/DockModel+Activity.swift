@@ -13,19 +13,25 @@ extension DockModel {
         sessionID rawSessionID: String?, at date: Date, preview: String? = nil, profileID: String? = nil
     ) {
         guard let rawSessionID, !rawSessionID.isEmpty else { return }
+        let owner = quickSessionOwners[rawSessionID]?.profileID
         let sessionID =
-            profileID == nil || profileID == (sessionProfileID ?? profileScopeID)
+            (owner == nil || profileID == nil || owner == profileID)
+                && (profileID == nil || profileID == (sessionProfileID ?? profileScopeID ?? "default")
+                    || owner == profileID)
             ? rowSessionID(rawSessionID) : rawSessionID
         if profileID == nil {
             guard sessionProfiles(sessionID).count <= 1 else { return }
         }
         let index =
             recentIndexByID[sessionID].flatMap {
-                profileID == nil || (sessions[$0].profileID ?? profileScopeID) == profileID ? $0 : nil
-            } ?? sessions.firstIndex { $0.id == sessionID && ($0.profileID ?? profileScopeID) == profileID }
+                profileID == nil || (sessions[$0].profileID ?? profileScopeID ?? "default") == profileID ? $0 : nil
+            }
+            ?? sessions.firstIndex {
+                $0.id == sessionID && ($0.profileID ?? profileScopeID ?? "default") == profileID
+            }
         guard let index else {
             guard sessionID == navigationSessionID,
-                profileID == nil || profileID == (sessionProfileID ?? profileScopeID)
+                profileID == nil || profileID == (sessionProfileID ?? profileScopeID ?? "default")
             else { return }
             sessions.insert(
                 HermesSession(
@@ -68,8 +74,11 @@ extension DockModel {
     func updateSessionActivity(
         sessionID rawSessionID: String, isWorking: Bool? = nil, unread: Bool? = nil, profileID: String? = nil
     ) {
+        let owner = quickSessionOwners[rawSessionID]?.profileID
         let sessionID =
-            profileID == nil || profileID == (sessionProfileID ?? profileScopeID)
+            (owner == nil || profileID == nil || owner == profileID)
+                && (profileID == nil || profileID == (sessionProfileID ?? profileScopeID ?? "default")
+                    || owner == profileID)
             ? rowSessionID(rawSessionID) : rawSessionID
         let scanned: [HermesSession]
         switch allBotSessionsState {
@@ -94,7 +103,7 @@ extension DockModel {
                 allBotScanActivity?[key] = (isWorking ?? previous?.working, unread ?? previous?.unread)
             }
         }
-        if let isWorking, profileID == nil || profileID == profileScopeID,
+        if let isWorking, profileID == nil || profileID == (profileScopeID ?? "default"),
             sessionIndexWorkingEvents?[sessionID] != isWorking
         {
             sessionIndexWorkingEvents?[sessionID] = isWorking
@@ -119,7 +128,7 @@ extension DockModel {
             )
         }
         func matches(_ row: HermesSession) -> Bool {
-            row.id == sessionID && (profileID == nil || (row.profileID ?? profileScopeID) == profileID)
+            row.id == sessionID && (profileID == nil || (row.profileID ?? profileScopeID ?? "default") == profileID)
         }
         let recentIndex =
             recentIndexByID[sessionID].flatMap { matches(sessions[$0]) ? $0 : nil }
@@ -191,11 +200,12 @@ extension DockModel {
     ) {
         let reviewedIDs = Set(
             reviewed.map {
-                ProfileScopedID(profileID: $0.profileID ?? profileScopeID, resourceID: $0.id)
+                ProfileScopedID(profileID: $0.profileID ?? profileScopeID ?? "default", resourceID: $0.id)
             })
         seenStore.markSeen(reviewed, fallbackProfileID: profileScopeID, at: readAt)
         func clearingUnread(_ session: HermesSession) -> HermesSession {
-            let identity = ProfileScopedID(profileID: session.profileID ?? profileScopeID, resourceID: session.id)
+            let identity = ProfileScopedID(
+                profileID: session.profileID ?? profileScopeID ?? "default", resourceID: session.id)
             guard reviewedIDs.contains(identity), session.hasUnreadUpdate else { return session }
             return HermesSession(
                 id: session.id, profileID: session.profileID, title: session.title, preview: session.preview,

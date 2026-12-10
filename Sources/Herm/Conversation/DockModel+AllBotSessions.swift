@@ -30,9 +30,13 @@ extension DockModel {
                 case .ready(let rows), .stale(let rows, _): previous = rows
                 case .loading, .empty, .unavailable, .failed: previous = []
                 }
+                let scanScope = profileScopeID
+                func identity(_ row: HermesSession) -> ProfileScopedID {
+                    ProfileScopedID(profileID: row.profileID ?? scanScope ?? "default", resourceID: row.id)
+                }
                 let previousActivity: [ProfileScopedID: (working: Bool?, unread: Bool?)] = Dictionary(
                     previous.filter { $0.isWorking || $0.hasUnreadUpdate }.map {
-                        ($0.scopedID, (working: $0.isWorking ? true : nil, unread: $0.hasUnreadUpdate ? true : nil))
+                        (identity($0), (working: $0.isWorking ? true : nil, unread: $0.hasUnreadUpdate ? true : nil))
                     }, uniquingKeysWith: { first, _ in first })
                 allBotScanActivity = previousActivity.merging(allBotPendingActivity) { _, pending in pending }
                 defer { allBotScanActivity = nil }
@@ -45,16 +49,16 @@ extension DockModel {
                 let incomplete =
                     !(body["errors"] as? [[String: Any]] ?? []).isEmpty
                     || !(body["storage"] as? [String: String] ?? [:]).isEmpty
-                let scannedIDs = Set(scanned.map(\.scopedID))
+                let scannedIDs = Set(scanned.map(identity))
                 let retained =
                     incomplete
                     ? previous.filter {
-                        let delta = allBotScanActivity?[$0.scopedID]
-                        return !scannedIDs.contains($0.scopedID)
+                        let delta = allBotScanActivity?[identity($0)]
+                        return !scannedIDs.contains(identity($0))
                             && ((delta?.working ?? $0.isWorking) || (delta?.unread ?? $0.hasUnreadUpdate))
                     } : []
                 let loaded = (scanned + retained).map { row in
-                    guard let delta = allBotScanActivity?[row.scopedID] else { return row }
+                    guard let delta = allBotScanActivity?[identity(row)] else { return row }
                     return HermesSession(
                         id: row.id, profileID: row.profileID, title: row.title, preview: row.preview,
                         startedAt: row.startedAt, updatedAt: row.updatedAt, messageCount: row.messageCount,

@@ -343,7 +343,7 @@ extension DockModel {
                 let isCurrentLiveSession =
                     eventSessionID == sessionID && !isStoredSelection
                     && (eventProfile != nil || !sessionProfileIsAmbiguous(eventSessionID))
-                    && (eventProfile == nil || eventProfile == (sessionProfileID ?? profileScopeID))
+                    && (eventProfile == nil || eventProfile == (sessionProfileID ?? profileScopeID ?? "default"))
                 updateSessionActivity(
                     sessionID: eventSessionID, isWorking: false, unread: !isCurrentLiveSession,
                     profileID: eventProfile)
@@ -974,11 +974,8 @@ extension DockModel {
         if let reported { return reported }
         let profiles = sessionProfiles(sessionID)
         guard profiles.count <= 1 else { return nil }
-        if let known = quickSessionOwners[sessionID]?.profileID {
-            return known == "default" && profileScopeID == nil ? nil : known
-        }
-        if promptSessionIDs.contains(sessionID) { return sessionProfileID ?? profileScopeID }
-        if profiles.first == "default", profileScopeID == nil { return nil }
+        if let known = quickSessionOwners[sessionID]?.profileID { return known }
+        if promptSessionIDs.contains(sessionID), let current = sessionProfileID ?? profileScopeID { return current }
         return profiles.first
     }
 

@@ -130,6 +130,14 @@ struct SessionActivityStatusTests {
         #expect(model.sessionProfiles("a").count == 1)
         model.receiveGatewayEvent("message.start", params: ["session_id": "a", "payload": [:]])
         #expect(model.pinnedSessions.first?.isWorking == true)
+        if case .ready(let rows) = model.allBotSessionsState {
+            #expect(rows.first?.isWorking == true)
+        } else {
+            Issue.record("Expected the scanned session")
+        }
+        model.receiveGatewayEvent("message.complete", params: ["session_id": "a", "profile": "default"])
+        #expect(model.pinnedSessions.first?.isWorking == false)
+        model.receiveGatewayEvent("message.start", params: ["session_id": "a", "profile": "default"])
         model.allBotSessionsState = .ready([
             HermesSession(
                 id: "a", profileID: "other", title: "A", preview: "", startedAt: nil, messageCount: 1,
@@ -187,6 +195,45 @@ struct SessionActivityStatusTests {
         #expect(model.pinnedSessions.first?.isWorking == false)
         #expect(model.pinnedSessions.first?.hasUnreadUpdate == true)
         await model.sessionLoadTask?.value
+    }
+
+    @Test func cachedBackgroundRuntimeUpdatesItsStoredRow() throws {
+        let suite = "SessionActivityStatusTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = DockModel(defaults: defaults, rpcClient: SessionActivityStatusRPCClient())
+        model.profileScopeID = "other"
+        model.quickSessionOwners["runtime-a"] = QuickDestination(profileID: "default", sessionID: "a")
+        model.storageIDsByRuntimeID["runtime-a"] = "a"
+        model.pinnedSessions = [
+            HermesSession(
+                id: "a", profileID: "default", title: "A", preview: "", startedAt: nil, messageCount: 0, source: "test")
+        ]
+        model.receiveGatewayEvent("message.start", params: ["session_id": "runtime-a"])
+        #expect(model.pinnedSessions.first?.isWorking == true)
+        model.receiveGatewayEvent("message.complete", params: ["session_id": "runtime-a"])
+        #expect(model.pinnedSessions.first?.isWorking == false)
+        #expect(model.pinnedSessions.first?.hasUnreadUpdate == true)
+    }
+
+    @Test func explicitOwnerDoesNotFollowAnotherProfilesAlias() throws {
+        let suite = "SessionActivityStatusTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = DockModel(defaults: defaults, rpcClient: SessionActivityStatusRPCClient())
+        model.quickSessionOwners["shared"] = QuickDestination(profileID: "other", sessionID: "stored")
+        model.storageIDsByRuntimeID["shared"] = "stored"
+        model.pinnedSessions = [
+            HermesSession(
+                id: "shared", profileID: "default", title: "A", preview: "", startedAt: nil, messageCount: 0,
+                source: "test"),
+            HermesSession(
+                id: "stored", profileID: "default", title: "B", preview: "", startedAt: nil, messageCount: 0,
+                source: "test"),
+        ]
+        model.receiveGatewayEvent("message.start", params: ["session_id": "shared", "profile": "default"])
+        #expect(model.pinnedSessions[0].isWorking)
+        #expect(!model.pinnedSessions[1].isWorking)
     }
 
     @Test(arguments: ["/repos/Alpha", "tmp"])
