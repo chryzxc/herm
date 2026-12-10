@@ -470,13 +470,42 @@ extension DockModel {
         guard generation == sessionResumeGeneration, sessionStorageID == previousCursor.storageSessionID,
             transcriptHistoryCursor == previousCursor
         else { throw CancellationError() }
+        // Large, disjoint pages can build their new message buffer without blocking a scroll.
+        // Pending sends and overlaps still use the canonical reconciliation below.
+        let revision = messagesRevision
+        var joined: [ChatMessage]?
+        if messages.count >= 512, canPrependDisjoint(restored, cursor: loaded.cursor) {
+            let prefix = UncheckedTranscriptValue(value: restored.messages)
+            let suffix = UncheckedTranscriptValue(value: messages)
+            let worker = Task.detached(priority: .userInitiated) {
+                UncheckedTranscriptValue(value: prefix.value + suffix.value)
+            }
+            joined = await worker.value.value
+            try Task.checkCancellation()
+            guard generation == sessionResumeGeneration, sessionStorageID == previousCursor.storageSessionID,
+                transcriptHistoryCursor == previousCursor
+            else { throw CancellationError() }
+            if messagesRevision != revision || !canPrependDisjoint(restored, cursor: loaded.cursor) { joined = nil }
+        }
         earlierTranscriptRetryAfter = nil
-        prependEarlierTranscript(restored, references: references, cursor: loaded.cursor)
+        prependEarlierTranscript(restored, references: references, cursor: loaded.cursor, joined: joined)
+    }
+
+    private func canPrependDisjoint(_ restored: RestoredTranscript, cursor: TranscriptHistoryCursor) -> Bool {
+        guard !restored.messages.isEmpty,
+            !restored.rowIDs.keys.contains(where: { transcriptMessageIDsByRowID[$0] != nil })
+        else { return false }
+        if cursor.readOnlyResolvedSessionID != nil { return true }
+        let owner = composerDraftKey
+        return !pendingSessionSends.contains { $0.owner == owner }
     }
 
     private func prependEarlierTranscript(
-        _ restored: RestoredTranscript, references: [UUID: StoredMessageReference], cursor: TranscriptHistoryCursor
+        _ restored: RestoredTranscript, references: [UUID: StoredMessageReference], cursor: TranscriptHistoryCursor,
+        joined: [ChatMessage]? = nil
     ) {
+        let started = ProcessInfo.processInfo.systemUptime
+        defer { HermPerformanceRecorder.recordWork("transcript.historyMerge", since: started) }
         if transcriptHistoryCheckpoint?.resumeGeneration != sessionResumeGeneration,
             let previous = transcriptHistoryCursor, previous.hasMore,
             let oldest = messages.first
@@ -487,6 +516,12 @@ extension DockModel {
         transcriptHistoryCursor = cursor
         guard !restored.messages.isEmpty else {
             transcriptPresentationChanges.send()
+            return
+        }
+        if let joined {
+            mergeTranscriptRowIDs(restored.rowIDs)
+            storedMessageReferences.merge(references) { current, _ in current }
+            publishTranscriptPrepend(joined, inserted: restored.messages.count, removed: 0)
             return
         }
         let reconciliation =
@@ -517,16 +552,18 @@ extension DockModel {
         storedMessageReferences.merge(references.lazy.map { (renamed[$0.key] ?? $0.key, $0.value) }) {
             current, _ in current
         }
+        publishTranscriptPrepend(
+            inserted + retained, inserted: inserted.count, removed: messages.count - retained.count)
+        DebugLog.write("model: loaded \(restored.messages.count) earlier messages (offset \(cursor.nextOffset))")
+    }
+
+    private func publishTranscriptPrepend(_ joined: [ChatMessage], inserted: Int, removed: Int) {
         transcriptPrependGeneration &+= 1
         lastTranscriptPrepend = TranscriptHistoryPrepend(
-            generation: transcriptPrependGeneration,
-            count: inserted.count,
-            resultingCount: retained.count + inserted.count,
-            removedCount: messages.count - retained.count,
-            messagesRevision: messagesRevision &+ 1
+            generation: transcriptPrependGeneration, count: inserted, resultingCount: joined.count,
+            removedCount: removed, messagesRevision: messagesRevision &+ 1
         )
-        messages = inserted + retained
-        DebugLog.write("model: loaded \(restored.messages.count) earlier messages (offset \(cursor.nextOffset))")
+        messages = joined
     }
 
     /// Drop materialized older pages once the reader is back at the live tail.

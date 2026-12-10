@@ -65,10 +65,42 @@ struct StreamingPerformanceTests {
             ActiveToolCall(
                 id: id, name: "terminal", input: input, context: "", startedAt: .distantPast, isComplete: false)
         }
-        var log = [call("one", "old"), call("two", "old"), call("one", "duplicate")]
-        DockModel.upsert([call("two", "updated"), call("three", "first"), call("three", "last")], into: &log)
-        #expect(log.map(\.id) == ["one", "two", "one", "three"])
-        #expect(log.map(\.input) == ["old", "updated", "duplicate", "last"])
+        var log = ConversationToolCallLog([call("one", "old"), call("two", "old"), call("one", "duplicate")])
+        log.upsert(call("two", "updated"))
+        log.upsert(call("three", "first"))
+        log.upsert(call("three", "last"))
+        let duplicateChangedLog = log.upsert(call("three", "last"))
+        #expect(!duplicateChangedLog)
+        #expect(log.calls.map(\.id) == ["one", "two", "one", "three"])
+        #expect(log.calls.map(\.input) == ["old", "updated", "duplicate", "last"])
+    }
+
+    @Test func hundredsOfSequentialToolEventsStayOrderedAcrossThreeConversations() {
+        let models = (0..<3).map {
+            DockModel(
+                sessionAgentStateFileURL: FileManager.default.temporaryDirectory.appendingPathComponent(
+                    "tools-\(UUID().uuidString).json"),
+                initialSessionID: "tool-fixture-\($0)", loadArchives: false, rpcClient: StreamingAttachmentRPCClient())
+        }
+        defer {
+            for model in models { model.shutdown() }
+        }
+        let count = 300
+        for index in 0..<count {
+            for (pane, model) in models.enumerated() {
+                let id = "step-\(pane)-\(index)"
+                model.handleEvent("tool.start", params: ["payload": ["id": id, "name": "terminal"]])
+                model.handleEvent("tool.result", params: ["payload": ["id": id, "result": "result \(index)"]])
+            }
+        }
+        for (pane, model) in models.enumerated() {
+            let ordered = (0..<count).map { "step-\(pane)-\($0)" }
+            #expect(model.streamingTurnActivity.map(\.id) == ordered)
+            #expect(model.streamingTurnActivity.count(where: \.isComplete) == count)
+            #expect(model.streamingTurnActivity.last?.result == "result \(count - 1)")
+            model.handleEvent("tool.start", params: ["payload": ["id": ordered[0], "name": "terminal"]])
+            #expect(model.streamingTurnActivity.map(\.id) == ordered)
+        }
     }
 
     @Test func midTurnTextRedirectsAndLandsAsPlainUserMessageBelowStreamedOutput() async throws {

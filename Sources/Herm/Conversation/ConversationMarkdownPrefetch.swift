@@ -113,25 +113,24 @@ final class ConversationMarkdownPrefetch {
             context.themeRevision == key.themeRevision
         {
             let measurers = SectionMeasurers()
-            var sliceStart = DispatchTime.now().uptimeNanoseconds
             func currentStyle() -> Bool {
                 Self.styleIsCurrent(context) && mentionRevision() == context.mentionRevision
             }
             func resumePreparation() async -> Bool {
-                guard !Task.isCancelled else { return false }
-                if DispatchTime.now().uptimeNanoseconds - sliceStart >= 2_000_000 {
-                    do { try await Task.sleep(for: .milliseconds(2)) } catch { return false }
-                    sliceStart = DispatchTime.now().uptimeNanoseconds
+                while !Task.isCancelled {
+                    if controller.isUserScrolling || controller.isHostResizing {
+                        do { try await Task.sleep(for: .milliseconds(32)) } catch { return false }
+                        continue
+                    }
+                    if DockScrollActivity.remainingInputSettle() > 0 {
+                        guard await DockScrollActivity.waitForInputIdle() else { return false }
+                        continue
+                    }
+                    let delay = Self.foregroundBudget.waitNanoseconds(at: DispatchTime.now().uptimeNanoseconds)
+                    guard delay > 0 else { return true }
+                    do { try await Task.sleep(for: .nanoseconds(delay)) } catch { return false }
                 }
-                while controller.isUserScrolling {
-                    do { try await Task.sleep(for: .milliseconds(32)) } catch { return false }
-                    sliceStart = DispatchTime.now().uptimeNanoseconds
-                }
-                if DockScrollActivity.remainingInputSettle() > 0 {
-                    guard await DockScrollActivity.waitForInputIdle() else { return false }
-                    sliceStart = DispatchTime.now().uptimeNanoseconds
-                }
-                return true
+                return false
             }
             sections: for (index, section) in document.sections.enumerated() {
                 guard await resumePreparation() else { return nil }
@@ -143,54 +142,71 @@ final class ConversationMarkdownPrefetch {
                         bodySize: context.bodySize, bodyWeight: context.bodyWeight) == nil,
                     let prepared = tables[index]
                 {
-                    let styler = NativeMarkdownTableStyler(
-                        prepared,
-                        palette: NativeMarkdownPalette(bodySize: context.bodySize, bodyWeight: context.bodyWeight))
+                    let styler = Self.performForegroundSlice {
+                        NativeMarkdownTableStyler(
+                            prepared,
+                            palette: NativeMarkdownPalette(bodySize: context.bodySize, bodyWeight: context.bodyWeight))
+                    }
                     while !styler.isFinished {
                         guard await resumePreparation() else { return nil }
                         guard controller.markdownMeasurementContext == context, currentStyle() else {
                             break sections
                         }
-                        styler.advance()
+                        Self.performForegroundSlice { styler.advance() }
                         onTableSlice?()
                         await Task.yield()
                     }
-                    guard !Task.isCancelled else { return nil }
+                    guard await resumePreparation() else { return nil }
                     guard controller.markdownMeasurementContext == context, currentStyle() else { break }
-                    NativeMarkdownAttributedOutputCache.storeOutput(
-                        styler.output(), markdown: section.source, kind: section.kind,
-                        themeRevision: context.themeRevision, bodySize: context.bodySize,
-                        bodyWeight: context.bodyWeight)
+                    Self.performForegroundSlice {
+                        NativeMarkdownAttributedOutputCache.storeOutput(
+                            styler.output(), markdown: section.source, kind: section.kind,
+                            themeRevision: context.themeRevision, bodySize: context.bodySize,
+                            bodyWeight: context.bodyWeight)
+                    }
                 }
                 if NativeMarkdownCompletedHeightCache.height(for: measurement) != nil { continue }
+                guard await resumePreparation() else { return nil }
+                guard controller.markdownMeasurementContext == context, currentStyle() else { break }
+                let height: CGFloat
                 if case .code(let language) = section.kind {
-                    let code = measurers.code
-                    code.update(
-                        code: section.source, language: language, bodySize: context.bodySize)
-                    code.beginIncrementalLayout(forWidth: context.width)
+                    let code = Self.performForegroundSlice {
+                        let code = measurers.code
+                        code.update(code: section.source, language: language, bodySize: context.bodySize)
+                        code.beginIncrementalLayout(forWidth: context.width)
+                        return code
+                    }
                     var offset = 0
                     while offset < code.incrementalTextLength {
                         guard await resumePreparation() else { return nil }
-                        offset = code.advanceIncrementalLayout(from: offset)
+                        guard controller.markdownMeasurementContext == context, currentStyle() else { break sections }
+                        offset = Self.performForegroundSlice { code.advanceIncrementalLayout(from: offset) }
                     }
-                    let height = code.finishIncrementalLayout(forWidth: context.width)
+                    guard await resumePreparation() else { return nil }
                     guard controller.markdownMeasurementContext == context, currentStyle() else { break }
-                    NativeMarkdownCompletedHeightCache.store(height, for: measurement)
+                    height = Self.performForegroundSlice { code.finishIncrementalLayout(forWidth: context.width) }
                 } else {
-                    let text = measurers.text
-                    text.update(
-                        markdown: section.source, kind: section.kind, bodySize: context.bodySize,
-                        bodyWeight: context.bodyWeight)
-                    text.beginIncrementalLayout(forWidth: context.width)
+                    let text = Self.performForegroundSlice {
+                        let text = measurers.text
+                        text.update(
+                            markdown: section.source, kind: section.kind, bodySize: context.bodySize,
+                            bodyWeight: context.bodyWeight)
+                        text.beginIncrementalLayout(forWidth: context.width)
+                        return text
+                    }
                     var offset = 0
                     while offset < text.incrementalTextLength {
                         guard await resumePreparation() else { return nil }
-                        offset = text.advanceIncrementalLayout(from: offset)
+                        guard controller.markdownMeasurementContext == context, currentStyle() else { break sections }
+                        offset = Self.performForegroundSlice { text.advanceIncrementalLayout(from: offset) }
                     }
-                    let size = text.finishIncrementalLayout(forWidth: context.width)
+                    guard await resumePreparation() else { return nil }
                     guard controller.markdownMeasurementContext == context, currentStyle() else { break }
-                    NativeMarkdownCompletedHeightCache.store(size.height, for: measurement)
+                    height = Self.performForegroundSlice {
+                        text.finishIncrementalLayout(forWidth: context.width).height
+                    }
                 }
+                NativeMarkdownCompletedHeightCache.store(height, for: measurement)
             }
         }
         while controller?.isUserScrolling == true {
@@ -199,6 +215,12 @@ final class ConversationMarkdownPrefetch {
         guard await DockScrollActivity.waitForInputIdle() else { return nil }
         if cached == nil { MarkdownRenderDocumentCache.insert(document, prefetched: true) }
         return document
+    }
+
+    private static func performForegroundSlice<T>(_ body: () -> T) -> T {
+        let started = DispatchTime.now().uptimeNanoseconds
+        defer { foregroundBudget.record(DispatchTime.now().uptimeNanoseconds - started) }
+        return body()
     }
 
     private static func styleIsCurrent(_ context: NativeMarkdownDocumentContainerView.MeasurementContext) -> Bool {

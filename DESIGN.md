@@ -4237,6 +4237,11 @@ transcript while it runs. A newer reply does not erase the opening unread marker
 Honor an explicit jump as soon as its target row loads, even while the unread
 search continues. Land on the marker only if the reader has not chosen a different position.
 
+While scrolling a split chat window, keep already-visible live reply text stable
+across its panes and catch up to the latest text when scrolling settles. First
+text, reply completion, and status animations remain visible. Separate windows
+keep receiving live text updates.
+
 With Chats collapsed and the inspector open, pane widths follow window resizing
 without revisiting the workspace root for every minimum-width change.
 Once the split has assigned widths, position its panes from those widths
@@ -4388,8 +4393,9 @@ only that column; clicking a column's inspector toggle (or a sidebar session
 already in it) makes it the active column, so the header moves there. While
 split, the inspector (one at a time, 360pt) sits directly beside the active
 column instead of at the window's trailing edge, and follows the active column
-when it changes. Focusing an already-loaded column keeps both conversations'
-live turns and drafts in their columns. When the columns would drop below 280pt with the inspector
+when it changes. Focusing an already-loaded column keeps each native transcript
+in place, including its reading position, live turn and draft. Search and
+session controls follow the focused column. When the columns would drop below 280pt with the inspector
 beside them, it floats over the columns next to the active one instead, so
 columns keep their widths. The leftmost column carries the sidebar toggle and
 history controls when the chat list is hidden. Tab titles truncate with an

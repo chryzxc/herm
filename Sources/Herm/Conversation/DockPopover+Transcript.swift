@@ -5,22 +5,27 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension DockPopover {
-    func chatScroll(trailingContentInset: CGFloat, centersWelcome: Bool) -> some View {
-        let conversation = model
-        return ConversationTranscriptView(
+    func chatScroll(
+        _ conversation: DockModel, trailingContentInset: CGFloat, centersWelcome: Bool, active: Bool,
+        onOpenMarkdown: ((URL) -> OpenURLAction.Result)?
+    ) -> some View {
+        ConversationTranscriptView(
             model: conversation, controlCenter: controlCenter, botMode: botMode,
             messageActionState: messageActionState, voiceOutput: voiceOutput,
-            conversationMetrics: conversationMetrics, conversationHermFaceID: conversationHermFaceID,
-            isShowingMessageSearch: $isShowingMessageSearch, pinnedMessageJumpID: $pinnedMessageJumpID,
+            conversationMetrics: conversationMetrics,
+            conversationHermFaceID: botMode.orbHermFaceID(
+                profileID: conversation.activeBotProfileID ?? conversation.sessionProfileID),
+            isShowingMessageSearch: active ? $isShowingMessageSearch : .constant(false),
+            pinnedMessageJumpID: active ? $pinnedMessageJumpID : .constant(nil),
             selectedChatImage: $selectedChatImage, trailingContentInset: trailingContentInset,
-            latestJumpRequest: sessionRailReplyRequest,
+            latestJumpRequest: sessionRailReplyRequest, handlesLatestJumpRequest: active,
             // The welcome layer in ConversationComposerLayout animates the empty-chat orb.
             animatesEmptyState: !centersWelcome
         ).equatable()
             .environment(\.sessionPreviewWorkspace, WorkspaceIdentity.session(conversation))
             .environment(
                 \.markdownOpenURL,
-                OpenURLAction { openMarkdownURL($0, in: conversation) })
+                OpenURLAction { onOpenMarkdown?($0) ?? openMarkdownURL($0, in: conversation) })
     }
     func reasoningBlock(_ reasoning: ReasoningState) -> some View {
         DisclosureGroup(

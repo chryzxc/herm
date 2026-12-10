@@ -682,25 +682,26 @@ final class SessionPaneTabStatusModel: ObservableObject {
         .debounce(for: .milliseconds(1), scheduler: DispatchQueue.main)
         .sink { [weak self, weak panes] _ in
             guard let self, let panes else { return }
-            let next = Self.project(sidebar.snapshot, panes: panes, seenStore: seenStore)
-            if next != self.entries { self.entries = next }
+            let open = Set(panes.panels.flatMap { $0.tabs.filter { $0.gatewayID == nil }.compactMap(\.sessionID) })
+            self.update(from: sidebar.snapshot, open: open, seenStore: seenStore)
         }
     }
 
-    private static func project(
-        _ snapshot: SessionNavSidebarSnapshot, panes: SessionPaneStore, seenStore: SidebarSessionSeenStore
-    ) -> [String: Entry] {
-        let open = Set(panes.panels.flatMap { $0.tabs.filter { $0.gatewayID == nil }.compactMap(\.sessionID) })
-        guard !open.isEmpty else { return [:] }
-        let sessions = (snapshot.conversations + snapshot.inputs.pinnedSessions + snapshot.allBotConversations)
-            .filter { open.contains($0.id) }
-        let statuses = SidebarSessionStatusResolver.statuses(
-            for: sessions, snapshot: snapshot, seenStore: seenStore,
-            fallbackProfileID: snapshot.inputs.profileScopeID)
-        return Dictionary(
-            sessions.compactMap { session in
-                statuses[session.id].map { (session.id, Entry(session: session, status: $0)) }
-            },
-            uniquingKeysWith: { first, _ in first })
+    func update(from snapshot: SessionNavSidebarSnapshot, open: Set<String>, seenStore: SidebarSessionSeenStore) {
+        let next = Dictionary(
+            uniqueKeysWithValues: open.compactMap { id in
+                snapshot.tabStatus(
+                    for: id, seenAtByKey: seenStore.seenAtByKey, baselinedProfiles: seenStore.baselinedProfiles
+                )
+                .map { (id, Entry(session: $0.session, status: $0.status)) }
+            })
+        if next != entries { entries = next }
+    }
+
+    func entries(for tabIDs: [String]) -> AnyPublisher<[String: Entry], Never> {
+        let ids = Set(tabIDs)
+        return $entries.map { entries in
+            Dictionary(uniqueKeysWithValues: ids.compactMap { id in entries[id].map { (id, $0) } })
+        }.removeDuplicates().eraseToAnyPublisher()
     }
 }

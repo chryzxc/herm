@@ -377,21 +377,38 @@ final class DockModel: ObservableObject {
     @Published var interruptState: InterruptState = .idle
     @Published var isShowingReasoning = false
     @Published private(set) var browserActivityID: String?
-    var activeToolCalls: [ActiveToolCall] = [] {
-        didSet {
-            guard oldValue != activeToolCalls else { return }
-            let browser = activeToolCalls.last { !$0.isComplete && $0.name.hasPrefix("browser_") }?.id
-            if browserActivityID != browser { browserActivityID = browser }
+    private var activeCalls = ConversationToolCallLog()
+    private var turnCalls = ConversationToolCallLog()
+
+    var activeToolCalls: [ActiveToolCall] {
+        get { activeCalls.calls }
+        set {
+            guard activeCalls.calls != newValue else { return }
+            activeCalls = ConversationToolCallLog(newValue)
             if streamingMessageID != nil {
-                Self.upsert(
-                    splitOffCallIDs.isEmpty
-                        ? activeToolCalls : activeToolCalls.filter { !splitOffCallIDs.contains($0.id) },
-                    into: &streamingTurnActivity)
+                for call in newValue where !splitOffCallIDs.contains(call.id) { turnCalls.upsert(call) }
             }
-            scheduleActivityPresentation()
-            narrateLatestToolSteps()
+            activeCallsDidChange(updateBrowser: true)
         }
     }
+
+    func activeToolCallIndex(_ id: String) -> Int? { activeCalls.index(for: id) }
+
+    func recordActiveToolCall(_ call: ActiveToolCall) {
+        guard activeCalls.upsert(call) else { return }
+        if streamingMessageID != nil, !splitOffCallIDs.contains(call.id) { turnCalls.upsert(call) }
+        activeCallsDidChange(updateBrowser: call.name.hasPrefix("browser_"))
+    }
+
+    private func activeCallsDidChange(updateBrowser: Bool) {
+        if updateBrowser {
+            let browser = activeCalls.calls.last { !$0.isComplete && $0.name.hasPrefix("browser_") }?.id
+            if browserActivityID != browser { browserActivityID = browser }
+        }
+        scheduleActivityPresentation()
+        narrateLatestToolSteps()
+    }
+
     /// Voice-stage state the notch, island and Talk views observe instead of the whole model.
     let voiceStage = VoiceStageState()
     /// One-shot Hermes reminders counting down in the notch; Control Center feeds it the cron list.
@@ -412,7 +429,12 @@ final class DockModel: ObservableObject {
     /// Every tool call of the in-flight response. `activeToolCalls` resets on
     /// each `message.start`; this log survives until the turn commits onto
     /// its message.
-    var streamingTurnActivity: [ActiveToolCall] = []
+    var streamingTurnActivity: [ActiveToolCall] {
+        get { turnCalls.calls }
+        set { turnCalls = ConversationToolCallLog(newValue) }
+    }
+
+    func recordTurnActivity(_ call: ActiveToolCall) { turnCalls.upsert(call) }
     /// Calls already committed to an earlier row of a split live turn, so
     /// `activeToolCalls` doesn't re-add them to the new row.
     var splitOffCallIDs: Set<String> = []

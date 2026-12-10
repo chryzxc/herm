@@ -1438,6 +1438,7 @@ struct SessionNavQueue: View, Equatable {
     private struct SidebarLiveSource: Equatable, Sendable {
         let transport: ObjectIdentifier
         let profiles: [String]
+        let connectionEpoch: Int
     }
 
     private struct SidebarLiveResult: Equatable, Sendable {
@@ -1454,7 +1455,9 @@ struct SessionNavQueue: View, Equatable {
         if includesPrimaryGateway {
             let current = selectedBot?.id ?? sidebarSnapshot.inputs.profileScopeID ?? "default"
             let profiles = showsAllProfiles && !visibleBots.isEmpty ? visibleBots.map(\.id).sorted() : [current]
-            sources[primaryGatewayID] = SidebarLiveSource(transport: ObjectIdentifier(model), profiles: profiles)
+            sources[primaryGatewayID] = SidebarLiveSource(
+                transport: ObjectIdentifier(model), profiles: profiles,
+                connectionEpoch: model.botSelectionConnectionEpoch)
         }
         if sections.contains(.needsYou) {
             for gateway in scopedGateways where gateway.reachability == .connected {
@@ -1464,7 +1467,8 @@ struct SessionNavQueue: View, Equatable {
                     profileScope(for: gateway).profileID.map { [$0] }
                     ?? (roster.isEmpty ? knownOwners.sorted() : roster.sorted())
                 sources[gateway.id] = SidebarLiveSource(
-                    transport: ObjectIdentifier(gateway.model), profiles: profiles)
+                    transport: ObjectIdentifier(gateway.model), profiles: profiles,
+                    connectionEpoch: gateway.model.botSelectionConnectionEpoch)
             }
         }
         return SidebarLiveRequest(sections: sections, sources: sources)
@@ -1482,7 +1486,8 @@ struct SessionNavQueue: View, Equatable {
                     else { continue }
                     let sections = id == primaryGatewayID ? request.sections : [.needsYou]
                     group.addTask {
-                        let statuses = await rpc.sidebarLiveStatus(for: sections, profiles: source.profiles)
+                        let statuses = await rpc.sharedSidebarLiveStatus(
+                            for: sections, profiles: source.profiles, connectionEpoch: source.connectionEpoch)
                         return (id, SidebarLiveResult(source: source, statuses: statuses))
                     }
                 }

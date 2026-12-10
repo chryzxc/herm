@@ -19,9 +19,14 @@ activity for unmounted streaming rows; canonical activity remains in `DockModel`
 transaction, navigation generation, and deferred native scroll work. Geometry does
 not publish transcript updates. Each mounted pane keeps its native scroll view
 when its session changes. Row identity and accepted layout remain session-scoped.
+Column focus swaps the header and active-only actions without changing the
+mounted transcript or its composer. Live tool updates update indexed calls in
+arrival order, without replaying the turn log on each event.
 Bounds changes during landing do not affect reading state.
 Bot activity and live steps are filtered to the selected session before they
 can schedule a transcript snapshot.
+Split-tab badges reuse the sidebar's indexed session and status records. Each
+tab strip receives only changes to the tabs it displays.
 The live Bot status board uses a separate presentation source. Workspaces pass
 its stable reference through the environment, so Bot status changes update the
 badges and faces that read them without publishing through the workspace shell.
@@ -42,6 +47,7 @@ stays valid. New views mount within a short lookahead. Previously mounted
 sections keep a wider retention band so reversing direction reuses them.
 Small movements inside the lookahead reuse the previous mount plan, and
 page readiness assembles cached section frames in bounded main-actor slices.
+History and reply completion share that foreground preparation budget.
 Cursor resets reuse TextKit's visible glyph range until local geometry or text
 changes. The transcript's native reader phase also gates row hit-testing.
 Completed replies reuse their current layout during an active resize
@@ -50,6 +56,8 @@ rows in both directions so the outgoing cache gathers metadata for its 36
 retained messages directly.
 `DockModel` buffers stored transcript history in 240-row pages by default.
 The coordinator requests a refill before its mounted window reaches the oldest loaded rows.
+For large disjoint prepends, the combined array is built off the main actor and
+adopted only if the transcript revision, owner and cursor are still current.
 The first recent-session publication starts a bounded warm-up for two pinned or
 recent chats. The all-profile scan can fill the remaining preview cache. A foreground
 open can join the matching first-page read while it is in flight. New speculative

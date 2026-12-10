@@ -474,40 +474,86 @@ extension StreamingChunkPolicy {
     }
 }
 
-/// Forwards presentation updates only while the reader is not scrolling.
+/// Scroll input and sibling Markdown layouts compete on the same main thread.
 /// Canonical text continues accumulating in StreamingText during the gesture.
 @MainActor
 final class StreamingTextPresentation: ObservableObject {
+    typealias Snapshot = (text: String, chunks: [StreamingPresentationChunk])
+
     nonisolated(unsafe) let objectWillChange = ObservableObjectPublisher()
     private weak var streaming: StreamingText?
     private weak var controller: ConversationScrollController?
     private var sourceChanges: AnyCancellable?
     private var settled: AnyCancellable?
-    private var hasPresentedText = false
+    private var presented: Snapshot?
+    private var pending: Snapshot?
+    private var deferred: Task<Void, Never>?
+
+    func snapshot(for streaming: StreamingText) -> Snapshot {
+        if self.streaming === streaming, let presented { return presented }
+        return (streaming.text, streaming.chunks)
+    }
 
     func observe(_ streaming: StreamingText, controller: ConversationScrollController?) {
         guard self.streaming !== streaming || self.controller !== controller else { return }
         stopObserving()
         self.streaming = streaming
         self.controller = controller
-        hasPresentedText = !streaming.text.isEmpty
-        sourceChanges = streaming.objectWillChange.sink { [weak self, weak streaming] in
+        presented = (streaming.text, streaming.chunks)
+        sourceChanges = streaming.$chunks.dropFirst().sink { [weak self, weak streaming] chunks in
             guard let self, let streaming else { return }
-            guard self.controller?.isUserScrolling != true || !self.hasPresentedText || streaming.text.isEmpty else {
+            if self.presented?.text.isEmpty == false, !streaming.text.isEmpty,
+                self.controller?.isUserScrolling == true || self.windowScrollDelay > 0
+            {
+                self.pending = (streaming.text, chunks)
+                self.flushAfterScroll()
                 return
             }
-            self.hasPresentedText = !streaming.text.isEmpty
-            self.objectWillChange.send()
+            self.publish(text: streaming.text, chunks: chunks)
         }
         settled = controller?.userScrollSettled.sink { [weak self] in
-            self?.objectWillChange.send()
+            self?.flushAfterScroll()
         }
         objectWillChange.send()
+    }
+
+    private var windowScrollDelay: TimeInterval {
+        guard let window = controller?.clipView?.window else { return 0 }
+        return DockScrollActivity.remainingSettle(in: window, at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    private func flushAfterScroll() {
+        guard let pending, controller?.isUserScrolling != true else { return }
+        guard windowScrollDelay > 0 else {
+            publish(text: pending.text, chunks: pending.chunks)
+            return
+        }
+        guard deferred == nil else { return }
+        deferred = Task { [weak self] in
+            while let delay = self?.windowScrollDelay, delay > 0 {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            self?.deferred = nil
+            self?.flushAfterScroll()
+        }
+    }
+
+    private func publish(text: String, chunks: [StreamingPresentationChunk]) {
+        pending = nil
+        deferred?.cancel()
+        deferred = nil
+        objectWillChange.send()
+        presented = (text, chunks)
     }
 
     func stopObserving() {
         sourceChanges = nil
         settled = nil
+        deferred?.cancel()
+        deferred = nil
+        pending = nil
+        presented = nil
         streaming = nil
         controller = nil
     }
@@ -525,8 +571,9 @@ struct StreamingMessageText: View {
 
     var body: some View {
         let completion = streaming.retainedCompletion(for: messageID)
-        let text = completedMarkdown ?? completion?.text ?? streaming.text
-        let chunks = completionChunks ?? completion?.chunks ?? streaming.chunks
+        let presented = presentation.snapshot(for: streaming)
+        let text = completedMarkdown ?? completion?.text ?? presented.text
+        let chunks = completionChunks ?? completion?.chunks ?? presented.chunks
         let key = completedMarkdown.map { MarkdownMessageView.renderKey(for: $0) }
         return GenerativeUIIntegration.renderReply(text, streaming: true) {
             standardBody(text: text, chunks: chunks, document: prepared?.source == completedMarkdown ? prepared : nil)
