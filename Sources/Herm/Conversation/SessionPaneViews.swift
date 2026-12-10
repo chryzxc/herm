@@ -77,27 +77,31 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
                         if index > 0 {
                             divider(before: index, fractions: fractions, available: available).zIndex(1)
                         }
-                        DockPaneViewport { column(slot, isLeading: index == 0) }
-                            .frame(width: widths[index], height: geometry.size.height)
-                            // The hovered column's chat clears below its header so the drop hint
-                            // never sits over a visible transcript. Use bounds clipping in normal use.
-                            .clipShape(
-                                SessionPaneDropClip(
-                                    headerHeight: headerHeight, hidesBody: isTabTarget(slot),
-                                    trailingInset: isNewColumnTarget && isLast(index) ? widths[index] * zone : 0
-                                )
+                        DockPaneViewport(
+                            resizeLane: slots.count > 1 ? .init(index: index, count: slots.count) : nil
+                        ) {
+                            column(slot, isLeading: index == 0)
+                        }
+                        .frame(width: widths[index], height: geometry.size.height)
+                        // The hovered column's chat clears below its header so the drop hint
+                        // never sits over a visible transcript. Use bounds clipping in normal use.
+                        .clipShape(
+                            SessionPaneDropClip(
+                                headerHeight: headerHeight, hidesBody: isTabTarget(slot),
+                                trailingInset: isNewColumnTarget && isLast(index) ? widths[index] * zone : 0
                             )
-                            .overlay(alignment: .leading) {
-                                // While a session is dragged over the row, every column shows it
-                                // takes a tab; the hovered one lights up.
-                                if target != nil {
-                                    SessionPaneDropHint(
-                                        title: "Add as tab", icon: .plus, isActive: isTabTarget(slot)
-                                    )
-                                    .padding(.top, headerHeight)
-                                    .frame(width: widths[index] * (isLast(index) ? 1 - zone : 1))
-                                }
+                        )
+                        .overlay(alignment: .leading) {
+                            // While a session is dragged over the row, every column shows it
+                            // takes a tab; the hovered one lights up.
+                            if target != nil {
+                                SessionPaneDropHint(
+                                    title: "Add as tab", icon: .plus, isActive: isTabTarget(slot)
+                                )
+                                .padding(.top, headerHeight)
+                                .frame(width: widths[index] * (isLast(index) ? 1 - zone : 1))
                             }
+                        }
                         if index == activeSlot, let inspector = docked {
                             Color.dockBorderLight.frame(width: DockLayout.hairline)
                             inspector.frame(width: Self.inspectorWidth)

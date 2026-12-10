@@ -10,18 +10,27 @@ enum DockPaneResizePace: Int {
     case sidebar = 120
 }
 
+/// Split chats share the fast tick grid, but cold text layout runs on separate ticks.
+struct DockPaneResizeLane {
+    let index: Int
+    let count: Int
+}
+
 /// Interactive widths must not drop to the decorative clock's one-Hz cadence.
 struct DockPaneResizeSchedule: TimelineSchedule {
     let pace: DockPaneResizePace
     let paused: Bool
+    var lane: DockPaneResizeLane?
 
     func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
         if paused { return AnyIterator([startDate].makeIterator()) }
-        let rate = Double(pace.rawValue)
+        let rate = Double(lane == nil ? pace.rawValue : DockPaneResizePace.sidebar.rawValue)
+        let stride = Double(lane?.count ?? 1)
+        let phase = Double(lane?.index ?? 0)
         // Both rates share the same tick grid without a dependency on app-wide animation visibility.
-        var tick = (startDate.timeIntervalSinceReferenceDate * rate).rounded(.down)
+        var tick = ((startDate.timeIntervalSinceReferenceDate * rate - phase) / stride).rounded(.down) * stride + phase
         return AnyIterator {
-            defer { tick += 1 }
+            defer { tick += stride }
             return Date(timeIntervalSinceReferenceDate: tick / rate)
         }
     }
@@ -32,13 +41,15 @@ struct DockPaneResizeSchedule: TimelineSchedule {
 struct DockPaneViewport<Content: View>: View {
     var retainedWidth: CGFloat?
     var resizePace: DockPaneResizePace = .richContent
+    var resizeLane: DockPaneResizeLane?
     @ViewBuilder let content: Content
     @Environment(\.dockHostResizing) private var isResizing
     @Environment(\.dockPanePacesLayout) private var ancestorPacesLayout
 
     var body: some View {
-        let pacesResize = isResizing && !ancestorPacesLayout
-        return TimelineView(DockPaneResizeSchedule(pace: resizePace, paused: !pacesResize)) { timeline in
+        let pacesResize = isResizing && (!ancestorPacesLayout || resizeLane != nil)
+        return TimelineView(DockPaneResizeSchedule(pace: resizePace, paused: !pacesResize, lane: resizeLane)) {
+            timeline in
             DockPaneViewportLayout(
                 resizeTick: pacesResize ? timeline.date : nil, retainedWidth: retainedWidth
             ) {

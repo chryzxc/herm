@@ -315,6 +315,31 @@ struct PaneLayoutBudgetTests {
             Array(DockPaneResizeSchedule(pace: .sidebar, paused: true).entries(from: start, mode: .normal)) == [start])
     }
 
+    @Test func threeChatPanesReflowOnSeparateTicksBeforeTheDividerIsReleased() {
+        let start = Date(timeIntervalSinceReferenceDate: 90)
+        let laneTicks = (0..<3).map { index in
+            let schedule = DockPaneResizeSchedule(
+                pace: .richContent, paused: false, lane: .init(index: index, count: 3))
+            return Array(schedule.entries(from: start, mode: .normal).prefix(5)).map {
+                Int(($0.timeIntervalSinceReferenceDate * 120).rounded())
+            }
+        }
+        #expect(Set(laneTicks.flatMap { $0 }).count == 15)
+        for ticks in laneTicks {
+            #expect(ticks[1] - ticks[0] == 3)
+        }
+
+        var sample = DockPaneLayoutSample()
+        let first = CGSize(width: 500, height: 420)
+        let dragged = CGSize(width: 528, height: 420)
+        let released = CGSize(width: 534, height: 420)
+        let initialTick = Date(timeIntervalSinceReferenceDate: Double(laneTicks[0][0]) / 120)
+        let nextTick = Date(timeIntervalSinceReferenceDate: Double(laneTicks[0][1]) / 120)
+        #expect(sample.resolve(first, resizeTick: initialTick) == first)
+        #expect(sample.resolve(dragged, resizeTick: nextTick) == dragged)
+        #expect(sample.resolve(released, resizeTick: nil) == released)
+    }
+
     @Test func multiplePointerEventsUseOneContentSizePerResizeTick() {
         let first = CGSize(width: 500, height: 420)
         let pending = CGSize(width: 527, height: 422)

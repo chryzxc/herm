@@ -79,6 +79,7 @@ boundary. The split supplies exact geometry without measuring the pane's content
 to decide its size. Divider input is coalesced on the owning window's display link.
 The viewport reflows content on a slower shared clock during the gesture and
 commits the exact bounds on release, preserving the transcript's reading anchor.
+Split chats stagger their rich-content reflows on that shared tick grid.
 Session column layout and inspector
 selection observe separately, so changing a tab title does not rebuild the split.
 An externally running turn's history watch belongs to the selected transcript

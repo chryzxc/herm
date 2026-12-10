@@ -4399,9 +4399,10 @@ column instead of at the window's trailing edge, and follows the active column
 when it changes. Focusing an already-loaded column keeps each native transcript
 in place, including its reading position, live turn and draft. Unsent drafts
 and attachments also stay with open tabs when switching tabs or moving between
-Chats and Bots. Search and session controls follow the focused column.
-When the columns would drop below 280pt with the inspector beside them,
-it floats over the columns next to the active one instead, so
+Chats and Bots. During a divider drag, rich columns reflow on separate ticks
+and settle at the exact divider position on release. Search and session
+controls follow the focused column. When the columns would drop below 280pt
+with the inspector beside them, it floats over the columns next to the active one instead, so
 columns keep their widths. The leftmost column carries the sidebar toggle and
 history controls when the chat list is hidden. Tab titles truncate with an
 ellipsis rather than collapsing to icons, and the selected tab keeps its title
