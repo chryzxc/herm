@@ -431,9 +431,10 @@ final class GroupChatStore: ObservableObject {
     private var canonicalMessageSeqs: [String: Int] = [:]
 
     func transcriptRows(in roomID: String, thread: String) -> [GroupRoomEvent] {
-        transcript(in: roomID).selection(thread).rows
+        (transcript(in: roomID).selection(thread).rows
             + (outgoingMessages[roomID] ?? [])
-            .filter { ($0.event.threadID ?? Self.mainThreadID) == thread }.map(\.event)
+            .filter { ($0.event.threadID ?? Self.mainThreadID) == thread }.map(\.event))
+            .sorted { $0.seq < $1.seq }
     }
 
     func outgoingDelivery(for eventID: String, in roomID: String) -> GroupOutgoingDelivery? {
@@ -838,7 +839,8 @@ final class GroupChatStore: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return false }
         let id = UUID().uuidString.lowercased()
-        var event = GroupRoomEvent(id: id, seq: 0, kind: .user, text: trimmed, threadID: thread)
+        // Anchor optimistic rows after the last observed room-log event, without relying on clock sync.
+        var event = GroupRoomEvent(id: id, seq: cursors[roomID] ?? 0, kind: .user, text: trimmed, threadID: thread)
         event.attachments = attachments
         let outgoing = GroupOutgoingMessage(
             event: event,

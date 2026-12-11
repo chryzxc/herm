@@ -817,7 +817,11 @@ struct GroupChatTests {
             await store.poll("r")
         }
         #expect(store.lastMessages["r"]?.text == "bot: reply")
-        #expect(store.transcriptRows(in: "r", thread: "main").contains { $0.text == "earlier" })
+        let rows = store.transcriptRows(in: "r", thread: "main")
+        #expect(
+            rows.filter { ["earlier", "newer", "reply"].contains($0.text) }.map(\.text)
+                == ["earlier", "newer", "reply"]
+        )
     }
 
     @Test func outgoingGroupMessageAttachmentPreviewSurvivesReplay() async throws {
