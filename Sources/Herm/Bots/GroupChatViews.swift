@@ -10,6 +10,7 @@ struct GroupChatSidebarRow: View {
     let isSelected: Bool
     let date: Date
     let onOpen: () -> Void
+    var isConnected = true
     /// Opens another room, e.g. the new group an edit with changed members creates.
     var onOpenRoom: (String) -> Void = { _ in }
     /// Opens the room in a split column, or in its own floating window; nil hides the action.
@@ -20,11 +21,14 @@ struct GroupChatSidebarRow: View {
     @State private var isConfirmingDisband = false
     @State private var roomRevision = 0
 
-    private var isWorking: Bool { store.workingRooms.contains(room.id) }
-    private var isUnread: Bool { !isSelected && store.isUnread(room) }
+    private var isWorking: Bool { isConnected && store.roomRunStatus[room.id] == true }
+    private var unreadCount: Int { isSelected || !isConnected ? 0 : store.unreadReplyCounts[room.id] ?? 0 }
+    private var isUnread: Bool { unreadCount > 0 }
     private var activity: DockActivityState? {
+        guard isConnected else { return nil }
         if !(store.approvals[room.id] ?? []).isEmpty { return .approval }
-        return isWorking ? .running : isUnread ? .done : nil
+        if isWorking { return .running }
+        return store.roomRunStatus[room.id] == false && store.completedRooms.contains(room.id) ? .done : nil
     }
 
     var body: some View {
@@ -42,6 +46,23 @@ struct GroupChatSidebarRow: View {
                     if store.pendingRooms.contains(room.id) {
                         DockLoadingIndicator().controlSize(.mini).accessibilityLabel("Updating group")
                     }
+                    if unreadCount > 0 {
+                        UnreadCountPill(label: "\(unreadCount)")
+                            .accessibilityLabel("\(unreadCount) unread replies")
+                    } else if !isSelected && store.isUnread(room)
+                        && (!isConnected || store.unreadReplyCounts[room.id] == nil)
+                    {
+                        Text("?").dockFont(.metadata).foregroundStyle(style.metadataText)
+                            .help("Unread count unavailable")
+                            .accessibilityLabel("Unread count unavailable")
+                    }
+                    if let activity {
+                        DockActivityIndicator(state: activity)
+                            .accessibilityLabel(
+                                !(store.approvals[room.id] ?? []).isEmpty
+                                    ? "Approval required"
+                                    : isWorking ? "Running" : "Finished")
+                    }
                     if isHovered {
                         DockMenu {
                             actions
@@ -53,9 +74,7 @@ struct GroupChatSidebarRow: View {
                         .fixedSize()
                         .help("More group actions")
                         .accessibilityLabel("More actions for \(room.name)")
-                    } else if let activity {
-                        DockActivityIndicator(state: activity, unreadDot: true)
-                    } else {
+                    } else if activity == nil {
                         Text(SidebarSessionTime.short(date))
                             .dockFont(.metadata)
                             .monospacedDigit()
@@ -83,6 +102,16 @@ struct GroupChatSidebarRow: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
         .dockHoverable().onTapGesture(perform: onOpen)
+        .focusable()
+        .onKeyPress(.return) {
+            onOpen()
+            return .handled
+        }
+        .onKeyPress(.space) {
+            onOpen()
+            return .handled
+        }
+        .accessibilityAction { onOpen() }
         .onReceive(store.sidebarRowChanges(room.id)) { _ in roomRevision &+= 1 }
         .onHover { isHovered = $0 }
         .accessibilityElement(children: .combine)

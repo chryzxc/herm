@@ -5,6 +5,28 @@ import Testing
 
 @MainActor
 struct SessionUnreadRepliesTests {
+    @Test func canonicalChatBaselineSurvivesFullProfileBaseline() {
+        let suite = "SessionUnreadRepliesTests." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            Issue.record("Could not create isolated defaults")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SidebarSessionSeenStore(defaults: defaults)
+        let first = Date(timeIntervalSince1970: 100)
+        let later = Date(timeIntervalSince1970: 200)
+        store.baselineCanonicalChat(profileID: "bot", sessionID: "main", updatedAt: first)
+        store.baselineCanonicalChat(profileID: "bot", sessionID: "main", updatedAt: later)
+        #expect(store.seenAt(profileID: "bot", sessionID: "main") == first)
+        #expect(!store.isBaselined(profileID: "bot"))
+        let chat = HermesSession(
+            id: "main", profileID: "bot", title: "Main", preview: "", startedAt: nil, updatedAt: later,
+            messageCount: 0, source: "test")
+        store.baseline(profileID: "bot", sessions: [chat])
+        #expect(store.seenAt(profileID: "bot", sessionID: "main") == first)
+        #expect(store.isBaselined(profileID: "bot"))
+    }
+
     private final class Client: HermesRPCClientProtocol {
         var onEvent: ((String, [String: Any]) -> Void)?
         var rows: [[String: Any]] = []

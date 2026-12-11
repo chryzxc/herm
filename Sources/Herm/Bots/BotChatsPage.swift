@@ -213,7 +213,10 @@ struct BotChatsPage: View, Equatable {
         } message: {
             Text(botDeletionError ?? "")
         }
-        .onReceive(activeGateway?.connectionChanges ?? Just(true).eraseToAnyPublisher()) { isGatewayConnected = $0 }
+        .onReceive(activeGateway?.connectionChanges ?? Just(true).eraseToAnyPublisher()) {
+            isGatewayConnected = $0
+            if !$0 { groups.invalidateConnection() }
+        }
         .task(id: hostVisible && isGatewayConnected ? activeGateway?.profileClient.map(ObjectIdentifier.init) : nil) {
             guard hostVisible, isGatewayConnected, activeGateway?.profileClient != nil else { return }
             await bots.loadBotDeletionCapability()
@@ -539,7 +542,7 @@ struct BotChatsPage: View, Equatable {
                 isSelected: room.id == selectedRoomID
                     || sessionPanes.shownSessionIDs.contains(QuickDestination.groupRoomTabID(room.id)),
                 date: date,
-                onOpen: { openRoom(room.id) }, onOpenRoom: openRoom,
+                onOpen: { openRoom(room.id) }, isConnected: isGatewayConnected, onOpenRoom: openRoom,
                 onSplit: gatewayID == nil ? { sessionPanes.open(SessionPaneDrag(room: room)) } : nil,
                 onPopOut: gatewayID == nil
                     ? { ConversationWindowStore.shared.open(SessionPaneDrag(room: room).destination) } : nil
@@ -788,16 +791,25 @@ struct BotChatsPage: View, Equatable {
             onEdit: editProfile, onDelete: { pendingBotDeletion = $0 },
             chatActions: { chatActions(for: bot, isSelected: isSelected) })
         return HStack(spacing: 0) {
-            BotChatSidebarRowLabel(bot: bot, avatar: bots.avatarImages[bot.id], style: style, showsUnread: !isSelected)
-                .dockTapAction { open(bot) }
-                .sessionPaneDraggable(SessionPaneDrag(bot: bot, gatewayID: gatewayID))
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(
-                    [bot.name, bot.title?.trimmingCharacters(in: .whitespacesAndNewlines)]
-                        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-                )
-                .accessibilityHint("Open the main chat")
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            BotChatSidebarRowLabel(
+                bot: bot, avatar: bots.avatarImages[bot.id], style: style, showsUnread: !isSelected,
+                source: activeGateway
+            )
+            .dockTapAction { open(bot) }
+            .sessionPaneDraggable(SessionPaneDrag(bot: bot, gatewayID: gatewayID))
+            .focusable()
+            .onKeyPress(.return) {
+                open(bot)
+                return .handled
+            }
+            .onKeyPress(.space) {
+                open(bot)
+                return .handled
+            }
+            .accessibilityAction { open(bot) }
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Open the main chat")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
             menu
         }
         .background(
@@ -892,13 +904,30 @@ struct BotChatSidebarRowLabel: View {
     let avatar: Data?
     let style: DockThemePalette
     var showsUnread = false
+    var source: GatewayBotListSource?
 
     var body: some View {
         HStack(spacing: 8) {
             BotAvatarView(bot: bot, imageData: avatar, size: 38)
                 .overlay(alignment: .bottomTrailing) {
-                    if showsUnread, let session = bot.chat?.unreadSession(title: bot.name) {
-                        SessionUnreadReplyBadge(session: session, showUnavailable: false)
+                    if showsUnread, let source, let runtime = source.runtime, source.profileClient != nil,
+                        let session = bot.chat?.unreadSession(title: bot.name)
+                    {
+                        SessionUnreadReplyBadge(session: session, seenStore: runtime.sidebarSessionSeenStore)
+                            .environment(
+                                \.sessionUnreadReplies,
+                                SessionUnreadReplyContext(replies: runtime.sessionUnreadReplies, profileID: bot.id)
+                            )
+                            .id(
+                                "\(ObjectIdentifier(runtime)):\(runtime.botSelectionConnectionEpoch):\(bot.id):\(session.id)"
+                            )
+                            .onAppear {
+                                if let updatedAt = session.lastUpdatedAt {
+                                    runtime.sidebarSessionSeenStore.baselineCanonicalChat(
+                                        profileID: session.profileID ?? bot.id, sessionID: session.id,
+                                        updatedAt: updatedAt)
+                                }
+                            }
                             .offset(x: 5, y: 4)
                     }
                 }
@@ -916,6 +945,12 @@ struct BotChatSidebarRowLabel: View {
                             .dockPill(compact: true)
                     }
                     Spacer(minLength: 4)
+                    if let chat = bot.chat, let source, source.profileClient != nil,
+                        let status = source.bots.canonicalChatActivity.status(for: chat)
+                    {
+                        DockActivityIndicator(state: status == .running ? .running : .done)
+                            .accessibilityLabel(status == .running ? "Main chat running" : "Main chat finished")
+                    }
                     if let date = bot.chat?.lastActive {
                         Text(SidebarSessionTime.short(date))
                             .dockFont(.metadata).monospacedDigit()

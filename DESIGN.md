@@ -3971,6 +3971,7 @@ mounts message rows as they approach the viewport. Windows reading the same
 room share its thread index. The last visible reader releases the loaded history,
 thread projections and image previews. Bot rows show “No message yet” in the
 usual preview line when the main chat has no message preview.
+Main-chat running and group running or finished marks remain visible beside unread reply counts, including on hover. Group counts reflect member replies rather than bookkeeping events; unavailable room reads do not invent a count or a finished state.
 Opening a bot with no canonical conversation creates its hidden Bot Chat on its
 own gateway so the user can send the first message from the ordinary composer.
 No greeting is sent on open. A failed open of a known conversation remains a

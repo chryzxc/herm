@@ -232,12 +232,37 @@ extension DockModel {
         let failed =
             type == "error" || type == "message.error"
             || (type == "message.complete" && Self.messageCompletionError(from: noticePayload) != nil)
+        func acceptsCanonicalOwner(_ owner: String) -> Bool {
+            let profiles = [
+                params["profile"], params["profile_id"], noticePayload["profile"], noticePayload["profile_id"],
+            ]
+            .compactMap { $0 as? String }.filter { !$0.isEmpty }
+            return Set(profiles).count <= 1
+                && Self.eventBelongsToSession(
+                    type: type, envelopeSessionID: params["session_id"] as? String,
+                    eventSessionID: owner, payload: noticePayload, currentSessionID: owner, agents: [])
+        }
+        func canonicalProfile(_ owner: String) -> String? {
+            [params["profile"], params["profile_id"], noticePayload["profile"], noticePayload["profile_id"]]
+                .compactMap { $0 as? String }.first { !$0.isEmpty }
+                ?? attentionProfile(sessionID: owner, params: params)
+        }
         if type == "message.start", let owner = params["session_id"] as? String {
+            if isBotModeLoaded && acceptsCanonicalOwner(owner) {
+                botMode.canonicalChatActivity.record(
+                    sessionID: rowSessionID(owner), profileID: canonicalProfile(owner),
+                    state: .running)
+            }
             let reference = interruptionNotice(.information, owner: owner)
             interruptionCoordinator?.clearFailure(
                 owner: reference.sourceID, profileID: reference.profileID, gatewayID: reference.gatewayID)
         }
         if failed, let owner = (params["session_id"] as? String) ?? (noticePayload["session_id"] as? String) {
+            if isBotModeLoaded && acceptsCanonicalOwner(owner) {
+                botMode.canonicalChatActivity.record(
+                    sessionID: rowSessionID(owner), profileID: canonicalProfile(owner),
+                    state: nil)
+            }
             let identity =
                 (params["seq"] as? NSNumber).map { "\(gatewayReplayEpoch ?? "legacy"):\($0.stringValue)" }
                 ?? UUID().uuidString
@@ -276,6 +301,11 @@ extension DockModel {
                         agents: sessionAgents + activeSubagents)
                 } == true
             if !failed && !stoppedTail && !currentStoppedTail {
+                if isBotModeLoaded && acceptsCanonicalOwner(owner) {
+                    botMode.canonicalChatActivity.record(
+                        sessionID: rowSessionID(owner), profileID: canonicalProfile(owner),
+                        state: .finished)
+                }
                 let notice = interruptionNotice(
                     .completion, owner: owner, profileID: attentionProfile(sessionID: owner, params: params))
                 interruptionCoordinator?.recordCompletion(notice)
@@ -284,6 +314,10 @@ extension DockModel {
                         title: notice.kind.title, body: "Open the session to read the reply.",
                         identifier: "completed:\(owner)", origin: notice)
                 }
+            } else if isBotModeLoaded && acceptsCanonicalOwner(owner) {
+                botMode.canonicalChatActivity.record(
+                    sessionID: rowSessionID(owner), profileID: canonicalProfile(owner),
+                    state: nil)
             }
         }
         if secondaryGatewaySettings == nil, sharesMacWorkspace, let owner = params["session_id"] as? String,
