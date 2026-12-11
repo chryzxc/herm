@@ -550,7 +550,9 @@ stacked-cards Show/Hide session rail icon immediately before Conversation action
 questions, and value prompts), Tasks (the selected session's Hermes todo plan),
 Subagents (this session's delegated workers, identity and status without activity
 descriptions; live state overrides history, and nonterminal history without live
-evidence is status not current, not inferred complete; View in timeline),
+evidence is status not current, not inferred complete). Worker rows open the
+selected worker's work journal. Open work journal opens the roster in the same
+on-demand inspector tab. Subagents never appears in the + menu or empty-state grid.
 Checkpoints (`rollback.list` for the session workspace; Show diff
 inline and a confirmed Restore that is disabled mid-turn and reloads the transcript
 Hermes rewinds), Plan (see below), Outputs (the existing session artifact index), Pinned items
@@ -3265,22 +3267,31 @@ branch and staged/unstaged files; GitHub account and PR management remain in the
 full repository workspace. Missing projects use a compact top-aligned message.
 
 Timeline (formerly Trace) replaces the session Activity Overview / History interface. Its inspector content uses a single 16pt horizontal gutter. It opens a native
-execution waterfall on All activity (loaded requests stacked, idle gaps collapsed to
-2s); the request menu selects one request or Follow current turn. The page header holds
-only that menu and Expand. Activity and Steps are collapsible `DockSectionHeader`
-sections, each in a shared `dockCard` with 8pt padding and 12pt between sections
-(content style, with 14pt semibold titles and 12pt counts); the Steps header carries the step controls:
-search (⌘F focuses, Esc clears), Fit, and a Live toggle (compact button
+execution waterfall on All activity. Stored requests are loaded through the shared
+transcript pager while Timeline is visible. The current trace remains usable while
+older pages arrive. The header marks a read in progress or offers retry when older
+history is still incomplete. Idle gaps between requests collapse to 2s without
+compressing overlaps. The request menu selects one request or Follow current turn. The page header holds
+only that menu and Expand. Run flow is a time map above the trace, with labeled
+request, worker, and action routes on the same axis. It uses solid spans for
+recorded intervals, ticks for point events, live endpoints for ongoing activity,
+and distinct failure marks. The routes can overlap and do not imply completion
+percentages or a sequence of stages. Click or drag to move the visible trace
+range and release Live. The map shares the playhead during replay. The trace
+keeps worker scope and the expandable tree in one `dockCard`. Its controls include
+search (⌘F focuses, Esc clears), Fit/Zoom, Next error within the current scope,
+and a Live toggle (compact button
 with a success-colored dot when on). Live defaults on, keeps the last waterfall
 row (bottom-anchored) and the playhead in view, and turns off on any user wheel or trackpad
-scroll inside the list (momentum ignored). In the inspector the step list is capped at 360pt and the selected step's detail docks below it, filling the
-remaining height instead of floating; an Expand icon button presents the uncapped
-timeline in a `DockExpandedPage` through the expanded-review router (sheet fallback
-below 800pt), whose Close button and Esc return. Both views read the same projection. A fixed metrics
-strip follows: Duration, Model calls, Tool calls, Delegates and Tokens when reported,
-and Errors (destructive tint only when nonzero). Step labels stay fixed beside a
-horizontally scrolling timeline with a shared ruler; one vertical scroll keeps the
-tree and bars aligned. Ruler ticks use readable minute-and-second labels (for example,
+scroll inside the list (momentum ignored). The waterfall uses the available
+inspector height up to its compact cap. Expand presents it in a `DockExpandedPage`
+through the expanded-review router (sheet fallback below 800pt). Both use the same
+projection. The Run flow is followed by elapsed time, a compact wrapping line for
+model calls, tool calls, subagents and reported tokens, and a failure count only
+when nonzero. Step labels and worker outcomes stay fixed beside the horizontally
+scrolling plot. One vertical scroll keeps the tree and bars aligned. The tree
+starts expanded, and finding or jumping to an event opens any folded ancestors. The worker menu uses the same titles as the tree and keeps ancestor
+rows for context. Everyone clears the filter. Ruler ticks use readable minute-and-second labels (for example,
 `2 mins 43 secs`), omitting zero seconds at whole minutes and leaving room between labels.
 Delegates disclose their tool calls. A step for a known Bot shows its avatar
 and current name in place of the delegate glyph and transcript label (such as
@@ -3290,16 +3301,28 @@ the corresponding edge. Selecting a step pauses Live and reveals its bar without
 changing the time scale; Fit resets the native horizontal offset. Row drawing is
 clipped to the visible plot, and horizontal navigation updates nearby bars without
 rebuilding labels.
-The longest finished step carries an amber Slowest badge when there is more than one. Selecting a label or bar
-reveals a lower detail area in compact panes and a 380×340 floating card in wide, tall
-panes: icon, title with owner/context subtitle, status pill, a metric grid (duration,
-start, tokens, model calls, timing quality), then Input/Goal, Result/Summary, and Diff
-rendered through `MarkdownMessageView`. Tool payloads are fenced (patches as diff);
-delegate prose renders as Markdown. The footer holds replay play/pause, restart,
+The longest finished step carries an amber Slowest badge when there is more than one.
+Hover after a short dwell for a transient popover without a separate tooltip, with owner, status, timing and
+available payload excerpts. Long excerpts offer copying the full text. Clicking
+a row only selects or reveals it and never changes the waterfall height. A named
+accessibility action also opens the preview. Dwell state belongs to mounted row
+anchors, not the timeline canvas. The footer holds replay play/pause, restart,
 speed (0.5–4×), the coverage slot, and the legend. Unnamed delegates are titled by
 their goal's first line. Bots and temporary subagents get separate Activity lanes. Bots use `SessionBotParticipants` to include explicitly attributed replies and direct Bot calls across the selected requests; All activity shows unique profile identities from all loaded requests. Chat uses the same author lookup. Plain-text mentions do not establish participation. Transcript-only appearances carry unavailable timing; no inferred delegation links or execution intervals are drawn. Direct dispatches retain exact job/profile/session references.
 
-Activity (`SessionActivityLaneChart`) is a fit-to-width lane chart: Herm first, then bot profiles (repeat requests share a lane) and subagents in first-start order. Lanes are 26pt with a 112pt label column (Herm face for bots, icon tile otherwise) and scroll beyond seven. Spans use the lane's identity tone at low fill with a 1pt stroke; tool marks use the Steps tool tones, model calls violet, failures coral. A neutral outlined box shows the Steps plot's visible range (hidden when it already shows everything); click/drag moves it and turns Follow off. Clicking a span selects that actor; clicking a lane name filters Steps to it (underlined name plus a clear chip in the Steps header). The playhead matches Steps. Compact Timeline scrolls vertically so Activity does not squeeze Steps out of view.
+The on-demand Subagents journal uses a worker heading, a separate worker picker
+only when there are multiple choices in compact panes, and a roster on the left
+in wider panes. The picker aligns its caret with its own label, never with a
+wrapped assignment. Expand uses `DockExpandedPage` with a sheet fallback.
+Activity history is the primary content, with short action names and trailing
+timestamps. Assignment and Result disclose inline without a second tab strip.
+The journal combines the parent trace with worker-owned lifecycle, progress
+and tool events, even when there is no parent Timeline placement. If Hermes
+supplies a linked child session, read its recent stored tools and worker updates for the selected
+worker without opening or changing that session. Merge matching tool IDs, do
+not fabricate timestamps or steps, and leave an honest unavailable or empty
+state when the runtime has no evidence. Link only events available in Timeline.
+The compact rail remains a roster, not a second activity feed.
 
 Delegates
 without a reported start are placed by their start event, then completion. Rows

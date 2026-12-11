@@ -414,6 +414,38 @@ struct TranscriptHistoryPagingTests {
             ])
     }
 
+    @Test func timelineRecoversFullActivityAfterAnOlderPageFails() async throws {
+        let rpc = PagedTranscriptRPCClient()
+        rpc.storedRows = storedTranscript(turns: 400)
+        let model = DockModel(initialSessionID: "trace-history", loadArchives: false, rpcClient: rpc)
+        defer { model.shutdown() }
+        let latest = ChatMessage(role: .user, text: "question 399")
+        model.messages = [latest]
+        model.setTranscriptRowID(1198, message: latest.id)
+        model.transcriptHistoryCursor = TranscriptHistoryCursor(
+            storageSessionID: "trace-history", profileID: nil, nextOffset: 3, seenRowIDs: [1198, 1199, 1200])
+        try #require(model.hasUnloadedTranscript)
+        model.isHermesConnected = true
+        rpc.failHTTP = true
+        let trace = SessionTraceModel()
+        defer { trace.suspend() }
+        trace.observe(model, fullHistory: true)
+        try await waitUntil({ trace.coverage != .loading }, timeout: 5)
+        try #require(trace.coverage == .partial)
+        #expect(trace.turns.first?.title != "question 0")
+        #expect(trace.turns.last?.title == "question 399")
+        rpc.failHTTP = false
+        trace.retryHistory()
+        try await waitUntil({ trace.coverage != .loading }, timeout: 5)
+        #expect(trace.coverage == .complete)
+        #expect(trace.turns.count == 400)
+        #expect(trace.turns.first?.title == "question 0")
+        #expect(trace.turns.last?.title == "question 399")
+        let remaining = model.hasUnloadedTranscript
+        #expect(!remaining)
+        #expect(rpc.fetchedPaths.count > 2)
+    }
+
     @Test func jumpingToAnUnloadedPromptLoadsHistoryThroughIt() async throws {
         let rpc = PagedTranscriptRPCClient()
         rpc.storedRows = storedTranscript(turns: 400)

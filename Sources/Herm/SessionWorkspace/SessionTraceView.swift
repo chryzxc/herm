@@ -7,20 +7,25 @@ struct SessionTraceView: View, Equatable {
     /// throttled projection below, never as a re-render per token.
     let model: DockModel
     var isVisible = true
+    @Binding private var focus: SessionTraceFocus?
+    private let focusRevision: UUID?
     @StateObject private var trace = SessionTraceModel()
     @StateObject private var windowVisibility = SessionTraceWindowVisibility()
     private let themeRevision: Int
     init(
-        model: DockModel, isVisible: Bool = true,
+        model: DockModel, isVisible: Bool = true, focus: Binding<SessionTraceFocus?> = .constant(nil),
         trace: @autoclosure @escaping () -> SessionTraceModel = SessionTraceModel()
     ) {
         self.model = model
         self.isVisible = isVisible
+        _focus = focus
+        focusRevision = focus.wrappedValue?.id
         themeRevision = DockThemeRuntime.revision
         _trace = StateObject(wrappedValue: trace())
     }
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.model === rhs.model && lhs.isVisible == rhs.isVisible && lhs.themeRevision == rhs.themeRevision
+            && lhs.focusRevision == rhs.focusRevision
     }
     @Environment(\.expandedReviewRouter) private var router
     /// The inspector stays mounted when collapsed, and an expanded review can cover it.
@@ -28,6 +33,7 @@ struct SessionTraceView: View, Equatable {
     @Environment(\.isEnabled) private var uncovered
     @State private var expandedSheet = false
     @State private var expandedLayer: UUID?
+    @State private var expandedSelection: SessionTraceSelection?
     /// Hidden timelines neither project nor tick; the expanded copy keeps the feed alive.
     private var inlineVisible: Bool { isVisible && panelVisible && uncovered && windowVisibility.isVisible }
     private var active: Bool { inlineVisible || (isVisible && trace.isExpanded && windowVisibility.isVisible) }
@@ -36,19 +42,22 @@ struct SessionTraceView: View, Equatable {
         SessionTraceCanvas(
             turns: trace.turns, connected: trace.connected,
             availableSessionIDs: trace.sessionIDs, isVisible: inlineVisible,
-            isLoading: trace.isLoading, listMaxHeight: 360, expand: expand, openSession: open
+            isLoading: trace.isLoading, listMaxHeight: 420, expand: expand, openSession: open,
+            focus: focus, didFocus: { focus = nil }, coverage: trace.coverage, retryHistory: trace.retryHistory
         )
         // Cards need a gutter or their borders clip against the panel edges.
         .dockPadding(.horizontal, 16)
         .background { SessionTraceWindowVisibilityObserver(visibility: windowVisibility) }
         .dockSheet(isPresented: $expandedSheet) {
-            SessionTraceExpanded(trace: trace, visibility: windowVisibility, open: open) { expandedSheet = false }
-                .frame(minWidth: 900, minHeight: 640)
-                .modifier(ReviewSheetContext())
+            SessionTraceExpanded(trace: trace, visibility: windowVisibility, selection: expandedSelection, open: open) {
+                expandedSheet = false
+            }
+            .frame(minWidth: 900, minHeight: 640)
+            .modifier(ReviewSheetContext())
         }
-        .onAppear { if active { trace.observe(model) } }
+        .onAppear { if active { trace.observe(model, fullHistory: true) } }
         .onChange(of: active) { _, active in
-            if active { trace.observe(model) } else { trace.suspend() }
+            if active { trace.observe(model, fullHistory: true) } else { trace.suspend() }
         }
         // A tab or session change must not leave an expanded copy holding this trace.
         .onDisappear {
@@ -77,14 +86,23 @@ struct SessionTraceView: View, Equatable {
     }
 
     /// Full-workspace layer when there is room; a sheet otherwise.
-    private func expand() {
+    private func expand(_ selection: SessionTraceSelection) {
+        expandedSelection = selection
         let router = router
         let shown =
             router?.present(
-                SessionTraceExpanded(trace: trace, visibility: windowVisibility, open: open) { router?.close() }
+                SessionTraceExpanded(trace: trace, visibility: windowVisibility, selection: selection, open: open) {
+                    router?.close()
+                }
             ) ?? false
         if shown { expandedLayer = router?.layers.last?.id } else { expandedSheet = true }
     }
+}
+
+struct SessionTraceSelection {
+    let turnID: String?
+    let laneID: String?
+    let rowID: String?
 }
 
 /// The same projection, uncapped, over the whole workspace. The inspector's
@@ -92,6 +110,7 @@ struct SessionTraceView: View, Equatable {
 private struct SessionTraceExpanded: View {
     @ObservedObject var trace: SessionTraceModel
     @ObservedObject var visibility: SessionTraceWindowVisibility
+    let selection: SessionTraceSelection?
     let open: (String, String?) -> Void
     let close: () -> Void
 
@@ -100,10 +119,11 @@ private struct SessionTraceExpanded: View {
             SessionTraceCanvas(
                 turns: trace.turns, connected: trace.connected,
                 availableSessionIDs: trace.sessionIDs, isVisible: visibility.isVisible, isLoading: trace.isLoading,
+                initialView: selection,
                 openSession: { id, profile in
                     close()
                     open(id, profile)
-                }
+                }, coverage: trace.coverage, retryHistory: trace.retryHistory
             )
             .dockPadding(.horizontal, 16)
         }
@@ -159,22 +179,31 @@ struct SessionTraceCanvas: View {
     var isVisible = true
     var isLoading = false
     var initialSelectionID: String? = nil
-    /// Inspector cap; the step detail docks below the list instead of floating.
+    var initialView: SessionTraceSelection? = nil
+    /// Inspector cap; expanded pages give the trace all remaining space.
     var listMaxHeight: CGFloat? = nil
-    var expand: (() -> Void)? = nil
+    var expand: ((SessionTraceSelection) -> Void)? = nil
     var openSession: (String, String?) -> Void = { _, _ in }
+    var focus: SessionTraceFocus? = nil
+    var didFocus: () -> Void = {}
+    var coverage: SessionTraceModel.HistoryCoverage = .complete
+    var retryHistory: () -> Void = {}
+    private var focusTarget: String? {
+        guard isVisible, let focus, let turn = currentTurn else { return nil }
+        return focus.target(in: turn.rows)
+    }
     @State private var selectedTurnID: String? = SessionTraceProjection.allTurnsID
     @State private var selectedRowID: String?
     @State private var selectionRevision = 0
-    @State private var collapsed = Set<String>()
-    @State private var showsActivity = true
+    // Keep recorded work visible until the user folds a branch.
+    @State private var disclosureOverrides = Set<String>()
     /// Activity lane whose steps the waterfall is limited to.
     @State private var laneFilter: String?
-    @State private var showsSteps = true
     @State private var search = ""
     @State private var query = ""
     @State private var follow = true
     @State private var fitted = false
+    @State private var isZoomed = false
     @State private var fittedSpan: Double = 30
     /// Observed only by plot drawing, so scrolling never re-renders the labels.
     @State private var scroll = SessionTraceScroll()
@@ -204,18 +233,16 @@ struct SessionTraceCanvas: View {
             let _ = evaluation?("timeline-canvas", 0)
         #endif
         return GeometryReader { geometry in
-            let labelWidth = min(280, max(150, geometry.size.width * 0.42))
-            let floats =
-                listMaxHeight == nil && geometry.size.width >= 620 && geometry.size.height >= 900
+            let labelWidth = min(380, max(150, geometry.size.width * 0.54))
             VStack(spacing: 0) {
                 header(turn)
                 if let turn {
                     if geometry.size.width < 620 || geometry.size.height < 900 || listMaxHeight != nil {
                         ScrollView(.vertical) {
-                            trace(turn, size: geometry.size, labelWidth: labelWidth, floats: false)
+                            trace(turn, size: geometry.size, labelWidth: labelWidth)
                         }
                     } else {
-                        trace(turn, size: geometry.size, labelWidth: labelWidth, floats: floats)
+                        trace(turn, size: geometry.size, labelWidth: labelWidth)
                     }
                 } else if isLoading {
                     DockLoadingState(title: "Loading timeline…")
@@ -242,6 +269,7 @@ struct SessionTraceCanvas: View {
             if let turn, !turn.rows.contains(where: \.active) {
                 fittedSpan = extent(turn)
                 fitted = true
+                follow = false
             }
         }
         .onChange(of: follow) { _, value in
@@ -259,14 +287,47 @@ struct SessionTraceCanvas: View {
             do { try await Task.sleep(for: .seconds(max(0, remaining))) } catch { return }
             self.replay?.pause(at: Date(), span: span)
         }
-        .onChange(of: turn?.id) { _, _ in
+        .onChange(of: turn?.id) { previous, _ in
             selectedRowID = nil
-            collapsed = []
+            disclosureOverrides = []
             laneFilter = nil
             scroll.x = 0
             fitted = false
+            isZoomed = false
             replay = nil
+            if previous == nil, let turn, !turn.rows.contains(where: \.active) {
+                fittedSpan = extent(turn)
+                fitted = true
+                follow = false
+            }
         }
+        .task {
+            guard let initialView else { return }
+            selectedTurnID = initialView.turnID
+            await Task.yield()
+            laneFilter = initialView.laneID
+            select(initialView.rowID)
+        }
+        .task(id: Target(rowID: focusTarget, requestID: isVisible ? focus?.id : nil, showsAll: showsAll)) {
+            guard isVisible, let focus else { return }
+            guard showsAll else {
+                selectedTurnID = SessionTraceProjection.allTurnsID
+                return
+            }
+            guard let target = focusTarget else { return }
+            search = ""
+            query = ""
+            laneFilter = "agent:" + focus.workerID
+            if target == "agent:" + focus.workerID { disclosureOverrides.remove(target) }
+            select(target)
+            didFocus()
+        }
+    }
+
+    private struct Target: Equatable {
+        let rowID: String?
+        let requestID: UUID?
+        let showsAll: Bool
     }
 
     // MARK: Header
@@ -300,43 +361,66 @@ struct SessionTraceCanvas: View {
             .disabled(turns.isEmpty)
             .help("Choose a request")
             Spacer(minLength: 4)
+            if coverage == .loading {
+                Label("Loading earlier activity", systemImage: "clock.arrow.circlepath")
+                    .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(1)
+            } else if coverage == .partial {
+                Button("Retry earlier activity", action: retryHistory)
+                    .buttonStyle(.dockLink).disabled(!connected)
+            }
             if let expand {
                 DockIconButton(
                     icon: .arrowsOutSimple, label: "Expand timeline", size: 24,
-                    style: DockThemePalette(theme: DockThemeRuntime.current), action: expand)
+                    style: DockThemePalette(theme: DockThemeRuntime.current)
+                ) {
+                    expand(SessionTraceSelection(turnID: selectedTurnID, laneID: laneFilter, rowID: selectedRowID))
+                }
             }
         }
         .dockPadding(.vertical, 10)
     }
 
     /// Search, Fit and Live act only on the steps, so they sit on the Steps header.
-    private func stepControls(turn: SessionTraceTurn, matches: Int?) -> some View {
+    private func stepControls(rows: [SessionTraceRow], matches: Int?, slowest: String?) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) {
                 searchField(matches: matches)
-                stepActions(turn)
+                stepActions(rows, slowest: slowest)
             }
             VStack(alignment: .leading, spacing: 6) {
                 searchField(matches: matches)
-                stepActions(turn)
+                stepActions(rows, slowest: slowest)
             }
         }
     }
 
-    private func stepActions(_ turn: SessionTraceTurn) -> some View {
+    private func stepActions(_ rows: [SessionTraceRow], slowest: String?) -> some View {
         HStack(spacing: 6) {
-            Button("Fit time") { fit() }
-                .buttonStyle(.dockCompact).disabled(turns.isEmpty)
-                .help("Fit the whole request in view")
+            Button(fitted ? "Zoom in" : "Fit time") {
+                if fitted {
+                    if let turn = currentTurn { fittedSpan = extent(turn) }
+                    fitted = false
+                    isZoomed = true
+                    follow = false
+                    if let selectedRowID { select(selectedRowID) }
+                } else {
+                    fit()
+                }
+            }
+            .buttonStyle(.dockCompact).disabled(turns.isEmpty)
+            .help(fitted ? "Zoom in to individual steps" : "Fit the whole request in view")
             Button {
                 follow.toggle()
-                fitted = false
-                if follow, !showsAll { selectedTurnID = nil }
+                if follow {
+                    fitted = false
+                    isZoomed = false
+                    if !showsAll { selectedTurnID = nil }
+                }
             } label: {
                 HStack(spacing: 5) {
                     Circle().fill(follow ? Color.dockSuccess : Color.dockSecondaryText)
                         .frame(width: 6, height: 6)
-                    Text("Follow")
+                    Text("Live")
                 }
             }
             .buttonStyle(.dockCompact)
@@ -344,9 +428,20 @@ struct SessionTraceCanvas: View {
             .help("Follow new activity as it arrives. Scrolling the timeline turns this off.")
             .accessibilityLabel("Live tracking")
             .accessibilityValue(follow ? "On" : "Off")
-            if turn.errorCount > 0 {
+            if let slowest {
+                DockMenu {
+                    Button("Show slowest step") { revealStep(slowest) }
+                } label: {
+                    DockIcon(.dotsThree, size: 15, color: .dockSecondaryText)
+                        .frame(width: 24, height: 24)
+                }
+                .help("Trace navigation")
+            }
+            if let next = SessionTraceNavigation.nextFailure(in: rows, after: selectedRowID) {
                 Button("Next error") {
-                    revealStep(SessionTraceNavigation.nextFailure(in: turn.rows, after: selectedRowID))
+                    search = ""
+                    query = ""
+                    select(next)
                 }.buttonStyle(.dockCompact)
             }
         }
@@ -405,10 +500,11 @@ struct SessionTraceCanvas: View {
     private func frame(_ bounds: SessionTraceTimeBounds, now: Date, plotWidth: CGFloat) -> Frame {
         let span = bounds.span(at: now)
         let replayTime = replay?.time(at: now, span: span)
-        let scale =
-            fitted
-            ? max(20, plotWidth - 96) / max(1, fittedSpan)
-            : min(12, 100_000 / span)
+        let usableWidth = max(20, plotWidth - 96)
+        let fitScale = usableWidth / max(1, max(fittedSpan, span))
+        let detailedScale = min(12, 100_000 / span)
+        let zoomScale = min(100_000 / span, max(detailedScale, usableWidth / max(1, fittedSpan) * 4))
+        let scale = fitted ? fitScale : isZoomed ? zoomScale : detailedScale
         let playhead: CGFloat? =
             replayTime.map { $0 * scale }
             ?? (bounds.hasTimedActivity ? span * scale : nil)
@@ -431,7 +527,7 @@ struct SessionTraceCanvas: View {
         ) { content($0.date) }
     }
 
-    private func trace(_ turn: SessionTraceTurn, size: CGSize, labelWidth: CGFloat, floats: Bool)
+    private func trace(_ turn: SessionTraceTurn, size: CGSize, labelWidth: CGFloat)
         -> some View
     {
         let prepared = preparation.prepare(turn)
@@ -444,12 +540,12 @@ struct SessionTraceCanvas: View {
                 return SessionActivityLanes.scoped(turn.rows) { actorIDs.contains(crew.ownerByRow[$0.id] ?? $0.id) }
             } ?? turn.rows
         let searchInput =
-            isVisible && showsSteps && !query.isEmpty
+            isVisible && !query.isEmpty
             ? SessionTracePreparationCache.Search(turnID: turn.id, laneID: filterLane?.id, rows: steps, query: query)
             : nil
         let visible =
             query.isEmpty
-            ? preparation.visible(steps, collapsed: collapsed)
+            ? preparation.visible(steps, collapsed: disclosureOverrides)
             : (searched.flatMap {
                 $0.input.turnID == turn.id && $0.input.laneID == filterLane?.id && $0.input.query == query
                     ? $0.rows : nil
@@ -457,53 +553,31 @@ struct SessionTraceCanvas: View {
         let bounds = prepared.bounds
         let live = connected && turn.rows.contains(where: \.active)
         let plotWidth = max(100, size.width - 16 - labelWidth)
-        let selected = turn.rows.first { $0.id == selectedRowID }
         return VStack(spacing: DockSpacing.group) {
-            metrics(turn, bounds: bounds, live: live)
             if bounds.hasTiming {
-                VStack(spacing: 4) {
-                    sectionHeader("Activity", count: lanes.lanes.count, isExpanded: $showsActivity)
-                    if showsActivity {
-                        clock(live) { now in
-                            let frame = frame(bounds, now: now, plotWidth: plotWidth)
-                            SessionActivityLaneChart(
-                                lanes: lanes, toolGeometry: prepared.toolGeometry,
-                                span: frame.span, origin: bounds.origin, now: now,
-                                replayTime: frame.replayTime, connected: connected,
-                                stepsScale: frame.scale, stepsWidth: plotWidth, scroll: scroll,
-                                selectedRowID: selectedRowID, filter: filterLane?.id, select: select,
-                                toggleFilter: { id in
-                                    laneFilter = laneFilter == id ? nil : id
-                                    showsSteps = true
-                                },
-                                navigate: { seconds in
-                                    follow = false
-                                    scroll.show(x: CGFloat(seconds) * frame.scale - plotWidth / 2)
-                                })
-                        }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Run flow").dockFont(.body, weight: .semibold)
+                    clock(live) { now in
+                        let frame = frame(bounds, now: now, plotWidth: plotWidth)
+                        SessionTraceOverview(
+                            spans: prepared.overview, origin: bounds.origin, now: now, span: frame.span,
+                            scale: frame.scale, plotWidth: plotWidth, playhead: frame.playhead, scroll: scroll,
+                            navigate: { seconds in
+                                follow = false
+                                scroll.show(x: CGFloat(seconds) * frame.scale - plotWidth / 2)
+                            })
                     }
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .dockCard(padding: 8)
+                .dockPadding(.horizontal, 8)
             }
+            metrics(prepared, live: live)
             VStack(spacing: 0) {
-                sectionHeader("Steps", count: steps.count, isExpanded: $showsSteps) {
-                    if let filterLane {
-                        Button {
-                            laneFilter = nil
-                        } label: {
-                            Label(filterLane.name, systemImage: "xmark").dockFont(.metadata)
-                        }
-                        .buttonStyle(.dockCompact)
-                        .help("Show every lane's steps")
-                        .accessibilityLabel("Showing \(filterLane.name)'s steps. Show all steps")
-                    }
-                }
-                if showsSteps {
-                    stepControls(turn: turn, matches: query.isEmpty ? nil : visible.count)
-                        .dockPadding(.horizontal, 4).dockPadding(.vertical, 6)
+                workHeader(lanes.lanes, filter: filterLane, count: steps.count)
+                stepControls(rows: steps, matches: query.isEmpty ? nil : visible.count, slowest: prepared.slowestID)
+                    .dockPadding(.horizontal, 4).dockPadding(.vertical, 6)
+                Group {
                     HStack(spacing: 0) {
-                        Text("Step").dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                        Text("Work and outcome").dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
                             .dockPadding(.leading, 4)
                             .frame(width: labelWidth, alignment: .leading)
                         Color.dockBorderLight.frame(width: 0.5)
@@ -521,9 +595,12 @@ struct SessionTraceCanvas: View {
                     .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
                     waterfall(
                         visible, turn: turn, bounds: bounds, live: live, labelWidth: labelWidth,
-                        plotWidth: plotWidth, selectionFloats: floats
+                        plotWidth: plotWidth, prepared: prepared
                     )
-                    .frame(height: listMaxHeight ?? (size.width < 620 || size.height < 900 ? 280 : nil))
+                    .frame(
+                        height: listMaxHeight.map { min($0, max(220, size.height - 260)) }
+                            ?? (size.width < 620 || size.height < 900 ? max(300, size.height - 230) : nil)
+                    )
                     .frame(minHeight: 160, maxHeight: .infinity)
                     .id(turn.id)
                     footer(turn)
@@ -540,29 +617,10 @@ struct SessionTraceCanvas: View {
                         }
                     }
                 }
-                if !floats, let selected {
-                    detail(selected, turn: turn, live: live)
-                        .frame(
-                            minHeight: listMaxHeight == nil ? 280 : 200,
-                            maxHeight: listMaxHeight == nil ? 280 : .infinity
-                        )
-                        .overlay(alignment: .top) { Color.dockBorderLight.frame(height: 0.5) }
-                }
             }
             .dockCard(padding: 8)
             if listMaxHeight != nil {
                 Spacer(minLength: 0)
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if floats, let selected {
-                let shape = DockThemeShape(cornerRadius: DockLayout.paneRadius, role: .pane)
-                detail(selected, turn: turn, live: live)
-                    .frame(width: 380, height: 340)
-                    .clipShape(shape)
-                    .dockFloatingSurface(shape, tint: Color.dockSurface2)
-                    .dockPadding(12)
-                    .dockPadding(.bottom, 38)  // clears the replay footer
             }
         }
         .task(id: searchInput) {
@@ -578,55 +636,85 @@ struct SessionTraceCanvas: View {
         }
     }
 
-    private func metrics(_ turn: SessionTraceTurn, bounds: SessionTraceTimeBounds, live: Bool) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), alignment: .leading)], alignment: .leading, spacing: 8) {
-            clock(live) { now in
-                metric(
-                    "Duration", value: bounds.hasTiming ? time(bounds.span(at: now)) : "—",
-                    help: showsAll
-                        ? "Active time across requests; idle time between them is collapsed"
-                        : "Wall time from the request to its last traced step")
-            }
-            metric(
-                "Model calls", value: "\(turn.modelCallCount)",
-                help:
-                    "Derived from Hermes step timestamps plus calls delegates report. The final reply is not counted."
-            )
-            metric("Tool calls", value: "\(turn.toolCount)")
-            if let id = turn.slowestRowID {
-                Button("Show slowest step") { revealStep(id) }
-                    .buttonStyle(.dockLink)
-                    .help("Compare finished tool and model steps with known durations")
-            }
-            if turn.agentCount > 0 {
-                metric("Subagents", value: "\(turn.agentCount)")
-            }
-            if let tokens = turn.reportedTokens {
-                metric(
-                    "Tokens", value: compact(tokens), help: "Tokens reported by delegates")
-            }
-            metric(
-                "Errors", value: "\(turn.errorCount)",
-                tint: turn.errorCount > 0 ? .dockDestructive : nil)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .dockPadding(.vertical, 8)
-        .overlay(alignment: .top) { Color.dockBorderLight.frame(height: 0.5) }
-        .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
-    }
-
-    private func metric(_ title: String, value: String, help: String? = nil, tint: Color? = nil)
+    private func workHeader(_ lanes: [SessionActivityLanes.Lane], filter: SessionActivityLanes.Lane?, count: Int)
         -> some View
     {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(1)
-            Text(value).dockFont(size: 17, weight: .medium).monospacedDigit()
-                .foregroundStyle(tint ?? Color.dockPrimaryText).lineLimit(1)
-                .minimumScaleFactor(0.7)
+        HStack(spacing: 6) {
+            Text("Trace").dockFont(.body, weight: .semibold)
+            Text(count, format: .number).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                .accessibilityLabel("\(count) execution rows")
+            Spacer(minLength: 0)
+            if lanes.count > 1 {
+                DockMenu {
+                    Button("Everyone") { changeScope(nil) }
+                    Divider()
+                    ForEach(lanes) { lane in
+                        Button(lane.name) { changeScope(lane.id) }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(filter?.name ?? "Everyone").lineLimit(1).dockFont(.metadata)
+                        DockIcon(.caretDown, size: 10, color: .dockSecondaryText)
+                    }
+                }
+                .help("Filter execution by worker")
+            }
         }
-        .dockPadding(.horizontal, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .help(help ?? "")
+        .dockPadding(.horizontal, 4).dockPadding(.vertical, 4)
+    }
+
+    private func changeScope(_ id: String?) {
+        laneFilter = id
+        let lane = currentTurn.flatMap { turn in preparation.prepare(turn).lanes.lanes.first { $0.id == id } }
+        if let row = lane?.actors.last?.row { disclosureOverrides.remove(row.id) }
+        select(lane?.actors.last?.id)
+    }
+
+    private func isCollapsed(_ row: SessionTraceRow) -> Bool {
+        disclosureOverrides.contains(row.id)
+    }
+
+    private func metrics(_ prepared: SessionTracePreparationCache.Prepared, live: Bool) -> some View {
+        let bounds = prepared.bounds
+        let stats = prepared.counts
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                DockIcon(.clock, size: 14, color: .dockSecondaryText)
+                clock(live) { now in
+                    Text(bounds.hasTiming ? Self.tickLabel(bounds.span(at: now)) : "—")
+                        .dockFont(.body, weight: .semibold).monospacedDigit()
+                }
+                Text("elapsed").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                Spacer(minLength: 4)
+                if stats.errors > 0 {
+                    Label {
+                        Text("\(stats.errors) \(stats.errors == 1 ? "error" : "errors")")
+                    } icon: {
+                        DockIcon(.warningCircle, size: 12, color: .dockDestructive)
+                    }
+                    .dockFont(.metadata).foregroundStyle(Color.dockDestructive)
+                }
+            }
+            DockChipFlow {
+                summaryFact(stats.models.formatted(), "model calls")
+                    .help("Derived model spans plus delegate-reported calls. The final reply is not counted.")
+                summaryFact(stats.tools.formatted(), "tool calls")
+                if stats.workers > 0 { summaryFact(stats.workers.formatted(), "subagents") }
+                if let tokens = stats.tokens {
+                    summaryFact(compact(tokens), "reported tokens").help("Tokens reported by delegates")
+                }
+            }
+        }
+        .dockPadding(.horizontal, 8).dockPadding(.vertical, 7)
+        .overlay(alignment: .top) { Color.dockBorderLight.frame(height: 0.5) }
+    }
+
+    private func summaryFact(_ value: String, _ label: String) -> some View {
+        HStack(spacing: 4) {
+            Text(value).dockFont(.metadata, weight: .semibold).monospacedDigit()
+            Text(label).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+        }
+        .fixedSize()
         .accessibilityElement(children: .combine)
     }
 
@@ -652,13 +740,11 @@ struct SessionTraceCanvas: View {
     private func waterfall(
         _ items: [(row: SessionTraceRow, depth: Int)], turn: SessionTraceTurn, bounds: SessionTraceTimeBounds,
         live: Bool,
-        labelWidth: CGFloat, plotWidth: CGFloat, selectionFloats: Bool
+        labelWidth: CGFloat, plotWidth: CGFloat, prepared: SessionTracePreparationCache.Prepared
     ) -> some View {
-        let slowest = turn.slowestRowID
-        let childIDs = Set(turn.rows.compactMap(\.parentID))
+        let slowest = prepared.slowestID
+        let childIDs = prepared.parentIDs
         let last = items.last?.row.id
-        let ownership = SessionCrewProjection(rows: turn.rows).ownerByRow
-        let selectedActor = selectedRowID.flatMap { ownership[$0] }
         return ScrollViewReader { vertical in
             ScrollView(.vertical) {
                 HStack(alignment: .top, spacing: 0) {
@@ -667,13 +753,17 @@ struct SessionTraceCanvas: View {
                             row, depth: depth,
                             hasChildren: childIDs.contains(row.id)
                         )
-                        .opacity(selectedActor == nil || ownership[row.id] == selectedActor ? 1 : 0.5)
+                        .modifier(
+                            SessionTraceHover(enabled: isVisible) {
+                                detail(row, owner: row.parentID.flatMap { prepared.byID[$0] }, origin: bounds.origin)
+                            }
+                        )
                         .id("trace-label:" + row.id)
                     }.frame(width: labelWidth)
                     Color.dockBorderLight.frame(width: 0.5)
                     clock(live) { now in
                         let frame = frame(bounds, now: now, plotWidth: plotWidth)
-                        bars(items, frame: frame, now: now, slowest: slowest, plotWidth: plotWidth)
+                        bars(items, frame: frame, now: now, slowest: slowest, plotWidth: plotWidth, prepared: prepared)
                     }
                 }
                 .frame(height: CGFloat(items.count) * rowHeight)
@@ -681,7 +771,7 @@ struct SessionTraceCanvas: View {
                 .background {
                     SessionTraceScrollObserver(scroll: nil) { if isVisible { follow = false } }
                 }
-                Color.clear.frame(height: selectionFloats && selectedRowID != nil ? 270 : 0)
+                Color.clear.frame(height: 0)
                     .id("trace-vertical-tail")
                 if items.isEmpty {
                     Text("No matching steps").dockFont(.body)
@@ -703,20 +793,21 @@ struct SessionTraceCanvas: View {
             .onAppear {
                 if follow, last != nil { vertical.scrollTo("trace-vertical-tail", anchor: .bottom) }
             }
-            .onChange(of: selectedRowID) { old, id in
-                guard old == nil || selectionFloats, let id else { return }
+            .onChange(of: selectionRevision) { _, _ in
+                guard let id = selectedRowID else { return }
                 Task { @MainActor in
                     await Task.yield()
                     guard selectedRowID == id else { return }
                     guard let index = items.firstIndex(where: { $0.row.id == id }) else { return }
-                    rowViewport.scroll(to: index, centered: selectionFloats)
+                    rowViewport.scroll(to: index, centered: true)
                 }
             }
         }
     }
 
     private func bars(
-        _ items: [(row: SessionTraceRow, depth: Int)], frame: Frame, now: Date, slowest: String?, plotWidth: CGFloat
+        _ items: [(row: SessionTraceRow, depth: Int)], frame: Frame, now: Date, slowest: String?, plotWidth: CGFloat,
+        prepared: SessionTracePreparationCache.Prepared
     ) -> some View {
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
@@ -727,6 +818,7 @@ struct SessionTraceCanvas: View {
                                 row, origin: frame.origin, now: now,
                                 replayTime: frame.replayTime, width: frame.width,
                                 scale: frame.scale, slowest: row.id == slowest,
+                                owner: row.parentID.flatMap { prepared.byID[$0] },
                                 viewport: CGRect(x: offset, y: 0, width: plotWidth, height: rowHeight))
                         }
                     }
@@ -778,21 +870,6 @@ struct SessionTraceCanvas: View {
         }
     }
 
-    /// Activity and Steps share one collapsible header so the sections read alike.
-    private func sectionHeader<Actions: View>(
-        _ title: String, count: Int, isExpanded: Binding<Bool>,
-        @ViewBuilder actions: @escaping () -> Actions = { EmptyView() }
-    ) -> some View {
-        DockSectionHeader(
-            title: title, count: count, isExpanded: isExpanded,
-            style: DockThemePalette(theme: DockThemeRuntime.current), isContentHeader: true,
-            titleRole: .conversation,
-            actions: actions
-        )
-        .dockPadding(.leading, 4)
-        .dockPadding(.top, 4)
-    }
-
     private func stepLabel(_ row: SessionTraceRow, depth: Int, hasChildren: Bool) -> some View {
         #if DEBUG
             let _ = evaluation?("timeline-label", 0)
@@ -801,19 +878,19 @@ struct SessionTraceCanvas: View {
             if hasChildren {
                 Button {
                     withAnimation(animates ? .dockEase(duration: 0.2) : nil) {
-                        if !collapsed.insert(row.id).inserted { collapsed.remove(row.id) }
+                        if !disclosureOverrides.insert(row.id).inserted { disclosureOverrides.remove(row.id) }
                     }
                 } label: {
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Color.dockSecondaryText)
                         .rotationEffect(
-                            .degrees(collapsed.contains(row.id) && query.isEmpty ? 0 : 90)
+                            .degrees(isCollapsed(row) && query.isEmpty ? 0 : 90)
                         )
                         .frame(width: 16, height: 28)
                 }
                 .buttonStyle(.dockHover).disabled(!query.isEmpty)
                 .accessibilityLabel(
-                    "\(collapsed.contains(row.id) ? "Expand" : "Collapse") \(row.title)")
+                    "\(isCollapsed(row) ? "Expand" : "Collapse") \(row.title)")
             } else {
                 Color.clear.frame(width: 16)
             }
@@ -824,19 +901,17 @@ struct SessionTraceCanvas: View {
                     stepIcon(row)
                         .frame(width: 20, height: 20)
                         .background(tile(row), in: RoundedRectangle(cornerRadius: 5))
-                    if row.active {
-                        DockLoadingIndicator().controlSize(.mini).accessibilityLabel("Running")
-                    }
-                    Text(title(row))
-                        .dockFont(.body, weight: hasChildren ? .semibold : .regular)
-                        .foregroundStyle(
-                            row.kind == .model ? Color.dockSecondaryText : Color.dockPrimaryText
-                        )
-                        .lineLimit(1).layoutPriority(1)
-                    if let model = row.model {
-                        Text(model).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title(row))
+                            .dockFont(.body, weight: hasChildren ? .semibold : .regular)
+                            .foregroundStyle(row.kind == .model ? Color.dockSecondaryText : Color.dockPrimaryText)
                             .lineLimit(1)
+                        if row.kind == .agent || row.failed || row.active {
+                            Text(row.active ? "Running" : row.status)
+                                .dockFont(.metadata).foregroundStyle(statusColor(row)).lineLimit(1)
+                        }
                     }
+                    .layoutPriority(1)
                     Spacer(minLength: 0)
                 }
                 .frame(height: rowHeight).contentShape(Rectangle())
@@ -852,7 +927,6 @@ struct SessionTraceCanvas: View {
                         .frame(width: 20, height: 20)
                 }
                 .buttonStyle(.dockHover)
-                .help("Open \(row.title)'s conversation")
                 .accessibilityLabel("Open \(row.title)'s conversation")
             }
         }
@@ -872,12 +946,11 @@ struct SessionTraceCanvas: View {
         }
         .frame(height: rowHeight)
         .background(selectedRowID == row.id ? Color.dockSurface2 : Color.clear)
-        .help(row.title)
     }
 
     private func barRow(
         _ row: SessionTraceRow, origin: Date, now: Date, replayTime: Double?, width: CGFloat,
-        scale: CGFloat, slowest: Bool, viewport: CGRect
+        scale: CGFloat, slowest: Bool, owner: SessionTraceRow?, viewport: CGRect
     ) -> some View {
         #if DEBUG
             let _ = evaluation?("timeline-bar", 0)
@@ -907,7 +980,7 @@ struct SessionTraceCanvas: View {
                             .dockFont(.metadata).monospacedDigit()
                         }
                         .buttonStyle(.dockCompact)
-                        .help(
+                        .accessibilityHint(
                             side == .earlier
                                 ? "Show this step earlier in the timeline" : "Show this step later in the timeline")
                         if side == .earlier { Spacer(minLength: 0) }
@@ -942,12 +1015,13 @@ struct SessionTraceCanvas: View {
             }
         }
         .frame(width: viewport.width, height: rowHeight, alignment: .leading)
+        .contentShape(Rectangle())
         .clipped()
+        .modifier(SessionTraceHover(enabled: isVisible) { detail(row, owner: owner, origin: origin) })
         .offset(x: viewport.minX)
         .frame(width: width, height: rowHeight, alignment: .leading)
         .background(selectedRowID == row.id ? Color.dockSurface2 : Color.clear)
         .contentShape(Rectangle())
-        .onTapGesture { select(row.id) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             "\(row.title), \(row.status), \(full.map(time) ?? "timing unavailable"), \(row.timing.rawValue) timing"
@@ -1023,7 +1097,7 @@ struct SessionTraceCanvas: View {
 
     // MARK: Detail
 
-    private func detail(_ row: SessionTraceRow, turn: SessionTraceTurn, live: Bool) -> some View {
+    private func detail(_ row: SessionTraceRow, owner: SessionTraceRow?, origin: Date) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 stepIcon(row)
@@ -1031,30 +1105,20 @@ struct SessionTraceCanvas: View {
                     .background(tile(row), in: RoundedRectangle(cornerRadius: 6))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title(row)).dockFont(.body, weight: .semibold).lineLimit(2)
-                    if let subtitle = detailSubtitle(row, turn: turn) {
+                    if let subtitle = detailSubtitle(row, owner: owner) {
                         Text(subtitle).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                            .lineLimit(1).truncationMode(.middle).help(subtitle)
+                            .lineLimit(2).truncationMode(.middle)
                     }
                 }
                 .layoutPriority(1)
                 statusPill(row)
                 Spacer(minLength: 4)
-                Button {
-                    select(nil)
-                } label: {
-                    Image(systemName: "xmark").frame(width: 22, height: 22)
-                }
-                .buttonStyle(.dockHover).accessibilityLabel("Close step details")
+
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    // Only the metrics tick; the Markdown below renders once.
-                    clock(live && row.active) { now in
-                        detailGrid(
-                            row, origin: turn.rows.compactMap(\.start).min() ?? turn.start,
-                            now: now)
-                    }
-                    detailSection("Now", icon: .pulse, row.activity, .input, row)
+                    detailGrid(row, origin: origin, now: Date())
+                    detailSection("Last reported", icon: .pulse, row.activity, .input, row)
                     detailSection(row.kind == .agent ? "Goal" : "Input", icon: .arrowLineDown, row.input, .input, row)
                     detailSection(
                         row.kind == .agent ? "Summary" : "Result", icon: row.failed ? .xCircle : .arrowLineUp,
@@ -1074,22 +1138,18 @@ struct SessionTraceCanvas: View {
             }
         }
         .dockPadding(12)
-        .background(Color.dockSurface2)
-        .transition(.opacity.combined(with: .move(edge: .bottom)))
+        .frame(width: 340, height: 260)
+        .accessibilityIdentifier("timeline-step-preview")
     }
 
     private func statusPill(_ row: SessionTraceRow) -> some View {
         let color = statusColor(row)
-        let label =
-            row.active
-            ? row.status
-            : row.failed ? "Failed" : row.outcome == "Succeeded" ? "Done" : "Finished"
-        return Text(label).dockFont(.metadata, weight: .medium)
+        return Text(row.status).dockFont(.metadata, weight: .medium)
             .foregroundStyle(color)
             .dockPill(tint: color)
             .overlay(Capsule().stroke(color.opacity(0.3), lineWidth: 0.5))
             .lineLimit(1).fixedSize()
-            .help(row.status).accessibilityLabel(row.status)
+            .accessibilityLabel(row.status)
     }
 
     private func detailGrid(_ row: SessionTraceRow, origin: Date, now: Date) -> some View {
@@ -1128,8 +1188,8 @@ struct SessionTraceCanvas: View {
     }
 
     /// Owner agent and the tool's file or command context, when they add something.
-    private func detailSubtitle(_ row: SessionTraceRow, turn: SessionTraceTurn) -> String? {
-        let owner = turn.rows.first { $0.id == row.parentID && $0.kind == .agent }
+    private func detailSubtitle(_ row: SessionTraceRow, owner parent: SessionTraceRow?) -> String? {
+        let owner = parent?.kind == .agent ? parent : nil
         let parts = [
             owner.map { $0.title + ($0.model.map { " · " + $0 } ?? "") } ?? (row.kind == .agent ? row.model : nil),
             row.context.flatMap { $0.isEmpty || $0 == row.title ? nil : $0 },
@@ -1141,19 +1201,19 @@ struct SessionTraceCanvas: View {
         _ title: String, icon: Ph, _ value: String?,
         _ section: SessionTraceProjection.DetailSection, _ row: SessionTraceRow
     ) -> some View {
-        if let markdown = SessionTraceProjection.detailMarkdown(value, section: section, kind: row.kind) {
-            VStack(alignment: .leading, spacing: 6) {
-                Label {
+        if let value, !value.isEmpty {
+            let sample = value.prefix(1500)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    DockIcon(icon, size: 11, color: row.failed ? .dockDestructive : .dockSecondaryText)
                     Text(title).dockFont(.metadata, weight: .semibold)
-                } icon: {
-                    DockIcon(
-                        icon, size: 11,
-                        color: section == .result && row.failed
-                            ? DockAccentColor.coral.color : Color.dockSecondaryText)
+                    Spacer(minLength: 0)
+                    if sample.endIndex != value.endIndex {
+                        DockCopyButton(value, accessibilityLabel: "Copy full \(title.lowercased())")
+                    }
                 }
-                .foregroundStyle(Color.dockSecondaryText)
-                MarkdownMessageView(markdown: markdown, bodySize: DockTypography.size(.body))
-                    .equatable()
+                Text(sample.endIndex == value.endIndex ? String(sample) : String(sample) + "…")
+                    .dockFont(.body).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -1280,6 +1340,7 @@ struct SessionTraceCanvas: View {
     private func fit() {
         if let turn = currentTurn { fittedSpan = extent(turn) }
         fitted = true
+        isZoomed = false
         follow = false
         scroll.reset()
     }
@@ -1293,16 +1354,15 @@ struct SessionTraceCanvas: View {
     }
 
     private func select(_ id: String?) {
-        if id != nil {
-            follow = false
-            showsSteps = true
-        }
+        if id != nil { follow = false }
         if let id, let turn = currentTurn {
             let byID = Dictionary(turn.rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             var parent = byID[id]?.parentID
             var visited = Set<String>()
             while let ancestor = parent, visited.insert(ancestor).inserted {
-                collapsed.remove(ancestor)
+                if let row = byID[ancestor], isCollapsed(row) {
+                    if !disclosureOverrides.insert(ancestor).inserted { disclosureOverrides.remove(ancestor) }
+                }
                 parent = byID[ancestor]?.parentID
             }
         }
@@ -1350,7 +1410,9 @@ struct SessionTraceCanvas: View {
         return seconds < 10 ? String(format: "%.1fs", seconds) : String(format: "%.0fs", seconds)
     }
     private func compact(_ value: Int) -> String {
-        value >= 1_000 ? String(format: "%.1fk", Double(value) / 1_000) : "\(value)"
+        if value >= 1_000_000 { return String(format: "%.1fM", Double(value) / 1_000_000) }
+        if value >= 1_000 { return String(format: "%.1fk", Double(value) / 1_000) }
+        return "\(value)"
     }
     private func speedLabel(_ value: Double) -> String {
         value == value.rounded() ? String(format: "%.0f×", value) : String(format: "%.1f×", value)

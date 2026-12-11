@@ -4,9 +4,16 @@ import Foundation
 @MainActor
 final class SessionTraceModel: ObservableObject {
     @Published private(set) var turns: [SessionTraceTurn] = []
+    @Published private(set) var journalWorkers: [HermesSubagent] = []
+    @Published private(set) var journalActivity: [AgentActivity] = []
     @Published private(set) var connected = false
     @Published private(set) var sessionIDs = Set<String>()
     @Published private(set) var isLoading = false
+    enum HistoryCoverage { case complete, loading, partial }
+    @Published private(set) var coverage = HistoryCoverage.complete
+    private var historyRead: Task<Void, Never>?
+    private var historyIdentity: String?
+    private var fullHistory = false
     /// An expanded copy is on screen and still needs updates while the inspector is covered.
     @Published var isExpanded = false
     private var historyCache = SessionTraceProjection.HistoryCache()
@@ -14,6 +21,7 @@ final class SessionTraceModel: ObservableObject {
     private var transcriptBots: [SessionBotParticipants.Participant] = []
     /// Set while hidden: a stop seen on resume happened at an unknown time.
     private var suspended = false
+    private var readsJournalWorkers = false
     private(set) var projectionCount = 0
     private(set) var historyScanCount = 0
     private(set) var updateCount = 0
@@ -40,9 +48,15 @@ final class SessionTraceModel: ObservableObject {
         scheduledUpdate?.cancel()
         scheduledUpdate = nil
         subscriptions.removeAll()
+        model?.transcriptHistoryReaders.remove(self)
+        stopHistory()
     }
 
-    func observe(_ model: DockModel) {
+    func observe(_ model: DockModel, readsJournalWorkers: Bool = false, fullHistory: Bool = false) {
+        self.readsJournalWorkers = readsJournalWorkers
+        self.fullHistory = fullHistory
+        if self.model !== model || !fullHistory { self.model?.transcriptHistoryReaders.remove(self) }
+        if fullHistory { model.transcriptHistoryReaders.add(self) }
         if self.model !== model || subscriptions.isEmpty {
             subscriptions.removeAll()
             self.model = model
@@ -58,6 +72,42 @@ final class SessionTraceModel: ObservableObject {
             observe(model.transcriptPresentationChanges.prepend(()))
         }
         update(model)
+    }
+
+    private func stopHistory() {
+        historyRead?.cancel()
+        historyRead = nil
+        historyIdentity = nil
+    }
+
+    func retryHistory() {
+        guard let model, fullHistory, model.isHermesConnected, model.hasUnloadedTranscript else { return }
+        stopHistory()
+        updateHistory(model, identity: WorkspaceIdentity.session(model))
+    }
+
+    private func updateHistory(_ model: DockModel, identity: String) {
+        guard fullHistory else { return }
+        if let historyIdentity, historyIdentity != identity { stopHistory() }
+        if historyRead != nil { return }
+        guard model.hasUnloadedTranscript, !model.isRestoringSession else {
+            if coverage != .complete { coverage = .complete }
+            return
+        }
+        guard model.isHermesConnected, historyIdentity != identity else {
+            if coverage != .partial { coverage = .partial }
+            return
+        }
+        historyIdentity = identity
+        coverage = .loading
+        historyRead = Task { @MainActor [weak self, weak model] in
+            guard let model else { return }
+            await model.loadTranscriptHistory(through: nil)
+            guard !Task.isCancelled, let self, WorkspaceIdentity.session(model) == identity else { return }
+            historyRead = nil
+            coverage = model.hasUnloadedTranscript ? .partial : .complete
+            update(model)
+        }
     }
 
     private func observe<P: Publisher>(_ publisher: P) where P.Failure == Never {
@@ -76,6 +126,7 @@ final class SessionTraceModel: ObservableObject {
         updateCount += 1
         defer { suspended = false }
         let identity = WorkspaceIdentity.session(model)
+        updateHistory(model, identity: identity)
         // Assign only on change: every publish re-renders the whole timeline.
         let ids = Set(model.sessions.map(\.id))
         if ids != sessionIDs { sessionIDs = ids }
@@ -83,6 +134,8 @@ final class SessionTraceModel: ObservableObject {
         if connected != model.isHermesConnected { connected = model.isHermesConnected }
         guard model.navigationSessionID != nil, !model.isRestoringSession else {
             if !turns.isEmpty { turns = [] }
+            if !journalWorkers.isEmpty { journalWorkers = [] }
+            if !journalActivity.isEmpty { journalActivity = [] }
             historyCache = SessionTraceProjection.HistoryCache()
             previous = nil
             cachedHistory = nil
@@ -105,6 +158,11 @@ final class SessionTraceModel: ObservableObject {
         {
             requests.append(
                 SessionTraceTurn(id: "live:" + identity, title: "Current execution", start: start))
+        }
+        let workers = SessionRailSummary.subagents(history: model.sessionAgents, live: model.activeSubagents)
+        if readsJournalWorkers {
+            if workers != journalWorkers { journalWorkers = workers }
+            if model.agentActivities != journalActivity { journalActivity = model.agentActivities }
         }
         // Keep only boundaries observed while this session's trace is mounted.
         // Restored assistant timestamps have different semantics from live rows.
@@ -134,7 +192,7 @@ final class SessionTraceModel: ObservableObject {
         let inputs = Inputs(
             identity: identity, turns: requests,
             live: model.streamingTurnActivity + model.activeToolCalls,
-            agents: model.agentPresentationSnapshot.displayedSubagents,
+            agents: workers,
             activities: model.agentActivities,
             working: model.status == .working, connected: model.isHermesConnected,
             botRecords: SessionBotActivityPresentation.snapshot(

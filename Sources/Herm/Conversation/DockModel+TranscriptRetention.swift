@@ -4,7 +4,7 @@ extension DockModel {
     var canReleaseTranscriptHistoryAtTail: Bool {
         messages.count > TranscriptHistoryPaging.conversationRetainedMessageLimit
             && !hasShutDown && !isLoadingEarlierTranscript && !isRestoringSession && sessionTranscriptPreview == nil
-            && transcriptSearchHosts.isEmpty
+            && transcriptSearchHosts.isEmpty && transcriptHistoryReaders.allObjects.isEmpty
             && visibleTranscriptCoordinators.allObjects.allSatisfy {
                 $0.presentation.isAtBottom && $0.pendingPage == nil && !$0.controller.isUserScrolling
             }

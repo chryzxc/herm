@@ -147,7 +147,8 @@ struct SessionTracePerformanceTests {
                 (view as? SessionTraceViewportObserver.Observer) ?? view.subviews.lazy.compactMap(observer).first
             }
             let viewport = try #require(observer(host)).viewport
-            #expect(SessionTraceRowViewport.range(count: rows.count, rect: viewport.visibleRect).contains(999))
+            // Finished runs open at their beginning. Live runs still follow the tail.
+            #expect(SessionTraceRowViewport.range(count: rows.count, rect: viewport.visibleRect).contains(0))
             for index in [0, 500, 999] {
                 evaluations.labels = 0
                 evaluations.bars = 0
@@ -186,6 +187,23 @@ struct SessionTracePerformanceTests {
         }
         #expect(trace.connected)
         #expect(trace.turns.first?.title == "Remote request")
+    }
+
+    @Test func aVisibleFullTimelinePreventsChatFromTrimmingHistory() {
+        let model = DockModel(initialSessionID: "timeline-retention", loadArchives: false)
+        model.messages = (0...TranscriptHistoryPaging.conversationRetainedMessageLimit).map {
+            ChatMessage(role: .user, text: "Request \($0)")
+        }
+        let timeline = SessionTraceModel()
+        let journal = SessionTraceModel()
+        #expect(model.canReleaseTranscriptHistoryAtTail)
+        journal.observe(model, readsJournalWorkers: true)
+        #expect(model.canReleaseTranscriptHistoryAtTail)
+        timeline.observe(model, fullHistory: true)
+        #expect(!model.canReleaseTranscriptHistoryAtTail)
+        timeline.suspend()
+        #expect(model.canReleaseTranscriptHistoryAtTail)
+        journal.suspend()
     }
 
     @Test func liveUpdatesDoNotRescanCompletedHistory() {

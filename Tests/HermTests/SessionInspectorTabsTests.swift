@@ -18,6 +18,31 @@ struct SessionInspectorTabsTests {
                 == Set(available.map(SessionInspectorNewTab.section)))
     }
 
+    @Test func subagentsAreOnlyOpenedOnDemandAndReuseTheirSessionTab() throws {
+        let tabs = SessionMessageTabs()
+        let sections = SessionInspector.Section.allCases
+        #expect(
+            !SessionInspectorNewTab.menu(visible: sections, open: [], canReopen: false)
+                .contains { $0.title == "Subagents" })
+        #expect(!SessionInspectorNewTab.grid(visible: sections, open: []).contains { $0.title == "Subagents" })
+        tabs.open(.subagents(.init(workerID: "one")), in: "session")
+        let first = try #require(tabs.workspace("session").tabs.first)
+        tabs.open(.subagents(.init(workerID: "two")), in: "session")
+        let current = try #require(tabs.workspace("session").tabs.first)
+        #expect(first.id == current.id)
+        #expect(current.content.isInspectorOnly)
+        #expect(tabs.workspace("session").tabs.count == 1)
+        #expect(tabs.workspace("session").selection == first.id)
+        #expect(tabs.workspace("other-session").tabs.isEmpty)
+        guard case .subagents(let request) = current.content else {
+            Issue.record("Wrong tab content")
+            return
+        }
+        #expect(request.workerID == "two")
+        tabs.close(first.id, in: "session")
+        #expect(tabs.workspace("session").tabs.isEmpty)
+    }
+
     @Test func gatewayResetsOldAutomaticLayoutAndKeepsChosenTabs() {
         typealias Section = SessionInspector.Section
         let oldDefault = InspectorPresentation(selected: Section.files.rawValue, closed: "")
