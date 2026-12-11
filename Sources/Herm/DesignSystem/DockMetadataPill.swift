@@ -35,14 +35,8 @@ struct DockMetadataPill: View {
                 DockIcon(navigationIcon, size: 12, color: .dockAccent)
             }
         }
-        .dockFont(compact ? .metadata : .body)
-        .fontWeight(.regular)
         .foregroundStyle(navigationIcon == nil ? Color.dockPrimaryText : Color.dockAccent)
-        .dockPadding(.horizontal, compact ? 6 : 10)
-        .dockPadding(.vertical, compact ? 2 : 4)
-        .background(Capsule().fill(Color.dockSurface4))
-        .overlay(
-            Capsule().stroke(Color.dockBorderLight, lineWidth: DockLayout.hairline))
+        .dockPill(compact: compact, outline: .dockBorderLight)
     }
 }
 

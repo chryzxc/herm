@@ -275,17 +275,17 @@ command-like values, and section labels. Roles live in `DockTypography`.
 | `body` | 12pt regular | Body text, empty-state detail |
 | `control` | 12pt medium | Buttons, tabs, and footer actions |
 | `metadata` | 11pt regular | Dense metadata beside an established 11pt component |
-| Status label | 11pt semibold, tone hue | The short state on a card or pill |
+| Status label | 11pt semibold, tone hue | The short state on a card outside a pill |
 | `machineMetadata` | 11pt monospaced | Relative time, durations, IDs |
 | `metric` | 20pt semibold rounded, monospaced digits | Measured figures on monitoring surfaces, such as remaining quota |
 | `sectionLabel` | 10pt semibold monospaced, uppercase, 0.6 tracking | Section labels via `DockSectionLabel` and `DockSectionHeader` |
 | Navigation label | 13pt regular; semibold when selected | `DockNavRow` labels |
 | Identity name / role | 13pt semibold / 11pt regular `metadataText` | Two-line identity in a header bar (Bot name over its role) |
-| Count pill | 10pt semibold, monospaced digits | The count beside an uppercase section label |
+| Pill label | 10pt regular | Metadata, state, or counts inside the shared capsule. Counts can use tabular digits. |
 
-- Body text and interactive labels are never smaller than 12pt. 11pt is only
-  for metadata and status labels. 10pt is only for uppercase section labels
-  and their count pills. Navigation labels use 13pt.
+- Body text and standalone actions are never smaller than 12pt. Inline pill actions
+  use the pill label role. 11pt is for metadata and status labels outside pills.
+  10pt is for uppercase section labels and pill labels. Navigation labels use 13pt.
 - Use sentence case for actions and uppercase only for section labels.
 - Truncate only compact summaries. Expanded content wraps and stays selectable.
 - Completed conversation activity starts expanded when its response has no text or images, and remains manually collapsible.
@@ -321,7 +321,13 @@ defined by the radius tokens above. Custom themes may replace that silhouette
 without changing layout or hit targets. Origami uses clipped opposing corners
 on controls and panels, plus one quiet crease in the top trailing corner of
 larger surfaces. Status pills and other semantic capsules remain capsules so
-their meaning stays consistent across themes.
+their meaning stays consistent across themes. Use `.dockPill` for text-based status,
+metadata, count, and inline action pills. It supplies regular text and density-aware
+horizontal/vertical insets (8/3pt standard, 6/2pt compact). Prefer `DockStatusPill`
+for lifecycle state with a glyph and `DockMetadataPill` for linked or static metadata.
+Callers supply content and semantic color, not local font sizes, weights, or padding.
+Segmented controls, avatar overlays, and meter geometry retain their own components.
+The card contract rejects new hand-built label capsules.
 
 Themes also set `DockThemeStyle.material`, `selection`, `chrome`, and
 `animates`. Glass matches macOS Liquid Glass: an 80% neutral window tint in Light

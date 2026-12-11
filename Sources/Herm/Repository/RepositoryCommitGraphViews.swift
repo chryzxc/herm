@@ -74,7 +74,6 @@ struct RepositoryCommitReferencePill: View {
         HStack(spacing: 3) {
             DockIcon(icon, size: 10, color: accent.color)
             Text(reference.name)
-                .dockFont(.metadata, weight: reference.isHead ? .semibold : .medium)
                 .foregroundStyle(accent.color)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -82,7 +81,7 @@ struct RepositoryCommitReferencePill: View {
                 DockIcon(.cloud, size: 10, color: accent.color)
             }
         }
-        .dockPill(tint: accent.fill)
+        .dockPill(tint: accent.fill, compact: true)
         .overlay(
             Capsule().stroke(accent.fill.opacity(reference.isHead ? 0.7 : 0.3), lineWidth: reference.isHead ? 1 : 0.5)
         )

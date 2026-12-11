@@ -103,12 +103,9 @@ struct GatewaySessionPill: View {
             }
             Text(name).lineLimit(1)
         }
-        .dockFont(.metadata, weight: .medium)
         .foregroundStyle(Color.dockSecondaryText)
         .frame(maxWidth: isLocal == nil ? 74 : 108)
         .fixedSize(horizontal: true, vertical: false)
-        .dockPadding(.horizontal, isLocal == nil ? 2 : 0)
-        .dockPadding(.vertical, isLocal == nil ? 1 : 0)
         .dockPill(compact: true)
         .help(name)
         .accessibilityLabel("Gateway: \(name)")
