@@ -3519,8 +3519,12 @@ same gateway pill as Chats. **Delete task** also works directly from the card
 menu when that board supports deletion. Confirmation stays bound to the card's
 original gateway and board. Opening a card selects its gateway and board before
 loading details. Other mutations are available in the gateway's own board.
-The release check uses the latest status-changing event. Worker telemetry can follow
-a block and does not change whether the task was parked.
+The release check uses the latest status-changing event, including a Hermes
+retry breaker’s `gave_up` event. Worker telemetry can follow a block and does
+not change whether the task was parked. Move errors distinguish failed detail
+reads, unverifiable task details or history, and confirmed parked tasks.
+Ready is an unblock request for a blocked card, so Hermes may return it to
+Review instead. Review is not a manual drop target.
 **Open chat** brings the linked conversation forward on the task’s gateway.
 **Edit task** is visible in the Kanban inspector and in the card’s More and
 context menus. A `DockModal` loads the full Hermes title, description, and
