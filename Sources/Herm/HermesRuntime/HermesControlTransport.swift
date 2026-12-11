@@ -476,6 +476,37 @@ final class HermesControlRPC {
         return !approvals.isEmpty
     }
 
+    private struct SidebarReadKey: Hashable {
+        let sections: Set<SessionRailSection>
+        let profiles: [String]
+        let connectionEpoch: Int
+    }
+
+    private typealias SidebarStatuses = [SessionRailSection: SessionSidebarLiveStatus]
+    private var sidebarReads: [SidebarReadKey: Task<SidebarStatuses, Never>] = [:]
+    private var recentSidebarReads: [SidebarReadKey: (at: ContinuousClock.Instant, statuses: SidebarStatuses)] = [:]
+
+    /// Separate windows use the same transport. One poll owns their matching snapshot.
+    func sharedSidebarLiveStatus(
+        for sections: Set<SessionRailSection>, profiles: [String], connectionEpoch: Int
+    ) async -> [SessionRailSection: SessionSidebarLiveStatus] {
+        guard !Task.isCancelled else { return [:] }
+        let key = SidebarReadKey(
+            sections: sections, profiles: Array(Set(profiles)).sorted(),
+            connectionEpoch: connectionEpoch)
+        recentSidebarReads = recentSidebarReads.filter { $0.value.at.duration(to: .now) < .seconds(2) }
+        if let recent = recentSidebarReads[key] { return recent.statuses }
+        if let task = sidebarReads[key] { return await task.value }
+        let task = Task(priority: .utility) { await sidebarLiveStatus(for: sections, profiles: key.profiles) }
+        sidebarReads[key] = task
+        let result = await task.value
+        sidebarReads[key] = nil
+        if result.values.allSatisfy({ !$0.isIncomplete }), recentSidebarReads.count < 8 {
+            recentSidebarReads[key] = (.now, result)
+        }
+        return result
+    }
+
     func sidebarLiveStatus(
         for sections: Set<SessionRailSection>, profiles: [String]
     ) async -> [SessionRailSection: SessionSidebarLiveStatus] {
@@ -604,11 +635,35 @@ final class HermesControlRPC {
             HermesFeatureIDs.ID.sessionDelete.rawValue,
             params: Self.profileParams(["session_id": sessionID], profileID: profileID))
     }
-    func interrupt(sessionID: String, profileID: String? = nil) async throws -> [String: Any] {
-        try await client.request(
+    func interrupt(
+        sessionID: String, profileID: String? = nil, executionGeneration: Int? = nil
+    ) async throws -> [String: Any] {
+        var params: [String: Any] = ["session_id": sessionID]
+        params["execution_generation"] = executionGeneration
+        let response = try await client.request(
             HermesFeatureIDs.ID.sessionInterrupt.rawValue,
-            params: Self.profileParams(["session_id": sessionID], profileID: profileID)
+            params: Self.profileParams(params, profileID: profileID)
         )
+        // A relay can speak the canonical contract without using native attachment.
+        // An explicit legacy acknowledgement or refusal keeps its original meaning.
+        if response["status"] == nil, response["accepted"] == nil, response["interrupted"] == nil,
+            let ref = response["ref"] as? [String: Any], ref["session_id"] as? String == sessionID
+        {
+            return try HermesNativeChatAdapter.interruptResult(response)
+        }
+        return response
+    }
+
+    func resolveLostTurn(_ turn: HermesLostTurn, sessionID: String, profileID: String?) async throws {
+        let result = try await client.request(
+            HermesFeatureIDs.ID.promptResolveUnknown.rawValue,
+            params: Self.profileParams(
+                [
+                    "session_id": sessionID, "admission_id": turn.admissionID, "execution_generation": turn.generation,
+                ], profileID: profileID))
+        guard result["admission_id"] as? String == turn.admissionID, result["status"] as? String == "terminal" else {
+            throw HermesNativeChatAdapter.Invalid.response
+        }
     }
     /// Hermes clamps `days` to 1…365 server-side.
     func usageAnalytics(days: Int) async throws -> Data {

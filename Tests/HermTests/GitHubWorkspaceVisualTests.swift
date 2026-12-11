@@ -113,6 +113,36 @@ private struct WorkspaceVisualTransport: GitHubIssueTransport {
 
 @MainActor
 struct GitHubWorkspaceVisualTests {
+    @Test func hiddenDiscussionDoesNotLoadUntilItsInspectorIsVisible() async throws {
+        _ = NSApplication.shared
+        let repo = try #require(GitHubReferenceParser.repository("owner/repo"))
+        let center = IssueCenterModel(api: GitHubIssueCenterAPI(transport: WorkspaceVisualTransport()))
+        let reference = GitHubItemReference(repository: repo, number: 1, kind: .issue)
+        await center.open(reference)
+        let issue = try #require(center.selected)
+        let discussion = center.conversation(for: issue)
+        let view = GitHubConversationView(model: discussion)
+        let host = NSHostingView(rootView: view.environment(\.dockHostVisible, false))
+        host.frame = NSRect(x: 0, y: 0, width: 440, height: 560)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        for _ in 0..<5 {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!discussion.loading && !discussion.loaded)
+
+        host.rootView = view.environment(\.dockHostVisible, true)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !discussion.loaded, ContinuousClock.now < deadline {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(discussion.items.count == 2)
+    }
+
     @Test func renderGitHubNavigation() async throws {
         guard let directory = ProcessInfo.processInfo.environment["GITHUB_NAVIGATION_SNAPSHOT_DIR"] else { return }
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)

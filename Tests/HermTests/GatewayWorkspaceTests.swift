@@ -816,9 +816,16 @@ struct GatewayWorkspaceTests {
         #expect(other.reachability == .connected)
     }
 
-    @Test func twoGatewaysWithTheSameSessionUseSeparateDraftsEventsAndClients() async throws {
+    enum ImageReceipt: CaseIterable { case legacy, explicit, incomplete }
+
+    @Test(arguments: ImageReceipt.allCases)
+    func twoGatewaysWithTheSameSessionUseSeparateDraftsEventsAndClients(receipt: ImageReceipt) async throws {
         let firstClient = GatewayWorkspaceClient(label: "first")
         let secondClient = GatewayWorkspaceClient(label: "second")
+        if receipt != .legacy {
+            secondClient.imageUploadReceipt = ["attached": true, "mime": "image/png"]
+            if receipt == .explicit { secondClient.imageUploadReceipt["path"] = "/gateway-cache/upload.png" }
+        }
         let first = SecondaryGatewayWorkspace(settings: settings("First", host: "first.example"), client: firstClient)
         let second = SecondaryGatewayWorkspace(
             settings: settings("Second", host: "second.example"), client: secondClient)
@@ -855,10 +862,31 @@ struct GatewayWorkspaceTests {
         second.model.pendingImages = [
             ImageAttachment(image: NSImage(size: NSSize(width: 2, height: 2)), fileURL: imageURL)
         ]
-        second.model.send()
+        var submissionError: String?
+        second.model.send { submissionError = $0 }
+        if receipt == .incomplete {
+            try await waitUntil { submissionError != nil }
+            #expect(!secondClient.requests.contains { $0.method == "prompt.submit" })
+            #expect(second.model.pendingImages.map(\.fileURL) == [imageURL])
+            #expect(second.model.draft == "Send this on the second gateway")
+            return
+        }
         try await waitUntil { secondClient.requests.contains { $0.method == "prompt.submit" } }
         #expect(!firstClient.requests.contains { $0.method == "prompt.submit" })
-        #expect(secondClient.requests.contains { $0.method == "image.attach_bytes" })
+        let upload = try #require(secondClient.requests.first { $0.method == "image.attach_bytes" })
+        let sent = try #require(secondClient.requests.first { $0.method == "prompt.submit" })
+        #expect(upload.params["session_id"] as? String == sent.params["session_id"] as? String)
+        #expect(upload.params["profile"] as? String == sent.params["profile"] as? String)
+        if receipt == .explicit {
+            #expect(
+                sent.params["attachments"] as? [[String: String]] == [
+                    ["path": "/gateway-cache/upload.png", "mime": "image/png"]
+                ])
+            #expect((sent.params["submission_id"] as? String).flatMap(UUID.init(uuidString:)) != nil)
+        } else {
+            #expect(sent.params["attachments"] == nil)
+            #expect(sent.params["submission_id"] == nil)
+        }
         #expect(!firstClient.requests.contains { $0.method == "image.attach_bytes" })
         #expect(first.model.draft == "Keep this on the first gateway")
 
@@ -1113,6 +1141,7 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
     var savedChatRootTitle = ""
     var onBotResume: (() -> Void)?
     var onPromptSubmit: (() -> Void)?
+    var imageUploadReceipt: [String: Any] = ["attached": true, "path": "/legacy-cache/image.png"]
     var botResumeProfile = "default"
     private(set) var inspectorReads = [String]()
     private(set) var inspectorWrites = [String]()
@@ -1169,7 +1198,7 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
         case "session.interrupt":
             return ["status": "interrupted"]
         case "image.attach_bytes":
-            return ["attached": true]
+            return imageUploadReceipt
         case "approval.respond":
             return ["resolved": 1]
         default:

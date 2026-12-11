@@ -18,6 +18,7 @@ final class BotService {
     nonisolated static let canonicalBotChatTitle = "Bot Chat"
 
     private let client: HermesRPCClientProtocol
+    private(set) var liveSessionReadSucceeded = false
     private var metadataWriters: Set<String> = []
     private var metadataWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
 
@@ -26,10 +27,17 @@ final class BotService {
 
     /// Stored session id -> live status, for sessions live in the gateway process.
     func liveSessions() async -> [String: BotLiveSessionStatus] {
+        liveSessionReadSucceeded = false
         guard
             let rows = try? await client.request(HermesFeatureIDs.ID.sessionActiveList.rawValue, params: [:])[
                 "sessions"] as? [[String: Any]]
         else { return [:] }
+        liveSessionReadSucceeded = rows.allSatisfy {
+            guard let id = $0["session_key"] as? String, !id.isEmpty, let status = $0["status"] as? String else {
+                return false
+            }
+            return ["idle", "working", "waiting"].contains(status)
+        }
         return Self.parseLiveSessions(rows)
     }
 
@@ -796,6 +804,7 @@ final class BotModeModel: ObservableObject {
         didSet {
             rebuildRosterIndex()
             resolveActivity()
+            canonicalChatActivity.setChats(inventory.bots.compactMap(\.chat))
         }
     }
     /// O(1) roster lookup for per-row transcript rendering; rebuilt whenever
@@ -807,6 +816,7 @@ final class BotModeModel: ObservableObject {
     /// Who is working, blocked or done: the one source the Bot picker and
     /// the notch read. Republishes only when a Bot's status changes.
     let activityPresentation = BotActivityPresentation()
+    let canonicalChatActivity = CanonicalBotChatActivity()
     var activity: BotActivityBoard { activityPresentation.board }
     private var activityProjection = BotActivityBoard.Projection()
     let railActivityChanges = PassthroughSubject<Void, Never>()
@@ -949,6 +959,7 @@ final class BotModeModel: ObservableObject {
     var canCreateBots: Bool { capabilityAvailable && inventory.availability == .ready }
 
     func bind(to client: HermesRPCClientProtocol, capabilityAvailable: Bool) {
+        canonicalChatActivity.reset()
         lastInventoryAttempt = nil
         supportsBotDeletion = false
         partialCreatedBotID = nil
@@ -999,14 +1010,25 @@ final class BotModeModel: ObservableObject {
         if force { isRefreshing = true } else { isPolling = true }
         isResolvingProfile = true
         if let onProfileReady { profileReadyActions.append(onProfileReady) }
+        let activityGeneration = canonicalChatActivity.generation
+        var activityRevision = canonicalChatActivity.revision
         var refreshed = await service.list { [self] roster in
+            guard canonicalChatActivity.generation == activityGeneration else { return }
+            canonicalChatActivity.setChats(roster.bots.compactMap(\.chat))
+            activityRevision = canonicalChatActivity.revision
             resolveSelectedProfile(in: roster)
             finishProfileResolution()
+        }
+        guard self.service === service, canonicalChatActivity.generation == activityGeneration else {
+            finishProfileResolution()
+            if force { isRefreshing = false } else { isPolling = false }
+            return
         }
         // A timeout while Hermes is busy or a dropped socket must not wipe a
         // roster Hermes already served: the selector, avatars and working
         // Bots would vanish until restart. Keep it; the next poll retries.
         if refreshed.availability == .unavailable, inventory.availability == .ready {
+            canonicalChatActivity.applyPoll([:], succeeded: false, startedAt: activityRevision)
             if inventory.isPluginEnabled != refreshed.isPluginEnabled {
                 var retained = inventory
                 retained.isPluginEnabled = refreshed.isPluginEnabled
@@ -1040,6 +1062,8 @@ final class BotModeModel: ObservableObject {
             // A status-only poll or an aged-out heartbeat still changes the board.
             resolveActivity()
         }
+        canonicalChatActivity.applyPoll(
+            polledSessionStatuses, succeeded: service.liveSessionReadSucceeded, startedAt: activityRevision)
         finishProfileResolution()
         if force { isRefreshing = false } else { isPolling = false }
         await loadAvatars()

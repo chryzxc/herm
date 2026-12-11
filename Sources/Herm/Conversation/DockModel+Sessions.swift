@@ -969,6 +969,7 @@ extension DockModel {
         let refreshedTranscriptRowCount = isRefreshingActiveSession ? (transcriptHistoryCursor?.nextOffset ?? 0) : 0
         cancelLiveTranscriptRetention()
         sessionResumeGeneration &+= 1
+        conversationQueue = nil
         externalTurnWatchTask?.cancel()
         clearStoredSearch()
         storedTranscriptAttach = isRefreshingActiveSession && storedTranscriptAttach != nil ? .awaitingOwnership : nil
@@ -1361,13 +1362,18 @@ extension DockModel {
             if let sessionStorageID {
                 backgroundTurnOwners[ProfileScopedID(profileID: owningProfileID, resourceID: sessionStorageID)] = nil
             }
-            if liveRow == nil, (result["running"] as? Bool) == true {
+            let queue = HermesConversationQueue(snapshot: result)
+            if liveRow == nil, (result["running"] as? Bool) == true, queue?.lostTurn == nil {
+                currentTurnRuntimeID = resolvedSessionID
+                currentTurnExecutionGeneration = result["execution_generation"] as? Int
                 adoptRunningTurn(
                     inflight: result["inflight"] as? [String: Any],
                     activity: stashedTurnActivity ?? restored.trailingActivity)
             } else if liveRow == nil, !restored.trailingActivity.isEmpty {
-                showExternalTurn(restored.trailingActivity, generation: resumeGeneration)
+                showExternalTurn(
+                    restored.trailingActivity, generation: resumeGeneration, knownStopped: queue?.lostTurn != nil)
             }
+            conversationQueue = queue
             // A pending redirect may outlive its original streaming turn.
             let redirectCorrectionID = sessionStorageID.flatMap { id -> UUID? in
                 guard let redirect = redirectingPrompts[id], redirect.runtimeSessionID == sessionID,
@@ -1666,6 +1672,7 @@ extension DockModel {
         if !voiceAssistant.isResolvingSession { stopVoiceConversation() }
         saveComposerDraft()
         sessionResumeGeneration &+= 1
+        conversationQueue = nil
         clearStoredSearch()
         storedTranscriptAttach = nil
         pendingAttachedEvents.removeAll()

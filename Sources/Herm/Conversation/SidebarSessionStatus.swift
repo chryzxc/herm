@@ -202,13 +202,20 @@ final class SidebarSessionSeenStore: ObservableObject {
         var next = seenAtByKey
         for session in sessions {
             let storageKey = Self.key(profileID: profileID, sessionID: session.id)
-            next[storageKey] = session.lastUpdatedAt ?? now
+            if next[storageKey] == nil { next[storageKey] = session.lastUpdatedAt ?? now }
         }
         baselinedProfiles.insert(profileKey)
         // Baseline membership also drives the unread projection.
         seenAtByKey = next
         changes.send(.profile(profileKey))
         persist()
+    }
+
+    func baselineCanonicalChat(profileID: String?, sessionID: String, updatedAt: Date) {
+        guard !isBaselined(profileID: profileID), seenAt(profileID: profileID, sessionID: sessionID) == nil else {
+            return
+        }
+        markSeen(profileID: profileID, sessionID: sessionID, at: updatedAt)
     }
 
     func markSeen(_ sessions: [HermesSession], fallbackProfileID: String?, at date: Date?) {

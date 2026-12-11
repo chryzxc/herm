@@ -65,10 +65,74 @@ struct StreamingPerformanceTests {
             ActiveToolCall(
                 id: id, name: "terminal", input: input, context: "", startedAt: .distantPast, isComplete: false)
         }
-        var log = [call("one", "old"), call("two", "old"), call("one", "duplicate")]
-        DockModel.upsert([call("two", "updated"), call("three", "first"), call("three", "last")], into: &log)
-        #expect(log.map(\.id) == ["one", "two", "one", "three"])
-        #expect(log.map(\.input) == ["old", "updated", "duplicate", "last"])
+        var log = ConversationToolCallLog([call("one", "old"), call("two", "old"), call("one", "duplicate")])
+        log.upsert(call("two", "updated"))
+        log.upsert(call("three", "first"))
+        log.upsert(call("three", "last"))
+        let duplicateChangedLog = log.upsert(call("three", "last"))
+        #expect(!duplicateChangedLog)
+        #expect(log.calls.map(\.id) == ["one", "two", "one", "three"])
+        #expect(log.calls.map(\.input) == ["old", "updated", "duplicate", "last"])
+    }
+
+    @Test func hundredsOfSequentialToolEventsStayOrderedAcrossThreeConversations() {
+        let models = (0..<3).map {
+            DockModel(
+                sessionAgentStateFileURL: FileManager.default.temporaryDirectory.appendingPathComponent(
+                    "tools-\(UUID().uuidString).json"),
+                initialSessionID: "tool-fixture-\($0)", loadArchives: false, rpcClient: StreamingAttachmentRPCClient())
+        }
+        defer {
+            for model in models { model.shutdown() }
+        }
+        let count = 300
+        for index in 0..<count {
+            for (pane, model) in models.enumerated() {
+                let id = "step-\(pane)-\(index)"
+                let session = "tool-fixture-\(pane)"
+                model.receiveGatewayEvent(
+                    "tool.start", params: ["session_id": session, "payload": ["id": id, "name": "terminal"]])
+                model.receiveGatewayEvent(
+                    "tool.result", params: ["session_id": session, "payload": ["id": id, "result": "result \(index)"]])
+            }
+        }
+        for (pane, model) in models.enumerated() {
+            let ordered = (0..<count).map { "step-\(pane)-\($0)" }
+            #expect(model.streamingTurnActivity.map(\.id) == ordered)
+            #expect(model.streamingTurnActivity.count(where: \.isComplete) == count)
+            #expect(model.streamingTurnActivity.last?.result == "result \(count - 1)")
+            #expect(model.delegationRefreshTask == nil)
+            model.receiveGatewayEvent(
+                "tool.start",
+                params: ["session_id": "tool-fixture-\(pane)", "payload": ["id": ordered[0], "name": "terminal"]])
+            #expect(model.streamingTurnActivity.map(\.id) == ordered)
+        }
+    }
+
+    @Test func delegationStillRefreshesForToolAliasesAndWorkerBoundaries() {
+        let client = StreamingAttachmentRPCClient()
+        let session = "worker-fixture"
+        let model = DockModel(initialSessionID: session, loadArchives: false, rpcClient: client)
+        defer { model.shutdown() }
+        model.receiveGatewayEvent(
+            "tool_use", params: ["session_id": session, "payload": ["id": "parent", "name": "delegate_task"]])
+        #expect(model.delegationRefreshTask != nil)
+        model.delegationRefreshTask?.cancel()
+        model.delegationRefreshTask = nil
+        model.receiveGatewayEvent(
+            "tool_complete", params: ["session_id": session, "payload": ["id": "parent", "result": "Done"]])
+        #expect(model.delegationRefreshTask != nil)
+        model.delegationRefreshTask?.cancel()
+        model.delegationRefreshTask = nil
+        model.receiveGatewayEvent(
+            "tool.result",
+            params: [
+                "session_id": session, "payload": ["id": "unseen-start", "name": "delegate_task", "result": "Done"],
+            ])
+        #expect(model.delegationRefreshTask != nil)
+        #expect(DockModel.isDelegationLifecycleEvent("subagent.start"))
+        #expect(DockModel.isDelegationLifecycleEvent("subagent.complete"))
+        #expect(!DockModel.isDelegationLifecycleEvent("subagent.progress"))
     }
 
     @Test func midTurnTextRedirectsAndLandsAsPlainUserMessageBelowStreamedOutput() async throws {
@@ -484,7 +548,7 @@ struct StreamingPerformanceTests {
         model.inFlightBotActivities[record.id] = .init(
             activityID: record.id, originSessionID: "origin", botID: "bot", botChatSessionID: sessionID)
         func send(_ type: String, _ payload: [String: Any] = [:]) {
-            model.handleEvent(type, params: ["session_id": sessionID, "payload": payload])
+            model.receiveGatewayEvent(type, params: ["session_id": sessionID, "payload": payload])
         }
         let reply = "The checks passed."
         send("message.start")
@@ -533,7 +597,7 @@ struct StreamingPerformanceTests {
         model.replaceTranscriptRowIDs(rows)
         model.storedTranscriptAttach = .publishing
         func queue(_ type: String, _ payload: [String: Any] = [:]) {
-            model.handleEvent(type, params: ["session_id": sessionID, "payload": payload])
+            model.receiveGatewayEvent(type, params: ["session_id": sessionID, "payload": payload])
         }
 
         queue("message.start")

@@ -347,13 +347,18 @@ struct UnreadCountPill: View {
     let label: String
     /// Least height (and width, so one digit is a disc); nil sizes to the text.
     var markSize: CGFloat? = nil
+    @Environment(\.dockWorkspaceScale) private var scale
 
     var body: some View {
+        let metrics = DockPillMetrics(compact: true)
+        let horizontal = DockWorkspaceScale.spacing(metrics.horizontal, scale: scale)
+        let vertical = DockWorkspaceScale.spacing(metrics.vertical, scale: scale)
         Text(label)
-            .dockFont(.compactStatus, weight: .semibold)
             .monospacedDigit()
-            // The compact pill adds 4pt each side and 1pt above and below.
-            .frame(minWidth: markSize.map { max(0, $0 - 8) }, minHeight: markSize.map { max(0, $0 - 2) })
+            .frame(
+                minWidth: markSize.map { max(0, $0 - 2 * horizontal) },
+                minHeight: markSize.map { max(0, $0 - 2 * vertical) }
+            )
             .foregroundStyle(DockAccentColor.unreadBadgeText)
             .dockPill(tint: DockAccentColor.unreadBadgeFill, solid: true, compact: true)
             .fixedSize()

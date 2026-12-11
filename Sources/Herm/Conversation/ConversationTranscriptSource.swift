@@ -125,6 +125,8 @@ final class ConversationTranscriptSource: ObservableObject {
     @Published private(set) var snapshot: ConversationTranscriptSnapshot
     private(set) var publicationCount = 0
     private(set) var evaluationCount = 0
+    var rowProjectionCount: Int { mountedRows.buildCount }
+    private let mountedRows = MountedRows()
     private let model: DockModel
     private let bots: BotModeModel
     private let actions: ConversationMessageActionState
@@ -147,6 +149,38 @@ final class ConversationTranscriptSource: ObservableObject {
         let steps: [String: String]
     }
 
+    private final class MountedRows {
+        struct Key: Equatable {
+            let sessionID: String?
+            let revision: UInt64
+            let preview: MessageNavigatorSnapshot?
+            let range: Range<Int>
+            let streamingID: UUID?
+
+            static func == (lhs: Self, rhs: Self) -> Bool {
+                lhs.sessionID == rhs.sessionID && lhs.revision == rhs.revision && lhs.preview === rhs.preview
+                    && lhs.range == rhs.range && lhs.streamingID == rhs.streamingID
+            }
+        }
+
+        private var key: Key?
+        private var rows: [ConversationTranscriptSnapshot.Row] = []
+        private(set) var buildCount = 0
+
+        func project(_ messages: [ChatMessage], key: Key) -> [ConversationTranscriptSnapshot.Row] {
+            guard self.key != key else { return rows }
+            self.key = key
+            buildCount += 1
+            rows = key.range.map { index in
+                .init(
+                    index: index, message: messages[index],
+                    changes: ConversationChangeSummary.turnFiles(
+                        messages: messages, at: index, streamingID: key.streamingID))
+            }
+            return rows
+        }
+    }
+
     init(
         model: DockModel, bots: BotModeModel, actions: ConversationMessageActionState,
         voice: VoiceOutput, coordinator: ConversationTranscriptCoordinator, needsNavigator: Bool = true
@@ -164,7 +198,7 @@ final class ConversationTranscriptSource: ObservableObject {
             model: model, bots: bots, actions: actions, voice: voice,
             messages: coordinator.openingMessages(model: model), range: coordinator.mountedRange,
             generation: coordinator.generation,
-            navigator: Self.readyNavigator(model, demanded: needsNavigator))
+            navigator: Self.readyNavigator(model, demanded: needsNavigator), mountedRows: mountedRows)
         coordinator.onTailSettled = { [weak self] in
             guard let self,
                 self.model.messages.count > TranscriptHistoryPaging.conversationRetainedMessageLimit
@@ -216,7 +250,10 @@ final class ConversationTranscriptSource: ObservableObject {
         observe(model.$sessionProfileID)
         observe(model.$profileScopeID)
         observe(model.$compactingSessionID)
-        observe(model.activityPresentation.$revision)
+        model.activityPresentation.$revision.dropFirst().sink { [weak self] _ in
+            guard let self, hasVisibleActivityChanges else { return }
+            scheduleRefresh()
+        }.store(in: &subscriptions)
         let selectedBotRecords = model.$sessionStorageID.combineLatest(model.$sessionID, model.$botActivityBySessionID)
             .map { storedID, runtimeID, activity in
                 (storedID ?? runtimeID).flatMap { activity[$0] } ?? []
@@ -272,6 +309,14 @@ final class ConversationTranscriptSource: ObservableObject {
         publisher.dropFirst().sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
     }
 
+    private var hasVisibleActivityChanges: Bool {
+        guard isActive, !snapshot.isPreview, let id = snapshot.context.streamingID,
+            id == model.streamingMessageIDForPresentation, snapshot.rows.contains(where: { $0.message.id == id })
+        else { return false }
+        return snapshot.context.streamingStartedAt != model.streamingResponseStartedAt
+            || snapshot.context.streamingActivity != model.streamingTurnActivity
+    }
+
     private func scheduleRefresh() {
         guard isActive, !refreshScheduled else { return }
         refreshScheduled = true
@@ -301,7 +346,7 @@ final class ConversationTranscriptSource: ObservableObject {
         let next = Self.makeSnapshot(
             model: model, bots: bots, actions: actions, voice: voice,
             messages: coordinator.openingMessages(model: model), range: coordinator.mountedRange,
-            generation: coordinator.generation, navigator: navigatorForPresentation())
+            generation: coordinator.generation, navigator: navigatorForPresentation(), mountedRows: mountedRows)
         guard next != snapshot else {
             // A refresh that changes nothing was triggered by an unrelated
             // publisher (often another running session); counted to find them.
@@ -445,7 +490,7 @@ final class ConversationTranscriptSource: ObservableObject {
     private static func makeSnapshot(
         model: DockModel, bots: BotModeModel, actions: ConversationMessageActionState,
         voice: VoiceOutput, messages: [ChatMessage], range: Range<Int>, generation: UInt64,
-        navigator: MessageNavigatorSnapshot
+        navigator: MessageNavigatorSnapshot, mountedRows: MountedRows
     ) -> ConversationTranscriptSnapshot {
         let preview = model.sessionTranscriptPreview
         let clamped = ConversationMessageWindow.visibleRange(range, totalCount: messages.count)
@@ -471,6 +516,13 @@ final class ConversationTranscriptSource: ObservableObject {
         let nearbyStart = max(0, range.lowerBound - page)
         let nearbyEnd = min(messages.count, range.upperBound + page)
         let storedReferences = preview?.references ?? model.storedMessageReferences
+        // Tool ticks don't change the saved turn or its edit previews. The
+        // canonical message revision and immutable preview own that invalidation.
+        let rows = mountedRows.project(
+            messages,
+            key: .init(
+                sessionID: model.transcriptPresentationID, revision: model.messagesRevision,
+                preview: preview?.navigator, range: range, streamingID: streamingID))
         let visibleReferences = Dictionary(
             range.compactMap { index in
                 let id = messages[index].id
@@ -481,12 +533,7 @@ final class ConversationTranscriptSource: ObservableObject {
             unreadDividerMessageID: preview == nil && model.sessionActionsReady ? model.unreadDividerMessageID : nil,
             layoutGeneration: generation, messageCount: messages.count, nearbyStart: nearbyStart,
             nearbyMessages: Array(messages[nearbyStart..<nearbyEnd]), range: range,
-            rows: range.map { index in
-                .init(
-                    index: index, message: messages[index],
-                    changes: ConversationChangeSummary.turnFiles(
-                        messages: messages, at: index, streamingID: streamingID))
-            },
+            rows: rows,
             context: .init(
                 status: model.status, streamingID: streamingID,
                 // The canonical turn keeps accumulating while its row is unmounted.

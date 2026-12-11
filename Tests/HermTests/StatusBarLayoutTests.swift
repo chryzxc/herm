@@ -269,6 +269,27 @@ struct StatusBarLayoutTests {
         #expect(folds.map(\.chips) == [2, 2, 2, 1, 0])
     }
 
+    @Test func gatewayResourcesDefaultOnButCanBeHiddenIndependently() throws {
+        let domain = "StatusBarGatewayResourcesTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let preferences = StatusBarPreferences(defaults: defaults)
+        #expect(!preferences.isEnabled)
+        #expect(preferences.isOn(.gatewayResources))
+        preferences.isEnabled = true
+        preferences.set(.gatewayResources, on: false)
+        let restored = StatusBarPreferences(defaults: defaults)
+        #expect(restored.isEnabled)
+        #expect(!restored.isOn(.gatewayResources))
+        restored.set(.gatewayResources, on: true)
+        #expect(StatusBarPreferences(defaults: defaults).isOn(.gatewayResources))
+
+        let folds = WorkspaceStatusBar.folds(chips: 2, trailing: 2, hasResources: true)
+        #expect(folds.first?.hasResources == true)
+        #expect(folds.dropFirst().allSatisfy { !$0.hasResources })
+        #expect(folds.dropFirst().first?.trailing == 2)
+    }
+
     @Test func previewShowsAtMostTwoAttentionItems() {
         var input = StatusBarInput()
         input.tasks = [

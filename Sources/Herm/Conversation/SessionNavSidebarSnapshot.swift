@@ -340,6 +340,20 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
         return next
     }
 
+    /// The tab strip only needs records for its open tabs. Resolve live seen
+    /// changes against the existing sidebar index without walking the inventory.
+    func tabStatus(
+        for id: String, seenAtByKey: [String: Date], baselinedProfiles: Set<String>
+    ) -> (session: HermesSession, status: SidebarSessionStatus)? {
+        guard let session = statusSessionsByID[id] else { return nil }
+        return (
+            session,
+            SidebarSessionStatusResolver.status(
+                for: session, summary: activeSummariesByID[id], inputs: inputs, attention: attentionDots[id],
+                seenAtByKey: seenAtByKey, baselinedProfiles: baselinedProfiles)
+        )
+    }
+
     @MainActor
     static func inputs(
         model: DockModel, control: ControlCenterModel, localProjectPaths: [String: String] = [:],

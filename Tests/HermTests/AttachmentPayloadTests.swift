@@ -4,6 +4,30 @@ import Testing
 @testable import Herm
 
 struct AttachmentPayloadTests {
+    @Test func canonicalImagesAreExplicitAndUnusableReferencesCannotBecomeTextOnlyTurns() throws {
+        let sendID = UUID()
+        let first = try HermesPromptImage(
+            receipt: ["attached": true, "path": "/cache/first.png", "mime": "image/png"], requiresReference: true)
+        let second = try HermesPromptImage(
+            receipt: ["attached": true, "path": "/cache/second.jpg", "mime": "image/jpeg"], requiresReference: false)
+        let wire = try HermesPromptImage.submissionFields([first, second], sendID: sendID)
+        #expect(wire["submission_id"] as? String == sendID.uuidString)
+        #expect(
+            wire["attachments"] as? [[String: String]] == [
+                ["path": "/cache/first.png", "mime": "image/png"],
+                ["path": "/cache/second.jpg", "mime": "image/jpeg"],
+            ])
+        #expect(throws: HermesGateway.GatewayError.self) {
+            try HermesPromptImage(receipt: ["attached": true, "mime": "image/png"], requiresReference: false)
+        }
+        #expect(throws: HermesGateway.GatewayError.self) {
+            try HermesPromptImage(receipt: ["attached": true, "path": "/cache/missing-mime"], requiresReference: true)
+        }
+        #expect(throws: HermesGateway.GatewayError.self) {
+            try HermesPromptImage.submissionFields([.staged, first], sendID: sendID)
+        }
+    }
+
     @Test func encodingPreservesBytesAndRevalidatesTheSizeOnEachRead() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("attachment-\(UUID())")
         defer { try? FileManager.default.removeItem(at: url) }

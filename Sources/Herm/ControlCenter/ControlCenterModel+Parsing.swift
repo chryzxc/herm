@@ -1041,7 +1041,9 @@ extension ControlCenterModel {
         }.max { $0.0 < $1.0 }
         let classified =
             transition.map { _, kind, payload in
-                kind == status && (payload["reason"] is String || payload["reason"] is NSNull)
+                // The Hermes retry breaker moves a task to Blocked with a gave_up event.
+                if status == "blocked", kind == "gave_up" { return true }
+                return kind == status && (payload["reason"] is String || payload["reason"] is NSNull)
                     && (status != "blocked" || payload["reason"] as? String != "initial_status"
                         || (payload["status"] as? String == "blocked" && payload["actor"] is String
                             && task["created_by"] is String))

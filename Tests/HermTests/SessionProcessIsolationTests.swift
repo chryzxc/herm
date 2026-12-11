@@ -124,8 +124,10 @@ struct SessionProcessIsolationTests {
         let host = NSHostingView(
             rootView: SessionPaneRow(
                 store: store, control: control, bots: BotModeModel(), isEnabled: true,
-                headerHeight: 40, usesWindowChrome: false, leadingControls: nil
-            ) { _ in Color.clear })
+                headerHeight: 40, usesWindowChrome: false, leadingControls: nil,
+                activeHeader: { _ in Color.clear },
+                conversation: { _, _, _ in Color.clear }
+            ))
         host.frame = NSRect(x: 0, y: 0, width: 1000, height: 600)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
@@ -140,6 +142,62 @@ struct SessionProcessIsolationTests {
         await control.refreshTask?.value
         #expect(client.activeSessionRequests - before == 1)
         #expect(control.dockModel === primary)
+    }
+
+    @Test func focusingThreeColumnsKeepsNativeScrollViewsAndOffsets() async throws {
+        let client = SessionProcessIsolationClient()
+        let primary = DockModel(initialSessionID: "fixture-primary", rpcClient: client)
+        let store = SessionPaneStore()
+        store.runtime = primary
+        for index in 1...2 {
+            store.open(
+                QuickDestination(profileID: nil, sessionID: "fixture-\(index)", title: "Conversation \(index)"),
+                target: .newPanel(index))
+        }
+        let panels = store.panels
+        try #require(panels.count == 3)
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        var scrolls = [String: NSScrollView]()
+        let host = NSHostingView(
+            rootView: SessionPaneRow(
+                store: store, control: control, bots: BotModeModel(), isEnabled: true,
+                headerHeight: 40, usesWindowChrome: false, leadingControls: nil,
+                activeHeader: { _ in Color.clear.frame(height: 40) },
+                conversation: { panel, _, _ in
+                    PaneFocusScrollProbe { scroll in
+                        if let panel { scrolls[panel.id] = scroll }
+                    }
+                }
+            ))
+        host.frame = NSRect(x: 0, y: 0, width: 1_200, height: 600)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer {
+            window.orderOut(nil)
+            store.closeAll()
+        }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        try #require(scrolls.count == 3)
+        let original = scrolls
+        for (index, panel) in panels.enumerated() {
+            scrolls[panel.id]?.contentView.scroll(to: CGPoint(x: 0, y: (index + 1) * 900))
+        }
+        let positions = scrolls.mapValues { $0.contentView.bounds.origin }
+        #expect(positions.values.allSatisfy { $0.y > 0 })
+
+        for panel in [panels[1], panels[2]] {
+            let selected = try #require(panel.selectedID)
+            store.activate(selected, in: panel.id)
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(80))
+            #expect(store.activePanel?.id == panel.id)
+            for id in original.keys {
+                #expect(scrolls[id]?.contentView === original[id]?.contentView)
+                #expect(scrolls[id]?.contentView.bounds.origin == positions[id])
+            }
+        }
     }
 
     @Test func messageCompleteRefreshCountDoesNotGrowWithPanesOrSessionSwitch() async throws {
@@ -581,4 +639,17 @@ private final class SessionProcessIsolationClient: HermesRPCClientProtocol {
             ]
         ]
     }
+}
+
+private struct PaneFocusScrollProbe: NSViewRepresentable {
+    let capture: (NSScrollView) -> Void
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 20, height: 12_000))
+        capture(scroll)
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {}
 }

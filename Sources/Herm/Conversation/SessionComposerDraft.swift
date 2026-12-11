@@ -17,6 +17,10 @@ struct SessionComposerDraft {
     let pdfError: String?
     var botMentions: [ComposerBotMention] = []
 
+    func discardAttachments() {
+        for image in images { DockModel.removeOwnedImageFile(image) }
+    }
+
     var isEmpty: Bool {
         text.isEmpty && images.isEmpty && pdfURLs.isEmpty && contexts.isEmpty
             && replyQuote == nil && attachmentError == nil && pdfError == nil
@@ -32,19 +36,33 @@ extension DockModel {
         )
     }
 
-    func saveComposerDraft() {
+    private func composerDraftSnapshot() -> SessionComposerDraft? {
         let snapshot = SessionComposerDraft(
             text: draft, images: pendingImages, pdfURLs: pendingPDFURLs,
             contexts: attachedContexts, replyQuote: replyQuote,
             attachmentError: pendingAttachmentError, pdfError: pendingPDFError, botMentions: composer.botMentions
         )
-        composerDrafts[composerDraftKey] = snapshot.isEmpty ? nil : snapshot
+        return snapshot.isEmpty ? nil : snapshot
+    }
+
+    func saveComposerDraft() {
+        composerDrafts[composerDraftKey] = composerDraftSnapshot()
+    }
+
+    /// Moves file ownership out of a disposable editor before that editor shuts down.
+    func takeComposerDraft() -> SessionComposerDraft? {
+        guard let snapshot = composerDraftSnapshot() else { return nil }
+        applyComposerDraft(nil)
+        return snapshot
     }
 
     func restoreComposerDraft(for key: SessionComposerDraft.Key) {
         // Transfer ownership out of the cache so sending/removing an attachment
         // cannot leave an older draft referring to its deleted temporary file.
-        let snapshot = composerDrafts.removeValue(forKey: key)
+        applyComposerDraft(composerDrafts.removeValue(forKey: key))
+    }
+
+    func applyComposerDraft(_ snapshot: SessionComposerDraft?) {
         composer.reset(to: snapshot?.text ?? "")
         composer.botMentions = snapshot?.botMentions ?? []
         // Unchanged published values would invalidate the entire workspace.
@@ -73,6 +91,6 @@ extension DockModel {
 
     func discardComposerDraft(for key: SessionComposerDraft.Key) {
         guard let snapshot = composerDrafts.removeValue(forKey: key) else { return }
-        cleanupImageAttachments(snapshot.images)
+        snapshot.discardAttachments()
     }
 }

@@ -32,19 +32,52 @@ struct ExternalTranscriptTailTests {
                 uniqueKeysWithValues: rows.map {
                     ($0.value, StoredMessageReference(rowID: $0.key, uid: "session-\(index)-\($0.key)"))
                 })
-            let merge = try #require(
-                ExternalTranscriptTail.merge(
-                    current: model.messages, previousRows: model.transcriptMessageIDsByRowID, tail: tail,
-                    tailRows: rows, liveID: live.id))
+            let prepared = ExternalTranscriptTail.prepare(
+                current: model.messages, previousRows: model.transcriptMessageIDsByRowID,
+                restored: .init(messages: tail, rowIDs: rows), references: references, liveActivity: [], liveID: live.id
+            )
+            try #require(prepared.merge != nil)
             for _ in 0..<2 {
-                model.applyExternalTail(
-                    merge, stableRows: rows, restored: .init(messages: tail, rowIDs: rows), references: references)
+                #expect(model.applyExternalTail(prepared, ifCurrent: model.externalTailVersion))
             }
             #expect(publications[index] == [references])
             #expect(model.messages.prefix(2_200).map(\.id) == olderIDs)
             #expect(model.messages[2_200].text == "Final reply")
             #expect(model.messages.last?.id == live.id)
         }
+    }
+
+    enum TurnUpdate: CaseIterable { case message, tool, reply }
+
+    @Test(arguments: TurnUpdate.allCases)
+    func preparedTailCannotOverwriteNewTurnContent(update: TurnUpdate) {
+        let model = DockModel(initialSessionID: "fixture", loadArchives: false, rpcClient: ExternalReadClient())
+        defer { model.shutdown() }
+        let prompt = ChatMessage(role: .user, text: "Prompt")
+        let live = ChatMessage(role: .hermes, text: "")
+        model.messages = [prompt, live]
+        model.streamingMessageID = live.id
+        model.replaceTranscriptRowIDs([1: prompt.id])
+        let version = model.externalTailVersion
+        let reply = ChatMessage(role: .hermes, text: "Saved reply")
+        let prepared = ExternalTranscriptTail.prepare(
+            current: model.messages, previousRows: model.transcriptMessageIDsByRowID,
+            restored: .init(messages: [reply], rowIDs: [2: reply.id]), references: [:], liveActivity: [],
+            liveID: live.id)
+        #expect(prepared.merge != nil)
+        switch update {
+        case .tool:
+            model.recordTurnActivity(
+                ActiveToolCall(
+                    id: "new-tool", name: "terminal", input: "", context: "", startedAt: .now, isComplete: false))
+        case .message:
+            model.messages.append(ChatMessage(role: .user, text: "New local message"))
+        case .reply:
+            model.streamingMessageBuffer += "New reply text"
+        }
+        #expect(!model.applyExternalTail(prepared, ifCurrent: version))
+        #expect(!model.messages.contains { $0.id == reply.id })
+        #expect(model.transcriptMessageIDsByRowID[2] == nil)
     }
 
     @Test func simultaneousWindowsShareASessionReadButOtherProfilesDoNot() async throws {

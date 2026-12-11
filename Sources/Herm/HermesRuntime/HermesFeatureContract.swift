@@ -96,6 +96,7 @@ enum HermesFeatureIDs {
         case projectFacts = "project.facts"
         case verificationStatus = "verification.status"
         case promptSubmit = "prompt.submit"
+        case promptResolveUnknown = "prompt.resolve_unknown"
         case promptReceipt = "prompt.receipt"
         case completeSlash = "complete.slash"
         case completePath = "complete.path"

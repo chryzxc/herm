@@ -4,7 +4,7 @@ import SwiftUI
 /// The conversation workspace as columns, each a tab group of sessions. The active
 /// column shows the full header. Dragging a sidebar session over the row opens a new
 /// column or adds a tab to the column under the cursor.
-struct SessionPaneRow<Primary: View>: View {
+struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
     @ObservedObject var store: SessionPaneStore
     let control: ControlCenterModel
     let bots: BotModeModel
@@ -17,13 +17,13 @@ struct SessionPaneRow<Primary: View>: View {
     var inspector: AnyView?
     /// Opens the inspector; inactive columns call it after taking over as the active column.
     var onOpenInspector: () -> Void = {}
-    var onOpenMarkdown: ((URL, DockModel) -> OpenURLAction.Result)?
     /// The actions menu for an inactive column's session. Session modes can activate the column.
     var columnControls: ((_ destination: QuickDestination, _ activate: @escaping () -> Void) -> AnyView)?
     /// The main conversation's metrics, so every column's composer sits at the same height.
     var metrics = ConversationWorkspaceMetrics.resolve(isFullscreen: false)
-    /// The active conversation; the flag says whether it is the leftmost column.
-    @ViewBuilder let primary: (Bool) -> Primary
+    /// Only the header changes branches when focus moves between mounted columns.
+    @ViewBuilder let activeHeader: (Bool) -> ActiveHeader
+    @ViewBuilder let conversation: (SessionPaneStore.Panel?, DockModel?, Bool) -> Conversation
     @State private var target: SessionPaneTarget?
     /// Resized column shares; ignored (equal columns) once the column count changes.
     @State private var columnFractions: [CGFloat] = []
@@ -33,25 +33,18 @@ struct SessionPaneRow<Primary: View>: View {
     @GestureState private var isResizingColumns = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum Slot: Identifiable {
-        /// The active column, keyed by its own panel id: a fixed id would collide with the
-        /// base column once another column is active, and SwiftUI would draw one view twice.
-        case primary(id: String)
-        case panel(SessionPaneStore.Panel)
-        var id: String {
-            switch self {
-            case .primary(let id): id
-            case .panel(let panel): panel.id
-            }
-        }
+    private struct Slot: Identifiable {
+        let panel: SessionPaneStore.Panel?
+        let isActive: Bool
+        var id: String { panel?.id ?? SessionPaneStore.baseColumnID }
     }
 
     private var slots: [Slot] {
         guard isEnabled, !store.panels.isEmpty else {
-            return [.primary(id: store.activePanel?.id ?? SessionPaneStore.baseColumnID)]
+            return [Slot(panel: store.activePanel, isActive: true)]
         }
         return store.panels.enumerated().map {
-            $0.offset == store.activeIndex ? .primary(id: $0.element.id) : .panel($0.element)
+            Slot(panel: $0.element, isActive: $0.offset == store.activeIndex)
         }
     }
 
@@ -72,7 +65,7 @@ struct SessionPaneRow<Primary: View>: View {
                 0, geometry.size.width - inspectorWidth - CGFloat(slots.count - 1) * DockLayout.hairline)
             let fractions = SessionPaneStore.fractions(columnFractions, count: slots.count)
             let widths = fractions.map { $0 * available }
-            let activeSlot = slots.firstIndex { if case .primary = $0 { true } else { false } } ?? 0
+            let activeSlot = slots.firstIndex(where: \.isActive) ?? 0
             let inspectorStart = widths.prefix(activeSlot + 1).reduce(0, +) + CGFloat(activeSlot) * DockLayout.hairline
             // Columns keep their widths while a drag hovers: only the hints change, so the
             // transcripts never re-lay out mid-drag. The new column appears on drop.
@@ -84,11 +77,10 @@ struct SessionPaneRow<Primary: View>: View {
                         if index > 0 {
                             divider(before: index, fractions: fractions, available: available).zIndex(1)
                         }
-                        DockPaneViewport {
-                            // Read the paced content width, not the moving divider's width.
-                            GeometryReader { pane in
-                                column(slot, isLeading: index == 0, width: pane.size.width)
-                            }
+                        DockPaneViewport(
+                            resizeLane: slots.count > 1 ? .init(index: index, count: slots.count) : nil
+                        ) {
+                            column(slot, isLeading: index == 0)
                         }
                         .frame(width: widths[index], height: geometry.size.height)
                         // The hovered column's chat clears below its header so the drop hint
@@ -214,24 +206,22 @@ struct SessionPaneRow<Primary: View>: View {
     }
 
     @ViewBuilder
-    private func column(_ slot: Slot, isLeading: Bool, width: CGFloat) -> some View {
-        switch slot {
-        case .primary:
-            // A group chat tab in the active column shows the room, not the main conversation.
-            if let panel = store.activePanel, panel.selected?.groupRoomID != nil {
-                SessionPanelView(panel: panel, store: store, control: control, bots: bots, metrics: metrics) {
-                    header($0, panel: panel, isLeading: isLeading, width: width)
+    private func column(_ slot: Slot, isLeading: Bool) -> some View {
+        if let panel = slot.panel {
+            let workspace = store.workspaceConversation(for: panel)
+            SessionPanelView(panel: panel, store: store, control: control, bots: bots, metrics: metrics) { tabs in
+                if slot.isActive, panel.selected?.groupRoomID == nil {
+                    activeHeader(isLeading)
+                } else {
+                    header(tabs, panel: panel, isLeading: isLeading)
                 }
-            } else {
-                primary(isLeading)
+            } conversation: { projected in
+                conversation(panel, workspace ?? projected, slot.isActive)
             }
-        case .panel(let panel):
-            SessionPanelView(
-                panel: panel, store: store, control: control, bots: bots, metrics: metrics,
-                workspaceConversation: store.workspaceConversation(for: panel),
-                onOpenMarkdown: onOpenMarkdown
-            ) {
-                header($0, panel: panel, isLeading: isLeading, width: width)
+        } else {
+            VStack(spacing: 0) {
+                activeHeader(isLeading)
+                conversation(nil, store.runtime, true)
             }
         }
     }
@@ -243,16 +233,11 @@ struct SessionPaneRow<Primary: View>: View {
 
     private func isTabTarget(_ slot: Slot) -> Bool {
         guard case .tab(let index) = target else { return false }
-        switch slot {
-        case .primary: return index == (store.panels.isEmpty ? 0 : store.activeIndex)
-        case .panel(let panel): return store.panels.firstIndex { $0.id == panel.id } == index
-        }
+        return index == (store.panels.firstIndex { $0.id == slot.id } ?? 0)
     }
 
     /// An inactive column's title row, matching the primary header's height, fill and separator.
-    private func header(_ content: AnyView, panel: SessionPaneStore.Panel, isLeading: Bool, width: CGFloat)
-        -> some View
-    {
+    private func header(_ content: AnyView, panel: SessionPaneStore.Panel, isLeading: Bool) -> some View {
         let showsLeading = isLeading && leadingControls != nil
         return HStack(spacing: 4) {
             if showsLeading, let leadingControls { leadingControls }
@@ -362,7 +347,7 @@ struct SessionPaneTabStrip: View {
     }
 
     @Environment(\.chatContextRouter) private var router
-    @ObservedObject private var status = SessionPaneStore.shared.tabStatus
+    @State private var statuses: [String: SessionPaneTabStatusModel.Entry] = [:]
     @ObservedObject private var gateways = GatewayWorkspaces.shared
 
     var body: some View {
@@ -398,7 +383,7 @@ struct SessionPaneTabStrip: View {
                             tab: tab, bot: bot, isMainChat: mainChatBot != nil,
                             avatar: bot.flatMap { roster?.avatarImages[$0.id] },
                             members: members, avatarImages: roster?.avatarImages ?? [:],
-                            status: tab.gatewayID == nil ? status.entries[tab.id] : nil,
+                            status: statuses[tab.id],
                             gatewayName: gateway?.settings.name
                         )
                         .id(tab.id)
@@ -408,12 +393,19 @@ struct SessionPaneTabStrip: View {
             .onAppear { scrollToSelected(proxy) }
             .onChange(of: selectedID) { _, _ in scrollToSelected(proxy) }
         }
+        .onReceive(statusUpdates) {
+            if statuses != $0 { statuses = $0 }
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
         // Wins width over the header's spacer, which would otherwise take half and clip the tabs.
         .layoutPriority(1)
     }
 
     private var selectedID: String? { tabs.first(where: \.isSelected)?.id }
+
+    private var statusUpdates: AnyPublisher<[String: SessionPaneTabStatusModel.Entry], Never> {
+        SessionPaneStore.shared.tabStatus.entries(for: tabs.filter { $0.gatewayID == nil }.map(\.id))
+    }
 
     private func scrollToSelected(_ proxy: ScrollViewProxy) {
         guard let selectedID else { return }
@@ -627,31 +619,29 @@ private struct SessionPaneDropHint: View {
     }
 }
 
-private struct SessionPanelView<Header: View>: View {
+private struct SessionPanelView<Header: View, Conversation: View>: View {
     let panel: SessionPaneStore.Panel
     let store: SessionPaneStore
     let control: ControlCenterModel
     let bots: BotModeModel
     let metrics: ConversationWorkspaceMetrics
-    let workspaceConversation: DockModel?
-    let onOpenMarkdown: ((URL, DockModel) -> OpenURLAction.Result)?
     let header: (AnyView) -> Header
+    let conversation: (DockModel?) -> Conversation
     @ObservedObject private var chat: EdgeQuickConversationModel
 
     init(
         panel: SessionPaneStore.Panel, store: SessionPaneStore, control: ControlCenterModel, bots: BotModeModel,
-        metrics: ConversationWorkspaceMetrics, workspaceConversation: DockModel? = nil,
-        onOpenMarkdown: ((URL, DockModel) -> OpenURLAction.Result)? = nil,
-        header: @escaping (AnyView) -> Header
+        metrics: ConversationWorkspaceMetrics,
+        @ViewBuilder header: @escaping (AnyView) -> Header,
+        @ViewBuilder conversation: @escaping (DockModel?) -> Conversation
     ) {
         self.panel = panel
         self.store = store
         self.control = control
         self.bots = bots
         self.metrics = metrics
-        self.workspaceConversation = workspaceConversation
-        self.onOpenMarkdown = onOpenMarkdown
         self.header = header
+        self.conversation = conversation
         chat = panel.chat
     }
 
@@ -659,7 +649,8 @@ private struct SessionPanelView<Header: View>: View {
         SessionPaneTabStrip(
             tabs: SessionPaneTabStrip.items(
                 panel: panel, store: store,
-                liveTitle: workspaceConversation?.currentSessionTitle ?? chat.conversation?.currentSessionTitle))
+                liveTitle: store.workspaceConversation(for: panel)?.currentSessionTitle
+                    ?? chat.conversation?.currentSessionTitle))
     }
 
     var body: some View {
@@ -699,22 +690,7 @@ private struct SessionPanelView<Header: View>: View {
                     if panel.selected?.groupRoomID != nil {
                         DockLoadingState(title: "Loading group chat…")
                     } else {
-                        sessionContent
-                            .environment(\.richHostActionRouter, gateway == nil ? hostRouter : nil)
-                            .environment(\.botActivityPresentation, (gateway?.bots ?? bots).activityPresentation)
-                            .environment(
-                                \.markdownOpenURL,
-                                OpenURLAction { url in
-                                    guard let onOpenMarkdown,
-                                        let conversation = workspaceConversation ?? chat.conversation
-                                    else { return .systemAction }
-                                    if let id = panel.selectedID {
-                                        store.activate(id, in: panel.id)
-                                    } else {
-                                        store.focusWorkspaceConversation()
-                                    }
-                                    return onOpenMarkdown(url, conversation)
-                                })
+                        conversation(chat.conversation)
                     }
                 }
                 .frame(maxHeight: .infinity)
@@ -723,39 +699,6 @@ private struct SessionPanelView<Header: View>: View {
     }
 
     @Environment(\.chatContextRouter) private var router
-    @Environment(\.richHostActionRouter) private var hostRouter
-
-    private var gateway: SecondaryGatewayWorkspace? {
-        panel.selected?.gatewayID.flatMap(GatewayWorkspaces.shared.workspace)
-            ?? (panel.selected == nil
-                ? store.runtime?.secondaryGatewaySettings.flatMap {
-                    GatewayWorkspaces.shared.workspace($0.id)
-                } : nil)
-    }
-
-    private func context(for conversation: DockModel?) -> ChatContextRouter? {
-        guard let conversation else { return nil }
-        if let gateway { return router?.scope(to: gateway, model: conversation) }
-        return router?.scopeToPrimary(model: conversation)
-    }
-
-    @ViewBuilder private var sessionContent: some View {
-        if let workspaceConversation {
-            SessionPaneChat(
-                model: workspaceConversation, control: gateway?.control ?? control,
-                bots: gateway?.bots ?? bots, metrics: metrics
-            )
-            .environment(\.chatContextRouter, context(for: workspaceConversation))
-        } else {
-            SessionPaneChatContent(
-                chat: chat, control: gateway?.control ?? control, bots: gateway?.bots ?? bots,
-                metrics: metrics, contentID: panel.selectedID
-            ) {
-                store.retry(panel.id)
-            }
-            .environment(\.chatContextRouter, context(for: chat.conversation))
-        }
-    }
 }
 
 /// A projected conversation in its loaded, failed, or loading state; shared by split
@@ -770,18 +713,23 @@ struct SessionPaneChatContent: View {
     var accessories = SessionPaneChatAccessories()
     let onRetry: () -> Void
 
+    static func canShowConversation(_ chat: EdgeQuickConversationModel, conversation: DockModel) -> Bool {
+        (!chat.paneLoadFailed || conversation.hasReadableStoredTranscript)
+            && !(chat.isLoading && conversation.sessionTranscriptPreview == nil && conversation.messages.isEmpty)
+    }
+
     var body: some View {
         // One loading state at a time: the transcript has its own, so the pane never
         // overlays a second one on top of it.
-        if let conversation = chat.conversation, !chat.paneLoadFailed || conversation.hasReadableStoredTranscript,
-            !(chat.isLoading && conversation.sessionTranscriptPreview == nil && conversation.messages.isEmpty)
-        {
+        if let conversation = chat.conversation, Self.canShowConversation(chat, conversation: conversation) {
             VStack(spacing: 0) {
                 SessionPaneChat(
                     model: conversation, control: control, bots: bots, metrics: metrics, accessories: accessories
                 )
                 .id(contentID)
-                if chat.paneLoadFailed || conversation.isShowingReadOnlyStoredTranscript { retryButton }
+                if chat.paneLoadFailed || conversation.isShowingReadOnlyStoredTranscript {
+                    Self.retryButton(isLoading: chat.isLoading, onRetry: onRetry)
+                }
             }
         } else if chat.paneLoadFailed {
             VStack(spacing: 6) {
@@ -793,7 +741,7 @@ struct SessionPaneChatContent: View {
                             ?? "Hermes couldn't load this session."
                 )
                 .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
-                retryButton
+                Self.retryButton(isLoading: chat.isLoading, onRetry: onRetry)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -801,10 +749,10 @@ struct SessionPaneChatContent: View {
         }
     }
 
-    private var retryButton: some View {
+    static func retryButton(isLoading: Bool, onRetry: @escaping () -> Void) -> some View {
         Button("Retry", action: onRetry)
             .buttonStyle(.dockSecondary)
-            .disabled(chat.isLoading)
+            .disabled(isLoading)
     }
 }
 
@@ -820,6 +768,7 @@ struct SessionPaneChatAccessories {
     var messageSearch: Binding<Bool>?
     var pinnedJump: Binding<UUID?>?
     var latestJumpRequest = 0
+    var handlesLatestJumpRequest = true
 }
 
 /// Transcript and composer for an inactive column, mirroring the PR floating chat.
@@ -862,7 +811,9 @@ struct SessionPaneChat: View {
                 voiceOutput: voice, conversationMetrics: metrics, conversationHermFaceID: nil,
                 isShowingMessageSearch: accessories.messageSearch ?? $searching,
                 pinnedMessageJumpID: accessories.pinnedJump ?? $jumpID, selectedChatImage: $image,
-                latestJumpRequest: accessories.latestJumpRequest, animatesEmptyState: !accessories.centersWelcome
+                latestJumpRequest: accessories.latestJumpRequest,
+                handlesLatestJumpRequest: accessories.handlesLatestJumpRequest,
+                animatesEmptyState: !accessories.centersWelcome
             )
             .equatable()
             .environment(

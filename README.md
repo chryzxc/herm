@@ -34,6 +34,8 @@ Performance captures record callback timing and workspace updates locally. Enabl
 
 Unread session badges and the floating “new messages” control count AI responses only. User messages, tools, activity, system notices, errors, and empty streaming placeholders do not increase the count. Opening an unread session takes you to its first unread reply and marks the captured updates reviewed; a blue-tinted unread divider remains visible for that visit. A session you already viewed since Herm launched reopens where you left it instead; the divider still marks the first unread reply. The Bot picker counts unread sessions per Bot in a red badge, with a plus sign when the available session inventory is incomplete. Scrolling to the latest reply clears the floating count.
 
+Bots rows show main-chat activity and gateway-scoped unread reply counts. Group rows count member replies rather than room bookkeeping events, and show running and finished marks separately from unread replies.
+
 The session list keeps unread counts and status icons in a narrow leading column so titles have more room. The unread count appears only when there is no approval, question, running, or error indicator. An unseen failed turn shows a red triangle there, including in All profiles. Opening the conversation acknowledges the history warning and retains the error details in the transcript.
 
 [![Herm driving a shared browser with a live agent cursor](docs/media/browser-demo-poster.webp)](docs/media/browser-demo.mp4)
@@ -178,6 +180,8 @@ The Tasks preview opens on **Activity** by default. Its list/grid toggle switche
 
 The Activity preview separates **Needs your attention**, **In progress**, and **Finished, not opened**. **In progress** shows the same working Bot count as the Bot picker. Working Bots without session rows appear by name and avatar above the session list. Approval requests and clarification questions show their own status and a short summary, including requests from other sessions. New requests open the preview; select the row to review and respond in the workspace.
 
+An automatic decision preview stays open for about six seconds and remains actionable while hovered. It collapses without dismissing the request, which remains available in Activity or its conversation.
+
 Working and waiting Bots keep animating in every skin while you scroll or switch to another app. Core Animation handles whole-face movement. Reduce Motion pauses these animations.
 
 The expanded top island fits its toolbar beside the camera housing, with Tasks, Quota, and the mic on the left and the ear and tab actions on the right. The toolbar moves below the housing when it needs more room.
@@ -186,7 +190,7 @@ Activity rows in the side notch and top island have no background fill at rest, 
 
 The top island’s black workspace band keeps its status headline, counts, and provider quota readable with every skin.
 
-Conversation approvals, clarification choices, and secret/login requests share a compact neutral card with explicit status, labeled inputs, and grouped actions that stack in narrow panes. Reopening a chat restores its pending clarification and answer choices. Multi-select answers show their selected state; submitting keeps an in-place progress indicator and disables duplicate responses.
+Conversation approvals, clarification choices, and secret/login requests share a compact neutral card with explicit status, labeled inputs, and grouped actions that stack in narrow panes. Reopening a local or remote gateway chat restores its pending approval or clarification and answer choices. Multi-select answers show their selected state; submitting keeps an in-place progress indicator and disables duplicate responses.
 
 Chat approvals keep **Deny** and **Allow once** visible in narrow panes and move longer-lasting permissions into the ellipsis menu. The wide footer shows all available choices. Press Return or Enter with the approval card focused, or from an empty composer while **Allow once** is in view.
 
@@ -479,6 +483,7 @@ theme, including Light/Dark, Monochrome, and E-Ink.
 The desktop workspace card clears the full toolbar in both density settings.
 
 The expanded floating workspace fills the panel vertically without extra top or bottom shell padding.
+When docked at the top, the workspace starts directly below the status strip, which stays visible during startup.
 
 PR lists use green for open work; Issues uses blue status icons with neutral state text.
 Ordinary IDs, branches, and drafts keep neutral ink. PR readiness is colored separately from lifecycle.
@@ -517,7 +522,11 @@ conversation, and inspector. Session rows stay visible while scrolling, and live
 keep their place above the composer. The session title uses the available header space,
 with actions inside the conversation pane; the inspector's tabs extend to the top of its own pane.
 Visible status and loading animations continue during scrolling.
-Older chat pages parse in the background and reuse the navigator's existing rows.
+With several chats open side by side, ongoing replies collect text while you
+scroll and show the latest text when the gesture settles. Other windows keep updating.
+Focusing an open column keeps each chat’s reading position. Open tabs keep their
+unsent drafts when you switch tabs or move between Chats and Bots. Older chat
+pages prepare in the background and reuse the navigator’s existing rows.
 Waiting history continues preparing if you resize the conversation at the edge.
 The session sidebar places **New chat** above Pinned. Navigation distinguishes Chats (speech bubbles), Integrations (puzzle piece),
 Artifacts (stacked files), and Bots (a robot). Chats shows a small
@@ -846,7 +855,7 @@ The composer’s **@** picker shows each bot’s actual name, with its descripti
 - **Removable context tray** keeps attached PRs, browser pages, files, and conversation excerpts beside the draft. Inspect or remove a chip before sending. **Send to chat → Bot chat** and **Attach to chat → Bot chat** let you search bots across connected gateways and stage a chip in the selected bot’s chat without sending or replacing its draft.
 - **Steering during a turn**: guidance you type while Herm is working is added to the running turn at the next tool boundary.
 - **Queued messages**: when the current conversation has queued messages, every subsequent send joins the end of that queue, including plain text during a running turn. New submissions also wait behind a redirect still awaiting Hermes' reply. During a turn, text and attachments queue together. Submitting clears the composer immediately while preserving images, PDFs, context, and reply quotes with the message.
-- **Attachments**: files, pasted images, prompt snippets, several images or PDFs at once (up to 25 MB per PDF). PDFs are sent as original files for the agent to read, without requiring `pdftoppm`; sent images show previews and documents show file-type labels. Drop Markdown, text, source, and other files into the composer as removable attachments (up to 8 MB each); uploads require Hermes protected file attachment support. **Files** and **Images** open a native attachment picker; **Folder** opens a directory picker and inserts its path into the draft.
+- **Attachments**: files, pasted images, prompt snippets, several images or PDFs at once (up to 25 MB per PDF). PDFs are sent as original files for the agent to read, without requiring `pdftoppm`; sent images show previews and documents show file-type labels. Gateway chats include uploaded images in the agent’s turn, and keep the draft if Hermes cannot confirm the attachment. Drop Markdown, text, source, and other files into the composer as removable attachments (up to 8 MB each); uploads require Hermes protected file attachment support. **Files** and **Images** open a native attachment picker; **Folder** opens a directory picker and inserts its path into the draft.
 - **Video replies** play inline with native playback, seeking, volume, and fullscreen controls. Playback starts when you press Play and stops when the attachment leaves the view. Open and Download remain available; formats or codecs macOS cannot play show an unavailable message.
 - **Model picker** grouped by provider, with search. A conversation's reported model can appear before the model catalog finishes loading; provider routing still comes from the catalog. **Edit available models… → Unselect All** hides every model except the active one; selections are saved locally.
 - The composer shows the reported thinking level while the transcript and model catalog load. Thinking choices become available when the catalog loads.
@@ -1232,6 +1241,7 @@ Setup: run `Scripts/setup-simulator-bridge.sh` (plus `brew install facebook/fb/i
 - Keep queued messages and attachments with their session when switching conversations or starting a new chat. Reopening a session restores its queue, including when Hermes assigns a new runtime session ID.
 - Edit a queued message to move it, attachments included, back into the composer; sending it again adds it to the end of the queue.
 - Queued chat messages advance automatically when their session’s turn settles, including while you view another conversation. Voice mode sends the next message after reply audio drains. Stop keeps the remaining queue parked even when you reopen the chat. Sending from the composer resumes the queue.
+- **Recover a stalled chat** with the composer’s **Refresh conversation** control. Stop is available when Hermes reports a live turn, even before it replies. If the composer shows **Chat paused**, choose **Resume chat…** to confirm whether to release its queued messages without restarting other bots.
 - Share conversation pins with the Hermes CLI and Desktop rather than maintaining a separate pin list.
 
 ### Bots
@@ -1300,6 +1310,7 @@ Dragging a card smoothly fades its source and highlights valid destination lanes
 - Choose **Edit task** in the card inspector or three-dot menu to change its title, description, or priority. Saving does not move the card or restart a running worker.
 - Choose **Delete task…** in the card menu or inspector to permanently remove the task and its related Kanban data after confirmation. The card menu works in **All gateways** without opening the card first. Use **Archive** when you want to keep its history.
 - Drag eligible cards to Triage, Todo, or Ready, including in **All gateways**. A move stays on the card's original board and gateway. You can also use **Move to** in the three-dot menu. Cards parked by **Create task** use **Assign and start**. Done and Blocked drops require their supported action and confirmation on the gateway board. Running, Review, and Scheduled are managed by Hermes.
+- Moving a Blocked card to Ready asks Hermes to unblock it. Hermes can return a card blocked during review to Review. If Herm can't verify the card's state, the move error distinguishes a failed detail read, unverifiable details or history, and a confirmed parked task.
 - Dragging lifts the full card under your pointer and leaves a faint placeholder. If a drag is interrupted, the preview clears without moving the card and you can drag again. Confirmed lane updates ease into place.
 - Use the lane carets to collapse columns into labeled rails and expand them again. Select a card to read its description and activity in the inspector.
 - The board menu in the toolbar switches boards and offers **New board…**. Herm reads and creates boards through the Hermes Kanban dashboard API, the same one that loads the board, and falls back to the Hermes CLI. Herm derives the board's slug from its name, creates it with Hermes, and opens it. Hermes Agent shares boards across every profile, so the menu already lists every profile's boards.
@@ -1563,6 +1574,14 @@ or in the rail’s gear menu under **Status bar**. The bar uses regular-weight l
 highlights work that needs attention with an amber count badge. It also shows the next
 meeting or routine if it starts within 30 minutes. Click the countdown to open the
 scheduled item. Calendar events appear when Herm already has Calendar access.
+**Gateway resources** is on by default when the status bar is enabled and has its own toggle.
+The pill shows peak usage across connected gateways. Its popover repeats that number in a compact,
+padded badge. Status, metadata, and count pills across Herm use the same compact,
+regular-weight typography and inset spacing. Hover or click the gateway pill to see CPU, RAM, and
+storage for each gateway that reports stats. Padded, high-contrast gateway headers separate the aligned
+meters and the used and total capacity for RAM and storage.
+Amber starts at 80% and red at 95%, with compact badges for High, Near limit, and At limit. The preview
+distinguishes unavailable stats from previous readings that are no longer current.
 The **Tasks summary** shows Needs you and To plan counts without opening Tasks.
 While the summary is visible, Herm refreshes Tasks and connected local sources every five minutes.
 GitHub automatic refresh reads up to 300 matches per search to reduce rate limit use. Manual refresh
@@ -1575,8 +1594,9 @@ Click **Activity** or press ⌘J to open the Activity popover. It shows up to tw
 or one running or recently finished item. Click a linked item to open it, or choose
 **Open Activity** for the workspace page. When the bar is hidden, ⌘J opens that page directly.
 Quiet hours, reconnects, and a summary when you come back use the same strip. Use **End quiet**
-in the bar to resume notifications. Turn on optional shortcuts such as a reachable local dev
-server, unpushed commits, or a failed terminal test in Settings › Status bar or by right-clicking
+in the bar to resume notifications. End quiet uses the same capsule size as Gateway resources.
+Turn on optional shortcuts such as a reachable local dev server, unpushed commits, or a failed
+terminal test in Settings › Status bar or by right-clicking
 the bar. The rail’s gear menu also opens the same controls under **Status bar**, with changes
 applying across open windows. The chat’s
 model picker shows the selected model.

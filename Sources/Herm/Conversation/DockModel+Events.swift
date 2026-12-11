@@ -53,12 +53,16 @@ extension DockModel {
     /// different session cannot appear in Control without reaching the menu bar.
     func receiveGatewayEvent(_ type: String, params: [String: Any]) {
         var params = params
-        if sessionRPCClient.nativeVerified, type == "approval.request" || type == "clarify.request",
-            var payload = params["payload"] as? [String: Any], let id = payload["prompt_id"] as? String
-        {
-            guard !id.isEmpty, payload["request_id"] == nil || payload["request_id"] as? String == id else { return }
-            payload["request_id"] = id
-            params["payload"] = payload
+        switch type {
+        case "approval.request", "clarify.request", "approval.settled", "clarify.settled":
+            if var payload = params["payload"] as? [String: Any], let id = payload["prompt_id"] as? String {
+                guard !id.isEmpty, payload["request_id"] == nil || payload["request_id"] as? String == id else {
+                    return
+                }
+                payload["request_id"] = id
+                params["payload"] = payload
+            }
+        default: break
         }
         let event = HermesEventRouter.Event(type: type, params: params)
         guard HermPerformanceRecorder.active else { return handleGatewayEvent(event) }
@@ -228,12 +232,37 @@ extension DockModel {
         let failed =
             type == "error" || type == "message.error"
             || (type == "message.complete" && Self.messageCompletionError(from: noticePayload) != nil)
+        func acceptsCanonicalOwner(_ owner: String) -> Bool {
+            let profiles = [
+                params["profile"], params["profile_id"], noticePayload["profile"], noticePayload["profile_id"],
+            ]
+            .compactMap { $0 as? String }.filter { !$0.isEmpty }
+            return Set(profiles).count <= 1
+                && Self.eventBelongsToSession(
+                    type: type, envelopeSessionID: params["session_id"] as? String,
+                    eventSessionID: owner, payload: noticePayload, currentSessionID: owner, agents: [])
+        }
+        func canonicalProfile(_ owner: String) -> String? {
+            [params["profile"], params["profile_id"], noticePayload["profile"], noticePayload["profile_id"]]
+                .compactMap { $0 as? String }.first { !$0.isEmpty }
+                ?? attentionProfile(sessionID: owner, params: params)
+        }
         if type == "message.start", let owner = params["session_id"] as? String {
+            if isBotModeLoaded && acceptsCanonicalOwner(owner) {
+                botMode.canonicalChatActivity.record(
+                    sessionID: rowSessionID(owner), profileID: canonicalProfile(owner),
+                    state: .running)
+            }
             let reference = interruptionNotice(.information, owner: owner)
             interruptionCoordinator?.clearFailure(
                 owner: reference.sourceID, profileID: reference.profileID, gatewayID: reference.gatewayID)
         }
         if failed, let owner = (params["session_id"] as? String) ?? (noticePayload["session_id"] as? String) {
+            if isBotModeLoaded && acceptsCanonicalOwner(owner) {
+                botMode.canonicalChatActivity.record(
+                    sessionID: rowSessionID(owner), profileID: canonicalProfile(owner),
+                    state: nil)
+            }
             let identity =
                 (params["seq"] as? NSNumber).map { "\(gatewayReplayEpoch ?? "legacy"):\($0.stringValue)" }
                 ?? UUID().uuidString
@@ -272,6 +301,11 @@ extension DockModel {
                         agents: sessionAgents + activeSubagents)
                 } == true
             if !failed && !stoppedTail && !currentStoppedTail {
+                if isBotModeLoaded && acceptsCanonicalOwner(owner) {
+                    botMode.canonicalChatActivity.record(
+                        sessionID: rowSessionID(owner), profileID: canonicalProfile(owner),
+                        state: .finished)
+                }
                 let notice = interruptionNotice(
                     .completion, owner: owner, profileID: attentionProfile(sessionID: owner, params: params))
                 interruptionCoordinator?.recordCompletion(notice)
@@ -280,6 +314,10 @@ extension DockModel {
                         title: notice.kind.title, body: "Open the session to read the reply.",
                         identifier: "completed:\(owner)", origin: notice)
                 }
+            } else if isBotModeLoaded && acceptsCanonicalOwner(owner) {
+                botMode.canonicalChatActivity.record(
+                    sessionID: rowSessionID(owner), profileID: canonicalProfile(owner),
+                    state: nil)
             }
         }
         if secondaryGatewaySettings == nil, sharesMacWorkspace, let owner = params["session_id"] as? String,
@@ -302,9 +340,16 @@ extension DockModel {
         if secondaryGatewaySettings != nil, interruptionCoordinator != nil, let owner = eventSessionID {
             notifyRemoteDecision(type, owner: owner)
         }
-        if type == "approval.expire", let eventSessionID {
-            let requestID = Self.nestedClarificationString(keys: ["request_id"], in: params)
-            resolveApproval(for: eventSessionID, requestID: requestID)
+        if let eventSessionID {
+            if type == "approval.expire" {
+                let requestID = Self.nestedClarificationString(keys: ["request_id"], in: params)
+                resolveApproval(for: eventSessionID, requestID: requestID)
+            } else if type == "approval.settled", let id = noticePayload["request_id"] as? String,
+                let generation = HermesNativePromptRecovery.generation(in: noticePayload),
+                pendingApprovalsBySessionID[eventSessionID]?.responseTarget?.executionGeneration == generation
+            {
+                resolveApproval(for: eventSessionID, requestID: id)
+            }
         }
         let eventProfile = eventSessionID.flatMap { attentionProfile(sessionID: $0, params: params) }
         if type == "message.start" || type == "message.complete" || type == "sessions.changed" {
@@ -545,7 +590,10 @@ extension DockModel {
         }
 
         let count = gatewayReplayHistory.count
-        guard let previousHighest = gatewayReplayHistory.accept(sequence, for: eventSessionID) else { return false }
+        let relayEpoch = sessionRPCClient.nativeVerified ? nil : params["replay_epoch"] as? String
+        guard let previousHighest = gatewayReplayHistory.accept(sequence, for: eventSessionID, epoch: relayEpoch) else {
+            return false
+        }
         if gatewayReplayHistory.count != count { trimInactiveGatewayReplayHistory() }
 
         if previousHighest > 0, sequence > previousHighest, sequence - previousHighest > 1 {
@@ -607,21 +655,22 @@ extension DockModel {
         let revision = messagesRevision
         let previousSequence = gatewayReplayHistory.highest(for: sessionID)
         let previousReplayEpoch = gatewayReplayEpoch
+        let relayEpoch = gatewayReplayHistory.epoch(for: sessionID)
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.gatewayReplayInFlight.remove(sessionID) }
             do {
                 var scope: [String: Any] = ["session_id": sessionID]
-                if native {
-                    guard let profile else { return }
-                    scope["profile"] = profile
-                }
+                if native, profile == nil { return }
+                scope["profile"] = profile
                 var cursor = scope
                 cursor[native ? "last_sequence" : "last_seen"] = sequence
-                if native, sequence > 0 { cursor["replay_epoch"] = self.gatewayReplayEpoch }
+                if sequence > 0 { cursor["replay_epoch"] = native ? previousReplayEpoch : relayEpoch }
                 var result = try await self.sessionRPCClient.request(
                     HermesFeatureIDs.ID.sessionEventsSince.rawValue, params: cursor)
-                guard !self.hasShutDown, self.sessionResumeGeneration == generation else { return }
+                guard !self.hasShutDown, self.sessionResumeGeneration == generation,
+                    self.botSelectionConnectionEpoch == connectionEpoch
+                else { return }
                 if native {
                     let snapshot = try await self.sessionRPCClient.request(
                         HermesFeatureIDs.ID.sessionResume.rawValue, params: scope)
@@ -702,7 +751,24 @@ extension DockModel {
                     }
                     result["open_requests"] = snapshot["open_requests"]
                 }
-                if let epoch = result["epoch"] as? String, !epoch.isEmpty, epoch != self.gatewayReplayEpoch {
+                if !native, result["snapshot_required"] as? Bool == true,
+                    let epoch = result["replay_epoch"] as? String, !epoch.isEmpty, self.sessionID == sessionID
+                {
+                    var resume = scope
+                    resume["omit_messages"] = true
+                    let snapshot = try await self.sessionRPCClient.request(
+                        HermesFeatureIDs.ID.sessionResume.rawValue, params: resume)
+                    guard !self.hasShutDown, self.sessionResumeGeneration == generation,
+                        self.botSelectionConnectionEpoch == connectionEpoch, self.sessionID == sessionID,
+                        snapshot["session_id"] as? String == sessionID,
+                        self.attentionProfile(sessionID: sessionID, params: [:]) == profile
+                    else { return }
+                    self.restoreOpenConversationPrompts(from: snapshot, for: sessionID)
+                    return
+                }
+                if native || result["replay_epoch"] == nil,
+                    let epoch = result["epoch"] as? String, !epoch.isEmpty, epoch != self.gatewayReplayEpoch
+                {
                     self.gatewayReplayEpoch = epoch
                     self.pendingAttachedEvents.removeAll()
                     self.gatewayReplayHistory = GatewayReplayHistory()
@@ -733,7 +799,7 @@ extension DockModel {
                 // Server requests are returned separately from the sequenced event history.
                 for request in result["open_requests"] as? [[String: Any]] ?? [] {
                     guard let event = HermesGateway.event(forServerRequest: request),
-                        event.type == "clarify.request" || (native && event.type == "approval.request"),
+                        event.type == "clarify.request" || event.type == "approval.request",
                         let owner = event.params["session_id"] as? String, owner == sessionID
                     else { continue }
                     self.receiveGatewayEvent(event.type, params: event.params)
@@ -750,8 +816,8 @@ extension DockModel {
 
     private static func isConversationPromptEvent(_ type: String) -> Bool {
         switch type {
-        case "approval.request", "approval.expire", "clarify.request", "clarification.request",
-            "clarify.expire", "clarification.expire", "prompt.request", "prompt.expire":
+        case "approval.request", "approval.expire", "approval.settled", "clarify.request", "clarification.request",
+            "clarify.expire", "clarification.expire", "clarify.settled", "prompt.request", "prompt.expire":
             true
         default: false
         }
@@ -787,8 +853,11 @@ extension DockModel {
 
     func restoreOpenConversationPrompts(from resume: [String: Any], for runtimeID: String) {
         guard sessionID == runtimeID else { return }
-        let requests = (resume["open_requests"] as? [[String: Any]] ?? [])
-            .compactMap(HermesGateway.event(forServerRequest:))
+        let profile = sessionProfileID ?? profileScopeID
+        let frames =
+            (try? HermesNativePromptRecovery.frames(resume, session: runtimeID, profile: profile))
+            ?? (resume["open_requests"] as? [[String: Any]] ?? [])
+        let requests = frames.compactMap(HermesGateway.event(forServerRequest:))
             .filter { currentPromptOwner(of: .init(type: $0.type, params: $0.params)) != nil }
         // The gateway can report a queued approval even when it has no open server request frame.
         if !requests.contains(where: { $0.type == "approval.request" }),
@@ -875,11 +944,21 @@ extension DockModel {
     func capturePendingClarification(type: String, params: [String: Any]) {
         guard
             type == "clarification.request" || type == "clarify.request"
-                || type == "clarification.expire" || type == "clarify.expire"
+                || type == "clarification.expire" || type == "clarify.expire" || type == "clarify.settled"
         else { return }
         let event = HermesEventRouter.Event(type: type, params: params)
         guard let ownerSessionID = event.sessionID else { return }
 
+        if type == "clarify.settled" {
+            guard let id = event.payload["request_id"] as? String,
+                let generation = HermesNativePromptRecovery.generation(in: event.payload),
+                let current = pendingClarificationsBySessionID[ownerSessionID]?.responseTarget,
+                current.requestID == id, current.executionGeneration == generation
+            else { return }
+            markClarificationResolved(id)
+            _ = removePendingClarification(for: ownerSessionID, requestID: id)
+            return
+        }
         if type == "clarification.expire" || type == "clarify.expire" {
             let requestID = Self.nestedClarificationString(keys: ["request_id"], in: params)
             if let requestID { markClarificationResolved(requestID) }
@@ -961,7 +1040,9 @@ extension DockModel {
         guard let requestID, !requestID.isEmpty else { return nil }
         return AttentionRequest(
             sessionID: sessionID, profileID: attentionProfile(sessionID: sessionID, params: params),
-            requestID: requestID)
+            requestID: requestID,
+            executionGeneration: HermesNativePromptRecovery.generation(
+                in: params["payload"] as? [String: Any] ?? params))
     }
 
     func attentionProfile(sessionID: String, params: [String: Any]) -> String? {
@@ -1183,6 +1264,7 @@ extension DockModel {
         if let activityProjection {
             recordAgentActivity(activityProjection.kind, params: params, payload: activityProjection.payload)
             mergeAgentEvent(activityProjection.kind, payload: activityProjection.payload)
+            if Self.isDelegationLifecycleEvent(activityProjection.kind) { refreshDelegationStatus() }
             cacheCurrentAgentState()
             if activityProjection.consumesParentEvent { return }
         }
@@ -1221,6 +1303,17 @@ extension DockModel {
             applySessionControlEvent(payload, sessionID: currentSessionID)
         case "session.info":
             applyEffortSessionInfo(params, payload: payload, owner: eventSessionID)
+            if let queue = HermesConversationQueue(snapshot: payload) {
+                conversationQueue = queue
+                if payload["running"] as? Bool == true, streamingMessageID == nil,
+                    status == .idle || status == .working,
+                    !isDiscardingStoppedTurn, queue.lostTurn == nil
+                {
+                    currentTurnRuntimeID = currentSessionID
+                    currentTurnExecutionGeneration = payload["execution_generation"] as? Int
+                    adoptRunningTurn(inflight: nil, activity: [])
+                }
+            }
         case "session.usage":
             guard let id = sessionID, let usage = payload["usage"] as? [String: Any] else { break }
             applyContextUsage(usage, sessionID: id)
@@ -1594,7 +1687,9 @@ extension DockModel {
             // `payload` and alongside it in the event params. Prefer the
             // payload, but retain the top-level fields so the actual question
             // is not replaced by the generic fallback text.
-            let clarification = Self.pendingClarification(from: params)
+            let received = Self.pendingClarification(from: params)
+            let retained = eventSessionID.flatMap { pendingClarificationsBySessionID[$0] }
+            let clarification = retained?.requestID == received.requestID ? retained ?? received : received
             let question = clarification.question
             let requestID = clarification.requestID
             if let requestID, resolvedClarificationRequestIDs.contains(requestID) {
@@ -1630,6 +1725,22 @@ extension DockModel {
                 identifier: "prompt:\(sessionID ?? "hermes")")
         case "prompt.expire":
             if payload["request_id"] as? String == valuePrompt?.requestID { valuePrompt = nil }
+        case "clarify.settled":
+            guard let id = payload["request_id"] as? String, id == clarificationRequestID,
+                let generation = HermesNativePromptRecovery.generation(in: payload),
+                activeClarification?.responseTarget?.executionGeneration == generation
+            else { return }
+            // The submitting card is cleared by its acknowledgement. An answer
+            // from another viewer also closes the card, without an expiry error.
+            if !isRespondingToClarification {
+                showClarification(nil)
+                clarificationResponseError = nil
+                if status == .needsClarification {
+                    status = .working
+                    isSending = true
+                    conversationActivityPhase = .thinking
+                }
+            }
         case "clarify.expire", "clarification.expire":
             let expiredRequestID = Self.nestedClarificationString(keys: ["request_id"], in: params)
             guard expiredRequestID == nil || expiredRequestID == clarificationRequestID else { return }
@@ -1777,7 +1888,7 @@ extension DockModel {
             // A retried or duplicated tool.call event must not create a second
             // row with the same identity: ForEach diffing and the expand toggle
             // key on this id, and duplicates crash the activity list.
-            guard !activeToolCalls.contains(where: { $0.id == id }) else { break }
+            guard activeToolCallIndex(id) == nil else { break }
             // Text streamed so far belongs above this call: close the row so
             // the call (and later text) renders below it, in timeline order.
             if streamingMessageID != nil, streamingMessageSessionID == sessionID,
@@ -1785,7 +1896,7 @@ extension DockModel {
             {
                 splitLiveTurn()
             }
-            activeToolCalls.append(
+            recordActiveToolCall(
                 ActiveToolCall(
                     id: id,
                     name: name,
@@ -1803,6 +1914,7 @@ extension DockModel {
                 ))
             if Self.isDelegationTool(name) {
                 synthesizeSubagent(toolCallID: id, args: argsDict)
+                refreshDelegationStatus()
             }
             recordBotDispatch(toolCallID: id, toolName: name, args: argsDict)
         case "tool.result", "tool_result", "tool.complete", "tool_complete":
@@ -1818,9 +1930,10 @@ extension DockModel {
                 ?? ""
             let result = Self.eventText(payload["result"] ?? payload["output"])
             let diffPreview = Self.diffPreview(from: payload)
+            var completedDelegation = false
             if Self.isVisionUnsupportedError(result) {
                 activeToolCalls.removeAll { $0.name.lowercased().contains("vision") }
-            } else if let index = activeToolCalls.firstIndex(where: { $0.id == id }) {
+            } else if let index = activeToolCallIndex(id) {
                 if secondaryGatewaySettings == nil, sharesMacWorkspace, HermesSimulatorPreference.isEnabled(),
                     !activeToolCalls[index].isComplete,
                     params["herm_trace_replayed"] as? Bool != true, eventSessionID == currentSessionID,
@@ -1860,8 +1973,11 @@ extension DockModel {
                 if call.args == nil {
                     call.args = Self.textArgs(Self.parseArgsDict(payload["args"]))
                 }
-                activeToolCalls[index] = call
-                if wasDelegation { completeSynthesizedSubagent(toolCallID: id, result: result, payload: payload) }
+                recordActiveToolCall(call)
+                if wasDelegation {
+                    completeSynthesizedSubagent(toolCallID: id, result: result, payload: payload)
+                    completedDelegation = true
+                }
                 bindBotDispatch(toolCallID: id, result: result)
             } else if !activeToolCalls.isEmpty, let last = activeToolCalls.lastIndex(where: { !$0.isComplete }) {
                 let wasDelegation = Self.isDelegationTool(activeToolCalls[last].name)
@@ -1880,11 +1996,19 @@ extension DockModel {
                 if call.args == nil {
                     call.args = Self.textArgs(Self.parseArgsDict(payload["args"]))
                 }
-                activeToolCalls[last] = call
+                recordActiveToolCall(call)
                 if wasDelegation {
                     completeSynthesizedSubagent(toolCallID: activeToolCalls[last].id, result: result, payload: payload)
+                    completedDelegation = true
                 }
                 bindBotDispatch(toolCallID: activeToolCalls[last].id, result: result)
+            }
+            // A pane attached mid-turn might receive a result without its matching start.
+            if completedDelegation
+                || ((payload["name"] as? String ?? payload["tool"] as? String ?? payload["tool_name"] as? String)
+                    .map(Self.isDelegationTool) == true)
+            {
+                refreshDelegationStatus()
             }
             if let todos = payload["todos"] as? [[String: Any]], let sessionID {
                 applyTodos(todos, sessionID: sessionID, revision: payload["revision"] as? Int ?? 0)
@@ -1898,12 +2022,9 @@ extension DockModel {
             DebugLog.write("model: unknown event type: \(type) params: \(params.keys.sorted().joined(separator: ", "))")
             break
         }
-        if type == "sessions.changed" || type.hasPrefix("tool.") || type.hasPrefix("subagent.")
-            || type == "message.start" || type == "message.complete"
-        {
-            refreshDelegationStatus()
-            cacheCurrentAgentState()
-        }
+        let turnBoundary = type == "sessions.changed" || type == "message.start" || type == "message.complete"
+        if turnBoundary { refreshDelegationStatus() }
+        if turnBoundary || type.hasPrefix("tool.") || type.hasPrefix("subagent.") { cacheCurrentAgentState() }
     }
 
     func appendTerminalErrorMessage(_ text: String) {
@@ -2135,11 +2256,13 @@ extension DockModel {
             // Live text goes to the open thought row only; writing it into the
             // step broke TurnActivityView's equality on every reasoning flush.
             if state.isComplete {
-                streamingTurnActivity[index].result = state.text
+                var call = streamingTurnActivity[index]
+                call.result = state.text
+                recordTurnActivity(call)
                 closeTurnThinking()
             }
         } else if !state.isComplete || !state.text.isEmpty {
-            streamingTurnActivity.append(
+            recordTurnActivity(
                 ActiveToolCall(
                     id: "thinking:\(UUID().uuidString)",
                     name: ActiveToolCall.thinkingName,
@@ -2164,10 +2287,12 @@ extension DockModel {
             !streamingTurnActivity[index].isComplete
         {
             guard isComplete else { return }
-            streamingTurnActivity[index].isComplete = true
-            streamingTurnActivity[index].completedAt = Date()
+            var call = streamingTurnActivity[index]
+            call.isComplete = true
+            call.completedAt = Date()
+            recordTurnActivity(call)
         } else if !isComplete {
-            streamingTurnActivity.append(
+            recordTurnActivity(
                 ActiveToolCall(
                     id: "compaction:\(UUID().uuidString)",
                     name: ActiveToolCall.compactionName,
@@ -2198,24 +2323,11 @@ extension DockModel {
             && !streamingTurnActivity[index].isComplete
         {
             let text = streamingReasoningBuffer.isEmpty ? liveReasoning.text : streamingReasoningBuffer
-            if !text.isEmpty { streamingTurnActivity[index].result = text }
-            streamingTurnActivity[index].isComplete = true
-            streamingTurnActivity[index].completedAt = Date()
-        }
-    }
-
-    static func upsert(_ calls: [ActiveToolCall], into log: inout [ActiveToolCall]) {
-        var indices: [String: Int] = [:]
-        for (index, call) in log.enumerated() where indices[call.id] == nil {
-            indices[call.id] = index
-        }
-        for call in calls {
-            if let index = indices[call.id] {
-                log[index] = call
-            } else {
-                indices[call.id] = log.count
-                log.append(call)
-            }
+            var call = streamingTurnActivity[index]
+            if !text.isEmpty { call.result = text }
+            call.isComplete = true
+            call.completedAt = Date()
+            recordTurnActivity(call)
         }
     }
 
@@ -2387,9 +2499,10 @@ extension DockModel {
         // A few Hermes adapters omit the final tool-result identifier. The
         // response boundary is authoritative, so do not leave those calls
         // displayed as running after the assistant has completed.
-        for index in activeToolCalls.indices where !activeToolCalls[index].isComplete {
-            activeToolCalls[index].isComplete = true
-            activeToolCalls[index].completedAt = Date()
+        for var call in activeToolCalls where !call.isComplete {
+            call.isComplete = true
+            call.completedAt = Date()
+            recordActiveToolCall(call)
         }
         status = .idle
         conversationActivityPhase = .idle

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 
@@ -82,5 +83,105 @@ struct SessionPaneStoreTests {
         let room = QuickDestination(sessionID: QuickDestination.groupRoomPrefix + "r1", title: "Team")
         #expect(room.groupRoomID == "r1")
         #expect(QuickDestination(sessionID: "s1").groupRoomID == nil)
+    }
+
+    @MainActor @Test func switchingTabsRestoresTheDraftAndOwnedImageUntilClosed() async throws {
+        let runtime = DockModel(initialSessionID: "base-chat", loadArchives: false, rpcClient: SplitPaneDraftClient())
+        runtime.isHermesConnected = true
+        let store = SessionPaneStore()
+        store.runtime = runtime
+        defer {
+            store.closeAll()
+            runtime.shutdown()
+        }
+        let first = QuickDestination(sessionID: "draft-chat")
+        let second = QuickDestination(sessionID: "other-chat")
+        store.open(first, target: .newPanel(1))
+        let panel = try #require(store.panels.last)
+        let original = try await loaded(panel.chat)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data([1]).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let image = ImageAttachment(
+            image: NSImage(size: CGSize(width: 1, height: 1)), fileURL: url, ownsTemporaryFile: true)
+        original.draft = "Unsent draft"
+        original.pendingImages = [image]
+
+        store.open(second, target: .tab(1))
+        let other = try await loaded(panel.chat)
+        #expect(other.draft.isEmpty)
+        #expect(other.pendingImages.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        store.select("draft-chat", in: panel.id)
+        let restored = try await loaded(panel.chat)
+        #expect(restored !== original)
+        #expect(restored.draft == "Unsent draft")
+        #expect(restored.pendingImages.first?.id == image.id)
+        store.closeTab("draft-chat", in: panel.id)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @MainActor @Test func parkedLayoutReusesOnlyOneProjectionAndRestoresOtherDrafts() async throws {
+        let client = SplitPaneDraftClient()
+        let runtime = DockModel(initialSessionID: "base-chat", loadArchives: false, rpcClient: client)
+        runtime.isHermesConnected = true
+        let store = SessionPaneStore()
+        store.runtime = runtime
+        defer {
+            store.closeAll()
+            runtime.shutdown()
+        }
+        store.open(QuickDestination(sessionID: "warm-chat"), target: .newPanel(1))
+        store.open(QuickDestination(sessionID: "cold-chat"), target: .newPanel(2))
+        let warm = try #require(store.panels.first { $0.selectedID == "warm-chat" })
+        let cold = try #require(store.panels.first { $0.selectedID == "cold-chat" })
+        let warmModel = try await loaded(warm.chat)
+        let coldModel = try await loaded(cold.chat)
+        coldModel.draft = "Parked draft"
+        store.activate("warm-chat", in: warm.id)
+        let reads = client.resumed.filter { $0 == "warm-chat" }.count
+
+        store.showLayout(bots: true)
+        #expect(warm.chat.conversation === warmModel)
+        #expect(cold.chat.conversation == nil)
+        let destination = try #require(warm.selected)
+        #expect(!warm.chat.canReuse(destination, runtime: runtime, now: .now + .seconds(31)))
+        store.showLayout(bots: false)
+        let reloaded = try await loaded(cold.chat)
+        #expect(store.focusedProjection === warmModel)
+        #expect(client.resumed.filter { $0 == "warm-chat" }.count == reads)
+        #expect(reloaded !== coldModel)
+        #expect(reloaded.draft == "Parked draft")
+
+        store.showLayout(bots: true)
+        runtime.isHermesConnected = false
+        runtime.isHermesConnected = true
+        store.showLayout(bots: false)
+        _ = try await loaded(warm.chat)
+        #expect(client.resumed.filter { $0 == "warm-chat" }.count > reads)
+    }
+
+    @MainActor private func loaded(_ pane: EdgeQuickConversationModel) async throws -> DockModel {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while pane.conversation == nil || pane.isLoading, .now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let model = try #require(pane.conversation)
+        try #require(!pane.isLoading && !pane.paneLoadFailed && model.sessionActionsReady)
+        return model
+    }
+}
+
+@MainActor private final class SplitPaneDraftClient: HermesRPCClientProtocol {
+    var onEvent: ((String, [String: Any]) -> Void)?
+    private(set) var resumed: [String] = []
+    func connect() async throws {}
+    func close() {}
+    func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
+        if method == "session.resume", let id = params["session_id"] as? String {
+            resumed.append(id)
+            return ["session_id": id, "session_key": id, "messages": []]
+        }
+        return [:]
     }
 }

@@ -27,7 +27,8 @@ extension DockModel {
             queued?.botMentions ?? composer.botMentions, from: originalText, to: prompt)
         guard !prompt.isEmpty || !attachedImages.isEmpty || !attachedPDFs.isEmpty || !contexts.isEmpty,
             !isForeground
-                || (!isSending && sessionActionsReady && !isUpdatingSessionModel && !isUpdatingSessionFast
+                || (conversationQueue?.lostTurn == nil && !isSending && sessionActionsReady
+                    && !isUpdatingSessionModel && !isUpdatingSessionFast
                     && !isRestoringSession && interruptState != .requesting
                     && (sessionID != nil || (newSessionCreationAuthorized && !isCreatingSession)))
         else { return }
@@ -160,6 +161,7 @@ extension DockModel {
             }
             @MainActor func canSubmit(to runtimeID: String?) -> Bool {
                 guard !hasShutDown else { return false }
+                if isForeground, conversationQueue?.lostTurn != nil { return false }
                 if let queueOwner { return queuedSubmissions[queueOwner] == sendID }
                 return ownsForeground(runtimeID)
             }
@@ -241,6 +243,7 @@ extension DockModel {
                 }
                 let material = fileReferences.isEmpty ? text : text + "\n\n" + fileReferences.joined(separator: "\n")
                 let annotated = ComposerMentionPresentation.annotatedPrompt(material, profileIDs: mentionProfiles)
+                var promptImages: [HermesPromptImage] = []
                 for attachedImage in attachedImages {
                     let base64 = try await AttachmentPayload.encoded(at: attachedImage.fileURL)
                     guard canSubmit(to: promptSessionID) else { return }
@@ -252,15 +255,11 @@ extension DockModel {
                             "filename": attachedImage.fileName,
                         ])
                     )
-                    let attached = (attachResult["attached"] as? Bool) ?? false
-                    guard attached else {
-                        throw HermesGateway.GatewayError.imageAttachFailed(
-                            (attachResult["message"] as? String) ?? "Hermes could not attach the image."
-                        )
-                    }
-                    DebugLog.write("model: image attached")
-
+                    promptImages.append(
+                        try HermesPromptImage(receipt: attachResult, requiresReference: sessionRPCClient.nativeVerified)
+                    )
                 }
+                let imageFields = try HermesPromptImage.submissionFields(promptImages, sendID: sendID)
 
                 guard canSubmit(to: promptSessionID) else { return }
                 let baselineAttempt = UUID()
@@ -297,11 +296,12 @@ extension DockModel {
                 }
                 let acknowledgment = try await sessionRPCClient.request(
                     HermesFeatureIDs.ID.promptSubmit.rawValue,
-                    params: scoped([
-                        "session_id": promptSessionID,
-                        "text": outgoingText,
-                        "voice_turn": isVoiceTurn, "queued": queued != nil,
-                    ]), sharedBrowserTabs: sharedBrowserTabs)
+                    params: scoped(
+                        imageFields.merging([
+                            "session_id": promptSessionID,
+                            "text": outgoingText,
+                            "voice_turn": isVoiceTurn, "queued": queued != nil,
+                        ]) { _, prompt in prompt }), sharedBrowserTabs: sharedBrowserTabs)
                 if secondaryGatewaySettings == nil, sharesMacWorkspace,
                     acknowledgment["status"] as? String == "streaming"
                 {
@@ -655,7 +655,7 @@ extension DockModel {
 
     func drainQueuedPromptIfIdle(resumePausedQueue: Bool = false) {
         guard sessionActionsReady, !isSending, status == .idle, !isRestoringSession, !isUpdatingSessionModel,
-            !isUpdatingSessionFast,
+            !isUpdatingSessionFast, conversationQueue?.lostTurn == nil,
             pendingBotMentions.isEmpty,
             !nativeVoiceCapture.isAwaitingPlaybackDrain,
             let sessionID, let owner = queuedPromptSessionID
@@ -738,7 +738,7 @@ extension DockModel {
     }
 
     func submitComposerInput(mentionProfiles: [String]? = nil) {
-        guard sessionActionsReady, interruptState != .requesting else { return }
+        guard sessionActionsReady, interruptState != .requesting, conversationQueue?.lostTurn == nil else { return }
         if composer.peerBotMention != nil {
             submitPeerBotMessage()
             return

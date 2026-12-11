@@ -410,6 +410,9 @@ final class GroupChatStore: ObservableObject {
     @Published var composerDrafts: [String: GroupComposerDraft] = [:]
     @Published private(set) var sendingRooms: Set<String> = []
     @Published private(set) var workingRooms: Set<String> = []
+    @Published private(set) var roomRunStatus: [String: Bool] = [:]
+    @Published private(set) var completedRooms: Set<String> = []
+    @Published private(set) var unreadReplyCounts: [String: Int] = [:]
     /// When each room was last seen working; keeps polling fast between chained turns.
     private var lastBusyAt: [String: Date] = [:]
     @Published private(set) var approvals: [String: [GroupRoomApproval]] = [:]
@@ -458,6 +461,10 @@ final class GroupChatStore: ObservableObject {
     /// Newest message per room for the sidebar row, and the seq it was read at.
     @Published private(set) var lastMessages: [String: GroupLastMessage] = [:]
     private var previewSeq: [String: Int] = [:]
+    private var finishedCandidateSeq: [String: Int] = [:]
+    private var unreadCountRevision: [String: (seen: Int, latest: Int)] = [:]
+    private var roomStateRevision: [String: Int] = [:]
+    private var roomStateHead: [String: Int] = [:]
     /// This gateway's install identity and whether RoomLink peers are usable.
     @Published private(set) var installID: String?
     @Published private(set) var isRoomLinkEnabled = false
@@ -502,6 +509,9 @@ final class GroupChatStore: ObservableObject {
     func sidebarRowChanges(_ roomID: String) -> AnyPublisher<Void, Never> {
         Publishers.MergeMany([
             Self.sidebarChanges($workingRooms.map { $0.contains(roomID) }),
+            Self.sidebarChanges($roomRunStatus.map { $0[roomID] }),
+            Self.sidebarChanges($completedRooms.map { $0.contains(roomID) }),
+            Self.sidebarChanges($unreadReplyCounts.map { $0[roomID] }),
             Self.sidebarChanges($pendingRooms.map { $0.contains(roomID) }),
             Self.sidebarChanges($seenSeq.map { $0[roomID] }),
             Self.sidebarChanges($approvals.map { $0[roomID]?.isEmpty != false }),
@@ -518,6 +528,7 @@ final class GroupChatStore: ObservableObject {
     func markSeen(_ roomID: String, through seq: Int) {
         guard seq > (seenSeq[roomID] ?? -1) else { return }
         seenSeq[roomID] = seq
+        unreadReplyCounts[roomID] = nil
     }
 
     func bind(to client: HermesRPCClientProtocol) {
@@ -539,10 +550,17 @@ final class GroupChatStore: ObservableObject {
         cursors = [:]
         pollGenerations = [:]
         previewSeq = [:]
+        finishedCandidateSeq = [:]
+        unreadCountRevision = [:]
+        roomStateRevision = [:]
+        roomStateHead = [:]
         lastMessages = [:]
         approvals = [:]
         retries = [:]
         workingRooms = []
+        roomRunStatus = [:]
+        completedRooms = []
+        unreadReplyCounts = [:]
         lastBusyAt = [:]
         blockedRooms = []
         memberActivity = [:]
@@ -570,6 +588,7 @@ final class GroupChatStore: ObservableObject {
         let generation = bindingGeneration
         roomRefreshGeneration += 1
         let refresh = roomRefreshGeneration
+        let foregroundAtStart = roomStateRevision
         if !isAvailable {
             guard let caps = try? await HermesControlRPC(client: client).groupCapabilities(),
                 caps["driver"] as? Bool == true, generation == bindingGeneration, refresh == roomRefreshGeneration
@@ -582,6 +601,17 @@ final class GroupChatStore: ObservableObject {
             supportsAttachments = methods.contains(HermesFeatureIDs.ID.groupsAttachmentUpload.rawValue)
             supportsContinue = methods.contains(HermesFeatureIDs.ID.groupsContinue.rawValue)
         }
+        func invalidInventory() -> Bool {
+            if generation == bindingGeneration, refresh == roomRefreshGeneration {
+                for roomID in Set(roomRunStatus.keys).union(unreadReplyCounts.keys)
+                where foregroundAtStart[roomID] == roomStateRevision[roomID] {
+                    roomRunStatus[roomID] = nil
+                    unreadReplyCounts[roomID] = nil
+                    unreadCountRevision[roomID] = nil
+                }
+            }
+            return false
+        }
         var listed: [GroupRoom] = []
         var ids = Set<String>()
         var offset = 0
@@ -591,21 +621,34 @@ final class GroupChatStore: ObservableObject {
             guard let result = try? await client.request(HermesFeatureIDs.ID.groupsList.rawValue, params: params),
                 generation == bindingGeneration, refresh == roomRefreshGeneration,
                 let rows = result["rooms"] as? [[String: Any]]
-            else { return false }
+            else { return invalidInventory() }
             for row in rows {
-                guard let id = row["room_id"] as? String, !id.isEmpty else { return false }
+                guard let id = row["room_id"] as? String, !id.isEmpty else { return invalidInventory() }
                 if row["disbanded_at"] as? Double != nil { continue }
-                guard let room = GroupRoom(row) else { return false }
+                guard let room = GroupRoom(row) else { return invalidInventory() }
                 if ids.insert(room.id).inserted { listed.append(room) }
             }
             guard let next = result["next_offset"], !(next is NSNull) else { break }
-            guard let value = next as? Int, value > offset else { return false }
+            guard let value = next as? Int, value > offset else { return invalidInventory() }
             offset = value
         }
         // A room first seen here starts read; only later activity marks it unread.
         for room in listed where seenSeq[room.id] == nil { markSeen(room.id, through: room.latestSeq) }
+        for room in listed {
+            if let head = roomStateHead[room.id], head < room.latestSeq {
+                roomRunStatus[room.id] = nil
+                completedRooms.remove(room.id)
+            }
+            if let cached = unreadCountRevision[room.id], cached.latest < room.latestSeq {
+                unreadReplyCounts[room.id] = nil
+                unreadCountRevision[room.id] = nil
+            }
+        }
         if listed != rooms { rooms = listed }
         for room in listed where room.latestSeq != previewSeq[room.id] {
+            guard foregroundAtStart[room.id] == roomStateRevision[room.id] else { continue }
+            completedRooms.remove(room.id)
+            finishedCandidateSeq[room.id] = nil
             // The last message sits within the trailing bookkeeping events of its turn.
             let page = try? await client.request(
                 HermesFeatureIDs.ID.groupsLog.rawValue,
@@ -613,14 +656,138 @@ final class GroupChatStore: ObservableObject {
                     "room_id": room.id, "since_seq": max(0, room.latestSeq - 12), "limit": 12,
                 ])
             guard generation == bindingGeneration, refresh == roomRefreshGeneration else { return false }
-            guard let page else { continue }
+            guard foregroundAtStart[room.id] == roomStateRevision[room.id], let page else { continue }
+            if let cursor = page["cursor"] as? Int, page["has_more"] as? Bool == false,
+                let rows = page["events"] as? [[String: Any]],
+                Self.hasVerifiedFinishedOutcome(rows, cursor: cursor, latest: room.latestSeq)
+            {
+                finishedCandidateSeq[room.id] = room.latestSeq
+            }
             previewSeq[room.id] = room.latestSeq
             let recent = (page["events"] as? [[String: Any]] ?? []).compactMap(GroupRoomEvent.init)
             updateLastMessage(room.id, from: recent)
             // Rooms on screen announce from their own poll.
             if (viewers[room.id] ?? 0) == 0 { announce(recent, in: room.id) }
         }
+        for room in listed {
+            guard generation == bindingGeneration, refresh == roomRefreshGeneration else { return false }
+            guard foregroundAtStart[room.id] == roomStateRevision[room.id] else { continue }
+            await refreshSidebar(
+                room, client: client, generation: generation, refresh: refresh,
+                stateRevision: foregroundAtStart[room.id])
+        }
         return generation == bindingGeneration && refresh == roomRefreshGeneration
+    }
+
+    private func refreshSidebar(
+        _ room: GroupRoom, client: HermesRPCClientProtocol, generation: Int, refresh: Int, stateRevision: Int?
+    ) async {
+        let poll = pollGenerations[room.id]
+        let state = try? await client.request(HermesFeatureIDs.ID.groupsState.rawValue, params: ["room_id": room.id])
+        guard generation == bindingGeneration, refresh == roomRefreshGeneration,
+            poll == pollGenerations[room.id], stateRevision == roomStateRevision[room.id]
+        else { return }
+        let working = (state?["driver_status"] as? [String: Any])?["working"] as? Bool
+        guard (state?["room"] as? [String: Any])?["latest_seq"] as? Int == room.latestSeq else {
+            completedRooms.remove(room.id)
+            roomRunStatus[room.id] = nil
+            unreadReplyCounts[room.id] = nil
+            unreadCountRevision[room.id] = nil
+            return
+        }
+        if working == false, finishedCandidateSeq[room.id] == room.latestSeq { completedRooms.insert(room.id) }
+        roomStateHead[room.id] = room.latestSeq
+        recordRoomWorking(working, in: room.id)
+
+        guard let seen = seenSeq[room.id], seen < room.latestSeq else {
+            unreadReplyCounts[room.id] = 0
+            return
+        }
+        if let cached = unreadCountRevision[room.id], cached.seen == seen, cached.latest == room.latestSeq,
+            unreadReplyCounts[room.id] != nil
+        {
+            return
+        }
+        unreadReplyCounts[room.id] = nil
+        unreadCountRevision[room.id] = nil
+        let countStateRevision = roomStateRevision[room.id]
+        var cursor = seen
+        var count = 0
+        for _ in 0..<20 {
+            let page = try? await client.request(
+                HermesFeatureIDs.ID.groupsLog.rawValue,
+                params: ["room_id": room.id, "since_seq": cursor, "limit": 500])
+            guard generation == bindingGeneration, refresh == roomRefreshGeneration,
+                seenSeq[room.id] == seen, roomStateRevision[room.id] == countStateRevision
+            else { return }
+            if let latest = page?["latest_seq"] as? Int, latest != room.latestSeq {
+                completedRooms.remove(room.id)
+                roomRunStatus[room.id] = nil
+            }
+            guard let rows = page?["events"] as? [[String: Any]],
+                let next = page?["cursor"] as? Int, next >= cursor,
+                (page?["latest_seq"] as? Int) == room.latestSeq,
+                let more = page?["has_more"] as? Bool, !more || next > cursor
+            else { return }
+            var previous = cursor
+            for row in rows {
+                guard let seq = row["seq"] as? Int, seq > previous, seq <= next,
+                    let kind = row["kind"] as? String
+                else { return }
+                previous = seq
+                if kind == "message.member", seq <= room.latestSeq {
+                    guard let event = GroupRoomEvent(row), case .member = event.kind else { return }
+                    count += 1
+                }
+            }
+            cursor = next
+            if !more || cursor >= room.latestSeq {
+                guard cursor >= room.latestSeq else { return }
+                unreadReplyCounts[room.id] = count
+                unreadCountRevision[room.id] = (seen, room.latestSeq)
+                return
+            }
+        }
+    }
+
+    static func hasVerifiedFinishedOutcome(_ rows: [[String: Any]], cursor: Int, latest: Int) -> Bool {
+        guard cursor >= latest else { return false }
+        let relevant: Set<String> = [
+            "message.member", "message.user", "turn.started", "turn.failed", "member.unavailable",
+            "room.stop_requested",
+        ]
+        var previous = 0
+        var last: [String: Any]?
+        for row in rows {
+            guard let seq = row["seq"] as? Int, seq > previous, seq <= latest,
+                let kind = row["kind"] as? String
+            else { return false }
+            previous = seq
+            if relevant.contains(kind) { last = row }
+        }
+        guard let last, let event = GroupRoomEvent(last), case .member = event.kind else { return false }
+        return true
+    }
+
+    private func recordRoomWorking(_ working: Bool?, in roomID: String, publishStatus: Bool = true) {
+        if working == true { completedRooms.remove(roomID) }
+        roomRunStatus[roomID] = publishStatus ? working : nil
+        roomStateRevision[roomID, default: 0] += 1
+        guard let working else { return }
+        if working { lastBusyAt[roomID] = .now }
+        if working { workingRooms.insert(roomID) } else { workingRooms.remove(roomID) }
+    }
+
+    func invalidateConnection() {
+        roomRefreshGeneration += 1
+        for roomID in Array(pollGenerations.keys) { pollGenerations[roomID, default: 0] += 1 }
+        roomRunStatus = [:]
+        completedRooms = []
+        unreadReplyCounts = [:]
+        unreadCountRevision = [:]
+        finishedCandidateSeq = [:]
+        previewSeq = [:]
+        roomStateHead = [:]
     }
 
     /// Sidebar preview: "You: …" or "Rook: …" from the newest message event.
@@ -885,15 +1052,32 @@ final class GroupChatStore: ObservableObject {
         if markRead && !Task.isCancelled { markSeen(roomID, through: cursor) }
         updateLastMessage(roomID, from: appended)
 
-        guard
-            let state = try? await client.request(HermesFeatureIDs.ID.groupsState.rawValue, params: ["room_id": roomID])
-        else { return }
+        let state = try? await client.request(HermesFeatureIDs.ID.groupsState.rawValue, params: ["room_id": roomID])
         guard generation == bindingGeneration, pollGenerations[roomID] == pollGeneration else { return }
+        guard let state else {
+            recordRoomWorking(nil, in: roomID)
+            return
+        }
         let status = state["driver_status"] as? [String: Any]
-        let working = status?["working"] as? Bool == true
-        if working { lastBusyAt[roomID] = .now }
-        if working != workingRooms.contains(roomID) {
-            if working { workingRooms.insert(roomID) } else { workingRooms.remove(roomID) }
+        guard let working = status?["working"] as? Bool else {
+            recordRoomWorking(nil, in: roomID)
+            return
+        }
+        let stateHead = (state["room"] as? [String: Any])?["latest_seq"] as? Int
+        let listedHead = rooms.first(where: { $0.id == roomID })?.latestSeq
+        if stateHead == nil {
+            completedRooms.remove(roomID)
+            roomStateHead[roomID] = nil
+            recordRoomWorking(working, in: roomID, publishStatus: false)
+        }
+        if let stateHead, listedHead.map({ stateHead >= $0 }) ?? true {
+            roomStateHead[roomID] = stateHead
+            if stateHead == previewSeq[roomID], finishedCandidateSeq[roomID] == stateHead, !working {
+                completedRooms.insert(roomID)
+            } else {
+                completedRooms.remove(roomID)
+            }
+            recordRoomWorking(working, in: roomID)
         }
         let activity = GroupMemberActivity.list(from: status)
         if memberActivity[roomID] != activity { memberActivity[roomID] = activity }
@@ -912,7 +1096,8 @@ final class GroupChatStore: ObservableObject {
             if blocked { blockedRooms.insert(roomID) } else { blockedRooms.remove(roomID) }
         }
         if let room = (state["room"] as? [String: Any]).flatMap(GroupRoom.init),
-            let index = rooms.firstIndex(where: { $0.id == roomID }), rooms[index] != room
+            let index = rooms.firstIndex(where: { $0.id == roomID }),
+            room.latestSeq >= rooms[index].latestSeq, rooms[index] != room
         {
             rooms[index] = room
         }

@@ -119,7 +119,10 @@ struct GatewayBotSection: View {
         }
         .onReceive(groups.sidebarInventoryChanges) { _ in roomRevision &+= 1 }
         .onChange(of: bots.bots, initial: true) { _, roster in folders.sync(roster, model: bots) }
-        .onReceive(source.connectionChanges) { isConnected = $0 }
+        .onReceive(source.connectionChanges) {
+            isConnected = $0
+            if !$0 { groups.invalidateConnection() }
+        }
         .task(id: hostVisible && isConnected ? source.profileClient.map(ObjectIdentifier.init) : nil) {
             guard hostVisible, isConnected, source.profileClient != nil else { return }
             await bots.loadBotDeletionCapability()
@@ -136,7 +139,7 @@ struct GatewayBotSection: View {
         if case .room(let room, let date) = item {
             GroupChatSidebarRow(
                 room: room, store: groups, botMode: bots, style: style, isSelected: false, date: date,
-                onOpen: { onOpenRoom(room.id) }, onOpenRoom: onOpenRoom)
+                onOpen: { onOpenRoom(room.id) }, isConnected: isConnected, onOpenRoom: onOpenRoom)
         } else if case .bot(let bot) = item {
             let menu = BotChatRowMenu(
                 source: source, bot: bot, style: style, onEdit: onEditProfile, onDelete: onDeleteBot,
@@ -145,10 +148,11 @@ struct GatewayBotSection: View {
                 Button {
                     onOpen(bot)
                 } label: {
-                    BotChatSidebarRowLabel(bot: bot, avatar: bots.avatarImages[bot.id], style: style)
+                    BotChatSidebarRowLabel(
+                        bot: bot, avatar: bots.avatarImages[bot.id], style: style, showsUnread: true, source: source)
                 }
                 .buttonStyle(.dockHover)
-                .accessibilityLabel("\(bot.name), \(source.name)")
+                .accessibilityHint("Open the main chat on \(source.name)")
                 menu
             }
             .dockContextMenu { menu.actions }

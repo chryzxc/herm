@@ -9,6 +9,7 @@ extension DockPopover {
                 isFloating: !usesWindowChrome, isCompact: isNarrowLayout, hostIsVisible: hostPresentation.isVisible,
                 terminalScope: statusTerminalScope, workflow: developerWorkflow,
                 repositoryDetailPath: activeSessionRepositoryPath,
+                resourceGateways: [statusResourceGateway] + resourceGateways.filter { $0 !== statusResourceGateway },
                 requestRepositoryDetails: {
                     await developerWorkflow.setActiveRepository(
                         path: activeSessionRepositoryPath, preferences: repositoryPreferences, control: controlCenter)
@@ -56,6 +57,30 @@ extension DockPopover {
                 session: WorkspaceIdentity.session(model), section: .terminal, terminalTabID: tabID)
             ensureInspectorPanelVisible()
         case .preview, .none: break
+        }
+    }
+
+    private var resourceGateways: [DockModel] {
+        [workspaceModel] + gatewayWorkspaces.workspaces.map(\.model)
+    }
+
+    private var statusResourceGateway: DockModel {
+        switch fullscreenSurface {
+        case .gatewayChat, .bots:
+            return gatewayChatWorkspace?.model ?? workspaceModel
+        case .global:
+            if fullscreenGlobalTab == .tasks {
+                return taskGatewayID.flatMap(gatewayWorkspaces.workspace)?.model ?? workspaceModel
+            }
+            if fullscreenGlobalTab == .kanban {
+                return groupedGatewayID.flatMap(gatewayWorkspaces.workspace)?.model ?? workspaceModel
+            }
+            if fullscreenGlobalTab.usesGatewayScope {
+                return selectedGatewayWorkspace?.model ?? workspaceModel
+            }
+            return workspaceModel
+        default:
+            return workspaceModel
         }
     }
 

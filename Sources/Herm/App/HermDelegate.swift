@@ -855,6 +855,8 @@ private final class DockPanelController: NSObject, NSWindowDelegate {
         // screen edge while ordinary presentations remain fully rounded.
         hostingView.layer?.masksToBounds = false
         hostingView.sizingOptions = []
+        // The placement already supplies the screen-edge clearance.
+        hostingView.safeAreaRegions = []
         let container = hostingView.panelContainer()
         workspaceHost = container
         panel.contentView = container

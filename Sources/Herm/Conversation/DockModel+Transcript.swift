@@ -223,11 +223,13 @@ extension DockModel {
     /// running: a Bot's `hermes -p <bot> chat -Q` writes straight to its
     /// profile's state.db, so no events reach Herm. Show its activity as a
     /// live turn and re-read stored rows until the reply lands.
-    func showExternalTurn(_ activity: [ActiveToolCall], generation: Int) {
+    func showExternalTurn(_ activity: [ActiveToolCall], generation: Int, knownStopped: Bool = false) {
         // ponytail: idle-time heuristic; a single tool call quieter than this
         // reads as finished. Switch to a Hermes liveness flag if one appears.
         let idleLimit: TimeInterval = 15 * 60
-        guard let latest = activity.map(\.startedAt).max(), Date().timeIntervalSince(latest) < idleLimit else {
+        guard !knownStopped, let latest = activity.map(\.startedAt).max(),
+            Date().timeIntervalSince(latest) < idleLimit
+        else {
             // Long dead: keep what it did visible instead of dropping it.
             messages.append(
                 ChatMessage(
@@ -303,59 +305,59 @@ extension DockModel {
                 guard generation == self.sessionResumeGeneration, self.streamingMessageID == watchedMessage,
                     revision == self.messagesRevision, !Task.isCancelled
                 else { continue }
+                let version = self.externalTailVersion
+                let rowIDs = self.transcriptMessageIDsByRowID
+                // The worker only reads value snapshots and carries image references unchanged.
+                let input = UncheckedTranscriptValue(
+                    value: (self.messages, restored, references, self.streamingTurnActivity))
+                let worker = Task.detached(priority: .utility) {
+                    let (messages, restored, references, activity) = input.value
+                    return UncheckedTranscriptValue(
+                        value: ExternalTranscriptTail.prepare(
+                            current: messages, previousRows: rowIDs, restored: restored, references: references,
+                            liveActivity: activity, liveID: watchedMessage))
+                }
+                let prepared = await withTaskCancellationHandler {
+                    await worker.value.value
+                } onCancel: {
+                    worker.cancel()
+                }
+                guard self.applyExternalTail(prepared, ifCurrent: version) else { continue }
                 previousTail = tail
                 lastFullRead = .now
-                let stable = Self.keepingMessageIDs(
-                    restored, previous: self.transcriptMessageIDsByRowID, previousMessages: self.messages)
-                let activityChanged = !ExternalTranscriptTail.sameActivity(
-                    self.streamingTurnActivity, restored.trailingActivity)
-                if tailChanged || activityChanged { lastChange = .now }
-                let merge = ExternalTranscriptTail.merge(
-                    current: self.messages, previousRows: self.transcriptMessageIDsByRowID,
-                    tail: stable.messages, tailRows: stable.rowIDs, liveID: watchedMessage)
-                if let merge {
-                    lastChange = .now
-                    self.applyExternalTail(merge, stableRows: stable.rowIDs, restored: restored, references: references)
-                }
+                if tailChanged || prepared.activityChanged || prepared.merge != nil { lastChange = .now }
                 self.transcriptHistoryCursor = ExternalTranscriptTail.cursor(
                     keeping: self.transcriptHistoryCursor, observing: loaded.cursor)
                 if restored.trailingActivity.isEmpty {
                     guard !loaded.rows.isEmpty else { continue }
-                    let replyPresent =
-                        stable.messages.last.map { last in
-                            last.role == .hermes && last.hasBodyText && self.messages.contains { $0.id == last.id }
-                        } ?? false
-                    self.endExternalTurn(commit: !replyPresent && merge?.inserted.isEmpty != false)
+                    self.endExternalTurn(commit: !prepared.hasStoredReply && prepared.merge?.inserted.isEmpty != false)
                     return
                 }
-                if activityChanged { self.streamingTurnActivity = restored.trailingActivity }
+                if prepared.activityChanged { self.streamingTurnActivity = restored.trailingActivity }
             }
         }
     }
 
+    var externalTailVersion: ExternalTranscriptTail.Version {
+        .init(
+            resume: sessionResumeGeneration, messages: messagesRevision, rowIDs: transcriptRowIDRevision,
+            activity: streamingTurnActivityRevision, reply: streamingMessageBufferRevision, liveID: streamingMessageID)
+    }
+
+    @discardableResult
     func applyExternalTail(
-        _ merge: ExternalTranscriptTail.Merge, stableRows: [Int: UUID], restored: RestoredTranscript,
-        references: [UUID: StoredMessageReference]
-    ) {
-        let renamed = Dictionary(
-            restored.rowIDs.compactMap { row, id in stableRows[row].map { (id, $0) } },
-            uniquingKeysWith: { first, _ in first })
-        let existing = Set(messages.map(\.id))
-        mergeTranscriptRowIDs(stableRows.filter { existing.contains($0.value) || merge.inserted.contains($0.value) })
-        var changedReferences: [UUID: StoredMessageReference] = [:]
-        for (id, reference) in references {
-            let stableID = renamed[id] ?? id
-            guard existing.contains(stableID) || merge.inserted.contains(stableID),
-                storedMessageReferences[stableID] != reference
-            else { continue }
-            changedReferences[stableID] = reference
-        }
-        // A stored page may update many pin and delivery references. Publish the
-        // patch once so every transcript observer sees the whole page together.
-        if !changedReferences.isEmpty {
-            storedMessageReferences.merge(changedReferences) { _, incoming in incoming }
-        }
+        _ prepared: ExternalTranscriptTail.Prepared, ifCurrent version: ExternalTranscriptTail.Version
+    )
+        -> Bool
+    {
+        guard !Task.isCancelled, !hasShutDown, externalTailVersion == version else { return false }
+        guard let merge = prepared.merge else { return true }
+        mergeTranscriptRowIDs(prepared.rowIDs)
+        let changed = prepared.references.filter { storedMessageReferences[$0.key] != $0.value }
+        // Publish one patch so every observer sees the whole page together.
+        if !changed.isEmpty { storedMessageReferences.merge(changed) { _, incoming in incoming } }
         messages = merge.messages
+        return true
     }
 
     static func externalTurnPollDelay(failures: Int, remaining: Duration) -> Duration {
@@ -365,7 +367,7 @@ extension DockModel {
     /// A re-read transcript keeps the IDs its stored rows already had, so
     /// SwiftUI updates rows in place instead of rebuilding and re-measuring
     /// every message on each 3s poll of a running Bot turn.
-    static func keepingMessageIDs(
+    nonisolated static func keepingMessageIDs(
         _ restored: RestoredTranscript, previous: [Int: UUID], previousMessages: [ChatMessage] = []
     ) -> (
         messages: [ChatMessage], rowIDs: [Int: UUID]
@@ -470,13 +472,42 @@ extension DockModel {
         guard generation == sessionResumeGeneration, sessionStorageID == previousCursor.storageSessionID,
             transcriptHistoryCursor == previousCursor
         else { throw CancellationError() }
+        // Large, disjoint pages can build their new message buffer without blocking a scroll.
+        // Pending sends and overlaps still use the canonical reconciliation below.
+        let revision = messagesRevision
+        var joined: [ChatMessage]?
+        if messages.count >= 512, canPrependDisjoint(restored, cursor: loaded.cursor) {
+            let prefix = UncheckedTranscriptValue(value: restored.messages)
+            let suffix = UncheckedTranscriptValue(value: messages)
+            let worker = Task.detached(priority: .userInitiated) {
+                UncheckedTranscriptValue(value: prefix.value + suffix.value)
+            }
+            joined = await worker.value.value
+            try Task.checkCancellation()
+            guard generation == sessionResumeGeneration, sessionStorageID == previousCursor.storageSessionID,
+                transcriptHistoryCursor == previousCursor
+            else { throw CancellationError() }
+            if messagesRevision != revision || !canPrependDisjoint(restored, cursor: loaded.cursor) { joined = nil }
+        }
         earlierTranscriptRetryAfter = nil
-        prependEarlierTranscript(restored, references: references, cursor: loaded.cursor)
+        prependEarlierTranscript(restored, references: references, cursor: loaded.cursor, joined: joined)
+    }
+
+    private func canPrependDisjoint(_ restored: RestoredTranscript, cursor: TranscriptHistoryCursor) -> Bool {
+        guard !restored.messages.isEmpty,
+            !restored.rowIDs.keys.contains(where: { transcriptMessageIDsByRowID[$0] != nil })
+        else { return false }
+        if cursor.readOnlyResolvedSessionID != nil { return true }
+        let owner = composerDraftKey
+        return !pendingSessionSends.contains { $0.owner == owner }
     }
 
     private func prependEarlierTranscript(
-        _ restored: RestoredTranscript, references: [UUID: StoredMessageReference], cursor: TranscriptHistoryCursor
+        _ restored: RestoredTranscript, references: [UUID: StoredMessageReference], cursor: TranscriptHistoryCursor,
+        joined: [ChatMessage]? = nil
     ) {
+        let started = ProcessInfo.processInfo.systemUptime
+        defer { HermPerformanceRecorder.recordWork("transcript.historyMerge", since: started) }
         if transcriptHistoryCheckpoint?.resumeGeneration != sessionResumeGeneration,
             let previous = transcriptHistoryCursor, previous.hasMore,
             let oldest = messages.first
@@ -487,6 +518,12 @@ extension DockModel {
         transcriptHistoryCursor = cursor
         guard !restored.messages.isEmpty else {
             transcriptPresentationChanges.send()
+            return
+        }
+        if let joined {
+            mergeTranscriptRowIDs(restored.rowIDs)
+            storedMessageReferences.merge(references) { current, _ in current }
+            publishTranscriptPrepend(joined, inserted: restored.messages.count, removed: 0)
             return
         }
         let reconciliation =
@@ -517,16 +554,18 @@ extension DockModel {
         storedMessageReferences.merge(references.lazy.map { (renamed[$0.key] ?? $0.key, $0.value) }) {
             current, _ in current
         }
+        publishTranscriptPrepend(
+            inserted + retained, inserted: inserted.count, removed: messages.count - retained.count)
+        DebugLog.write("model: loaded \(restored.messages.count) earlier messages (offset \(cursor.nextOffset))")
+    }
+
+    private func publishTranscriptPrepend(_ joined: [ChatMessage], inserted: Int, removed: Int) {
         transcriptPrependGeneration &+= 1
         lastTranscriptPrepend = TranscriptHistoryPrepend(
-            generation: transcriptPrependGeneration,
-            count: inserted.count,
-            resultingCount: retained.count + inserted.count,
-            removedCount: messages.count - retained.count,
-            messagesRevision: messagesRevision &+ 1
+            generation: transcriptPrependGeneration, count: inserted, resultingCount: joined.count,
+            removedCount: removed, messagesRevision: messagesRevision &+ 1
         )
-        messages = inserted + retained
-        DebugLog.write("model: loaded \(restored.messages.count) earlier messages (offset \(cursor.nextOffset))")
+        messages = joined
     }
 
     /// Drop materialized older pages once the reader is back at the live tail.

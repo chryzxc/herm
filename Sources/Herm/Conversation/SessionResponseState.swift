@@ -60,6 +60,24 @@ struct SessionPendingSendReconciliation {
 }
 
 extension DockModel {
+    func resolveLostTurn(_ turn: HermesLostTurn, owner: SessionComposerDraft.Key) async {
+        guard !isResolvingLostTurn, sessionActionsReady, !isRestoringSession, let sessionID,
+            composerDraftKey == owner, conversationQueue?.lostTurn == turn
+        else { return }
+        let generation = sessionResumeGeneration
+        isResolvingLostTurn = true
+        defer { isResolvingLostTurn = false }
+        do {
+            try await HermesControlRPC(client: sessionRPCClient)
+                .resolveLostTurn(turn, sessionID: sessionID, profileID: sessionProfileID ?? profileScopeID)
+            guard generation == sessionResumeGeneration, composerDraftKey == owner else { return }
+            await refreshCurrentSession()
+        } catch {
+            guard generation == sessionResumeGeneration, composerDraftKey == owner else { return }
+            actionErrors.report("Could not clear lost turn", error: error)
+        }
+    }
+
     func observeQueuedSendStart(admissionID: String?) {
         let owner = composerDraftKey
         if let admissionID, !admissionID.isEmpty {

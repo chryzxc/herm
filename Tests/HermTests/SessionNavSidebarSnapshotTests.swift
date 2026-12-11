@@ -124,6 +124,48 @@ struct SessionNavSidebarSnapshotTests {
         #expect(selected.unreadInventory == old.unreadInventory)
     }
 
+    @Test func threeTabStripsOnlyReceiveTheirOwnStatusChangesWithALargeSidebar() throws {
+        let suite = "herm.test.tab-status.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let seen = SidebarSessionSeenStore(defaults: defaults)
+        let model = DockModel(loadArchives: false)
+        defer {
+            model.shutdown()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        var inputs = SessionNavSidebarSnapshot.inputs(model: model, control: ControlCenterModel(), seenStore: seen)
+        inputs.sessions = (0..<3_500).map { session("chat-\($0)") }
+        inputs.pinnedSessions = [session("pinned", updatedAt: Date(timeIntervalSince1970: 200), profileID: "other")]
+        inputs.allBotSessionsState = .ready([session("other-bot", profileID: "other")])
+        let snapshot = SessionNavSidebarSnapshot(inputs: inputs)
+        let tabs = SessionPaneTabStatusModel()
+        let open: Set<String> = ["chat-1200", "pinned", "other-bot", "missing"]
+        var leftPublications = 0
+        var middlePublications = 0
+        var rightPublications = 0
+        let left = tabs.entries(for: ["chat-1200"]).sink { _ in leftPublications += 1 }
+        let middle = tabs.entries(for: ["other-bot"]).sink { _ in middlePublications += 1 }
+        let right = tabs.entries(for: ["pinned"]).sink { _ in rightPublications += 1 }
+        tabs.update(from: snapshot, open: open, seenStore: seen)
+        #expect(Set(tabs.entries.keys) == ["chat-1200", "pinned", "other-bot"])
+        #expect([leftPublications, middlePublications, rightPublications] == ([2, 2, 2] as [Int]))
+
+        let active = snapshot.selecting("other-bot", status: .working)
+        tabs.update(from: active, open: open, seenStore: seen)
+        #expect(tabs.entries["other-bot"]?.status == .working)
+        #expect([leftPublications, middlePublications, rightPublications] == ([2, 3, 2] as [Int]))
+
+        seen.baseline(profileID: "other", sessions: [])
+        tabs.update(from: active, open: open, seenStore: seen)
+        #expect(tabs.entries["pinned"]?.status == .unreadComplete)
+        #expect([leftPublications, middlePublications, rightPublications] == ([2, 3, 3] as [Int]))
+        seen.markSeen(profileID: "other", sessionID: "pinned", at: Date(timeIntervalSince1970: 200))
+        tabs.update(from: active, open: open, seenStore: seen)
+        #expect(tabs.entries["pinned"]?.status == SidebarSessionStatus.none)
+        #expect([leftPublications, middlePublications, rightPublications] == ([2, 3, 4] as [Int]))
+        withExtendedLifetime((left, middle, right)) {}
+    }
+
     private func session(
         _ id: String,
         title: String = "Session",
