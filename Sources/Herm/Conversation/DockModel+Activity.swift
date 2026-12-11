@@ -344,7 +344,7 @@ extension DockModel {
     }
 
     var canRequestStop: Bool {
-        sessionActionsReady && sessionID != nil && interruptState != .requesting
+        sessionActionsReady && sessionID != nil && interruptState != .requesting && conversationQueue?.lostTurn == nil
     }
 
     @discardableResult
@@ -355,6 +355,7 @@ extension DockModel {
         interruptGeneration &+= 1
         let requestGeneration = interruptGeneration
         let originProfileID = sessionProfileID ?? profileScopeID
+        let executionGeneration = currentTurnRuntimeID == sessionID ? currentTurnExecutionGeneration : nil
         let owner = composerDraftKey
         let attemptID = UUID()
         sessionStopAttempts[owner] = SessionStopAttempt(id: attemptID, outcome: .requesting)
@@ -364,7 +365,7 @@ extension DockModel {
             do {
                 let response = try await interruptRPC.interrupt(
                     sessionID: sessionID,
-                    profileID: originProfileID
+                    profileID: originProfileID, executionGeneration: executionGeneration
                 )
                 guard sessionStopAttempts[owner]?.id == attemptID else { return }
                 let accepted = Self.interruptWasAccepted(response)

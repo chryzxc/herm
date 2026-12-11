@@ -635,11 +635,35 @@ final class HermesControlRPC {
             HermesFeatureIDs.ID.sessionDelete.rawValue,
             params: Self.profileParams(["session_id": sessionID], profileID: profileID))
     }
-    func interrupt(sessionID: String, profileID: String? = nil) async throws -> [String: Any] {
-        try await client.request(
+    func interrupt(
+        sessionID: String, profileID: String? = nil, executionGeneration: Int? = nil
+    ) async throws -> [String: Any] {
+        var params: [String: Any] = ["session_id": sessionID]
+        params["execution_generation"] = executionGeneration
+        let response = try await client.request(
             HermesFeatureIDs.ID.sessionInterrupt.rawValue,
-            params: Self.profileParams(["session_id": sessionID], profileID: profileID)
+            params: Self.profileParams(params, profileID: profileID)
         )
+        // A relay can speak the canonical contract without using native attachment.
+        // An explicit legacy acknowledgement or refusal keeps its original meaning.
+        if response["status"] == nil, response["accepted"] == nil, response["interrupted"] == nil,
+            let ref = response["ref"] as? [String: Any], ref["session_id"] as? String == sessionID
+        {
+            return try HermesNativeChatAdapter.interruptResult(response)
+        }
+        return response
+    }
+
+    func resolveLostTurn(_ turn: HermesLostTurn, sessionID: String, profileID: String?) async throws {
+        let result = try await client.request(
+            HermesFeatureIDs.ID.promptResolveUnknown.rawValue,
+            params: Self.profileParams(
+                [
+                    "session_id": sessionID, "admission_id": turn.admissionID, "execution_generation": turn.generation,
+                ], profileID: profileID))
+        guard result["admission_id"] as? String == turn.admissionID, result["status"] as? String == "terminal" else {
+            throw HermesNativeChatAdapter.Invalid.response
+        }
     }
     /// Hermes clamps `days` to 1…365 server-side.
     func usageAnalytics(days: Int) async throws -> Data {

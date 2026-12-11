@@ -202,14 +202,10 @@ struct DockStatusPill: View {
                 DockStatusDot(tone: tone, size: 6)
             }
             Text(text)
-                .dockFont(.metadata, weight: .semibold)
                 .foregroundStyle(Color.dockPrimaryText)
                 .lineLimit(1)
         }
-        .dockPadding(.horizontal, 10)
-        .frame(height: 24)
-        .background(Capsule().fill(tone.color.opacity(0.16)))
-        .overlay(Capsule().stroke(tone.color.opacity(0.45), lineWidth: 0.5))
+        .dockPill(tint: tone.color, outline: tone.color.opacity(0.45))
     }
 }
 
@@ -348,11 +344,8 @@ struct DockNavRow: View {
                 }
                 if showsUpdateBadge {
                     Text("Update")
-                        .dockFont(.compactStatus, weight: .semibold)
                         .foregroundStyle(inverted ? style.background : style.warning)
-                        .dockPadding(.horizontal, 6)
-                        .frame(height: 18)
-                        .background(Capsule().fill(style.warning.opacity(0.16)))
+                        .dockPill(tint: style.warning, compact: true)
                         .accessibilityLabel("Update available")
                 }
             }
@@ -692,11 +685,9 @@ struct DockSectionHeader<Actions: View>: View {
                         : (isHovering && isExpanded != nil ? style.secondaryText : style.metadataText))
             if let count, icon != nil {
                 Text(count > 99 ? "99+" : "\(count)")
-                    .dockFont(.metadata, weight: .semibold).monospacedDigit()
+                    .monospacedDigit()
                     .foregroundStyle(style.secondaryText)
-                    .dockPadding(.horizontal, 6)
-                    .frame(minHeight: 16)
-                    .background(Capsule().fill(tint.opacity(0.14)))
+                    .dockPill(tint: tint, compact: true)
             } else if let count {
                 Text(count > 99 ? "99+" : "\(count)")
                     .dockFont(.body).monospacedDigit()

@@ -275,17 +275,17 @@ command-like values, and section labels. Roles live in `DockTypography`.
 | `body` | 12pt regular | Body text, empty-state detail |
 | `control` | 12pt medium | Buttons, tabs, and footer actions |
 | `metadata` | 11pt regular | Dense metadata beside an established 11pt component |
-| Status label | 11pt semibold, tone hue | The short state on a card or pill |
+| Status label | 11pt semibold, tone hue | The short state on a card outside a pill |
 | `machineMetadata` | 11pt monospaced | Relative time, durations, IDs |
 | `metric` | 20pt semibold rounded, monospaced digits | Measured figures on monitoring surfaces, such as remaining quota |
 | `sectionLabel` | 10pt semibold monospaced, uppercase, 0.6 tracking | Section labels via `DockSectionLabel` and `DockSectionHeader` |
 | Navigation label | 13pt regular; semibold when selected | `DockNavRow` labels |
 | Identity name / role | 13pt semibold / 11pt regular `metadataText` | Two-line identity in a header bar (Bot name over its role) |
-| Count pill | 10pt semibold, monospaced digits | The count beside an uppercase section label |
+| Pill label | 10pt regular | Metadata, state, or counts inside the shared capsule. Counts can use tabular digits. |
 
-- Body text and interactive labels are never smaller than 12pt. 11pt is only
-  for metadata and status labels. 10pt is only for uppercase section labels
-  and their count pills. Navigation labels use 13pt.
+- Body text and standalone actions are never smaller than 12pt. Inline pill actions
+  use the pill label role. 11pt is for metadata and status labels outside pills.
+  10pt is for uppercase section labels and pill labels. Navigation labels use 13pt.
 - Use sentence case for actions and uppercase only for section labels.
 - Truncate only compact summaries. Expanded content wraps and stays selectable.
 - Completed conversation activity starts expanded when its response has no text or images, and remains manually collapsible.
@@ -321,7 +321,13 @@ defined by the radius tokens above. Custom themes may replace that silhouette
 without changing layout or hit targets. Origami uses clipped opposing corners
 on controls and panels, plus one quiet crease in the top trailing corner of
 larger surfaces. Status pills and other semantic capsules remain capsules so
-their meaning stays consistent across themes.
+their meaning stays consistent across themes. Use `.dockPill` for text-based status,
+metadata, count, and inline action pills. It supplies regular text and density-aware
+horizontal/vertical insets (8/3pt standard, 6/2pt compact). Prefer `DockStatusPill`
+for lifecycle state with a glyph and `DockMetadataPill` for linked or static metadata.
+Callers supply content and semantic color, not local font sizes, weights, or padding.
+Segmented controls, avatar overlays, and meter geometry retain their own components.
+The card contract rejects new hand-built label capsules.
 
 Themes also set `DockThemeStyle.material`, `selection`, `chrome`, and
 `animates`. Glass matches macOS Liquid Glass: an 80% neutral window tint in Light
@@ -995,6 +1001,18 @@ New Git revisions and terminal verification events recheck test evidence without
   Needs attention has a dedicated preview of approvals, questions, blocked cards, failures, and
   failing checks on the user's pull requests. The Activity snapshot uses the same attention inventory.
   Queued Bot work does not count as running.
+- Gateway resources is on by default with the bar and has its own switch. One pill shows the
+  highest current CPU, RAM, or storage usage across the connected gateways. Its hover or pinned
+  preview shows that peak in a padded, regular-weight compact status badge in the header
+  and lists each gateway, active first. Each gateway name
+  uses regular-weight metadata type and a primary-ink server glyph in a compact, high-contrast header band.
+  The neutral fill and visible outline distinguish it from the black popover surface without
+  borrowing warning colors. Resource labels and capacity sit on the left, with compact meters
+  and percentages aligned on the right. RAM and storage show used and total capacity for RAM and the volume that
+  holds Hermes data. Shared warning ink marks 80% and above, destructive
+  ink marks 95% and above. Compact, tinted badges distinguish High, Near limit, and At limit. The pill
+  folds before other context when space is tight. Missing data never reads as zero or falls
+  back to the Mac, and last readings are labeled not current after a failed refresh or disconnect.
 - The default context beside Activity is the nearest meeting or enabled routine in
   the next 30 minutes. It opens that item directly. Mac meetings honor Calendar access and
   hidden sources, and the bar does not request permission.
@@ -1009,7 +1027,8 @@ New Git revisions and terminal verification events recheck test evidence without
   verification, and simulators with the Local gateway. Unavailable items hide in the bar and
   say why in Settings.
 - Modes share the same row. Quiet shows "Quiet until 14:30", the attention count, "N held", and
-  End quiet. The bar uses inline button sizing to leave clearance above and below End quiet.
+  End quiet. End quiet and Gateway resources share the same inline capsule sizing and
+  regular-weight pill text.
   When space is tight, Quiet folds the held count first. Stale counts dim and become
   inert, with a reconnecting message when Hermes Agent is offline. After the selected idle period,
   a return summary chip can show "While you were away: 3 finished · 1 needs you".
@@ -3521,8 +3540,12 @@ same gateway pill as Chats. **Delete task** also works directly from the card
 menu when that board supports deletion. Confirmation stays bound to the card's
 original gateway and board. Opening a card selects its gateway and board before
 loading details. Other mutations are available in the gateway's own board.
-The release check uses the latest status-changing event. Worker telemetry can follow
-a block and does not change whether the task was parked.
+The release check uses the latest status-changing event, including a Hermes
+retry breaker’s `gave_up` event. Worker telemetry can follow a block and does
+not change whether the task was parked. Move errors distinguish failed detail
+reads, unverifiable task details or history, and confirmed parked tasks.
+Ready is an unblock request for a blocked card, so Hermes may return it to
+Review instead. Review is not a manual drop target.
 **Open chat** brings the linked conversation forward on the task’s gateway.
 **Edit task** is visible in the Kanban inspector and in the card’s More and
 context menus. A `DockModal` loads the full Hermes title, description, and
@@ -4296,6 +4319,12 @@ model setting changes. A refused or unconfirmed stop leaves the reply visible
 and puts the error in the composer’s request feedback. Stop parks local follow-ups
 across automatic refreshes and when reopening the chat. A new send or Send Now
 can explicitly resume the queue.
+When Hermes reports a running turn, the composer exposes Stop even before reply
+text arrives. Active or queued chats can refresh their own conversation without
+restarting Hermes. A reported lost turn shows **Chat paused** and the waiting
+message count in the composer tray. **Resume chat…** opens an anchored
+confirmation that distinguishes the previous reply, which won’t retry, from
+waiting messages that may start. The entry point shows progress in place.
 
 A user-message reaction sits at the top-leading corner of the bubble, or of the image group when present. It grows from the corner touching the message content, and later emoji changes briefly compress the pill around that point. The assistant footer uses its leading corner.
 
@@ -4317,8 +4346,9 @@ Remove the approval card from the conversation as soon as Hermes confirms a deci
 Approvals, clarification questions, and secure input requests appear only in
 the owning conversation, including a Bot's main chat. The confirmed runtime
 and stored IDs identify the same chat. A blank conversation never shows
-another session's request. Reopening the chat restores requests Hermes still
-reports as pending.
+another session's request. Reopening a local or remote chat restores requests Hermes
+still reports as pending. Answers to gateway-owned prompts use the requesting session,
+profile, prompt ID, and execution generation.
 
 The composer background-process tray uses a shared disclosure with a terminal icon,
 separate running count or neutral Finished label, and the last running process's
@@ -4641,7 +4671,9 @@ all of its text. Copy preserves the original line breaks. The block's fill,
 border, and divider follow the same window appearance as its text.
 User image attachments sit above the text bubble. Single images fit within 220pt
 in each dimension and retain their aspect ratio without transparent square padding;
-multiple images fill square grid tiles. History prepares thumbnails in the background as it loads images.
+multiple images fill square grid tiles. Gateway chats send the uploaded image references with the turn
+when Hermes returns explicit references. A failed reference keeps the draft available instead of sending
+a text-only turn. History prepares thumbnails in the background as it loads images.
 Assistant image previews fit within 420pt in each dimension. The preview
 uses the fitted image height so surrounding text and file actions stay close.
 Clicking a thumbnail opens the full preview. Sent documents show file-type labels inside the message bubble, and composer attachment chips align to the leading edge. PDFs are submitted as original files. Several PDFs (up to 25 MB each) can be dropped or picked together; each gets its own removable chip, and a rejected PDF is named in the attachment error while the rest still stage.

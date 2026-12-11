@@ -277,7 +277,6 @@ struct VoiceScreenChip: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .dockFont(size: 11, weight: .medium)
         .foregroundStyle(Color.dockSecondaryText)
         .dockPill()
         .help(context.sharedSummary)

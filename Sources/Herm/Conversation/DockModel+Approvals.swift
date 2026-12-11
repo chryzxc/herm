@@ -75,7 +75,15 @@ extension DockModel {
                     if sessionRPCClient.nativeVerified { params["session_id"] = request.sessionID }
                 }
                 if let profile = request.profileID { params["profile"] = profile }
-                let result = try await sessionRPCClient.request(method, params: params)
+                let result: [String: Any]
+                if let generation = request.executionGeneration, !sessionRPCClient.nativeVerified {
+                    result = try await HermesNativePromptRecovery.respond(
+                        using: sessionRPCClient, approval: attention.status == .needsApproval,
+                        session: request.sessionID, profile: request.profileID, promptID: request.requestID,
+                        generation: generation, value: choice)
+                } else {
+                    result = try await sessionRPCClient.request(method, params: params)
+                }
                 guard sessionAttention[request.sessionID]?.responseTarget == request else { return }
                 let expired: Bool
                 if attention.status == .needsApproval {
@@ -129,12 +137,28 @@ extension DockModel {
                 var params: [String: Any] = ["session_id": request.sessionID]
                 if let profile = request.profileID { params["profile"] = profile }
                 let isApproval = attention.status == .needsApproval
-                if !isApproval { params["last_seen"] = 0 }
-                let method = isApproval ? HermesFeatureIDs.ID.approvalPending : HermesFeatureIDs.ID.sessionEventsSince
+                let canonical = request.executionGeneration != nil && !sessionRPCClient.nativeVerified
+                let method: HermesFeatureIDs.ID
+                if canonical {
+                    method = .sessionResume
+                    params["omit_messages"] = true
+                } else {
+                    method = isApproval ? .approvalPending : .sessionEventsSince
+                    if !isApproval { params["last_seen"] = 0 }
+                }
                 let result = try await sessionRPCClient.request(method.rawValue, params: params)
                 guard sessionAttention[request.sessionID]?.responseTarget == request else { return }
                 let stillPending: Bool
-                if isApproval {
+                if canonical {
+                    let frames = try HermesNativePromptRecovery.frames(
+                        result, session: request.sessionID, profile: request.profileID)
+                    stillPending = frames.contains { frame in
+                        frame["id"] as? String == request.requestID
+                            && frame["method"] as? String == (isApproval ? "approval" : "clarify")
+                            && (frame["params"] as? [String: Any]).flatMap(HermesNativePromptRecovery.generation)
+                                == request.executionGeneration
+                    }
+                } else if isApproval {
                     guard let pending = result["approvals"] as? [[String: Any]],
                         pending.allSatisfy({ ($0["request_id"] as? String)?.isEmpty == false })
                     else {
@@ -197,6 +221,7 @@ extension DockModel {
             return false
         }
         let batchQuestion = activeClarification?.requestID == requestID ? activeClarification?.current : nil
+        let responseTarget = activeClarification?.responseTarget
         var responseScope: [String: Any] = [:]
         if sessionRPCClient.nativeVerified {
             guard let profile = sessionProfileID ?? profileScopeID else { return false }
@@ -315,6 +340,13 @@ extension DockModel {
                         params: responseScope.merging([
                             "request_id": requestID, "question_id": batchQuestion.id, "answer": answerText,
                         ]) { _, new in new })
+                } else if let target = responseTarget, target.requestID == requestID,
+                    let generation = target.executionGeneration, !sessionRPCClient.nativeVerified
+                {
+                    answer = try await HermesNativePromptRecovery.respond(
+                        using: sessionRPCClient, approval: false, session: target.sessionID,
+                        profile: target.profileID, promptID: target.requestID, generation: generation, value: answerText
+                    )
                 } else {
                     answer = try await sessionRPCClient.request(
                         HermesFeatureIDs.ID.clarifyRespond.rawValue,

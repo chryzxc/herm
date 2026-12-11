@@ -56,14 +56,40 @@ extension View {
     }
 }
 
+/// Shared dimensions for the app's pill labels. Geometry still follows window density.
+struct DockPillMetrics {
+    var compact = false
+
+    var horizontal: CGFloat { compact ? DockSpacing.tight : DockSpacing.control }
+    var vertical: CGFloat { compact ? 2 : 3 }
+    static let role: DockTypography.Role = .compactStatus
+}
+
+private struct DockPillMetricsKey: EnvironmentKey {
+    static let defaultValue: DockPillMetrics? = nil
+}
+
+extension EnvironmentValues {
+    var dockPillMetrics: DockPillMetrics? {
+        get { self[DockPillMetricsKey.self] }
+        set { self[DockPillMetricsKey.self] = newValue }
+    }
+}
+
 private struct DockSemanticFont: ViewModifier {
     @Environment(\.dockWorkspaceScale) private var scale
+    @Environment(\.dockPillMetrics) private var pill
     let role: DockTypography.Role
     let weight: Font.Weight?
     let design: Font.Design?
 
     func body(content: Content) -> some View {
-        content.font(DockTypography.font(role, scale: scale, weight: weight, design: design))
+        if pill != nil {
+            let pillDesign = design ?? (role == .machineMetadata || role == .code ? .monospaced : .default)
+            content.font(DockTypography.font(DockPillMetrics.role, scale: scale, weight: .regular, design: pillDesign))
+        } else {
+            content.font(DockTypography.font(role, scale: scale, weight: weight, design: design))
+        }
     }
 }
 

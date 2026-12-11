@@ -911,7 +911,6 @@ struct BotChatSidebarRowLabel: View {
                         .layoutPriority(1)
                     if let role = bot.title?.trimmingCharacters(in: .whitespacesAndNewlines), !role.isEmpty {
                         Text(role)
-                            .dockFont(size: 10, weight: .medium)
                             .foregroundStyle(style.secondaryText)
                             .lineLimit(1)
                             .dockPill(compact: true)

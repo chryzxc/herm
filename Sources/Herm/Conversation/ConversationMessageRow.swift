@@ -964,11 +964,9 @@ struct BotChip: View {
                 Text(displayName ?? id).underline(showsPreview)
             }
         }
-        .dockFont(.body, weight: .medium)
         .foregroundStyle(Color.dockSecondaryText)
         .lineLimit(1)
-        .dockPadding(.leading, 2).dockPadding(.trailing, 6).dockPadding(.vertical, 1)
-        .background(Capsule().fill(Color.dockPrimaryText.opacity(0.06)))
+        .dockPill(compact: true)
         .fixedSize()
     }
 }
