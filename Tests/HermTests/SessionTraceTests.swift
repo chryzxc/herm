@@ -551,6 +551,18 @@ struct SessionTraceTests {
             }.count == 2)
     }
 
+    @Test func allActivityDoesNotCompressTimeInsideAnOverlappingRequest() throws {
+        let intervals: [(String, Double, Double)] = [("a", 0, 60), ("b", 10, 20), ("c", 35, 40), ("d", 100, 110)]
+        let turns = intervals.map { id, start, finish in
+            let row = SessionTraceRow(
+                id: id, kind: .turn, title: id, start: origin + start,
+                end: origin + finish, timing: .runtime)
+            return SessionTraceTurn(id: id, title: id, start: origin + start, rows: [row])
+        }
+        let all = try #require(SessionTraceProjection.combined(turns))
+        #expect(all.rows.map(\.start) == [origin, origin + 10, origin + 35, origin + 62])
+    }
+
     @Test func allActivityKeepsRunningStepsOnTheRealClock() throws {
         let later = origin.addingTimeInterval(3_600)
         let running = ActiveToolCall(

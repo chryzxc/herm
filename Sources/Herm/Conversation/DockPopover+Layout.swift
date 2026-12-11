@@ -1030,7 +1030,13 @@ extension DockPopover {
                                 onViewPullRequest: { usesMacTools ? await viewSessionRailPullRequest($0) : false },
                                 onRefreshChanges: { if usesMacTools { await refreshSessionRailChanges() } },
                                 onViewAllOutputs: { showSessionRailInspector(.artifacts, conversation: conversation) },
-                                onViewTimeline: { showSessionRailInspector(.timeline, conversation: conversation) },
+                                onOpenSubagents: { workerID in
+                                    inspectorScope = .session
+                                    SessionMessageTabs.shared.open(
+                                        .subagents(.init(workerID: workerID)),
+                                        in: WorkspaceIdentity.session(conversation))
+                                    ensureInspectorPanelVisible()
+                                },
                                 onRespondInChat: {
                                     sessionRailReplyRequest &+= 1
                                     conversation.requestComposerFocus()

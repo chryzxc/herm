@@ -366,10 +366,7 @@ enum SessionTraceProjection {
                     end: end,
                     duration: duration,
                     timing: timing, active: active,
-                    outcome: active
-                        ? nil
-                        : (!connected && AgentActivityPresentation.isActiveStatus(agent.status)
-                            ? "Not current" : agent.status.capitalized),
+                    outcome: active ? nil : delegateOutcome(agent.status, connected: connected),
                     input: agent.goal, result: agent.summary, relatedSessionID: agent.childSessionID,
                     inputTokens: agent.inputTokens, outputTokens: agent.outputTokens,
                     apiCalls: agent.apiCalls,
@@ -383,10 +380,8 @@ enum SessionTraceProjection {
                         ? .thinking
                         : call.name == ActiveToolCall.compactionName ? .compaction : .tool
                     let timing = call.traceTiming ?? .unavailable
-                    let active =
-                        connected
-                        && ((current && working) || call.agentID.map(activeWorkerIDs.contains) == true)
-                        && !call.isComplete && timing != .unavailable
+                    let ownerIsWorking = call.agentID.map(activeWorkerIDs.contains) ?? (current && working)
+                    let active = connected && ownerIsWorking && !call.isComplete && timing != .unavailable
                     let stoppedAt = call.agentID.flatMap { agentByID[$0]?.completedAt } ?? turns[index].executionEnd
                     return SessionTraceRow(
                         id: "tool:" + callKey(call),
@@ -513,6 +508,13 @@ enum SessionTraceProjection {
 
     static let allTurnsID = "all"
 
+    private static func delegateOutcome(_ status: String, connected: Bool) -> String {
+        if status.lowercased() == "stale" || (!connected && AgentActivityPresentation.isActiveStatus(status)) {
+            return "Not current"
+        }
+        return status.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+
     /// An unnamed delegate is known by its task: the goal's first line, shortened.
     static func taskTitle(_ goal: String) -> String {
         let line =
@@ -561,14 +563,14 @@ enum SessionTraceProjection {
         guard let first = turns.first else { return nil }
         var rows: [SessionTraceRow] = []
         var seen = Set<String>()
-        var cursor: Date?
+        var latestFinish: Date?
+        var shift: TimeInterval = 0
         for turn in turns.sorted(by: { $0.start < $1.start }) {
             let starts = turn.rows.compactMap(\.start)
             let ends = turn.rows.compactMap { $0.finish(at: now) }
-            var shift: TimeInterval = 0
             if let start = starts.min() {
-                if let cursor { shift = max(0, start.timeIntervalSince(cursor) - gap) }
-                cursor = (ends.max() ?? start).addingTimeInterval(-shift)
+                if let latestFinish { shift += max(0, start.timeIntervalSince(latestFinish) - gap) }
+                latestFinish = max(latestFinish ?? start, ends.max() ?? start)
             }
             for var row in turn.rows where seen.insert(row.id).inserted {
                 row.start = row.start?.addingTimeInterval(-shift)

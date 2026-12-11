@@ -275,7 +275,7 @@ struct SessionPullRequestRail: View {
     let onViewPullRequest: (GitHubItemReference) async -> Bool
     let onRefreshChanges: () async -> Void
     let onViewAllOutputs: () -> Void
-    let onViewTimeline: () -> Void
+    let onOpenSubagents: (String?) -> Void
     let onRespondInChat: () -> Void
     let onViewPin: (PinnedMessage) async -> Bool
     @StateObject private var rail = SessionPullRequestRailModel()
@@ -321,7 +321,7 @@ struct SessionPullRequestRail: View {
                 onViewAllChanges: onViewAllChanges, onViewPullRequest: onViewPullRequest,
                 summary: summary, onViewAllOutputs: onViewAllOutputs,
                 onOpenOutput: { SessionMessageTabs.shared.open(.output($0), in: WorkspaceIdentity.session(model)) },
-                onRespondInChat: onRespondInChat, onViewPin: onViewPin, onViewTimeline: onViewTimeline,
+                onRespondInChat: onRespondInChat, onViewPin: onViewPin, onOpenSubagents: onOpenSubagents,
                 onRestoreCheckpoint: { checkpointForRestore = $0 },
                 onOpenPlan: { plan in
                     FilePreviewCenter.shared.planRequest = plan.path
@@ -487,7 +487,7 @@ struct SessionRailCard: View {
     var onOpenOutput: (ArtifactRecord) -> Void = { _ in }
     var onRespondInChat: () -> Void = {}
     var onViewPin: (PinnedMessage) async -> Bool = { _ in false }
-    var onViewTimeline: () -> Void = {}
+    var onOpenSubagents: (String?) -> Void = { _ in }
     var onRestoreCheckpoint: (RestoreCheckpoint) -> Void = { _ in }
     var onOpenPlan: (SessionPlan) -> Void = { _ in }
     var onTrackPlan: (SessionPlan) -> Void = { _ in }
@@ -515,7 +515,7 @@ struct SessionRailCard: View {
             }
             SessionRailSummarySections(
                 summary: summary, onViewAllOutputs: onViewAllOutputs, onOpenOutput: onOpenOutput,
-                onRespondInChat: onRespondInChat, onViewPin: onViewPin, onViewTimeline: onViewTimeline,
+                onRespondInChat: onRespondInChat, onViewPin: onViewPin, onOpenSubagents: onOpenSubagents,
                 onRestoreCheckpoint: onRestoreCheckpoint, onOpenPlan: onOpenPlan, onTrackPlan: onTrackPlan,
                 onUnlinkPlan: onUnlinkPlan)
             if let changes {

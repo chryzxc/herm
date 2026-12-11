@@ -6,6 +6,106 @@ import Testing
 
 @MainActor
 struct SessionTraceRenderTests {
+    @Test func renderSubagentJournal() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["HERM_TRACE_UI_DIR"] else { return }
+        let root = URL(fileURLWithPath: directory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let theme = DockThemeRuntime.current
+        defer {
+            DockThemeRuntime.current = theme
+            DockThemeRuntime.revision &+= 1
+        }
+        let model = DockModel(
+            sessionAgentStateFileURL: root.appendingPathComponent("agents.json"),
+            defaults: UserDefaults(suiteName: "journal-fixture-\(UUID())")!, initialSessionID: "fixture",
+            botActivityFileURL: root.appendingPathComponent("bots.json"), rpcClient: MessagePinRPCClient())
+        let start = Date().addingTimeInterval(-70)
+        let live = HermesSubagent(
+            id: "review", name: "Verify access review rules and fixture permissions",
+            goal: "Review the permission fixtures and check the expected outcomes.",
+            status: "running", startedAt: start + 1, latestActivity: "Run access tests")
+        let inventory = HermesSubagent(
+            id: "inventory", name: "Configuration inventory", goal: "List the configuration inputs.",
+            status: "completed", startedAt: start + 2, completedAt: start + 25,
+            latestActivity: "Found three configuration files.", summary: "Found three configuration files.")
+        model.isHermesConnected = true
+        model.activeSubagents = [live]
+        model.sessionAgents = [
+            .init(id: "export", name: "Evidence export", goal: "Export the evidence", status: "running"),
+            inventory,
+        ]
+        model.messages = [
+            .init(role: .user, text: "Review project access", timestamp: start),
+            .init(
+                role: .hermes, text: "", timestamp: start + 30,
+                activity: [
+                    .init(
+                        id: "find", name: "terminal", input: "python3 /workspace/project/scripts/find_inputs.py",
+                        context: "python3 /workspace/project/scripts/find_inputs.py", startedAt: start + 4,
+                        result: "Found three configuration files.", isComplete: true, completedAt: start + 8,
+                        agentID: inventory.id, traceDuration: 4, traceTiming: .runtime),
+                    .init(
+                        id: "config", name: "read_file", input: "/workspace/project/settings/example.toml",
+                        context: "/workspace/project/settings/example.toml", startedAt: start + 10,
+                        result: "Read example.toml", isComplete: true, completedAt: start + 11,
+                        agentID: inventory.id, traceDuration: 1, traceTiming: .runtime),
+                    .init(
+                        id: "read", name: "read_file", input: "requirements.md", context: "requirements.md",
+                        startedAt: start + 5, result: "Read requirements", isComplete: true, completedAt: start + 6,
+                        agentID: live.id, traceDuration: 1, traceTiming: .runtime),
+                    .init(
+                        id: "test", name: "terminal", input: "pytest tests/test_access.py", context: "pytest",
+                        startedAt: start + 20, result: "2 failed, 18 passed", isComplete: true, completedAt: start + 30,
+                        agentID: live.id, traceDuration: 10, traceTiming: .runtime, traceOutcome: "Failed"),
+                ]),
+        ]
+        model.activeToolCalls = [
+            .init(
+                id: "retry", name: "terminal", input: "pytest tests/test_access.py",
+                context: "pytest tests/test_access.py",
+                startedAt: start + 40, isComplete: false, agentID: live.id, traceTiming: .runtime)
+        ]
+        DockThemeRuntime.current = .clean
+        DockThemeRuntime.revision &+= 1
+        for (width, worker) in [(860.0, live), (440.0, live)] {
+            if width < 560 {
+                model.messages = []
+                model.sessionAgents = []
+                model.activeToolCalls = []
+                model.agentActivities = [
+                    .init(
+                        id: UUID(), timestamp: start, agentID: live.id, kind: "subagent.start",
+                        text: "", toolName: nil, handoffTarget: nil, traceTiming: .runtime),
+                    .init(
+                        id: UUID(), timestamp: start + 18, agentID: live.id, kind: "subagent.progress",
+                        text: "Compared the fixture with the expected output", toolName: nil,
+                        handoffTarget: nil, traceTiming: .runtime),
+                    .init(
+                        id: UUID(), timestamp: start + 32, agentID: live.id, kind: "subagent.tool",
+                        text: "/workspace/project/fixtures/requirements.md", toolName: "read_file",
+                        handoffTarget: nil, traceTiming: .runtime),
+                ]
+            }
+            let view = SessionSubagentJournal(model: model, request: .init(workerID: worker.id)) { _, _ in }
+                .frame(width: width, height: 650).dockThemedRoot()
+            let host = NSHostingView(rootView: view)
+            host.frame = NSRect(x: 0, y: 0, width: width, height: 650)
+            let window = NSWindow(
+                contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = host
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            for _ in 0..<4 {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(80))
+            }
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try #require(bitmap.representation(using: .png, properties: [:]))
+                .write(to: root.appendingPathComponent("journal-clean-\(Int(width)).png"))
+        }
+    }
+
     @Test func renderWaterfall() async throws {
         guard let directory = ProcessInfo.processInfo.environment["HERM_TRACE_UI_DIR"] else {
             return

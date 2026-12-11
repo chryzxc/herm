@@ -90,6 +90,7 @@ enum SessionPreviewContent {
     case output(ArtifactRecord)
     case file(URL)
     case pullRequest(GitHubItemReference)
+    case subagents(SessionSubagentJournalRequest)
 
     static func message(_ message: ChatMessage) -> Self { .message(SessionMessagePreview(message)) }
 
@@ -108,6 +109,7 @@ enum SessionPreviewContent {
         case .output(let record): "output:" + record.id
         case .file(let url): "file:" + url.path
         case .pullRequest(let reference): "pullRequest:" + reference.id
+        case .subagents: "subagents"
         }
     }
 
@@ -122,6 +124,7 @@ enum SessionPreviewContent {
         case .output(let record): record.label
         case .file(let url): url.lastPathComponent
         case .pullRequest(let reference): reference.title
+        case .subagents: "Subagents"
         }
     }
 
@@ -136,7 +139,13 @@ enum SessionPreviewContent {
         case .output(let record): record.kind == .interactive ? .squaresFour : record.kind == .link ? .link : .file
         case .file: .file
         case .pullRequest: .gitPullRequest
+        case .subagents: .usersThree
         }
+    }
+
+    var isInspectorOnly: Bool {
+        if case .subagents = self { return true }
+        return false
     }
 
     /// The file this tab shows, so its tab can carry the file-type icon; nil for non-file content.

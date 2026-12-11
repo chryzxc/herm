@@ -119,7 +119,7 @@ extension DockModel {
         }
     }
 
-    static func isTerminalAgentStatus(_ status: String) -> Bool {
+    nonisolated static func isTerminalAgentStatus(_ status: String) -> Bool {
         let lower = status.lowercased()
         return lower.contains("complete") || lower.contains("done") || lower.contains("finish")
             || lower.contains("error") || lower.contains("fail") || lower.contains("interrupt")

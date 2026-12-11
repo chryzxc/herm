@@ -64,7 +64,11 @@ final class SessionTracePreparationCache {
         let crew: SessionCrewProjection
         let lanes: SessionActivityLanes
         let bounds: SessionTraceTimeBounds
-        let toolGeometry: SessionActivityToolGeometry
+        let overview: SessionTraceOverviewGeometry
+        let byID: [String: SessionTraceRow]
+        let parentIDs: Set<String>
+        let slowestID: String?
+        let counts: (models: Int, tools: Int, workers: Int, errors: Int, tokens: Int?)
     }
 
     private var previous: SessionTraceTurn?
@@ -78,12 +82,7 @@ final class SessionTracePreparationCache {
     func combined(_ turns: [SessionTraceTurn]) -> SessionTraceTurn? {
         if let history, history.turns == turns { return history.combined }
         let combined = SessionTraceProjection.combined(turns)
-        // An earlier live turn can move later rows as wall-clock time advances.
-        let dependsOnClock = turns.contains { turn in
-            turn.rows.contains { $0.active && $0.start != nil }
-                && turns.contains { $0.id != turn.id && $0.start >= turn.start }
-        }
-        history = dependsOnClock ? nil : (turns, combined)
+        history = (turns, combined)
         return combined
     }
 
@@ -102,7 +101,10 @@ final class SessionTracePreparationCache {
         let bounds = SessionTraceTimeBounds(turn)
         let prepared = Prepared(
             crew: crew, lanes: lanes, bounds: bounds,
-            toolGeometry: SessionActivityToolGeometry(lanes: lanes, origin: bounds.origin))
+            overview: SessionTraceOverviewGeometry(rows: turn.rows, origin: bounds.origin),
+            byID: Dictionary(turn.rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+            parentIDs: Set(turn.rows.compactMap(\.parentID)), slowestID: turn.slowestRowID,
+            counts: (turn.modelCallCount, turn.toolCount, turn.agentCount, turn.errorCount, turn.reportedTokens))
         previous = turn
         cached = prepared
         buildCount += 1

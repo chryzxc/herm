@@ -1,0 +1,557 @@
+import SwiftUI
+
+struct SessionSubagentJournalRequest: Equatable {
+    var workerID: String?
+    let id = UUID()
+}
+
+enum SessionSubagentJournalProjection {
+    enum Group: Int, CaseIterable {
+        case running, failed, waiting, notCurrent, finished
+
+        var title: String {
+            switch self {
+            case .running: "Running"
+            case .failed: "Failed"
+            case .waiting: "Waiting"
+            case .notCurrent: "Status not current"
+            case .finished: "Finished"
+            }
+        }
+
+        init(_ worker: HermesSubagent) {
+            let status = worker.status.lowercased()
+                .replacingOccurrences(of: "-", with: "_").replacingOccurrences(of: " ", with: "_")
+            switch status {
+            case "failed", "error": self = .failed
+            case "queued", "pending", "waiting", "needs_approval", "needs_clarification": self = .waiting
+            case "stale", "unknown", "not_current": self = .notCurrent
+            default:
+                if AgentActivityPresentation.isActiveStatus(worker.status) {
+                    self = .running
+                } else {
+                    self = DockModel.isTerminalAgentStatus(status) ? .finished : .notCurrent
+                }
+            }
+        }
+    }
+
+    static func ordered(_ workers: [HermesSubagent]) -> [HermesSubagent] {
+        Group.allCases.flatMap { group in workers.filter { Group($0) == group } }
+    }
+
+    static func title(_ worker: HermesSubagent) -> String {
+        worker.name ?? worker.role ?? SessionTraceProjection.taskTitle(worker.goal)
+    }
+
+    /// Keep the action legible without using a workstation’s directory prefix as its label.
+    /// The original text is still available in the expanded entry.
+    static func actionLabel(_ title: String) -> String {
+        title.split(whereSeparator: \.isWhitespace).map { token in
+            guard token.hasPrefix("/"), let name = token.split(separator: "/").last else { return String(token) }
+            return String(name)
+        }.joined(separator: " ")
+    }
+
+    struct History {
+        let workerRow: SessionTraceRow?
+        let events: [SessionTraceRow]
+        let linkedRows: Set<String>
+
+        init(
+            workerID: String, turns: [SessionTraceTurn], captured: [AgentActivity] = [],
+            stored: [SessionTraceRow] = []
+        ) {
+            let id = "agent:" + workerID
+            workerRow = turns.reversed().lazy.compactMap { turn in turn.rows.first { $0.id == id } }.first
+            let traced = turns.reversed().flatMap { turn in
+                turn.rows.reversed().filter { $0.parentID == id && $0.kind != .model }
+            }
+            linkedRows = Set(traced.map(\.id))
+            let reported = captured.filter { $0.agentID == workerID }
+            let calls = SessionTraceProjection.agentCalls(reported)
+            let pairedIDs = Set(calls.map(\.id))
+            let actions = calls.map { Self.tool($0, workerID: workerID) }
+            let boundaries = reported.compactMap { event -> SessionTraceRow? in
+                if let call = event.traceCallID, pairedIDs.contains(call),
+                    event.kind == "subagent.tool" || event.kind == "subagent.tool.complete"
+                {
+                    return nil
+                }
+                let title: String
+                let detail: String?
+                switch event.kind {
+                case "subagent.start": (title, detail) = ("Worker started", nil)
+                case "subagent.tool", "subagent.tool.complete":
+                    title =
+                        event.toolName.map {
+                            AgentActivityPresentation.toolActivityTitle(name: $0, context: event.text)
+                        } ?? "Tool activity"
+                    detail = event.text
+                case "subagent.progress": (title, detail) = ("Progress update", event.text)
+                case "subagent.thinking": (title, detail) = ("Thinking started", nil)
+                case "subagent.thinking.complete": (title, detail) = ("Thinking finished", nil)
+                case "subagent.complete": (title, detail) = ("Worker finished", nil)
+                case "subagent.error": (title, detail) = ("Worker reported an error", event.text)
+                default: return nil
+                }
+                let timing = event.traceTiming ?? .unavailable
+                return SessionTraceRow(
+                    id: "event:" + event.id.uuidString, parentID: id, kind: .marker, title: title,
+                    start: timing == .unavailable ? nil : event.timestamp, end: event.timestamp,
+                    timing: timing, outcome: event.kind == "subagent.error" ? "Error" : "Reported activity",
+                    result: detail, diff: event.diffPreview, toolName: event.toolName)
+            }
+            var merged: [SessionTraceRow] = []
+            var indexByID: [String: Int] = [:]
+            for row in traced + stored + actions + boundaries {
+                if let index = indexByID[row.id] {
+                    if merged[index].input?.isEmpty != false { merged[index].input = row.input }
+                    if merged[index].result?.isEmpty != false { merged[index].result = row.result }
+                    if merged[index].diff?.isEmpty != false { merged[index].diff = row.diff }
+                } else {
+                    indexByID[row.id] = merged.count
+                    merged.append(row)
+                }
+            }
+            events = merged.sorted { ($0.start ?? $0.end ?? .distantPast) > ($1.start ?? $1.end ?? .distantPast) }
+        }
+
+        static func tool(_ call: ActiveToolCall, workerID: String) -> SessionTraceRow {
+            var owned = call
+            owned.agentID = workerID
+            let timing = call.traceTiming ?? .unavailable
+            return SessionTraceRow(
+                id: "tool:" + SessionTraceProjection.callKey(owned), parentID: "agent:" + workerID,
+                kind: .tool, title: AgentActivityPresentation.toolActivityTitle(name: call.name, context: call.context),
+                start: timing == .unavailable ? nil : call.startedAt, end: call.completedAt,
+                duration: call.traceDuration, timing: timing, outcome: call.traceOutcome ?? "Reported activity",
+                input: call.input, result: call.result, diff: call.diffPreview, toolName: call.name)
+        }
+
+        func current(connected: Bool, worker: HermesSubagent) -> SessionTraceRow? {
+            guard connected, Group(worker) == .running else { return nil }
+            return events.first(where: \.active)
+        }
+    }
+}
+
+struct SessionSubagentJournal: View {
+    @Environment(\.dockHostVisible) private var hostVisible
+    @Environment(\.isEnabled) private var uncovered
+    @Environment(\.expandedReviewRouter) private var router
+    @StateObject private var visibility = SessionTraceWindowVisibility()
+    @StateObject private var trace = SessionTraceModel()
+    let model: DockModel
+    let request: SessionSubagentJournalRequest
+    var allowsExpand = true
+    let onViewTimeline: (String, String) -> Void
+    @State private var selectedID: String?
+    @State private var openEvent: String?
+    @State private var showsBrief = false
+    @State private var showsResult = false
+    @State private var archive: (key: SessionSubagentArchive.Key, result: Result<SessionSubagentArchive.Page, Error>)?
+    @State private var reloadArchive = 0
+    @State private var sheet = false
+    @State private var layerID: UUID?
+    private struct ArchiveRequest: Equatable {
+        let key: SessionSubagentArchive.Key
+        let attempt: Int
+    }
+
+    private var archiveKey: SessionSubagentArchive.Key? {
+        guard let selected, let id = selected.childSessionID, !id.isEmpty, !model.currentSessionIDs.contains(id)
+        else { return nil }
+        return .init(
+            owner: WorkspaceIdentity.session(model), workerID: selected.id, sessionID: id,
+            profileID: model.sessionProfileID ?? model.profileScopeID)
+    }
+
+    private var archiveRequest: ArchiveRequest? {
+        guard isVisible, trace.connected, let archiveKey else { return nil }
+        return ArchiveRequest(key: archiveKey, attempt: reloadArchive)
+    }
+    private var isVisible: Bool { hostVisible && uncovered && visibility.isVisible && !sheet }
+
+    private var workers: [HermesSubagent] { SessionSubagentJournalProjection.ordered(trace.journalWorkers) }
+    private var selected: HermesSubagent? {
+        let id = selectedID ?? request.workerID
+        return id.flatMap { id in workers.first { $0.id == id } } ?? workers.first
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            if let selected {
+                let wide = geometry.size.width >= 560
+                HStack(spacing: 0) {
+                    if wide {
+                        roster(selected).frame(width: min(220, geometry.size.width * 0.3))
+                        Divider()
+                    }
+                    journal(selected, showsPicker: !wide)
+                }
+            } else if trace.isLoading {
+                DockLoadingState(title: "Loading subagents…").dockPadding(DockSpacing.inspectorInset)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("No subagents available").dockFont(.body, weight: .semibold)
+                    Text("Hermes has not supplied workers for this session.")
+                        .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                }
+                .dockPadding(DockSpacing.inspectorInset)
+            }
+        }
+        .foregroundStyle(Color.dockPrimaryText)
+        .background(Color.dockCanvas)
+        .onChange(of: request, initial: true) { _, request in
+            select(request.workerID)
+        }
+        .background { SessionTraceWindowVisibilityObserver(visibility: visibility) }
+        .onChange(of: isVisible, initial: true) { _, visible in
+            if visible { trace.observe(model, readsJournalWorkers: true) } else { trace.suspend() }
+        }
+        .dockSheet(isPresented: $sheet) {
+            expanded { sheet = false }
+                .frame(minWidth: 720, minHeight: 520)
+                .modifier(ReviewSheetContext())
+        }
+        .task(id: archiveRequest) {
+            guard let request = archiveRequest else { return }
+            do {
+                let page = try await SessionSubagentArchive.load(request.key, client: model.sessionRPCClient)
+                guard !Task.isCancelled, archiveRequest == request else { return }
+                archive = (request.key, .success(page))
+            } catch {
+                guard !Task.isCancelled, archiveRequest == request else { return }
+                archive = (request.key, .failure(error))
+            }
+        }
+        .onDisappear {
+            trace.suspend()
+            if let layerID, router?.layers.last?.id == layerID { router?.close(restoreFocus: false) }
+            layerID = nil
+        }
+    }
+
+    private func expanded(close: @escaping () -> Void) -> some View {
+        DockExpandedPage(title: "Subagents", subtitle: "Work journal", close: close) {
+            SessionSubagentJournal(
+                model: model, request: .init(workerID: selected?.id), allowsExpand: false,
+                onViewTimeline: { workerID, rowID in
+                    close()
+                    onViewTimeline(workerID, rowID)
+                })
+        }
+    }
+
+    private func expand() {
+        let router = router
+        if let router, router.present(expanded { router.close() }) {
+            layerID = router.layers.last?.id
+        } else {
+            sheet = true
+        }
+    }
+
+    private func select(_ id: String?) {
+        selectedID = id
+        showsBrief = false
+        showsResult = false
+        openEvent = nil
+    }
+
+    private var picker: some View {
+        DockMenu {
+            ForEach(SessionSubagentJournalProjection.Group.allCases, id: \.self) { group in
+                let matches = workers.filter { SessionSubagentJournalProjection.Group($0) == group }
+                if !matches.isEmpty {
+                    Section(group.title) {
+                        ForEach(matches) { worker in
+                            Button(SessionSubagentJournalProjection.title(worker)) { select(worker.id) }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                DockIcon(.usersThree, size: 13, color: .dockSecondaryText)
+                Text("Switch worker").dockFont(.metadata, weight: .medium)
+                DockIcon(.caretDown, size: 9, color: .dockSecondaryText)
+            }
+        }
+        .accessibilityLabel("Switch worker")
+    }
+
+    private func roster(_ selected: HermesSubagent) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 8) {
+                Text("Workers").dockFont(.body, weight: .semibold)
+                ForEach(SessionSubagentJournalProjection.Group.allCases, id: \.self) { group in
+                    let matches = workers.filter { SessionSubagentJournalProjection.Group($0) == group }
+                    if !matches.isEmpty {
+                        Text(group.title).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                            .dockPadding(.top, 6)
+                        ForEach(matches) { worker in
+                            Button {
+                                select(worker.id)
+                            } label: {
+                                HStack(alignment: .top, spacing: 8) {
+                                    workerIcon(worker)
+                                    Text(SessionSubagentJournalProjection.title(worker))
+                                        .dockFont(.body, weight: .semibold).lineLimit(2)
+                                    Spacer(minLength: 0)
+                                }
+                                .dockPadding(8)
+                                .background(worker.id == selected.id ? Color.dockSurface2 : Color.clear)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.dockHover)
+                            .accessibilityAddTraits(worker.id == selected.id ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+            .dockPadding(DockSpacing.inspectorInset)
+        }
+    }
+
+    private func workerIcon(_ worker: HermesSubagent) -> some View {
+        DockIcon(.usersThree, size: 16, color: DockAccentColor.identity(for: worker.id).color)
+            .accessibilityHidden(true)
+    }
+
+    private func journal(_ worker: HermesSubagent, showsPicker: Bool) -> some View {
+        let loaded = archive.flatMap { saved in archiveKey == saved.key ? saved.result : nil }
+        let page = loaded.flatMap { try? $0.get() }
+        let history = SessionSubagentJournalProjection.History(
+            workerID: worker.id, turns: trace.turns, captured: trace.journalActivity,
+            stored: page?.rows.filter { !($0.id.hasPrefix("child-update:") && $0.result == worker.summary) } ?? [])
+        let group = SessionSubagentJournalProjection.Group(worker)
+        let status = !trace.connected && group == .running ? "Status not current" : group.title
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 8) {
+                workerIcon(worker).dockPadding(.top, 2)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(SessionSubagentJournalProjection.title(worker))
+                        .dockFont(size: 16, weight: .semibold).fixedSize(horizontal: false, vertical: true)
+                    Text(status).dockFont(.metadata, weight: .medium)
+                        .foregroundStyle(statusTint(group, connected: trace.connected))
+                }
+                .layoutPriority(1)
+                Spacer(minLength: 0)
+                if let row = history.workerRow {
+                    journalIcon(.arrowUpRight, label: "View worker in Timeline") {
+                        onViewTimeline(worker.id, row.id)
+                    }
+                }
+                if allowsExpand {
+                    journalIcon(.arrowsOutSimple, label: "Expand work journal", action: expand)
+                }
+            }
+            .dockPadding(DockSpacing.inspectorInset)
+            if showsPicker && workers.count > 1 {
+                picker.dockPadding(.horizontal, DockSpacing.inspectorInset).dockPadding(.bottom, 10)
+            }
+            Divider()
+            ScrollView {
+                ledger(worker, history: history, group: group, archiveResult: loaded)
+                VStack(alignment: .leading, spacing: 12) {
+                    if !worker.goal.isEmpty, worker.goal != SessionSubagentJournalProjection.title(worker) {
+                        document("Assignment", worker.goal, expanded: $showsBrief)
+                    }
+                    if let result = worker.summary, !result.isEmpty {
+                        document("Result", result, expanded: $showsResult)
+                    }
+                }
+                .dockPadding(.horizontal, DockSpacing.inspectorInset)
+                .dockPadding(.bottom, DockSpacing.inspectorInset)
+            }
+        }
+        .id(worker.id)
+    }
+
+    private func journalIcon(_ icon: Ph, label: String, action: @escaping () -> Void) -> some View {
+        DockIconButton(
+            icon: icon, label: label, size: 24,
+            style: DockThemePalette(theme: DockThemeRuntime.current), action: action)
+    }
+
+    private func document(_ title: String, _ markdown: String, expanded: Binding<Bool>) -> some View {
+        DisclosureGroup(isExpanded: expanded) {
+            MarkdownMessageView(markdown: markdown, bodySize: DockTypography.size(.body)).equatable()
+                .frame(maxWidth: 640, alignment: .leading)
+                .dockPadding(.top, 8)
+        } label: {
+            Text(title).dockFont(.body, weight: .semibold)
+        }
+    }
+
+    private func ledger(
+        _ worker: HermesSubagent, history: SessionSubagentJournalProjection.History,
+        group: SessionSubagentJournalProjection.Group,
+        archiveResult: Result<SessionSubagentArchive.Page, Error>?
+    ) -> some View {
+        let current = history.current(connected: trace.connected, worker: worker)
+        let earlier = history.events.filter { $0.id != current?.id }
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            if let current {
+                ledgerHeader("Current action")
+                eventRow(current, workerID: worker.id, linked: history.linkedRows.contains(current.id))
+            } else if group == .running,
+                !earlier.contains(where: { $0.result == worker.latestActivity && $0.result != nil })
+            {
+                ledgerHeader("Last reported")
+                if let latest = worker.latestActivity, !latest.isEmpty {
+                    Text(SessionSubagentJournalProjection.actionLabel(latest))
+                        .dockFont(.body).lineLimit(2).help(latest)
+                        .dockPadding(.vertical, 8)
+                } else {
+                    Text("No current action reported").dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                        .dockPadding(.vertical, 8)
+                }
+            }
+            ledgerHeader("Activity history", count: earlier.isEmpty ? nil : earlier.count)
+                .dockPadding(.top, current != nil || group == .running ? 12 : 0)
+            if earlier.isEmpty && (archiveRequest == nil || archiveResult != nil) {
+                Text(
+                    worker.childSessionID == nil
+                        ? "No worker events have been received for this session."
+                        : "No activity is available yet in this worker’s journal."
+                )
+                .dockFont(.body).foregroundStyle(Color.dockSecondaryText).dockPadding(.vertical, 6)
+            } else {
+                ForEach(earlier) { event in
+                    eventRow(event, workerID: worker.id, linked: history.linkedRows.contains(event.id))
+                }
+            }
+            if case .failure(let error) = archiveResult {
+                Text(HermesDiagnosticsService.safeSummary(error.localizedDescription))
+                    .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).dockPadding(.top, 6)
+                Button("Retry stored history") {
+                    archive = nil
+                    reloadArchive &+= 1
+                }.buttonStyle(.dockLink).disabled(archiveRequest == nil)
+            } else if archiveRequest != nil && archiveResult == nil {
+                DockLoadingState(title: "Reading stored activity…").dockPadding(.vertical, 6)
+            } else if case .success(let page) = archiveResult, page.partial {
+                Text("Showing recent stored activity.").dockFont(.metadata)
+                    .foregroundStyle(Color.dockSecondaryText).dockPadding(.top, 6)
+            }
+        }
+        .dockPadding(DockSpacing.inspectorInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func ledgerHeader(_ title: String, count: Int? = nil) -> some View {
+        HStack(spacing: 6) {
+            Text(title).dockFont(.body, weight: .semibold)
+            if let count {
+                Text(count, format: .number).dockFont(.metadata).monospacedDigit()
+                    .foregroundStyle(Color.dockMetadataText)
+            }
+        }
+        .dockPadding(.bottom, 6)
+    }
+
+    private func statusTint(_ group: SessionSubagentJournalProjection.Group, connected: Bool) -> Color {
+        switch group {
+        case .failed: .dockDestructive
+        case .running where connected: .dockInfo
+        case .waiting: .dockWarning
+        default: .dockSecondaryText
+        }
+    }
+
+    private func traceLink(_ workerID: String, rowID: String, label: String) -> some View {
+        Button {
+            onViewTimeline(workerID, rowID)
+        } label: {
+            Label(label, systemImage: "arrow.up.right")
+        }
+        .buttonStyle(.dockLink)
+    }
+
+    private func eventRow(_ row: SessionTraceRow, workerID: String, linked: Bool) -> some View {
+        let expanded = openEvent == row.id
+        let title = SessionSubagentJournalProjection.actionLabel(row.title)
+        let date = row.start ?? (row.timing == .unavailable ? nil : row.end)
+        let time = date?.formatted(date: .omitted, time: .shortened)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                openEvent = expanded ? nil : row.id
+            } label: {
+                HStack(spacing: 8) {
+                    DockIcon(
+                        row.failed ? .warningCircle : row.toolName.map(TurnActivityView.icon(for:)) ?? .clock,
+                        size: 13, color: row.failed ? .dockDestructive : row.active ? .dockInfo : .dockSecondaryText
+                    )
+                    .frame(width: 16)
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title).dockFont(.body, weight: row.active || row.failed ? .semibold : .regular)
+                            .lineLimit(1).truncationMode(.middle)
+                        if row.kind == .marker, row.toolName == nil, let detail = row.result, !detail.isEmpty {
+                            Text(detail).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(2)
+                        }
+                    }
+                    .layoutPriority(1)
+                    Spacer(minLength: 0)
+                    if row.failed {
+                        Text("Failed").dockFont(.metadata).foregroundStyle(Color.dockDestructive)
+                    } else if row.active {
+                        Text("Running").dockFont(.metadata).foregroundStyle(Color.dockInfo)
+                    }
+                    if let time {
+                        Text(time).dockFont(.metadata).monospacedDigit().lineLimit(1)
+                            .foregroundStyle(Color.dockMetadataText)
+                    }
+                    DockIcon(expanded ? .caretDown : .caretRight, size: 9, color: .dockMetadataText)
+                }
+                .dockPadding(.vertical, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.dockHover)
+            .accessibilityValue(
+                [
+                    row.active ? "Running" : row.status, time ?? "Time unavailable",
+                    expanded ? "Expanded" : "Collapsed",
+                ].joined(separator: ", ")
+            )
+            .help(row.title)
+            if expanded {
+                VStack(alignment: .leading, spacing: 10) {
+                    if title != row.title {
+                        Text(row.title).dockFont(.body).textSelection(.enabled)
+                    }
+                    Text(
+                        [
+                            date?.formatted(date: .abbreviated, time: .shortened) ?? "Time unavailable",
+                            row.active ? "Running" : row.status,
+                        ].joined(separator: " · ")
+                    )
+                    .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                    payload(
+                        row.kind == .marker ? "Reported detail" : "Output",
+                        row.result, section: .result, kind: row.kind)
+                    payload("Diff", row.diff, section: .diff, kind: row.kind)
+                    payload("Input", row.input, section: .input, kind: row.kind)
+                    if linked { traceLink(workerID, rowID: row.id, label: "View step in Timeline") }
+                }
+                .dockPadding(.leading, 24).dockPadding(.vertical, 8)
+            }
+            Divider().accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private func payload(
+        _ label: String, _ value: String?, section: SessionTraceProjection.DetailSection, kind: SessionTraceRow.Kind
+    ) -> some View {
+        if let markdown = SessionTraceProjection.detailMarkdown(value, section: section, kind: kind) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label).dockFont(.metadata, weight: .semibold).foregroundStyle(Color.dockSecondaryText)
+                MarkdownMessageView(markdown: markdown, bodySize: DockTypography.size(.body)).equatable()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}

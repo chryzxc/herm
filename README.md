@@ -626,8 +626,13 @@ The card is titled **Session overview** when no repository is selected.
 Its sections summarize pending questions and approvals, the session task plan,
 delegated subagents, workspace checkpoints (with diff and a confirmed restore),
 outputs, pinned messages, and the current workspace alongside Changes and PRs.
-Subagents show identity and status without activity descriptions. Live status wins;
-nonterminal history without current live evidence is shown as status not current.
+Subagents show identity and status in the rail. Live status wins, and nonterminal
+history without live evidence is shown as status not current. Click a worker or
+**Open work journal** to open the on-demand **Subagents** tab. It does not appear in
+the inspector’s new-tab picker. The journal shows reported progress and tools even
+before the parent Timeline can place them. It also reads recent stored activity from
+the linked child session when available. Assignment and Result expand inline.
+**View in Timeline** is available for workers or events recorded in the trace.
 Tasks share the composer's status indicators and ordering: in-progress tasks first,
 pending next, and completed or cancelled tasks last. The active task remains visible
 in the Tasks summary and uses a highlighted row and progress indicator when expanded.
@@ -1083,33 +1088,40 @@ records exist; ordinary outages and rate limits retain their existing error UI.
 **Show slowest step** jumps directly to the longest comparable finished tool or model step, even when search or a lane filter would hide it.
 
 The session inspector’s **Timeline** tab replaces the former Activity Overview/History
-with a live execution waterfall. It opens on **All activity**, which stacks every loaded
-request with idle time between them collapsed; the menu narrows it to one request or
-follows the current turn. A metrics strip shows duration, model calls, tool calls,
+with a live execution waterfall. **All activity** loads earlier stored history while
+Timeline is open. It stacks requests with idle gaps collapsed and leaves overlaps
+intact. If earlier activity couldn’t be loaded, the header offers a retry. The menu
+narrows the view to one request or follows the current turn. A metrics strip shows duration, model calls, tool calls,
 delegates, reported tokens, and errors. Duration stops when work is no longer running,
 including queued delegates or Bots waiting for input. Unfinished tools use a recorded
 stop boundary or keep their duration unavailable. Steps use the chat’s activity icons
-and a color per tool type; the slowest step is badged. Activity and Steps sit in separate cards with 14pt headings and collapse independently, and the
-Steps header holds the step controls. The time ruler uses readable durations such as
+and a color per tool type. The slowest step is badged. One expandable execution
+tree places worker names, outcomes, steps and their timing next to each other.
+The tree starts expanded. Fold a branch or use **Everyone** to narrow the view to one worker. The time ruler uses readable durations such as
 `2 mins 43 secs`, with spacing for the full labels. Search (⌘F) preserves the step
 hierarchy; Fit and Live help navigate longer runs. Live is on by default and keeps
 the last row of the waterfall and the playhead in view; scrolling the timeline turns it off.
 Offscreen steps show a directional timing button; selecting a step pauses Live and
 reveals its bar. Fit returns to the start and shows the full time range.
-In the inspector the step list is capped in height with the selected step's details
-below it; Expand opens the full timeline over the workspace (Close or Esc returns). Finished requests can be
-replayed at 0.5–4× with a playhead. Select a step for a card with timing metrics and
-its input, result, and diff rendered with the chat’s Markdown renderer. Restored
+Expand opens the full Timeline over the workspace (Close or Esc returns).
+Finished requests can be replayed at 0.5–4× with a playhead. Hover a step to preview
+its timing, input, result, and diff in a popover without a separate tooltip. Clicking doesn’t open a detail
+pane or resize the waterfall. Restored
 history takes timing from Hermes message timestamps; restored tool steps are placed at
 the time Hermes recorded their result and labelled Finished, since Hermes keeps no start time; local receipt is labelled
 observed, and missing timing stays unavailable. Model calls are derived from gaps
 between tool batches and labelled as such; the final reply’s model call and cost
 are not reported. Delegated subagents appear as their own rows, named by their task when Hermes
-gives no name, live bars, nested tool calls, and a link to their conversation. The **Activity** card shows who worked when: one lane for Herm, one per bot profile, and one per subagent, on the whole selection's time axis. Each lane draws its recorded spans with tool and model calls marked inside in their step colors, and failures in red, so order, parallel work and idle gaps read at a glance. Bots come from the same explicit attribution lookup as chat; transcript-only appearances say Timing unavailable rather than inventing a span. A box marks the range the Steps plot shows; click or drag in the chart to move it, click a span to inspect that bot or subagent, and click a lane name to show only its steps (the Steps header shows the filter with a button to clear it). Activity follows Timeline's replay playhead.
+gives no name, live bars, nested tool calls, and a link to their conversation. The **Run flow** map above the tree shows requests, workers and actions on separate
+labeled routes. Drag to move through the run, **Fit time** to see it all, or **Zoom in**
+to inspect individual steps. Failures have visible markers, and **Next error** selects
+the next recorded failure in scope.
+Bot and subagent attribution uses the same recorded identities as chat. Transcript-only Bot appearances
+have no timing bar.
 
 Saved Activity and Trace tabs reopen as Timeline. Long timelines prepare nearby labels and bars instead of every loaded step. Step search runs off the UI thread, live activity reuses completed history, and hidden timelines stop their update work.
 
-Timeline uses a single horizontal gutter and compact 36pt bot faces, and shows bot context only after selection. Bot steps show the Bot's avatar and current name; other subagents keep the group icon. Summary metrics and Steps controls wrap at narrow widths. Steps offers search, Follow and Fit time actions, and Next error navigation that wraps through failed steps. Replay is labeled, and bot/subagent sections remain separate.
+Timeline uses a single horizontal gutter and compact 36pt bot faces, and shows bot context only after selection. Bot steps show the Bot's avatar and current name; other subagents keep the group icon. Summary metrics and execution controls wrap at narrow widths. Search and Next error reveal a matching step without losing its execution context.
 
 ### Developer tools
 
