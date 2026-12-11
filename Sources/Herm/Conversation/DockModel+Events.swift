@@ -309,6 +309,7 @@ extension DockModel {
                 let notice = interruptionNotice(
                     .completion, owner: owner, profileID: attentionProfile(sessionID: owner, params: params))
                 interruptionCoordinator?.recordCompletion(notice)
+                HermHaptics.perform(defaults: defaults)
                 if secondaryGatewaySettings != nil, interruptionCoordinator != nil {
                     notify(
                         title: notice.kind.title, body: "Open the session to read the reply.",
@@ -1678,6 +1679,7 @@ extension DockModel {
             status = .needsApproval
             if isPresentingApproval {
                 playApprovalSound()
+                HermHaptics.perform(defaults: defaults)
             }
             notify(
                 title: approval.title, body: approval.detail, identifier: "approval:\(sessionID ?? "hermes")",
