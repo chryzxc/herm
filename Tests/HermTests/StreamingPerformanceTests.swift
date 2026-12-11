@@ -548,7 +548,7 @@ struct StreamingPerformanceTests {
         model.inFlightBotActivities[record.id] = .init(
             activityID: record.id, originSessionID: "origin", botID: "bot", botChatSessionID: sessionID)
         func send(_ type: String, _ payload: [String: Any] = [:]) {
-            model.handleEvent(type, params: ["session_id": sessionID, "payload": payload])
+            model.receiveGatewayEvent(type, params: ["session_id": sessionID, "payload": payload])
         }
         let reply = "The checks passed."
         send("message.start")
@@ -597,7 +597,7 @@ struct StreamingPerformanceTests {
         model.replaceTranscriptRowIDs(rows)
         model.storedTranscriptAttach = .publishing
         func queue(_ type: String, _ payload: [String: Any] = [:]) {
-            model.handleEvent(type, params: ["session_id": sessionID, "payload": payload])
+            model.receiveGatewayEvent(type, params: ["session_id": sessionID, "payload": payload])
         }
 
         queue("message.start")

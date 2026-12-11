@@ -1618,6 +1618,8 @@ has three parts:
 The tab selection survives collapse and reopening. Automatic announcements
 show Tasks without changing the stored selection. The preview has no close
 button, upward arrow, or duplicate icon rail; pointer exit handles dismissal.
+An automatic decision preview stays for about six seconds, remains actionable
+while hovered, and collapses directly on exit without consuming the request.
 
 **Tasks tab.** Activity is selected by default. The header's trailing slot
 holds a quiet "Activity" / "Kanban" text filter: no container or pill, the
