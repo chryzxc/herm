@@ -273,7 +273,8 @@ final class EdgeDockController: NSObject {
                             notice: self.model.interruptionNotice(
                                 request.status == .needsApproval ? .approval : .clarification,
                                 owner: owner, eventID: request.requestID,
-                                profileID: request.responseTarget?.profileID))
+                                profileID: request.responseTarget?.profileID,
+                                executionGeneration: request.responseTarget?.executionGeneration))
                     }
                 }
             }.store(in: &subscriptions)
@@ -1438,7 +1439,8 @@ final class EdgeDockController: NSObject {
                 guard owner.rowSessionID(key) == notice.sourceID,
                     (attention.status == .needsApproval ? HermNotice.Kind.approval : .clarification) == notice.kind,
                     let target = attention.responseTarget, target.profileID == notice.profileID,
-                    target.requestID == notice.eventID
+                    target.requestID == notice.eventID,
+                    target.executionGeneration == notice.executionGeneration
                 else { return nil }
                 return target
             })

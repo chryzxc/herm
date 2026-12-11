@@ -436,7 +436,8 @@ extension DockModel {
     }
 
     func interruptionNotice(
-        _ kind: HermNotice.Kind, owner: String? = nil, eventID: String? = nil, profileID: String? = nil
+        _ kind: HermNotice.Kind, owner: String? = nil, eventID: String? = nil, profileID: String? = nil,
+        executionGeneration: Int? = nil
     ) -> HermNotice {
         let raw = owner ?? navigationSessionID ?? "activity"
         let stable = rowSessionID(raw)
@@ -450,14 +451,15 @@ extension DockModel {
         return HermNotice(
             kind: kind, source: raw == "activity" ? .activity : .session,
             profileID: profile, sourceID: stable, eventID: identity, gatewayID: secondaryGatewaySettings?.id,
-            gatewayInstanceID: secondaryGatewaySettings == nil ? nil : notificationInstanceID)
+            gatewayInstanceID: secondaryGatewaySettings == nil ? nil : notificationInstanceID,
+            executionGeneration: executionGeneration)
     }
 
     func notifyRemoteDecision(_ type: String, owner: String) {
         if type == "approval.request", let pending = pendingApprovalsBySessionID[owner] {
             let notice = interruptionNotice(
                 .approval, owner: owner, eventID: pending.responseTarget?.requestID,
-                profileID: pending.profileID)
+                profileID: pending.profileID, executionGeneration: pending.responseTarget?.executionGeneration)
             interruptionCoordinator?.remoteDecisions.send(notice)
             notify(
                 title: pending.title, body: pending.detail, identifier: "approval:\(owner)",
@@ -466,7 +468,8 @@ extension DockModel {
             let pending = pendingClarificationsBySessionID[owner]
         {
             let notice = interruptionNotice(
-                .clarification, owner: owner, eventID: pending.requestID, profileID: pending.profileID)
+                .clarification, owner: owner, eventID: pending.requestID, profileID: pending.profileID,
+                executionGeneration: pending.responseTarget?.executionGeneration)
             interruptionCoordinator?.remoteDecisions.send(notice)
             notify(
                 title: notice.kind.title, body: pending.question, identifier: "clarification:\(owner)",

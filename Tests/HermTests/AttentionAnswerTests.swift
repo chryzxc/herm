@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import Testing
 
@@ -257,6 +258,38 @@ struct AttentionAnswerTests {
         var replacedInstance = notice
         replacedInstance.gatewayInstanceID = UUID()
         #expect(controller.decision(for: replacedInstance, owner: model) == nil)
+    }
+
+    @Test func peerNoticesCarryCanonicalGenerationAndRejectStaleRequests() throws {
+        for kind in ["clarify", "approval"] {
+            let model = makeModel(AttentionAnswerRPC())
+            let interruptions = HermInterruptionCoordinator()
+            model.interruptionCoordinator = interruptions
+            let controller = EdgeDockController(
+                model: model, controlCenter: ControlCenterModel(), defaults: model.defaults,
+                openQuota: {}, openKanban: { _ in }, openDock: {}, startsRuntime: false)
+            defer {
+                controller.shutdown()
+                controller.panel.orderOut(nil)
+                model.shutdown()
+            }
+            var notices: [HermNotice] = []
+            let subscription = interruptions.remoteDecisions.sink { notices.append($0) }
+            defer { subscription.cancel() }
+            model.restoreOpenConversationPrompts(from: canonicalSnapshot(kind: kind, id: kind), for: "current")
+            model.notifyRemoteDecision(kind == "clarify" ? "clarify.request" : "approval.request", owner: "current")
+            let notice = try #require(notices.last)
+            #expect(notice.executionGeneration == 7)
+            #expect(controller.decision(for: notice, owner: model) != nil)
+            var stale = notice
+            stale.executionGeneration = 6
+            #expect(controller.decision(for: stale, owner: model) == nil)
+            #expect(interruptions.admit(notice, channel: .notch))
+            #expect(!interruptions.admit(notice, channel: .notch))
+            var replacement = notice
+            replacement.executionGeneration = 8
+            #expect(interruptions.admit(replacement, channel: .notch))
+        }
     }
 
     @Test func deferredDigestWaitsForDecisionCollapse() throws {
