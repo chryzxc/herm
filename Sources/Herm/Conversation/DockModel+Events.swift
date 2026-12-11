@@ -53,12 +53,16 @@ extension DockModel {
     /// different session cannot appear in Control without reaching the menu bar.
     func receiveGatewayEvent(_ type: String, params: [String: Any]) {
         var params = params
-        if sessionRPCClient.nativeVerified, type == "approval.request" || type == "clarify.request",
-            var payload = params["payload"] as? [String: Any], let id = payload["prompt_id"] as? String
-        {
-            guard !id.isEmpty, payload["request_id"] == nil || payload["request_id"] as? String == id else { return }
-            payload["request_id"] = id
-            params["payload"] = payload
+        switch type {
+        case "approval.request", "clarify.request", "approval.settled", "clarify.settled":
+            if var payload = params["payload"] as? [String: Any], let id = payload["prompt_id"] as? String {
+                guard !id.isEmpty, payload["request_id"] == nil || payload["request_id"] as? String == id else {
+                    return
+                }
+                payload["request_id"] = id
+                params["payload"] = payload
+            }
+        default: break
         }
         let event = HermesEventRouter.Event(type: type, params: params)
         guard HermPerformanceRecorder.active else { return handleGatewayEvent(event) }
@@ -302,9 +306,16 @@ extension DockModel {
         if secondaryGatewaySettings != nil, interruptionCoordinator != nil, let owner = eventSessionID {
             notifyRemoteDecision(type, owner: owner)
         }
-        if type == "approval.expire", let eventSessionID {
-            let requestID = Self.nestedClarificationString(keys: ["request_id"], in: params)
-            resolveApproval(for: eventSessionID, requestID: requestID)
+        if let eventSessionID {
+            if type == "approval.expire" {
+                let requestID = Self.nestedClarificationString(keys: ["request_id"], in: params)
+                resolveApproval(for: eventSessionID, requestID: requestID)
+            } else if type == "approval.settled", let id = noticePayload["request_id"] as? String,
+                let generation = HermesNativePromptRecovery.generation(in: noticePayload),
+                pendingApprovalsBySessionID[eventSessionID]?.responseTarget?.executionGeneration == generation
+            {
+                resolveApproval(for: eventSessionID, requestID: id)
+            }
         }
         if type == "message.start" || type == "message.complete" || type == "sessions.changed" {
             touchSession(
@@ -536,7 +547,10 @@ extension DockModel {
         }
 
         let count = gatewayReplayHistory.count
-        guard let previousHighest = gatewayReplayHistory.accept(sequence, for: eventSessionID) else { return false }
+        let relayEpoch = sessionRPCClient.nativeVerified ? nil : params["replay_epoch"] as? String
+        guard let previousHighest = gatewayReplayHistory.accept(sequence, for: eventSessionID, epoch: relayEpoch) else {
+            return false
+        }
         if gatewayReplayHistory.count != count { trimInactiveGatewayReplayHistory() }
 
         if previousHighest > 0, sequence > previousHighest, sequence - previousHighest > 1 {
@@ -598,21 +612,22 @@ extension DockModel {
         let revision = messagesRevision
         let previousSequence = gatewayReplayHistory.highest(for: sessionID)
         let previousReplayEpoch = gatewayReplayEpoch
+        let relayEpoch = gatewayReplayHistory.epoch(for: sessionID)
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.gatewayReplayInFlight.remove(sessionID) }
             do {
                 var scope: [String: Any] = ["session_id": sessionID]
-                if native {
-                    guard let profile else { return }
-                    scope["profile"] = profile
-                }
+                if native, profile == nil { return }
+                scope["profile"] = profile
                 var cursor = scope
                 cursor[native ? "last_sequence" : "last_seen"] = sequence
-                if native, sequence > 0 { cursor["replay_epoch"] = self.gatewayReplayEpoch }
+                if sequence > 0 { cursor["replay_epoch"] = native ? previousReplayEpoch : relayEpoch }
                 var result = try await self.sessionRPCClient.request(
                     HermesFeatureIDs.ID.sessionEventsSince.rawValue, params: cursor)
-                guard !self.hasShutDown, self.sessionResumeGeneration == generation else { return }
+                guard !self.hasShutDown, self.sessionResumeGeneration == generation,
+                    self.botSelectionConnectionEpoch == connectionEpoch
+                else { return }
                 if native {
                     let snapshot = try await self.sessionRPCClient.request(
                         HermesFeatureIDs.ID.sessionResume.rawValue, params: scope)
@@ -693,7 +708,24 @@ extension DockModel {
                     }
                     result["open_requests"] = snapshot["open_requests"]
                 }
-                if let epoch = result["epoch"] as? String, !epoch.isEmpty, epoch != self.gatewayReplayEpoch {
+                if !native, result["snapshot_required"] as? Bool == true,
+                    let epoch = result["replay_epoch"] as? String, !epoch.isEmpty, self.sessionID == sessionID
+                {
+                    var resume = scope
+                    resume["omit_messages"] = true
+                    let snapshot = try await self.sessionRPCClient.request(
+                        HermesFeatureIDs.ID.sessionResume.rawValue, params: resume)
+                    guard !self.hasShutDown, self.sessionResumeGeneration == generation,
+                        self.botSelectionConnectionEpoch == connectionEpoch, self.sessionID == sessionID,
+                        snapshot["session_id"] as? String == sessionID,
+                        self.attentionProfile(sessionID: sessionID, params: [:]) == profile
+                    else { return }
+                    self.restoreOpenConversationPrompts(from: snapshot, for: sessionID)
+                    return
+                }
+                if native || result["replay_epoch"] == nil,
+                    let epoch = result["epoch"] as? String, !epoch.isEmpty, epoch != self.gatewayReplayEpoch
+                {
                     self.gatewayReplayEpoch = epoch
                     self.pendingAttachedEvents.removeAll()
                     self.gatewayReplayHistory = GatewayReplayHistory()
@@ -724,7 +756,7 @@ extension DockModel {
                 // Server requests are returned separately from the sequenced event history.
                 for request in result["open_requests"] as? [[String: Any]] ?? [] {
                     guard let event = HermesGateway.event(forServerRequest: request),
-                        event.type == "clarify.request" || (native && event.type == "approval.request"),
+                        event.type == "clarify.request" || event.type == "approval.request",
                         let owner = event.params["session_id"] as? String, owner == sessionID
                     else { continue }
                     self.receiveGatewayEvent(event.type, params: event.params)
@@ -741,8 +773,8 @@ extension DockModel {
 
     private static func isConversationPromptEvent(_ type: String) -> Bool {
         switch type {
-        case "approval.request", "approval.expire", "clarify.request", "clarification.request",
-            "clarify.expire", "clarification.expire", "prompt.request", "prompt.expire":
+        case "approval.request", "approval.expire", "approval.settled", "clarify.request", "clarification.request",
+            "clarify.expire", "clarification.expire", "clarify.settled", "prompt.request", "prompt.expire":
             true
         default: false
         }
@@ -778,8 +810,11 @@ extension DockModel {
 
     func restoreOpenConversationPrompts(from resume: [String: Any], for runtimeID: String) {
         guard sessionID == runtimeID else { return }
-        let requests = (resume["open_requests"] as? [[String: Any]] ?? [])
-            .compactMap(HermesGateway.event(forServerRequest:))
+        let profile = sessionProfileID ?? profileScopeID
+        let frames =
+            (try? HermesNativePromptRecovery.frames(resume, session: runtimeID, profile: profile))
+            ?? (resume["open_requests"] as? [[String: Any]] ?? [])
+        let requests = frames.compactMap(HermesGateway.event(forServerRequest:))
             .filter { currentPromptOwner(of: .init(type: $0.type, params: $0.params)) != nil }
         // The gateway can report a queued approval even when it has no open server request frame.
         if !requests.contains(where: { $0.type == "approval.request" }),
@@ -866,11 +901,21 @@ extension DockModel {
     func capturePendingClarification(type: String, params: [String: Any]) {
         guard
             type == "clarification.request" || type == "clarify.request"
-                || type == "clarification.expire" || type == "clarify.expire"
+                || type == "clarification.expire" || type == "clarify.expire" || type == "clarify.settled"
         else { return }
         let event = HermesEventRouter.Event(type: type, params: params)
         guard let ownerSessionID = event.sessionID else { return }
 
+        if type == "clarify.settled" {
+            guard let id = event.payload["request_id"] as? String,
+                let generation = HermesNativePromptRecovery.generation(in: event.payload),
+                let current = pendingClarificationsBySessionID[ownerSessionID]?.responseTarget,
+                current.requestID == id, current.executionGeneration == generation
+            else { return }
+            markClarificationResolved(id)
+            _ = removePendingClarification(for: ownerSessionID, requestID: id)
+            return
+        }
         if type == "clarification.expire" || type == "clarify.expire" {
             let requestID = Self.nestedClarificationString(keys: ["request_id"], in: params)
             if let requestID { markClarificationResolved(requestID) }
@@ -952,7 +997,9 @@ extension DockModel {
         guard let requestID, !requestID.isEmpty else { return nil }
         return AttentionRequest(
             sessionID: sessionID, profileID: attentionProfile(sessionID: sessionID, params: params),
-            requestID: requestID)
+            requestID: requestID,
+            executionGeneration: HermesNativePromptRecovery.generation(
+                in: params["payload"] as? [String: Any] ?? params))
     }
 
     func attentionProfile(sessionID: String, params: [String: Any]) -> String? {
@@ -1560,7 +1607,9 @@ extension DockModel {
             // `payload` and alongside it in the event params. Prefer the
             // payload, but retain the top-level fields so the actual question
             // is not replaced by the generic fallback text.
-            let clarification = Self.pendingClarification(from: params)
+            let received = Self.pendingClarification(from: params)
+            let retained = eventSessionID.flatMap { pendingClarificationsBySessionID[$0] }
+            let clarification = retained?.requestID == received.requestID ? retained ?? received : received
             let question = clarification.question
             let requestID = clarification.requestID
             if let requestID, resolvedClarificationRequestIDs.contains(requestID) {
@@ -1596,6 +1645,22 @@ extension DockModel {
                 identifier: "prompt:\(sessionID ?? "hermes")")
         case "prompt.expire":
             if payload["request_id"] as? String == valuePrompt?.requestID { valuePrompt = nil }
+        case "clarify.settled":
+            guard let id = payload["request_id"] as? String, id == clarificationRequestID,
+                let generation = HermesNativePromptRecovery.generation(in: payload),
+                activeClarification?.responseTarget?.executionGeneration == generation
+            else { return }
+            // The submitting card is cleared by its acknowledgement. An answer
+            // from another viewer also closes the card, without an expiry error.
+            if !isRespondingToClarification {
+                showClarification(nil)
+                clarificationResponseError = nil
+                if status == .needsClarification {
+                    status = .working
+                    isSending = true
+                    conversationActivityPhase = .thinking
+                }
+            }
         case "clarify.expire", "clarification.expire":
             let expiredRequestID = Self.nestedClarificationString(keys: ["request_id"], in: params)
             guard expiredRequestID == nil || expiredRequestID == clarificationRequestID else { return }

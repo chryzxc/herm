@@ -23,7 +23,7 @@ private final class AttentionAnswerRPC: HermesRPCClientProtocol {
         if method == "approval.pending" { return ["approvals": pendingApprovals] }
         if method == "session.events.since" { return replayResult ?? openRequests.map { ["open_requests": $0] } ?? [:] }
         if method == "session.resume", let resumeResult { return resumeResult }
-        if ["approval.respond", "request.answer"].contains(method) {
+        if ["approval.respond", "clarify.respond", "request.answer"].contains(method) {
             return try await withCheckedThrowingContinuation { pending = $0 }
         }
         return [:]
@@ -36,6 +36,118 @@ private final class AttentionAnswerRPC: HermesRPCClientProtocol {
 
 @MainActor
 struct AttentionAnswerTests {
+    @Test func remoteCanonicalSnapshotRestoresAnAnswerableClarification() async throws {
+        let rpc = AttentionAnswerRPC()
+        let model = makeModel(rpc)
+        model.restoreOpenConversationPrompts(
+            from: canonicalSnapshot(kind: "clarify", id: "gateway-question"), for: "current")
+        #expect(model.status == .needsClarification)
+        #expect(model.clarificationQuestion == "Which environment?")
+        #expect(model.clarificationChoices == ["Staging", "Production"])
+
+        #expect(model.respondToClarification("Staging"))
+        try await waitUntil { rpc.pending != nil }
+        let answer = try #require(rpc.requests.first { $0.0 == "clarify.respond" })
+        #expect(answer.1["session_id"] as? String == "current")
+        #expect(answer.1["profile"] as? String == "builder")
+        #expect(answer.1["prompt_id"] as? String == "gateway-question")
+        #expect(answer.1["execution_generation"] as? Int == 7)
+        #expect(answer.1["answer"] as? String == "Staging")
+        #expect(!rpc.requests.contains { $0.0 == "request.answer" })
+        rpc.pending?.resume(returning: ["status": "resolved", "prompt_id": "gateway-question"])
+        rpc.pending = nil
+        try await waitUntil { !model.isRespondingToClarification }
+        #expect(model.clarificationQuestion == nil)
+    }
+
+    @Test func remoteCanonicalLiveApprovalUsesExactPromptAndGeneration() async throws {
+        let rpc = AttentionAnswerRPC()
+        let model = makeModel(rpc)
+        let snapshot = canonicalSnapshot(kind: "approval", id: "gateway-approval")
+        let prompt = try #require((snapshot["prompts"] as? [[String: Any]])?.first)
+        model.receiveGatewayEvent("approval.request", params: ["session_id": "other", "payload": prompt])
+        #expect(model.currentConversationApproval == nil)
+        model.receiveGatewayEvent("approval.request", params: ["session_id": "current", "payload": prompt])
+        #expect(model.status == .needsApproval)
+        #expect(model.currentConversationApproval?.approval.requestID == "gateway-approval")
+        #expect(model.currentConversationApproval?.approval.choices == ["once", "deny"])
+
+        model.respondToApproval("once")
+        try await waitUntil { rpc.pending != nil }
+        let answer = try #require(rpc.requests.first { $0.0 == "approval.respond" })
+        #expect(answer.1["session_id"] as? String == "current")
+        #expect(answer.1["profile"] as? String == "builder")
+        #expect(answer.1["prompt_id"] as? String == "gateway-approval")
+        #expect(answer.1["execution_generation"] as? Int == 7)
+        #expect(answer.1["choice"] as? String == "once")
+        #expect(answer.1["request_id"] == nil)
+        rpc.pending?.resume(returning: ["status": "resolved", "prompt_id": "gateway-approval"])
+        rpc.pending = nil
+        try await waitUntil { model.currentConversationApproval?.resolved == true }
+    }
+
+    @Test func remoteCanonicalReconnectRestoresPendingQuestionAndSettlementClosesOnlyItsGeneration() async throws {
+        let rpc = AttentionAnswerRPC()
+        let model = makeModel(rpc)
+        rpc.replayResult = ["snapshot_required": true, "replay_epoch": "remote-epoch", "events": []]
+        rpc.resumeResult = canonicalSnapshot(kind: "clarify", id: "gateway-question")
+        model.replayGatewayEvents(for: "current", after: 12)
+        try await waitUntil { model.gatewayReplayInFlight.isEmpty }
+        #expect(model.clarificationRequestID == "gateway-question")
+        let resume = try #require(rpc.requests.first { $0.0 == "session.resume" })
+        #expect(resume.1["profile"] as? String == "builder")
+        #expect(resume.1["omit_messages"] as? Bool == true)
+
+        func settle(generation: Int) {
+            model.receiveGatewayEvent(
+                "clarify.settled",
+                params: [
+                    "session_id": "current",
+                    "payload": ["prompt_id": "gateway-question", "execution_generation": generation],
+                ])
+        }
+        settle(generation: 6)
+        #expect(model.clarificationRequestID == "gateway-question")
+        settle(generation: 7)
+        #expect(model.clarificationQuestion == nil)
+        #expect(model.clarificationResponseError == nil)
+        #expect(model.pendingClarificationsBySessionID["current"] == nil)
+    }
+
+    @Test func aRemoteGapReplaysWithThatConversationsEpoch() async throws {
+        let rpc = AttentionAnswerRPC()
+        let model = makeModel(rpc)
+        rpc.replayResult = ["replay_epoch": "selected-epoch", "events": []]
+        #expect(
+            model.acceptGatewayEvent(
+                type: "session.info", params: ["session_id": "current", "seq": 12, "replay_epoch": "selected-epoch"]))
+        #expect(
+            model.acceptGatewayEvent(
+                type: "session.info", params: ["session_id": "other", "seq": 14, "replay_epoch": "other-epoch"]))
+        model.replayGatewayEvents(for: "current", after: 12)
+        try await waitUntil { model.gatewayReplayInFlight.isEmpty }
+        let replay = try #require(rpc.requests.first { $0.0 == "session.events.since" })
+        #expect(replay.1["replay_epoch"] as? String == "selected-epoch")
+        #expect(replay.1["last_seen"] as? Int == 12)
+        #expect(model.gatewayReplayHistory.highest(for: "other") == 14)
+    }
+
+    private func canonicalSnapshot(kind: String, id: String) -> [String: Any] {
+        let prompt: [String: Any] =
+            kind == "approval"
+            ? ["command": "git push", "choices": ["once", "deny"]]
+            : ["question": "Which environment?", "choices": ["Staging", "Production"]]
+        return [
+            "session_id": "current", "execution_generation": 7,
+            "prompts": [
+                prompt.merging([
+                    "kind": kind, "prompt_id": id, "execution_generation": 7,
+                ]) { _, value in value }
+            ],
+            "open_requests": [],
+        ]
+    }
+
     @Test func nativeAttentionKeepsOriginProfileForSameSessionID() {
         let rpc = AttentionAnswerRPC()
         rpc.nativeVerified = true

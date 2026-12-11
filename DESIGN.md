@@ -4315,8 +4315,9 @@ Remove the approval card from the conversation as soon as Hermes confirms a deci
 Approvals, clarification questions, and secure input requests appear only in
 the owning conversation, including a Bot's main chat. The confirmed runtime
 and stored IDs identify the same chat. A blank conversation never shows
-another session's request. Reopening the chat restores requests Hermes still
-reports as pending.
+another session's request. Reopening a local or remote chat restores requests Hermes
+still reports as pending. Answers to gateway-owned prompts use the requesting session,
+profile, prompt ID, and execution generation.
 
 The composer background-process tray uses a shared disclosure with a terminal icon,
 separate running count or neutral Finished label, and the last running process's
