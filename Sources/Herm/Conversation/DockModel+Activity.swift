@@ -9,11 +9,30 @@ extension DockModel {
     /// Bumps a row's recency locally so the rail reorders immediately instead
     /// of waiting for the session index round-trip. The open session is
     /// inserted when the index has not listed it yet (a just-created chat).
-    func touchSession(sessionID rawSessionID: String?, at date: Date, preview: String? = nil) {
+    func touchSession(
+        sessionID rawSessionID: String?, at date: Date, preview: String? = nil, profileID: String? = nil
+    ) {
         guard let rawSessionID, !rawSessionID.isEmpty else { return }
-        let sessionID = rowSessionID(rawSessionID)
-        guard let index = recentIndexByID[sessionID] else {
-            guard sessionID == navigationSessionID else { return }
+        let owner = quickSessionOwners[rawSessionID]?.profileID
+        let sessionID =
+            (owner == nil || profileID == nil || owner == profileID)
+                && (profileID == nil || profileID == (sessionProfileID ?? profileScopeID ?? "default")
+                    || owner == profileID)
+            ? rowSessionID(rawSessionID) : rawSessionID
+        if profileID == nil {
+            guard sessionProfiles(sessionID).count <= 1 else { return }
+        }
+        let index =
+            recentIndexByID[sessionID].flatMap {
+                profileID == nil || (sessions[$0].profileID ?? profileScopeID ?? "default") == profileID ? $0 : nil
+            }
+            ?? sessions.firstIndex {
+                $0.id == sessionID && ($0.profileID ?? profileScopeID ?? "default") == profileID
+            }
+        guard let index else {
+            guard sessionID == navigationSessionID,
+                profileID == nil || profileID == (sessionProfileID ?? profileScopeID ?? "default")
+            else { return }
             sessions.insert(
                 HermesSession(
                     id: sessionID,
@@ -41,7 +60,8 @@ extension DockModel {
                 source: session.source,
                 isHidden: session.isHidden,
                 isWorking: session.isWorking,
-                hasUnreadUpdate: session.hasUnreadUpdate, isPinned: session.isPinned, modelName: session.modelName
+                hasUnreadUpdate: session.hasUnreadUpdate, isPinned: session.isPinned, modelName: session.modelName,
+                hasBotChatRoot: session.hasBotChatRoot
             )
         }
     }
@@ -51,9 +71,41 @@ extension DockModel {
     /// with activity, not just the focused one. Reuses the same gateway
     /// stream and `Self.isUnreadUpdateEvent` predicate that already drive the
     /// current session's `hasUnreadResponse`.
-    func updateSessionActivity(sessionID rawSessionID: String, isWorking: Bool? = nil, unread: Bool? = nil) {
-        let sessionID = rowSessionID(rawSessionID)
-        if let isWorking, sessionIndexWorkingEvents?[sessionID] != isWorking {
+    func updateSessionActivity(
+        sessionID rawSessionID: String, isWorking: Bool? = nil, unread: Bool? = nil, profileID: String? = nil
+    ) {
+        let owner = quickSessionOwners[rawSessionID]?.profileID
+        let sessionID =
+            (owner == nil || profileID == nil || owner == profileID)
+                && (profileID == nil || profileID == (sessionProfileID ?? profileScopeID ?? "default")
+                    || owner == profileID)
+            ? rowSessionID(rawSessionID) : rawSessionID
+        let scanned: [HermesSession]
+        switch allBotSessionsState {
+        case .ready(let rows), .stale(let rows, _): scanned = rows
+        case .loading, .empty, .unavailable, .failed: scanned = []
+        }
+        if profileID == nil {
+            guard sessionProfiles(sessionID).count <= 1 else { return }
+        }
+        if let profileID {
+            let key = ProfileScopedID(profileID: profileID, resourceID: sessionID)
+            if let previous = allBotPendingActivity[key] {
+                allBotPendingActivity[key] = (isWorking ?? previous.working, unread ?? previous.unread)
+            }
+        }
+        if allBotScanActivity != nil {
+            let existing = (sessions + pinnedSessions + scanned).first(where: { $0.id == sessionID })
+            let owner = profileID ?? existing.flatMap { $0.profileID ?? profileScopeID }
+            if let owner {
+                let key = ProfileScopedID(profileID: owner, resourceID: sessionID)
+                let previous = allBotScanActivity?[key]
+                allBotScanActivity?[key] = (isWorking ?? previous?.working, unread ?? previous?.unread)
+            }
+        }
+        if let isWorking, profileID == nil || profileID == (profileScopeID ?? "default"),
+            sessionIndexWorkingEvents?[sessionID] != isWorking
+        {
             sessionIndexWorkingEvents?[sessionID] = isWorking
         }
         func updated(_ session: HermesSession) -> HermesSession? {
@@ -71,11 +123,19 @@ extension DockModel {
                 source: session.source,
                 isHidden: session.isHidden,
                 isWorking: working,
-                hasUnreadUpdate: hasUnread, isPinned: session.isPinned, modelName: session.modelName
+                hasUnreadUpdate: hasUnread, isPinned: session.isPinned, modelName: session.modelName,
+                hasBotChatRoot: session.hasBotChatRoot
             )
         }
-        let recentIndex = recentIndexByID[sessionID]
-        let pinnedIndex = pinnedIndexByID[sessionID]
+        func matches(_ row: HermesSession) -> Bool {
+            row.id == sessionID && (profileID == nil || (row.profileID ?? profileScopeID ?? "default") == profileID)
+        }
+        let recentIndex =
+            recentIndexByID[sessionID].flatMap { matches(sessions[$0]) ? $0 : nil }
+            ?? sessions.firstIndex(where: matches)
+        let pinnedIndex =
+            pinnedIndexByID[sessionID].flatMap { matches(pinnedSessions[$0]) ? $0 : nil }
+            ?? pinnedSessions.firstIndex(where: matches)
         var changed = false
         var scannedSession: HermesSession?
         if let recentIndex, let row = updated(sessions[recentIndex]) {
@@ -93,7 +153,7 @@ extension DockModel {
         var foundInScan = false
         switch allBotSessionsState {
         case .ready(var rows):
-            if let index = allBotIndexByID[sessionID] {
+            if let index = profileID == nil ? allBotIndexByID[sessionID] : rows.firstIndex(where: matches) {
                 foundInScan = true
                 if let row = updated(rows[index]) {
                     rows[index] = row
@@ -103,7 +163,7 @@ extension DockModel {
                 scannedSession = rows[index]
             }
         case .stale(var rows, let message):
-            if let index = allBotIndexByID[sessionID] {
+            if let index = profileID == nil ? allBotIndexByID[sessionID] : rows.firstIndex(where: matches) {
                 foundInScan = true
                 if let row = updated(rows[index]) {
                     rows[index] = row
@@ -140,20 +200,37 @@ extension DockModel {
     ) {
         let reviewedIDs = Set(
             reviewed.map {
-                ProfileScopedID(profileID: $0.profileID ?? profileScopeID, resourceID: $0.id)
+                ProfileScopedID(profileID: $0.profileID ?? profileScopeID ?? "default", resourceID: $0.id)
             })
         seenStore.markSeen(reviewed, fallbackProfileID: profileScopeID, at: readAt)
         func clearingUnread(_ session: HermesSession) -> HermesSession {
-            let identity = ProfileScopedID(profileID: session.profileID ?? profileScopeID, resourceID: session.id)
+            let identity = ProfileScopedID(
+                profileID: session.profileID ?? profileScopeID ?? "default", resourceID: session.id)
             guard reviewedIDs.contains(identity), session.hasUnreadUpdate else { return session }
             return HermesSession(
                 id: session.id, profileID: session.profileID, title: session.title, preview: session.preview,
                 startedAt: session.startedAt, updatedAt: session.updatedAt, messageCount: session.messageCount,
                 source: session.source, isHidden: session.isHidden, isWorking: session.isWorking,
-                hasUnreadUpdate: false, isPinned: session.isPinned, modelName: session.modelName)
+                hasUnreadUpdate: false, isPinned: session.isPinned, modelName: session.modelName,
+                hasBotChatRoot: session.hasBotChatRoot)
         }
         let nextSessions = sessions.map(clearingUnread)
         let nextPins = pinnedSessions.map(clearingUnread)
+        switch allBotSessionsState {
+        case .ready(let rows):
+            let next = rows.map(clearingUnread)
+            if next != rows { allBotSessionsState = .ready(next) }
+        case .stale(let rows, let message):
+            let next = rows.map(clearingUnread)
+            if next != rows { allBotSessionsState = .stale(next, safeMessage: message) }
+        case .loading, .empty, .unavailable, .failed: break
+        }
+        for key in reviewedIDs where allBotScanActivity?[key] != nil {
+            allBotScanActivity?[key]?.unread = false
+        }
+        for key in reviewedIDs where allBotPendingActivity[key] != nil {
+            allBotPendingActivity[key]?.unread = false
+        }
         let changedSessions = nextSessions != sessions
         let changedPins = nextPins != pinnedSessions
         if changedSessions || changedPins {

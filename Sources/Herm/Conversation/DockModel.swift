@@ -54,6 +54,7 @@ final class DockModel: ObservableObject {
             if oldValue != isHermesConnected {
                 botSelectionConnectionEpoch &+= 1
                 if !isHermesConnected, isBotModeLoaded { botMode.canonicalChatActivity.reset() }
+                if !isHermesConnected { allBotPendingActivity.removeAll() }
             }
         }
     }
@@ -346,6 +347,8 @@ final class DockModel: ObservableObject {
             }
         }
     }
+    var allBotPendingActivity: [ProfileScopedID: (working: Bool?, unread: Bool?)] = [:]
+    var allBotScanActivity: [ProfileScopedID: (working: Bool?, unread: Bool?)]?
     var allBotSessionsTask: Task<Void, Never>? {
         didSet {
             if let task = oldValue, allBotSessionsTask == nil {
@@ -658,8 +661,12 @@ final class DockModel: ObservableObject {
     /// The durable identifier selected by the user for session-scoped durable
     /// projections. Gateway resume may return a transient alias for streaming,
     /// which must not replace the Kanban attribution boundary.
+    let kanbanAttributionChanges = PassthroughSubject<Void, Never>()
     var kanbanAttributionSessionID: String? {
-        didSet { sessionEventOwnersChanged?() }
+        didSet {
+            sessionEventOwnersChanged?()
+            if oldValue != kanbanAttributionSessionID { kanbanAttributionChanges.send(()) }
+        }
     }
     /// A Kanban task may legitimately have no `session_id` in Hermes' durable
     /// store. Keep only exact task IDs seen in a tool command/result for the

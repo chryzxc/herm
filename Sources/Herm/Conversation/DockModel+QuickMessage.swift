@@ -212,8 +212,8 @@ extension DockModel {
                 if !sessions.contains(where: { $0.scopedID == destination.scopedID }) {
                     sessions.insert(destination, at: 0)
                 }
-                updateSessionActivity(sessionID: destination.id, isWorking: true)
-                touchSession(sessionID: destination.id, at: .now, preview: clean)
+                updateSessionActivity(sessionID: destination.id, isWorking: true, profileID: destination.profileID)
+                touchSession(sessionID: destination.id, at: .now, preview: clean, profileID: destination.profileID)
                 completion(nil)
                 loadSessions()
             } catch {
@@ -261,8 +261,8 @@ extension DockModel {
                 guard let command else {
                     scope["text"] = clean
                     _ = try await sessionRPCClient.request(HermesFeatureIDs.ID.promptSubmit.rawValue, params: scope)
-                    updateSessionActivity(sessionID: session.id, isWorking: true)
-                    touchSession(sessionID: session.id, at: .now, preview: clean)
+                    updateSessionActivity(sessionID: session.id, isWorking: true, profileID: profileID)
+                    touchSession(sessionID: session.id, at: .now, preview: clean, profileID: profileID)
                     completion(nil, nil)
                     loadSessions()
                     return
@@ -290,7 +290,7 @@ extension DockModel {
                     }
                     scope["text"] = message
                     _ = try await sessionRPCClient.request(HermesFeatureIDs.ID.promptSubmit.rawValue, params: scope)
-                    updateSessionActivity(sessionID: session.id, isWorking: true)
+                    updateSessionActivity(sessionID: session.id, isWorking: true, profileID: profileID)
                     completion(nil, nil)
                 default:
                     completion(nil, (payload["output"] as? String) ?? (payload["message"] as? String) ?? "(no output)")

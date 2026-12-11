@@ -48,6 +48,11 @@ struct ChatRailActivity: Equatable {
         unreadCount = statuses.filter { $0 == .unreadComplete }.count
     }
 
+    init(merging activities: [Self]) {
+        isWorking = activities.contains(where: \.isWorking)
+        unreadCount = activities.reduce(0) { $0 + $1.unreadCount }
+    }
+
     var unreadBadgeLabel: String { unreadCount > 99 ? "99+" : "\(unreadCount)" }
 
     var summary: String {

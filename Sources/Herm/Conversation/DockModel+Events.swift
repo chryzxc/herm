@@ -351,10 +351,12 @@ extension DockModel {
                 resolveApproval(for: eventSessionID, requestID: id)
             }
         }
+        let eventProfile = eventSessionID.flatMap { attentionProfile(sessionID: $0, params: params) }
         if type == "message.start" || type == "message.complete" || type == "sessions.changed" {
             touchSession(
                 sessionID: eventSessionID,
-                at: dateValue(params["timestamp"]) ?? dateValue(noticePayload["timestamp"]) ?? Date())
+                at: dateValue(params["timestamp"]) ?? dateValue(noticePayload["timestamp"]) ?? Date(),
+                profileID: eventProfile)
         }
         if let eventSessionID, type == "message.start" || Self.isMidTurnEvent(type) {
             let ownerID = rowSessionID(eventSessionID)
@@ -364,7 +366,9 @@ extension DockModel {
             if type == "message.start"
                 || !(stoppedTail || (isDiscardingStoppedTurn && currentSessionIDs.contains(eventSessionID)))
             {
-                updateSessionActivity(sessionID: eventSessionID, isWorking: true)
+                updateSessionActivity(
+                    sessionID: eventSessionID, isWorking: true,
+                    profileID: eventProfile)
             }
         }
         if let eventSessionID {
@@ -381,8 +385,13 @@ extension DockModel {
         if Self.isUnreadUpdateEvent(type) {
             markUnreadUpdate()
             if let eventSessionID {
-                let isCurrentLiveSession = eventSessionID == sessionID && !isStoredSelection
-                updateSessionActivity(sessionID: eventSessionID, isWorking: false, unread: !isCurrentLiveSession)
+                let isCurrentLiveSession =
+                    eventSessionID == sessionID && !isStoredSelection
+                    && (eventProfile != nil || !sessionProfileIsAmbiguous(eventSessionID))
+                    && (eventProfile == nil || eventProfile == (sessionProfileID ?? profileScopeID ?? "default"))
+                updateSessionActivity(
+                    sessionID: eventSessionID, isWorking: false, unread: !isCurrentLiveSession,
+                    profileID: eventProfile)
                 // A reply that lands in the chat being watched is read as it arrives.
                 if isCurrentLiveSession { markVisibleSessionSeen(eventSessionID) }
             }
@@ -1043,10 +1052,36 @@ extension DockModel {
             ?? (params["profile_id"] as? String) ?? (payload["profile_id"] as? String)
         // Native gateways multiplex profiles. A matching session ID alone
         // does not make an event belong to the currently displayed profile.
-        if sessionRPCClient.nativeVerified, let reported { return reported }
-        if promptSessionIDs.contains(sessionID) { return sessionProfileID ?? profileScopeID }
-        return reported ?? quickSessionOwners[sessionID]?.profileID
-            ?? sessions.first(where: { $0.id == sessionID })?.profileID
+        if let reported { return reported }
+        let profiles = sessionProfiles(sessionID)
+        guard profiles.count <= 1 else { return nil }
+        if let known = quickSessionOwners[sessionID]?.profileID { return known }
+        if promptSessionIDs.contains(sessionID), let current = sessionProfileID ?? profileScopeID { return current }
+        return profiles.first
+    }
+
+    private func sessionProfileIsAmbiguous(_ sessionID: String) -> Bool {
+        sessionProfiles(sessionID).count > 1
+    }
+
+    func sessionProfiles(_ sessionID: String) -> Set<String> {
+        let scanned: [HermesSession]
+        switch allBotSessionsState {
+        case .ready(let rows), .stale(let rows, _): scanned = rows
+        case .loading, .empty, .unavailable, .failed: scanned = []
+        }
+        var profiles = Set(
+            (sessions + pinnedSessions + scanned).filter { $0.id == sessionID }.map {
+                $0.profileID ?? profileScopeID ?? "default"
+            })
+        if let owner = quickSessionOwners[sessionID]?.profileID { profiles.insert(owner) }
+        for key in allBotPendingActivity.keys where key.resourceID == sessionID {
+            if let profile = key.profileID { profiles.insert(profile) }
+        }
+        for key in (allBotScanActivity ?? [:]).keys where key.resourceID == sessionID {
+            if let profile = key.profileID { profiles.insert(profile) }
+        }
+        return profiles
     }
 
     static func pendingClarification(from params: [String: Any]) -> PendingClarification {

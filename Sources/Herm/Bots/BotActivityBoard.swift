@@ -43,18 +43,29 @@ struct BotSessionSignal: Equatable, Sendable {
     let profileID: String?
     let isWorking: Bool
     let hasUnreadUpdate: Bool
+    let isCanonical: Bool
+    let isWorker: Bool
+    let isHidden: Bool
 
-    init(id: String, profileID: String?, isWorking: Bool = false, hasUnreadUpdate: Bool = false) {
+    init(
+        id: String, profileID: String?, isWorking: Bool = false, hasUnreadUpdate: Bool = false,
+        isCanonical: Bool = false, isWorker: Bool = false, isHidden: Bool = false
+    ) {
         self.id = id
         self.profileID = profileID
         self.isWorking = isWorking
         self.hasUnreadUpdate = hasUnreadUpdate
+        self.isCanonical = isCanonical
+        self.isWorker = isWorker
+        self.isHidden = isHidden
     }
 
     init(_ session: HermesSession) {
         self.init(
             id: session.id, profileID: session.profileID, isWorking: session.isWorking,
-            hasUnreadUpdate: session.hasUnreadUpdate)
+            hasUnreadUpdate: session.hasUnreadUpdate,
+            isCanonical: session.hasBotChatRoot || session.title == BotService.canonicalBotChatTitle,
+            isWorker: session.isKanbanWorkerSession, isHidden: session.isHidden)
     }
 }
 
@@ -99,10 +110,10 @@ struct BotActivityBoard: Equatable, Sendable {
     /// Roster and wholesale inventory changes rebuild this index. A live
     /// session update replaces only that session's contribution to its owners.
     struct Projection {
-        private var sessions: [String: BotSessionSignal] = [:]
-        private var attention: [String: String?] = [:]
-        private var scope: String?
-        private var live: [String: BotLiveSessionStatus] = [:]
+        private(set) var sessions: [String: BotSessionSignal] = [:]
+        private(set) var attention: [String: String?] = [:]
+        private(set) var scope: String?
+        private(set) var live: [String: BotLiveSessionStatus] = [:]
         private var rosterOwners: [String: String] = [:]
         private var visibleBots = Set<String>()
         private var workingBots = Set<String>()

@@ -95,7 +95,7 @@ extension DockModel {
         guard let live = sessions.first(where: { $0.id == snapshot.id && $0.profileID == snapshot.profileID }),
             !live.isWorking, live.lastUpdatedAt == snapshot.lastUpdatedAt
         else { return }
-        updateSessionActivity(sessionID: live.id, unread: false)
+        updateSessionActivity(sessionID: live.id, unread: false, profileID: live.profileID ?? profileScopeID)
         if currentSessionIDs.contains(live.id), status == .idle { hasUnreadResponse = false }
     }
 
@@ -1555,8 +1555,10 @@ extension DockModel {
         if unreadDividerMessageID != target { unreadDividerMessageID = target }
         guard seenStore.seenAt(profileID: profile, sessionID: session.id) == context.seenAt else { return }
         seenStore.markSeen(profileID: profile, sessionID: session.id, at: cutoff)
-        if sessions.first(where: { $0.id == session.id })?.lastUpdatedAt.map({ $0 <= cutoff }) ?? true {
-            updateSessionActivity(sessionID: session.id, unread: false)
+        if sessions.first(where: { $0.id == session.id && ($0.profileID ?? profileScopeID) == profile })?
+            .lastUpdatedAt.map({ $0 <= cutoff }) ?? true
+        {
+            updateSessionActivity(sessionID: session.id, unread: false, profileID: profile)
         }
     }
 

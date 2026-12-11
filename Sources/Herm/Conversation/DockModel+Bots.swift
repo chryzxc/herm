@@ -29,9 +29,16 @@ extension DockModel {
         guard isBotModeLoaded else { return }
         var rows: [BotSessionSignal] = []
         var seen = Set<String>()
+        var railRows: [BotSessionSignal] = []
+        var railSeen = Set<ProfileScopedID>()
         func add(_ sessions: [HermesSession]) {
             rows.reserveCapacity(rows.count + sessions.count)
-            for session in sessions where seen.insert(session.id).inserted { rows.append(BotSessionSignal(session)) }
+            for session in sessions {
+                let signal = BotSessionSignal(session)
+                if seen.insert(session.id).inserted { rows.append(signal) }
+                let key = ProfileScopedID(profileID: session.profileID ?? profileScopeID, resourceID: session.id)
+                if railSeen.insert(key).inserted { railRows.append(signal) }
+            }
         }
         // Event-patched lists first, so a stale scan row never overrides them.
         add(sessions)
@@ -45,6 +52,7 @@ extension DockModel {
             attention[rowSessionID(sessionID)] = request.responseTarget?.profileID
         }
         botMode.updateActivitySignals(
-            BotActivitySignals(sessions: rows, attention: attention, scopeProfileID: profileScopeID))
+            BotActivitySignals(sessions: rows, attention: attention, scopeProfileID: profileScopeID),
+            railSessions: railRows)
     }
 }
