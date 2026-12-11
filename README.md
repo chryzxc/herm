@@ -1567,6 +1567,14 @@ or in the rail’s gear menu under **Status bar**. The bar uses regular-weight l
 highlights work that needs attention with an amber count badge. It also shows the next
 meeting or routine if it starts within 30 minutes. Click the countdown to open the
 scheduled item. Calendar events appear when Herm already has Calendar access.
+**Gateway resources** is on by default when the status bar is enabled and has its own toggle.
+The pill shows peak usage across connected gateways. Its popover repeats that number in a compact,
+padded badge. Status, metadata, and count pills across Herm use the same compact,
+regular-weight typography and inset spacing. Hover or click the gateway pill to see CPU, RAM, and
+storage for each gateway that reports stats. Padded, high-contrast gateway headers separate the aligned
+meters and the used and total capacity for RAM and storage.
+Amber starts at 80% and red at 95%, with compact badges for High, Near limit, and At limit. The preview
+distinguishes unavailable stats from previous readings that are no longer current.
 The **Tasks summary** shows Needs you and To plan counts without opening Tasks.
 While the summary is visible, Herm refreshes Tasks and connected local sources every five minutes.
 GitHub automatic refresh reads up to 300 matches per search to reduce rate limit use. Manual refresh
@@ -1579,8 +1587,9 @@ Click **Activity** or press ⌘J to open the Activity popover. It shows up to tw
 or one running or recently finished item. Click a linked item to open it, or choose
 **Open Activity** for the workspace page. When the bar is hidden, ⌘J opens that page directly.
 Quiet hours, reconnects, and a summary when you come back use the same strip. Use **End quiet**
-in the bar to resume notifications. Turn on optional shortcuts such as a reachable local dev
-server, unpushed commits, or a failed terminal test in Settings › Status bar or by right-clicking
+in the bar to resume notifications. End quiet uses the same capsule size as Gateway resources.
+Turn on optional shortcuts such as a reachable local dev server, unpushed commits, or a failed
+terminal test in Settings › Status bar or by right-clicking
 the bar. The rail’s gear menu also opens the same controls under **Status bar**, with changes
 applying across open windows. The chat’s
 model picker shows the selected model.

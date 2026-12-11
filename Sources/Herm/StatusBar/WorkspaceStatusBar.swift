@@ -12,12 +12,14 @@ struct WorkspaceStatusBar: View {
     @ObservedObject private var preferences = StatusBarPreferences.shared
     @State private var hoveredPreview: UUID?
     @State private var pinnedItem: PreviewItem?
+    @State private var resourceMonitor = GatewayResourceMonitor()
     var isFloating = false
     var isCompact = false
     var hostIsVisible = true
     var terminalScope: WorkspaceStatusModel.TerminalScope?
     var workflow: DeveloperWorkflowModel?
     var repositoryDetailPath: String?
+    var resourceGateways: [DockModel] = []
     var requestRepositoryDetails: (() async -> Void)?
     let performAction: (StatusBarEntry.Action) -> Void
     let openSettings: () -> Void
@@ -30,9 +32,14 @@ struct WorkspaceStatusBar: View {
     private enum PreviewItem: Equatable {
         case entry(StatusBarItem)
         case heldNotifications
+        case gatewayResources
     }
 
     private var isVisible: Bool { preferences.isVisible(inFloatingPanel: isFloating) }
+
+    private var resourceMonitoring: Set<GatewayResourceMonitor.Source> {
+        isVisible && hostIsVisible && preferences.isOn(.gatewayResources) ? resourceMonitor.connected : []
+    }
 
     var body: some View {
         Group {
@@ -64,6 +71,12 @@ struct WorkspaceStatusBar: View {
                     .onChange(of: tests) { _, tests in
                         status.updateTerminalScope(currentVerificationScope(terminalScope), tests: tests)
                     }
+                    .onReceive(GatewayResourceMonitor.connections(for: resourceGateways)) {
+                        resourceMonitor.updateConnections($0)
+                    }
+                    .task(id: resourceMonitoring) { [sources = resourceMonitoring] in
+                        await resourceMonitor.monitor(resourceGateways, connected: sources)
+                    }
                     .task(id: monitor) {
                         await status.monitorTerminals(in: monitor.scope, servers: monitor.servers)
                     }
@@ -83,6 +96,7 @@ struct WorkspaceStatusBar: View {
             hoveredPreview = nil
             pinnedItem = nil
             status.isTrayPresented = false
+            resourceMonitor.markReadingsStale()
             status.updateTerminalScope(nil, tests: false)
         }
         .task(id: isVisible && hostIsVisible && preferences.isOn(.taskSummary)) {
@@ -111,10 +125,15 @@ struct WorkspaceStatusBar: View {
     }
 
     @ViewBuilder private func content(_ layout: StatusBarLayout) -> some View {
+        let readings = preferences.isOn(.gatewayResources) ? resourceMonitor.readings(for: resourceGateways) : []
+        let resources = readings.contains { $0.resources != nil } ? readings : []
         if interruptions.quiet {
-            quiet(layout)
+            quiet(layout, resources: resources)
         } else if layout.isStale {
-            stale(layout)
+            ViewThatFits(in: .horizontal) {
+                if !resources.isEmpty { stale(layout, resources: resources) }
+                stale(layout)
+            }
         } else {
             let trailing = layout.trailing.filter { entry in
                 switch entry.item {
@@ -127,10 +146,13 @@ struct WorkspaceStatusBar: View {
             }
             ViewThatFits(in: .horizontal) {
                 ForEach(
-                    Self.folds(chips: layout.chips.count, trailing: trailing.count),
+                    Self.folds(chips: layout.chips.count, trailing: trailing.count, hasResources: !resources.isEmpty),
                     id: \.self
                 ) {
-                    fold in row(layout.chips.prefix(fold.chips), trailing: trailing.prefix(fold.trailing))
+                    fold in
+                    row(
+                        layout.chips.prefix(fold.chips), trailing: trailing.prefix(fold.trailing),
+                        resources: fold.hasResources ? resources : [])
                 }
             }
         }
@@ -140,20 +162,26 @@ struct WorkspaceStatusBar: View {
     struct Fold: Hashable {
         let chips: Int
         let trailing: Int
+        var hasResources = false
     }
 
-    static func folds(chips: Int, trailing: Int) -> [Fold] {
-        (0...trailing).reversed().map { Fold(chips: chips, trailing: $0) }
+    static func folds(chips: Int, trailing: Int, hasResources: Bool = false) -> [Fold] {
+        let widest = hasResources ? [Fold(chips: chips, trailing: trailing, hasResources: true)] : []
+        return widest + (0...trailing).reversed().map { Fold(chips: chips, trailing: $0) }
             + (0..<chips).reversed().map { Fold(chips: $0, trailing: 0) }
     }
 
-    private func row(_ chips: ArraySlice<StatusBarEntry>, trailing: ArraySlice<StatusBarEntry>) -> some View {
+    private func row(
+        _ chips: ArraySlice<StatusBarEntry>, trailing: ArraySlice<StatusBarEntry>,
+        resources: [GatewayResourceMonitor.Reading]
+    ) -> some View {
         HStack(spacing: 4) {
             if let summary = status.returnSummary {
                 returnChip(summary)
             }
             ForEach(chips) { chip($0) }
             Spacer(minLength: 8)
+            gatewayResourcePill(resources)
             ForEach(trailing) { segment($0) }
             if !trailing.isEmpty { separator }
             trayButton
@@ -162,18 +190,24 @@ struct WorkspaceStatusBar: View {
 
     // MARK: - Modes
 
-    private func quiet(_ layout: StatusBarLayout) -> some View {
+    private func quiet(_ layout: StatusBarLayout, resources: [GatewayResourceMonitor.Reading]) -> some View {
         let attention = layout.chips.filter { $0.item == .needsYou }
         let held = interruptions.entries.count + interruptions.overflow
         let tasks = layout.trailing.first { $0.item == .taskSummary }
         return ViewThatFits(in: .horizontal) {
+            if !resources.isEmpty {
+                quietRow(attention, held: held > 0 ? held : nil, tasks: tasks, resources: resources)
+            }
             if let tasks { quietRow(attention, held: held > 0 ? held : nil, tasks: tasks) }
             if held > 0 { quietRow(attention, held: held) }
             quietRow(attention, held: nil)
         }
     }
 
-    private func quietRow(_ attention: [StatusBarEntry], held: Int?, tasks: StatusBarEntry? = nil) -> some View {
+    private func quietRow(
+        _ attention: [StatusBarEntry], held: Int?, tasks: StatusBarEntry? = nil,
+        resources: [GatewayResourceMonitor.Reading] = []
+    ) -> some View {
         let quietLabel = interruptions.expiry.map { "Quiet until \(StatusBarLayout.clock($0))" }
         return HStack(spacing: 4) {
             HStack(spacing: 6) {
@@ -203,14 +237,13 @@ struct WorkspaceStatusBar: View {
                     })
             }
             Spacer(minLength: 8)
+            gatewayResourcePill(resources)
             if let tasks { segment(tasks) }
             Button {
                 interruptions.end()
             } label: {
-                Text("End quiet").dockFont(.control, weight: .regular)
-                    .fixedSize(horizontal: true, vertical: false)
+                pillLabel { Text("End quiet") }
             }
-            .buttonStyle(.dockSecondary)
             .modifier(
                 hoverPreview {
                     .init(
@@ -222,7 +255,9 @@ struct WorkspaceStatusBar: View {
     }
 
     /// The last data stays, greyed and inert; the right slot says why.
-    private func stale(_ layout: StatusBarLayout) -> some View {
+    private func stale(
+        _ layout: StatusBarLayout, resources: [GatewayResourceMonitor.Reading] = []
+    ) -> some View {
         HStack(spacing: 4) {
             Group {
                 ForEach(layout.chips) { chip($0) }
@@ -243,6 +278,7 @@ struct WorkspaceStatusBar: View {
                             headline: message, title: "Connection status", icon: .plugs,
                             detail: "The displayed counts are from the last available update.", footerAction: .none)
                     })
+            gatewayResourcePill(resources)
             trayButton
         }
     }
@@ -291,8 +327,7 @@ struct WorkspaceStatusBar: View {
             }
             Group {
                 if isAttention {
-                    label.dockPadding(.horizontal, 2)
-                        .dockPill(tint: .dockWarning, outline: Color.dockWarning.opacity(0.34))
+                    label.dockPill(tint: .dockWarning, outline: Color.dockWarning.opacity(0.34))
                 } else {
                     label.dockPadding(.horizontal, 6)
                 }
@@ -311,7 +346,6 @@ struct WorkspaceStatusBar: View {
                 DockIcon(icon, size: 9, color: .dockSecondaryText).accessibilityHidden(true)
             }
             .foregroundStyle(Color.dockSecondaryText)
-            .dockPadding(.horizontal, 2)
             .dockPill(outline: Color.dockBorder)
             .fixedSize()
             .contentShape(Capsule())
@@ -382,6 +416,47 @@ struct WorkspaceStatusBar: View {
         .modifier(hoverPreview(for: entry))
     }
 
+    private func pillLabel(tint: Color? = nil, @ViewBuilder content: () -> some View) -> some View {
+        content()
+            .dockPill(tint: tint, outline: tint?.opacity(0.34) ?? .dockBorder)
+            .contentShape(Capsule())
+            .frame(height: 24)
+            .fixedSize()
+    }
+
+    @ViewBuilder private func gatewayResourcePill(_ readings: [GatewayResourceMonitor.Reading]) -> some View {
+        if !readings.isEmpty {
+            let peak = GatewayResourceMonitor.Reading.peak(in: readings)
+            let level = peak?.level ?? .normal
+            let label = peak.map { "Gateway \($0.percentLabel)" } ?? "Gateway · Stale"
+            let tint = level == .normal ? nil : level.tint
+            let item = PreviewItem.gatewayResources
+            Button {
+                togglePreview(item)
+            } label: {
+                pillLabel(tint: tint) {
+                    HStack(spacing: DockSpacing.micro) {
+                        DockIcon(level == .normal ? .gauge : .warning, size: 12, color: level.tint)
+                            .accessibilityHidden(true)
+                        Text(label).monospacedDigit()
+                        DockIcon(.caretUp, size: 9, color: .dockSecondaryText).accessibilityHidden(true)
+                    }
+                    .foregroundStyle(level.tint)
+                }
+            }
+            .accessibilityLabel("Gateway resources")
+            .accessibilityValue(peak.map { "\($0.percentLabel) peak usage, \(level.title)" } ?? "Not current")
+            .accessibilityHint(pinnedItem == item ? "Closes details" : "Opens details")
+            .modifier(
+                StatusBarHoverPreview(
+                    selection: $hoveredPreview, isPinned: previewPin(item),
+                    allowsHover: !status.isTrayPresented && pinnedItem == nil
+                ) {
+                    GatewayResourcePreview(readings: readings)
+                })
+        }
+    }
+
     private var trayButton: some View {
         Button {
             hoveredPreview = nil
@@ -416,17 +491,18 @@ struct WorkspaceStatusBar: View {
     private func hoverPreview(
         for item: PreviewItem? = nil, content: @escaping () -> StatusBarLayout.Preview
     ) -> some ViewModifier {
-        let pin =
-            item.map { item in
-                Binding(
-                    get: { pinnedItem == item },
-                    set: { if !$0, pinnedItem == item { pinnedItem = nil } })
-            } ?? .constant(false)
+        let pin = item.map(previewPin) ?? .constant(false)
         return StatusBarHoverPreview(
             selection: $hoveredPreview, isPinned: pin, allowsHover: !status.isTrayPresented && pinnedItem == nil
         ) {
             preview(content())
         }
+    }
+
+    private func previewPin(_ item: PreviewItem) -> Binding<Bool> {
+        Binding(
+            get: { pinnedItem == item },
+            set: { if !$0, pinnedItem == item { pinnedItem = nil } })
     }
 
     private func preview(_ data: StatusBarLayout.Preview) -> some View {

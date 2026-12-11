@@ -1001,6 +1001,18 @@ New Git revisions and terminal verification events recheck test evidence without
   Needs attention has a dedicated preview of approvals, questions, blocked cards, failures, and
   failing checks on the user's pull requests. The Activity snapshot uses the same attention inventory.
   Queued Bot work does not count as running.
+- Gateway resources is on by default with the bar and has its own switch. One pill shows the
+  highest current CPU, RAM, or storage usage across the connected gateways. Its hover or pinned
+  preview shows that peak in a padded, regular-weight compact status badge in the header
+  and lists each gateway, active first. Each gateway name
+  uses regular-weight metadata type and a primary-ink server glyph in a compact, high-contrast header band.
+  The neutral fill and visible outline distinguish it from the black popover surface without
+  borrowing warning colors. Resource labels and capacity sit on the left, with compact meters
+  and percentages aligned on the right. RAM and storage show used and total capacity for RAM and the volume that
+  holds Hermes data. Shared warning ink marks 80% and above, destructive
+  ink marks 95% and above. Compact, tinted badges distinguish High, Near limit, and At limit. The pill
+  folds before other context when space is tight. Missing data never reads as zero or falls
+  back to the Mac, and last readings are labeled not current after a failed refresh or disconnect.
 - The default context beside Activity is the nearest meeting or enabled routine in
   the next 30 minutes. It opens that item directly. Mac meetings honor Calendar access and
   hidden sources, and the bar does not request permission.
@@ -1015,7 +1027,8 @@ New Git revisions and terminal verification events recheck test evidence without
   verification, and simulators with the Local gateway. Unavailable items hide in the bar and
   say why in Settings.
 - Modes share the same row. Quiet shows "Quiet until 14:30", the attention count, "N held", and
-  End quiet. The bar uses inline button sizing to leave clearance above and below End quiet.
+  End quiet. End quiet and Gateway resources share the same inline capsule sizing and
+  regular-weight pill text.
   When space is tight, Quiet folds the held count first. Stale counts dim and become
   inert, with a reconnecting message when Hermes Agent is offline. After the selected idle period,
   a return summary chip can show "While you were away: 3 finished · 1 needs you".
