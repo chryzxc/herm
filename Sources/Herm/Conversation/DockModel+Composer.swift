@@ -27,7 +27,8 @@ extension DockModel {
             queued?.botMentions ?? composer.botMentions, from: originalText, to: prompt)
         guard !prompt.isEmpty || !attachedImages.isEmpty || !attachedPDFs.isEmpty || !contexts.isEmpty,
             !isForeground
-                || (!isSending && sessionActionsReady && !isUpdatingSessionModel && !isUpdatingSessionFast
+                || (conversationQueue?.lostTurn == nil && !isSending && sessionActionsReady
+                    && !isUpdatingSessionModel && !isUpdatingSessionFast
                     && !isRestoringSession && interruptState != .requesting
                     && (sessionID != nil || (newSessionCreationAuthorized && !isCreatingSession)))
         else { return }
@@ -160,6 +161,7 @@ extension DockModel {
             }
             @MainActor func canSubmit(to runtimeID: String?) -> Bool {
                 guard !hasShutDown else { return false }
+                if isForeground, conversationQueue?.lostTurn != nil { return false }
                 if let queueOwner { return queuedSubmissions[queueOwner] == sendID }
                 return ownsForeground(runtimeID)
             }
@@ -655,7 +657,7 @@ extension DockModel {
 
     func drainQueuedPromptIfIdle(resumePausedQueue: Bool = false) {
         guard sessionActionsReady, !isSending, status == .idle, !isRestoringSession, !isUpdatingSessionModel,
-            !isUpdatingSessionFast,
+            !isUpdatingSessionFast, conversationQueue?.lostTurn == nil,
             pendingBotMentions.isEmpty,
             !nativeVoiceCapture.isAwaitingPlaybackDrain,
             let sessionID, let owner = queuedPromptSessionID
@@ -738,7 +740,7 @@ extension DockModel {
     }
 
     func submitComposerInput(mentionProfiles: [String]? = nil) {
-        guard sessionActionsReady, interruptState != .requesting else { return }
+        guard sessionActionsReady, interruptState != .requesting, conversationQueue?.lostTurn == nil else { return }
         if composer.peerBotMention != nil {
             submitPeerBotMessage()
             return

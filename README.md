@@ -1237,6 +1237,7 @@ Setup: run `Scripts/setup-simulator-bridge.sh` (plus `brew install facebook/fb/i
 - Keep queued messages and attachments with their session when switching conversations or starting a new chat. Reopening a session restores its queue, including when Hermes assigns a new runtime session ID.
 - Edit a queued message to move it, attachments included, back into the composer; sending it again adds it to the end of the queue.
 - Queued chat messages advance automatically when their session’s turn settles, including while you view another conversation. Voice mode sends the next message after reply audio drains. Stop keeps the remaining queue parked even when you reopen the chat. Sending from the composer resumes the queue.
+- **Recover a stalled chat** with the composer’s **Refresh conversation** control. Stop is available when Hermes reports a live turn, even before it replies. If the composer shows **Chat paused**, choose **Resume chat…** to confirm whether to release its queued messages without restarting other bots.
 - Share conversation pins with the Hermes CLI and Desktop rather than maintaining a separate pin list.
 
 ### Bots

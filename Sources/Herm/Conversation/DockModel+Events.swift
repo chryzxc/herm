@@ -1234,6 +1234,17 @@ extension DockModel {
             applySessionControlEvent(payload, sessionID: currentSessionID)
         case "session.info":
             applyEffortSessionInfo(params, payload: payload, owner: eventSessionID)
+            if let queue = HermesConversationQueue(snapshot: payload) {
+                conversationQueue = queue
+                if payload["running"] as? Bool == true, streamingMessageID == nil,
+                    status == .idle || status == .working,
+                    !isDiscardingStoppedTurn, queue.lostTurn == nil
+                {
+                    currentTurnRuntimeID = currentSessionID
+                    currentTurnExecutionGeneration = payload["execution_generation"] as? Int
+                    adoptRunningTurn(inflight: nil, activity: [])
+                }
+            }
         case "session.usage":
             guard let id = sessionID, let usage = payload["usage"] as? [String: Any] else { break }
             applyContextUsage(usage, sessionID: id)

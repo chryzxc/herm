@@ -15,6 +15,7 @@ private final class ResponsePersistenceRPCClient: HermesRPCClientProtocol {
     private(set) var historyPaths: [String] = []
     var historyFails = false
     var resumeRunning = false
+    var resumePending: [[String: Any]]?
     var holdNextConnect = false
     private(set) var connectIsHeld = false
     private var connectContinuation: CheckedContinuation<Void, Never>?
@@ -45,9 +46,14 @@ private final class ResponsePersistenceRPCClient: HermesRPCClientProtocol {
             effortReturned = true
             return ["key": "reasoning", "value": "high", "scope": "session"]
         case "session.resume":
-            return [
+            var snapshot: [String: Any] = [
                 "session_id": params["session_id"] as? String ?? "", "messages": resumeRows, "running": resumeRunning,
             ]
+            snapshot["pending"] = resumePending
+            return snapshot
+        case "prompt.resolve_unknown":
+            resumePending = []
+            return ["admission_id": params["admission_id"] as Any, "status": "terminal"]
         case "session.interrupt":
             if holdInterrupt {
                 interruptIsHeld = true
@@ -72,6 +78,62 @@ private final class ResponsePersistenceRPCClient: HermesRPCClientProtocol {
 
 @MainActor
 struct SessionResponsePersistenceReproductionTests {
+    @Test func canonicalQueueSnapshotMakesRunningTurnStoppableBeforeItsFirstDelta() async {
+        let rpc = ResponsePersistenceRPCClient()
+        rpc.interruptResponse = [
+            "ref": ["session_id": "origin"], "execution_generation": 4, "execution_state": "terminal",
+        ]
+        let model = DockModel(rpcClient: rpc)
+        defer { model.delegationMonitoringTask?.cancel() }
+        #expect(await model.resumeSession(session("origin"), reportFailure: true))
+        model.receiveGatewayEvent(
+            "session.info", params: ["session_id": "other", "payload": ["pending": [], "running": true]])
+        expect(!model.isSending)
+        model.receiveGatewayEvent(
+            "session.info",
+            params: ["session_id": "origin", "payload": ["pending": [], "running": true, "execution_generation": 4]])
+        expect(model.isSending && model.status == .working)
+        await model.stop()?.value
+        expect(
+            rpc.requests.contains {
+                $0.method == "session.interrupt" && $0.params["session_id"] as? String == "origin"
+                    && $0.params["execution_generation"] as? Int == 4
+            })
+        expect(!model.isSending && !model.interruptState.isFailed)
+    }
+
+    @Test func onlyTheConfirmedLostTurnIsClearedAndTheSameChatRefreshes() async {
+        let rpc = ResponsePersistenceRPCClient()
+        rpc.resumePending = [
+            ["status": "unknown", "admission_id": "lost", "execution_generation": 4],
+            ["status": "queued", "admission_id": "later"],
+        ]
+        let model = DockModel(rpcClient: rpc)
+        defer { model.delegationMonitoringTask?.cancel() }
+        #expect(await model.resumeSession(session("origin"), reportFailure: true))
+        let turn = HermesLostTurn(admissionID: "lost", generation: 4)
+        expect(model.conversationQueue?.lostTurn == turn && model.conversationQueue?.queuedCount == 1)
+        expect(!model.isSending)
+        model.draft = "Keep this until I resume"
+        model.send()
+        expect(model.draft == "Keep this until I resume")
+        model.queueDraft()
+        let queued = model.currentSessionQueuedPrompts.map(\.id)
+        model.drainQueuedPromptIfIdle(resumePausedQueue: true)
+        expect(!queued.isEmpty && model.currentSessionQueuedPrompts.map(\.id) == queued)
+        expect(!rpc.requests.contains { $0.method == "prompt.submit" })
+        let owner = model.composerDraftKey
+        await model.resolveLostTurn(HermesLostTurn(admissionID: "lost", generation: 3), owner: owner)
+        expect(!rpc.requests.contains { $0.method == "prompt.resolve_unknown" })
+        await model.resolveLostTurn(turn, owner: owner)
+        let calls = rpc.requests.filter { $0.method == "prompt.resolve_unknown" }
+        expect(calls.count == 1)
+        expect(calls.first?.params["session_id"] as? String == "origin")
+        expect(calls.first?.params["admission_id"] as? String == "lost")
+        expect(calls.first?.params["execution_generation"] as? Int == 4)
+        expect(model.sessionID == "origin" && model.conversationQueue?.lostTurn == nil)
+    }
+
     @Test func delayedEffortMutationCannotOverwriteRecoveredDestination() async throws {
         let rpc = ResponsePersistenceRPCClient()
         let model = DockModel(rpcClient: rpc)

@@ -36,6 +36,7 @@ struct ChatComposerView: View {
     @State private var contextPreviewOwner: String?
     @State private var showingSavedPrompts = false
     @State private var showingConversationContext = false
+    @State private var lostTurnConfirmation: LostTurnConfirmation?
     @State private var historyMonitor: Any?
     @State private var showingAttachmentPopover = false
     @State private var showingFilePicker = false
@@ -48,12 +49,20 @@ struct ChatComposerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.composerReservesFolderBar) private var reservesFolderBar
 
+    private struct LostTurnConfirmation: Identifiable {
+        let owner: SessionComposerDraft.Key
+        let turn: HermesLostTurn
+
+        var id: String { turn.admissionID }
+    }
+
     var body: some View {
         let _ = presentationRevision
         let _ = HermPerformanceRecorder.countBody("ChatComposerView")
         let request = followUpRequest
         let suggestion = followUp?.request == request ? followUp : nil
         composerContent(suggestion: suggestion)
+            .onChange(of: model.composerDraftKey) { _, _ in lostTurnConfirmation = nil }
             .onReceive(model.composerPresentationChanges) { _ in presentationRevision &+= 1 }
             .onReceive(model.$messages) { messages in
                 // @Published emits before the model stores the new transcript.
@@ -241,7 +250,13 @@ struct ChatComposerView: View {
             !draftIsEmpty || !model.pendingImages.isEmpty || !model.pendingPDFURLs.isEmpty
             || !model.attachedContexts.isEmpty
         let isStopping = model.interruptState == .requesting
-        let isResponding = model.status == .working || model.isSending || isStopping
+        let isPaused = model.conversationQueue?.lostTurn != nil
+        let isResponding =
+            isStopping
+            || (!isPaused && (model.status == .working || model.isSending))
+        let canRefresh =
+            model.sessionID != nil && !model.isRestoringSession && !isStopping
+            && !model.isResolvingLostTurn
         // Mid-turn input redirects the turn, or queues when it can't (attachments, approvals).
         let isSteeringTurn = model.isSending && model.sessionID != nil
         let queuedPrompts = model.currentSessionQueuedPrompts
@@ -253,7 +268,7 @@ struct ChatComposerView: View {
             hasContent: hasComposerContent, queuesAttachments: queuesAttachments, isSteering: isSteeringTurn)
         // An idle composer with a queue left by a stopped turn sends the next one.
         let canSubmit =
-            (model.secondaryGatewaySettings == nil || model.isHermesConnected)
+            !isPaused && (model.secondaryGatewaySettings == nil || model.isHermesConnected)
             && (hasComposerContent || (!model.isSending && !queuedPrompts.isEmpty))
         let showStop = isResponding && !hasComposerContent && !speechInput.isRecording
         let stopLabel = isStopping ? "Stopping Herm response…" : "Stop Herm response"
@@ -265,7 +280,7 @@ struct ChatComposerView: View {
         // Keep stop reachable while a steer draft is typed or Hermes waits on a
         // clarification; the submit button already shows stop when the draft is empty.
         let showsInterruptControl =
-            (isResponding || model.status == .needsClarification)
+            (isResponding || (!isPaused && model.status == .needsClarification))
             && !speechInput.isRecording
             && !showStop
         // Leave room for TextEditor's native top and bottom insets.
@@ -310,6 +325,11 @@ struct ChatComposerView: View {
                         .dockPadding(.horizontal, 12)
                         .dockPadding(.vertical, 8)
                         .transition(DockMotion.composerTray(reduceMotion: reduceMotion))
+                }
+
+                if let queue = model.conversationQueue, let turn = queue.lostTurn {
+                    pausedChatRow(
+                        turn, queuedCount: queue.queuedCount, canRecover: canRefresh && model.sessionActionsReady)
                 }
 
                 if let quote = model.replyQuote {
@@ -623,6 +643,19 @@ struct ChatComposerView: View {
                                     .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate")
                                 }
 
+                                if model.sessionID != nil {
+                                    Button {
+                                        Task { await model.refreshCurrentSession() }
+                                    } label: {
+                                        DockIcon(.arrowClockwise, size: 14)
+                                            .frame(width: 28, height: 28)
+                                    }
+                                    .buttonStyle(.dockHover)
+                                    .disabled(!canRefresh)
+                                    .help("Refresh conversation from Hermes")
+                                    .accessibilityLabel("Refresh conversation")
+                                }
+
                                 if showsInterruptControl {
                                     Button(action: { onStop() }) {
                                         Group {
@@ -764,6 +797,65 @@ struct ChatComposerView: View {
         .composerColumn(metrics)
     }
 
+    private func pausedChatRow(_ turn: HermesLostTurn, queuedCount: Int, canRecover: Bool) -> some View {
+        HStack(spacing: DockSpacing.control) {
+            DockIcon(.warningCircle, size: 14, color: .dockWarning)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DockSpacing.micro) {
+                Text("Chat paused")
+                    .dockFont(.metadata, weight: .semibold)
+                    .foregroundStyle(Color.dockPrimaryText)
+                if queuedCount > 0 {
+                    Text("\(queuedCount) queued")
+                        .dockFont(.metadata)
+                        .foregroundStyle(Color.dockMetadataText)
+                }
+            }
+            Spacer(minLength: DockSpacing.control)
+            Button {
+                lostTurnConfirmation = LostTurnConfirmation(
+                    owner: model.composerDraftKey, turn: turn)
+            } label: {
+                DockActionLabel(title: "Resume chat…", pendingTitle: "Resuming…", isPending: model.isResolvingLostTurn)
+            }
+            .buttonStyle(.dockSecondary)
+            .disabled(!canRecover)
+            .dockPopover(item: $lostTurnConfirmation, arrowEdge: .bottom, content: resumeChatConfirmation)
+        }
+        .dockPadding(.horizontal, 12)
+        .dockPadding(.vertical, 8)
+    }
+
+    private func resumeChatConfirmation(_ confirmation: LostTurnConfirmation) -> some View {
+        VStack(alignment: .leading, spacing: DockSpacing.control) {
+            Text("Resume this chat?")
+                .dockFont(.navigation, weight: .semibold)
+                .foregroundStyle(Color.dockPrimaryText)
+            Text("Hermes couldn’t finish the previous reply and won’t retry it.")
+                .dockFont(.body)
+                .foregroundStyle(Color.dockSecondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Any waiting messages may start.")
+                .dockFont(.body, weight: .semibold)
+                .foregroundStyle(Color.dockPrimaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            DockCalloutActions(alignment: .trailing) {
+                Button("Cancel", role: .cancel) { lostTurnConfirmation = nil }
+                    .buttonStyle(.dockSecondary)
+                Button("Resume chat") {
+                    lostTurnConfirmation = nil
+                    Task { await model.resolveLostTurn(confirmation.turn, owner: confirmation.owner) }
+                }
+                .buttonStyle(.dockPrimary)
+                .disabled(
+                    model.composerDraftKey != confirmation.owner
+                        || model.conversationQueue?.lostTurn != confirmation.turn)
+            }
+        }
+        .dockPadding(16)
+        .frame(width: 288)
+    }
+
     private var composerModelPicker: some View {
         ModelPickerView(
             options: model.runtimeModelOptions,
@@ -825,7 +917,8 @@ struct ChatComposerView: View {
     }
 
     private func submitComposerInput() {
-        guard model.interruptState != .requesting, !model.isSubmittingPeerBot else { return }
+        guard model.interruptState != .requesting, !model.isSubmittingPeerBot, model.conversationQueue?.lostTurn == nil
+        else { return }
         liveDictation = ComposerDictation()
         dictation.stop()
         completions.close()

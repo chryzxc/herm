@@ -4294,6 +4294,12 @@ model setting changes. A refused or unconfirmed stop leaves the reply visible
 and puts the error in the composer’s request feedback. Stop parks local follow-ups
 across automatic refreshes and when reopening the chat. A new send or Send Now
 can explicitly resume the queue.
+When Hermes reports a running turn, the composer exposes Stop even before reply
+text arrives. Active or queued chats can refresh their own conversation without
+restarting Hermes. A reported lost turn shows **Chat paused** and the waiting
+message count in the composer tray. **Resume chat…** opens an anchored
+confirmation that distinguishes the previous reply, which won’t retry, from
+waiting messages that may start. The entry point shows progress in place.
 
 A user-message reaction sits at the top-leading corner of the bubble, or of the image group when present. It grows from the corner touching the message content, and later emoji changes briefly compress the pill around that point. The assistant footer uses its leading corner.
 

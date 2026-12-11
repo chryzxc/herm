@@ -83,6 +83,13 @@ final class DockModel: ObservableObject {
     }
 
     @Published var pendingSessionSends: [SessionPendingSend] = []
+    var conversationQueue: HermesConversationQueue? {
+        didSet { if oldValue != conversationQueue { conversationQueueChanges.send() } }
+    }
+    var isResolvingLostTurn = false {
+        didSet { if oldValue != isResolvingLostTurn { conversationQueueChanges.send() } }
+    }
+    let conversationQueueChanges = PassthroughSubject<Void, Never>()
     var deliveryRowClaims: [SessionComposerDraft.Key: [Int: UUID]] = [:]
     @Published var deliveryChecksInFlight: Set<SessionComposerDraft.Key> = []
     @Published var deliveryCheckNotes: [SessionComposerDraft.Key: String] = [:]

@@ -223,11 +223,13 @@ extension DockModel {
     /// running: a Bot's `hermes -p <bot> chat -Q` writes straight to its
     /// profile's state.db, so no events reach Herm. Show its activity as a
     /// live turn and re-read stored rows until the reply lands.
-    func showExternalTurn(_ activity: [ActiveToolCall], generation: Int) {
+    func showExternalTurn(_ activity: [ActiveToolCall], generation: Int, knownStopped: Bool = false) {
         // ponytail: idle-time heuristic; a single tool call quieter than this
         // reads as finished. Switch to a Hermes liveness flag if one appears.
         let idleLimit: TimeInterval = 15 * 60
-        guard let latest = activity.map(\.startedAt).max(), Date().timeIntervalSince(latest) < idleLimit else {
+        guard !knownStopped, let latest = activity.map(\.startedAt).max(),
+            Date().timeIntervalSince(latest) < idleLimit
+        else {
             // Long dead: keep what it did visible instead of dropping it.
             messages.append(
                 ChatMessage(
