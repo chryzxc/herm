@@ -243,6 +243,7 @@ extension DockModel {
                 }
                 let material = fileReferences.isEmpty ? text : text + "\n\n" + fileReferences.joined(separator: "\n")
                 let annotated = ComposerMentionPresentation.annotatedPrompt(material, profileIDs: mentionProfiles)
+                var promptImages: [HermesPromptImage] = []
                 for attachedImage in attachedImages {
                     let base64 = try await AttachmentPayload.encoded(at: attachedImage.fileURL)
                     guard canSubmit(to: promptSessionID) else { return }
@@ -254,15 +255,11 @@ extension DockModel {
                             "filename": attachedImage.fileName,
                         ])
                     )
-                    let attached = (attachResult["attached"] as? Bool) ?? false
-                    guard attached else {
-                        throw HermesGateway.GatewayError.imageAttachFailed(
-                            (attachResult["message"] as? String) ?? "Hermes could not attach the image."
-                        )
-                    }
-                    DebugLog.write("model: image attached")
-
+                    promptImages.append(
+                        try HermesPromptImage(receipt: attachResult, requiresReference: sessionRPCClient.nativeVerified)
+                    )
                 }
+                let imageFields = try HermesPromptImage.submissionFields(promptImages, sendID: sendID)
 
                 guard canSubmit(to: promptSessionID) else { return }
                 let baselineAttempt = UUID()
@@ -299,11 +296,12 @@ extension DockModel {
                 }
                 let acknowledgment = try await sessionRPCClient.request(
                     HermesFeatureIDs.ID.promptSubmit.rawValue,
-                    params: scoped([
-                        "session_id": promptSessionID,
-                        "text": outgoingText,
-                        "voice_turn": isVoiceTurn, "queued": queued != nil,
-                    ]), sharedBrowserTabs: sharedBrowserTabs)
+                    params: scoped(
+                        imageFields.merging([
+                            "session_id": promptSessionID,
+                            "text": outgoingText,
+                            "voice_turn": isVoiceTurn, "queued": queued != nil,
+                        ]) { _, prompt in prompt }), sharedBrowserTabs: sharedBrowserTabs)
                 if secondaryGatewaySettings == nil, sharesMacWorkspace,
                     acknowledgment["status"] as? String == "streaming"
                 {

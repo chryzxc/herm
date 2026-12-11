@@ -4646,7 +4646,9 @@ all of its text. Copy preserves the original line breaks. The block's fill,
 border, and divider follow the same window appearance as its text.
 User image attachments sit above the text bubble. Single images fit within 220pt
 in each dimension and retain their aspect ratio without transparent square padding;
-multiple images fill square grid tiles. History prepares thumbnails in the background as it loads images.
+multiple images fill square grid tiles. Gateway chats send the uploaded image references with the turn
+when Hermes returns explicit references. A failed reference keeps the draft available instead of sending
+a text-only turn. History prepares thumbnails in the background as it loads images.
 Assistant image previews fit within 420pt in each dimension. The preview
 uses the fitted image height so surrounding text and file actions stay close.
 Clicking a thumbnail opens the full preview. Sent documents show file-type labels inside the message bubble, and composer attachment chips align to the leading edge. PDFs are submitted as original files. Several PDFs (up to 25 MB each) can be dropped or picked together; each gets its own removable chip, and a rejected PDF is named in the attachment error while the rest still stage.
