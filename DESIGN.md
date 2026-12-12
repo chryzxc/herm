@@ -2371,7 +2371,10 @@ changes. The narrow divider has a wider grab area and can be adjusted with Voice
 Feature-local AppKit splits keep their own frame-sized pane hosts and transitions.
 
 The connection popover shows the main gateway and a compact list of enabled
-additional gateways, with a separate status for each. A gateway with an
+additional gateways, with a separate status for each.
+The main Local gateway shows its installed version; other gateways show their
+running version, or Version unavailable when it cannot be read or disconnected.
+Version availability does not change connection status. A gateway with an
 unavailable connection shows a Reconnect action in the popover and a compact
 inline notice inside its Chats section. The notice leaves an 8pt gap above it
 and uses a 24pt icon-only Reconnect action on the same row as the status. During

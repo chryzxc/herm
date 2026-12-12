@@ -819,7 +819,8 @@ final class HermesGateway: NSObject {
         guard let baseURL else { throw GatewayError.backendUnavailable }
         let (status, data) = try await GatewayHTTP.requestData(
             GatewayConnectionSettings.endpoint(baseURL, path), token: usesBrowserSignIn ? nil : token,
-            signIn: usesBrowserSignIn, authBase: baseURL, timeout: timeout)
+            signIn: usesBrowserSignIn, authBase: baseURL, timeout: timeout,
+            cachePolicy: path == "/api/health" ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy)
         guard (200..<300).contains(status) else { throw GatewayError.httpError(status) }
         return data
     }

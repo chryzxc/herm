@@ -198,10 +198,13 @@ enum GatewayHTTP {
     }
 
     static func requestData(
-        _ url: URL, token: String?, signIn: Bool, authBase: URL?, timeout: TimeInterval
+        _ url: URL, token: String?, signIn: Bool, authBase: URL?, timeout: TimeInterval,
+        cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy
     ) async throws -> (Int, Data) {
-        try await performRequest(url, method: "GET", token: token, signIn: signIn, authBase: authBase, timeout: timeout)
-        {
+        try await performRequest(
+            url, method: "GET", token: token, signIn: signIn, authBase: authBase, timeout: timeout,
+            cachePolicy: cachePolicy
+        ) {
             status, data in
             // A malformed 401 used to throw before the native-token retry decision.
             if status == 401 { _ = try await decodeJSON(status, data) }
@@ -212,22 +215,25 @@ enum GatewayHTTP {
     private static func performRequest<Response>(
         _ url: URL, method: String, token: String?, signIn: Bool = false, authBase: URL? = nil,
         body: [String: Any]? = nil, timeout: TimeInterval,
+        cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy,
         decode: @MainActor (Int, Data) async throws -> Response
     ) async throws -> (Int, Response) {
         if signIn, let authBase, let access = try await GatewayNativeAuthentication.shared.accessToken(authBase) {
             let response = try await performRequest(
-                url, method: method, token: access, body: body, timeout: timeout, decode: decode)
+                url, method: method, token: access, body: body, timeout: timeout, cachePolicy: cachePolicy,
+                decode: decode)
             if response.0 != 401 { return response }
             if let refreshed = try await GatewayNativeAuthentication.shared.accessToken(authBase, force: true),
                 refreshed != access
             {
                 let retried = try await performRequest(
-                    url, method: method, token: refreshed, body: body, timeout: timeout, decode: decode)
+                    url, method: method, token: refreshed, body: body, timeout: timeout, cachePolicy: cachePolicy,
+                    decode: decode)
                 if retried.0 != 401 { return retried }
             }
             // The remaining path uses the independently held browser session.
         }
-        var request = URLRequest(url: url, timeoutInterval: timeout)
+        var request = URLRequest(url: url, cachePolicy: cachePolicy, timeoutInterval: timeout)
         request.httpMethod = method
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if signIn {
