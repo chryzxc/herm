@@ -999,6 +999,20 @@ struct GatewayConnectionTests {
         let rpc = HermesControlRPC(client: gateway)
         let analytics = try await rpc.usageAnalytics(days: 30)
         #expect(analytics == Data(#"{ "period_days": 30, "daily": [] }"#.utf8))
+        #expect(HermesGatewayVersion.label("0.20.6") == "Hermes 0.20.6")
+        #expect(HermesGatewayVersion.label(nil) == "Version unavailable")
+        let display = await HermesGatewayVersion.read(from: gateway)
+        #expect(HermesGatewayVersion.label(display) == "Hermes 0.21.5+1913")
+        let badType = await HermesGatewayVersion.read(from: gateway)
+        #expect(HermesGatewayVersion.label(badType) == "Hermes 0.21.5")
+        let blank = await HermesGatewayVersion.read(from: gateway)
+        #expect(HermesGatewayVersion.label(blank) == "Hermes 0.21.5")
+        let missing = await HermesGatewayVersion.read(from: gateway)
+        #expect(HermesGatewayVersion.label(missing) == "Version unavailable")
+        let refused = await HermesGatewayVersion.read(from: gateway)
+        #expect(HermesGatewayVersion.label(refused) == "Version unavailable")
+        let afterRefusal = try await gateway.request("client.capabilities", params: ["server_requests": true])
+        #expect(afterRefusal["ok"] as? Bool == true)
         do {
             _ = try await rpc.usageAnalytics(days: 31)
             Issue.record("Unexpected analytics query succeeded")
@@ -1011,6 +1025,55 @@ struct GatewayConnectionTests {
             try await rejected.testConnection()
             Issue.record("Wrong credentials passed the connection test")
         } catch {}
+    }
+
+    @Test func gatewayVersionReadsBypassCacheAfterReconnect() async throws {
+        let fixture = try GatewayHTTPFixture()
+        defer { fixture.stop() }
+        var settings = GatewayConnectionSettings()
+        settings.mode = .remote
+        settings.remoteURL = "http://127.0.0.1:\(fixture.port)/proxy"
+        let first = HermesGateway(connectionSettings: settings, sessionToken: "test+token&encoded=?")
+        #expect(await HermesGatewayVersion.read(from: first) == "0.21.5+1913")
+        first.close()
+        let second = HermesGateway(connectionSettings: settings, sessionToken: "test+token&encoded=?")
+        defer { second.close() }
+        #expect(await HermesGatewayVersion.read(from: second) == "0.21.5")
+    }
+
+    @Test func gatewayVersionRowRejectsDelayedDisconnectedGatewayWithoutAffectingPeer() async throws {
+        let slowFixture = try GatewayHTTPFixture(delayHealth: true)
+        defer { slowFixture.stop() }
+        let peerFixture = try GatewayHTTPFixture(displayVersion: "peer-version")
+        defer { peerFixture.stop() }
+        var slowSettings = GatewayConnectionSettings()
+        slowSettings.mode = .remote
+        slowSettings.remoteURL = "http://127.0.0.1:\(slowFixture.port)/proxy"
+        var peerSettings = GatewayConnectionSettings()
+        peerSettings.mode = .remote
+        peerSettings.remoteURL = "http://127.0.0.1:\(peerFixture.port)/proxy"
+        let slow = HermesGateway(connectionSettings: slowSettings, sessionToken: "test+token&encoded=?")
+        let peer = HermesGateway(connectionSettings: peerSettings, sessionToken: "test+token&encoded=?")
+        defer {
+            slow.close()
+            peer.close()
+        }
+        try await slow.connect()
+        try await peer.connect()
+        let oldIdentity = slow.connectionIdentity
+        let delayed = Task { await GatewayVersionDetail.read(client: slow, identity: oldIdentity) }
+        let waitURL = URL(string: "http://127.0.0.1:\(slowFixture.port)/proxy/api/wait-health")!
+        let (waitStatus, _) = try await GatewayHTTP.requestData(
+            waitURL, token: "test+token&encoded=?", signIn: false, authBase: nil, timeout: 10)
+        try #require(waitStatus == 200)
+        #expect(await GatewayVersionDetail.read(client: peer, identity: peer.connectionIdentity) == "peer-version")
+        slow.close()
+        let releaseURL = URL(string: "http://127.0.0.1:\(slowFixture.port)/proxy/api/release-health")!
+        let (releaseStatus, _) = try await GatewayHTTP.requestData(
+            releaseURL, token: "test+token&encoded=?", signIn: false, authBase: nil, timeout: 5)
+        try #require(releaseStatus == 200)
+        #expect(await delayed.value == nil)
+        #expect(peer.isCurrentConnection(peer.connectionIdentity))
     }
 
     @Test func failedConnectReportsOfflineWithAReasonAndNoEndpointURL() async {
@@ -1034,11 +1097,11 @@ private final class GatewayHTTPFixture {
     let process: Process
     let port: Int
 
-    init() throws {
+    init(displayVersion: String = "0.21.5+1913", delayHealth: Bool = false) throws {
         process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = ["-u", "-c", Self.server]
+        process.arguments = ["-u", "-c", Self.server, displayVersion, delayHealth ? "1" : "0"]
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         try process.run()
@@ -1059,8 +1122,16 @@ private final class GatewayHTTPFixture {
     }
 
     private static let server = #"""
-        import base64, hashlib, http.server, json, struct, urllib.parse
+        import base64, hashlib, http.server, json, struct, sys, threading, urllib.parse
         TOKEN = 'test+token&encoded=?'
+        health_started, health_release = threading.Event(), threading.Event()
+        health_responses = iter([
+            (200, {'version': '0.21.5', 'displayVersion': sys.argv[1]}),
+            (200, {'version': '0.21.5', 'displayVersion': 42}),
+            (200, {'version': '0.21.5', 'displayVersion': '  '}),
+            (200, {'version': '', 'displayVersion': None}),
+            (403, {'detail': 'health refused'}),
+        ])
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = 'HTTP/1.1'
             def log_message(self, *args): pass
@@ -1069,6 +1140,7 @@ private final class GatewayHTTPFixture {
             def reply_bytes(self, code, data):
                 self.send_response(code)
                 self.send_header('Content-Type', 'application/json')
+                if self.path == '/proxy/api/health': self.send_header('Cache-Control', 'public, max-age=3600')
                 self.send_header('Content-Length', str(len(data)))
                 self.end_headers(); self.wfile.write(data)
             def read_exact(self, count):
@@ -1105,6 +1177,14 @@ private final class GatewayHTTPFixture {
                 if parsed.path == '/proxy/api/ws':
                     if urllib.parse.parse_qs(parsed.query).get('token') != [TOKEN]: return self.reply(401, {'detail':'bad WS auth'})
                     return self.websocket()
+                if parsed.path == '/proxy/api/health':
+                    if sys.argv[2] == '1':
+                        health_started.set(); health_release.wait(15)
+                    return self.reply(*next(health_responses))
+                if parsed.path == '/proxy/api/wait-health':
+                    return self.reply(200 if health_started.wait(5) else 504, {})
+                if parsed.path == '/proxy/api/release-health':
+                    health_release.set(); return self.reply(200, {})
                 if parsed.path == '/proxy/api/status': return self.reply(200, {'version':'fixture'})
                 if parsed.path == '/proxy/api/analytics/usage' and parsed.query == 'days=30':
                     return self.reply_bytes(200, b'{ "period_days": 30, "daily": [] }')
