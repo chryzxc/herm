@@ -4258,6 +4258,8 @@ Group chat action errors use toast notifications without an inline error row abo
 
 The group composer's Files action is labeled **Attach File**. Pasting a file when the gateway lacks attachment support reports an error without changing the draft.
 
+Sent group messages appear in the conversation and list preview as Pending until confirmed. A failed send stays copyable with Send failed; an exact room-log match replaces the local message without a duplicate.
+
 In the Sessions title strip, a vertical ellipsis beside the Chat tiles button
 opens the themed Bot picker layout menu. Mark the active choice in the
 popover. **Bot menu** shows the inline picker. **Bot rail** replaces it with a

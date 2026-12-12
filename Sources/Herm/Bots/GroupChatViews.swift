@@ -84,11 +84,15 @@ struct GroupChatSidebarRow: View {
                     }
                 }
                 .frame(height: 24)
-                Text(store.lastMessages[room.id]?.text ?? room.members.map { "@\($0.handle)" }.joined(separator: " "))
-                    .dockFont(.body)
-                    .foregroundStyle(style.metadataText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                Text(
+                    (store.lastMessages[room.id]?.delivery.label.map { $0 + " · " } ?? "")
+                        + (store.lastMessages[room.id]?.text
+                            ?? room.members.map { "@\($0.handle)" }.joined(separator: " "))
+                )
+                .dockFont(.body)
+                .foregroundStyle(style.metadataText)
+                .lineLimit(1)
+                .truncationMode(.tail)
             }
         }
         .dockPadding(.leading, DockSidebarListMetrics.rowLeadingWithAvatar)
@@ -821,10 +825,13 @@ struct GroupChatView: View {
     private var roomHistory: GroupRoomTranscript { store.transcript(in: roomID) }
     private var selectedHistory: GroupRoomTranscript.Selection { roomHistory.selection(thread) }
     private var events: [GroupRoomEvent] { selectedHistory.events }
+    private var displayRows: [GroupRoomEvent] { store.transcriptRows(in: roomID, thread: thread) }
 
     /// Threads in first-seen order; Hermes has no thread names, so each is titled by its first message.
     private var threads: [(id: String, title: String)] {
-        roomHistory.threads(adding: newThreads, hiding: closedThreads)
+        roomHistory.threads(
+            adding: newThreads + (store.outgoingMessages[roomID] ?? []).compactMap(\.event.threadID),
+            hiding: closedThreads)
     }
     /// Threads newest-activity first, each labelled with its title and last activity (✓ marks the open one).
     private var recentThreads: [(id: String, label: String)] {
@@ -1163,7 +1170,7 @@ struct GroupChatView: View {
             ScrollView {
                 // Native tail-following and reading-position adjustments need the measured row heights.
                 VStack(alignment: .leading, spacing: 14) {
-                    if events.isEmpty, store.events[roomID] != nil {
+                    if displayRows.isEmpty, store.events[roomID] != nil {
                         GroupWelcome(members: room?.members ?? [], bot: botInfo, onMention: insertMention)
                     }
                     if (store.earliestLoadedSeq[roomID] ?? 0) > 0 {
@@ -1175,7 +1182,7 @@ struct GroupChatView: View {
                     }
                     let history = selectedHistory
                     let replying = Set(thinkingMembers.map(\.memberID))
-                    ForEach(history.rows) { event in
+                    ForEach(displayRows) { event in
                         VStack(alignment: .leading, spacing: 8) {
                             row(event)
                             if let seen = history.receipts[event.id]?.compactMap({
@@ -1227,11 +1234,11 @@ struct GroupChatView: View {
                 DockMotion.animation(reduceMotion: reduceMotion, duration: 0.25),
                 // A room's history loads in bulk; animating it would leave the
                 // scroll short of the bottom while rows are still moving.
-                value: events.count == settledEventCount + 1 ? events.last?.id : nil
+                value: displayRows.count == settledEventCount + 1 ? displayRows.last?.id : nil
             )
             .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.4), value: highlightedEventID)
-            .onChange(of: events.count, initial: true) {
-                settledEventCount = events.count
+            .onChange(of: displayRows.count, initial: true) {
+                settledEventCount = displayRows.count
                 if scrollPresentation.isAtBottom, scrollTarget == nil { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .onChange(of: [roomID, thread]) {
@@ -1312,9 +1319,14 @@ struct GroupChatView: View {
                         .userMessageBubble()
                     }
                     HStack(spacing: 0) {
-                        Text(event.createdAt.formatted(date: .abbreviated, time: .shortened))
-                            .dockFont(.machineMetadata)
-                            .foregroundStyle(Color.dockMetadataText)
+                        Text(
+                            store.outgoingDelivery(for: event.id, in: roomID)?.label
+                                ?? event.createdAt.formatted(date: .abbreviated, time: .shortened)
+                        )
+                        .dockFont(.machineMetadata)
+                        .foregroundStyle(
+                            store.outgoingDelivery(for: event.id, in: roomID) == .failed
+                                ? Color.dockDestructive : Color.dockMetadataText)
                         DockCopyButton(
                             GenerativeUIIntegration.displayUserText(event.text), accessibilityLabel: "Copy message",
                             presentation: .icon, iconSize: 12
@@ -1326,8 +1338,12 @@ struct GroupChatView: View {
                     .dockPadding(.horizontal, 4)
                 }
                 .frame(maxWidth: metrics.userMessageWidthFraction * metrics.readingWidth, alignment: .trailing)
-                .task(id: hostVisible ? "\(generation):\(roomID):\(event.id)" : nil) {
-                    guard hostVisible else { return }
+                .task(
+                    id: hostVisible
+                        ? "\(generation):\(roomID):\(event.id):\(store.outgoingDelivery(for: event.id, in: roomID) != nil)"
+                        : nil
+                ) {
+                    guard hostVisible, store.outgoingDelivery(for: event.id, in: roomID) == nil else { return }
                     await store.loadImages(event.attachments, event: event.id, in: roomID, generation: generation)
                 }
             }
@@ -1815,24 +1831,33 @@ struct GroupChatView: View {
         let files = attachments
         let quote = replyQuote
         let outgoing = quote?.composing(text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? text
+        let binding = store.bindingGeneration
+        let targetRoom = roomID
+        let targetThread = thread
+        store.composerDrafts[roomID, default: GroupComposerDraft()].submitting = true
         if files.isEmpty {
             draft = ""
             replyQuote = nil
-            Task { await store.send(outgoing, to: roomID, thread: thread) }
+            Task {
+                guard store.bindingGeneration == binding else { return }
+                await store.send(outgoing, to: targetRoom, thread: targetThread)
+                guard store.bindingGeneration == binding, var current = store.composerDrafts[targetRoom] else { return }
+                current.submitting = false
+                store.composerDrafts[targetRoom] = current
+            }
         } else {
             let revision = store.composerDrafts[roomID]?.textRevision
-            let binding = store.bindingGeneration
-            store.composerDrafts[roomID, default: GroupComposerDraft()].submitting = true
             Task {
-                let sent = await store.send(outgoing, attachments: files, to: roomID, thread: thread)
-                guard store.bindingGeneration == binding, var current = store.composerDrafts[roomID] else { return }
+                guard store.bindingGeneration == binding else { return }
+                let sent = await store.send(outgoing, attachments: files, to: targetRoom, thread: targetThread)
+                guard store.bindingGeneration == binding, var current = store.composerDrafts[targetRoom] else { return }
                 current.submitting = false
                 if sent {
                     if current.textRevision == revision { current.text = "" }
                     if current.quote == quote { current.quote = nil }
                     current.attachments.removeAll { files.contains($0) }
                 }
-                store.composerDrafts[roomID] = current
+                store.composerDrafts[targetRoom] = current
             }
         }
     }
