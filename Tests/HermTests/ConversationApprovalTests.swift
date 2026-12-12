@@ -105,6 +105,20 @@ struct ConversationApprovalTests {
             ])
     }
 
+    @Test func expectedApprovalRecordMustStillMatchBeforeSubmission() throws {
+        let rpc = ConversationApprovalRPC()
+        let model = makeModel(rpc)
+        model.sessionProfileID = "builder"
+        request(model, session: "current", id: "one")
+        let pending = try #require(model.pendingApprovalsBySessionID["current"])
+        let target = try #require(pending.responseTarget)
+        var stale = try #require(model.currentConversationApproval)
+        stale.resolved = true
+        let task = model.submitAttention(target, choice: "once", freeText: false, inlineApproval: true, expectedApproval: stale)
+        #expect(task == nil)
+        #expect(!rpc.requests.contains { $0.0 == "approval.respond" })
+    }
+
     @Test(arguments: [AttentionAction.approve, .deny])
     func controlApprovalWithoutConversationRecordStillResponds(action: AttentionAction) async throws {
         let rpc = ConversationApprovalRPC()

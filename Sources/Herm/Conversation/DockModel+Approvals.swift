@@ -40,8 +40,23 @@ extension DockModel {
         submitAttention(request, choice: choice, freeText: freeText, inlineApproval: false)
     }
 
-    func submitAttention(_ request: AttentionRequest, choice: String, freeText: Bool, inlineApproval: Bool) {
-        guard let attention = sessionAttention[request.sessionID], attention.responseTarget == request else { return }
+    /// Returns a task that reports whether Hermes acknowledged the exact request.
+    @discardableResult
+    func submitAttention(
+        _ request: AttentionRequest, choice: String, freeText: Bool, inlineApproval: Bool,
+        expectedApproval: ConversationApproval? = nil
+    ) -> Task<Bool, Never>? {
+        guard let attention = sessionAttention[request.sessionID], attention.responseTarget == request else { return nil }
+        func matchesExpectedApproval() -> Bool {
+            guard let expectedApproval else { return true }
+            guard let pending = pendingApprovalsBySessionID[request.sessionID],
+                let id = conversationApprovalID(sessionID: request.sessionID, pending: pending),
+                id == expectedApproval.id,
+                let current = conversationApprovals.first(where: { $0.id == id })
+            else { return false }
+            return current == expectedApproval
+        }
+        guard matchesExpectedApproval() else { return nil }
         let allowed: Bool
         if freeText {
             allowed = attention.status == .needsClarification
@@ -51,19 +66,23 @@ extension DockModel {
             allowed = attention.choices.contains(choice)
         }
         guard allowed, attentionAnswers[request]?.blocksSubmission != true
-        else { return }
+        else { return nil }
         if currentSessionIDs.contains(request.sessionID) || rowSessionID(request.sessionID) == navigationSessionID {
-            guard sessionActionsReady, !isRespondingToApproval, !isRespondingToClarification else { return }
+            guard sessionActionsReady, !isRespondingToApproval, !isRespondingToClarification else { return nil }
         }
         attentionAnswers[request] = .sending(choice)
         let responseGeneration = sessionResumeGeneration
-        Task {
+        return Task {
             do {
                 guard await ApprovalAuthGate.allows(choice) else {
                     attentionAnswers[request] = .failed(choice, "Authentication was cancelled.")
-                    return
+                    return false
                 }
-                guard sessionAttention[request.sessionID]?.responseTarget == request else { return }
+                guard sessionAttention[request.sessionID]?.responseTarget == request else { return false }
+                guard matchesExpectedApproval() else {
+                    attentionAnswers[request] = .failed(choice, "Approval changed before submission.")
+                    return false
+                }
                 var params: [String: Any]
                 let method: String
                 if attention.status == .needsApproval {
@@ -84,7 +103,7 @@ extension DockModel {
                 } else {
                     result = try await sessionRPCClient.request(method, params: params)
                 }
-                guard sessionAttention[request.sessionID]?.responseTarget == request else { return }
+                guard sessionAttention[request.sessionID]?.responseTarget == request else { return false }
                 let expired: Bool
                 if attention.status == .needsApproval {
                     guard let resolved = result["resolved"] as? Int, resolved >= 0 else {
@@ -102,7 +121,7 @@ extension DockModel {
                     _ = removePendingClarification(for: request.sessionID, requestID: request.requestID)
                     guard sessionResumeGeneration == responseGeneration,
                         currentSessionIDs.contains(request.sessionID), clarificationRequestID == request.requestID
-                    else { return }
+                    else { return false }
                     showClarification(nil)
                     if !expired {
                         messages.append(ChatMessage(role: .user, text: choice))
@@ -117,10 +136,12 @@ extension DockModel {
                         clarificationResponseError = "This question expired before Hermes received an answer."
                     }
                 }
+                return !expired
             } catch {
-                guard sessionAttention[request.sessionID]?.responseTarget == request else { return }
+                guard sessionAttention[request.sessionID]?.responseTarget == request else { return false }
                 attentionAnswers[request] = .failure(error, choice: choice)
                 DebugLog.write("model: notch answer failed: \(Self.safeUserDiagnostic(error.localizedDescription))")
+                return false
             }
         }
     }

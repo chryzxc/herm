@@ -1255,7 +1255,7 @@ extension ControlCenterModel {
         await createKanbanTask(title: title, body: body, boardSlug: selectedKanbanBoardSlug)
     }
 
-    func createKanbanTask(title: String, body: String, boardSlug: String?) async -> Bool {
+    func createKanbanTask(title: String, body: String, boardSlug: String?, attributeToCurrentSession: Bool = true) async -> Bool {
         guard let cli, capabilityAvailable("kanban.create"), !isCreatingKanbanTask,
             boardSlug == nil || capabilityAvailable("kanban.boardArgument"),
             body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || capabilityAvailable("kanban.create.body")
@@ -1289,7 +1289,7 @@ extension ControlCenterModel {
                         ? "Hermes Kanban could not create the task." : Self.safeUserDiagnostic(result.stderr))
                 return false
             }
-            if let sessionID = conversationModel?.kanbanSessionID, !sessionID.isEmpty,
+            if attributeToCurrentSession, let sessionID = conversationModel?.kanbanSessionID, !sessionID.isEmpty,
                 (boardSlug ?? "").isEmpty,
                 // The attribution script lives in this Mac's Hermes home; a remote backend has none.
                 usesMacSources,
