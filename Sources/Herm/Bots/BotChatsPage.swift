@@ -717,7 +717,10 @@ struct BotChatsPage: View, Equatable {
     private func dropBinding(_ key: String) -> Binding<Bool> {
         Binding(
             get: { dropTarget == key },
-            set: { dropTarget = $0 ? key : (dropTarget == key ? nil : dropTarget) })
+            set: {
+                if $0, dropTarget != key { HermHaptics.perform(.alignment) }
+                dropTarget = $0 ? key : (dropTarget == key ? nil : dropTarget)
+            })
     }
 
     private func moveItem(_ drag: SessionPaneDrag, to folderID: String?) {

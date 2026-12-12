@@ -637,7 +637,10 @@ struct SessionPaneDropDelegate: DropDelegate {
             ?? SessionPaneStore.dropTarget(
                 x: x > inspectorStart ? max(inspectorStart, x - inspectorWidth) : x,
                 width: width - inspectorWidth, columnCount: store.panels.count, fractions: fractions)
-        if next != target { withAnimation(animation) { target = next } }
+        if next != target {
+            HermHaptics.perform(.alignment)
+            withAnimation(animation) { target = next }
+        }
         return DropProposal(operation: .copy)
     }
 
