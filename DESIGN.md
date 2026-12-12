@@ -5143,6 +5143,8 @@ events, and main-agent tool activity.
 
 - Session Terminal is an interactive local PTY with a native SwiftTerm canvas.
   Typing occurs at the shell cursor; there is no separate command field.
+  Agent SSH Terminal reveal requests are declined with an attach-unavailable notice;
+  an inspector shell is not presented as the agent's existing process.
   It starts in the session project or the user's home directory without
   requiring verification recipes. The inspector tab and directory context remain visible;
   the terminal owns selection, scrollback, completion, and keyboard history.

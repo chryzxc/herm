@@ -1467,7 +1467,13 @@ extension DockModel {
 
     /// Opens an inspector tab: the panel in normal layouts, and the screen beside the orb in Talk,
     /// where full voice mode covers the inspector.
-    func revealInspector(_ section: SessionInspector.Section) {
+    func revealInspector(_ section: SessionInspector.Section, agentRequest: Bool = false) {
+        if agentRequest && section == .terminal && gatewaySettings.mode == .ssh {
+            appendSystemEvent(
+                SystemEvent(label: "Terminal", tone: .attention),
+                text: "Herm can’t attach to the agent’s terminal. Don’t enter passwords in chat.")
+            return
+        }
         if voiceState != .inactive {
             voiceRevealedTab = VoiceTabReveal(turn: voiceTurnID, section: section)
             if isVoicePreviewDismissed { dismissedVoicePreviewTurn = nil }

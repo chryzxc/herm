@@ -1,9 +1,97 @@
+import Combine
 import Foundation
 import Testing
 
 @testable import Herm
 
 struct InspectorRevealTests {
+    @MainActor
+    @Test func secondarySSHTerminalReceiptReportsUnavailableWithoutReveal() {
+        var backend = GatewayConnectionSettings()
+        backend.mode = .ssh
+        backend.sshHost = "gateway.example"
+        let model = DockModel(initialSessionID: "ssh-chat", loadArchives: false, secondaryGatewaySettings: backend)
+        var otherBackend = GatewayConnectionSettings()
+        otherBackend.mode = .ssh
+        otherBackend.sshHost = "other.example"
+        let other = DockModel(initialSessionID: "ssh-chat", loadArchives: false, secondaryGatewaySettings: otherBackend)
+        let otherMessages = other.messages.count
+        var requests = 0
+        let observer = NotificationCenter.default.publisher(for: .hermRevealInspector).sink { _ in requests += 1 }
+        defer { observer.cancel() }
+
+        model.handleEvent(
+            "tool.start", params: ["session_id": "ssh-chat", "payload": ["id": "request", "name": "herm_inspector"]])
+        model.handleEvent(
+            "tool.complete",
+            params: [
+                "session_id": "ssh-chat",
+                "payload": ["id": "request", "result": #"{"schema":"herm.inspector.v1","tab":"terminal"}"#],
+            ])
+        #expect(model.activeToolCalls.contains { $0.name == "herm_inspector" && $0.isComplete })
+        #expect(requests == 0)
+        #expect(
+            model.messages.last?.text == "Herm can’t attach to the agent’s terminal. Don’t enter passwords in chat.")
+        #expect(other.messages.count == otherMessages)
+    }
+
+    @MainActor
+    @Test func sshTerminalReceiptsRejectInvalidErrorReplayAndDuplicates() {
+        var backend = GatewayConnectionSettings()
+        backend.mode = .ssh
+        let owner = DockModel(initialSessionID: "ssh-chat", loadArchives: false, secondaryGatewaySettings: backend)
+        var requests = 0
+        let observer = NotificationCenter.default.publisher(for: .hermRevealInspector).sink { _ in requests += 1 }
+        defer { observer.cancel() }
+        let receipt = #"{"schema":"herm.inspector.v1","tab":"terminal"}"#
+        for (id, result, error, replay) in [
+            ("invalid", "{}", false, false), ("error", receipt, true, false), ("replay", receipt, false, true),
+        ] {
+            owner.handleEvent(
+                "tool.start", params: ["session_id": "ssh-chat", "payload": ["id": id, "name": "herm_inspector"]])
+            owner.handleEvent(
+                "tool.complete",
+                params: [
+                    "session_id": "ssh-chat", "herm_trace_replayed": replay,
+                    "payload": ["id": id, "result": result, "is_error": error],
+                ])
+        }
+        #expect(owner.messages.isEmpty)
+        #expect(requests == 0)
+        owner.handleEvent(
+            "tool.start", params: ["session_id": "ssh-chat", "payload": ["id": "valid", "name": "herm_inspector"]])
+        let completion: [String: Any] = [
+            "session_id": "ssh-chat", "payload": ["id": "valid", "result": receipt],
+        ]
+        owner.handleEvent("tool.complete", params: completion)
+        let count = owner.messages.count
+        owner.handleEvent("tool.complete", params: completion)
+        #expect(count == 1)
+        #expect(owner.messages.count == count)
+        #expect(requests == 0)
+    }
+
+    @MainActor
+    @Test func sshTerminalPaneRevealRejectsReplay() {
+        var backend = GatewayConnectionSettings()
+        backend.mode = .ssh
+        let owner = DockModel(initialSessionID: "ssh-chat", loadArchives: false, secondaryGatewaySettings: backend)
+        var requests = 0
+        let observer = NotificationCenter.default.publisher(for: .hermRevealInspector).sink { _ in requests += 1 }
+        defer { observer.cancel() }
+        owner.handleEvent("pane.reveal", params: ["session_id": "ssh-chat", "payload": ["pane": "terminal"]])
+        owner.handleEvent(
+            "pane.reveal",
+            params: [
+                "session_id": "ssh-chat", "herm_trace_replayed": true, "payload": ["pane": "terminal"],
+            ])
+        #expect(requests == 0)
+        #expect(
+            owner.messages.filter {
+                $0.text == "Herm can’t attach to the agent’s terminal. Don’t enter passwords in chat."
+            }.count == 1)
+    }
+
     @MainActor
     @Test(arguments: [false, true])
     func onlyThePresentableOwnerCanSelectTheExactBrowserTab(extra: Bool) throws {
