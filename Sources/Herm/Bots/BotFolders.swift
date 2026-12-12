@@ -302,20 +302,22 @@ struct SidebarListDropDelegate<Item: Transferable>: DropDelegate {
     @Binding var isTargeted: Bool
     let onItem: @MainActor (Item, CGPoint) -> Void
     var itemType = SessionPaneDrag.pasteboardType.rawValue
+    var additionalItemTypes: [String] = []
     var onFolder: (@MainActor (BotFolderDrag) -> Void)?
     /// Called when a dragged folder (not a row) enters or leaves, so the target can open a gap.
     var onFolderHover: (@MainActor (Bool) -> Void)?
     var onItemHover: (@MainActor (CGPoint) -> Void)?
     var animation: Animation? = BotFolderMotion.spring
 
+    private var rowTypes: [String] { [itemType] + additionalItemTypes }
     private var types: [String] {
-        [itemType] + (onFolder == nil ? [] : [BotFolderDrag.pasteboardType.rawValue])
+        rowTypes + (onFolder == nil ? [] : [BotFolderDrag.pasteboardType.rawValue])
     }
 
     func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: types) }
     func dropEntered(info: DropInfo) {
         withAnimation(animation) {
-            if info.hasItemsConforming(to: [itemType]) { onItemHover?(info.location) }
+            if info.hasItemsConforming(to: rowTypes) { onItemHover?(info.location) }
             isTargeted = true
             if info.hasItemsConforming(to: [BotFolderDrag.pasteboardType.rawValue]) { onFolderHover?(true) }
         }
@@ -329,7 +331,7 @@ struct SidebarListDropDelegate<Item: Transferable>: DropDelegate {
     /// `.copy`: a SwiftUI `.draggable` source offers only copy, so a move proposal is refused.
     func dropUpdated(info: DropInfo) -> DropProposal? {
         NSCursor.closedHand.set()
-        if info.hasItemsConforming(to: [itemType]) { onItemHover?(info.location) }
+        if info.hasItemsConforming(to: rowTypes) { onItemHover?(info.location) }
         return DropProposal(operation: .copy)
     }
 
@@ -339,7 +341,7 @@ struct SidebarListDropDelegate<Item: Transferable>: DropDelegate {
         isTargeted = false
         onFolderHover?(false)
         let animation = animation
-        if info.hasItemsConforming(to: [itemType]), let provider = info.itemProviders(for: [itemType]).first {
+        if info.hasItemsConforming(to: rowTypes), let provider = info.itemProviders(for: rowTypes).first {
             let onItem = onItem
             let location = info.location
             _ = provider.loadTransferable(type: Item.self) { result in
