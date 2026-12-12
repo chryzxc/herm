@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.8.0](https://github.com/chryzxc/herm/compare/v0.7.0...v0.8.0) (2026-12-11)
+
+
+### Features
+
+* show gateway resource usage in the status bar ([70a739f](https://github.com/chryzxc/herm/commit/70a739f63384f6cfb45068cb50a39559c2c8d085))
+
+
+### Bug Fixes
+
+* defer expensive inspector work until needed ([8e06b9e](https://github.com/chryzxc/herm/commit/8e06b9ed830e2b249ae4efc34c4111d247b9e275))
+* isolate bots sidebar activity ([#406](https://github.com/chryzxc/herm/issues/406)) ([ccf9e17](https://github.com/chryzxc/herm/commit/ccf9e1777b73c60b60cfe2efd4194ec93fd33293))
+* keep split conversations responsive under load ([9b58947](https://github.com/chryzxc/herm/commit/9b589473711e25b7a116a49e1600f2c5a16f4964))
+* limit delegation refreshes to worker activity ([9c2e70b](https://github.com/chryzxc/herm/commit/9c2e70b3591cd050f5b9e05a6d69e223fbeb4524))
+* prepare external transcript merges off the main actor ([be7b7b1](https://github.com/chryzxc/herm/commit/be7b7b1d1ed69498f9ca7b4546256034a68eb218))
+* preserve split chat drafts when parking tabs ([d121b14](https://github.com/chryzxc/herm/commit/d121b14bd8216f57838e1767ea26919b651b7618))
+* recover paused gateway conversations safely ([7f2d8c1](https://github.com/chryzxc/herm/commit/7f2d8c1438174b473618996c242ed16962b51ca0))
+* remove the gap above the floating workspace ([1e03aa2](https://github.com/chryzxc/herm/commit/1e03aa258d5649b97987e49fb37db015c54533ea))
+* restore gateway-owned conversation prompts ([a039171](https://github.com/chryzxc/herm/commit/a0391711287cd24b9b925ea5c35eca78de1d56f3))
+* retain actionable notch prompts ([#403](https://github.com/chryzxc/herm/issues/403)) ([c42ba83](https://github.com/chryzxc/herm/commit/c42ba83c94a97a98192ef938c39b49e8bf1947cd))
+* show bot chat unread and run status ([#405](https://github.com/chryzxc/herm/issues/405)) ([869b844](https://github.com/chryzxc/herm/commit/869b844d186c48067d0655fd050820c6632209a9))
+* stagger text reflow during split chat resize ([a3274de](https://github.com/chryzxc/herm/commit/a3274de054a80c703a650137b386f74bcc22aaab))
+* submit gateway image references with prompts ([fa0ce9b](https://github.com/chryzxc/herm/commit/fa0ce9b7feb36887a075df587e8af3d22eb90647))
+* verify parked state before releasing kanban tasks ([add9f15](https://github.com/chryzxc/herm/commit/add9f1586080abb1efeaa36eda6a51574da1a15c))
+
 ## [0.7.0](https://github.com/chryzxc/herm/compare/v0.6.0...v0.7.0) (2026-12-10)
 
 
