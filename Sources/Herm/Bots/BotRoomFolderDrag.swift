@@ -56,7 +56,15 @@ enum BotFolderRowDrop: Transferable {
 extension View {
     func botRoomFolderDraggable(_ room: GroupRoom, gatewayID: String?) -> some View {
         draggable(BotRoomFolderDrag(room: room, gatewayID: gatewayID)) {
-            SidebarReorderDragPreview(title: room.name, icon: .usersThree)
+            HStack(spacing: 8) {
+                DockIcon(.usersThree, size: 14, weight: .fill, color: .dockPrimaryText)
+                Text(room.name)
+                    .dockFont(.navigation, weight: .semibold)
+                    .lineLimit(1)
+                    .frame(maxWidth: 260, alignment: .leading)
+            }
+            .dockCard(padding: 10, isActive: true)
+            .dockPadding(6)
         }
         .modifier(DockDragCursor(isEnabled: true, isDragging: false))
     }

@@ -143,7 +143,8 @@ final class BotFolderTests: XCTestCase {
         XCTAssertEqual(local.destination.groupRoomID, room.id)
         let bot = bot("a", activeAt: 10)
         let botProvider = NSItemProvider()
-        botProvider.register(try XCTUnwrap(SessionPaneDrag(bot: bot, gatewayID: "gateway-a")))
+        let botPayload = try XCTUnwrap(SessionPaneDrag(bot: bot, gatewayID: "gateway-a"))
+        botProvider.register(botPayload)
         let botDrag = try await withCheckedThrowingContinuation { continuation in
             botProvider.loadTransferable(type: BotFolderRowDrop.self) { result in
                 continuation.resume(with: result)
