@@ -4315,6 +4315,8 @@ plan files and locally scoped checkpoint or process controls.
 Stored transcript images retain their place above the message while a thumbnail
 loads. Open image preview fetches a larger representation on demand. A missing
 source stays in the same attachment slot and is labeled unavailable.
+Standalone HTML MEDIA deliveries retain the complete local path, including spaces;
+missing local files remain unavailable.
 
 Local image attachments open the same session inspector file tab from the image
 and its Open action. The image viewer offers keyboard-accessible zoom controls

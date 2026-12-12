@@ -8,7 +8,10 @@ struct ArtifactService {
     private static func regex(_ pattern: String) -> NSRegularExpression {
         try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
     }
-    private static let mediaPattern = regex(#"[`"']?MEDIA:\s*(`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|\S+)"#)
+    private static let mediaPattern = regex(
+        #"(?m:^[ \t]*MEDIA:[ \t]*((?:~/|/)(?:(?!MEDIA:)[^\r\n])+?\.html?)[ \t]*\r?$)|"#
+            + #"[`"']?MEDIA:\s*(`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|\S+)"#)
+    private static let jsonTokenPattern = regex(#""(?:\\.|[^"\\])*"|[{}\[\]]"#)
     private static let markdownImagePattern = regex(#"!\[[^\]]*\]\(([^)\s]+)\)"#)
     private static let markdownLinkPattern = regex(#"\[[^\]]+\]\(([^)\s]+)\)"#)
     private static let urlPattern = regex(#"(https?://[^\s<>"')`]+)"#)
@@ -149,11 +152,65 @@ struct ArtifactService {
                 }
                 out.append(value)
             }
-            for media in mediaValues(text) { push(media, explicit: true) }
-            for payload in [text, untrustedPayload(text)].compactMap({ $0 }).compactMap(parseJSON) {
-                collectStrings(payload, keyPath: "tool_result") { value, keyPath in
-                    guard explicitKey(keyPath, producer: true) else { return }
-                    push(value, explicit: true)
+            let parsed = parseJSON(text)
+            let wrappedText = untrustedPayload(text)
+            let wrapped = wrappedText.flatMap(parseJSON)
+            var jsonText: String?
+            if parsed is [String: Any] || parsed is [Any] {
+                jsonText = text
+            } else if wrapped is [String: Any] || wrapped is [Any] {
+                jsonText = wrappedText
+            }
+            if let jsonText {
+                if jsonText != text, let range = text.range(of: jsonText) {
+                    for media in mediaValues(String(text[..<range.lowerBound])) { push(media, explicit: true) }
+                }
+                var scopes: [(path: String, key: String?)] = [("tool_result", nil)]
+                var literals: [String] = []
+                let matches = jsonTokenPattern.matches(
+                    in: jsonText, range: NSRange(jsonText.startIndex..., in: jsonText))
+                for match in matches {
+                    guard let range = Range(match.range, in: jsonText) else { continue }
+                    let token = String(jsonText[range])
+                    if token == "{" || token == "[" {
+                        let parent = scopes[scopes.count - 1]
+                        let path = parent.key.map { "\(parent.path).\($0)" } ?? parent.path
+                        scopes[scopes.count - 1].key = nil
+                        scopes.append((path, nil))
+                        continue
+                    }
+                    if token == "}" || token == "]" {
+                        scopes.removeLast()
+                        continue
+                    }
+                    let remainder = jsonText[range.upperBound...].drop(while: { $0.isWhitespace })
+                    guard let value = parseJSON(token) as? String else { continue }
+                    if remainder.first == ":" {
+                        scopes[scopes.count - 1].key = value
+                    } else {
+                        let scope = scopes[scopes.count - 1]
+                        let path = scope.key.map { "\(scope.path).\($0)" } ?? scope.path
+                        scopes[scopes.count - 1].key = nil
+                        let explicit = explicitKey(path, producer: true)
+                        if explicit && isFilePath(normalize(value)) {
+                            literals.append(value)
+                        } else {
+                            let media = mediaValues(value)
+                            for item in media { push(item, explicit: true) }
+                            if explicit && media.isEmpty { literals.append(value) }
+                        }
+                    }
+                }
+                if jsonText != text, let range = text.range(of: jsonText) {
+                    for media in mediaValues(String(text[range.upperBound...])) { push(media, explicit: true) }
+                }
+                for value in literals { push(value, explicit: true) }
+            } else {
+                for media in mediaValues(text) { push(media, explicit: true) }
+                for payload in [parsed, wrapped].compactMap({ $0 }) {
+                    collectStrings(payload, keyPath: "tool_result") { value, keyPath in
+                        if explicitKey(keyPath, producer: true) { push(value, explicit: true) }
+                    }
                 }
             }
         }
@@ -207,6 +264,11 @@ struct ArtifactService {
         test(filePathPrefix, value)
     }
 
+    nonisolated static func isVideo(_ url: URL) -> Bool {
+        guard url.isFileURL || ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return false }
+        return ["mp4", "m4v", "mov", "webm", "mkv", "avi"].contains(url.pathExtension.lowercased())
+    }
+
     private static func collectText(_ text: String, _ push: (String, Bool) -> Void) {
         for media in mediaValues(text) { push(media, true) }
         for match in matches(markdownImagePattern, in: text) { push(match, false) }
@@ -218,7 +280,20 @@ struct ArtifactService {
 
     static func mediaValues(_ text: String) -> [String] {
         guard text.contains("MEDIA:") else { return [] }
-        return matches(mediaPattern, in: text).map { raw in
+        return mediaPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            let group = match.range(at: 1).location == NSNotFound ? 2 : 1
+            guard let range = Range(match.range(at: group), in: text) else { return nil }
+            let raw = String(text[range])
+            if group == 1, let first = raw.split(whereSeparator: { $0.isWhitespace }).first {
+                let legacy = String(first).replacingOccurrences(
+                    of: #"[`"'*_]{1,3}$"#, with: "", options: .regularExpression)
+                let path = normalize(legacy)
+                if test(fileExtension, path) || path.lowercased().hasSuffix(".htm")
+                    || isVideo(URL(fileURLWithPath: path))
+                {
+                    return legacy
+                }
+            }
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
             if let quote = trimmed.first, "\"'`".contains(quote), trimmed.count > 1, trimmed.last == quote {
                 return String(trimmed.dropFirst().dropLast())

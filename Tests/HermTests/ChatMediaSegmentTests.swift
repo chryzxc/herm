@@ -149,6 +149,14 @@ struct ChatMediaSegmentTests {
             ])
     }
 
+    @Test func splitsCRLFMediaLinesIntoAttachments() {
+        let text = "Here:\r\nMEDIA:/fixture/Quarterly report.html\r\nDone"
+        #expect(
+            ChatMediaSegment.split(text) == [
+                .markdown("Here:"), .media("/fixture/Quarterly report.html"), .markdown("Done"),
+            ])
+    }
+
     @Test func leavesInlineMentionsAndPlainTextAlone() {
         let text = "Use a `MEDIA:` tag like MEDIA:/tmp/x.png to deliver files."
         #expect(ChatMediaSegment.split(text) == [.markdown(text)])
@@ -164,5 +172,145 @@ struct ChatMediaSegmentTests {
 
     @Test func stripsQuotesAroundPaths() {
         #expect(ChatMediaSegment.split("MEDIA: \"/tmp/a b.pdf\"") == [.media("/tmp/a b.pdf")])
+    }
+
+    @Test func standaloneUnquotedHTMLDeliveryUsesTheWholePath() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let report = root.appendingPathComponent("Quarterly report.html")
+        let contents = Data("<p>quarterly report</p>".utf8)
+        try contents.write(to: report)
+        let text = "Here is the report:\nMEDIA:\(report.path)\nDownload it above."
+
+        let segments = ChatMediaSegment.split(text)
+        #expect(segments == [.markdown("Here is the report:"), .media(report.path), .markdown("Download it above.")])
+        let deliveries = segments.compactMap { segment -> String? in
+            guard case .media(let path) = segment else { return nil }
+            return path
+        }
+        let row = try #require(ConversationChangeSummary.merge(files: [], delivered: deliveries).first)
+        let path = try #require(row.delivery)
+        let source = try #require(ArtifactOpener.url(path))
+        #expect(source.path == report.path)
+        #expect(FileManager.default.fileExists(atPath: source.path))
+        let saved = root.appendingPathComponent("saved.html")
+        try FileManager.default.copyItem(at: source, to: saved)
+        #expect(try Data(contentsOf: saved) == contents)
+    }
+
+    @Test func standaloneHTMLDeliveryKeepsExactPathAcrossConsumers() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let report = root.appendingPathComponent("Quarterly report.html")
+        let prefix = root.appendingPathComponent("Quarterly")
+        try Data("decoy".utf8).write(to: prefix)
+        let directive = "MEDIA:\(report.path)"
+        let call = ActiveToolCall(
+            id: "document", name: "document_create", input: "", context: "", startedAt: .now,
+            result: directive, isComplete: true)
+        #expect(ArtifactService.deliveredFiles(in: [call]) == [report.path])
+        let jsonCall = ActiveToolCall(
+            id: "json", name: "document_create", input: "", context: "", startedAt: .now,
+            result: #"{"media_tag":"MEDIA:/fixture/Quarterly report.html"}"#, isComplete: true)
+        #expect(ArtifactService.deliveredFiles(in: [jsonCall]) == ["/fixture/Quarterly report.html"])
+        let literalCall = ActiveToolCall(
+            id: "literal", name: "document_create", input: "", context: "", startedAt: .now,
+            result: #"{"path":"/fixture/notes MEDIA: May.html"}"#, isComplete: true)
+        #expect(ArtifactService.deliveredFiles(in: [literalCall]) == ["/fixture/notes MEDIA: May.html"])
+        let proseCall = ActiveToolCall(
+            id: "prose", name: "document_create", input: "", context: "", startedAt: .now,
+            result: #"{"output":"Saved: MEDIA:/fixture/demo.mp4 — ready"}"#, isComplete: true)
+        #expect(ArtifactService.deliveredFiles(in: [proseCall]) == ["/fixture/demo.mp4"])
+        let pathPrefixedProse = ActiveToolCall(
+            id: "path-prose", name: "document_create", input: "", context: "", startedAt: .now,
+            result: #"{"output":"/fixture: Saved MEDIA:/fixture/demo.mp4 — ready"}"#, isComplete: true)
+        #expect(ArtifactService.deliveredFiles(in: [pathPrefixedProse]) == ["/fixture/demo.mp4"])
+        let nestedCall = ActiveToolCall(
+            id: "nested", name: "document_create", input: "", context: "", startedAt: .now,
+            result: #"{"output":"/fixture: Saved MEDIA:/fixture/demo.mp4 — ready","files":["#
+                + #"{"path":"/fixture/notes MEDIA:/fixture/other.mp4"}]}"#,
+            isComplete: true)
+        #expect(
+            ArtifactService.deliveredFiles(in: [nestedCall])
+                == ["/fixture/demo.mp4", "/fixture/notes MEDIA:/fixture/other.mp4"])
+        let repeatedValue = ActiveToolCall(
+            id: "repeated", name: "document_create", input: "", context: "", startedAt: .now,
+            result: #"{"output":"/fixture/notes MEDIA:/fixture/demo.mp4", "#
+                + #""path":"/fixture/notes MEDIA:/fixture/demo.mp4"}"#,
+            isComplete: true)
+        #expect(
+            ArtifactService.deliveredFiles(in: [repeatedValue])
+                == ["/fixture/demo.mp4", "/fixture/notes MEDIA:/fixture/demo.mp4"])
+        let escapedCall = ActiveToolCall(
+            id: "escaped", name: "document_create", input: "", context: "", startedAt: .now,
+            result: #"{"output":"Saved: MEDIA:\"/fixture/a b.pdf\" — ready", "#
+                + #""path":"\/fixture\/notes MEDIA: May.html"}"#,
+            isComplete: true)
+        #expect(
+            ArtifactService.deliveredFiles(in: [escapedCall])
+                == ["/fixture/a b.pdf", "/fixture/notes MEDIA: May.html"])
+        let mixedCall = ActiveToolCall(
+            id: "mixed", name: "document_create", input: "", context: "", startedAt: .now,
+            result: #"{"output":"Saved: MEDIA:/fixture/demo.mp4 — ready","path":"/fixture/notes MEDIA: May.html"}"#,
+            isComplete: true)
+        #expect(
+            Set(ArtifactService.deliveredFiles(in: [mixedCall])) == [
+                "/fixture/demo.mp4", "/fixture/notes MEDIA: May.html",
+            ])
+        let session = HermesSession(
+            id: "s1", title: "Report", preview: "", startedAt: nil, messageCount: 1, source: "hermes")
+        let records = ArtifactService.extract(
+            session: session, messages: [["role": "assistant", "content": directive]])
+        #expect(records.contains { $0.value == report.path })
+        let path = try #require(ArtifactService.deliveredFiles(in: [call]).first)
+        let source = try #require(ArtifactOpener.url(path))
+        #expect(source.path == report.path)
+        #expect(!FileManager.default.fileExists(atPath: source.path))
+    }
+
+    @Test func mediaParsingKeepsLegacyTokenBoundaries() {
+        #expect(ArtifactService.mediaValues("MEDIA:/fixture/demo.mp4** see notes.html") == ["/fixture/demo.mp4"])
+        #expect(ArtifactService.mediaValues("MEDIA:/fixture/demo.m4v_ see notes.html") == ["/fixture/demo.m4v"])
+        for ext in ["mp4", "m4v", "mov", "webm", "mkv", "avi"] {
+            #expect(
+                ArtifactService.mediaValues("MEDIA:/fixture/demo.\(ext), see notes.html")
+                    == ["/fixture/demo.\(ext),"])
+        }
+        #expect(ArtifactService.mediaValues("MEDIA:/fixture/demo.mp4, see notes.html") == ["/fixture/demo.mp4,"])
+        #expect(ArtifactService.mediaValues("MEDIA:/fixture/demo.mp4 see notes.html") == ["/fixture/demo.mp4"])
+        #expect(ArtifactService.mediaValues("MEDIA:/fixture/demo.htm see notes.html") == ["/fixture/demo.htm"])
+        #expect(
+            ArtifactService.mediaValues("MEDIA:/fixture/report.html — details in notes.html")
+                == ["/fixture/report.html"])
+        #expect(ArtifactService.mediaValues("MEDIA:/tmp/a.html MEDIA:/tmp/b.html") == ["/tmp/a.html", "/tmp/b.html"])
+        #expect(ArtifactService.mediaValues("See MEDIA:/tmp/a report.html") == ["/tmp/a"])
+        #expect(ArtifactService.mediaValues("MEDIA:\"/tmp/a b.html\"") == ["/tmp/a b.html"])
+        #expect(
+            ArtifactService.mediaValues("MEDIA:/tmp/a report.HTM\nMEDIA:/tmp/b.pdf")
+                == ["/tmp/a report.HTM", "/tmp/b.pdf"])
+        #expect(ArtifactService.mediaValues("MEDIA:https://example.com/a.html") == ["https://example.com/a.html"])
+        #expect(ArtifactService.mediaValues("MEDIA:/tmp/a report.pdf") == ["/tmp/a"])
+    }
+
+    @Test func producerJSONKeepsDirectiveOrderBeforeLiteralPaths() {
+        let call = ActiveToolCall(
+            id: "ordered", name: "document_create", input: "", context: "", startedAt: .now,
+            result: #"{"output":"MEDIA:/fixture/z.mp4\nMEDIA:/fixture/Quarterly report.html\n"#
+                + #"MEDIA:/fixture/d.mp4\nMEDIA:/fixture/q.mp4","path":"/fixture/b.mp4"}"#,
+            isComplete: true)
+        #expect(
+            ArtifactService.deliveredFiles(in: [call]) == [
+                "/fixture/z.mp4", "/fixture/Quarterly report.html", "/fixture/d.mp4", "/fixture/q.mp4",
+                "/fixture/b.mp4",
+            ])
+    }
+
+    @Test func producerJSONKeepsLiteralPathOrder() {
+        let call = ActiveToolCall(
+            id: "paths", name: "document_create", input: "", context: "", startedAt: .now,
+            result: #"{"output_file":"/fixture/z.pdf","path":"/fixture/a.pdf"}"#, isComplete: true)
+        #expect(ArtifactService.deliveredFiles(in: [call]) == ["/fixture/z.pdf", "/fixture/a.pdf"])
     }
 }
