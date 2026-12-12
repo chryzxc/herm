@@ -5275,6 +5275,9 @@ events, and main-agent tool activity.
 #### Session and runtime controls
 
 - Control actions call named Hermes RPCs and use Hermes responses as truth.
+- Manual compaction targets the current conversation and profile, including bot
+  main chats; distinguish confirmed compression, no change, refusal and an
+  unconfirmed completion.
 - Rename and in-turn steering are direct actions; branch, compress, undo,
   global delegation pause, agent interrupt, and process stop require
   confirmation.

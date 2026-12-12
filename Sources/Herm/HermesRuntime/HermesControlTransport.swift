@@ -750,9 +750,11 @@ final class HermesControlRPC {
         if let count, count > 0 { params["count"] = count }
         return try await client.request(HermesFeatureIDs.ID.sessionBranch.rawValue, params: params)
     }
-    func compress(sessionID: String, focusTopic: String? = nil) async throws -> [String: Any] {
+    func compress(sessionID: String, focusTopic: String? = nil, profileID: String? = nil) async throws -> [String: Any]
+    {
         var params: [String: Any] = ["session_id": sessionID]
         if let focusTopic, !focusTopic.isEmpty { params["focus_topic"] = focusTopic }
+        if let profileID, !profileID.isEmpty { params["profile"] = profileID }
         return try await client.request(HermesFeatureIDs.ID.sessionCompress.rawValue, params: params)
     }
     func undo(sessionID: String) async throws -> [String: Any] {

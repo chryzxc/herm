@@ -184,7 +184,8 @@ extension ControlCenterModel {
     }
 
     func compressActiveSession(focusTopic: String? = nil) async -> Bool {
-        guard capabilityAvailable("rpc-sessions"), let rpc, let sessionID = conversationModel?.sessionID,
+        guard capabilityAvailable("rpc-sessions"), rpc != nil, let dockModel = conversationModel,
+            let sessionID = dockModel.sessionID,
             !sessionID.isEmpty
         else {
             reportActionError(
@@ -193,8 +194,18 @@ extension ControlCenterModel {
             return false
         }
         do {
-            _ = try await rpc.compress(sessionID: sessionID, focusTopic: focusTopic)
+            let profile = dockModel.scopedSessionParams([:])["profile"] as? String
+            let result = try await dockModel.interruptRPC.compress(
+                sessionID: sessionID, focusTopic: focusTopic, profileID: profile)
             refreshSessionCockpit()
+            if result["status"] as? String == "aborted" {
+                let message = result["message"] as? String ?? "Compaction was aborted."
+                reportActionError(
+                    "Could not compress session",
+                    message: HermesDiagnosticsService.safeSummary(Self.safeUserDiagnostic(message)))
+                return false
+            }
+            if ["noop", "pending"].contains(result["status"] as? String ?? "") { return false }
             return true
         } catch {
             reportActionError(
