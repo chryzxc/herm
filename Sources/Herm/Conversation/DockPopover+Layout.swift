@@ -280,6 +280,14 @@ extension DockPopover {
             }
         }
         .onChange(of: panelPresentation.availableWidth) { _, _ in synchronizePanelLayout() }
+        .onChange(of: panelPresentation.deepLinkRequest, initial: true) { _, request in
+            guard let request else { return }
+            panelPresentation.deepLinkRequest = nil
+            handleDeepLink(request)
+        }
+        .onChange(of: fullscreenSurface) { _, surface in
+            if surface != .chatGrid { panelPresentation.deepLinkAttentionVisit = nil }
+        }
         .onChange(of: isGlobalSurfaceActive) { _, _ in synchronizePanelLayout() }
         .onChange(of: panelPresentation.isFullscreen, initial: true) { _, fullscreen in
             applyFullscreen(fullscreen)

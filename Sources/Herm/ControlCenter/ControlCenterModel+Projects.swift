@@ -2,6 +2,28 @@ import Combine
 import Foundation
 
 extension ControlCenterModel {
+    func projectDirectoryForDeepLink(id: String) async throws -> String? {
+        guard usesMacSources, !projectProfileScopeUnavailable, let rpc else {
+            throw HermesGateway.GatewayError.disconnected
+        }
+        let response = try await rpc.projectsTree(profileID: projectProfileID)
+        guard let rows = response["projects"] as? [[String: Any]],
+            rows.allSatisfy({ ($0["id"] as? String).map { !$0.isEmpty } == true })
+        else { throw HermesGateway.GatewayError.malformedResponse }
+        let matches = rows.filter { ($0["id"] as? String) == id }
+        guard matches.count <= 1 else { throw HermesGateway.GatewayError.malformedResponse }
+        guard let row = matches.first else { return nil }
+        let repos = (row["repos"] as? [[String: Any]]) ?? (row["repositories"] as? [[String: Any]]) ?? []
+        guard let path = Self.projectPath(row, repos: repos), path.hasPrefix("/") else {
+            throw HermesGateway.GatewayError.malformedResponse
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw HermesGateway.GatewayError.malformedResponse
+        }
+        return path
+    }
+
     func applyProjectMembership(projectID: String, sessionIDs: Set<String>) {
         resolvedProjectIDBySessionID = resolvedProjectIDBySessionID.filter {
             $0.value != projectID || sessionIDs.contains($0.key)

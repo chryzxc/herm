@@ -95,6 +95,22 @@ struct DesktopPluginBridgeTests {
     }
 
     @MainActor
+    @Test func strictStoredChatRejectsMalformedIdentity() async throws {
+        let client = DesktopPluginSessionRPC()
+        let rpc = HermesControlRPC(client: client)
+        client.response = ["id": "linked-chat"]
+        do {
+            _ = try await rpc.storedSessionDetail(id: "linked-chat", profileID: "work", strict: true)
+            Issue.record("missing profile must be unavailable, not absent")
+        } catch HermesGateway.GatewayError.malformedResponse {
+        }
+        client.response = ["id": "linked-chat-more", "profile": "work"]
+        #expect(try await rpc.storedSessionDetail(id: "linked-chat", profileID: "work", strict: true) == nil)
+        client.response = ["id": "linked-chat", "profile": "work"]
+        #expect(try await rpc.storedSessionDetail(id: "linked-chat", profileID: "work", strict: true)?.id == "linked-chat")
+    }
+
+    @MainActor
     @Test func freshChatDraftUsesTheHostAndRejectsEmptyText() async {
         var drafts: [String] = []
         var results: [Bool] = []
@@ -157,11 +173,12 @@ struct DesktopPluginBridgeTests {
 private final class DesktopPluginSessionRPC: HermesRPCClientProtocol {
     var onEvent: ((String, [String: Any]) -> Void)?
     var path: String?
+    var response: [String: Any] = ["id": "linked-chat", "profile": "work"]
     func connect() async throws {}
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] { [:] }
     func fetchHTTP(_ path: String) async throws -> [String: Any] {
         self.path = path
-        return ["id": "linked-chat", "profile": "work"]
+        return response
     }
     func close() {}
 }
