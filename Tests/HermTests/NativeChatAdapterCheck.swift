@@ -1,6 +1,20 @@
 #if NATIVE_CHAT_ADAPTER_CHECK
     import Foundation
 
+    // Standalone check: only the request seam used by prompt recovery is needed here.
+    @MainActor
+    protocol HermesRPCClientProtocol: AnyObject {
+        func request(_ method: String, params: [String: Any]) async throws -> [String: Any]
+    }
+
+    // The existing standalone history fixture uses started_at, not activity dates.
+    enum DockModel {
+        static func dateValue(_ value: Any?) -> Date? {
+            precondition(value == nil, "Activity dates require the full Herm target")
+            return nil
+        }
+    }
+
     @main
     struct NativeChatAdapterCheck {
         @MainActor static func main() async throws {
@@ -16,6 +30,52 @@
             precondition(frames.allSatisfy { ($0["params"] as? [String: Any])?["profile"] as? String == "second" })
             let hidden = try HermesNativeChatAdapter.mutation("session.set_hidden", params: ["hidden": true])
             precondition(hidden?.operation == "sidebar" && hidden?.payload["hidden"] as? Bool == true)
+            let compact = try HermesNativeChatAdapter.mutation(
+                "session.compress", params: ["session_id": "bot_tip", "profile": "second", "focus_topic": "decisions"])
+            guard compact?.operation == "compress", compact?.payload["focus"] as? String == "decisions" else {
+                let error = "Compact must map to a native compress mutation with its focus.\n"
+                FileHandle.standardError.write(Data(error.utf8))
+                exit(1)
+            }
+            let noFocus = try HermesNativeChatAdapter.mutation("session.compress", params: [:])
+            precondition(noFocus?.payload.isEmpty == true)
+            let emptyFocus = try HermesNativeChatAdapter.mutation("session.compress", params: ["focus_topic": ""])
+            precondition(emptyFocus?.payload.isEmpty == true)
+            do {
+                _ = try HermesNativeChatAdapter.mutation("session.compress", params: ["focus_topic": 1])
+                fatalError("non-string focus accepted")
+            } catch HermesNativeChatAdapter.Invalid.request {}
+            let committed = try HermesNativeChatAdapter.compressionResult(
+                ["session_id": "bot_tip", "operation": "compress", "revision": 2, "target_session_id": "segment"],
+                sessionID: "bot_tip")
+            precondition(committed["status"] as? String == "compressed")
+            let noop = try HermesNativeChatAdapter.compressionResult(
+                ["session_id": "bot_tip", "operation": "compress", "status": "noop"], sessionID: "bot_tip")
+            precondition(noop["status"] as? String == "noop")
+            for flag in ["aborted", "blocked_by_data_policy", "refused_would_grow"] {
+                let refused = try HermesNativeChatAdapter.compressionResult(
+                    ["session_id": "bot_tip", "operation": "compress", "status": "noop", "summary": [flag: true]],
+                    sessionID: "bot_tip")
+                precondition(refused["status"] as? String == "aborted")
+            }
+            let invalidReceipts: [[String: Any]] = [
+                ["session_id": "other", "operation": "compress", "revision": 2],
+                ["session_id": "bot_tip", "operation": "rename", "revision": 2],
+                ["session_id": "bot_tip", "operation": "compress"],
+                ["session_id": "bot_tip", "operation": "compress", "revision": true],
+                ["session_id": "bot_tip", "operation": "compress", "revision": 1.5],
+                ["session_id": "bot_tip", "operation": "compress", "revision": -1],
+                ["session_id": "bot_tip", "operation": "compress", "status": "pending", "revision": 2],
+                ["session_id": "bot_tip", "operation": "compress", "status": "noop", "summary": []],
+                ["session_id": "bot_tip", "operation": "compress", "status": "noop", "summary": ["aborted": "true"]],
+                try JSONSerialization.jsonObject(with: Data(#"{"session_id":"bot_tip","operation":"compress","status":"noop","summary":{"aborted":1}}"#.utf8)) as! [String: Any],
+            ]
+            for receipt in invalidReceipts {
+                do {
+                    _ = try HermesNativeChatAdapter.compressionResult(receipt, sessionID: "bot_tip")
+                    fatalError("invalid compression receipt accepted")
+                } catch HermesNativeChatAdapter.Invalid.response {}
+            }
             do {
                 _ = try HermesNativeChatAdapter.mutation("session.branch", params: ["count": 2])
                 fatalError("A partial branch must have a stored boundary")

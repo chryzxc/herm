@@ -168,11 +168,14 @@ extension DockModel {
                 try await sessionRPCClient.connect()
                 let sessionID = try await createAuthorizedSession(source: HermesFeatureIDs.sessionSource)
                 guard self.sessionResumeGeneration == generation else { return }
+                let isCompaction = command.name == "compress" || command.name == "compact"
+                let compactionParams = scopedSessionParams(["session_id": sessionID])
                 // The agent builds lazily and slash.exec doesn't start it, so a plugin
                 // command that submits a turn on a fresh session is refused ("could not
                 // start the assistant"). Any waiting session RPC blocks on the build.
                 _ = try await sessionRPCClient.request(
-                    HermesFeatureIDs.ID.approvalPending.rawValue, params: ["session_id": sessionID])
+                    HermesFeatureIDs.ID.approvalPending.rawValue,
+                    params: isCompaction ? compactionParams : ["session_id": sessionID])
                 guard self.sessionResumeGeneration == generation else { return }
                 switch command.name {
                 case "compress", "compact":
@@ -185,7 +188,9 @@ extension DockModel {
                         }
                     }
                     do {
-                        let result = try await interruptRPC.compress(sessionID: sessionID, focusTopic: command.arg)
+                        let result = try await interruptRPC.compress(
+                            sessionID: sessionID, focusTopic: command.arg,
+                            profileID: compactionParams["profile"] as? String)
                         switch result["status"] as? String {
                         case "compressed":
                             appendSlashOutput("Context compressed.", generation: generation)
@@ -193,17 +198,28 @@ extension DockModel {
                             pending = true
                             appendSlashOutput("Compaction is still running in the background.", generation: generation)
                         case "aborted":
-                            appendSlashOutput("Compaction was aborted.", generation: generation, isError: true)
+                            let message = Self.safeUserDiagnostic(result["message"] as? String ?? "")
+                            appendSlashOutput(
+                                message.isEmpty ? "Compaction was aborted." : message, generation: generation, isError: true)
+                        case "noop":
+                            appendSlashOutput("No changes from compression.", generation: generation)
                         default:
                             let message =
                                 result["message"] as? String ?? "Compaction completion could not be confirmed."
                             appendSlashOutput(Self.safeUserDiagnostic(message), generation: generation, isError: true)
                         }
                     } catch {
-                        appendSlashOutput(
-                            "`\(key)` could not confirm completion: \(Self.safeUserDiagnostic(error.localizedDescription)). "
-                                + "Compaction may still be running in Hermes.",
-                            generation: generation, isError: true)
+                        let reason = (error as NSError).userInfo["HermesReason"] as? String
+                        if let reason, ["session_busy", "revision_conflict", "stale_generation"].contains(reason) {
+                            appendSlashOutput(
+                                "Compaction was refused: \(Self.safeUserDiagnostic(error.localizedDescription))",
+                                generation: generation, isError: true)
+                        } else {
+                            appendSlashOutput(
+                                "`\(key)` could not confirm completion: \(Self.safeUserDiagnostic(error.localizedDescription)). "
+                                    + "Compaction may still be running in Hermes.",
+                                generation: generation, isError: true)
+                        }
                     }
                 case "title" where !command.arg.isEmpty:
                     observedAutomaticTitle = nil

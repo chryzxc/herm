@@ -496,6 +496,9 @@ Shared interface motion includes smoothly updating progress meters and section c
 
 ### Conversations
 
+Manual `/compact` and `/compress` target the current conversation and profile, including a bot's main chat.
+Herm distinguishes confirmed compression, no change, refusal and unconfirmed completion.
+
 Saved conversation images are restored from Hermes history when reopening a session, including images stored within message content. Images in view are prepared first so an image-heavy session can stay responsive while the rest load. Images already shown in a cached preview carry over without duplicating them.
 Emoji reactions on your messages sit on the corner of the message bubble or its image attachments.
 Reopened messages omit Hermes' appended memory recall context and reconcile confirmed sends with saved history.

@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// The two canonical write contracts used by Herm chat. A write is never retried here.
@@ -42,9 +43,48 @@ enum HermesNativeChatAdapter {
         case "session.branch":
             guard let id = params["through_message_id"] as? Int, id > 0 else { throw Invalid.request }
             return Mutation(operation: "branch", payload: ["through_message_id": id])
+        case "session.compress":
+            var payload: [String: Any] = [:]
+            if let value = params["focus_topic"] {
+                guard let focus = value as? String else { throw Invalid.request }
+                if !focus.isEmpty { payload["focus"] = focus }
+            }
+            return Mutation(operation: "compress", payload: payload)
         case "session.delete": return Mutation(operation: "delete", payload: [:])
         default: return nil
         }
+    }
+
+    static func compressionResult(_ value: [String: Any], sessionID: String) throws -> [String: Any] {
+        guard value["session_id"] as? String == sessionID, value["operation"] as? String == "compress" else {
+            throw Invalid.response
+        }
+        var result = value
+        if let status = value["status"] {
+            guard status as? String == "noop" else { throw Invalid.response }
+            guard value["summary"] == nil || value["summary"] is [String: Any] else { throw Invalid.response }
+            let summary = value["summary"] as? [String: Any] ?? [:]
+            let flags = ["aborted", "blocked_by_data_policy", "refused_would_grow"]
+            guard flags.allSatisfy({ key in
+                guard let value = summary[key] else { return true }
+                guard let number = value as? NSNumber else { return false }
+                return CFGetTypeID(number) == CFBooleanGetTypeID()
+            }) else { throw Invalid.response }
+            let refused = flags.contains { summary[$0] as? Bool == true }
+            result["status"] = refused ? "aborted" : "noop"
+            let parts = [summary["headline"] as? String, summary["note"] as? String].compactMap { text in
+                text.flatMap { $0.isEmpty ? nil : $0 }
+            }
+            if !parts.isEmpty { result["message"] = parts.joined(separator: " ") }
+        } else {
+            guard let number = value["revision"] as? NSNumber,
+                CFGetTypeID(number) != CFBooleanGetTypeID(),
+                !["f", "d"].contains(String(cString: number.objCType)),
+                let revision = value["revision"] as? Int, revision >= 0
+            else { throw Invalid.response }
+            result["status"] = "compressed"
+        }
+        return result
     }
 
     static func prepare(_ method: String, params: [String: Any]) throws -> [String: Any] {

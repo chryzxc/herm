@@ -695,14 +695,18 @@ final class HermesGateway: NSObject {
                     "operation": edit.operation, "payload": edit.payload,
                 ]
                 wire["profile"] = profile
-                if ["workspace", "branch"].contains(edit.operation) {
+                if ["workspace", "branch", "compress"].contains(edit.operation) {
                     wire["expected_generation"] = receipt.generation
                 }
                 result = try await send(method: "session.mutate", params: wire).object
-                guard result["session_id"] as? String == key.resourceID,
-                    result["operation"] as? String == edit.operation,
-                    result["revision"] is Int
-                else { throw GatewayError.malformedResponse }
+                if edit.operation == "compress" {
+                    result = try HermesNativeChatAdapter.compressionResult(result, sessionID: key.resourceID)
+                } else {
+                    guard result["session_id"] as? String == key.resourceID,
+                        result["operation"] as? String == edit.operation,
+                        result["revision"] is Int
+                    else { throw GatewayError.malformedResponse }
+                }
                 if edit.operation == "branch" {
                     guard let child = result["branched_session_id"] as? String, !child.isEmpty else {
                         throw GatewayError.malformedResponse
@@ -977,6 +981,7 @@ final class HermesGateway: NSObject {
     static func requestTimeout(for method: String, params: [String: Any] = [:]) -> TimeInterval {
         switch method {
         case HermesFeatureIDs.ID.botRelayDeliver.rawValue, HermesFeatureIDs.ID.sessionCompress.rawValue: return 1500
+        case "session.mutate" where params["operation"] as? String == "compress": return 1500
         case HermesFeatureIDs.ID.pluginsManage.rawValue:
             let action = params["action"] as? String ?? ""
             return ["install", "update", "update_all", "install_desktop"].contains(action) ? 300 : 45
