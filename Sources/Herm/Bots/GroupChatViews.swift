@@ -768,7 +768,7 @@ struct GroupChatView: View {
         get { store.composerDrafts[roomID]?.attachments ?? [] }
         nonmutating set { store.composerDrafts[roomID, default: GroupComposerDraft()].attachments = newValue }
     }
-    @State private var uploadingCount = 0
+    private var uploadingCount: Int { store.composerDrafts[roomID]?.uploadingCount ?? 0 }
     @State private var showingFilePicker = false
     @State private var attachmentPicker: AttachmentPopoverFilePicker = .files
     @State private var previewImage: ChatImagePreview?
@@ -1597,6 +1597,11 @@ struct GroupChatView: View {
                                     store.errorMessage = "This gateway does not support group file attachments."
                                 }
                             },
+                            onPaste: {
+                                GroupChatAttachmentUpload.paste(
+                                    from: .general, supportsAttachments: store.supportsAttachments,
+                                    upload: { upload([$0]) }, report: { store.errorMessage = $0 })
+                            },
                             onFocusChanged: { isEditorFocused = $0 },
                             onCaretMoved: { _, _ in },
                             takePendingCaret: {
@@ -1688,16 +1693,28 @@ struct GroupChatView: View {
     }
 
     private func upload(_ urls: [URL]) {
+        upload(urls.map { .file($0) })
+    }
+
+    private func upload(_ sources: [GroupChatAttachmentUpload.Source]) {
         isEditorFocused = true
-        for url in urls {
-            uploadingCount += 1
+        for source in sources {
+            store.composerDrafts[roomID, default: GroupComposerDraft()].uploadingCount += 1
+            let generation = store.bindingGeneration
             Task {
-                defer { uploadingCount -= 1 }
+                defer {
+                    if generation == store.bindingGeneration {
+                        store.composerDrafts[roomID, default: GroupComposerDraft()].uploadingCount -= 1
+                    }
+                }
                 do {
-                    attachments.append(try await store.uploadAttachment(url, to: roomID))
+                    let attachment = try await store.uploadAttachment(source, to: roomID)
+                    guard generation == store.bindingGeneration else { return }
+                    attachments.append(attachment)
                 } catch {
+                    guard generation == store.bindingGeneration else { return }
                     store.errorMessage =
-                        "Couldn't attach \(url.lastPathComponent): \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
+                        "Couldn't attach \(source.name): \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
                 }
             }
         }

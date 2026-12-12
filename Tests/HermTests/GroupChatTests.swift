@@ -366,14 +366,26 @@ struct GroupChatTests {
         #expect(store.errorMessage == nil)
     }
 
-    @Test func pastedFileUploadsAndSendsWithTheExistingGroupDraft() async throws {
+    @Test(arguments: ["text file URL", "image file URL", "file URL and bitmap", "clipboard PNG", "clipboard TIFF"])
+    func pastedFileUploadsAndSendsWithTheExistingGroupDraft(clipboard: String) async throws {
         _ = NSApplication.shared
         let client = RoomClient()
+        let (pause, release) = AsyncStream<Void>.makeStream()
+        client.uploadPause = pause
+        defer { release.finish() }
         let store = GroupChatStore(defaults: freshDefaults())
         store.bind(to: client)
         await store.refreshRooms()
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("group-\(UUID().uuidString).txt")
-        try Data("pasted".utf8).write(to: url)
+        let png = try #require(
+            Data(
+                base64Encoded:
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="))
+        let isImage = clipboard != "text file URL"
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("group-\(UUID().uuidString).\(isImage ? "png" : "txt")")
+        if !clipboard.hasPrefix("clipboard") {
+            try (isImage ? png : Data("pasted".utf8)).write(to: url)
+        }
         defer { try? FileManager.default.removeItem(at: url) }
         let view = GroupChatView(
             store: store, botMode: BotModeModel(), roomID: "r", toolbar: { title, _ in title }, onDisbanded: {}
@@ -396,24 +408,142 @@ struct GroupChatTests {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         defer { pasteboard.clearContents() }
-        #expect(pasteboard.writeObjects([url as NSURL]))
+        if clipboard.hasPrefix("clipboard") {
+            let data = clipboard == "clipboard TIFF" ? try #require(NSImage(data: png)?.tiffRepresentation) : png
+            #expect(pasteboard.setData(data, forType: clipboard == "clipboard TIFF" ? .tiff : .png))
+            #expect(AttachmentPopoverFileSelection.fileURLs(from: pasteboard).isEmpty)
+        } else if clipboard == "file URL and bitmap" {
+            let item = NSPasteboardItem()
+            #expect(item.setString(url.absoluteString, forType: .fileURL))
+            #expect(item.setData(png, forType: .png))
+            #expect(pasteboard.writeObjects([item]))
+        } else {
+            #expect(pasteboard.writeObjects([url as NSURL]))
+        }
         let pasteItem = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "")
         #expect(editor.validateUserInterfaceItem(pasteItem))
+        let otherHost = NSHostingView(rootView: view)
+        let otherWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 500),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        otherWindow.contentView = otherHost
+        otherWindow.orderFrontRegardless()
+        defer { otherWindow.orderOut(nil) }
+        otherHost.layoutSubtreeIfNeeded()
+        let otherEditor = try #require(findEditor(otherHost))
+        let submitFromOther = try #require(otherEditor.onSubmit)
         editor.paste(nil)
+        submitFromOther()
+        #expect(store.composerDrafts["r"]?.uploadingCount == 1)
+        #expect(store.composerDrafts["r"]?.text == "Keep draft")
+        await Task.yield()
+        #expect(client.sendCount == 0)
+        for _ in 0..<200 where client.uploaded == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(store.composerDrafts["r"]?.uploadingCount == 1)
+        submitFromOther()
+        await Task.yield()
+        #expect(client.sendCount == 0)
+        release.yield(())
         for _ in 0..<200 where store.composerDrafts["r"]?.attachments.first == nil {
             try await Task.sleep(for: .milliseconds(10))
         }
         let attachment = try #require(store.composerDrafts["r"]?.attachments.first)
         #expect(editor.string == "Keep draft")
-        #expect(client.uploaded?["name"] as? String == url.lastPathComponent)
+        let name = try #require(client.uploaded?["name"] as? String)
+        if clipboard.hasPrefix("clipboard") {
+            #expect(name.hasSuffix(".png"))
+        } else {
+            #expect(name == url.lastPathComponent)
+        }
+        #expect(client.uploaded?["kind"] as? String == (isImage ? "image" : "file"))
+        if isImage { #expect(client.uploaded?["mime"] as? String == "image/png") }
+        let encoded = try #require(client.uploaded?["data_base64"] as? String)
+        let uploadedData = try #require(Data(base64Encoded: encoded))
+        if clipboard == "clipboard TIFF" {
+            #expect(uploadedData.starts(with: png.prefix(8)))
+            #expect(NSImage(data: uploadedData) != nil)
+        } else {
+            #expect(uploadedData == (isImage ? png : Data("pasted".utf8)))
+        }
+        #expect(store.composerDrafts["r"]?.attachments.count == 1)
         #expect(client.uploaded?["room_id"] as? String == "r")
-        editor.onSubmit?()
+        submitFromOther()
         for _ in 0..<200 where client.sent == nil { try await Task.sleep(for: .milliseconds(10)) }
         let payload = try #require(client.sent?["payload"] as? [String: Any])
+        #expect(client.sendCount == 1)
         #expect(payload["text"] as? String == "Keep draft")
         let manifest = try #require((payload["attachments"] as? [[String: Any]])?.first)
         #expect(manifest["attachment_id"] as? String == attachment.id)
-        #expect(manifest["name"] as? String == url.lastPathComponent)
+        #expect(manifest["name"] as? String == name)
+    }
+
+    @Test(arguments: ["bad PNG", "unsupported", "refused", "text", "text and bitmap", "text and bitmap single"])
+    func groupImagePasteFailureKeepsDraftOrTextRemainsNative(scenario: String) async throws {
+        _ = NSApplication.shared
+        let client = RoomClient()
+        client.supportsAttachments = scenario != "unsupported"
+        if scenario == "refused" { client.failingMethod = "groups.attachment.upload" }
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        await store.refreshRooms()
+        let existing = GroupRoomAttachment(
+            id: "existing", kind: "file", name: "existing.txt", mime: "text/plain", size: 1)
+        store.composerDrafts["r", default: GroupComposerDraft()].attachments = [existing]
+        let view = GroupChatView(
+            store: store, botMode: BotModeModel(), roomID: "r", toolbar: { title, _ in title }, onDisbanded: {}
+        ).environment(\.dockHostVisible, false).frame(width: 420, height: 500)
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 500),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+        func findEditor(_ view: NSView) -> ComposerInputTextView? {
+            if let editor = view as? ComposerInputTextView { return editor }
+            return view.subviews.lazy.compactMap(findEditor).first
+        }
+        let editor = try #require(findEditor(host))
+        window.makeFirstResponder(editor)
+        editor.insertText("Keep draft", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        defer { pasteboard.clearContents() }
+        let item = NSPasteboardItem()
+        let text = scenario == "text and bitmap single" ? "hello" : "hello world"
+        if scenario.hasPrefix("text") { #expect(item.setString(text, forType: .string)) }
+        if scenario != "text" {
+            let png = try #require(
+                Data(
+                    base64Encoded:
+                        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="))
+            #expect(item.setData(scenario == "bad PNG" ? Data("bad".utf8) : png, forType: .png))
+        }
+        #expect(pasteboard.writeObjects([item]))
+        editor.paste(nil)
+        if scenario.hasPrefix("text") {
+            #expect(editor.string == "Keep draft" + text)
+            #expect(store.errorMessage == nil)
+        } else {
+            for _ in 0..<200 where store.errorMessage == nil { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(editor.string == "Keep draft")
+            let error = try #require(store.errorMessage)
+            switch scenario {
+            case "bad PNG": #expect(error.contains("could not be read"))
+            case "unsupported": #expect(error.contains("does not support"))
+            default: #expect(error.contains("refused"))
+            }
+        }
+        #expect(client.uploaded == nil)
+        #expect(client.uploadAttempts == (scenario == "refused" ? 1 : 0))
+        #expect(store.composerDrafts["r"]?.attachments == [existing])
+        #expect(store.composerDrafts["r"]?.uploadingCount == 0)
+        if scenario == "refused" {
+            editor.onSubmit?()
+            for _ in 0..<200 where client.sent == nil { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(client.sent != nil)
+        }
     }
 
     @Test func pastingAFileWithoutGatewaySupportKeepsDraftAndReportsError() async throws {
@@ -929,6 +1059,7 @@ private final class RoomClient: HermesRPCClientProtocol {
     var failSendAfterPause = false
     var sendPause: AsyncStream<Void>?
     var sendStarted: AsyncStream<Void>.Continuation?
+    var uploadPause: AsyncStream<Void>?
     var renamePause: AsyncStream<Void>?
     var renameStarted: AsyncStream<Void>.Continuation?
     var sendCount = 0
@@ -951,6 +1082,7 @@ private final class RoomClient: HermesRPCClientProtocol {
     private(set) var sinceSeqs: [Int] = []
     private(set) var sent: [String: Any]?
     private(set) var uploaded: [String: Any]?
+    private(set) var uploadAttempts = 0
     private(set) var invited: [String: Any]?
     private(set) var registered: [String: Any]?
     private(set) var downloads = 0
@@ -959,6 +1091,7 @@ private final class RoomClient: HermesRPCClientProtocol {
     func close() {}
 
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
+        if method == "groups.attachment.upload" { uploadAttempts += 1 }
         if method == failingMethod { throw HermesGateway.GatewayError.httpRefused(500, "refused") }
         switch method {
         case "session.list":
@@ -977,6 +1110,9 @@ private final class RoomClient: HermesRPCClientProtocol {
             ]
         case "groups.attachment.upload":
             uploaded = params
+            if let uploadPause {
+                for await _ in uploadPause { break }
+            }
             return [
                 "attachment_id": "att-1", "kind": params["kind"] ?? "", "name": params["name"] ?? "",
                 "mime": params["mime"] ?? "", "size": 5,

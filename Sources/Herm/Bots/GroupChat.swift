@@ -393,6 +393,7 @@ struct GroupComposerDraft {
     var textRevision = UUID()
     var quote: ReplyQuote?
     var attachments: [GroupRoomAttachment] = []
+    var uploadingCount = 0
     var submitting = false
 }
 
@@ -713,22 +714,24 @@ final class GroupChatStore: ObservableObject {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let data = try Data(contentsOf: url)
-        guard data.count <= Self.maxAttachmentBytes else {
-            throw NSError(
-                domain: "Herm.GroupChat", code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "\(url.lastPathComponent) is larger than 15 MB."])
-        }
         let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        let result = try await client.request(
-            HermesFeatureIDs.ID.groupsAttachmentUpload.rawValue,
-            params: [
-                "room_id": roomID, "upload_id": UUID().uuidString.lowercased(),
-                "kind": GroupRoomAttachment.kind(forMIME: mime), "name": url.lastPathComponent, "mime": mime,
-                "data_base64": data.base64EncodedString(),
-            ])
-        guard let attachment = GroupRoomAttachment(result) else { throw CocoaError(.fileReadCorruptFile) }
+        let attachment = try await GroupChatAttachmentUpload.request(
+            data: data, name: url.lastPathComponent, mime: mime, roomID: roomID, client: client)
         if generation == bindingGeneration { localAttachmentURLs[roomID + ":" + attachment.id] = url }
         return attachment
+    }
+
+    func uploadAttachment(_ source: GroupChatAttachmentUpload.Source, to roomID: String) async throws
+        -> GroupRoomAttachment
+    {
+        switch source {
+        case .file(let url):
+            return try await uploadAttachment(url, to: roomID)
+        case .clipboardPNG(let data):
+            guard let client else { throw CocoaError(.featureUnsupported) }
+            return try await GroupChatAttachmentUpload.request(
+                data: data, name: source.name, mime: "image/png", roomID: roomID, client: client)
+        }
     }
 
     func loadImages(_ files: [GroupRoomAttachment], event eventID: String, in roomID: String, generation: Int) async {
