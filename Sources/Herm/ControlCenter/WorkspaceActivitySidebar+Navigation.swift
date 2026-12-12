@@ -307,6 +307,8 @@ extension WorkspaceActivitySidebar {
     var activityContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             pageHeader
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("activity-page-header")
             switch activityTab {
             case .work:
                 WorkActivityView(
