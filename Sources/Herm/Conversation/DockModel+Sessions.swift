@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 import UserNotifications
 
 extension DockModel {
+    enum ProjectLinkError: Error, Equatable { case recordingActive }
+
     func toggleSessions() {
         isShowingSessions.toggle()
         if isShowingSessions { loadSessions() }
@@ -751,7 +753,7 @@ extension DockModel {
     }
 
     func resumeSession(_ session: HermesSession, profileID: String? = nil, isBotChatOpen: Bool = false) {
-        if focusDetachedSession?(session.id) == true { return }
+        if focusDetachedSession?(session.id, profileID ?? session.profileID ?? profileScopeID) == true { return }
         if focusProjectedSession?(session, profileID ?? session.profileID ?? profileScopeID) == true { return }
         if isBotChatOpen, canKeepSelectedBotChat(session.id, profileID: profileID) { return }
         restoreGeneration &+= 1
@@ -1754,6 +1756,36 @@ extension DockModel {
             sessionProjectionState = .failed(safeMessage: "Hermes could not start a new session. Try again.")
             DebugLog.write(
                 "model: project chat creation failed: \(Self.safeUserDiagnostic(error.localizedDescription))")
+        }
+    }
+
+    func startNewChat(
+        in projectPath: String, prefill: String, isCurrent: @escaping () -> Bool
+    ) async throws -> (id: String, generation: Int) {
+        guard isCurrent() else { throw CancellationError() }
+        guard voiceRecorderSessionID == nil, !voiceState.isNativeConversationActive else {
+            throw ProjectLinkError.recordingActive
+        }
+        newChat(projectPath: projectPath)
+        let generation = sessionResumeGeneration
+        let key = composerDraftKey
+        let valid = { isCurrent() && self.sessionResumeGeneration == generation }
+        sessionProjectionState = .loading
+        do {
+            guard valid(), sessionID == nil else { throw CancellationError() }
+            try await sessionRPCClient.connect()
+            guard valid(), sessionID == nil else { throw CancellationError() }
+            let id = try await createAuthorizedSession(
+                source: HermesFeatureIDs.sessionSource, linkPrefill: (prefill, valid))
+            guard valid(), sessionID == id, navigationSessionID != nil else { throw CancellationError() }
+            return (id, generation)
+        } catch {
+            if sessionResumeGeneration == generation, composerDraftKey == key {
+                sessionProjectionState =
+                    valid() ? .failed(safeMessage: "Hermes could not start a new session. Try again.") : .empty
+            }
+            guard valid() else { throw CancellationError() }
+            throw error
         }
     }
 

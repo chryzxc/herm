@@ -125,7 +125,10 @@ extension DockModel {
     /// requested. Keeping this transition centralized prevents commands such
     /// as send, control prompts, and voice startup from silently creating chats
     /// after startup restoration or a failed resume.
-    func createAuthorizedSession(source: String) async throws -> String {
+    func createAuthorizedSession(
+        source: String, linkPrefill: (prompt: String, isCurrent: () -> Bool)? = nil
+    ) async throws -> String {
+        guard linkPrefill?.isCurrent() != false else { throw CancellationError() }
         if let sessionID {
             return try await confirmPendingWorktree(sessionID: sessionID)
         }
@@ -179,9 +182,12 @@ extension DockModel {
         {
             createParams["reasoning_effort"] = draftReasoningVariant.rawValue
         }
+        guard linkPrefill?.isCurrent() != false else { throw CancellationError() }
         let result = try await sessionRPCClient.request(
             HermesFeatureIDs.ID.sessionCreate.rawValue, params: createParams)
-        guard sessionResumeGeneration == generation else { throw CancellationError() }
+        guard sessionResumeGeneration == generation, linkPrefill?.isCurrent() != false else {
+            throw CancellationError()
+        }
         guard let createdSessionID = result["session_id"] as? String,
             !createdSessionID.isEmpty
         else {
@@ -191,6 +197,15 @@ extension DockModel {
             returnedProfile != creatingProfile
         {
             throw HermesGateway.GatewayError.malformedResponse
+        }
+        if linkPrefill != nil {
+            let destination = SessionComposerDraft.Key(
+                profileID: Self.normalizedProfileID(creatingProfile),
+                sessionID: Self.stableSessionID(from: result) ?? createdSessionID)
+            guard composerDrafts[destination] == nil else { throw HermesGateway.GatewayError.malformedResponse }
+            let scratch = composerDraftKey
+            let savedScratch = takeComposerDraft()
+            composerDrafts[scratch] = savedScratch
         }
         if let newSessionProjectPath, !newSessionProjectPath.isEmpty {
             createdSessionProjectPaths[createdSessionID] = newSessionProjectPath
@@ -216,6 +231,10 @@ extension DockModel {
         }
         newSessionProjectWasPicked = false
         newSessionProjectPath = nil
+        if let linkPrefill {
+            restoreComposerDraft(for: composerDraftKey)
+            stageDraft(linkPrefill.prompt)
+        }
         refreshSessionModelOptions()
         refreshSessionReasoningVariant()
         refreshSessionFast()

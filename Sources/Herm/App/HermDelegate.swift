@@ -104,8 +104,19 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     private var startup: Task<Void, Never>?
     private var ready = false
     private var launchActions: [() -> Void] = []
+    private(set) var deepLinkVisit: UUID?
     private func whenReady(_ action: @escaping () -> Void) {
         if ready { action() } else { launchActions.append(action) }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let result = urls.reversed().map(HermDeepLink.parse).first(where: { $0 != .ignored }) else { return }
+        let visit = UUID()
+        deepLinkVisit = visit
+        whenReady { [weak self] in
+            guard let self, self.deepLinkVisit == visit else { return }
+            self.dockWindow?.showDeepLink(result, visit: visit)
+        }
     }
 
     private func showGatewayPage(_ id: String, page: ControlTab) {
@@ -205,7 +216,9 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             }
             model.requestComposerFocus()
         }
-        model.focusDetachedSession = { [weak store] in store?.focus(sessionID: $0) ?? false }
+        model.focusDetachedSession = { [weak store] id, profile in
+            store?.focus(QuickDestination(profileID: profile, sessionID: id, title: "")) ?? false
+        }
         store.columnSessionIDs = { [weak panes] in panes?.projectedSessionIDs ?? [] }
         store.removeFromColumn = { [weak panes] in panes?.closeSession($0) }
         model.$sessions

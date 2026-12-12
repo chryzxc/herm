@@ -108,6 +108,27 @@ final class HermesCLIAdapter {
         return try await kanbanList(forBoardSlugs: slugs, filter: filter, background: background)
     }
 
+    func kanbanLinkTask(id: String) async throws -> KanbanTaskSummary? {
+        let inventory = try await rpc.fetchHTTP("/api/plugins/kanban/boards")
+        let slugs = try HermesKanbanLinkInventory.boardSlugs(inventory, includeArchived: false)
+        var matches: [[String: Any]] = []
+        for slug in slugs {
+            let path = try Self.kanbanBoardPath(slug) + "&include_archived=false"
+            let response = try await rpc.fetchHTTP(path)
+            matches += try HermesKanbanLinkInventory.rows(response, boardSlug: slug).filter {
+                $0["id"] as? String == id
+            }
+        }
+        guard matches.count <= 1 else { throw HermesKanbanLinkInventory.Ambiguous() }
+        guard let row = matches.first else { return nil }
+        guard let board = row["board_slug"] as? String,
+            let title = (row["title"] as? String) ?? (row["t"] as? String),
+            !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            let task = ControlCenterModel.parseKanbanTaskSummary(row, boardSlug: board)
+        else { throw HermesKanbanLinkInventory.Invalid() }
+        return task
+    }
+
     /// The workspace and session Activity share one indexed read of the archive.
     func sessionKanbanInventory(background: Bool) async throws -> SessionKanbanInventory {
         if background, let read = sessionKanbanRead,

@@ -329,17 +329,21 @@ extension DockPopover {
 
     private func startNewConversation(prepare: @escaping (DockModel) -> Void) {
         leaveIntegrations {
-            gatewayPageSelection = nil
-            pendingIssueChatInsets = false
-            issueChatInsetSessionID = nil
-            sessionNavNavigation.beginNewConversation()
-            fullscreenSurface = .conversation
-            inspectorScope = .session
-            sessionPanes.focusWorkspaceConversation()
+            prepareWorkspaceNewConversation()
             workspaceModel.newChat()
             prepare(workspaceModel)
             workspaceModel.requestComposerFocus()
         }
+    }
+
+    func prepareWorkspaceNewConversation() {
+        gatewayPageSelection = nil
+        pendingIssueChatInsets = false
+        issueChatInsetSessionID = nil
+        sessionNavNavigation.beginNewConversation()
+        fullscreenSurface = .conversation
+        inspectorScope = .session
+        sessionPanes.focusWorkspaceConversation()
     }
 
     var gatewayChatWorkspace: SecondaryGatewayWorkspace? {
@@ -786,6 +790,7 @@ extension DockPopover {
             if fullscreenSurface == .chatGrid {
                 SessionDashboard(
                     model: workspaceModel, bots: botMode, control: controlCenter, store: workspaceStore,
+                    attentionVisit: panelPresentation.deepLinkAttentionVisit,
                     onNewConversation: {
                         sessionNavNavigation.beginNewConversation()
                         inspectorScope = .session

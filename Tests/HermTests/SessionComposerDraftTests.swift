@@ -14,8 +14,10 @@ private final class ComposerDraftRPCClient: HermesRPCClientProtocol {
     var worktreeDirectory: String?
     var requestParameters: [(String, [String: Any])] = []
     var onDelete: (() -> Void)?
+    var onConnect: (() async -> Void)?
+    var onCreate: (() async -> Void)?
 
-    func connect() async throws {}
+    func connect() async throws { await onConnect?() }
     func close() {}
 
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
@@ -33,10 +35,34 @@ private final class ComposerDraftRPCClient: HermesRPCClientProtocol {
             ]
         }
         if method == "session.create" {
+            await onCreate?()
             return ["session_id": "created", "session_key": "stored-created"]
         }
         if method == "session.delete" { onDelete?() }
         return ["status": "streaming"]
+    }
+}
+
+@MainActor
+private final class ProjectLinkTestGate {
+    private var entered = false
+    private var arrival: CheckedContinuation<Void, Never>?
+    private var release: CheckedContinuation<Void, Never>?
+
+    func pause() async {
+        entered = true
+        arrival?.resume()
+        arrival = nil
+        await withCheckedContinuation { release = $0 }
+    }
+
+    func wait() async {
+        if !entered { await withCheckedContinuation { arrival = $0 } }
+    }
+
+    func open() {
+        release?.resume()
+        release = nil
     }
 }
 
@@ -481,6 +507,70 @@ struct SessionComposerDraftTests {
         #expect(model.draft == "New project draft")
         model.newChat(projectPath: "/tmp/project-a")
         #expect(model.draft.isEmpty)
+    }
+
+    @Test func projectLinkPrefillFollowsCreatedSessionAndPreservesScratch() async throws {
+        let rpc = ComposerDraftRPCClient()
+        let model = model(rpc)
+        defer { model.shutdown() }
+        model.setProfileScope("fixture")
+        model.newChat(projectPath: "/tmp/project-a")
+        model.draft = "scratch"
+        let result = try await model.startNewChat(in: "/tmp/project-a", prefill: "  Review A+B  ", isCurrent: { true })
+        #expect(result.id == "created")
+        #expect(model.navigationSessionID == "stored-created")
+        #expect(model.draft == "  Review A+B  ")
+        #expect(!rpc.requests.contains("prompt.submit"))
+        let creates = rpc.requestParameters.filter { $0.0 == "session.create" }
+        #expect(creates.count == 1)
+        #expect(creates.first?.1["cwd"] as? String == "/tmp/project-a")
+        #expect(creates.first?.1["profile"] as? String == "fixture")
+        #expect(creates.first?.1["prompt"] == nil)
+        model.newChat(projectPath: "/tmp/project-a")
+        #expect(model.draft == "scratch")
+        #expect(await model.resumeSession(session("stored-created", profile: "fixture"), reportFailure: true))
+        #expect(model.draft == "  Review A+B  ")
+    }
+
+    @Test func projectLinkDoesNotStopRecording() async throws {
+        let rpc = ComposerDraftRPCClient()
+        let model = model(rpc)
+        defer { model.shutdown() }
+        model.voiceRecorderSessionID = "recording"
+        await #expect(throws: DockModel.ProjectLinkError.recordingActive) {
+            try await model.startNewChat(in: "/tmp/project-a", prefill: "new", isCurrent: { true })
+        }
+        #expect(model.voiceRecorderSessionID == "recording")
+        #expect(!rpc.requests.contains("session.create"))
+        #expect(!rpc.requests.contains("voice.record"))
+        model.voiceRecorderSessionID = nil
+        model.voiceState = .listening
+        await #expect(throws: DockModel.ProjectLinkError.recordingActive) {
+            try await model.startNewChat(in: "/tmp/project-a", prefill: "new", isCurrent: { true })
+        }
+        #expect(model.voiceState == .listening)
+        #expect(!rpc.requests.contains("session.create"))
+    }
+
+    @Test func projectLinkSupersededCreationDoesNotStageOrFocus() async throws {
+        for duringCreate in [false, true] {
+            let rpc = ComposerDraftRPCClient()
+            let gate = ProjectLinkTestGate()
+            if duringCreate { rpc.onCreate = { await gate.pause() } } else { rpc.onConnect = { await gate.pause() } }
+            let model = model(rpc)
+            var current = true
+            let task = Task {
+                try await model.startNewChat(in: "/tmp/project-a", prefill: "new", isCurrent: { current })
+            }
+            await gate.wait()
+            current = false
+            gate.open()
+            await #expect(throws: CancellationError.self) { try await task.value }
+            #expect(rpc.requests.filter { $0 == "session.create" }.count == (duringCreate ? 1 : 0))
+            #expect(model.sessionID == nil)
+            #expect(model.draft != "new")
+            model.shutdown()
+        }
     }
 
     @Test func consumedDraftsDoNotReappearAfterSendingQueueingOrClearing() async throws {

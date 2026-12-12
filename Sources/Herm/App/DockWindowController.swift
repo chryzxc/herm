@@ -65,6 +65,11 @@ final class DockWindowController: NSObject, NSWindowDelegate {
         presentation.needsYouVisit = UUID()
     }
 
+    func showDeepLink(_ result: HermDeepLink.ParseResult, visit: UUID) {
+        open()
+        presentation.deepLinkRequest = .init(result: result, visit: visit)
+    }
+
     func showKanban(_ task: KanbanTaskSummary) {
         controlCenter.revealKanbanTask(task)
         open()

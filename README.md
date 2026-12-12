@@ -496,6 +496,15 @@ Shared interface motion includes smoothly updating progress meters and section c
 
 ### Conversations
 
+Herm accepts external links for exact IDs in the current workspace and profile:
+`herm://session/<id>`, `herm://new?project=<id>&prompt=<text>`,
+`herm://kanban/<task-id>`, and `herm://approvals`. A project link requires an
+available local project folder. Encode each value separately: for example,
+`herm://new?project=p_demo&prompt=Review%20A%2BB%20%26%20notes` uses `%20` for
+spaces, `%2B` for plus, and `%26` for ampersand. The new chat opens with an
+editable draft; review and send it manually. Approvals opens Chats Needs you;
+each approval requires your action.
+
 Saved conversation images are restored from Hermes history when reopening a session, including images stored within message content. Images in view are prepared first so an image-heavy session can stay responsive while the rest load. Images already shown in a cached preview carry over without duplicating them.
 Emoji reactions on your messages sit on the corner of the message bubble or its image attachments.
 Reopened messages omit Hermes' appended memory recall context and reconcile confirmed sends with saved history.
