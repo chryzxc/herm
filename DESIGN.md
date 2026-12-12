@@ -5873,6 +5873,7 @@ the top Activity tab rather than a duplicate link inside Work.
 
 A summary card sits below the Activity calendar in the left scrolling column on
 wide windows, and before the detail sections in the narrow scrolling pane.
+The wide calendar column scrolls within its viewport below the Activity header.
 The wide calendar column retains 16pt of bottom content padding so the summary
 card clears the viewport edge when scrolled to the end. It
 summarizes the selected Day, Week, or Month using Apple's on-device model, with
