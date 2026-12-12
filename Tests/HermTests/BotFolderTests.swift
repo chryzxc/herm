@@ -1,3 +1,4 @@
+import CoreTransferable
 import XCTest
 
 @testable import Herm
@@ -101,6 +102,54 @@ final class BotFolderTests: XCTestCase {
         XCTAssertEqual(BotChatsOrdering.itemID(for: SessionPaneDrag(room: room), bots: bots), "room:team")
         let drag = try XCTUnwrap(SessionPaneDrag(bot: bots[0]))
         XCTAssertEqual(BotChatsOrdering.itemID(for: drag, bots: bots), "bot:a")
+    }
+
+    func testScopedGroupDragFilesRoomInSelectedFolder() async throws {
+        let room = GroupRoom(id: "team", name: "Team", members: [], updatedAt: .distantPast)
+        let item = BotChatsItem.room(room, .distantPast)
+        let store = BotFolderStore(defaults: defaults)
+        let target = store.create(name: "Work")
+        let payload = BotRoomFolderDrag(room: room, gatewayID: "gateway-a")
+        let provider = NSItemProvider()
+        provider.register(payload)
+        let drag = try await withCheckedThrowingContinuation { continuation in
+            provider.loadTransferable(type: BotFolderRowDrop.self) { result in
+                continuation.resume(with: result)
+            }
+        }
+        XCTAssertNil(drag.move(in: store, to: target, gatewayID: "gateway-b", bots: []))
+        XCTAssertNil(store.folderID(containing: item.id))
+        XCTAssertEqual(drag.move(in: store, to: target, gatewayID: "gateway-a", bots: []), item.id)
+        XCTAssertNil(drag.move(in: store, to: target, gatewayID: "gateway-a", bots: []))
+
+        let sections = BotChatsOrdering.sections(
+            [item], folders: store.folders, botSections: store.botSections, isSearching: false)
+        XCTAssertEqual(sections.folders.first { $0.id == target }?.items.map(\.id), [item.id])
+        XCTAssertTrue(sections.loose.isEmpty)
+        XCTAssertEqual(drag.move(in: store, to: nil, gatewayID: "gateway-a", bots: []), item.id)
+        let unfiled = BotChatsOrdering.sections(
+            [item], folders: store.folders, botSections: store.botSections, isSearching: false)
+        XCTAssertTrue(unfiled.folders.first { $0.id == target }?.items.isEmpty == true)
+        XCTAssertEqual(unfiled.loose.map(\.id), [item.id])
+
+        XCTAssertFalse(provider.hasItemConformingToTypeIdentifier(SessionPaneDrag.pasteboardType.rawValue))
+        let localProvider = NSItemProvider()
+        localProvider.register(BotRoomFolderDrag(room: room, gatewayID: nil))
+        let local = try await withCheckedThrowingContinuation { continuation in
+            localProvider.loadTransferable(type: SessionPaneDrag.self) { result in
+                continuation.resume(with: result)
+            }
+        }
+        XCTAssertEqual(local.destination.groupRoomID, room.id)
+        let bot = bot("a", activeAt: 10)
+        let botProvider = NSItemProvider()
+        botProvider.register(try XCTUnwrap(SessionPaneDrag(bot: bot, gatewayID: "gateway-a")))
+        let botDrag = try await withCheckedThrowingContinuation { continuation in
+            botProvider.loadTransferable(type: BotFolderRowDrop.self) { result in
+                continuation.resume(with: result)
+            }
+        }
+        XCTAssertEqual(botDrag.move(in: store, to: target, gatewayID: "gateway-a", bots: [bot]), "bot:a")
     }
 
     func testProfileSlug() {
