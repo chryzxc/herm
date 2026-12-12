@@ -25,6 +25,8 @@ In-chat approvals, questions, and input requests keep their actions compact; err
 
 When Hermes supplies edit previews, completed replies show a changes card with expandable file diffs. These previews can omit files or lines and are not a complete working-tree diff.
 
+Herm cannot attach to an agent's existing SSH terminal and declines agent requests to reveal it. Enter passwords only at a trusted terminal prompt, not in chat.
+
 While browsing chat history, prepared messages appear in order as they become ready, keeping the current reading position stable.
 Split and detached chats share one main-thread budget for preparing Markdown history.
 

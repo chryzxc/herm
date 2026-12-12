@@ -1367,7 +1367,7 @@ extension DockModel {
             guard params["herm_trace_replayed"] as? Bool != true,
                 let section = SessionInspector.Section(agentTab: payload["pane"] as? String ?? "")
             else { break }
-            revealInspector(section)
+            revealInspector(section, agentRequest: true)
         case "notification.show":
             let level = payload["level"] as? String
             let event = SystemEvent(
@@ -1944,12 +1944,13 @@ extension DockModel {
                     SessionSimulatorLaunchStore.shared.present(
                         receipt, session: WorkspaceIdentity.session(self), callID: id)
                 }
-                if secondaryGatewaySettings == nil, activeToolCalls[index].name == "herm_inspector",
+                if activeToolCalls[index].name == "herm_inspector",
                     !activeToolCalls[index].isComplete,
                     params["herm_trace_replayed"] as? Bool != true, eventSessionID == currentSessionID,
-                    payload["is_error"] as? Bool != true, let section = SessionInspector.Section.receipt(result)
+                    payload["is_error"] as? Bool != true, let section = SessionInspector.Section.receipt(result),
+                    secondaryGatewaySettings == nil || (gatewaySettings.mode == .ssh && section == .terminal)
                 {
-                    revealInspector(section)
+                    revealInspector(section, agentRequest: true)
                 }
                 let wasDelegation = Self.isDelegationTool(activeToolCalls[index].name)
                 if wasDelegation, let args = payload["args"] as? [String: Any] {
