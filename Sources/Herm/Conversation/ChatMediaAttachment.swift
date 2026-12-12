@@ -178,11 +178,19 @@ struct ChatMediaAttachmentCard: View {
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
 
     private var url: URL? { ArtifactOpener.url(path) }
-    private var name: String { url?.lastPathComponent ?? path }
+    private var name: String { url?.scheme == "data" ? "Image" : (url?.lastPathComponent ?? path) }
     private var isLocal: Bool { url?.isFileURL == true }
     private var exists: Bool { !isLocal || url.map { FileManager.default.fileExists(atPath: $0.path) } == true }
 
     private var isImage: Bool { ArtifactService.kind(for: path) == .image }
+
+    static func openAttachment(_ path: String, workspace: String?, tabs: SessionMessageTabs = .shared) {
+        if let url = ArtifactOpener.url(path), let workspace, FilePreviewKind(url: url) != nil {
+            tabs.open(.file(url), in: workspace)
+        } else {
+            ArtifactOpener.open(path)
+        }
+    }
 
     var body: some View {
         if !sharesMacFiles, isLocal {
@@ -220,12 +228,15 @@ struct ChatMediaAttachmentCard: View {
     private func imagePreview(_ url: URL) -> some View {
         let shape = RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
         if url.isFileURL || url.scheme == "data" {
-            AttachmentThumbnailView(url: url)
-                .frame(maxWidth: 420, maxHeight: 420, alignment: .topLeading)
-                .clipShape(shape)
-                .dockTapAction { ArtifactOpener.open(path) }
+            Button(action: { Self.openAttachment(path, workspace: previewWorkspace) }) {
+                AttachmentThumbnailView(url: url)
+                    .frame(maxWidth: 420, maxHeight: 420, alignment: .topLeading)
+                    .clipShape(shape)
+            }
+            .buttonStyle(.dockHover)
+            .accessibilityLabel("Open image \(name)")
         } else if RichResourcePolicy.url(url.absoluteString, image: true) == url {
-            RichGalleryImage(url: url, title: name)
+            RichGalleryImage(url: url, title: name, open: { Self.openAttachment(path, workspace: previewWorkspace) })
                 .frame(maxWidth: 420, alignment: .leading)
                 .clipShape(shape)
                 .id(url)
@@ -268,14 +279,8 @@ struct ChatMediaAttachmentCard: View {
                     }
                     .disabled(!exists)
                 }
-                cardButton("Open", icon: nil) {
-                    if let url, let previewWorkspace, FilePreviewKind(url: url) != nil {
-                        SessionMessageTabs.shared.open(.file(url), in: previewWorkspace)
-                    } else {
-                        ArtifactOpener.open(path)
-                    }
-                }
-                .disabled(!exists)
+                cardButton("Open", icon: nil) { Self.openAttachment(path, workspace: previewWorkspace) }
+                    .disabled(!exists)
                 if let changes {
                     cardButton("Open diff", icon: .gitBranch) {
                         FilePreviewCenter.shared.openDiff(changes)

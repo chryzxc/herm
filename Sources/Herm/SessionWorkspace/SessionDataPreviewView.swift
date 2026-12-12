@@ -18,7 +18,7 @@ struct SessionDataPreviewView: View {
             if case .message(let message) = content {
                 SessionMessageTabView(message: message, model: model)
             } else if case .file(let url) = content {
-                if !model.sharesMacWorkspace {
+                if url.isFileURL && !model.sharesMacWorkspace {
                     GatewayFilePreviewView(
                         client: model.controlRPCClient, path: url.path, profileID: model.sessionProfileID
                     )

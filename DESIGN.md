@@ -4314,6 +4314,10 @@ Stored transcript images retain their place above the message while a thumbnail
 loads. Open image preview fetches a larger representation on demand. A missing
 source stays in the same attachment slot and is labeled unavailable.
 
+Local image attachments open the same session inspector file tab from the image
+and its Open action. The image viewer offers keyboard-accessible zoom controls
+and scrolls in both directions when enlarged.
+
 `ProviderLabel` pairs the name with its shared provider mark immediately on the
 left. It supplies the same unboxed mark to compact transcript metadata, menus,
 settings, and usage. Each named provider gets its own mark in a multi-provider
