@@ -35,7 +35,9 @@ enum ChatMediaSegment: Equatable {
             if !chunk.isEmpty { segments.append(.markdown(chunk)) }
             buffer.removeAll()
         }
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        for line in text.replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+        {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if let open = fence {
                 buffer.append(line)
