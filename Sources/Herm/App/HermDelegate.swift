@@ -145,6 +145,78 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     /// The running delegate, for App Intents, which have no other route to the models.
     static private(set) weak var current: HermDelegate?
 
+    func createIntentKanbanTask(title: String, body: String, board: String?) async -> Bool {
+        guard ready else { return false }
+        return await controlCenter.createKanbanTask(title: title, body: body, boardSlug: board, attributeToCurrentSession: false)
+    }
+
+    func intentProjects() async throws -> [HermProjectEntity] {
+        guard ready, model.isHermesConnected, let rpc = controlCenter.rpc else { throw HermIntentError.unavailable }
+        do {
+            let profile = model.sessionProfileID
+            let payload = try await rpc.projectsTree(profileID: profile)
+            guard payload["projects"] is [[String: Any]] else { throw HermIntentError.unavailable }
+            return try ControlCenterModel.parseProjects(payload).filter(\.isRenderableProject).map {
+                HermProjectEntity(id: try intentScopedID(profile: profile, id: $0.id), name: $0.name)
+            }
+        } catch { throw HermIntentError.unavailable }
+    }
+
+    func intentSessions() async throws -> [HermSessionEntity] {
+        guard ready, model.isHermesConnected, let rpc = controlCenter.rpc else { throw HermIntentError.unavailable }
+        do {
+            let payload = try await rpc.allProfileSidebarSessions(limit: DockModel.allBotSessionsLimit)
+            guard (payload["errors"] as? [[String: Any]] ?? []).isEmpty,
+                (payload["storage"] as? [String: String] ?? [:]).isEmpty
+            else { throw HermIntentError.unavailable }
+            return try DockModel.parseAllBotSessions(payload).filter { !$0.isHidden }.map {
+                HermSessionEntity(id: try intentScopedID(profile: $0.profileID, id: $0.id), name: $0.displayTitle)
+            }
+        } catch { throw HermIntentError.unavailable }
+    }
+
+    func intentBots() async throws -> [HermBotEntity] {
+        guard ready, model.isHermesConnected else { throw HermIntentError.unavailable }
+        let inventory = await BotService(client: model.controlRPCClient).rosterList()
+        guard inventory.availability == .ready else { throw HermIntentError.unavailable }
+        return inventory.bots.filter { !$0.isHidden }.map { HermBotEntity(id: $0.id, name: $0.name) }
+    }
+
+    func intentApproval(for sessionID: String) throws -> (AttentionRequest, String, ConversationApproval) {
+        guard ready, model.isHermesConnected,
+            let bytes = Data(base64Encoded: sessionID),
+            let scope = try? JSONDecoder().decode(ProfileScopedID.self, from: bytes),
+            let profileID = scope.profileID, !profileID.isEmpty
+        else { throw HermIntentError.unavailable }
+        let targets = Set(model.sessionAttention.values.compactMap { attention -> AttentionRequest? in
+            guard attention.status == .needsApproval, let target = attention.responseTarget,
+                target.profileID == profileID, model.rowSessionID(target.sessionID) == scope.resourceID
+            else { return nil }
+            return target
+        })
+        guard targets.count == 1, let target = targets.first,
+            let approval = model.pendingApprovalsBySessionID[target.sessionID], approval.responseTarget == target,
+            approval.profileID == profileID,
+            let recordID = model.conversationApprovalID(sessionID: target.sessionID, pending: approval),
+            let record = model.conversationApprovals.first(where: { $0.id == recordID })
+        else { throw HermIntentError.approvalUnavailable }
+        return (target, approval.detail.isEmpty ? approval.title : "\(approval.title): \(approval.detail)", record)
+    }
+
+    func answerIntentApproval(_ target: AttentionRequest, summary: String, record: ConversationApproval, sessionID: String, approve: Bool) async -> Bool {
+        guard ready, model.isHermesConnected,
+            let current = try? intentApproval(for: sessionID), current.0 == target, current.1 == summary, current.2 == record
+        else { return false }
+        let choice = approve ? ApprovalChoice.once : ApprovalChoice.deny
+        let task: Task<Bool, Never>? = model.submitAttention(target, choice: choice, freeText: false, inlineApproval: true, expectedApproval: record)
+        guard let task else { return false }
+        return await task.value
+    }
+
+    private func intentScopedID(profile: String?, id: String) throws -> String {
+        try JSONEncoder().encode(ProfileScopedID(profileID: profile, resourceID: id)).base64EncodedString()
+    }
+
     override init() {
         let backend = GatewayConnectionStore.backendSettings
         model = DockModel(
