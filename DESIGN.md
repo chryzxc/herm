@@ -590,6 +590,8 @@ Rail disclosures align their caret and 14pt icon to the first title row, keeping
 wrapped titles, task summaries, and secondary metadata below that shared line.
 Pull requests uses the same section disclosure, icon, count, and 280pt list cap;
 individual PR rows show inline details without a second disclosure and open dedicated inspector tabs.
+New references reuse previously loaded cards and fetch details for newly discovered PRs.
+Refresh session rail explicitly updates every referenced PR and retains existing cards on failure.
 PR membership requires an explicit URL in the selected chat/tool input or a single-PR
 result from a targeted `gh pr` operation. Broad list, search, and history results do
 not establish membership. Live tool activity must have a mounted response owned by
@@ -957,7 +959,10 @@ combined list and omit them in a single-gateway filter. Compose asks for a
 destination in All gateways and uses the selected remote bot when scoped to one.
 Kanban worker transcripts are excluded from the Chats list, search, and unread inventory.
 Refresh stays with the section actions. The inline notice and connection popover
-offer Reconnect when a gateway is unavailable.
+offer Reconnect when a gateway is unavailable. Connecting and reconnecting show
+progress in that same notice. Replace an unavailable gateway's rows with the
+notice until its first or recovery refresh finishes. In All gateways, keep
+other gateways' rows and counts visible.
 Keep Unread, Needs you, Running and Archived in the existing section order.
 They follow the selected gateway filter. Needs you shows open approvals and questions
 and sessions the gateway reports as waiting for input. A waiting session still belongs
@@ -973,8 +978,9 @@ Session rows reuse the sidebar's pin and project-menu lookups while scrolling.
 The scroll gesture pauses row hover without disabling sticky section controls.
 While dragging the desktop divider, the sidebar and rich content reflow during
 the gesture. Each pane uses its last placement cost to pace the next width
-change. The divider follows the pointer and both panes take their exact widths
-on release.
+change. The sidebar combines fine pointer movement into fewer row layouts.
+Rows keep their status while hover and title shimmer pause during the drag.
+The divider follows the pointer and both panes take their exact widths on release.
 A failed project chat read offers Retry in the expanded project. Project rows
 open the session for the owning gateway and profile using its stored ID.
 
@@ -999,7 +1005,8 @@ New Git revisions and terminal verification events recheck test evidence without
   The optional Tasks summary is on by default and shows read-only Needs you and To plan counts
   when those reads are available. Needs you adds fresh counts across connected
   gateways. To plan stays with the Mac’s task sources. Both reuse the Tasks cache.
-  The visible summary refreshes automatically every five minutes.
+  The visible summary refreshes automatically every five minutes. Local counts prepare
+  in the background and combine with the newest peer counts as they arrive.
   Needs attention has a dedicated preview of approvals, questions, blocked cards, failures, and
   failing checks on the user's pull requests. The Activity snapshot uses the same attention inventory.
   Queued Bot work does not count as running.
@@ -1320,6 +1327,8 @@ Browser label (with the existing number for additional tabs).
 Tab changes update the inspector for that conversation without changing the
 visible inspector for another session.
 The shared Chromium preview reads frames independently of workspace layout.
+Ordinary console messages stay off the UI queue. Console errors and exceptions
+remain available in the browser toolbar.
 If the UI is busy, keep the newest waiting image at the same size and retain a
 fallback frame during viewport changes. Preserve browser event order, page state,
 and input while the preview catches up.
@@ -1351,8 +1360,13 @@ Artifact counts, filtering, revision groups, and date sections reuse a disposabl
 presentation projection until their inputs change. Local/data image icons use a
 96-pixel decode budget, with 1040-pixel previews. Remote images retain asynchronous
 loading. File Markdown is prepared off the UI actor before publication; native
-layout still runs on the main actor. Completed turns invalidate their own session,
+layout still runs on the main actor. Plan parsing and folder discovery share work
+for the same file or folder while allowing independent previews to load in parallel.
+Completed turns invalidate their own session,
 not every session in the archive. Manual Refresh remains explicit forced work.
+Native Artifacts and the all-profile Archived section advance each profile's
+own cursor. Profiles with unavailable history leave progress from other profiles visible.
+The final artifact index uses the same background preparation as progress updates.
 
 Latest activity enrichment has an independent cancellable owner so archive reads
 do not delay core status. Only explicit recency and message-count metadata can
@@ -2368,10 +2382,15 @@ No percentages, invented timelines, or resource meters are shown.
 The desktop shell lays out the Chats list, current page, and session inspector in
 the window's SwiftUI host. It commits final widths immediately when visibility
 changes. The narrow divider has a wider grab area and can be adjusted with VoiceOver.
+While dragging, the Chats list follows the divider as layout time allows and keeps
+its scroll position. Open chat columns reflow during the drag on separate ticks.
 Feature-local AppKit splits keep their own frame-sized pane hosts and transitions.
 
 The connection popover shows the main gateway and a compact list of enabled
-additional gateways, with a separate status for each. A gateway with an
+additional gateways, with a separate status for each.
+The main Local gateway shows its installed version; other gateways show their
+running version, or Version unavailable when it cannot be read or disconnected.
+Version availability does not change connection status. A gateway with an
 unavailable connection shows a Reconnect action in the popover and a compact
 inline notice inside its Chats section. The notice leaves an 8pt gap above it
 and uses a 24pt icon-only Reconnect action on the same row as the status. During
@@ -2380,6 +2399,9 @@ hover and to VoiceOver. Both actions retry only that gateway
 without replacing the workspace or dropping saved rows. The rail dot changes
 to warning when another gateway needs attention. Local messaging-service
 controls remain separate and appear only when a local gateway is enabled.
+An open chat on that gateway in the Chats workspace shows its connection state in the conversation
+area instead of the cached transcript. Preserve the tab, draft, and reading
+position while the gateway reconnects.
 
 Working and unread activity follows each session through selection, pinned rows,
 and project summaries; the notch uses the same session activity state.
@@ -2390,6 +2412,8 @@ and unread counts share a 14pt mark size in a fixed 24pt column. Session titles 
 the column and line up on rows with or without a mark. A wide `99+` badge can extend into the
 leading inset. Opening the session acknowledges
 the history warning while retaining error details in the transcript.
+Approval and clarification marks follow open requests, not historical activity
+names. A confirmed answer clears the mark and refreshes the Needs you list.
 
 Canonical Bot Chats belong to Bots and do not appear in Sessions, even if a
 gateway reports them as visible or pinned. Ordinary sessions owned by bots remain
@@ -2530,7 +2554,10 @@ edge and displays immediately with Reduce Motion.
 Recents and Projects order their sessions by last update.
 Messaging origins reported by Hermes use the shared compact source pill beside
 the preview. Known services use their icon; other reported sources use a generic
-message icon. Local and unspecified sources do not show a pill.
+message icon. Local and unspecified sources do not show a pill. Tool and
+one-shot executions, delegated subagent runs, per-member group runs, and Kanban
+workers are excluded from chat navigation, including pins, projects, archives
+and search. Scheduled runs remain under Automations.
 
 When an additional gateway is registered, session rows show a compact gateway
 pill with the saved name and device or network glyph. The gateway pill precedes
@@ -3024,6 +3051,8 @@ its own shell, and closing the tab ends that shell. Timeline and Artifacts use s
 visibility for every gateway and does not depend on local server discovery. If a selected
 tab becomes unavailable, show Timeline without bringing in data from another
 gateway.
+The Subagents journal keeps the selected worker's last prepared ledger visible
+while activity refreshes. Resizing reuses that ledger without rebuilding history.
 
 Inspector tabs share a fixed-height 32pt row with separate selection and 28×32pt
 close targets. Use the full available strip width. Collapse only as many background
@@ -3267,10 +3296,11 @@ branch and staged/unstaged files; GitHub account and PR management remain in the
 full repository workspace. Missing projects use a compact top-aligned message.
 
 Timeline (formerly Trace) replaces the session Activity Overview / History interface. Its inspector content uses a single 16pt horizontal gutter. It opens a native
-execution waterfall on All activity. Stored requests are loaded through the shared
-transcript pager while Timeline is visible. The current trace remains usable while
-older pages arrive. The header marks a read in progress or offers retry when older
-history is still incomplete. Idle gaps between requests collapse to 2s without
+execution waterfall on All activity. The latest requests are shown first.
+Large histories prepare their initial execution rows in the background.
+Load earlier activity reads a bounded batch into Timeline without modifying the
+chat transcript. The current trace remains usable while a page arrives. Its header
+marks the read in progress and offers retry if it fails. Idle gaps between requests collapse to 2s without
 compressing overlaps. The request menu selects one request or Follow current turn. The page header holds
 only that menu and Expand. Run flow is a time map above the trace, with labeled
 request, worker, and action routes on the same axis. It uses solid spans for
@@ -3298,9 +3328,9 @@ and current name in place of the delegate glyph and transcript label (such as
 "Bot Chat"); unknown delegates keep the glyph.
 Bars outside the horizontal viewport show a compact directional timing button at
 the corresponding edge. Selecting a step pauses Live and reveals its bar without
-changing the time scale; Fit resets the native horizontal offset. Row drawing is
-clipped to the visible plot, and horizontal navigation updates nearby bars without
-rebuilding labels.
+changing the time scale. Fit resets the native horizontal offset. The plot uses
+native scrolling for the bars and updates each directional button when its step
+crosses a viewport edge.
 The longest finished step carries an amber Slowest badge when there is more than one.
 Hover after a short dwell for a transient popover without a separate tooltip, with owner, status, timing and
 available payload excerpts. Long excerpts offer copying the full text. Clicking
@@ -3315,7 +3345,8 @@ only when there are multiple choices in compact panes, and a roster on the left
 in wider panes. The picker aligns its caret with its own label, never with a
 wrapped assignment. Expand uses `DockExpandedPage` with a sheet fallback.
 Activity history is the primary content, with short action names and trailing
-timestamps. Assignment and Result disclose inline without a second tab strip.
+timestamps. File actions reuse the chat's file-type icons in the leading icon slot.
+Assignment and Result disclose inline without a second tab strip.
 The journal combines the parent trace with worker-owned lifecycle, progress
 and tool events, even when there is no parent Timeline placement. If Hermes
 supplies a linked child session, read its recent stored tools and worker updates for the selected
@@ -3704,6 +3735,8 @@ running card can change hands.
 Tasks is a project tracker over the same Hermes Kanban tasks as the board. It
 owns no data: every row is a Kanban task, and projects are the active profile's
 Hermes projects, the same ones that group chats in the sidebar.
+Reuse task ordering, counts, and suggestions across view updates while their data
+and scope remain the same.
 
 When more than one gateway is active, the header offers **All gateways** and
 each gateway. All gateways keeps the Tasks rail, with combined All tasks and
@@ -3972,6 +4005,8 @@ sections. The labeled gateway picker above search shares its selection with
 Sessions. Its menu shows All gateways and the individual gateways, with a check
 on the current scope. Selecting a bot opens its owning gateway. Folder and group-chat editing targets the selected
 gateway and does not move records between gateways.
+Bots and group rows in the selected gateway can be dragged into and out of its folders;
+their Move to Folder menus remain available.
 
 New Group Chat lists members under their gateway names and labels the room
 owner. Mixed groups include a bot on the owner gateway. Check the owner and
@@ -3985,6 +4020,8 @@ discarding the room name or selected members.
 When remote-bot setup fails after group creation, the New Group sheet identifies
 the existing room and confirmed progress. Retry Setup resumes unfinished seats;
 closing the sheet leaves the room and confirmed registrations intact.
+Group activity uses stored tool identities so replayed history keeps the existing
+tool rows and their interaction state. Member activity updates leave earlier replies visible.
 
 The Bots destination is a Messenger-style page: the icon rail, a 360pt bot
 list, and the open chat: a bot's main chat (its canonical Bot Chat) with bot
@@ -4246,6 +4283,8 @@ Message beside it when the bot has a chat. Dragging a face into the composer ins
 Under a finished message, `GroupRoundFooter` sits between hairlines: who passed (dimmed 14pt faces),
 "3 replied · 1 passed · 14s", a round-cap pill, and Continue (`groups.continue`) while Hermes'
 paused-discussion rule allows it. It shows only for a pass, a cap or more than one participant.
+The room index prepares large transcript updates off the UI thread and keeps
+thread rows current as replies arrive.
 Read receipts (`GroupReadReceiptRow`, 14pt faces, "Seen by …") sit under the last row each member's
 turn had seen (`seen_through_seq`), unless that member replied after it. Thread chips show the faces
 working in that thread or an unread dot. Sidebar group tiles animate only the faces replying in an
@@ -4293,6 +4332,14 @@ If the unread boundary needs an older-history read, show the confirmed
 transcript while it runs. A newer reply does not erase the opening unread marker.
 Honor an explicit jump as soon as its target row loads, even while the unread
 search continues. Land on the marker only if the reader has not chosen a different position.
+Prepare nearby file-change summaries with the transcript window. Keep an
+already-prepared summary stable while its message and turn activity are unchanged.
+An opening chat preview includes recent Bot replies, including late replies to
+older requests. Prepare that preview in the background and let the saved
+transcript appear while new replies finish preparing. Kanban task references
+are used for attribution. Actual task notices appear as cards in the chat.
+Reopen archived Bot replies as the reader scrolls back. They keep the same
+message identity when the chat releases older rows from memory.
 
 While scrolling a split chat window, keep already-visible live reply text stable
 across its panes and catch up to the latest text when scrolling settles. First
@@ -4321,6 +4368,11 @@ missing local files remain unavailable.
 Local image attachments open the same session inspector file tab from the image
 and its Open action. The image viewer offers keyboard-accessible zoom controls
 and scrolls in both directions when enlarged.
+
+Refreshing or recovering a transcript preserves Hermes' saved row order. Locally
+retained prompts use saved timestamps to recover their place, without treating
+placement as delivery confirmation. A prompt still queued at the gateway stays
+after the current live reply.
 
 `ProviderLabel` pairs the name with its shared provider mark immediately on the
 left. It supplies the same unboxed mark to compact transcript metadata, menus,
@@ -4524,6 +4576,9 @@ just those two, each kept at least 280pt, and double-clicking it evens the
 columns again. Drop zones follow the resized widths. Opening or closing a column
 returns to equal widths.
 
+When the inspector moves between a docked column and a floating overlay during
+resize, it keeps the same view and its reading position.
+
 Every session on screen in a column counts as active: the sidebar highlights
 all of them, and clicking one activates its column instead of moving it.
 
@@ -4635,8 +4690,11 @@ replies over 8 KB. Long native Markdown documents retain their full measured hei
 visible sections and a short lookahead. Previously seen sections stay mounted
 farther out so reversing direction can reuse them. While the divider or window is
 being resized, the pane reflows at the paced width and settles at the final
-width without replacing its scroll view. Adjacent completed pages prefetch pure
-Markdown sections away from the main actor. Adjacent pages prepare native layout in
+width without replacing its scroll view. Completed Markdown reuses line wraps
+across nearby drag widths. Split chats take turns reflowing, and widening a
+pane starts loading older message-map entries after the drag ends.
+Adjacent completed pages prefetch Markdown sections and attachment splits away
+from the main actor. Visible replies reuse those splits. Adjacent pages prepare native layout in
 small slices, including frame assembly when the heights are already cached.
 The current page stays visible until its next page is ready.
 Preparation creates native measurement views only for sections missing a cached size.
@@ -4734,17 +4792,21 @@ macOS spelling correction by default, controlled by Autocorrect in chat under
 Settings → Chat → Typing. Changes apply to open composers without replacing
 the draft or moving its selection. This setting does not require Apple Intelligence.
 
-After a completed exchange, Apple Intelligence can suggest one short follow-up
-in the focused, empty shared composer. The model reads up to eight recent user
-and assistant messages in order, with more room for the latest reply’s conclusion.
-It drafts a specific next request in the user’s voice, honoring newer decisions
-over older offers. Copied transcript text is rejected. The normal placeholder
-stays when there is no grounded next step, including when the work is parked.
+Apple Intelligence can suggest one short follow-up in the empty composer from
+the latest visible exchange, including a saved transcript shown while a session
+reconnects. The suggestion can appear before the editor has keyboard focus. The model reads
+up to eight recent user and assistant messages in order, with more room for the
+latest reply’s conclusion. It matches the user’s recent phrasing, names the target,
+keeps their latest limits, and preserves the scope and order of the offered work.
+A completed task can have a separate next step. Parked work, open choices, and
+missing user input keep the normal placeholder when the model recognizes them.
+Herm checks the supporting quote. A standalone offer can supply the wording of
+the requested action, and copied replies are rejected.
 The suggestion uses the placeholder’s baseline and secondary text. A compact
 neutral “Tab” pill stays visible beside it when the suggestion truncates, with
-no change to editor height. Tab inserts ordinary editable text without sending.
+no change to editor height. Tab in the editor inserts ordinary editable text without sending.
 Typing, attaching context, switching conversations, or starting another turn hides
-the suggestion. While loading or when unavailable, the original placeholder stays in place.
+the suggestion. The original placeholder stays in place until a suggestion is available.
 Suggest follow-ups with Apple Intelligence is on by default under Settings → Chat → Typing.
 Attach, model, and reasoning are 28pt control-surface chips inside 44pt
 targets. It is aligned to the reading column, stays at a compact two-row idle height,
@@ -5069,7 +5131,10 @@ drill into the editor and provide a 44pt Back action. The workspace continues
 to use the global cool-navy Herm tokens and does not inherit sidebar brand
 concept colors.
 The initial Explorer scan stops descending once its row budget is met, but always
-lists direct root entries. Expanding a folder loads its children on demand. Git
+lists direct root entries. Expanding a folder loads its children on demand.
+Restoring previously expanded folders reuses complete listings from the initial
+scan and fetches missing listings with bounded concurrency.
+Disclosure visits open branches, and typing a new search cancels the previous one. Git
 badges reuse the same ancestor status index until the working-tree snapshot changes.
 
 ### Artifacts
@@ -5104,6 +5169,8 @@ cancel indexing. Opening the page or using Refresh starts a scan. Partial profil
 failures keep readable results and prior outputs for unreadable sessions, with a warning
 in the existing header subtitle. The bounded in-memory cache retains the most recent sessions
 and reuses artifacts only while Hermes session recency, message count, and display title agree.
+The session rail keeps known outputs while it checks new transcript rows
+after a turn. Refresh or an invalidated history boundary rebuilds the index.
 Raw transcripts are not cached. Refresh
 failures stay in the fixed header subtitle and preserve the last loaded output.
 
@@ -5218,8 +5285,9 @@ events, and main-agent tool activity.
   Each Terminal inspector tab owns one shell; use the inspector's new-tab control
   for another. Clear, interrupt, and restart are in the options menu immediately
   after Previews. Its grid resizes with the panel; failed and closed shells offer recovery.
-  Covered terminals continue processing output in shared batches and update their
-  canvas when shown again.
+  Local and gateway terminals share an output queue that keeps byte order and
+  yields between small slices. Each local PTY queues one slice at a time so
+  another shell can make progress during a burst. Covered terminals update their canvas when shown again.
   PTY input is queued in order and written in bounded, nonblocking chunks.
   Interrupt discards a blocked paste and signals the foreground job. Verification
   waits for a complete exit receipt before reporting a result.
@@ -5250,7 +5318,9 @@ events, and main-agent tool activity.
   background request.
 - Repository watching is opt-in and passive. One managed service owns retained
   FSEvent registrations for every explicitly watched repository and debounces
-  each repository independently. It may refresh local Git state,
+  each repository independently. Exact file events reuse fingerprints for
+  untouched regular files. Uncertain events and Git metadata changes take a full scan.
+  It may refresh local Git state,
   invalidate stale presentation, and suggest Hermes actions, but it never
   submits prompts, verification, or mutations automatically. System notices
   contain only a repository display name and aggregate count.
@@ -5344,6 +5414,8 @@ reopen. Open chats, running turns, and unsent drafts stay available.
 Changed-file trees prepare rows outside the UI thread and reuse them while their
 file list and search stay the same. Detail updates notify the matching PR. Recently
 viewed details stay available for quick reopening without evicting open reviews or drafts.
+Discussion comments prepare embedded HTML before rendering and reuse that Markdown
+when the comment re-enters the viewport.
 
 The pull request detail header is one toolbar row: tabs lead and actions trail, stacking only when narrow. In Changes, the branch line and diff tools share a single 38pt row so the diff keeps the space.
 
@@ -5576,7 +5648,7 @@ Command-Shift-T reopening continue to apply. Empty state persists on restoration
 
 Shared diffs use the existing Dock canvas and code tokenizer. Newly opened files start at horizontal offset zero after the line-number gutter is laid out. File navigation remains
 flat, with a 220–360pt expanded navigator and a compact picker in narrow contexts.
-Split presentation falls back to unified below 680pt without changing the preference. Both split panes scroll vertically together without requiring focus. Split rows use the taller rendered line so corresponding old and new lines stay aligned when code wraps. Horizontal positions remain independent.
+Split presentation falls back to unified below 680pt without changing the preference. Both split panes scroll vertically together without requiring focus. Split rows use the taller rendered line so corresponding old and new lines stay aligned when code wraps. Large split and unified diffs measure wrapping in the background and update during resizing. Split columns update together. Horizontal positions remain independent.
 Full-width expanded review headers reserve the navigation rail plus traffic-light
 clearance. File titles show the filename with its parent path as supporting text.
 Diff toolbars use the standard Unified/Split tab treatment and 28pt shared
@@ -5585,6 +5657,8 @@ an active tint and an accessible On/Off value; context loading uses an in-place
 spinner. Every icon has a descriptive tooltip and accessibility label.
 Long-line wrapping defaults to on in shared diffs, pull request reviews, and the
 repository code editor. Keep the wrap controls available and honor saved preferences.
+The code editor shares its line index with the status bar and updates that index
+from native text edits.
 Unified/Split choices reflect the visible layout. Panes under 680pt and one-sided
 diffs disable Split and
 render a single full-width source pane. Escape closes the expanded file review.
@@ -5675,6 +5749,7 @@ capture is discarded if the session, page, or tab changes. The action shows pend
 feedback and is disabled on blank pages. Annotation and attachment stay in the
 toolbar at every width; More retains console-context actions. Herm opens additional
 pages as Browser tabs rather than a separate agent-tab switcher.
+WebKit batches console errors while keeping the latest 50 lines available to attach.
 
 The Browser toolbar uses 28pt controls and a compact themed address field. It
 first collapses viewport labels; phone-width
@@ -6102,6 +6177,7 @@ or unavailable. Working gateway-owned turns offer Stop via
 `HermesWorkflowRPC.stopSession`. Keyboard focus strengthens the input and card
 outline. Errors pass through `safeSummary` and appear in the footer.
 Visible cards read a bounded tail of saved messages without resuming sessions.
+Preview requests queue for available read slots and cancel when their card goes out of view.
 Respond opens a separate conversation sheet; no empty chat pane occupies the grid.
 A click anywhere on the card opens that sheet too, except the reply field and send
 or stop button; the title and request choices keep their own actions.
@@ -6448,7 +6524,9 @@ a guessed number. Read sessions show no completion marker.
 
 The sidebar counts Hermes history after the existing profile/session seen timestamp.
 Marking a conversation as seen updates its visible badge immediately and writes
-the local timestamps in the background.
+the local timestamps in the background. Verified read, idle sessions stagger
+their history checks while changes to session activity or the seen timestamp
+trigger a refresh. Incomplete failure scans continue at their regular cadence.
 The floating latest-message control counts replies arriving while away from the tail.
 Both use `ConversationUnreadMessagePolicy`: only nonempty AI replies (including
 image replies) count, excluding user prompts, steering, tool/activity-only rows,

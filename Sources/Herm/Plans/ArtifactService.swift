@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Mirrors Hermes Desktop's artifact index (apps/desktop/src/app/artifacts/artifact-utils.ts):
@@ -11,7 +12,6 @@ struct ArtifactService {
     private static let mediaPattern = regex(
         #"(?m:^[ \t]*MEDIA:[ \t]*((?:~/|/)(?:(?!MEDIA:)[^\r\n])+?\.html?)[ \t]*\r?$)|"#
             + #"[`"']?MEDIA:\s*(`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|\S+)"#)
-    private static let jsonTokenPattern = regex(#""(?:\\.|[^"\\])*"|[{}\[\]]"#)
     private static let markdownImagePattern = regex(#"!\[[^\]]*\]\(([^)\s]+)\)"#)
     private static let markdownLinkPattern = regex(#"\[[^\]]+\]\(([^)\s]+)\)"#)
     private static let urlPattern = regex(#"(https?://[^\s<>"')`]+)"#)
@@ -36,10 +36,32 @@ struct ArtifactService {
         let records: [ArtifactRecord]
         let messageCount: Int
         let hasMore: Bool
+        let newest: RowMarker?
+        let reachedPreviousTail: Bool
+    }
+
+    struct RowMarker: Equatable, Sendable {
+        let id: Int
+        let digest: SHA256.Digest
+
+        init?(_ row: [String: Any]) {
+            guard let id = Self.rowID(row),
+                let content = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys])
+            else { return nil }
+            self.id = id
+            digest = SHA256.hash(data: content)
+        }
+
+        static func rowID(_ row: [String: Any]) -> Int? {
+            TranscriptHistoryPaging.rowID(row, key: "row_id") ?? TranscriptHistoryPaging.rowID(row)
+        }
     }
 
     // Consume the entire response off the main actor; retain only compact artifact records.
-    nonisolated static func extractPageInBackground(session: HermesSession, page: sending [String: Any]) async throws
+    nonisolated static func extractPageInBackground(
+        session: HermesSession, page: sending [String: Any], previousTail: RowMarker? = nil,
+        capturesNewest: Bool = true
+    ) async throws
         -> PageResult
     {
         try Task.checkCancellation()
@@ -51,11 +73,18 @@ struct ArtifactService {
         if pagination != nil && (limit ?? 0) <= 0 {
             throw HermesGateway.GatewayError.malformedResponse
         }
-        let records = extract(session: session, messages: messages)
+        // Latest-order pages return their own rows oldest first. A matching ID alone
+        // is not enough after an in-place edit.
+        let boundary = previousTail.flatMap { marker in
+            messages.lastIndex { RowMarker.rowID($0) == marker.id && RowMarker($0) == marker }
+        }
+        let newRows = boundary.map { Array(messages[($0 + 1)...]) } ?? messages
+        let records = extract(session: session, messages: newRows)
         try Task.checkCancellation()
         return PageResult(
             records: records, messageCount: messages.count,
-            hasMore: limit.map { messages.count >= $0 } ?? false)
+            hasMore: limit.map { messages.count >= $0 } ?? false,
+            newest: capturesNewest ? messages.last.flatMap(RowMarker.init) : nil, reachedPreviousTail: boundary != nil)
     }
 
     static func extract(session: HermesSession, messages: [[String: Any]]) -> [ArtifactRecord] {
@@ -152,67 +181,23 @@ struct ArtifactService {
                 }
                 out.append(value)
             }
-            let parsed = parseJSON(text)
-            let wrappedText = untrustedPayload(text)
-            let wrapped = wrappedText.flatMap(parseJSON)
-            var jsonText: String?
-            if parsed is [String: Any] || parsed is [Any] {
-                jsonText = text
-            } else if wrapped is [String: Any] || wrapped is [Any] {
-                jsonText = wrappedText
+            let payloadText = untrustedPayload(text) ?? text
+            guard let payload = parseJSON(payloadText) else {
+                for value in mediaValues(text) { push(value, explicit: true) }
+                continue
             }
-            if let jsonText {
-                if jsonText != text, let range = text.range(of: jsonText) {
-                    for media in mediaValues(String(text[..<range.lowerBound])) { push(media, explicit: true) }
+            var paths: [String] = []
+            collectStrings(payload, keyPath: "tool_result") { value, keyPath in
+                let explicit = explicitKey(keyPath, producer: true)
+                if explicit && isFilePath(normalize(value)) {
+                    paths.append(value)
+                    return
                 }
-                var scopes: [(path: String, key: String?)] = [("tool_result", nil)]
-                var literals: [String] = []
-                let matches = jsonTokenPattern.matches(
-                    in: jsonText, range: NSRange(jsonText.startIndex..., in: jsonText))
-                for match in matches {
-                    guard let range = Range(match.range, in: jsonText) else { continue }
-                    let token = String(jsonText[range])
-                    if token == "{" || token == "[" {
-                        let parent = scopes[scopes.count - 1]
-                        let path = parent.key.map { "\(parent.path).\($0)" } ?? parent.path
-                        scopes[scopes.count - 1].key = nil
-                        scopes.append((path, nil))
-                        continue
-                    }
-                    if token == "}" || token == "]" {
-                        scopes.removeLast()
-                        continue
-                    }
-                    let remainder = jsonText[range.upperBound...].drop(while: { $0.isWhitespace })
-                    guard let value = parseJSON(token) as? String else { continue }
-                    if remainder.first == ":" {
-                        scopes[scopes.count - 1].key = value
-                    } else {
-                        let scope = scopes[scopes.count - 1]
-                        let path = scope.key.map { "\(scope.path).\($0)" } ?? scope.path
-                        scopes[scopes.count - 1].key = nil
-                        let explicit = explicitKey(path, producer: true)
-                        if explicit && isFilePath(normalize(value)) {
-                            literals.append(value)
-                        } else {
-                            let media = mediaValues(value)
-                            for item in media { push(item, explicit: true) }
-                            if explicit && media.isEmpty { literals.append(value) }
-                        }
-                    }
-                }
-                if jsonText != text, let range = text.range(of: jsonText) {
-                    for media in mediaValues(String(text[range.upperBound...])) { push(media, explicit: true) }
-                }
-                for value in literals { push(value, explicit: true) }
-            } else {
-                for media in mediaValues(text) { push(media, explicit: true) }
-                for payload in [parsed, wrapped].compactMap({ $0 }) {
-                    collectStrings(payload, keyPath: "tool_result") { value, keyPath in
-                        if explicitKey(keyPath, producer: true) { push(value, explicit: true) }
-                    }
-                }
+                let directives = mediaValues(value)
+                for directive in directives { push(directive, explicit: true) }
+                if explicit && directives.isEmpty { paths.append(value) }
             }
+            for path in paths { push(path, explicit: true) }
         }
         return out
     }
@@ -340,7 +325,9 @@ struct ArtifactService {
             }
         }
         if let object = value as? [String: Any] {
-            for (key, child) in object { collectStrings(child, keyPath: "\(keyPath).\(key)", collector) }
+            for field in object.sorted(by: { $0.key < $1.key }) {
+                collectStrings(field.value, keyPath: "\(keyPath).\(field.key)", collector)
+            }
         }
     }
 

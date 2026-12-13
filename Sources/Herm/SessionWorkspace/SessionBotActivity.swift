@@ -71,6 +71,12 @@ private struct BotActivityArchive: Codable {
 
 struct BotActivityStore {
     let fileURL: URL
+    var sessionDirectory: URL { fileURL.appendingPathExtension("sessions") }
+
+    private struct SessionArchive: Codable {
+        let sessionID: String
+        let records: [BotActivityRecord]
+    }
 
     init(fileURL: URL? = nil) {
         let supportRoot =
@@ -85,34 +91,57 @@ struct BotActivityStore {
     }
 
     func load() -> [String: [BotActivityRecord]] {
-        guard let data = try? Data(contentsOf: fileURL),
-            let archive = try? Self.decoder.decode(BotActivityArchive.self, from: data),
-            archive.schemaVersion == 1
-        else { return [:] }
-        return archive.recordsBySessionID.filter { !$0.key.isEmpty }
+        let decoder = Self.decoder
+        var records: [String: [BotActivityRecord]] = [:]
+        // Existing v1 archives stay readable. A newer session file supersedes only its own v1 entry.
+        if let data = try? Data(contentsOf: fileURL),
+            let archive = try? decoder.decode(BotActivityArchive.self, from: data), archive.schemaVersion == 1
+        {
+            records = archive.recordsBySessionID.filter { !$0.key.isEmpty }
+        }
+        let files =
+            (try? FileManager.default.contentsOfDirectory(
+                at: sessionDirectory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        for file in files where file.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: file),
+                let session = try? decoder.decode(SessionArchive.self, from: data),
+                !session.sessionID.isEmpty,
+                file.lastPathComponent == sessionFile(session.sessionID).lastPathComponent
+            else { continue }
+            records[session.sessionID] = session.records
+        }
+        return records
     }
 
     func encoded(_ recordsBySessionID: [String: [BotActivityRecord]]) -> Data? {
         try? Self.encoder.encode(BotActivityArchive(recordsBySessionID: recordsBySessionID))
     }
 
-    fileprivate func encodedMembers(_ recordsBySessionID: [String: [BotActivityRecord]]) -> [String: Data]? {
-        let encoder = Self.encoder
-        return try? recordsBySessionID.reduce(into: [:]) { members, entry in
-            var data = try encoder.encode(entry.key)
-            data.append(0x3A)
-            data.append(try encoder.encode(entry.value))
-            members[entry.key] = data
-        }
+    fileprivate func saveSession(_ records: [BotActivityRecord], id: String) -> Bool {
+        guard !id.isEmpty, let data = try? Self.encoder.encode(SessionArchive(sessionID: id, records: records))
+        else { return false }
+        return saveEncoded(data, to: sessionFile(id))
+    }
+
+    private func sessionFile(_ id: String) -> URL {
+        let key = Data(SHA256.hash(data: Data(id.utf8))).base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "+", with: "-")
+        return sessionDirectory.appendingPathComponent(key + ".json")
     }
 
     @discardableResult
     func saveEncoded(_ data: Data) -> Bool {
+        saveEncoded(data, to: fileURL)
+    }
+
+    private func saveEncoded(_ data: Data, to file: URL) -> Bool {
         do {
             try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: fileURL, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+            try data.write(to: file, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
             return true
         } catch {
             print("[Herm] bot activity persistence failed")
@@ -140,7 +169,6 @@ final class BotActivityWriter: @unchecked Sendable {
     private let store: BotActivityStore
     private var pending: [String: [BotActivityRecord]] = [:]
     private var scheduled = false
-    private var committedMembers: [String: Data]?
 
     init(store: BotActivityStore) { self.store = store }
 
@@ -161,23 +189,67 @@ final class BotActivityWriter: @unchecked Sendable {
     }
 
     private func commit() {
-        guard !pending.isEmpty, let dirty = store.encodedMembers(pending),
-            var members = committedMembers ?? store.encodedMembers(store.load())
-        else { return }
-        if !dirty.allSatisfy({ members[$0.key] == $0.value }) {
-            members.merge(dirty) { _, current in current }
-            // Keep the atomic v1 archive while avoiding re-encoding unchanged sessions.
-            var data = Data(#"{"schemaVersion":1,"recordsBySessionID":{"#.utf8)
-            data.reserveCapacity(data.count + members.values.reduce(2) { $0 + $1.count + 1 })
-            for (index, entry) in members.sorted(by: { $0.key < $1.key }).enumerated() {
-                if index != 0 { data.append(0x2C) }
-                data.append(entry.value)
-            }
-            data.append(contentsOf: "}}".utf8)
-            guard store.saveEncoded(data) else { return }
+        for (id, records) in pending where store.saveSession(records, id: id) {
+            pending.removeValue(forKey: id)
         }
-        committedMembers = members
-        pending.removeAll()
+    }
+}
+
+/// In-memory offsets into the canonical arrays. Record identity does not change in place.
+struct BotActivityIndex {
+    struct Location: Equatable {
+        let sessionID: String
+        let profileID: String?
+        let index: Int
+    }
+
+    private var locations: [String: [Location]] = [:]
+    private(set) var processes: [String: Location] = [:]
+    private var liveOffsets: [String: Set<Int>] = [:]
+    private(set) var revisions: [String: UInt64] = [:]
+
+    init(_ archive: [String: [BotActivityRecord]] = [:]) {
+        for (sessionID, records) in archive {
+            for (index, record) in records.enumerated() { append(record, sessionID: sessionID, index: index) }
+        }
+    }
+
+    mutating func append(_ record: BotActivityRecord, sessionID: String, index: Int) {
+        let location = Location(sessionID: sessionID, profileID: record.originProfileID, index: index)
+        locations[record.id, default: []].append(location)
+        if let process = record.processID { processes[process] = location }
+        updateLive(record.isLive, at: location)
+    }
+
+    mutating func updateLive(_ isLive: Bool, at location: Location) {
+        revisions[location.sessionID, default: 0] &+= 1
+        if isLive {
+            liveOffsets[location.sessionID, default: []].insert(location.index)
+        } else {
+            liveOffsets[location.sessionID]?.remove(location.index)
+            if liveOffsets[location.sessionID]?.isEmpty == true { liveOffsets[location.sessionID] = nil }
+        }
+    }
+
+    mutating func replaceProcess(_ process: String?, previous: String?, at location: Location) {
+        guard previous != process else { return }
+        if let previous, processes[previous] == location { processes.removeValue(forKey: previous) }
+        if let process { processes[process] = location }
+    }
+
+    func location(for id: String, origin: ProfileScopedID? = nil) -> Location? {
+        locations[id]?.first { location in
+            guard let origin else { return true }
+            return location.sessionID == origin.resourceID && location.profileID == origin.profileID
+        }
+    }
+
+    func location(for id: String, in sessionID: String) -> Location? {
+        locations[id]?.first { $0.sessionID == sessionID }
+    }
+
+    func liveRecords(in sessionID: String, rows: [BotActivityRecord]) -> [BotActivityRecord] {
+        liveOffsets[sessionID]?.sorted().map { rows[$0] } ?? []
     }
 }
 

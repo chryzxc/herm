@@ -2,9 +2,9 @@ import SwiftUI
 
 /// Who worked when: one lane for Herm, one per Bot profile, one per subagent.
 /// Built from the same rows as the waterfall; spans and marks are recorded timing only.
-struct SessionActivityLanes {
-    struct Lane: Identifiable, Equatable {
-        enum Kind { case main, bot, subagent }
+struct SessionActivityLanes: Sendable {
+    struct Lane: Identifiable, Equatable, Sendable {
+        enum Kind: Sendable { case main, bot, subagent }
         let id: String
         let name: String
         let kind: Kind

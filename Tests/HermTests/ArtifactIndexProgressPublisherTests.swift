@@ -34,6 +34,26 @@ struct ArtifactIndexProgressPublisherTests {
         .init(sessionID: "session", profileID: profile, records: records, pagesRead: 1)
     }
 
+    @Test func finalizationPreservesUnavailableSessionsAndReusesTheFinishedIndex() throws {
+        let retained = record("retained.txt", profile: "a")
+        let removed = record("removed.txt", profile: "b")
+        let added = record("new.txt", profile: "c")
+        let base = RichArtifactIndex.Snapshot([retained, added].sorted(by: ArtifactIndexProgressPublisher.newestFirst))
+        let indexed = HermesSession(
+            id: "session", profileID: "c", title: "Session", preview: "", startedAt: nil,
+            messageCount: 1, source: "fixture")
+        let result = try ArtifactIndexProgressPublisher.finalize(
+            base: base, previous: [retained, removed],
+            results: [
+                .init(sessionID: "session", profileID: "a", records: [], error: "Unavailable"),
+                .init(sessionID: "session", profileID: "c", records: [added], error: nil),
+            ], sessions: [indexed.scopedID: indexed], partial: [:], incomplete: false, scope: nil,
+            bookmarks: [], resources: [])
+        #expect(result.snapshot === base)
+        #expect(result.cache[indexed.scopedID]?.records == [added])
+        #expect(result.failedSessionCount == 1 && !result.allFailed)
+    }
+
     @Test func coalescesProgressWithoutLosingPendingSessions() async throws {
         let descriptor = try #require(RichFeatureRegistry.local.first { $0.id == "metrics" })
         let source = RichFeatureRegistry.exampleSurface(descriptor)

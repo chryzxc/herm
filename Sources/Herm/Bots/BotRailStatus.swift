@@ -1,7 +1,7 @@
 import Combine
 import SwiftUI
 
-struct BotRailActivity: Equatable {
+struct BotRailActivity: Equatable, Sendable {
     var working = false
     var needsAttention = false
     var unreadCount = 0
@@ -109,6 +109,7 @@ private final class BotRailActivitySource: ObservableObject {
     private var membership: AnyCancellable?
     private var subscriptions: [ObjectIdentifier: AnyCancellable] = [:]
     private var activityByModel: [ObjectIdentifier: BotRailActivity] = [:]
+    private var projections: [ObjectIdentifier: Task<Void, Never>] = [:]
 
     init(model: DockModel, gateways: GatewayWorkspaces = .shared) {
         membership = gateways.$workspaces.sink { [weak self, weak model] peers in
@@ -117,11 +118,16 @@ private final class BotRailActivitySource: ObservableObject {
             for id in subscriptions.keys.filter({ !owners.contains($0) }) {
                 subscriptions[id] = nil
                 activityByModel[id] = nil
+                projections.removeValue(forKey: id)?.cancel()
             }
             observe(model, peer: peers.first { $0.model === model })
             for peer in peers { observe(peer.model, peer: peer) }
             publish()
         }
+    }
+
+    deinit {
+        for task in projections.values { task.cancel() }
     }
 
     private func observe(_ model: DockModel, peer: SecondaryGatewayWorkspace?) {
@@ -146,20 +152,37 @@ private final class BotRailActivitySource: ObservableObject {
                 guard let self, let model else { return }
                 let bots = model.botMode
                 let groups = bots.groupChats
-                let next = BotRailActivity(
-                    signals: bots.railActivitySignals, live: bots.railLiveSessions,
-                    sessions: peer?.railActivitySessions ?? [], liveKeys: peer?.railLiveSessionKeys ?? [],
-                    bots: bots.bots,
-                    foregroundBot: (model.isSending || model.status == .working)
-                        ? model.railForegroundBot : nil,
-                    hasWorkingRooms: !groups.workingRooms.isEmpty || !groups.sendingRooms.isEmpty,
-                    hasBlockedRooms: !groups.blockedRooms.isEmpty,
-                    unreadRooms: groups.rooms.count(where: groups.isUnread), connected: model.isHermesConnected)
-                if activityByModel[id] != next {
-                    activityByModel[id] = next
-                    publish()
+                let signals = bots.railActivitySignals
+                let live = bots.railLiveSessions
+                let sessions = peer?.railSessionInput
+                let liveKeys = peer?.railLiveSessionKeys ?? []
+                let roster = bots.bots
+                let foregroundBot = (model.isSending || model.status == .working) ? model.railForegroundBot : nil
+                let workingRooms = !groups.workingRooms.isEmpty || !groups.sendingRooms.isEmpty
+                let blockedRooms = !groups.blockedRooms.isEmpty
+                let unreadRooms = groups.rooms.count(where: groups.isUnread)
+                let connected = model.isHermesConnected
+                let project: @Sendable () -> BotRailActivity = {
+                    BotRailActivity(
+                        signals: signals, live: live, sessions: sessions?.rows() ?? [], liveKeys: liveKeys,
+                        bots: roster, foregroundBot: foregroundBot, hasWorkingRooms: workingRooms,
+                        hasBlockedRooms: blockedRooms, unreadRooms: unreadRooms, connected: connected)
+                }
+                projections[id]?.cancel()
+                if signals.sessions.count + (sessions?.count ?? 0) < 512 {
+                    apply(project(), for: id)
+                } else {
+                    projections[id] = RailActivityProjection.prepare(project) { [weak self] activity in
+                        self?.apply(activity, for: id)
+                    }
                 }
             }
+    }
+
+    private func apply(_ activity: BotRailActivity, for id: ObjectIdentifier) {
+        guard subscriptions[id] != nil, activityByModel[id] != activity else { return }
+        activityByModel[id] = activity
+        publish()
     }
 
     private func publish() {

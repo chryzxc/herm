@@ -3,7 +3,7 @@ import Foundation
 /// Shared, evidence-based lookup for chat attribution and session participant lists.
 /// Mentions in prose are not proof that a Bot participated.
 enum SessionBotParticipants {
-    struct Participant: Identifiable, Equatable {
+    struct Participant: Identifiable, Equatable, Sendable {
         let id: String
         var name: String
         var messageIDs: [UUID]

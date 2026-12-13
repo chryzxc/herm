@@ -13,7 +13,44 @@ final class ChatRailActivityModel: ObservableObject {
     private var cancellable: AnyCancellable?
     private var membership: AnyCancellable?
     private var peerSubscriptions: [ObjectIdentifier: AnyCancellable] = [:]
-    private var peers: [SecondaryGatewayWorkspace] = []
+    private var localActivity: ChatRailActivity
+    private var peerActivityByOwner: [ObjectIdentifier: ChatRailActivity] = [:]
+    private var localProjection: Task<Void, Never>?
+    private var peerProjections: [ObjectIdentifier: Task<Void, Never>] = [:]
+
+    private struct Inputs: Sendable {
+        let snapshot: SessionNavSidebarSnapshot
+        let bots: [BotSummary]
+        let seenAt: [String: Date]
+        let baselinedProfiles: Set<String>
+        let activeProfile: String?
+        let foregroundBot: String?
+        let foregroundWorking: Bool
+        let connected: Bool
+
+        @MainActor init(snapshot: SessionNavSidebarSnapshot, seenStore: SidebarSessionSeenStore, model: DockModel) {
+            self.snapshot = snapshot
+            bots = model.botMode.bots
+            seenAt = seenStore.seenAtByKey
+            baselinedProfiles = seenStore.baselinedProfiles
+            activeProfile = model.sessionProfileID ?? snapshot.inputs.profileScopeID
+            foregroundBot = model.railForegroundBot
+            foregroundWorking = model.status == .working || (model.isSending && model.status == .idle)
+            connected = model.isHermesConnected
+        }
+
+        var scanned: [HermesSession] {
+            switch snapshot.inputs.allBotSessionsState {
+            case .ready(let rows), .stale(let rows, _): rows
+            case .loading, .empty, .unavailable, .failed: []
+            }
+        }
+
+        var inventoryCount: Int {
+            scanned.count + snapshot.inputs.sessions.count + snapshot.conversations.count
+                + snapshot.allProfilePinned.count
+        }
+    }
 
     init(
         model: DockModel, control: ControlCenterModel, store: WorkspaceStore,
@@ -23,7 +60,15 @@ final class ChatRailActivityModel: ObservableObject {
         self.seenStore = seenStore
         let sidebar = SessionNavSidebarModel.shared(model: model, control: control, store: store)
         self.sidebar = sidebar
-        activity = Self.project(sidebar.snapshot, seenStore: seenStore, model: model)
+        let inputs = Inputs(snapshot: sidebar.snapshot, seenStore: seenStore, model: model)
+        let initial =
+            inputs.inventoryCount < 512
+            ? Self.project(inputs)
+            : ChatRailActivity(
+                statuses: [], foregroundWorking: inputs.foregroundWorking && inputs.foregroundBot == nil,
+                isConnected: inputs.connected)
+        activity = initial
+        localActivity = initial
         cancellable = Publishers.MergeMany(
             sidebar.$snapshot.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             seenStore.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
@@ -42,27 +87,73 @@ final class ChatRailActivityModel: ObservableObject {
         membership = gateways.$workspaces.sink { [weak self] peers in
             self?.updatePeers(peers)
         }
+        if inputs.inventoryCount >= 512 { refresh() }
+    }
+
+    deinit {
+        localProjection?.cancel()
+        for task in peerProjections.values { task.cancel() }
     }
 
     private func refresh() {
         projectionCount += 1
-        let local = Self.project(sidebar.snapshot, seenStore: seenStore, model: model)
-        let remote = peers.map { peer in
-            Self.peerActivity(
-                sessions: peer.railActivitySessions, bots: peer.bots.bots, prompts: peer.sidebarPrompts,
-                foregroundWorking: (peer.model.status == .working
-                    || (peer.model.isSending && peer.model.status == .idle))
-                    && peer.model.railForegroundBot == nil,
-                connected: peer.model.isHermesConnected)
+        let inputs = Inputs(snapshot: sidebar.snapshot, seenStore: seenStore, model: model)
+        localProjection?.cancel()
+        if inputs.inventoryCount < 512 {
+            localActivity = Self.project(inputs)
+            publishActivity()
+        } else {
+            localProjection = RailActivityProjection.prepare(
+                { Self.project(inputs) },
+                apply: { [weak self] activity in
+                    guard let self else { return }
+                    localActivity = activity
+                    publishActivity()
+                })
         }
-        let next = ChatRailActivity(merging: [local] + remote)
+    }
+
+    private func refreshPeer(_ peer: SecondaryGatewayWorkspace) {
+        let owner = ObjectIdentifier(peer)
+        guard peerSubscriptions[owner] != nil else { return }
+        let sessions = peer.railSessionInput
+        let bots = peer.bots.bots
+        let prompts = peer.sidebarPrompts
+        let working =
+            (peer.model.status == .working || (peer.model.isSending && peer.model.status == .idle))
+            && peer.model.railForegroundBot == nil
+        let connected = peer.reachability == .connected
+        let project: @Sendable () -> ChatRailActivity = {
+            Self.peerActivity(
+                sessions: connected ? sessions.rows() : [], bots: bots, prompts: prompts, foregroundWorking: working,
+                connected: connected)
+        }
+        peerProjections[owner]?.cancel()
+        if sessions.count < 512 {
+            peerActivityByOwner[owner] = project()
+            publishActivity()
+        } else {
+            peerProjections[owner] = RailActivityProjection.prepare(project) { [weak self] activity in
+                guard let self else { return }
+                peerActivityByOwner[owner] = activity
+                publishActivity()
+            }
+        }
+    }
+
+    private func publishActivity() {
+        let next = ChatRailActivity(merging: [localActivity] + Array(peerActivityByOwner.values))
         if next != activity { activity = next }
     }
 
     private func updatePeers(_ workspaces: [SecondaryGatewayWorkspace]) {
-        peers = workspaces.filter { $0.model !== model }
+        let peers = workspaces.filter { $0.model !== model }
         let ids = Set(peers.map { ObjectIdentifier($0) })
-        for id in peerSubscriptions.keys.filter({ !ids.contains($0) }) { peerSubscriptions[id] = nil }
+        for id in peerSubscriptions.keys.filter({ !ids.contains($0) }) {
+            peerSubscriptions[id] = nil
+            peerProjections.removeValue(forKey: id)?.cancel()
+            peerActivityByOwner[id] = nil
+        }
         for peer in peers {
             let id = ObjectIdentifier(peer)
             guard peerSubscriptions[id] == nil else { continue }
@@ -74,20 +165,24 @@ final class ChatRailActivityModel: ObservableObject {
             )
             .receive(on: DispatchQueue.main)
             .debounce(for: .milliseconds(1), scheduler: DispatchQueue.main)
-            .sink { [weak self] _ in self?.refresh() }
+            .sink { [weak self, weak peer] _ in
+                guard let self, let peer else { return }
+                refreshPeer(peer)
+            }
         }
-        refresh()
+        publishActivity()
     }
 
-    static func peerActivity(
+    nonisolated static func peerActivity(
         sessions: [HermesSession], bots: [BotSummary], prompts: [ProfileScopedID: SidebarSessionStatus] = [:],
         foregroundWorking: Bool, connected: Bool
     ) -> ChatRailActivity {
+        guard connected else { return ChatRailActivity(statuses: [], foregroundWorking: false, isConnected: false) }
         let ownership = BotRailSessionOwnership(bots: bots)
         let mainChats = SessionSidebarBotChats(bots)
         var seen = Set<ProfileScopedID>()
         let statuses: [SidebarSessionStatus] = sessions.compactMap { session in
-            guard !session.isHidden, !session.isKanbanWorkerSession, mainChats.includes(session),
+            guard !session.isHidden, session.appearsInSessionList, mainChats.includes(session),
                 ownership.owner(session) == nil, seen.insert(session.scopedID).inserted
             else { return nil }
             if let prompt = prompts[session.scopedID] { return prompt }
@@ -98,72 +193,82 @@ final class ChatRailActivityModel: ObservableObject {
         return ChatRailActivity(statuses: statuses, foregroundWorking: foregroundWorking, isConnected: connected)
     }
 
-    static func foregroundSessionID(
+    nonisolated static func foregroundSessionID(
         profileID: String?, activeProfileID: String?, foregroundBot: String?, activeSessionID: String?
     ) -> String? {
         foregroundBot == nil && profileID == activeProfileID ? activeSessionID : nil
     }
 
-    private static func project(
-        _ snapshot: SessionNavSidebarSnapshot,
-        seenStore: SidebarSessionSeenStore, model: DockModel
-    ) -> ChatRailActivity {
-        let ownership = BotRailSessionOwnership(bots: model.botMode.bots)
-        let mainChats = SessionSidebarBotChats(model.botMode.bots)
+    private nonisolated static func project(_ inputs: Inputs) -> ChatRailActivity {
+        let snapshot = inputs.snapshot
+        let ownership = BotRailSessionOwnership(bots: inputs.bots)
+        let mainChats = SessionSidebarBotChats(inputs.bots)
         var seen = Set<ProfileScopedID>()
-        let scanned: [HermesSession]
-        switch snapshot.inputs.allBotSessionsState {
-        case .ready(let rows), .stale(let rows, _): scanned = rows
-        case .loading, .empty, .unavailable, .failed: scanned = []
+        let inventory = snapshot.conversations + snapshot.inputs.sessions + inputs.scanned + snapshot.allProfilePinned
+        let sessions = inventory.filter {
+            !$0.isHidden && $0.appearsInSessionList
+                && mainChats.includes($0, fallbackProfileID: snapshot.inputs.profileScopeID)
+                && ownership.owner($0, fallbackProfileID: snapshot.inputs.profileScopeID) == nil
+                && seen.insert(
+                    ProfileScopedID(profileID: $0.profileID ?? snapshot.inputs.profileScopeID, resourceID: $0.id)
+                ).inserted
         }
-        let sessions =
-            (snapshot.conversations + snapshot.inputs.sessions + scanned + snapshot.allProfilePinned).filter {
-                !$0.isHidden && !$0.isKanbanWorkerSession
-                    && mainChats.includes($0, fallbackProfileID: snapshot.inputs.profileScopeID)
-                    && ownership.owner($0, fallbackProfileID: snapshot.inputs.profileScopeID) == nil
-                    && seen.insert(
-                        ProfileScopedID(profileID: $0.profileID ?? snapshot.inputs.profileScopeID, resourceID: $0.id)
-                    ).inserted
-            }
-        let activeProfile = model.sessionProfileID ?? snapshot.inputs.profileScopeID
-        let foregroundBot = model.railForegroundBot
-        var profiles = Dictionary(
-            grouping: snapshot.conversations + snapshot.inputs.sessions + scanned
-                + snapshot.allProfilePinned, by: \.id
-        ).mapValues {
-            Set($0.map { $0.profileID ?? snapshot.inputs.profileScopeID ?? "default" })
+        let activeProfile = inputs.activeProfile
+        let foregroundBot = inputs.foregroundBot
+        var profiles: [String: Set<String>] = [:]
+        for session in inventory {
+            profiles[session.id, default: []].insert(session.profileID ?? snapshot.inputs.profileScopeID ?? "default")
         }
-        for bot in model.botMode.bots {
+        for bot in inputs.bots {
             if let chat = bot.chat { profiles[chat.sessionID, default: []].insert(chat.profileID) }
             if let recent = bot.recentSession { profiles[recent.sessionID, default: []].insert(recent.profileID) }
             if let worker = bot.worker { profiles[worker.sessionID, default: []].insert(bot.id) }
         }
+        let summaries = Dictionary(
+            snapshot.inputs.activeSessions.map {
+                (ProfileScopedID(profileID: $0.profileID ?? activeProfile, resourceID: $0.id), $0)
+            }, uniquingKeysWith: { first, _ in first })
+        let promptedIDs = Set(snapshot.inputs.pendingPrompts.keys.map(\.resourceID))
         let statuses = sessions.map { session in
             let profile = session.profileID ?? snapshot.inputs.profileScopeID
-            let key = ProfileScopedID(profileID: profile, resourceID: session.id)
+            let key = ProfileScopedID(profileID: profile ?? "default", resourceID: session.id)
             if let prompt = snapshot.inputs.pendingPrompts[key] { return prompt }
             let foregroundID = foregroundSessionID(
                 profileID: profile, activeProfileID: activeProfile, foregroundBot: foregroundBot,
                 activeSessionID: snapshot.inputs.activeSessionID)
-            let summary = snapshot.inputs.activeSessions.first {
-                $0.id == session.id && ($0.profileID ?? activeProfile) == profile
-            }
+            let summary = summaries[.init(profileID: profile, resourceID: session.id)]
             let status = SidebarSessionStatusResolver.resolve(
                 session: session, summary: summary,
                 activeSessionID: foregroundID,
                 activeStatus: foregroundID == nil ? nil : snapshot.inputs.activeStatus,
                 attention: profiles[session.id]?.count == 1
-                    && !snapshot.inputs.pendingPrompts.keys.contains(where: { $0.resourceID == session.id })
+                    && !promptedIDs.contains(session.id)
                     ? snapshot.attentionDots[session.id] : nil,
-                seenAt: seenStore.seenAtByKey[SidebarSessionSeenStore.key(profileID: profile, sessionID: session.id)],
-                isProfileBaselined: seenStore.baselinedProfiles.contains(profile ?? ""))
+                seenAt: inputs.seenAt[SidebarSessionSeenStore.key(profileID: profile, sessionID: session.id)],
+                isProfileBaselined: inputs.baselinedProfiles.contains(profile ?? ""))
             return status == .unreadComplete && session.isAutomationSession ? .none : status
         }
         return ChatRailActivity(
             statuses: statuses,
-            foregroundWorking: (model.status == .working || (model.isSending && model.status == .idle))
-                && foregroundBot == nil,
-            isConnected: model.isHermesConnected)
+            foregroundWorking: inputs.foregroundWorking && foregroundBot == nil,
+            isConnected: inputs.connected)
+    }
+}
+
+@MainActor
+enum RailActivityProjection {
+    static func prepare<Value: Sendable>(
+        _ project: @escaping @Sendable () -> Value, apply: @escaping @MainActor (Value) -> Void
+    ) -> Task<Void, Never> {
+        Task {
+            let worker = Task.detached(priority: .userInitiated, operation: project)
+            let result = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            if !Task.isCancelled { apply(result) }
+        }
     }
 }
 

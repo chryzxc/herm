@@ -68,9 +68,61 @@ struct TaskWorkspaceSnapshot: Equatable {
     }
 }
 
+/// One presentation per mounted Tasks page, shared by renders with the same data.
+@MainActor
+final class TaskWorkspaceProjectionCache<Input: Equatable, Output> {
+    private var entry: (input: Input, output: Output)?
+
+    func resolve(_ input: Input, make: (Input) -> Output) -> Output {
+        if let entry, entry.input == input { return entry.output }
+        let output = make(input)
+        entry = (input, output)
+        return output
+    }
+}
+
 /// Pure projection from the global Kanban list to the Tasks page. Hermes owns
 /// every task and project; this only filters, groups, and orders them.
 enum TaskWorkspacePresentation {
+    struct Inputs: Equatable {
+        let tasks: [KanbanTaskSummary]
+        let projects: [ProjectSummary]
+        let scope: TaskScope
+        let sourceBatches: [[TaskSourceItem]]
+        let projectByRepository: [String: String]
+        let hiddenSuggestions: String
+        let suggestionPlace: TaskSuggestionPlace?
+    }
+
+    struct Page {
+        let snapshot: TaskWorkspaceSnapshot
+        let title: String
+        let toPlanIDs: [String]
+        let suggestions: (visible: [TaskSourceItem], hidden: [TaskSourceItem])
+    }
+
+    static func page(_ input: Inputs) -> Page {
+        let items = TaskSourcePresentation.merge(input.sourceBatches)
+        let planned = items.isEmpty ? [:] : TaskSourcePresentation.plannedTasks(input.tasks)
+        let hidden = TaskSuggestionMemory.hidden(from: input.hiddenSuggestions)
+        let counts = TaskSourcePresentation.toPlanByProject(
+            items, projectByRepository: input.projectByRepository, planned: planned, hidden: hidden)
+        let all = TaskSourcePresentation.suggestions(
+            items, in: .everything, projectByRepository: input.projectByRepository, planned: planned, hidden: hidden)
+        let suggestions: (visible: [TaskSourceItem], hidden: [TaskSourceItem]) =
+            switch input.suggestionPlace {
+            case .everything: all
+            case let place?:
+                TaskSourcePresentation.suggestions(
+                    items, in: place, projectByRepository: input.projectByRepository, planned: planned, hidden: hidden)
+            case nil: (visible: [], hidden: [])
+            }
+        return Page(
+            snapshot: make(tasks: input.tasks, projects: input.projects, scope: input.scope, toPlan: counts),
+            title: title(for: input.scope, projects: input.projects),
+            toPlanIDs: all.visible.map(\.id), suggestions: suggestions)
+    }
+
     static func isWorkSectionFolded(
         _ lane: KanbanLane, override: Bool?, hasOpenMatches: Bool, isFiltered: Bool
     ) -> Bool {
@@ -115,43 +167,58 @@ enum TaskWorkspacePresentation {
     ) -> TaskWorkspaceSnapshot {
         let live = tasks.filter { !isArchived($0) }
         let renderable = projects.filter(\.isRenderableProject)
-        let visible = live.filter { includes($0, in: scope) }
-
+        var byStatus: [String: KanbanLane] = [:]
         var byLane: [KanbanLane: [KanbanTaskSummary]] = [:]
-        for task in visible {
-            byLane[KanbanBoardPresentation.lane(for: task.status), default: []].append(task)
+        var byProject: [String: (total: Int, open: Int)] = [:]
+        var inboxCount = 0
+        var allOpenCount = 0
+        var noProjectCount = 0
+        var noProjectOpenCount = 0
+        for task in live {
+            let lane = byStatus[task.status] ?? KanbanBoardPresentation.lane(for: task.status)
+            byStatus[task.status] = lane
+            let open = lane != .done ? 1 : 0
+            allOpenCount += open
+            if lane == .blocked || lane == .review { inboxCount += 1 }
+            if let project = task.projectID {
+                byProject[project, default: (0, 0)].total += 1
+                byProject[project, default: (0, 0)].open += open
+            } else {
+                noProjectCount += 1
+                noProjectOpenCount += open
+            }
+            if includes(task, in: scope, lane: lane) {
+                byLane[lane, default: []].append(task)
+            }
         }
         let sections = sectionOrder.map { lane in
             TaskStatusSection(lane: lane, tasks: ordered(byLane[lane] ?? [], lane: lane))
         }
 
-        var countByProject: [String: Int] = [:]
-        var openByProject: [String: Int] = [:]
-        for task in live {
-            guard let projectID = task.projectID else { continue }
-            countByProject[projectID, default: 0] += 1
-            if KanbanBoardPresentation.lane(for: task.status) != .done { openByProject[projectID, default: 0] += 1 }
-        }
         let names = displayNames(for: renderable)
         return TaskWorkspaceSnapshot(
             sections: sections,
-            inboxCount: live.filter { includes($0, in: .inbox) }.count,
+            inboxCount: inboxCount,
             allCount: live.count,
-            noProjectCount: live.filter { $0.projectID == nil }.count,
-            allOpenCount: live.filter(isOpen).count,
-            noProjectOpenCount: live.filter { $0.projectID == nil && isOpen($0) }.count,
+            noProjectCount: noProjectCount,
+            allOpenCount: allOpenCount,
+            noProjectOpenCount: noProjectOpenCount,
             projects: renderable.map {
                 TaskProjectEntry(
-                    id: $0.id, name: names[$0.id] ?? $0.name, path: $0.name, count: countByProject[$0.id] ?? 0,
-                    openCount: openByProject[$0.id] ?? 0, toPlan: toPlan[$0.id] ?? 0)
+                    id: $0.id, name: names[$0.id] ?? $0.name, path: $0.name, count: byProject[$0.id]?.total ?? 0,
+                    openCount: byProject[$0.id]?.open ?? 0, toPlan: toPlan[$0.id] ?? 0)
             }
         )
     }
 
     static func includes(_ task: KanbanTaskSummary, in scope: TaskScope) -> Bool {
+        includes(task, in: scope, lane: nil)
+    }
+
+    private static func includes(_ task: KanbanTaskSummary, in scope: TaskScope, lane: KanbanLane?) -> Bool {
         switch scope {
         case .all: true
-        case .inbox: [.blocked, .review].contains(KanbanBoardPresentation.lane(for: task.status))
+        case .inbox: [.blocked, .review].contains(lane ?? KanbanBoardPresentation.lane(for: task.status))
         case .project(let id): task.projectID == id
         case .noProject: task.projectID == nil
         // To plan lists items that aren't tasks yet, never tasks.
@@ -207,26 +274,23 @@ enum TaskWorkspacePresentation {
         return 1
     }
 
-    private static func isOpen(_ task: KanbanTaskSummary) -> Bool {
-        KanbanBoardPresentation.lane(for: task.status) != .done
-    }
-
     private static func isArchived(_ task: KanbanTaskSummary) -> Bool {
         task.status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "archived"
     }
 
     /// Done is history, newest first; queues follow dispatch priority, then the newest.
     private static func ordered(_ tasks: [KanbanTaskSummary], lane: KanbanLane) -> [KanbanTaskSummary] {
+        guard tasks.count > 1 else { return tasks }
+        let noDate = Date.distantPast
+        // Extract sort keys once and move indices, so comparing two rows never copies their details.
+        let order: [Int]
         if lane == .done {
-            return tasks.sorted {
-                ($0.completedAt ?? .distantPast, $0.id) > ($1.completedAt ?? .distantPast, $1.id)
-            }
+            let keys = tasks.map { ($0.completedAt ?? noDate, $0.id) }
+            order = keys.indices.sorted { keys[$0] > keys[$1] }
+        } else {
+            let keys = tasks.map { (Int($0.priority ?? "") ?? 0, $0.createdAt ?? noDate) }
+            order = keys.indices.sorted { keys[$0] > keys[$1] }
         }
-        return tasks.sorted {
-            let lhs = Int($0.priority ?? "") ?? 0
-            let rhs = Int($1.priority ?? "") ?? 0
-            if lhs != rhs { return lhs > rhs }
-            return ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast)
-        }
+        return order.map { tasks[$0] }
     }
 }

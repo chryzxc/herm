@@ -341,6 +341,26 @@ struct AgentProjectionTests {
         #expect(model.observedKanbanTaskIDs == ["t_33604ca9"])
     }
 
+    @Test func kanbanEvidenceResolvesForItsCapturedSessionAfterSwitching() async {
+        let model = DockModel(initialSessionID: "fixture-a", loadArchives: false)
+        func event(_ id: String) -> AgentEvent {
+            .init(id: UUID(), type: "tool.complete", detail: "hermes kanban show \(id)", timestamp: .now)
+        }
+        model.recentEvents = [event("t_first")]
+        let original = model.captureKanbanEvidence()
+        #expect(await model.resolveKanbanEvidence(original) == ["t_first"])
+        #expect(model.cachedKanbanEvidence?.stamp == original.stamp)
+
+        model.sessionID = "fixture-b"
+        model.sessionStorageID = "fixture-b"
+        model.kanbanAttributionSessionID = "fixture-b"
+        model.recentEvents = [event("t_next")]
+        #expect(model.observedKanbanTaskIDs == ["t_next"])
+        let current = model.cachedKanbanEvidence?.stamp
+        #expect(await model.resolveKanbanEvidence(original) == ["t_first"])
+        #expect(model.cachedKanbanEvidence?.stamp == current)
+    }
+
     @Test func lateProgressCannotReopenACompletedAgent() {
         #expect(DockModel.agentStatus(current: "complete", eventType: "subagent.tool") == "complete")
         #expect(DockModel.agentStatus(current: "running", eventType: "subagent.complete") == "complete")

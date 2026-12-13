@@ -4,6 +4,26 @@ import Testing
 @testable import Herm
 
 struct ChatMediaSegmentTests {
+    @Test func prefetchedMediaStillMatchesTheCurrentToolResults() async {
+        let id = UUID()
+        let text = "## Output\n\n![Diagram](/tmp/diagram.png)"
+        let first = await Task.detached {
+            ChatMediaSegment.prepared(messageID: id, revision: 1, text: text, activity: [])
+        }.value
+        let producer = ActiveToolCall(
+            id: "image", name: "image_generate", input: "", context: "", startedAt: .now,
+            result: "MEDIA:/tmp/extra.png", isComplete: true)
+        #expect(first == [.markdown("## Output"), .media("/tmp/diagram.png")])
+        #expect(ChatMediaSegment.prepared(messageID: id, revision: 1, text: text, activity: []) == first)
+        #expect(
+            ChatMediaSegment.prepared(messageID: id, revision: 1, text: text, activity: [producer])
+                == first + [.media("/tmp/extra.png")])
+        #expect(
+            ChatMediaSegment.prepared(messageID: id, revision: 2, text: "Updated", activity: []) == [
+                .markdown("Updated")
+            ])
+    }
+
     @Test func mixedReplyKeepsTheSurfaceAndEachDeliveryOnce() {
         let surface = """
             ~~~herm-ui
@@ -307,10 +327,10 @@ struct ChatMediaSegmentTests {
             ])
     }
 
-    @Test func producerJSONKeepsLiteralPathOrder() {
+    @Test func producerJSONKeepsPathsInArrayOrder() {
         let call = ActiveToolCall(
             id: "paths", name: "document_create", input: "", context: "", startedAt: .now,
-            result: #"{"output_file":"/fixture/z.pdf","path":"/fixture/a.pdf"}"#, isComplete: true)
+            result: #"{"artifacts":["/fixture/z.pdf","/fixture/a.pdf"]}"#, isComplete: true)
         #expect(ArtifactService.deliveredFiles(in: [call]) == ["/fixture/z.pdf", "/fixture/a.pdf"])
     }
 }

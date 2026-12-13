@@ -29,23 +29,60 @@ extension DockModel {
     }
 
     /// Pins live in Herm's own store as references; Hermes has no pin feature to ask.
-    func refreshMessagePins() async { reloadMessagePins() }
+    func refreshMessagePins() async {
+        guard let owner = navigationSessionID else { return }
+        let generation = sessionResumeGeneration
+        let profile = sessionProfileID
+        await messagePinStore.prepare()
+        guard !Task.isCancelled, !hasShutDown, generation == sessionResumeGeneration,
+            owner == navigationSessionID, profile == sessionProfileID
+        else { return }
+        reloadMessagePins()
+    }
 
     func reloadMessagePins() {
         guard let owner = navigationSessionID else { return }
-        let refreshed = messagePinStore.pins(profile: sessionProfileID, sessionID: owner).map { record in
-            let reference = storedMessageReferences.first { pin(record, matches: $0.value) }
-            let text = reference.flatMap { entry in messages.first { $0.id == entry.key }?.text } ?? ""
-            return PinnedMessage(
-                record: record, preview: String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160)))
+        let records = messagePinStore.pins(profile: sessionProfileID, sessionID: owner)
+        let targets = pinTargets(records)
+        var missing = Set(targets.compactMap { $0 })
+        var previews: [UUID: String] = [:]
+        for message in messages.reversed() {
+            if missing.isEmpty { break }
+            guard missing.remove(message.id) != nil else { continue }
+            previews[message.id] = String(message.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
+        }
+        let refreshed = zip(records, targets).map { record, id in
+            PinnedMessage(record: record, preview: id.flatMap { previews[$0] } ?? "")
         }
         if pinnedMessages != refreshed { pinnedMessages = refreshed }
         if !messagePinsSupported { messagePinsSupported = true }
         if messagePinError != messagePinMutationFeedback?.error { messagePinError = messagePinMutationFeedback?.error }
     }
 
-    private func pin(_ record: MessagePinRecord, matches reference: StoredMessageReference) -> Bool {
-        PinnedMessage(record: record, preview: "").matches(reference)
+    /// The row index covers normal reads; one reverse pass handles legacy references and ID remaps.
+    private func pinTargets(_ records: [MessagePinRecord]) -> [UUID?] {
+        var legacy: (uids: [String: UUID], rows: [Int: UUID])?
+        return records.map { record in
+            let pin = PinnedMessage(record: record, preview: "")
+            if let indexed = transcriptMessageIDsByRowID[record.rowID],
+                let reference = storedMessageReferences[indexed], pin.matches(reference)
+            {
+                return indexed
+            }
+            if legacy == nil {
+                var uids: [String: UUID] = [:]
+                var rows: [Int: UUID] = [:]
+                for (id, reference) in storedMessageReferences {
+                    if let uid = reference.uid {
+                        if uids[uid] == nil { uids[uid] = id }
+                    } else if rows[reference.rowID] == nil {
+                        rows[reference.rowID] = id
+                    }
+                }
+                legacy = (uids, rows)
+            }
+            return legacy?.uids[pin.uid] ?? legacy?.rows[pin.rowID]
+        }
     }
 
     func toggleMessagePinned(_ message: ChatMessage) async {
@@ -61,7 +98,10 @@ extension DockModel {
         var records = messagePinStore.pins(profile: sessionProfileID, sessionID: owner)
         records.removeAll { $0.rowID == record.rowID }
         if pinned { records.append(record) }
-        messagePinStore.save(records, profile: sessionProfileID, sessionID: owner)
+        guard messagePinStore.save(records, profile: sessionProfileID, sessionID: owner) else {
+            recordMessagePinFeedback(error: "Couldn’t save pinned messages.")
+            return
+        }
         recordMessagePinFeedback(error: nil)
         reloadMessagePins()
     }
@@ -73,7 +113,7 @@ extension DockModel {
 
     func messageID(forPin pin: PinnedMessage) async -> UUID? {
         let generation = sessionResumeGeneration
-        if let id = storedMessageReferences.first(where: { pin.matches($0.value) })?.key,
+        if let id = pinTargets([pin.record]).first.flatMap({ $0 }),
             messages.contains(where: { $0.id == id })
         {
             return id
@@ -81,7 +121,7 @@ extension DockModel {
         _ = await loadTranscriptHistory(through: pin.rowID)
         guard generation == sessionResumeGeneration else { return nil }
         reloadMessagePins()
-        guard let id = storedMessageReferences.first(where: { pin.matches($0.value) })?.key,
+        guard let id = pinTargets([pin.record]).first.flatMap({ $0 }),
             messages.contains(where: { $0.id == id })
         else {
             messagePinError =

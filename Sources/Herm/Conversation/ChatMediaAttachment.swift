@@ -1,11 +1,60 @@
 import AppKit
 import SwiftUI
+import os
 
 /// Splits an assistant reply so each line-level `MEDIA:<path>` delivery renders
 /// as a download card in place, like Hermes Desktop, instead of raw text.
-enum ChatMediaSegment: Equatable {
+enum ChatMediaSegment: Equatable, Sendable {
     case markdown(String)
     case media(String)
+
+    /// The prefetch worker and rendered rows share one bounded, revision-checked projection.
+    static func prepared(
+        messageID: UUID, revision: Int, text: String, activity: [ActiveToolCall]
+    ) -> [Self] {
+        let key = "\(messageID):\(revision)" as NSString
+        if let entry = cache.withLockUnchecked({ $0.object(forKey: key) }),
+            entry.text == text, entry.activity == activity
+        {
+            return entry.segments
+        }
+        let segments = split(text, delivered: ArtifactService.deliveredFiles(in: activity))
+        let entry = Prepared(text: text, activity: activity, segments: segments)
+        cache.withLockUnchecked { $0.setObject(entry, forKey: key, cost: entry.cost) }
+        return segments
+    }
+
+    private final class Prepared: Sendable {
+        let text: String
+        let activity: [ActiveToolCall]
+        let segments: [ChatMediaSegment]
+        let cost: Int
+
+        init(text: String, activity: [ActiveToolCall], segments: [ChatMediaSegment]) {
+            self.text = text
+            self.activity = activity
+            self.segments = segments
+            cost =
+                text.utf8.count
+                + segments.reduce(0) { cost, segment in
+                    switch segment {
+                    case .markdown(let value), .media(let value): cost + value.utf8.count
+                    }
+                }
+                + activity.reduce(0) { cost, call in
+                    cost + 256 + call.input.utf8.count + call.context.utf8.count
+                        + (call.result?.utf8.count ?? 0) + (call.diffPreview?.utf8.count ?? 0)
+                }
+        }
+    }
+
+    private static let cache = OSAllocatedUnfairLock(
+        uncheckedState: {
+            let cache = NSCache<NSString, Prepared>()
+            cache.countLimit = 256
+            cache.totalCostLimit = 8 * 1024 * 1024
+            return cache
+        }())
 
     /// `delivered` are files tools produced (e.g. image_generate), which rarely
     /// repeat a MEDIA: tag in the reply; they follow the text.
@@ -24,7 +73,11 @@ enum ChatMediaSegment: Equatable {
     }
 
     private static func splitText(_ text: String) -> ([ChatMediaSegment], Set<String>) {
-        guard text.contains("MEDIA:") || text.contains("![") || text.contains("::preview{")
+        let source = text as NSString
+        guard
+            source.range(of: "MEDIA:", options: .literal).location != NSNotFound
+                || source.range(of: "![", options: .literal).location != NSNotFound
+                || source.range(of: "::preview{", options: .literal).location != NSNotFound
         else { return ([.markdown(text)], []) }
         var segments: [ChatMediaSegment] = []
         var inlineWidgets: Set<String> = []
@@ -57,7 +110,9 @@ enum ChatMediaSegment: Equatable {
                     flush()
                     segments.append(.media(file))
                 }
-            } else if let image = trimmed.range(of: #"^!\[[^\]]*\]\(([^)\s]+)\)$"#, options: .regularExpression) {
+            } else if trimmed.hasPrefix("!["),
+                let image = trimmed.range(of: #"^!\[[^\]]*\]\(([^)\s]+)\)$"#, options: .regularExpression)
+            {
                 flush()
                 segments.append(
                     .media(

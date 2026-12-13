@@ -1333,55 +1333,38 @@ struct ArtifactsInspectorView: View {
         }
         guard !Task.isCancelled, refreshGeneration == generation else { return }
         progress.stop()
-        if !indexIncomplete { indexedSessions = sessionsByID }
-        var next: [ArtifactRecord] = []
-        var failedSessionIDs = Set<ProfileScopedID>()
-        var lastFailure: String?
-        var nextCache: [ProfileScopedID: ArtifactIndexLoader.CachedSession] = [:]
-        for result in results {
-            if let error = result.error {
-                failedSessionIDs.insert(ProfileScopedID(profileID: result.profileID, resourceID: result.sessionID))
-                lastFailure = error
-            } else {
-                next.append(contentsOf: result.records)
-                let key = ProfileScopedID(profileID: result.profileID, resourceID: result.sessionID)
-                if let session = sessionsByID[key] {
-                    nextCache[key] = ArtifactIndexLoader.CachedSession(session: session, records: result.records)
-                }
+        let base = recordIndex
+        let partial = progress.partialRecords
+        let scope = sessionScope
+        while !Task.isCancelled, refreshGeneration == generation {
+            let bookmarks = savedTools.bookmarks
+            let resources = savedTools.resourceBookmarks
+            let worker = Task.detached(priority: .utility) { [results, sessionsByID] in
+                try ArtifactIndexProgressPublisher.finalize(
+                    base: base, previous: previous, results: results, sessions: sessionsByID, partial: partial,
+                    incomplete: indexIncomplete, scope: scope, bookmarks: bookmarks, resources: resources)
             }
+            let final = await withTaskCancellationHandler {
+                try? await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled, refreshGeneration == generation, let final else { return }
+            // A bookmark edit while the worker was running owns the newer state.
+            guard savedTools.bookmarks == bookmarks, savedTools.resourceBookmarks == resources else { continue }
+            if !indexIncomplete { indexedSessions = sessionsByID }
+            artifactCache = final.cache
+            failedSessionCount = final.failedSessionCount
+            if final.allFailed {
+                errorMessage =
+                    "Hermes couldn't read \(final.failedSessionCount) of \(sessionsByID.count) sessions. "
+                    + (final.lastFailure ?? "")
+            }
+            savedTools.applyReconciledBookmarks(final.bookmarks)
+            if recordIndex !== final.snapshot { recordIndex = final.snapshot }
+            break
         }
-        artifactCache = nextCache
-        next.append(contentsOf: progress.partialRecords.values.flatMap { $0 })
-        // Keep the prior artifacts for sessions that could not be read this
-        // cycle, while allowing successful sessions and removed sessions to
-        // converge to the latest authoritative index.
-        next.append(
-            contentsOf: previous.filter {
-                failedSessionIDs.contains($0.scopedSessionID)
-                    || (indexIncomplete && sessionsByID[$0.scopedSessionID] == nil)
-            })
-        failedSessionCount = failedSessionIDs.count
-        var finalRecords = Dictionary(next.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        if !failedSessionIDs.isEmpty && finalRecords.isEmpty {
-            errorMessage =
-                "Hermes couldn't read \(failedSessionIDs.count) of \(sessionsByID.count) sessions. \(lastFailure ?? "")"
-        }
-        for bookmark in savedTools.resourceBookmarks where finalRecords[bookmark.id] == nil {
-            guard sessionScope == nil || sessionScope == bookmark.record.scopedSessionID else { continue }
-            finalRecords[bookmark.id] = bookmark.record
-        }
-        var ordered = finalRecords.values.sorted(by: ArtifactIndexProgressPublisher.newestFirst)
-        savedTools.reconcile(ordered.compactMap { $0.generated?.reference })
-        for bookmark in savedTools.bookmarks where finalRecords[bookmark.id] == nil {
-            let reference = bookmark.reference
-            let scope = ProfileScopedID(profileID: reference.profileID, resourceID: reference.sessionID)
-            guard sessionScope == nil || sessionScope == scope else { continue }
-            ordered.append(
-                ArtifactRecord(
-                    value: "", sessionID: reference.sessionID, sessionTitle: bookmark.sessionTitle,
-                    timestamp: .distantPast, profileID: reference.profileID, unavailableBookmark: bookmark))
-        }
-        if records != ordered { recordIndex = RichArtifactIndex.Snapshot(ordered) }
+        guard !Task.isCancelled, refreshGeneration == generation else { return }
         completedManualRefreshID = manualRefreshID
         completedAutomaticRefreshID = automaticID
         resetPages()

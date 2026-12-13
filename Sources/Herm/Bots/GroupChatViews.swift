@@ -1204,10 +1204,11 @@ struct GroupChatView: View {
                         .id(event.id)
                     }
                     replyStage
-                    Color.clear.frame(height: 1).id("bottom")
+                    // Include the bottom inset in the tail anchor.
+                    Color.clear.frame(height: 1).dockPadding(.bottom, 12).id("bottom")
                 }
                 .dockPadding(.horizontal, metrics.contentInset)
-                .dockPadding(.vertical, 12)
+                .dockPadding(.top, 12)
                 .frame(maxWidth: metrics.readingWidth)
                 .frame(maxWidth: .infinity)
                 .background {
@@ -1223,7 +1224,7 @@ struct GroupChatView: View {
                         onContentResize: {
                             DispatchQueue.main.async {
                                 if scrollPresentation.isAtBottom, scrollTarget == nil {
-                                    scrollController.scrollToBottom()
+                                    proxy.scrollTo("bottom", anchor: .bottom)
                                 }
                             }
                         }

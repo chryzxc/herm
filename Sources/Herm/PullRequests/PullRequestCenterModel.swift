@@ -471,7 +471,7 @@ final class PullRequestCenterModel: ObservableObject {
         {
             return current
         }
-        if let updated { details.records[record.id] = updated }
+        if let updated { details.updateSummary(updated, readAt: api.now()) }
         if let updated, let index = records.firstIndex(where: { $0.id == record.id }) {
             records[index] = updated
         }
