@@ -8,6 +8,27 @@ struct ControlTowerNotification: Identifiable, Equatable {
 }
 
 enum ControlTowerNotificationPolicy {
+    static let ordinaryFocusCriteria = "activity"
+
+    static func focusCriteria(for notice: HermNotice) -> String {
+        let isPriority = notice.kind == .approval || notice.kind == .failure
+        if notice.source == .routine { return isPriority ? "routine-priority" : "routine" }
+        return isPriority ? "priority" : ordinaryFocusCriteria
+    }
+
+    static func focusPredicate(_ notifications: HermFocusNotifications, includesRoutines: Bool) -> NSPredicate {
+        switch notifications {
+        case .all:
+            includesRoutines
+                ? NSPredicate(value: true)
+                : NSPredicate(format: "NOT (SELF IN %@)", ["routine", "routine-priority"])
+        case .approvalsAndFailures:
+            NSPredicate(format: "SELF IN %@", includesRoutines ? ["priority", "routine-priority"] : ["priority"])
+        case .none:
+            NSPredicate(value: false)
+        }
+    }
+
     static func newlyNotifiableAttention(_ items: [AttentionItem], previouslyNotified: Set<String>)
         -> [ControlTowerNotification]
     {

@@ -831,6 +831,7 @@ final class DeveloperWorkflowModel: ObservableObject {
             interruptionCoordinator?.admit(interruption, channel: .system) != false
         {
             let content = UNMutableNotificationContent()
+            content.filterCriteria = ControlTowerNotificationPolicy.focusCriteria(for: interruption)
             content.title = "Repository changed"
             content.sound = HermNotificationPreferences.sound(defaults: .standard)
             content.categoryIdentifier = HermNotificationAction.activityCategory

@@ -99,6 +99,7 @@ struct HermNotificationDeliverySettings: View {
                 return
             }
             let content = UNMutableNotificationContent()
+            content.filterCriteria = ControlTowerNotificationPolicy.ordinaryFocusCriteria
             content.title = "Herm test notification"
             content.body = "Desktop alerts are enabled in Herm."
             content.sound = HermNotificationPreferences.sound(defaults: .standard)

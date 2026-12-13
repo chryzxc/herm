@@ -24,6 +24,7 @@ enum GroupReplyNotifier {
             gatewayID: gatewayID)
         guard HermNotificationPreferences.allows(notice, defaults: defaults) else { return }
         let content = UNMutableNotificationContent()
+        content.filterCriteria = ControlTowerNotificationPolicy.focusCriteria(for: notice)
         content.title = "\(member?.displayName ?? memberID) in \(room.name)"
         content.body = String(firstLine(GenerativeUIIntegration.plainText(event.text)).prefix(240))
         content.sound = HermNotificationPreferences.sound(defaults: defaults)

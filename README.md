@@ -502,6 +502,11 @@ Shared interface motion includes smoothly updating progress meters and section c
 
 ### Conversations
 
+In macOS **System Settings → Focus**, add **Herm** under Focus Filters to allow
+all Herm notifications, only approvals and failures, or none. Routine notices
+have their own toggle. Herm resumes its usual notification settings when the
+Focus ends.
+
 Herm accepts external links for exact IDs in the current workspace and profile:
 `herm://session/<id>`, `herm://new?project=<id>&prompt=<text>`,
 `herm://kanban/<task-id>`, and `herm://approvals`. A project link requires an
