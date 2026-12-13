@@ -48,8 +48,9 @@ struct NativeCompactionGatewayTests {
             executable: script.path, environment: ["RECEIPT": receipt.base64EncodedString()], profile: "default")
         let ownerPath = try await cli.expectedAuthority()
         let ownerReply = try await cli.capture(HermesLocalGatewayAttach.arguments(profile: nil))
-        let owner = try #require(HermesLocalGatewayAttach.grant(
-            exitCode: ownerReply.code, output: ownerReply.data, expectedProfileAuthority: ownerPath))
+        let owner = try #require(
+            HermesLocalGatewayAttach.grant(
+                exitCode: ownerReply.code, output: ownerReply.data, expectedProfileAuthority: ownerPath))
         let sibling = try await cli.siblingEndpoint("second", owner: owner.endpoint)
         #expect(sibling.profileID == "/scratch/second")
         let gateway = HermesGateway(connectionSettings: GatewayConnectionSettings(), localCLI: cli)
@@ -85,7 +86,9 @@ struct NativeCompactionGatewayTests {
             let result = try await gateway.request("session.compress", params: params)
             #expect(result["status"] as? String == "compressed")
         } else {
-            await #expect(throws: (any Error).self) { _ = try await gateway.request("session.compress", params: params) }
+            await #expect(throws: (any Error).self) {
+                _ = try await gateway.request("session.compress", params: params)
+            }
         }
         #expect(grants == 1)
         gateway.close()

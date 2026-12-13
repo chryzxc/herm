@@ -187,7 +187,7 @@ extension DockModel {
                             self.compactingSessionID = nil
                         }
                     }
-                    func appendCompactionOutput(_ text: String, isError: Bool = false) {
+                    @MainActor func appendCompactionOutput(_ text: String, isError: Bool = false) {
                         guard sessionResumeGeneration == generation, self.sessionID == sessionID else { return }
                         messages.append(ChatMessage(role: .hermes, text: text, isError: isError))
                     }

@@ -65,11 +65,13 @@ enum HermesNativeChatAdapter {
             guard value["summary"] == nil || value["summary"] is [String: Any] else { throw Invalid.response }
             let summary = value["summary"] as? [String: Any] ?? [:]
             let flags = ["aborted", "blocked_by_data_policy", "refused_would_grow"]
-            guard flags.allSatisfy({ key in
-                guard let value = summary[key] else { return true }
-                guard let number = value as? NSNumber else { return false }
-                return CFGetTypeID(number) == CFBooleanGetTypeID()
-            }) else { throw Invalid.response }
+            guard
+                flags.allSatisfy({ key in
+                    guard let value = summary[key] else { return true }
+                    guard let number = value as? NSNumber else { return false }
+                    return CFGetTypeID(number) == CFBooleanGetTypeID()
+                })
+            else { throw Invalid.response }
             let refused = flags.contains { summary[$0] as? Bool == true }
             result["status"] = refused ? "aborted" : "noop"
             let parts = [summary["headline"] as? String, summary["note"] as? String].compactMap { text in

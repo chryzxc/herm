@@ -68,7 +68,10 @@
                 ["session_id": "bot_tip", "operation": "compress", "status": "pending", "revision": 2],
                 ["session_id": "bot_tip", "operation": "compress", "status": "noop", "summary": []],
                 ["session_id": "bot_tip", "operation": "compress", "status": "noop", "summary": ["aborted": "true"]],
-                try JSONSerialization.jsonObject(with: Data(#"{"session_id":"bot_tip","operation":"compress","status":"noop","summary":{"aborted":1}}"#.utf8)) as! [String: Any],
+                try JSONSerialization.jsonObject(
+                    with: Data(
+                        #"{"session_id":"bot_tip","operation":"compress","status":"noop","summary":{"aborted":1}}"#.utf8
+                    )) as! [String: Any],
             ]
             for receipt in invalidReceipts {
                 do {
