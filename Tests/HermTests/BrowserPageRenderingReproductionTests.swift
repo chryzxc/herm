@@ -163,6 +163,27 @@ struct BrowserPageRenderingReproductionTests {
         #expect(browser.panelSize == visible.bounds.size)
     }
 
+    @Test func liveResizeFitsTheExistingFrameAndReportsTheReleasedViewport() {
+        let browser = AgentBrowser(profileID: "resizing-canvas")
+        let initial = CGSize(width: 640, height: 400)
+        let canvas = AgentBrowserCanvas(frame: CGRect(origin: .zero, size: initial))
+        let window = NSWindow(contentRect: canvas.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        canvas.browser = browser
+        window.contentView = canvas
+        defer { window.contentView = nil }
+
+        canvas.isHostResizing = true
+        canvas.setFrameSize(CGSize(width: 480, height: 400))
+        canvas.setFrameSize(CGSize(width: 320, height: 360))
+
+        #expect(canvas.pageRect.width <= 320)
+        #expect(browser.panelSize == initial)
+
+        canvas.isHostResizing = false
+
+        #expect(browser.panelSize == CGSize(width: 320, height: 360))
+    }
+
     @Test func unchangedCanvasUpdatesLeaveTheOtherWindowsViewportAlone() {
         let browser = AgentBrowser(profileID: "shared-viewport")
         let first = AgentBrowserCanvas(frame: NSRect(x: 0, y: 0, width: 600, height: 400))

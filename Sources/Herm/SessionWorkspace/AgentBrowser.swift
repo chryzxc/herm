@@ -1316,6 +1316,11 @@ enum AgentPageEvent: Equatable {
 /// Live view of the agent browser: draws screencast frames and forwards input as CDP events.
 final class AgentBrowserCanvas: NSView {
     var surfaceVisible = true { didSet { if surfaceVisible != oldValue { updateViewing() } } }
+    var isHostResizing = false {
+        didSet {
+            if oldValue && !isHostResizing { reportViewport() }
+        }
+    }
     /// SwiftUI reuses one canvas across sessions, so rebinding moves the viewer to the new browser;
     /// otherwise the new one never streams and the old one streams to nobody.
     var browser: AgentBrowser? {
@@ -1613,7 +1618,7 @@ final class AgentBrowserCanvas: NSView {
     }
 
     private func reportViewport() {
-        guard window != nil, surfaceVisible, !isHiddenOrHasHiddenAncestor else { return }
+        guard !isHostResizing, window != nil, surfaceVisible, !isHiddenOrHasHiddenAncestor else { return }
         browser?.resize(to: bounds.size, scale: window?.backingScaleFactor ?? 2)
     }
 
@@ -1893,15 +1898,20 @@ private final class AgentClickRipple: NSView {
 private struct AgentCanvasView: NSViewRepresentable {
     let browser: AgentBrowser
     @Environment(\.dockHostVisible) private var hostVisible
+    @Environment(\.dockHostResizing) private var hostResizing
+
     func makeNSView(context: Context) -> AgentBrowserCanvas {
         let canvas = AgentBrowserCanvas(frame: .zero)
         canvas.surfaceVisible = hostVisible
+        canvas.isHostResizing = hostResizing
         canvas.browser = browser
         return canvas
     }
     func updateNSView(_ nsView: AgentBrowserCanvas, context: Context) {
+        if hostResizing { nsView.isHostResizing = true }
         nsView.surfaceVisible = hostVisible
         nsView.browser = browser
+        if !hostResizing { nsView.isHostResizing = false }
     }
     static func dismantleNSView(_ nsView: AgentBrowserCanvas, coordinator: ()) {
         nsView.surfaceVisible = false

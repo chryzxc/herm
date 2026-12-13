@@ -5784,8 +5784,9 @@ share the decoded image as layer contents. Blank WebKit tabs keep the full page
 area available and create their native web view on navigation. Hidden canvases
 release their previous image and restore the browser's cached frame when shown.
 Unchanged navigation state
-does not publish workspace updates. Resizes coalesce metrics updates, request
-layout at the new size and restart capture. The preview keeps the last usable
+does not publish workspace updates. During a window or divider drag, Chromium
+fits the existing frame to the panel. Releasing the drag updates the viewport
+and restarts capture at the settled size. The preview keeps the last usable
 frame if Chromium briefly sends pixels from the previous layout. It retries
 capture once when the first frame has the wrong proportions or resolution.
 Chromium emulates page focus so focus rings and carets show in form fields.
