@@ -15,6 +15,10 @@
         }
     }
 
+    struct UncheckedTranscriptValue<Value>: @unchecked Sendable {
+        let value: Value
+    }
+
     @main
     struct NativeChatAdapterCheck {
         @MainActor static func main() async throws {
