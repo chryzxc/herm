@@ -1089,8 +1089,10 @@ struct QuotaWorkspacePresentation {
         }
     }
 
-    /// All compact surfaces use the page's limiting window and presented snapshots.
-    static func reading(_ snapshots: [ProviderQuotaSnapshot], for provider: String?) -> (
+    /// The composer prioritizes the short window. Other surfaces use the page's limiting window.
+    static func reading(
+        _ snapshots: [ProviderQuotaSnapshot], for provider: String?, preferShortWindow: Bool = false
+    ) -> (
         snapshot: ProviderQuotaSnapshot, window: ProviderQuotaWindow, remaining: Double
     )? {
         let quotaID = quotaProviderID(for: provider)
@@ -1100,10 +1102,34 @@ struct QuotaWorkspacePresentation {
         }
         // A known provider without a reading must not display another provider's quota.
         let candidates = quotaID == nil ? snapshots : matching
-        return candidates.compactMap { snapshot in
-            guard let window = limitingWindow(snapshot), let remaining = window.remainingPercent else { return nil }
-            return (snapshot: snapshot, window: window, remaining: remaining)
-        }.min { $0.remaining < $1.remaining }
+        guard preferShortWindow else {
+            return candidates.compactMap { snapshot in
+                guard let window = limitingWindow(snapshot), let remaining = window.remainingPercent else { return nil }
+                return (snapshot: snapshot, window: window, remaining: remaining)
+            }.min { $0.remaining < $1.remaining }
+        }
+
+        let now = Date.now
+        return candidates.flatMap { snapshot in
+            snapshot.windows.compactMap { window -> (ProviderQuotaSnapshot, ProviderQuotaWindow, Double, Int)? in
+                guard let remaining = EdgeQuotaPreview.remainingPercent(window.remainingPercent) else { return nil }
+                return (snapshot, window, remaining, composerWindowPriority(window, now: now))
+            }
+        }.min { ($0.3, $0.2) < ($1.3, $1.2) }.map { ($0.0, $0.1, $0.2) }
+    }
+
+    private static func composerWindowPriority(_ window: ProviderQuotaWindow, now: Date) -> Int {
+        let label = window.label.lowercased()
+        let id = window.id.lowercased()
+        let words = (id + " " + label).split { !$0.isLetter && !$0.isNumber }
+        if words.contains(where: { ["overall", "total", "aggregate"].contains($0) }) { return 2 }
+        if QuotaForecasting.cycleDuration(for: window, now: now) != nil { return 1 }
+        if label.contains("session") || label.contains("rolling") || label.contains("hour")
+            || id == "5h" || id.hasSuffix("-5h")
+        {
+            return 0
+        }
+        return 1
     }
 
     struct ResetEvent {

@@ -21,7 +21,7 @@ extension ControlCenterModel {
         HermesDiagnosticsService.safeSummary(raw)
     }
 
-    func quotaReading(for provider: String?) -> (
+    func quotaReading(for provider: String?, preferShortWindow: Bool = false) -> (
         snapshot: ProviderQuotaSnapshot, window: ProviderQuotaWindow, remaining: Double
     )? {
         let quotaID = QuotaWorkspacePresentation.quotaProviderID(for: provider)
@@ -31,9 +31,9 @@ extension ControlCenterModel {
         }
         if !pooled.isEmpty {
             let active = pooled.filter { $0.hermesCredential.map(isHermesActiveCredential) == true }
-            return QuotaWorkspacePresentation.reading(active, for: provider)
+            return QuotaWorkspacePresentation.reading(active, for: provider, preferShortWindow: preferShortWindow)
         }
-        return QuotaWorkspacePresentation.reading(providerQuotas, for: provider)
+        return QuotaWorkspacePresentation.reading(providerQuotas, for: provider, preferShortWindow: preferShortWindow)
     }
 
     /// Presentation-only invalidation for the left navigation rail. The
