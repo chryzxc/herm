@@ -304,6 +304,8 @@ struct RepositoryCodeWorkspaceTests {
             try? FileManager.default.removeItem(at: root)
             try? FileManager.default.removeItem(at: outside)
         }
+        try FileManager.default.createDirectory(
+            at: outside.appendingPathComponent("nested"), withIntermediateDirectories: false)
         try "secret".write(to: outside.appendingPathComponent("secret.txt"), atomically: true, encoding: .utf8)
         try "valid".write(to: root.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
         try FileManager.default.createSymbolicLink(
@@ -314,6 +316,7 @@ struct RepositoryCodeWorkspaceTests {
         #expect(!entries.contains { $0.path == "linked" })
         #expect(!entries.contains { $0.path == "linked/secret.txt" })
         #expect(await RepositoryService.projectDirectory(path: root.path, directory: "linked") == nil)
+        #expect(await RepositoryService.projectDirectory(path: root.path, directory: "linked/nested") == nil)
     }
 
     @Test func projectExplorerHidesGeneratedTreesUntilRequested() async throws {
