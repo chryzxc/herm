@@ -88,7 +88,14 @@ final class SessionNavigationSelectionState: ObservableObject {
     }
 
     func clear() { selection = nil }
-    func selectSession(_ id: String) { selection = .session(id) }
+    func selectSession(_ id: String) {
+        if selection == .session(id) {
+            // An explicit click can supersede a pending deep link even when the row is unchanged.
+            revision &+= 1
+            return
+        }
+        selection = .session(id)
+    }
     func selectTask(_ id: UUID) { selection = .task(id) }
     func selectGlobal(_ tab: ControlTab) { selection = .global(tab) }
     func selectArtifacts() { selection = .artifacts }
@@ -218,8 +225,8 @@ final class SessionNavigationState: ObservableObject {
 
     func selectSession(_ id: String) {
         selection.selectSession(id)
-        selectedTaskID = nil
-        selectedSessionID = id
+        if selectedTaskID != nil { selectedTaskID = nil }
+        if selectedSessionID != id { selectedSessionID = id }
     }
 
     /// Route every callback that opens an existing or newly resolved session
@@ -246,9 +253,10 @@ final class SessionNavigationState: ObservableObject {
     }
 
     func synchronizeActiveSession(_ sessionID: String?) {
-        if let sessionID, !sessionID.isEmpty {
-            openSession(sessionID)
-        }
+        guard let sessionID, !sessionID.isEmpty else { return }
+        guard selection.selection != .session(sessionID) || selectedSessionID != sessionID || selectedTaskID != nil
+        else { return }
+        openSession(sessionID)
     }
 
     func openIssueChat(sessionID: String?) {

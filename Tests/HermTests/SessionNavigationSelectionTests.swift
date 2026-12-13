@@ -213,6 +213,26 @@ struct SessionNavigationSelectionTests {
         #expect(state.selectedTaskID == nil)
     }
 
+    @Test func openingAndSynchronizingTheSameSessionPublishesOnce() {
+        let state = SessionNavigationState()
+        var selections: [SessionNavigationSelection?] = []
+        var sessionIDs: [String?] = []
+        let selection = state.selection.$selection.dropFirst().sink { selections.append($0) }
+        let sessionID = state.$selectedSessionID.dropFirst().sink { sessionIDs.append($0) }
+        defer { withExtendedLifetime((selection, sessionID)) {} }
+
+        state.openSession("chat")
+        let openedRevision = state.selection.revision
+        state.synchronizeActiveSession("chat")
+
+        #expect(state.selection.revision == openedRevision)
+        state.selectSession("chat")
+
+        #expect(state.selection.revision == openedRevision + 1)
+        #expect(selections == [.session("chat")])
+        #expect(sessionIDs == ["chat"])
+    }
+
     @Test func transientActiveSessionClearingPreservesNavigationSelection() {
         let state = SessionNavigationState()
         state.synchronizeActiveSession("restored-session")
