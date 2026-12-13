@@ -786,9 +786,10 @@ enum RepositoryService {
     {
         guard isSafeRelativePath(directory), !Task.isCancelled else { return nil }
         let read = Task.detached(priority: .utility) {
-            explorerChildren(
-                of: explorerRoot(path).appendingPathComponent(directory), parent: directory,
-                includeGenerated: includeGenerated)?.map(\.0)
+            let folder = explorerRoot(path).appendingPathComponent(directory).standardizedFileURL
+            // A restored disclosure can outlive the directory it originally pointed to.
+            guard explorerRoot(folder.path).path == folder.path else { return nil as [ProjectFileEntry]? }
+            return explorerChildren(of: folder, parent: directory, includeGenerated: includeGenerated)?.map(\.0)
         }
         return await withTaskCancellationHandler {
             await read.value

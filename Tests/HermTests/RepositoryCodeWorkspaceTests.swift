@@ -313,6 +313,7 @@ struct RepositoryCodeWorkspaceTests {
 
         #expect(!entries.contains { $0.path == "linked" })
         #expect(!entries.contains { $0.path == "linked/secret.txt" })
+        #expect(await RepositoryService.projectDirectory(path: root.path, directory: "linked") == nil)
     }
 
     @Test func projectExplorerHidesGeneratedTreesUntilRequested() async throws {
