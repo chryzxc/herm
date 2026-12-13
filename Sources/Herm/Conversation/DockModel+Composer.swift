@@ -678,6 +678,10 @@ extension DockModel {
     }
 
     func drainQueuedPromptIfIdle(resumePausedQueue: Bool = false) {
+        guard !isGatewayNetworkOffline else {
+            holdQueueForNetworkLoss()
+            return
+        }
         guard sessionActionsReady, !isSending, status == .idle, !isRestoringSession, !isUpdatingSessionModel,
             !isUpdatingSessionFast, conversationQueue?.lostTurn == nil,
             pendingBotMentions.isEmpty,

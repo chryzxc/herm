@@ -1036,6 +1036,7 @@ extension DockModel {
                 sessionID: owner, text: spoken, images: [],
                 profileID: Self.normalizedProfileID(sessionProfileID ?? profileScopeID),
                 mentionProfiles: composerMentionProfiles))
+        if isGatewayNetworkOffline { holdQueueForNetworkLoss() }
         acknowledgeVoiceRequest(usesConversationVoice: true)
         voiceSpokenCaption = "Queued until the current approval and task are finished."
         return true
