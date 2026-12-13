@@ -65,6 +65,7 @@ struct ConversationTranscriptIntegrationTests {
         let evaluations: RowEvaluations
         var scale: CGFloat = 1
         var workspaceSessions: [HermesSession]? = nil
+        var isResizing = false
 
         @ViewBuilder private var surface: some View {
             if let workspaceSessions {
@@ -95,8 +96,9 @@ struct ConversationTranscriptIntegrationTests {
         }
 
         var body: some View {
+            let content = surface.environment(\.dockHostResizing, isResizing)
             #if DEBUG
-                surface.environment(
+                content.environment(
                     \.conversationRowEvaluation,
                     { name, _ in
                         if name == "message" { evaluations.messageBodies += 1 }
@@ -106,7 +108,7 @@ struct ConversationTranscriptIntegrationTests {
                 )
                 .environment(\.dockWorkspaceScale, scale)
             #else
-                surface.environment(\.dockWorkspaceScale, scale)
+                content.environment(\.dockWorkspaceScale, scale)
             #endif
         }
     }
@@ -204,6 +206,29 @@ struct ConversationTranscriptIntegrationTests {
             let origin = document.isFlipped ? top : geometry.documentHeight - geometry.visibleHeight - top
             clip.scroll(to: NSPoint(x: 0, y: origin))
         }
+    }
+
+    @Test func wideningDuringResizeStartsTheMessageMapReadOnlyAfterRelease() async throws {
+        let fixture = Fixture(
+            messages: [.init(role: .hermes, text: "Current reply")],
+            rpcClient: SessionSwitchTimingRPC(rows: []), loadArchives: false)
+        fixture.model.sessionStorageID = "stored"
+        fixture.model.transcriptHistoryCursor = .init(storageSessionID: "stored", profileID: nil)
+        fixture.window.orderFrontRegardless()
+        defer { fixture.window.orderOut(nil) }
+        try await fixture.settle()
+        #expect(fixture.model.hasUnloadedTranscript)
+        #expect(fixture.model.transcriptTimelineTask == nil)
+
+        fixture.host.rootView.isResizing = true
+        fixture.window.setContentSize(NSSize(width: 980, height: 600))
+        try await fixture.settle()
+        #expect(fixture.host.bounds.width >= 980)
+        #expect(fixture.model.transcriptTimelineTask == nil)
+
+        fixture.host.rootView.isResizing = false
+        try await fixture.settle(until: { fixture.model.transcriptTimelineTask != nil })
+        #expect(fixture.model.transcriptTimelineTask != nil)
     }
 
     @Test func unreadDividerMountsAndJumpsToItsMessage() async throws {
@@ -731,7 +756,7 @@ struct ConversationTranscriptIntegrationTests {
         let record = BotActivityRecord(
             id: "bot-dispatch:call-59", originSessionID: "scroll-integration",
             botID: "fixture-bot", botName: "Bot", summary: "Waiting for input", state: .waiting)
-        fixture.model.botActivityBySessionID = ["scroll-integration": [record]]
+        fixture.model.restoreBotActivityArchive(["scroll-integration": [record]])
         fixture.model.botLiveSteps = [record.id: "Original step"]
         try await fixture.settle()
         // A cold runner can still be mounting rows; take the baseline once evaluations stop changing.
@@ -756,7 +781,10 @@ struct ConversationTranscriptIntegrationTests {
         #if DEBUG
             #expect(fixture.evaluations.activityBodies == activity + 1)
         #endif
-        fixture.model.botActivityBySessionID["scroll-integration"]?[0].state = .completed
+        var completed = record
+        completed.state = .completed
+        fixture.model.replaceBotActivityRecord(
+            completed, at: try #require(fixture.model.botActivityIndex.location(for: record.id)))
         try await fixture.settle()
         #expect(fixture.evaluations.messageBodies == bodies)
         #if DEBUG
@@ -950,6 +978,10 @@ struct ConversationTranscriptIntegrationTests {
         // test exercises simultaneous updates independently of occlusion.
         timeline.observe(fixture.model)
         defer { timeline.suspend() }
+        for _ in 0..<60 where timeline.isLoading {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(!timeline.turns.isEmpty)
         let scans = timeline.historyScanCount
         for batch in 0..<5 {
             for index in 0..<200 {

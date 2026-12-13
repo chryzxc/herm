@@ -4,6 +4,7 @@ import SwiftUI
 struct RichGalleryImage: View {
     let url: URL
     let title: String
+    var open: (() -> Void)? = nil
     @Environment(\.richGlance) private var glance
     @Environment(\.richDefersRemoteMedia) private var defersRemoteMedia
     @State private var loadRequested = false
@@ -19,8 +20,16 @@ struct RichGalleryImage: View {
     var body: some View {
         Group {
             if let image {
-                Image(decorative: image, scale: 2).resizable().scaledToFit()
-                    .accessibilityLabel(title)
+                if let open {
+                    Button(action: open) {
+                        Image(decorative: image, scale: 2).resizable().scaledToFit()
+                    }
+                    .buttonStyle(.dockHover)
+                    .accessibilityLabel("Open image \(title)")
+                } else {
+                    Image(decorative: image, scale: 2).resizable().scaledToFit()
+                        .accessibilityLabel(title)
+                }
             } else {
                 VStack(spacing: 8) {
                     DockIcon(.image, size: 24, color: .dockSecondaryText).accessibilityHidden(true)

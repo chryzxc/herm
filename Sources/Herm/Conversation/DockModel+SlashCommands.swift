@@ -187,38 +187,43 @@ extension DockModel {
                             self.compactingSessionID = nil
                         }
                     }
+                    func appendCompactionOutput(_ text: String, isError: Bool = false) {
+                        guard sessionResumeGeneration == generation, self.sessionID == sessionID else { return }
+                        messages.append(ChatMessage(role: .hermes, text: text, isError: isError))
+                    }
                     do {
                         let result = try await interruptRPC.compress(
                             sessionID: sessionID, focusTopic: command.arg,
                             profileID: compactionParams["profile"] as? String)
                         switch result["status"] as? String {
                         case "compressed":
-                            appendSlashOutput("Context compressed.", generation: generation)
+                            appendCompactionOutput("Context compressed.")
                         case "pending":
                             pending = true
-                            appendSlashOutput("Compaction is still running in the background.", generation: generation)
+                            appendCompactionOutput("Compaction is still running in the background.")
                         case "aborted":
                             let message = Self.safeUserDiagnostic(result["message"] as? String ?? "")
-                            appendSlashOutput(
-                                message.isEmpty ? "Compaction was aborted." : message, generation: generation, isError: true)
+                            appendCompactionOutput(
+                                message.isEmpty ? "Compaction was aborted." : message, isError: true)
                         case "noop":
-                            appendSlashOutput("No changes from compression.", generation: generation)
+                            appendCompactionOutput("No changes from compression.")
                         default:
-                            let message =
-                                result["message"] as? String ?? "Compaction completion could not be confirmed."
-                            appendSlashOutput(Self.safeUserDiagnostic(message), generation: generation, isError: true)
+                            let message = Self.safeUserDiagnostic(result["message"] as? String ?? "")
+                            appendCompactionOutput(
+                                message.isEmpty ? "Compaction completion could not be confirmed." : message,
+                                isError: true)
                         }
                     } catch {
                         let reason = (error as NSError).userInfo["HermesReason"] as? String
                         if let reason, ["session_busy", "revision_conflict", "stale_generation"].contains(reason) {
-                            appendSlashOutput(
+                            appendCompactionOutput(
                                 "Compaction was refused: \(Self.safeUserDiagnostic(error.localizedDescription))",
-                                generation: generation, isError: true)
+                                isError: true)
                         } else {
-                            appendSlashOutput(
+                            appendCompactionOutput(
                                 "`\(key)` could not confirm completion: \(Self.safeUserDiagnostic(error.localizedDescription)). "
                                     + "Compaction may still be running in Hermes.",
-                                generation: generation, isError: true)
+                                isError: true)
                         }
                     }
                 case "title" where !command.arg.isEmpty:

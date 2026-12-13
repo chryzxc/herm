@@ -30,7 +30,9 @@ private final class ManualCompactionRPCClient: HermesRPCClientProtocol {
         if fails {
             throw NSError(
                 domain: "Hermes", code: 408,
-                userInfo: [NSLocalizedDescriptionKey: "Hermes did not respond in time.", "HermesReason": failureReason as Any])
+                userInfo: [
+                    NSLocalizedDescriptionKey: "Hermes did not respond in time.", "HermesReason": failureReason as Any,
+                ])
         }
         var result: [String: Any] = ["status": resultStatus]
         result["message"] = resultMessage
@@ -140,7 +142,7 @@ struct ManualCompactionTests {
         #expect(model.compactingSessionID == "other")
     }
 
-    @Test(arguments: ["compressed", "noop", "pending", "aborted"])
+    @Test(arguments: ["compressed", "noop", "pending", "aborted", "unknown"])
     func sidebarCompactsFocusedBotOnItsClient(outcome: String) async {
         let owner = ManualCompactionRPCClient()
         let focused = ManualCompactionRPCClient()
@@ -148,9 +150,12 @@ struct ManualCompactionTests {
         focused.resultStatus = outcome
         let dock = DockModel(initialSessionID: "bot_tip", rpcClient: focused)
         dock.sessionProfileID = "second"
-        let control = ControlCenterModel(rpc: HermesControlRPC(client: owner), capabilities: [
-            CapabilityState(id: "rpc-sessions", title: "Sessions", detail: "Available", isAvailable: true, recovery: nil)
-        ])
+        let control = ControlCenterModel(
+            rpc: HermesControlRPC(client: owner),
+            capabilities: [
+                CapabilityState(
+                    id: "rpc-sessions", title: "Sessions", detail: "Available", isAvailable: true, recovery: nil)
+            ])
         control.focusedConversation = dock
         let accepted = await control.compressActiveSession(focusTopic: "decisions")
         #expect(accepted == (outcome == "compressed"))

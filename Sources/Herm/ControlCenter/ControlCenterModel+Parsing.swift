@@ -419,7 +419,7 @@ extension ControlCenterModel {
                 SessionSummary(
                     id: id, title: title, state: state, preview: preview, updatedAt: updatedAt,
                     profileID: nonEmpty(row["profile_id"] as? String) ?? nonEmpty(row["profile"] as? String),
-                    storedSessionID: nonEmpty(row["session_key"] as? String)))
+                    storedSessionID: nonEmpty(row["session_key"] as? String), source: row["source"] as? String))
         }
         return sessions
     }
@@ -1719,7 +1719,7 @@ extension ControlCenterModel {
             let session = SessionSummary(
                 id: id, title: title, state: state, preview: preview, updatedAt: updatedAt,
                 profileID: nonEmpty(row["profile_id"] as? String) ?? nonEmpty(row["profile"] as? String),
-                storedSessionID: nonEmpty(row["session_key"] as? String))
+                storedSessionID: nonEmpty(row["session_key"] as? String), source: row["source"] as? String)
             return seen.insert(session.projectConversationID).inserted ? session : nil
         }
     }

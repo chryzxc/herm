@@ -4,6 +4,54 @@ import Testing
 @testable import Herm
 
 struct TaskWorkspacePresentationTests {
+    @MainActor
+    @Test func taskPageReusesLargeInventoryUntilAProjectionInputChanges() {
+        let tasks = (0..<1_200).map { index in
+            task("fixture-\(index)", status: index.isMultiple(of: 2) ? "done" : "working", project: "fixture-project")
+        }
+        let projects = [project("fixture-project", "/workspace/fixture-project")]
+        let source = TaskSourceItem(
+            kind: .github, repository: "example/fixture", number: 1, isPullRequest: false,
+            title: "Review the fixture", body: "", url: URL(string: "https://github.com/example/fixture/issues/1")!,
+            updatedAt: nil, reason: .assigned, labels: [])
+        let cache = TaskWorkspaceProjectionCache<TaskWorkspacePresentation.Inputs, TaskWorkspacePresentation.Page>()
+        var builds = 0
+        func page(_ scope: TaskScope, _ place: TaskSuggestionPlace?, hidden: String = "", tasks: [KanbanTaskSummary])
+            -> TaskWorkspacePresentation.Page
+        {
+            cache.resolve(
+                .init(
+                    tasks: tasks, projects: projects, scope: scope, sourceBatches: [[source]],
+                    projectByRepository: [source.repository: "fixture-project"],
+                    hiddenSuggestions: hidden, suggestionPlace: place)
+            ) { input in
+                builds += 1
+                return TaskWorkspacePresentation.page(input)
+            }
+        }
+
+        let all = page(.all, nil, tasks: tasks)
+        #expect(all.snapshot.visibleCount == 1_200)
+        #expect(all.snapshot.allOpenCount == 600)
+        #expect(all.snapshot.projects.first?.toPlan == 1)
+        #expect(page(.all, nil, tasks: tasks).toPlanIDs == [source.id])
+        #expect(builds == 1)
+
+        let planned = page(.toPlan(projectID: "fixture-project"), .project("fixture-project"), tasks: tasks)
+        #expect(planned.snapshot.visibleCount == 0)
+        #expect(planned.suggestions.visible == [source])
+        let hidden = TaskSuggestionMemory.hiding("", source)
+        let hiddenPage = page(
+            .toPlan(projectID: "fixture-project"), .project("fixture-project"), hidden: hidden, tasks: tasks)
+        #expect(hiddenPage.suggestions.hidden == [source])
+        #expect(hiddenPage.toPlanIDs.isEmpty)
+
+        var updated = tasks
+        updated[0].status = "blocked"
+        #expect(page(.all, nil, tasks: updated).snapshot.inboxCount == 1)
+        #expect(builds == 4)
+    }
+
     @Test func currentWorkFoldsDoneOnlyAlongsideUnfilteredOpenWorkByDefault() {
         #expect(
             TaskWorkspacePresentation.isWorkSectionFolded(.done, override: nil, hasOpenMatches: true, isFiltered: false)

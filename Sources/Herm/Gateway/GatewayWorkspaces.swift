@@ -180,6 +180,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
     @ObservationIgnored let activityChanges = PassthroughSubject<Void, Never>()
     private var hasLoadedIndex = false
     private var isConnected = false
+    private var verifyingConnection: GatewayReachability?
 
     let model: DockModel
     let control: ControlCenterModel
@@ -258,40 +259,57 @@ final class SecondaryGatewayWorkspace: Identifiable {
     var activitySessions: [HermesSession] {
         sessions
             + liveSessions.values.filter { live in
-                live.isWorking
+                live.isWorking && live.appearsInSessionList
                     && !(indexedSessionsByID[live.id] ?? []).contains {
-                        $0.scopedID == live.scopedID && !$0.isHidden && !$0.isKanbanWorkerSession
+                        $0.scopedID == live.scopedID && (!$0.isHidden || !$0.appearsInSessionList)
                     }
             }
     }
 
-    var railActivitySessions: [HermesSession] {
-        let indexed = indexedSessions.map(presentedSession)
-        let keys = Set(indexed.map(\.scopedID))
-        return indexed + liveSessions.values.filter { !keys.contains($0.scopedID) }
+    struct RailSessions: Sendable {
+        let indexed: [HermesSession]
+        let live: [ProfileScopedID: HermesSession]
+        let seenAt: [String: Date]
+
+        var count: Int { indexed.count + live.count }
+
+        func rows() -> [HermesSession] {
+            let keys = Set(indexed.map(\.scopedID))
+            return indexed.map { row in
+                Self.presented(row, live: live[row.scopedID], seenAt: seenAt)
+            } + live.values.filter { !keys.contains($0.scopedID) }
+        }
+
+        static func presented(_ row: HermesSession, live: HermesSession?, seenAt: [String: Date]) -> HermesSession {
+            let activity = live ?? row
+            let seen = seenAt[SidebarSessionSeenStore.key(profileID: row.profileID, sessionID: row.id)]
+            let alreadyRead = seen.map { $0 >= (activity.lastUpdatedAt ?? .distantPast) } ?? false
+            if activity == row, !alreadyRead || !row.hasUnreadUpdate { return row }
+            return row.withActivity(from: activity, unread: activity.hasUnreadUpdate && !alreadyRead)
+        }
+    }
+
+    var railSessionInput: RailSessions {
+        RailSessions(indexed: indexedSessions, live: liveSessions, seenAt: model.sidebarSessionSeenStore.seenAtByKey)
     }
 
     var railLiveSessionKeys: Set<ProfileScopedID> { Set(liveSessions.keys) }
 
     private func updateSessionPresentation() {
         fullSessionProjectionCount &+= 1
-        let rows = indexedSessions.lazy.filter { !$0.isHidden && !$0.isKanbanWorkerSession }.map(presentedSession)
+        let rows = indexedSessions.lazy.filter { !$0.isHidden && $0.appearsInSessionList }.map(presentedSession)
         let next = liveSessions.isEmpty ? Array(rows) : SidebarAgentGrouping.sortedNewestFirst(rows, tieBreakByID: true)
         if sessions != next { sessions = next }
         activityChanges.send()
     }
 
     private func presentedSession(_ row: HermesSession) -> HermesSession {
-        let activity = liveSessions[row.scopedID] ?? row
-        let seen = model.sidebarSessionSeenStore.seenAt(profileID: row.profileID, sessionID: row.id)
-        let alreadyRead = seen.map { $0 >= (activity.lastUpdatedAt ?? .distantPast) } ?? false
-        if activity == row, !alreadyRead || !row.hasUnreadUpdate { return row }
-        return row.withActivity(from: activity, unread: activity.hasUnreadUpdate && !alreadyRead)
+        RailSessions.presented(row, live: liveSessions[row.scopedID], seenAt: model.sidebarSessionSeenStore.seenAtByKey)
     }
 
     private func updateTurnPresentation(_ indexed: HermesSession?) {
         defer { activityChanges.send() }
-        guard let indexed, !indexed.isHidden, !indexed.isKanbanWorkerSession,
+        guard let indexed, !indexed.isHidden, indexed.appearsInSessionList,
             let oldIndex = sessions.firstIndex(where: { $0.scopedID == indexed.scopedID })
         else { return }
         let row = presentedSession(indexed)
@@ -303,7 +321,14 @@ final class SecondaryGatewayWorkspace: Identifiable {
         sessions = next
     }
 
-    var sidebarSessions: [HermesSession] { sessions.filter { sidebarBotChats.includes($0) } }
+    var sidebarSessions: [HermesSession] {
+        guard reachability == .connected else { return [] }
+        return sessions.filter { sidebarBotChats.includes($0) }
+    }
+
+    var sidebarProjects: [GatewayProject] {
+        reachability == .connected && projectsIssue == nil ? projects : []
+    }
 
     private var indexedSessions: [HermesSession] {
         switch index {
@@ -312,11 +337,16 @@ final class SecondaryGatewayWorkspace: Identifiable {
         }
     }
 
-    var canStartChat: Bool { isConnected && hasLoadedIndex && issue == nil }
+    var canStartChat: Bool { isConnected && reachability == .connected }
 
     var reachability: GatewayReachability {
-        if issue != nil { return isRefreshing ? .reconnecting : .unavailable }
+        if let verifyingConnection { return verifyingConnection }
+        if issue != nil { return .unavailable }
         return hasLoadedIndex ? .connected : .connecting
+    }
+
+    var connectionStatusTitle: String {
+        reachability == .unavailable && !isConnected ? "Disconnected" : reachability.title
     }
 
     private func publishIndex(_ next: HermesProjectionState<[HermesSession]>) {
@@ -474,6 +504,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
         projectBackstop?.cancel()
         projectBackstop = nil
         cancelProjectReads()
+        verifyingConnection = nil
         if isRefreshing { isRefreshing = false }
     }
 
@@ -538,14 +569,26 @@ final class SecondaryGatewayWorkspace: Identifiable {
         let work = pending
         pending = []
         let explicit = work.contains(.authenticate)
-        if explicit { isRefreshing = true }
+        if explicit {
+            // A successful recents read must not reveal a recovering gateway's old project tree.
+            if reachability != .connected {
+                verifyingConnection = issue == nil ? .connecting : .reconnecting
+                projectSessions = [:]
+            }
+            isRefreshing = true
+        }
         let generation = connectionGeneration
         refreshTask = Task(priority: explicit ? .userInitiated : .utility) { [weak self] in
             guard let self else { return }
             await performRefresh(work, generation: generation)
             guard generation == connectionGeneration else { return }
             refreshTask = nil
-            if explicit { isRefreshing = false }
+            if explicit {
+                let wasVerifying = verifyingConnection != nil
+                verifyingConnection = nil
+                isRefreshing = false
+                if wasVerifying { activityChanges.send() }
+            }
             if pending.contains(.authenticate) { beginRefresh() } else { schedulePending() }
         }
     }
@@ -688,7 +731,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
         default: hydrated = []
         }
         let indexed = indexedSessions
-        let knownHidden = Set(indexed.lazy.filter(\.isHidden).map(\.scopedID))
+        let knownHidden = Set(indexed.lazy.filter { $0.isHidden || !$0.appearsInSessionList }.map(\.scopedID))
         let recent = indexed.filter {
             ($0.profileID ?? "default") == project.profileID && project.summary.sessionIDs.contains($0.id)
         }
@@ -696,7 +739,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
         var seen = Set<ProfileScopedID>()
         return SidebarAgentGrouping.sortedNewestFirst(
             (recent + hydrated + preview).filter {
-                seen.insert($0.scopedID).inserted && !$0.isHidden && !$0.isKanbanWorkerSession
+                seen.insert($0.scopedID).inserted && !$0.isHidden && $0.appearsInSessionList
                     && !knownHidden.contains($0.scopedID)
             }, tieBreakByID: true)
     }
@@ -712,9 +755,10 @@ final class SecondaryGatewayWorkspace: Identifiable {
     }
 
     func matchingSessions(_ query: String) -> [HermesSession] {
+        guard reachability == .connected else { return [] }
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var seen = Set<ProfileScopedID>()
-        return (sessions + projects.flatMap { sessions(in: $0) }).filter { session in
+        return (sessions + sidebarProjects.flatMap { sessions(in: $0) }).filter { session in
             guard sidebarBotChats.includes(session), seen.insert(session.scopedID).inserted else { return false }
             return session.displayTitle.localizedCaseInsensitiveContains(query)
                 || session.displayPreview?.localizedCaseInsensitiveContains(query) == true

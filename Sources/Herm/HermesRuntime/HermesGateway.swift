@@ -823,9 +823,29 @@ final class HermesGateway: NSObject {
         guard let baseURL else { throw GatewayError.backendUnavailable }
         let (status, data) = try await GatewayHTTP.requestData(
             GatewayConnectionSettings.endpoint(baseURL, path), token: usesBrowserSignIn ? nil : token,
-            signIn: usesBrowserSignIn, authBase: baseURL, timeout: timeout)
+            signIn: usesBrowserSignIn, authBase: baseURL, timeout: timeout,
+            cachePolicy: path == "/api/health" ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy)
         guard (200..<300).contains(status) else { throw GatewayError.httpError(status) }
         return data
+    }
+
+    func scanNativeSessionArchive(
+        _ path: String, onPage: @MainActor ([[String: Any]]) async -> Void
+    ) async throws -> Bool? {
+        try await connect()
+        guard let identity = nativeIdentity else { return nil }
+        guard let history = try HermesNativeSessionHistory(path) else { throw GatewayError.malformedResponse }
+        let incomplete = try await history.scanArchive { named in
+            guard isCurrentNativeIdentity(identity) else { throw CancellationError() }
+            let data = try await nativeRequest(named, identity: identity, timeout: 15)
+            let result = try await GatewayHTTP.decodeJSON(200, data)
+            guard isCurrentNativeIdentity(identity) else { throw CancellationError() }
+            return result
+        } onPage: { rows in
+            if isCurrentNativeIdentity(identity) { await onPage(rows) }
+        }
+        guard isCurrentNativeIdentity(identity) else { throw CancellationError() }
+        return incomplete
     }
 
     private func nativeRequest(

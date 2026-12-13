@@ -169,12 +169,25 @@ struct GenerativeUITests {
     @Test func receiptsPreserveDraftIdentity() {
         let state = RichReplyState()
         let message = ChatMessage(role: .hermes, text: "Original")
-        let temporary = state.sourceKey(session: "p/s", message: message, reference: nil)
+        let temporary = state.sourceKey(session: "p/s", messageID: message.id, reference: nil)
         let receipt = StoredMessageReference(rowID: 8, uid: nil)
-        #expect(state.sourceKey(session: "p/s", message: message, reference: receipt) == temporary)
+        #expect(state.sourceKey(session: "p/s", messageID: message.id, reference: receipt) == temporary)
         let restored = ChatMessage(role: .hermes, text: "Original")
-        #expect(state.sourceKey(session: "p/s", message: restored, reference: receipt) == temporary)
-        #expect(state.sourceKey(session: "other/s", message: restored, reference: receipt) != temporary)
+        #expect(state.sourceKey(session: "p/s", messageID: restored.id, reference: receipt) == temporary)
+        #expect(state.sourceKey(session: "other/s", messageID: restored.id, reference: receipt) != temporary)
+    }
+
+    @Test func plainMessageContextsDoNotReserveRichSourceAliases() {
+        let state = RichReplyState()
+        let model = DockModel(loadArchives: false, rpcClient: RichFormRPC())
+        defer { model.shutdown() }
+        let message = ChatMessage(role: .hermes, text: "Plain response")
+        let destination = RichReplyContext.destination(for: model)
+        _ = RichReplyContext(model: model, message: message, destination: destination, reference: nil, state: state)
+        let context = RichReplyContext(
+            model: model, message: message, destination: destination,
+            reference: .init(rowID: 27, uid: nil), state: state)
+        #expect(context.sourceKey == "\(destination.sessionKey):row:27")
     }
 
     @Test func formSubmissionsPreserveComposerAndBlockUncertainRetries() async throws {

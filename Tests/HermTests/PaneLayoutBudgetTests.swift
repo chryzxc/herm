@@ -199,38 +199,37 @@ struct PaneLayoutBudgetTests {
         let onContentSize: (CGSize) -> Void
         let onViewportSize: (CGSize) -> Void
         let onRowPosition: (String, CGFloat) -> Void
+        let onChatWidth: (Int, CGFloat) -> Void
         private let sessions = ScrollPerformanceFixture(
             projectCount: 30, sessionCount: 3_500, messageCount: 1, streamingBytes: 1,
             streamingCadenceMilliseconds: 100
         ).sessions
+        private let owner = BotSummary(
+            id: "fixture-owner", name: "Fixture Owner", title: nil, description: nil, model: nil,
+            isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil, isHidden: false,
+            hasAvatar: false, isDefault: false)
+        private let replies: [String] = {
+            let sample = ScrollPerformanceFixture(
+                projectCount: 1, sessionCount: 3, messageCount: 1, streamingBytes: 6_000,
+                streamingCadenceMilliseconds: 100
+            ).idleLongMarkdown
+            return (0..<3).map { index in
+                sample.replacingOccurrences(of: "fixture", with: "fixture \(index)")
+                    .replacingOccurrences(of: "result", with: "result\(index)")
+                    .replacingOccurrences(of: "36", with: String(36 + index))
+            }
+        }()
 
-        var body: some View {
+        private var sidebar: some View {
             DockPaneViewport(resizePace: .sidebar) {
                 GeometryReader { geometry in
                     let style = DockThemePalette(theme: DockThemeRuntime.current)
-                    HoverPausingScrollView(usesAppKitScrollPhase: true, pausesAllHitTesting: false) {
+                    HoverPausingScrollView(
+                        usesAppKitScrollPhase: true, pausesAllHitTesting: false, pausesHitTestingWhileResizing: true
+                    ) {
                         LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                            Section {
-                                ForEach(sessions) { session in
-                                    SessionNavSidebarSessionRow(
-                                        session: session, selectedSessionID: sessions[20].id,
-                                        sessionStatus: session.id == sessions[20].id ? .working : .none,
-                                        style: style, repositoryName: "Project", isPinned: false, isActive: false,
-                                        isDeleting: false, isUpdatingVisibility: false, isRenaming: false,
-                                        onSelect: { _ in }, onTogglePin: { _ in }, onRename: { _, _ in false }
-                                    )
-                                    .equatable()
-                                    .onGeometryChange(for: CGFloat.self) { geometry in
-                                        geometry.frame(in: .named(SessionSidebarStickyBackground.coordinateSpace)).midY
-                                    } action: { y in
-                                        onRowPosition(session.id, y)
-                                    }
-                                }
-                                .sessionSidebarRowsUnderStickyHeader()
-                            } header: {
-                                Text("Recents").frame(maxWidth: .infinity, minHeight: 30)
-                                    .sessionSidebarStickyBackground()
-                            }
+                            sessionSection("Pinned", sessions.prefix(17), pinned: true, style: style)
+                            sessionSection("Recents", sessions.dropFirst(17), pinned: false, style: style)
                         }
                     }
                     .coordinateSpace(name: SessionSidebarStickyBackground.coordinateSpace)
@@ -244,6 +243,56 @@ struct PaneLayoutBudgetTests {
                     Color.clear.onChange(of: geometry.size, initial: true) { _, size in onViewportSize(size) }
                 }
             }
+        }
+
+        private func sessionSection(
+            _ title: String, _ rows: ArraySlice<HermesSession>, pinned: Bool, style: DockThemePalette
+        ) -> some View {
+            Section {
+                ForEach(rows) { session in
+                    SessionNavSidebarSessionRow(
+                        session: session, selectedSessionID: sessions[20].id,
+                        sessionStatus: session.id == sessions[20].id ? .working : .none,
+                        style: style, repositoryName: "Fixture Workspace", isPinned: pinned, isActive: false,
+                        isDeleting: false, isUpdatingVisibility: false, isRenaming: false,
+                        onSelect: { _ in }, onTogglePin: { _ in }, onRename: { _, _ in false },
+                        ownerBot: owner, gatewayName: pinned ? "Fixture peer" : "Fixture local", isLocalGateway: !pinned
+                    )
+                    .equatable()
+                    .onGeometryChange(for: CGFloat.self) { geometry in
+                        geometry.frame(in: .named(SessionSidebarStickyBackground.coordinateSpace)).midY
+                    } action: { y in
+                        onRowPosition(session.id, y)
+                    }
+                }
+                .sessionSidebarRowsUnderStickyHeader()
+            } header: {
+                Text(title).frame(maxWidth: .infinity, minHeight: 30)
+                    .sessionSidebarStickyBackground()
+            }
+        }
+
+        var body: some View {
+            HStack(spacing: 0) {
+                sidebar
+                GeometryReader { geometry in
+                    HStack(spacing: 0) {
+                        ForEach(0..<3) { index in
+                            DockPaneViewport(resizeLane: .init(index: index, count: 3)) {
+                                GeometryReader { pane in
+                                    ScrollView { MarkdownMessageView(markdown: replies[index]) }
+                                        .onChange(of: pane.size.width, initial: true) { _, width in
+                                            onChatWidth(index, width)
+                                        }
+                                }
+                            }
+                            .clipped()
+                            .frame(width: geometry.size.width / 3)
+                        }
+                    }
+                }
+                .frame(height: preview.size.height)
+            }
             .environment(\.dockHostResizing, preview.isResizing)
         }
     }
@@ -254,16 +303,19 @@ struct PaneLayoutBudgetTests {
         var contentSizes: [CGSize] = []
         var viewportSizes: [CGSize] = []
         var rowPositions: [String: CGFloat] = [:]
+        var chatWidths: [Int: CGFloat] = [:]
         let host = DockWindowHostingView(
             rootView: ResizePreviewShell(
                 preview: preview, onContentSize: { contentSizes.append($0) },
                 onViewportSize: { viewportSizes.append($0) },
-                onRowPosition: { rowPositions[$0] = $1 }))
-        let window = makeWindow(containing: host)
+                onRowPosition: { rowPositions[$0] = $1 }, onChatWidth: { chatWidths[$0] = $1 }))
+        let window = makeWindow(containing: host, width: 1_480)
         defer { window.orderOut(nil) }
         for _ in 0..<3 { try await settle(window) }
         try #require(contentSizes.last == initial)
         try #require(viewportSizes.last == initial)
+        try #require(chatWidths.count == 3)
+        let initialChatWidths = chatWidths
         let scroll = try #require(Self.scrollViews(in: host).first)
         scroll.contentView.scroll(to: NSPoint(x: 0, y: 1_200))
         scroll.reflectScrolledClipView(scroll.contentView)
@@ -279,22 +331,28 @@ struct PaneLayoutBudgetTests {
         contentSizes.removeAll()
         viewportSizes.removeAll()
         preview.isResizing = true
-        let sizes = (1...8).map { CGSize(width: 500 + 10 * $0, height: 420) }
+        let sizes = (1...8).map { CGSize(width: 500 + $0, height: 420) }
         for size in sizes {
             preview.size = size
             try await settle(window)
         }
         let deadline = Date().addingTimeInterval(2)
-        while contentSizes.last != sizes.last, Date() < deadline { try await settle(window) }
+        func allChatsReflowed() -> Bool {
+            chatWidths.allSatisfy { (index, width) in width < initialChatWidths[index, default: 0] }
+        }
+        while contentSizes.last != sizes.last || !allChatsReflowed(), Date() < deadline {
+            try await settle(window)
+        }
         #expect(viewportSizes == sizes)
         #expect(preview.isResizing)
         #expect(contentSizes.last == sizes.last)
+        #expect(allChatsReflowed())
         #expect(Self.scrollViews(in: host).first === scroll)
         let resizedRow = try #require(rowPositions[anchor.key])
         #expect(abs(resizedRow - anchor.value) < 1, "The same session row must stay at the same viewport position")
 
         // Pointer-up can arrive between two ticks and must still land exactly.
-        let released = CGSize(width: 581, height: 379)
+        let released = CGSize(width: 508.5, height: 379)
         preview.size = released
         preview.isResizing = false
         for _ in 0..<3 { try await settle(window) }
@@ -329,15 +387,30 @@ struct PaneLayoutBudgetTests {
             #expect(ticks[1] - ticks[0] == 3)
         }
 
-        var sample = DockPaneLayoutSample()
+        var samples = Array(repeating: DockPaneLayoutSample(), count: 3)
         let first = CGSize(width: 500, height: 420)
         let dragged = CGSize(width: 528, height: 420)
         let released = CGSize(width: 534, height: 420)
-        let initialTick = Date(timeIntervalSinceReferenceDate: Double(laneTicks[0][0]) / 120)
-        let nextTick = Date(timeIntervalSinceReferenceDate: Double(laneTicks[0][1]) / 120)
-        #expect(sample.resolve(first, resizeTick: initialTick) == first)
-        #expect(sample.resolve(dragged, resizeTick: nextTick) == dragged)
-        #expect(sample.resolve(released, resizeTick: nil) == released)
+        let idleTicks = laneTicks.map { Date(timeIntervalSinceReferenceDate: Double($0[1]) / 120) }
+        let nextTicks = laneTicks.map { Date(timeIntervalSinceReferenceDate: Double($0[2]) / 120) }
+        for index in samples.indices {
+            #expect(samples[index].resolve(first, resizeTick: nil) == first)
+            let firstTick = Date(timeIntervalSinceReferenceDate: Double(laneTicks[index][0]) / 120)
+            #expect(samples[index].resolve(first, resizeTick: firstTick) == first)
+            #expect(samples[index].resolve(first, resizeTick: idleTicks[index]) == first)
+        }
+        for index in samples.indices {
+            #expect(samples[index].resolve(dragged, resizeTick: idleTicks[index]) == first)
+        }
+        for advanced in samples.indices {
+            for index in samples.indices {
+                let tick = index <= advanced ? nextTicks[index] : idleTicks[index]
+                #expect(samples[index].resolve(dragged, resizeTick: tick) == (index <= advanced ? dragged : first))
+            }
+        }
+        for index in samples.indices {
+            #expect(samples[index].resolve(released, resizeTick: nil) == released)
+        }
     }
 
     @Test func multiplePointerEventsUseOneContentSizePerResizeTick() {
@@ -350,6 +423,29 @@ struct PaneLayoutBudgetTests {
         #expect(sample.resolve(pending, resizeTick: tick) == first)
         #expect(sample.resolve(pending, resizeTick: tick.addingTimeInterval(0.1)) == pending)
         #expect(sample.resolve(released, resizeTick: nil) == released)
+    }
+
+    @Test(arguments: [1, 12])
+    func sidebarTracksEveryTickWhenPlacementFitsTheFrameBudget(step: Int) {
+        var sample = DockPaneLayoutSample()
+        let start = Date(timeIntervalSinceReferenceDate: 100)
+        let initial = CGSize(width: 500, height: 420)
+        #expect(sample.resolve(initial, resizeTick: nil) == initial)
+        #expect(sample.resolve(initial, resizeTick: start) == initial)
+
+        var latest = initial
+        for frame in 1...120 {
+            latest.width = initial.width + CGFloat(frame * step)
+            let tick = start.addingTimeInterval(Double(frame) / 120)
+            #expect(sample.resolve(latest, resizeTick: tick) == latest)
+            #expect(sample.acceptedNewSize)
+            sample.recordPlacement(seconds: 0.003)
+        }
+
+        let pointerPaused = start.addingTimeInterval(1.05)
+        #expect(sample.resolve(latest, resizeTick: pointerPaused) == latest)
+        latest.width += 0.5
+        #expect(sample.resolve(latest, resizeTick: nil) == latest)
     }
 
     @Test func expensivePanePlacementLeavesTimeForInputAndLandsOnRelease() {
@@ -450,8 +546,10 @@ struct PaneLayoutBudgetTests {
         #expect(roles.isEmpty, "pane kept re-laying out after the collapse: \(roles.count) passes")
     }
 
-    private func makeWindow<Content: View>(containing root: DockWindowHostingView<Content>) -> NSWindow {
-        let frame = NSRect(x: 0, y: 0, width: 1200, height: 800)
+    private func makeWindow<Content: View>(
+        containing root: DockWindowHostingView<Content>, width: CGFloat = 1_200
+    ) -> NSWindow {
+        let frame = NSRect(x: 0, y: 0, width: width, height: 800)
         root.sizingOptions = []
         root.safeAreaRegions = []
         root.frame = frame

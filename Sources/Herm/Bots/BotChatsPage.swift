@@ -507,10 +507,14 @@ struct BotChatsPage: View, Equatable {
                     .fill(dropTarget == "loose" && !endGap ? style.selectedFill.opacity(0.4) : .clear)
             }
             .onDrop(
-                of: [SessionPaneDrag.pasteboardType.rawValue, BotFolderDrag.pasteboardType.rawValue],
+                of: [
+                    SessionPaneDrag.pasteboardType.rawValue, BotRoomFolderDrag.pasteboardType,
+                    BotFolderDrag.pasteboardType.rawValue,
+                ],
                 delegate: SidebarListDropDelegate(
                     isTargeted: dropBinding("loose"),
                     onItem: { item, _ in moveItem(item, to: nil) },
+                    additionalItemTypes: [BotRoomFolderDrag.pasteboardType],
                     onFolder: { folders.moveFolder($0.folderID, before: nil) },
                     onFolderHover: { endGap = $0 }))
         }
@@ -547,7 +551,7 @@ struct BotChatsPage: View, Equatable {
                 onPopOut: gatewayID == nil
                     ? { ConversationWindowStore.shared.open(SessionPaneDrag(room: room).destination) } : nil
             )
-            .sessionPaneDraggable(SessionPaneDrag(room: room), isEnabled: gatewayID == nil)
+            .botRoomFolderDraggable(room, gatewayID: gatewayID)
         }
     }
 
@@ -604,10 +608,14 @@ struct BotChatsPage: View, Equatable {
             SpringKeyframe(1, duration: 0.3, spring: .smooth)
         }
         .onDrop(
-            of: [SessionPaneDrag.pasteboardType.rawValue, BotFolderDrag.pasteboardType.rawValue],
+            of: [
+                SessionPaneDrag.pasteboardType.rawValue, BotRoomFolderDrag.pasteboardType,
+                BotFolderDrag.pasteboardType.rawValue,
+            ],
             delegate: SidebarListDropDelegate(
                 isTargeted: dropBinding(folder.id),
                 onItem: { item, _ in moveItem(item, to: folder.id) },
+                additionalItemTypes: [BotRoomFolderDrag.pasteboardType],
                 onFolder: { folders.moveFolder($0.folderID, before: folder.id) },
                 onFolderHover: { folderGapID = $0 ? folder.id : (folderGapID == folder.id ? nil : folderGapID) }))
     }
@@ -720,11 +728,8 @@ struct BotChatsPage: View, Equatable {
             set: { dropTarget = $0 ? key : (dropTarget == key ? nil : dropTarget) })
     }
 
-    private func moveItem(_ drag: SessionPaneDrag, to folderID: String?) {
-        guard drag.gatewayID == gatewayID, let id = BotChatsOrdering.itemID(for: drag, bots: visibleBots),
-            folders.folderID(containing: id) != folderID
-        else { return }
-        folders.move(id, to: folderID)
+    private func moveItem(_ drag: BotFolderRowDrop, to folderID: String?) {
+        guard let id = drag.move(in: folders, to: folderID, gatewayID: gatewayID, bots: visibleBots) else { return }
         guard !reduceMotion else { return }
         if let folderID { folderDrops[folderID, default: 0] += 1 }
         landedItemID = id

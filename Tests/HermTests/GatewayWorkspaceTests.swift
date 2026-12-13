@@ -591,9 +591,14 @@ struct GatewayWorkspaceTests {
         #expect(handoff.peerBotReceipt?.gatewayID == fixture.ssh.id)
         #expect(handoff.peerBotReceipt?.destination == main.composer.peerBotDelivery?.destination)
         let originID = try #require(owner.sessionID)
-        #expect(main.transcriptWithBotActivities(Array(main.messages.prefix(1)), for: [originID]).last == handoff)
-        #expect(main.transcriptWithBotActivities(main.messages, for: [originID]) == main.messages)
-        #expect(main.transcriptWithBotActivities([], for: ["another-session"]).isEmpty)
+        let sentRows = main.messages
+        main.messages = Array(sentRows.prefix(1))
+        main.mergePersistedBotActivities(for: ["another-session"])
+        #expect(main.messages == Array(sentRows.prefix(1)))
+        main.mergePersistedBotActivities(for: [originID])
+        #expect(main.messages == sentRows)
+        main.mergePersistedBotActivities(for: [originID])
+        #expect(main.messages == sentRows)
         main.botActivityWriter.flush()
         let saved = try #require(main.botActivityStore.load()[originID]?.last)
         #expect(saved.peerBotReceipt == handoff.peerBotReceipt)
@@ -636,7 +641,9 @@ struct GatewayWorkspaceTests {
         await send.value
 
         #expect(main.messages.map(\.text) == ["A different conversation"])
-        let rows = main.transcriptWithBotActivities([], for: [origin])
+        main.messages = []
+        main.mergePersistedBotActivities(for: [origin])
+        let rows = main.messages
         #expect(rows.count == 1)
         #expect(rows.first?.text == "@default Check Kanban")
         #expect(rows.first?.peerBotReceipt?.gatewayID == fixture.ssh.id)

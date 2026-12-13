@@ -45,12 +45,28 @@ enum SessionTranscriptLoadState: Equatable {
 
 @MainActor
 final class SessionTranscriptCache {
-    private struct Entry {
-        let preview: SessionTranscriptPreview
-        let cost: Int
+    struct BotPreviewSource: Equatable, Sendable {
+        let owner: UUID
+        let sessionID: String
+        let epoch: UInt64
+        let revision: UInt64
     }
 
-    static let messageLimit = 36
+    private final class Entry {
+        let id = UUID()
+        let preview: SessionTranscriptPreview
+        let cost: Int
+        var botSource: BotPreviewSource?
+        var botPreview: SessionTranscriptPreview?
+        var botWork: Task<Void, Never>?
+
+        init(preview: SessionTranscriptPreview, cost: Int) {
+            self.preview = preview
+            self.cost = cost
+        }
+    }
+
+    nonisolated static let messageLimit = 36
     private let maximumEntries = 8
     private let maximumCost = 16 * 1024 * 1024
     private var entries: [String: Entry] = [:]
@@ -61,6 +77,7 @@ final class SessionTranscriptCache {
         let path: String
     }
     let externalReads = ExternalTranscriptReads()
+    private let botReads = ExternalTranscriptReads(lifetime: .seconds(5))
     private final class PageFlight {
         let id: UUID
         let task: Task<UncheckedTranscriptValue<[String: Any]>, Error>
@@ -86,6 +103,13 @@ final class SessionTranscriptCache {
             do { try await Task.sleep(for: .milliseconds(100)) } catch { return false }
         }
         return false
+    }
+
+    func readBotActivity(
+        _ path: String, client: HermesRPCClientProtocol, project: @escaping ([String: Any]) -> [String: Any]
+    ) async throws -> [String: Any] {
+        guard await waitForBackgroundReadWindow() else { throw CancellationError() }
+        return try await botReads.fetch(path, client: client, project: project)
     }
 
     func warmFirstPage(path: String, client: HermesRPCClientProtocol) async throws -> [String: Any] {
@@ -163,6 +187,72 @@ final class SessionTranscriptCache {
         return entry.preview
     }
 
+    func openingValue(for key: String, botSource: BotPreviewSource) -> SessionTranscriptPreview? {
+        guard let preview = value(for: key), let entry = entries[key] else { return nil }
+        return entry.botSource == botSource ? entry.botPreview ?? preview : preview
+    }
+
+    func entryID(for key: String) -> UUID? { entries[key]?.id }
+
+    func hasPreparedBotPreview(for key: String, entryID: UUID, source: BotPreviewSource) -> Bool {
+        guard let entry = entries[key] else { return false }
+        return entry.id == entryID && entry.botSource == source && entry.botPreview != nil
+    }
+
+    func botPreviewKeys(owner: UUID, sessionID: String?) -> [(key: String, sessionID: String)] {
+        entries.compactMap { key, entry in
+            guard let source = entry.botSource, source.owner == owner,
+                sessionID == nil || source.sessionID == sessionID
+            else { return nil }
+            return (key, source.sessionID)
+        }
+    }
+
+    @discardableResult
+    func prepareBotPreview(
+        for key: String, source: BotPreviewSource, records: [BotActivityRecord]
+    ) -> Task<Void, Never>? {
+        guard let entry = entries[key] else { return nil }
+        if entry.botSource == source { return entry.botWork }
+        entry.botWork?.cancel()
+        entry.botSource = source
+        entry.botWork = nil
+        entry.botPreview = nil
+        guard !records.isEmpty else { return nil }
+        let base = UncheckedTranscriptValue(value: entry.preview)
+        let task = Task { [weak entry] in
+            guard !Task.isCancelled else { return }
+            let worker = Task.detached(priority: .utility) {
+                UncheckedTranscriptValue(
+                    value: Self.mergeBotPreview(base.value, sessionID: source.sessionID, records: records))
+            }
+            let result = await withTaskCancellationHandler {
+                await worker.value.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled, let entry, entry.botSource == source else { return }
+            entry.botPreview = result
+            entry.botWork = nil
+        }
+        entry.botWork = task
+        return task
+    }
+
+    private nonisolated static func mergeBotPreview(
+        _ preview: SessionTranscriptPreview, sessionID: String, records: [BotActivityRecord]
+    ) -> SessionTranscriptPreview {
+        let recent = BotTranscriptProjection.previewRecords(records, limit: messageLimit)
+        guard !recent.isEmpty else { return preview }
+        let merged = BotTranscriptProjection.merge(preview.messages, sessionIDs: [sessionID], records: recent)
+        let tail = Array(merged.suffix(messageLimit))
+        let ids = Set(tail.map(\.id))
+        return SessionTranscriptPreview(
+            messages: tail, rowIDs: preview.rowIDs.filter { ids.contains($0.value) },
+            references: preview.references.filter { ids.contains($0.key) },
+            isPreloaded: preview.isPreloaded, readCoverage: preview.readCoverage)
+    }
+
     func store(_ restored: RestoredTranscript, references: [UUID: StoredMessageReference], for key: String) {
         remove(key)
         guard let entry = makeEntry(restored, references: references) else { return }
@@ -226,11 +316,15 @@ final class SessionTranscriptCache {
     }
 
     func remove(_ key: String) {
-        if let entry = entries.removeValue(forKey: key) { totalCost -= entry.cost }
+        if let entry = entries.removeValue(forKey: key) {
+            entry.botWork?.cancel()
+            totalCost -= entry.cost
+        }
         order.removeAll { $0 == key }
     }
 
     func removeAll() {
+        for entry in entries.values { entry.botWork?.cancel() }
         entries.removeAll()
         order.removeAll()
         totalCost = 0
@@ -238,9 +332,29 @@ final class SessionTranscriptCache {
 }
 
 extension DockModel {
+    private func botPreviewSource(_ sessionID: String) -> SessionTranscriptCache.BotPreviewSource {
+        .init(
+            owner: botPreviewOwner, sessionID: sessionID, epoch: botActivityArchiveEpoch,
+            revision: botActivityIndex.revisions[sessionID, default: 0])
+    }
+
+    @discardableResult
+    func prepareBotPreview(for key: String, sessionID: String) -> Task<Void, Never>? {
+        sessionTranscriptCache.prepareBotPreview(
+            for: key, source: botPreviewSource(sessionID), records: botActivityBySessionID[sessionID] ?? [])
+    }
+
+    func refreshCachedBotPreviews(sessionID: String? = nil) {
+        for (key, ownerSessionID) in sessionTranscriptCache.botPreviewKeys(owner: botPreviewOwner, sessionID: sessionID)
+        {
+            prepareBotPreview(for: key, sessionID: ownerSessionID)
+        }
+    }
+
     /// A preload contains Hermes rows. A bot may also have finished since the last visit.
     func openingPreview(for key: String, session: HermesSession, seenAt: Date?) -> SessionTranscriptPreview? {
-        guard var preview = sessionTranscriptCache.value(for: key) else { return nil }
+        guard var preview = sessionTranscriptCache.openingValue(for: key, botSource: botPreviewSource(session.id))
+        else { return nil }
         if let coverage = preview.readCoverage {
             if coverage.updatedAt != session.lastUpdatedAt
                 || seenAt.map({ $0 >= max(coverage.updatedAt, coverage.latestRowAt) }) != true
@@ -249,17 +363,30 @@ extension DockModel {
                 preview.readCoverage = nil
             }
         }
-        let storageID = session.id
-        guard botActivityBySessionID[storageID]?.isEmpty == false else { return preview }
-        let tail = Array(
-            transcriptWithBotActivities(preview.messages, for: [storageID]).suffix(SessionTranscriptCache.messageLimit))
-        let ids = Set(tail.map(\.id))
-        return SessionTranscriptPreview(
-            messages: tail, rowIDs: preview.rowIDs.filter { ids.contains($0.value) },
-            references: preview.references.filter { ids.contains($0.key) },
-            isPreloaded: preview.isPreloaded,
-            readCoverage: preview.readCoverage
-        )
+        return preview
+    }
+
+    func finishOpeningBotPreview(
+        for key: String, entryID: UUID?, session: HermesSession, seenAt: Date?, generation: Int
+    ) async {
+        guard let entryID else { return }
+        while !Task.isCancelled, sessionResumeGeneration == generation,
+            sessionTranscriptCache.entryID(for: key) == entryID, let visible = sessionTranscriptPreview
+        {
+            let source = botPreviewSource(session.id)
+            await prepareBotPreview(for: key, sessionID: session.id)?.value
+            guard !Task.isCancelled, sessionResumeGeneration == generation, sessionTranscriptPreview != nil else {
+                return
+            }
+            if source != botPreviewSource(session.id) { continue }
+            if sessionTranscriptCache.hasPreparedBotPreview(for: key, entryID: entryID, source: source),
+                let prepared = openingPreview(for: key, session: session, seenAt: seenAt),
+                prepared.messages != visible.messages
+            {
+                sessionTranscriptPreview = prepared
+            }
+            return
+        }
     }
 
     func recordSessionSwitch(

@@ -5,19 +5,36 @@ import Foundation
 final class ExternalTranscriptReads {
     private struct Key: Hashable {
         let client: ObjectIdentifier
+        let connection: UUID?
         let path: String
     }
 
     private var pending: [Key: Task<UncheckedTranscriptValue<[String: Any]>, Error>] = [:]
     private var recent: [Key: (at: ContinuousClock.Instant, body: [String: Any])] = [:]
+    private let lifetime: Duration
 
-    func fetch(_ path: String, client: HermesRPCClientProtocol) async throws -> [String: Any] {
+    init(lifetime: Duration = .seconds(1)) {
+        self.lifetime = lifetime
+    }
+
+    func fetch(
+        _ path: String, client: HermesRPCClientProtocol, project: @escaping ([String: Any]) -> [String: Any] = { $0 }
+    ) async throws -> [String: Any] {
         try Task.checkCancellation()
-        let key = Key(client: ObjectIdentifier(client), path: path)
-        recent = recent.filter { $0.value.at.duration(to: .now) < .seconds(1) }
+        let gateway = client as? HermesGateway
+        let key = Key(client: ObjectIdentifier(client), connection: gateway?.connectionIdentity, path: path)
+        recent = recent.filter { $0.value.at.duration(to: .now) < lifetime }
         if let hit = recent[key] { return hit.body }
-        if let task = pending[key] { return try await task.value.value }
-        let task = Task(priority: .utility) { UncheckedTranscriptValue(value: try await client.fetchHTTP(path)) }
+        if let task = pending[key] {
+            let body = try await task.value.value
+            try Task.checkCancellation()
+            return body
+        }
+        let task = Task(priority: .utility) {
+            let body = try await client.fetchHTTP(path)
+            guard key.connection == gateway?.connectionIdentity else { throw CancellationError() }
+            return UncheckedTranscriptValue(value: project(body))
+        }
         pending[key] = task
         defer { pending[key] = nil }
         let body = try await task.value.value
@@ -25,11 +42,12 @@ final class ExternalTranscriptReads {
         if recent.count < 16 {
             let loadedAt = ContinuousClock.now
             recent[key] = (loadedAt, body)
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(1))
+            Task { [weak self, lifetime] in
+                try? await Task.sleep(for: lifetime)
                 if self?.recent[key]?.at == loadedAt { self?.recent[key] = nil }
             }
         }
+        try Task.checkCancellation()
         return body
     }
 }

@@ -319,7 +319,7 @@ struct RepositoryCodeWorkspaceView: View {
                 cursor.selectedCharacters > 0
                     ? "Ln \(cursor.line), Col \(cursor.column) (\(cursor.selectedCharacters) selected)"
                     : "Ln \(cursor.line), Col \(cursor.column)")
-            Text("\(draft.text.reduce(into: 1) { if $1 == "\n" { $0 += 1 } }) lines")
+            Text("\(cursor.lineCount) lines")
             Text(ByteCountFormatter.string(fromByteCount: Int64(document.byteCount), countStyle: .file))
             Text("UTF-8")
             Text(language.name)

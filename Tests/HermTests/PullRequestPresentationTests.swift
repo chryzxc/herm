@@ -186,7 +186,7 @@ struct PullRequestPresentationTests {
 
     @Test func activityCountIncludesReviewsWithoutPhantomItemsOrRepeatedActor() {
         var pr = record()
-        #expect(pr.activityItems(comments: [], commits: [], events: []).isEmpty)
+        #expect(PullRequestActivityInput(record: pr, comments: [], commits: [], events: []).items().isEmpty)
         pr.reviews = [
             .init(
                 id: "review", author: "ada", state: "APPROVED", submittedAt: Date(timeIntervalSince1970: 2), webURL: nil
@@ -194,10 +194,15 @@ struct PullRequestPresentationTests {
         ]
         let event = PullRequestEvent(
             id: "event", kind: "labeled", actor: "ada", detail: "bug", createdAt: Date(timeIntervalSince1970: 1))
-        let items = pr.activityItems(comments: [], commits: [], events: [event])
+        let activity = PullRequestActivityInput(record: pr, comments: [], commits: [], events: [event])
+        let items = activity.items()
         #expect(items.count == 2)
         #expect(items[0].summary == "added the bug label")
         #expect(items[0].author == "ada")
         #expect(items[1].id == "review:review")
+        pr.title = "Renamed summary"
+        pr.body = "Edited summary"
+        #expect(PullRequestActivityInput(record: pr, comments: [], commits: [], events: [event]) == activity)
+        #expect(PullRequestActivityInput(record: pr, comments: [], commits: [], events: []) != activity)
     }
 }

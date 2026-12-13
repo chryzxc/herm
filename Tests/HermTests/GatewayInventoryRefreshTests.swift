@@ -207,6 +207,45 @@ struct GatewayInventoryRefreshTests {
         #expect(fixture.peer.sessions.first?.title == "Peer")
     }
 
+    @Test func disconnectedGatewayHidesCachedChatsUntilReconnectVerificationFinishes() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.manager.stop() }
+        let (gateway, rpc) = (fixture.gateway, fixture.rpc)
+        let cached = gateway.sessions
+        let peerRows = fixture.peer.sidebarSessions
+        try #require(!cached.isEmpty && !peerRows.isEmpty && !gateway.sidebarProjects.isEmpty)
+        gateway.model.draft = "Keep my remote draft"
+
+        gateway.model.isHermesConnected = false
+        #expect(gateway.connectionStatusTitle == "Disconnected")
+        #expect(gateway.sessions == cached)
+        #expect(gateway.sidebarSessions.isEmpty)
+        #expect(gateway.sidebarProjects.isEmpty)
+        #expect(gateway.matchingSessions("SSH").isEmpty)
+        #expect(fixture.peer.sidebarSessions == peerRows)
+
+        rpc.title = "Fresh chat"
+        rpc.project = "Fresh project"
+        rpc.suspendProjects = true
+        defer { rpc.releaseProjects() }
+        gateway.model.isHermesConnected = true
+        try await waitUntil { rpc.heldProjects != nil }
+        #expect(gateway.sessions.first?.title == "Fresh chat")
+        #expect(gateway.reachability == .reconnecting)
+        #expect(gateway.sidebarSessions.isEmpty)
+        #expect(gateway.sidebarProjects.isEmpty)
+        #expect(gateway.matchingSessions("Fresh").isEmpty)
+        #expect(!gateway.canStartChat)
+
+        rpc.releaseProjects()
+        try await waitUntil { gateway.reachability == .connected }
+        #expect(gateway.sidebarSessions.first?.title == "Fresh chat")
+        #expect(gateway.sidebarProjects.first?.name == "Fresh project")
+        #expect(gateway.matchingSessions("Fresh").map(\.title) == ["Fresh chat"])
+        #expect(gateway.model.draft == "Keep my remote draft")
+        #expect(fixture.peer.sidebarSessions == peerRows)
+    }
+
     @Test func projectResultsCannotLandAfterAProfileSwitch() async throws {
         let fixture = try await makeFixture()
         defer { fixture.manager.stop() }
