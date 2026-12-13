@@ -40,6 +40,7 @@ Unread session badges and the floating “new messages” control count AI respo
 Bots rows show main-chat activity and gateway-scoped unread reply counts. Group rows count member replies rather than room bookkeeping events, and show running and finished marks separately from unread replies.
 
 The session list keeps unread counts and status icons in a narrow leading column so titles have more room. The unread count appears only when there is no approval, question, running, or error indicator. In long histories, a verified unread count can appear while earlier failed turns are still being checked. An unseen failed turn shows a red triangle there, including in All profiles. Opening the conversation acknowledges the history warning and retains the error details in the transcript.
+Read, idle sessions with verified counts check their history less often. Changes to the session or its read status still refresh the badge.
 
 [![Herm driving a shared browser with a live agent cursor](docs/media/browser-demo-poster.webp)](docs/media/browser-demo.mp4)
 
@@ -1860,8 +1861,9 @@ fail CI. See [Contributing](CONTRIBUTING.md) for the focused development loop.
 Local attachment previews decode off the UI thread and reuse bounded thumbnails;
 attachment uploads also prepare file data in the background. Explorer syntax
 scanning, review diffs and saves, and notch delivery-file polling also run in the
-background. Explorer search cancels superseded work, and local and remote
-terminal output uses a shared queue to keep the workspace responsive during bursts.
+background. Explorer search cancels superseded work, and restoring expanded folders
+reuses complete listings from the initial scan. Local and remote terminal output
+uses a shared queue that yields between slices and gives each shell a turn during bursts.
 Tool activity from concurrent sessions updates the edge dock independently of
 the open workspace, so background tool bursts do not rebuild the conversation.
 

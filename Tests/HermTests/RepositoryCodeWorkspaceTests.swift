@@ -304,15 +304,19 @@ struct RepositoryCodeWorkspaceTests {
             try? FileManager.default.removeItem(at: root)
             try? FileManager.default.removeItem(at: outside)
         }
+        try FileManager.default.createDirectory(
+            at: outside.appendingPathComponent("nested"), withIntermediateDirectories: false)
         try "secret".write(to: outside.appendingPathComponent("secret.txt"), atomically: true, encoding: .utf8)
         try "valid".write(to: root.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
         try FileManager.default.createSymbolicLink(
             at: root.appendingPathComponent("linked"), withDestinationURL: outside)
 
-        let entries = await RepositoryService.projectFiles(path: root.path)
+        let entries = await RepositoryService.projectFileInventory(path: root.path).entries
 
         #expect(!entries.contains { $0.path == "linked" })
         #expect(!entries.contains { $0.path == "linked/secret.txt" })
+        #expect(await RepositoryService.projectDirectory(path: root.path, directory: "linked") == nil)
+        #expect(await RepositoryService.projectDirectory(path: root.path, directory: "linked/nested") == nil)
     }
 
     @Test func projectExplorerHidesGeneratedTreesUntilRequested() async throws {
@@ -334,16 +338,17 @@ struct RepositoryCodeWorkspaceTests {
         try "dependency".write(
             to: root.appendingPathComponent("node_modules/package.json"), atomically: true, encoding: .utf8)
 
-        let defaultEntries = await RepositoryService.projectFiles(path: root.path)
+        let defaultEntries = await RepositoryService.projectFileInventory(path: root.path).entries
         #expect(defaultEntries.contains { $0.path == "Sources/App.swift" })
         #expect(!defaultEntries.contains { $0.path.hasPrefix(".cache") })
         #expect(!defaultEntries.contains { $0.path.hasPrefix("node_modules") })
         #expect(!defaultEntries.contains { $0.path.hasPrefix(".git") })
 
-        let generatedEntries = await RepositoryService.projectFiles(path: root.path, includeGenerated: true)
-        #expect(generatedEntries.contains { $0.path == ".cache/state.json" })
-        #expect(generatedEntries.contains { $0.path == "node_modules" })
-        #expect(!generatedEntries.contains { $0.path.hasPrefix(".git") })
+        let generated = await RepositoryService.projectFileInventory(path: root.path, includeGenerated: true)
+        #expect(generated.entries.contains { $0.path == ".cache/state.json" })
+        #expect(generated.entries.contains { $0.path == "node_modules" })
+        #expect(!generated.entries.contains { $0.path.hasPrefix(".git") })
+        #expect(!generated.completeDirectories.contains("node_modules"))
     }
 
     @Test func explorerWorkspaceUsesBoundedNavigatorSizing() {
