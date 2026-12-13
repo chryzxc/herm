@@ -28,6 +28,17 @@ final class BotFolderTests: XCTestCase {
         return bot
     }
 
+    func testFolderHeaderDragOnlyReordersWithinItsGateway() {
+        let store = BotFolderStore(defaults: defaults)
+        let first = store.create(name: "First")
+        let second = store.create(name: "Second")
+        let drag = BotFolderDrag(folderID: second, gatewayID: "gateway-a")
+        drag.move(in: store, before: first, gatewayID: "gateway-b")
+        XCTAssertEqual(store.folders.map(\.id), [first, second])
+        drag.move(in: store, before: first, gatewayID: "gateway-a")
+        XCTAssertEqual(store.folders.map(\.id), [second, first])
+    }
+
     func testRoomsLiveInOneFolderAndDeleteReturnsThemToTheTopLevel() {
         let store = BotFolderStore(defaults: defaults)
         let work = store.create(name: "Work", containing: "room:r")

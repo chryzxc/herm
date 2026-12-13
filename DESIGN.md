@@ -3999,14 +3999,14 @@ gateway and its peers use the same collapsible section header with an icon and
 count. Under a header, the gateway's folders, Other heading and rows sit
 12pt further in, so they read as that section's contents. Every section
 lists its group chats as well as its bots, so a folder holding only rooms is
-never blank, and an empty folder says so. Disclosure follows the gateway when a different bot opens. Search matches
+never blank. Empty folders keep their header and actions. Disclosure follows the gateway when a different bot opens. Search matches
 bots across gateways and keeps results visible even in previously collapsed
 sections. The labeled gateway picker above search shares its selection with
 Sessions. Its menu shows All gateways and the individual gateways, with a check
-on the current scope. Selecting a bot opens its owning gateway. Folder and group-chat editing targets the selected
-gateway and does not move records between gateways.
-Bots and group rows in the selected gateway can be dragged into and out of its folders;
-their Move to Folder menus remain available.
+on the current scope. Selecting a bot opens its owning gateway. Each folder and
+group chat is edited on its owning gateway. A gateway heading’s context menu
+can create a folder, even when the section is empty. Bot and group rows can be
+dragged into and out of that gateway's folders, and their Move to Folder menus remain available.
 
 New Group Chat lists members under their gateway names and labels the room
 owner. Mixed groups include a bot on the owner gateway. Check the owner and
@@ -4097,7 +4097,8 @@ ticks, the row grows in from the header and flashes once. Reduce Motion keeps
 only the tint. Moves, collapses and reorders use one 0.32s spring. Row menus offer Move to Folder and Remove
 from Folder for keyboard users and bots without a main chat. Search flattens
 folders so no match hides in a collapsed one. Deleting a folder returns its
-items to the top level.
+items to the top level. In All Gateways, every gateway uses these folder
+headers, row menus, and within-gateway drag targets.
 
 Rows are compact. Each bot row shows a 38pt avatar whose face animates while the main chat
 works (no spinner), the name, a small pill in 10pt medium type with the bot's role (its Hermes
