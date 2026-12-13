@@ -31,7 +31,10 @@ struct InspectorRevealTests {
         #expect(model.activeToolCalls.contains { $0.name == "herm_inspector" && $0.isComplete })
         #expect(requests == 0)
         #expect(
-            model.messages.last?.text == "Herm can’t attach to the agent’s terminal. Don’t enter passwords in chat.")
+            model.messages.contains {
+                $0.systemEvent != nil
+                    && $0.text == "Herm can’t attach to the agent’s terminal. Don’t enter passwords in chat."
+            })
         #expect(other.messages.count == otherMessages)
     }
 
@@ -56,7 +59,7 @@ struct InspectorRevealTests {
                     "payload": ["id": id, "result": result, "is_error": error],
                 ])
         }
-        #expect(owner.messages.isEmpty)
+        #expect(owner.messages.allSatisfy { $0.systemEvent == nil })
         #expect(requests == 0)
         owner.handleEvent(
             "tool.start", params: ["session_id": "ssh-chat", "payload": ["id": "valid", "name": "herm_inspector"]])
@@ -64,10 +67,10 @@ struct InspectorRevealTests {
             "session_id": "ssh-chat", "payload": ["id": "valid", "result": receipt],
         ]
         owner.handleEvent("tool.complete", params: completion)
-        let count = owner.messages.count
+        let notices = owner.messages.filter { $0.systemEvent != nil }.map(\.id)
+        #expect(notices.count == 1)
         owner.handleEvent("tool.complete", params: completion)
-        #expect(count == 1)
-        #expect(owner.messages.count == count)
+        #expect(owner.messages.filter { $0.systemEvent != nil }.map(\.id) == notices)
         #expect(requests == 0)
     }
 
