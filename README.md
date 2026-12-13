@@ -500,6 +500,9 @@ Shared interface motion includes smoothly updating progress meters and section c
 
 ### Conversations
 
+Manual `/compact` and `/compress` target the current conversation and profile, including a bot's main chat.
+Herm distinguishes confirmed compression, no change, refusal and unconfirmed completion.
+
 Standalone HTML MEDIA deliveries preserve complete local paths containing spaces; missing local files remain unavailable.
 
 Saved conversation images are restored from Hermes history when reopening a session, including images stored within message content. Images in view are prepared first so an image-heavy session can stay responsive while the rest load. Images already shown in a cached preview carry over without duplicating them.
