@@ -606,6 +606,9 @@ final class DockModel: ObservableObject {
         gatewayConnectionIdentity.eraseToAnyPublisher()
     }
     let secondaryGatewaySettings: GatewayConnectionSettings?
+    let networkPath: HermNetworkPath
+    private var networkPathObserver: AnyCancellable?
+    var isGatewayNetworkOffline: Bool { networkPath.blocks(gatewaySettings) }
     let sidebarSessionSeenStore: SidebarSessionSeenStore
     var gatewaySettings: GatewayConnectionSettings {
         secondaryGatewaySettings ?? GatewayConnectionStore.backendSettings
@@ -1030,7 +1033,8 @@ final class DockModel: ObservableObject {
         voiceCapture: VoiceCaptureCoordinator? = nil,
         secondaryGatewaySettings: GatewayConnectionSettings? = nil,
         sidebarSessionSeenStore: SidebarSessionSeenStore? = nil,
-        messagePinStore: MessagePinStore? = nil
+        messagePinStore: MessagePinStore? = nil,
+        networkPath: HermNetworkPath? = nil
     ) {
         let agentStateStore = SessionAgentStateStore(fileURL: sessionAgentStateFileURL)
         self.messagePinStore =
@@ -1048,6 +1052,7 @@ final class DockModel: ObservableObject {
         self.voiceTimers = voiceTimers ?? VoiceTimerBoard()
         self.voiceCapture = voiceCapture ?? VoiceCaptureCoordinator()
         self.secondaryGatewaySettings = secondaryGatewaySettings
+        self.networkPath = networkPath ?? .shared
         self.sidebarSessionSeenStore =
             sidebarSessionSeenStore
             ?? (secondaryGatewaySettings == nil ? .shared : SidebarSessionSeenStore(defaults: defaults))
@@ -1088,6 +1093,11 @@ final class DockModel: ObservableObject {
         voiceStage.observe(self)
         if let gateway { observeOwnedGateway(gateway) }
         observeGatewayAuthentication()
+        networkPathObserver = self.networkPath.$status.dropFirst().sink { [weak self] status in
+            guard status == .offline else { return }
+            // Published values are delivered before assignment.
+            self?.holdQueueForNetworkLoss()
+        }
     }
 
     private func observeOwnedGateway(_ gateway: HermesGateway) {

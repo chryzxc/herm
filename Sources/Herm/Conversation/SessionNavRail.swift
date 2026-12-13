@@ -584,6 +584,7 @@ private struct HermesConnectionButton: View {
     let style: DockThemePalette
     let onReconnect: () async throws -> Void
     @ObservedObject private var gateways = GatewayWorkspaces.shared
+    @ObservedObject private var networkPath = HermNetworkPath.shared
     @State private var showsActions = false
     @State private var isReconnecting = false
     @State private var reconnectFailed = false
@@ -596,23 +597,32 @@ private struct HermesConnectionButton: View {
 
     private var hasOtherIssues: Bool { gateways.workspaces.contains { $0.issue != nil } }
     private var summary: String {
-        hasOtherIssues ? "\(title). Another gateway needs attention." : title
+        let backend = hasOtherIssues ? "\(title). Another gateway needs attention." : title
+        switch networkPath.status {
+        case .offline: return "Network offline. " + backend
+        case .constrained: return "Low Data Mode. " + backend
+        case .checking, .online: return backend
+        }
     }
 
     var body: some View {
         Button {
             showsActions.toggle()
         } label: {
-            DockIcon(isConnected ? .plugsConnected : .plugs, size: 15, color: style.secondaryText)
-                .frame(width: 38, height: 30)
-                .overlay(alignment: .topTrailing) {
-                    Circle().fill(
-                        isConnected ? (hasOtherIssues ? Color.dockWarning : style.success) : style.destructive
-                    )
-                    .frame(width: 7, height: 7)
-                    .dockPadding(.top, 4).dockPadding(.trailing, 7)
-                }
-                .contentShape(Rectangle())
+            DockIcon(
+                networkPath.status == .offline ? .wifiSlash : isConnected ? .plugsConnected : .plugs,
+                size: 15, color: style.secondaryText
+            )
+            .frame(width: 38, height: 30)
+            .overlay(alignment: .topTrailing) {
+                Circle().fill(
+                    networkPath.status == .offline || networkPath.status == .constrained || hasOtherIssues
+                        ? Color.dockWarning : isConnected ? style.success : style.destructive
+                )
+                .frame(width: 7, height: 7)
+                .dockPadding(.top, 4).dockPadding(.trailing, 7)
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)
         .help(issue.map { "\(summary) · \($0)" } ?? summary)
@@ -653,7 +663,11 @@ private struct HermesConnectionButton: View {
                     }
                     GatewayVersionDetail(
                         model: primaryModel, source: primaryIsLocal ? .installed(installedVersion) : .runtime,
-                        prefix: [gateways.workspaces.isEmpty ? nil : title, endpoint].compactMap(\.self)
+                        prefix: [
+                            networkPath.status == .offline ? "Network offline" : nil,
+                            networkPath.status == .constrained ? "Low Data Mode" : nil,
+                            gateways.workspaces.isEmpty ? nil : title, endpoint,
+                        ].compactMap(\.self)
                     )
                     .dockFont(.body)
                     .foregroundStyle(Color.dockSecondaryText)

@@ -245,6 +245,10 @@ extension DockModel {
         guard !isSubmittingPeerBot, sessionActionsReady, !isRestoringSession, interruptState != .requesting,
             let mention = composer.peerBotMention, let gateway = mention.peerGateway
         else { return nil }
+        if let target = workspaces.workspace(gateway.id), networkPath.blocks(target.settings) {
+            reportAttachmentError("Network offline. Your draft is kept.")
+            return nil
+        }
         guard !peerBotHasContext else {
             reportAttachmentError("Remove attachments, context, and quotes before messaging a Bot on another gateway.")
             return nil

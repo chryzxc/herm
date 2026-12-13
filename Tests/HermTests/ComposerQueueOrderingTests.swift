@@ -98,6 +98,51 @@ struct ComposerQueueOrderingTests {
         #expect(client.submitted.count == count)
     }
 
+    @Test func remoteNetworkLossHoldsDraftAndQueueUntilExplicitSend() async throws {
+        let path = HermNetworkPath()
+        path.update(.online)
+        let client = ComposerQueueRPCClient()
+        var gateway = GatewayConnectionSettings()
+        gateway.mode = .ssh
+        gateway.sshHost = "example.com"
+        let conversation = DockModel(
+            initialSessionID: "composer-order", loadArchives: false, rpcClient: client,
+            secondaryGatewaySettings: gateway, networkPath: path)
+        defer { conversation.shutdown() }
+        conversation.isHermesConnected = true
+        parkFirstMessage(conversation)
+
+        path.update(.offline)
+        conversation.draft = "Later draft"
+        conversation.submitComposerInput()
+        #expect(conversation.draft == "Later draft")
+        #expect(conversation.queuedPrompts.first?.requiresExplicitSend == true)
+
+        path.update(.online)
+        complete(conversation)
+        conversation.drainQueuedPromptIfIdle()
+        #expect(client.submitted.isEmpty)
+        #expect(conversation.queuedPrompts.map(\.text) == ["Earlier message"])
+
+        conversation.submitComposerInput()
+        try await waitForSubmissions(1, client: client)
+        #expect(client.submitted == ["Earlier message"])
+    }
+
+    @Test func offlinePathLeavesLoopbackAndConstrainedConnectionsUsable() {
+        let path = HermNetworkPath()
+        var gateway = GatewayConnectionSettings()
+        path.update(.offline)
+        #expect(!path.blocks(gateway))
+        gateway.mode = .remote
+        gateway.remoteURL = "http://127.0.0.1:8642"
+        #expect(!path.blocks(gateway))
+        gateway.remoteURL = "https://example.com"
+        #expect(path.blocks(gateway))
+        path.update(.constrained)
+        #expect(!path.blocks(gateway))
+    }
+
     @Test func externalNavigationHoldsQueueUntilTheUserSends() async throws {
         let client = ComposerQueueRPCClient()
         let conversation = model(client)
@@ -105,7 +150,8 @@ struct ComposerQueueOrderingTests {
         let sibling = QueuedPrompt(
             sessionID: "composer-order", text: "Sibling message", images: [], profileID: "sibling")
         conversation.queuedPrompts.append(sibling)
-        conversation.holdQueuedPromptsForExternalNavigation(sessionID: "composer-order", profileID: "default")
+        conversation.holdQueuedPromptsForExternalNavigation(
+            sessionID: "composer-order", profileID: conversation.sessionProfileID ?? conversation.profileScopeID)
         #expect(conversation.queuedPrompts.map(\.requiresExplicitSend) == [true, false])
         conversation.queuedPrompts.removeLast()
         complete(conversation)

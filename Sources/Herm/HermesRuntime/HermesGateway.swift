@@ -159,6 +159,7 @@ final class HermesGateway: NSObject {
         guard !hasShutDown else { throw GatewayError.disconnected }
         let lifecycle = nativeLifecycle
         if hasEstablishedSocket {
+            try requireNetworkPath()
             DebugLog.write("connect: socket already exists")
             return
         }
@@ -195,8 +196,15 @@ final class HermesGateway: NSObject {
         }
     }
 
+    private func requireNetworkPath() throws {
+        guard !HermNetworkPath.shared.blocks(connectionSettings) else {
+            throw GatewayConnectionError.unavailable("Network offline. Reconnect when a network is available.")
+        }
+    }
+
     private func establishConnection() async throws {
         if let connectionSettingsError { throw GatewayConnectionError.unavailable(connectionSettingsError) }
+        try requireNetworkPath()
         var discoveryDiagnostic: String?
         if (isLocal || nativeStaging != nil) && backend?.isRunning != true {
             guard isLocal else { throw GatewayError.backendUnavailable }
@@ -489,6 +497,7 @@ final class HermesGateway: NSObject {
     {
         if Task.isCancelled, !sharedBrowserTabs.isEmpty { throw PromptAdmissionError.sharedBrowserUnavailable }
         try Task.checkCancellation()
+        if socket != nil { try requireNetworkPath() }
         DebugLog.write("request: \(method)")
         if socket == nil || (nativeAttempt != nil && !nativeVerified) {
             do {

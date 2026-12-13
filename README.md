@@ -1518,6 +1518,10 @@ To use your Mac and a remote Hermes instance together, open **Settings → Gatew
 
 Click the connection icon in the sidebar rail to see the status of all enabled gateways. An unavailable gateway shows a recovery view in the chat with its name and a **Reconnect** button. The sidebar shows a compact status row and hides session results for that gateway until it recovers. Reconnect retries only that gateway. Other gateways stay visible, and open tabs and drafts are preserved. The rail popover shows the full diagnostic. After an SSH host reboot, Herm checks the previous tunnel and opens a new one if it no longer works.
 
+The connection indicator shows when macOS has no network path or is in Low Data
+Mode. Local Hermes remains usable. A remote chat keeps its draft and pauses
+queued messages while offline. Use Send when the gateway is available again.
+
 Quitting Herm stops only the local backend it launched. Remote, SSH, and Cloud gateways stay running, so work on them can continue. Herm closes its local SSH tunnel and reconnects when reopened.
 
 SSH reconnects reuse a matching session token from memory or fetch it from the running Hermes Agent over the SSH tunnel. Herm verifies ownership before reattaching. If verification fails, Herm reports the failed check and leaves the backend running. The Timeline tab shows activity from the open chat’s gateway, including remote gateways.

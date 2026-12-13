@@ -15,7 +15,7 @@ extension DockModel {
             submitPeerBotMessage()
             return
         }
-        guard secondaryGatewaySettings == nil || isHermesConnected else { return }
+        guard !isGatewayNetworkOffline, secondaryGatewaySettings == nil || isHermesConnected else { return }
         let queueOwner = queueRuntimeID.flatMap { _ in queued?.sessionID }
         let isForeground = queueRuntimeID == nil || queueRuntimeID == sessionID
         let originalText = queued?.text ?? draft
@@ -406,7 +406,7 @@ extension DockModel {
             submitPeerBotMessage()
             return
         }
-        guard sessionActionsReady, interruptState != .requesting else { return }
+        guard !isGatewayNetworkOffline, sessionActionsReady, interruptState != .requesting else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let sessionID, !sessionID.isEmpty else { return }
         guard !hasQueuedOrRedirectingPrompt,
@@ -587,7 +587,8 @@ extension DockModel {
     /// Queue prompts a redirect can carry: text only, no slash command (desktop `isSteerableEntry`).
     func canSteerQueuedPrompt(_ prompt: QueuedPrompt) -> Bool {
         let text = prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return sessionActionsReady && status == .working && sessionID != nil && !isRedirectInFlight
+        return !isGatewayNetworkOffline && sessionActionsReady && status == .working && sessionID != nil
+            && !isRedirectInFlight
             && interruptState != .requesting
             && !text.isEmpty
             && prompt.images.isEmpty && prompt.pdfURLs.isEmpty && prompt.contexts.isEmpty
@@ -607,7 +608,8 @@ extension DockModel {
     /// Prompts a steer can't carry (attachments, slash commands) jump the queue
     /// and stop the turn; the settled turn sends them (desktop `sendQueuedNow`).
     func canSendQueuedPromptNow(_ prompt: QueuedPrompt) -> Bool {
-        sessionActionsReady && status == .working && sessionID != nil && interruptState != .requesting
+        !isGatewayNetworkOffline && sessionActionsReady && status == .working && sessionID != nil
+            && interruptState != .requesting
             && !canSteerQueuedPrompt(prompt)
     }
 
@@ -624,6 +626,7 @@ extension DockModel {
         guard composer.peerBotMention == nil else { return }
         guard sessionActionsReady, let sessionID = queuedPromptSessionID else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isGatewayNetworkOffline else { return }
         guard !text.isEmpty || !pendingImages.isEmpty || !pendingPDFURLs.isEmpty || !attachedContexts.isEmpty else {
             return
         }
@@ -664,7 +667,21 @@ extension DockModel {
         }
     }
 
+    func holdQueueForNetworkLoss() {
+        guard HermNetworkPath.requiresNetwork(gatewaySettings),
+            queuedPrompts.contains(where: { !$0.requiresExplicitSend })
+        else { return }
+        var held = queuedPrompts
+        for index in held.indices { held[index].requiresExplicitSend = true }
+        queuedPrompts = held
+        sendQueuedPromptAfterInterrupt = false
+    }
+
     func drainQueuedPromptIfIdle(resumePausedQueue: Bool = false) {
+        guard !isGatewayNetworkOffline else {
+            holdQueueForNetworkLoss()
+            return
+        }
         guard sessionActionsReady, !isSending, status == .idle, !isRestoringSession, !isUpdatingSessionModel,
             !isUpdatingSessionFast, conversationQueue?.lostTurn == nil,
             pendingBotMentions.isEmpty,
@@ -690,6 +707,11 @@ extension DockModel {
         guard !hasShutDown, queuedSubmissions[owner] == nil, redirectingPrompts[owner] == nil,
             let index = queuedPrompts.firstIndex(where: { $0.sessionID == owner })
         else { return }
+        guard !isGatewayNetworkOffline else {
+            holdQueueForNetworkLoss()
+            return
+        }
+        guard secondaryGatewaySettings == nil || isHermesConnected else { return }
         let prompt = queuedPrompts[index]
         guard resumePausedQueue || !prompt.requiresExplicitSend else { return }
         let usesSelectedConversation =
@@ -750,7 +772,9 @@ extension DockModel {
     }
 
     func submitComposerInput(mentionProfiles: [String]? = nil) {
-        guard sessionActionsReady, interruptState != .requesting, conversationQueue?.lostTurn == nil else { return }
+        guard !isGatewayNetworkOffline, sessionActionsReady, interruptState != .requesting,
+            conversationQueue?.lostTurn == nil
+        else { return }
         if composer.peerBotMention != nil {
             submitPeerBotMessage()
             return
