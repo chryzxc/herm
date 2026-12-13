@@ -158,9 +158,65 @@ struct CodeExplorerTests {
         }
         try Data().write(to: later.appendingPathComponent("app.js"))
 
-        let scanned = await RepositoryService.projectFiles(path: root.path)
-        #expect(!scanned.contains { $0.path == "z-later/app.js" })
+        let scanned = await RepositoryService.projectFileInventory(path: root.path)
+        #expect(!scanned.entries.contains { $0.path == "z-later/app.js" })
+        #expect(scanned.completeDirectories == [""])
         let children = await RepositoryService.projectDirectory(path: root.path, directory: "z-later")
         #expect(children == [ProjectFileEntry(path: "z-later/app.js", depth: 1, isDirectory: false)])
+    }
+
+    @Test func explorerInventoryRestoresOnlyFoldersWithoutCompleteListings() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folders = (0..<64).map { "folder-\($0)" }
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("empty"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for folder in folders {
+            let path = root.appendingPathComponent(folder)
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+            for index in 0..<18 { try Data().write(to: path.appendingPathComponent("file-\(index).swift")) }
+        }
+        let inventory = await RepositoryService.projectFileInventory(path: root.path)
+        #expect(inventory.entries.count == RepositoryService.maxProjectExplorerEntries)
+        #expect(inventory.completeDirectories.contains("empty"))
+        var activeReads = 0
+        var peakReads = 0
+        let restored = await SessionFilesView.restoreDirectories(
+            Set(folders + ["empty"]), alreadyListed: inventory.completeDirectories
+        ) { folder in
+            activeReads += 1
+            peakReads = max(peakReads, activeReads)
+            defer { activeReads -= 1 }
+            guard let children = await RepositoryService.projectDirectory(path: root.path, directory: folder) else {
+                return .unavailable(folder)
+            }
+            return .listed(children)
+        }
+        #expect(restored.count == 46)
+        #expect(Set(restored.keys).isDisjoint(with: inventory.completeDirectories))
+        #expect(peakReads <= 4)
+        var paths = Set(inventory.entries.filter { !$0.isDirectory }.map(\.path))
+        for listing in restored.values {
+            switch listing {
+            case .listed(let entries): paths.formUnion(entries.map(\.path))
+            case .unavailable(let folder): Issue.record("Could not read fixture folder \(folder)")
+            }
+        }
+        #expect(paths.count == folders.count * 18)
+        #expect(await RepositoryService.projectDirectory(path: root.path, directory: "empty") == [])
+        #expect(await RepositoryService.projectDirectory(path: root.path, directory: "missing") == nil)
+    }
+
+    @Test func explorerMarksAListingCompleteWhenItExactlyFillsTheBudget() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent("folder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let limit = RepositoryService.maxProjectExplorerEntries
+        for index in 1..<limit { try Data().write(to: folder.appendingPathComponent("file-\(index).swift")) }
+
+        let inventory = await RepositoryService.projectFileInventory(path: root.path)
+        #expect(inventory.entries.count == limit)
+        #expect(inventory.completeDirectories == ["", "folder"])
     }
 }

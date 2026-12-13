@@ -26,11 +26,16 @@ struct RepositoryExplorerEntry: Identifiable, Equatable {
     var id: String { "\(isDirectory ? "directory" : "file"):\(path)" }
 }
 
-struct ProjectFileEntry: Identifiable, Equatable {
+struct ProjectFileEntry: Identifiable, Equatable, Sendable {
     let path: String
     let depth: Int
     let isDirectory: Bool
     var id: String { "\(isDirectory ? "directory" : "file"):\(path)" }
+}
+
+struct ProjectFileInventory: Sendable {
+    let entries: [ProjectFileEntry]
+    let completeDirectories: Set<String>
 }
 
 struct RepositoryChangeSnapshot: Equatable {
@@ -734,9 +739,9 @@ enum RepositoryService {
         return entries
     }
 
-    static func projectFiles(path: String, includeGenerated: Bool = false) async -> [ProjectFileEntry] {
-        let root = explorerRoot(path)
+    static func projectFileInventory(path: String, includeGenerated: Bool = false) async -> ProjectFileInventory {
         let scan = Task.detached(priority: .utility) {
+            let root = explorerRoot(path)
             // Keep the project tree faithful to the filesystem. Hidden
             // project files such as .github, .husky, and dotfiles are useful
             // source files. Generated/dependency trees are omitted by default
@@ -746,28 +751,27 @@ enum RepositoryService {
             // `projectDirectory`.
             let shallowTrees = Set(["node_modules", "build", "dist", "coverage"])
             var entries: [ProjectFileEntry] = []
+            var completeDirectories: Set<String> = []
 
-            func visit(_ directory: URL, isRoot: Bool = false) {
-                guard !Task.isCancelled, isRoot || entries.count < maxProjectExplorerEntries else { return }
-                var directories: [URL] = []
+            func visit(_ directory: URL, relative: String) {
+                let isRoot = relative.isEmpty
+                guard !Task.isCancelled, isRoot || entries.count < maxProjectExplorerEntries,
+                    let children = explorerChildren(of: directory, parent: relative, includeGenerated: includeGenerated)
+                else { return }
                 // Add every direct child before descending. This guarantees
                 // that a large folder cannot consume the entry budget and
                 // hide sibling files at the project root.
-                for (entry, url) in explorerChildren(of: directory, root: root, includeGenerated: includeGenerated) {
-                    if !isRoot && entries.count >= maxProjectExplorerEntries { break }
-                    entries.append(entry)
-                    if entry.isDirectory && !shallowTrees.contains(url.lastPathComponent) {
-                        directories.append(url)
-                    }
+                let budget = isRoot ? children.count : maxProjectExplorerEntries - entries.count
+                let included = children.prefix(budget)
+                if included.count == children.count { completeDirectories.insert(relative) }
+                for (entry, _) in included { entries.append(entry) }
+                for (entry, url) in included where entry.isDirectory && !shallowTrees.contains(url.lastPathComponent) {
+                    visit(url, relative: entry.path)
                 }
-                for directory in directories { visit(directory) }
             }
 
-            visit(root, isRoot: true)
-            return entries.sorted { lhs, rhs in
-                if lhs.path == rhs.path { return lhs.isDirectory && !rhs.isDirectory }
-                return lhs.path.localizedStandardCompare(rhs.path) == .orderedAscending
-            }
+            visit(root, relative: "")
+            return ProjectFileInventory(entries: entries, completeDirectories: completeDirectories)
         }
         return await withTaskCancellationHandler {
             await scan.value
@@ -778,14 +782,19 @@ enum RepositoryService {
 
     /// Direct children of one project folder, loaded when the Explorer expands it.
     static func projectDirectory(path: String, directory: String, includeGenerated: Bool = false) async
-        -> [ProjectFileEntry]
+        -> [ProjectFileEntry]?
     {
-        guard isSafeRelativePath(directory) else { return [] }
-        let root = explorerRoot(path)
-        return await Task.detached(priority: .utility) {
-            explorerChildren(of: root.appendingPathComponent(directory), root: root, includeGenerated: includeGenerated)
-                .map(\.0)
-        }.value
+        guard isSafeRelativePath(directory), !Task.isCancelled else { return nil }
+        let read = Task.detached(priority: .utility) {
+            explorerChildren(
+                of: explorerRoot(path).appendingPathComponent(directory), parent: directory,
+                includeGenerated: includeGenerated)?.map(\.0)
+        }
+        return await withTaskCancellationHandler {
+            await read.value
+        } onCancel: {
+            read.cancel()
+        }
     }
 
     private static func explorerRoot(_ path: String) -> URL {
@@ -798,37 +807,32 @@ enum RepositoryService {
         } ?? standardized
     }
 
-    private static func explorerChildren(of directory: URL, root: URL, includeGenerated: Bool) -> [(
+    private static func explorerChildren(of directory: URL, parent: String, includeGenerated: Bool) -> [(
         ProjectFileEntry, URL
-    )] {
+    )]? {
         let skippedTrees = Set([".git"])
         let generatedTrees = Set([".cache", ".build", "DerivedData", "node_modules", "build", "dist", "coverage"])
-        guard
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+        guard !Task.isCancelled,
             let children = try? FileManager.default.contentsOfDirectory(
-                at: directory,
-                includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey],
-                options: []
-            )
-        else { return [] }
-        return
-            children
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            .compactMap { url in
-                let name = url.lastPathComponent
-                if skippedTrees.contains(name) { return nil }
-                if !includeGenerated && generatedTrees.contains(name) { return nil }
-                let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-                if attributes?[.type] as? FileAttributeType == .typeSymbolicLink { return nil }
-                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
-                guard values?.isDirectory == true || values?.isRegularFile == true else { return nil }
-                let relative = url.path.replacingOccurrences(of: root.path + "/", with: "")
-                let components = relative.split(separator: "/")
-                guard !components.isEmpty else { return nil }
-                return (
-                    ProjectFileEntry(
-                        path: relative, depth: components.count - 1, isDirectory: values?.isDirectory == true), url
-                )
-            }
+                at: directory, includingPropertiesForKeys: Array(keys), options: [])
+        else { return nil }
+        let depth = parent.split(separator: "/").count
+        let prefix = parent.isEmpty ? "" : parent + "/"
+        var entries: [(ProjectFileEntry, URL)] = []
+        for url in children.sorted(by: {
+            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+        }) {
+            guard !Task.isCancelled else { return nil }
+            let name = url.lastPathComponent
+            guard !skippedTrees.contains(name), includeGenerated || !generatedTrees.contains(name),
+                let values = try? url.resourceValues(forKeys: keys), values.isSymbolicLink == false,
+                values.isDirectory == true || values.isRegularFile == true
+            else { continue }
+            entries.append(
+                (ProjectFileEntry(path: prefix + name, depth: depth, isDirectory: values.isDirectory == true), url))
+        }
+        return entries
     }
 
     static func diff(path: String, file: RepositoryFileChange) async -> RepositoryDiff? {
