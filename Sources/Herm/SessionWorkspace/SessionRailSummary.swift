@@ -139,14 +139,21 @@ struct SessionRailSummary: Equatable {
 /// Shares the artifact browser's disposable index; never stores another transcript.
 @MainActor
 final class SessionRailOutputsModel: ObservableObject {
+    struct Epoch: Equatable {
+        let resume: Int
+        let connection: Int
+    }
+
     @Published private(set) var snapshot: SessionRailSummary.Outputs?
     @Published private(set) var error: String?
     @Published private(set) var isRefreshing = false
     private var owner: ProfileScopedID?
     private var generation = UUID()
+    private var completed: (epoch: Epoch, index: ArtifactIndexLoader.CachedSession)?
 
     func refresh(
-        session: HermesSession, load: () async -> ArtifactIndexLoader.SessionResult
+        session: HermesSession, epoch: Epoch = .init(resume: 0, connection: 0),
+        load: (ArtifactIndexLoader.CachedSession?, Bool) async -> ArtifactIndexLoader.SessionResult
     ) async {
         let request = UUID()
         generation = request
@@ -154,10 +161,12 @@ final class SessionRailOutputsModel: ObservableObject {
             snapshot = nil
             error = nil
             owner = session.scopedID
+            completed = nil
         }
         isRefreshing = true
         defer { if generation == request { isRefreshing = false } }
-        let result = await load()
+        let epochChanged = completed.map { $0.epoch != epoch } ?? false
+        let result = await load(epochChanged ? nil : completed?.index, epochChanged)
         guard !Task.isCancelled, generation == request else { return }
         guard result.sessionID == session.id, result.profileID == session.profileID else {
             error = "Outputs unavailable"
@@ -165,6 +174,7 @@ final class SessionRailOutputsModel: ObservableObject {
         }
         error = result.error
         if result.error == nil {
+            completed = (epoch, .init(session: session, records: result.records, newest: result.newest))
             let next = SessionRailSummary.Outputs(owner: session.scopedID, records: result.records)
             if snapshot != next { snapshot = next }
         }

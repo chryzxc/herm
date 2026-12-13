@@ -30,7 +30,7 @@ struct ComposerTypingSettings: View {
             Divider().overlay(Color.dockBorderLight)
             SettingsPreferenceRow(
                 title: "Trackpad haptics",
-                detail: "Tap the trackpad when an agent finishes or needs your approval. Needs a Force Touch trackpad."
+                detail: "Feel drag alignment and agent updates while using a Force Touch trackpad."
             ) {
                 Toggle("Trackpad haptics", isOn: $hapticsEnabled)
                     .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)

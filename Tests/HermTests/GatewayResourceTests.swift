@@ -62,8 +62,8 @@ struct GatewayResourceTests {
         let observation = GatewayResourceMonitor.connections(for: gateways).sink { monitor.updateConnections($0) }
         defer { observation.cancel() }
         #expect(monitor.connected.count == 4)
-        let task = Task { await monitor.monitor(gateways, connected: monitor.connected) }
-        defer { task.cancel() }
+        var tasks = gateways.map { gateway in Task { await monitor.monitor(gateway, source: .init(gateway)) } }
+        defer { for task in tasks { task.cancel() } }
 
         for _ in 0..<100 {
             if monitor.readings(for: gateways).allSatisfy({ $0.resources != nil }) { break }
@@ -77,6 +77,12 @@ struct GatewayResourceTests {
         #expect(readings[3].isStale)
         #expect(readings[3].resources?.cpu?.fraction == 0.97)
         #expect(GatewayResourceMonitor.Reading.peak(in: readings)?.fraction == 0.78)
+
+        tasks[3].cancel()
+        gateways[3].isHermesConnected = true
+        tasks[3] = Task { await monitor.monitor(gateways[3], source: .init(gateways[3])) }
+        for _ in 0..<100 where clients[3].paths.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(clients.map { $0.paths.count } == [1, 1, 1, 2])
     }
 
     @Test func renderGatewayResourcePreview() throws {

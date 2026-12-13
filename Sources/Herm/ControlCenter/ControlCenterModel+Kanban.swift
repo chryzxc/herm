@@ -283,7 +283,7 @@ extension ControlCenterModel {
     /// `quiet` is the chat's background poll: it publishes only when the
     /// session's cards changed, since every publish re-renders the whole
     /// chat view and stutters a transcript being scrolled.
-    func refreshSessionKanban(for sessionID: String? = nil, quiet: Bool = false) {
+    func refreshSessionKanban(for sessionID: String? = nil, quiet: Bool = false, reuseInventory: Bool = false) {
         let candidateSessionID = sessionID ?? conversationModel?.sessionID
         let requestedSessionID =
             candidateSessionID == conversationModel?.sessionID
@@ -337,8 +337,10 @@ extension ControlCenterModel {
         let activeAliases = Set((conversationModel?.botActivitySessionIDs ?? []).compactMap { $0 })
         let isActiveSession = activeAliases.contains(requestedSessionID)
         let aliases = (isActiveSession ? activeAliases : []).union([requestedSessionID])
-        let observedIDs = isActiveSession ? (conversationModel?.observedKanbanTaskIDs ?? []) : []
-        sessionKanbanTask = Task { @MainActor [weak self] in
+        let evidenceOwner = isActiveSession ? conversationModel : nil
+        let evidence = evidenceOwner?.captureKanbanEvidence()
+        let knownTasks = sessionKanbanTasksByRequest[requested] ?? []
+        sessionKanbanTask = Task { @MainActor [weak self, weak evidenceOwner] in
             guard let self else { return }
             defer {
                 if generation == self.sessionKanbanRefreshGeneration {
@@ -351,7 +353,25 @@ extension ControlCenterModel {
                 }
             }
             do {
-                let inventory = try await cli.sessionKanbanInventory(background: quiet)
+                if quiet, let cache = conversationModel?.sessionTranscriptCache {
+                    guard await cache.waitForBackgroundReadWindow(), !Task.isCancelled,
+                        generation == sessionKanbanRefreshGeneration
+                    else { return }
+                }
+                let observedIDs: [String]
+                if let evidence, let evidenceOwner {
+                    observedIDs = await evidenceOwner.resolveKanbanEvidence(evidence)
+                } else {
+                    observedIDs = []
+                }
+                guard !Task.isCancelled, generation == sessionKanbanRefreshGeneration else { return }
+                let unresolved = Set(observedIDs).subtracting(knownTasks.lazy.map(\.id)).contains {
+                    !unrecoverableKanbanTaskIDs.contains("|\($0)")
+                }
+                let maximumAge = Self.sessionKanbanBackstopAge(
+                    quiet: quiet, knownTasks: knownTasks, hasUnresolvedReference: unresolved)
+                let inventory = try await cli.sessionKanbanInventory(
+                    background: quiet || reuseInventory, maximumAge: maximumAge)
                 guard
                     Self.isCurrentSessionKanbanResult(
                         generationMatches: generation == self.sessionKanbanRefreshGeneration,
@@ -420,6 +440,14 @@ extension ControlCenterModel {
                     "kanban.session", error: Self.safeUserDiagnostic(error.localizedDescription))
             }
         }
+    }
+
+    static func sessionKanbanBackstopAge(
+        quiet: Bool, knownTasks: [KanbanTaskSummary], hasUnresolvedReference: Bool
+    ) -> TimeInterval? {
+        guard quiet, !hasUnresolvedReference else { return nil }
+        let finished: Set<String> = ["done", "archived", "completed", "cancelled", "canceled"]
+        return knownTasks.allSatisfy { finished.contains($0.status.lowercased()) } ? 90 : nil
     }
 
     static func shouldCoalesceSessionKanbanRefresh(

@@ -9,15 +9,37 @@ enum BotMentions {
     /// Bumped when the roster or avatars change, so cached renders redraw.
     private(set) static var revision = 0
     private static var byHandle: [String: BotSummary] = [:]
-    private struct VisualIdentity: Equatable {
+    private struct VisualIdentity: Hashable {
         let id: String
         let name: String
         let isHidden: Bool
+        let faceSeed: String
+        let accessory: HermFaceAccessory?
+        let accessoriesDisabled: Bool
+
+        init(_ bot: BotSummary) {
+            id = bot.id
+            name = bot.name
+            isHidden = bot.isHidden
+            faceSeed = bot.faceSeed
+            accessory = bot.faceAccessory
+            accessoriesDisabled = bot.faceAccessoriesDisabled
+        }
+    }
+
+    private struct PillKey: Hashable {
+        let bot: VisualIdentity
+        let avatarRevision: Int?
+        let dark: Bool
+        let themeRevision: Int
+        let textScale: CGFloat
+        let backingScale: CGFloat
     }
     private static var visualIdentities: [String: VisualIdentity] = [:]
     private static var botsByID: [String: BotSummary] = [:]
     private static var avatars: [String: Data] = [:]
-    private static var pills: [String: NSImage] = [:]
+    private static var avatarRevisions: [String: Int] = [:]
+    private static var pills = BotAvatarCache<PillKey, NSImage>(countLimit: 128, byteLimit: 8 * 1024 * 1024)
     /// Every bot's main-chat session: the Bots page owns these, so Chats hides them.
     private(set) static var mainChatSessionIDs: Set<String> = []
     private static let pattern = try! NSRegularExpression(pattern: #"(?<![\w@/.])@([A-Za-z0-9][A-Za-z0-9_-]*)"#)
@@ -30,15 +52,16 @@ enum BotMentions {
     static func update(bots: [BotSummary], avatars: [String: Data]) {
         mainChatSessionIDs = Set(bots.compactMap(\.chat?.sessionID))
         let index = index(bots)
-        let identities = index.mapValues { VisualIdentity(id: $0.id, name: $0.name, isHidden: $0.isHidden) }
-        let changed = identities != visualIdentities || avatars != self.avatars
+        let identities = index.mapValues(VisualIdentity.init)
         byHandle = index
         botsByID = Dictionary(bots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        self.avatars = avatars
-        guard changed else { return }
+        guard identities != visualIdentities || avatars != self.avatars else { return }
         visualIdentities = identities
-        pills.removeAll()
         revision &+= 1
+        avatarRevisions = avatars.reduce(into: [:]) { result, entry in
+            result[entry.key] = self.avatars[entry.key] == entry.value ? avatarRevisions[entry.key] : revision
+        }
+        self.avatars = avatars
     }
 
     /// The cached avatar upload for a bot id, for views that only hold a `BotSummary`.
@@ -89,17 +112,21 @@ enum BotMentions {
         let dark =
             colorScheme.map { $0 == .dark }
             ?? (NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
-        let key = "\(bot.id)|\(bot.name)|\(dark)|\(DockThemeRuntime.revision)|\(textScale)"
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        let key = PillKey(
+            bot: VisualIdentity(bot), avatarRevision: avatarRevisions[bot.id], dark: dark,
+            themeRevision: DockThemeRuntime.revision, textScale: textScale, backingScale: scale)
         if let cached = pills[key] { return cached }
         let renderer = ImageRenderer(
             content: BotChip(
-                id: bot.id, botsByID: botsByID, avatarImages: avatars, displayName: bot.name, showsPreview: true
+                id: bot.id, botsByID: [bot.id: bot], avatarImages: avatars, displayName: bot.name, showsPreview: true
             )
             .environment(\.colorScheme, dark ? .dark : .light)
             .environment(\.dockWorkspaceScale, textScale))
-        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
-        let image = renderer.nsImage
-        pills[key] = image
+        renderer.scale = scale
+        guard let image = renderer.nsImage else { return nil }
+        let cost = Int(ceil(image.size.width * scale) * ceil(image.size.height * scale)) * 4
+        pills.insert(image, for: key, cost: cost)
         return image
     }
 

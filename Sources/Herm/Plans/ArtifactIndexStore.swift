@@ -61,7 +61,9 @@ final class ArtifactIndexStore {
     ) async -> ArtifactIndexLoader.SessionResult {
         let key = Key(owner: owner, session: session.scopedID)
         if !force, let value = cached[key]?.value, value.matches(session) {
-            return .init(sessionID: session.id, profileID: session.profileID, records: value.records, error: nil)
+            return .init(
+                sessionID: session.id, profileID: session.profileID, records: value.records, error: nil,
+                newest: value.newest)
         }
         let token = UUID()
         let consumer = ArtifactProgressConsumer(progress: onProgress)
@@ -95,7 +97,7 @@ final class ArtifactIndexStore {
         }
         if !Task.isCancelled, pending[key]?.generation == generation, result.error == nil {
             let entry = CacheEntry(
-                value: .init(session: session, records: result.records),
+                value: .init(session: session, records: result.records, newest: result.newest),
                 updatedAt: session.lastUpdatedAt ?? .distantPast,
                 bytes: result.records.reduce(0) { $0 + ($1.generated?.source.utf8.count ?? $1.value.utf8.count) })
             let replaced = cached.updateValue(entry, forKey: key)

@@ -445,7 +445,8 @@ struct AttentionAnswerTests {
         #expect(model.sessionProfileID == "builder")
     }
 
-    @Test func nativeForegroundReplayGapReconcilesWithoutOpening() async throws {
+    @Test(arguments: [false, true])
+    func nativeForegroundReplayGapReconcilesWithoutOpening(hasLocalPrompt: Bool) async throws {
         let rpc = AttentionAnswerRPC()
         rpc.nativeVerified = true
         rpc.replayResult = ["snapshot_required": true, "events": [], "epoch": "epoch"]
@@ -454,16 +455,33 @@ struct AttentionAnswerTests {
             "last_sequence": 15, "replay_epoch": "epoch", "open_requests": [],
         ]
         rpc.transcriptRows = [
-            ["role": "user", "content": "Question"],
-            ["role": "assistant", "content": "Completed while disconnected"],
+            ["role": "user", "id": 1, "timestamp": 100, "content": "Question"],
+            ["role": "assistant", "id": 3, "timestamp": 130, "content": "Completed while disconnected"],
         ]
         let model = makeModel(rpc)
+        defer { model.shutdown() }
         model.sessionStorageID = "current"
         model.messages = [ChatMessage(role: .user, text: "Question")]
+        let prompt = ChatMessage(role: .user, text: "Follow-up", timestamp: Date(timeIntervalSince1970: 120))
+        if hasLocalPrompt {
+            model.appendChatMessage(prompt)
+            model.pendingSessionSends = [
+                .init(
+                    id: UUID(), owner: model.composerDraftKey,
+                    snapshot: .init(
+                        text: prompt.text, images: [], pdfURLs: [], contexts: [], replyQuote: nil,
+                        attachmentError: nil, pdfError: nil),
+                    message: prompt, baselineRowID: 1, phase: .uncertain)
+            ]
+        }
         model.draft = "Keep this draft"
         model.replayGatewayEvents(for: "current", after: 12)
         try await waitUntil { model.gatewayReplayInFlight.isEmpty }
-        #expect(model.messages.contains { $0.text == "Completed while disconnected" })
+        let expected =
+            hasLocalPrompt
+            ? ["Question", "Follow-up", "Completed while disconnected"] : ["Question", "Completed while disconnected"]
+        #expect(model.messages.map(\.text) == expected)
+        if hasLocalPrompt { #expect(model.messages.dropFirst().first?.id == prompt.id) }
         #expect(model.sessionID == "current")
         #expect(model.sessionProfileID == "builder")
         #expect(model.draft == "Keep this draft")

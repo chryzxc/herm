@@ -14,20 +14,26 @@ struct HoverPausingScrollView<Content: View>: View {
     let content: Content
     private let usesAppKitScrollPhase: Bool
     private let pausesAllHitTesting: Bool
+    private let pausesHitTestingWhileResizing: Bool
     @State private var isScrolling = false
+    @Environment(\.dockHostResizing) private var isResizing
 
     init(
-        usesAppKitScrollPhase: Bool = false, pausesAllHitTesting: Bool = true, @ViewBuilder content: () -> Content
+        usesAppKitScrollPhase: Bool = false, pausesAllHitTesting: Bool = true,
+        pausesHitTestingWhileResizing: Bool = false, @ViewBuilder content: () -> Content
     ) {
         self.usesAppKitScrollPhase = usesAppKitScrollPhase
         self.pausesAllHitTesting = pausesAllHitTesting
+        self.pausesHitTestingWhileResizing = pausesHitTestingWhileResizing
         self.content = content()
     }
 
     private var scrollContent: some View {
-        content
-            .environment(\.dockScrollIsInProgress, isScrolling)
-            .allowsHitTesting(!pausesAllHitTesting || !isScrolling)
+        let pausesHitTesting = isScrolling || (pausesHitTestingWhileResizing && isResizing)
+        return
+            content
+            .environment(\.dockScrollIsInProgress, pausesHitTesting)
+            .allowsHitTesting(!pausesAllHitTesting || !pausesHitTesting)
     }
 
     var body: some View {
@@ -118,9 +124,10 @@ struct WorkingTitleShimmer: ViewModifier {
     let isActive: Bool
     let color: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dockHostResizing) private var isResizing
 
     func body(content: Content) -> some View {
-        if isActive && !reduceMotion {
+        if isActive && !reduceMotion && !isResizing {
             content.overlay {
                 DockLayerMotion(kind: .sweep(period: 2.2, fraction: 0.4, clamp: 40...(.infinity)), color: color)
                     .mask(content)

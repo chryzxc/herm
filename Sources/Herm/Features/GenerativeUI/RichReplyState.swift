@@ -22,10 +22,10 @@ final class RichReplyState: ObservableObject {
     private var forms: [String: RichFormDraft] = [:]
     private var sourceAliases: [String: String] = [:]
 
-    func sourceKey(session: String, message: ChatMessage, reference: StoredMessageReference?)
+    func sourceKey(session: String, messageID: UUID, reference: StoredMessageReference?)
         -> String
     {
-        let transient = "\(session):message:\(message.id)"
+        let transient = "\(session):message:\(messageID)"
         let stored = reference.map { "\(session):row:\($0.rowID)" }
         let key =
             sourceAliases[transient] ?? stored.flatMap { sourceAliases[$0] } ?? stored ?? transient
@@ -75,8 +75,10 @@ final class RichReplyContext {
     let destination: QuickDestination
     let messageID: UUID
     let revision: Int
-    let sourceKey: String
     let storedReference: StoredMessageReference?
+    private let state: RichReplyState
+    private(set) lazy var sourceKey =
+        state.sourceKey(session: destination.sessionKey, messageID: messageID, reference: storedReference)
 
     convenience init(model: DockModel, message: ChatMessage, state: RichReplyState) {
         self.init(
@@ -89,11 +91,11 @@ final class RichReplyContext {
         reference: StoredMessageReference?, state: RichReplyState
     ) {
         self.storedReference = reference
+        self.state = state
         self.model = model
         self.destination = destination
         messageID = message.id
         revision = message.contentRevision
-        sourceKey = state.sourceKey(session: destination.sessionKey, message: message, reference: reference)
     }
 
     @MainActor static func destination(for model: DockModel) -> QuickDestination {

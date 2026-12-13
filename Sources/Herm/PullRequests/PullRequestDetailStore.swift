@@ -23,6 +23,32 @@ final class PullRequestDetailStore: ObservableObject {
     let chats = PullRequestChatStore()
     private var visibleSelections: [UUID: String] = [:]
     private var recentDetails: [String] = []
+    private(set) var summaryReadAt: [String: Date] = [:]
+    private var railReads: [String: Task<PullRequestRecord, Error>] = [:]
+
+    func updateSummary(_ record: PullRequestRecord, readAt: Date) {
+        let current = records[record.id]
+        let merged = record.retainingMergedState(from: current)
+        if let currentDate = current?.updatedAt, (merged.updatedAt ?? .distantPast) < currentDate { return }
+        summaryReadAt[record.id] = readAt
+        if merged != current { records[record.id] = merged }
+    }
+
+    func loadRailSummary(_ reference: GitHubItemReference, api: PullRequestCenterAPI) async throws {
+        try Task.checkCancellation()
+        let id = reference.id
+        if let pending = railReads[id] {
+            _ = try await pending.value
+            return
+        }
+        let localPath = records[id]?.localPath ?? ""
+        let task = Task {
+            try await api.detail(reference, localPath: localPath)
+        }
+        railReads[id] = task
+        defer { railReads[id] = nil }
+        updateSummary(try await task.value, readAt: api.now())
+    }
 
     private func publishChanges<Value: Equatable>(
         _ old: [String: Value], _ new: [String: Value], kind: (Set<String>) -> Change = Change.details

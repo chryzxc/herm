@@ -1506,6 +1506,11 @@ final class EdgeDockController: NSObject {
             return
         }
         guard alreadyAdmitted || state.interruptions.admit(reference, channel: .notch) else { return }
+        if !alreadyAdmitted, reference.source == .session, [.completion, .approval].contains(reference.kind) {
+            let pointerOverNotch = hovering && panel.isVisible && panel.frame.contains(NSEvent.mouseLocation)
+            let pointerOverWorkspace = HermDelegate.current?.pointerOverFloatingWorkspace == true
+            if pointerOverNotch || pointerOverWorkspace { HermHaptics.perform(.generic) }
+        }
         guard !workspacePresented, !dragging, !petDragging, !state.composing, !state.isReadingDetail,
             !state.voiceLive, state.previewInteraction.mode == .passive
         else { return }

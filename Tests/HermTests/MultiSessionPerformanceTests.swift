@@ -149,13 +149,14 @@ struct MultiSessionPerformanceTests {
         let model = DockModel(initialSessionID: "open")
         defer { model.shutdown() }
         model.sessionStorageID = "saved"
-        model.botActivityBySessionID = Dictionary(
-            uniqueKeysWithValues: ["open", "saved", "unrelated"].map { id in
-                let record = BotActivityRecord(
-                    id: "record-\(id)", originSessionID: id, botID: "bot", botName: "Bot",
-                    summary: "Working", state: .working, linkedCardID: "card-\(id)")
-                return (id, [record])
-            })
+        model.restoreBotActivityArchive(
+            Dictionary(
+                uniqueKeysWithValues: ["open", "saved", "unrelated"].map { id in
+                    let record = BotActivityRecord(
+                        id: "record-\(id)", originSessionID: id, botID: "bot", botName: "Bot",
+                        summary: "Working", state: .working, linkedCardID: "card-\(id)")
+                    return (id, [record])
+                }))
         var reads: [String] = []
         await model.reconcileKanbanAssignments { id in
             reads.append(id)

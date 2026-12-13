@@ -93,6 +93,40 @@ struct ControlCenterAttentionTests {
         #expect(model.openAttention(for: "session-missing").isEmpty)
     }
 
+    @Test func boundInboxFollowsConfirmedPromptRemovalEvenForBackgroundChats() async throws {
+        let client = ClarificationResponseRPCClient()
+        let dock = DockModel(initialSessionID: "front", loadArchives: false, rpcClient: client)
+        defer { dock.shutdown() }
+        let control = ControlCenterModel()
+        control.bind(to: dock)
+        dock.receiveGatewayEvent(
+            "approval.request", params: ["session_id": "background", "payload": ["command": "echo fixture"]])
+        dock.receiveGatewayEvent(
+            "clarify.request",
+            params: ["session_id": "background", "payload": ["question": "Which test?", "request_id": "question"]])
+        #expect(Set(control.openAttention(for: "background").map(\.kind)) == [.approval, .clarification])
+
+        _ = dock.removePendingClarification(for: "background", requestID: "question")
+        let clarificationDeadline = ContinuousClock.now + .seconds(2)
+        while control.openAttention(for: "background").contains(where: { $0.kind == .clarification }),
+            ContinuousClock.now < clarificationDeadline
+        {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(control.openAttention(for: "background").map(\.kind) == [.approval])
+
+        dock.resolveApproval(for: "background")
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !control.openAttention(for: "background").isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(control.openAttention(for: "background").isEmpty)
+        dock.receiveGatewayEvent(
+            "clarify.request",
+            params: ["session_id": "background", "payload": ["question": "A new question", "request_id": "next"]])
+        #expect(control.openAttention(for: "background").map(\.reference.clarificationRequestID) == ["next"])
+    }
+
     @Test func approvalEventsExposeActionTitleAndDetails() {
         let model = ControlCenterModel()
 

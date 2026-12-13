@@ -4,8 +4,10 @@ extension DockModel {
     static let allBotSessionsLimit = 100
     static let transcriptPreloadLimit = 8
     private static let earlyTranscriptPreloadLimit = 2
-    /// Matches Hermes' sidebar cache TTL: a burst of completed turns costs one scan.
-    static let allBotSessionsRefreshInterval: TimeInterval = 5
+    static func allBotSessionsRefreshInterval(native: Bool) -> TimeInterval {
+        // Native attachment reads each named profile. Legacy Hermes coalesces the combined endpoint itself.
+        native ? 30 : 5
+    }
 
     /// Loads every bot's recent sessions in one request. One read runs at a
     /// time, and reads closer together than the refresh interval are skipped
@@ -13,7 +15,8 @@ extension DockModel {
     func loadAllBotSessions(force: Bool = false) {
         guard allBotSessionsTask == nil else { return }
         if !force, let loadedAt = allBotSessionsLoadedAt,
-            Date().timeIntervalSince(loadedAt) < Self.allBotSessionsRefreshInterval
+            Date().timeIntervalSince(loadedAt)
+                < Self.allBotSessionsRefreshInterval(native: sessionRPCClient.nativeVerified)
         {
             return
         }
@@ -167,6 +170,7 @@ extension DockModel {
                     restored, references: references, for: key,
                     readCoverage: Self.preloadReadCoverage(page, response: response, session: session, profile: profile)
                 )
+                prepareBotPreview(for: key, sessionID: session.id)
             } catch is CancellationError {
                 return
             } catch {

@@ -37,6 +37,7 @@ struct SessionSubagentJournalTests {
         ]
         let history = SessionSubagentJournalProjection.History(workerID: worker.id, turns: turns)
         #expect(history.events.map(\.id) == [now.id, earlier.id, nested.id])
+        #expect(history.earlierEvents.map(\.id) == [earlier.id, nested.id])
         #expect(history.current(connected: true, worker: worker)?.id == now.id)
         #expect(history.current(connected: false, worker: worker) == nil)
         var stale = worker
@@ -50,11 +51,11 @@ struct SessionSubagentJournalTests {
             text: "Comparing the fixtures", toolName: nil, handoffTarget: nil, traceTiming: .runtime)
         let startTool = AgentActivity(
             id: UUID(), timestamp: start + 1, agentID: "worker", kind: "subagent.tool",
-            text: "run fixtures", toolName: "terminal", handoffTarget: nil, traceCallID: "call",
+            text: "/workspace/report.md", toolName: "read_file", handoffTarget: nil, traceCallID: "call",
             traceTiming: .runtime)
         let finishedTool = AgentActivity(
             id: UUID(), timestamp: start + 2, agentID: "worker", kind: "subagent.tool.complete",
-            text: "Fixtures passed", toolName: "terminal", handoffTarget: nil, traceCallID: "call",
+            text: "Report contents", toolName: "read_file", handoffTarget: nil, traceCallID: "call",
             traceTiming: .runtime)
         let otherWorker = AgentActivity(
             id: UUID(), timestamp: start, agentID: "other", kind: "subagent.thinking",
@@ -63,7 +64,8 @@ struct SessionSubagentJournalTests {
             workerID: "worker", turns: [], captured: [otherWorker, progress, startTool, finishedTool])
         #expect(history.workerRow == nil)
         #expect(history.linkedRows.isEmpty)
-        #expect(history.events.map(\.result) == ["Fixtures passed", "Comparing the fixtures"])
+        #expect(history.events.map(\.result) == ["Report contents", "Comparing the fixtures"])
+        #expect(history.events.first?.context == "/workspace/report.md")
         #expect(history.events.allSatisfy { !$0.active })
     }
 

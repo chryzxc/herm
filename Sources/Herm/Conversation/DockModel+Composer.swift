@@ -321,7 +321,7 @@ extension DockModel {
                         pendingSessionSends[index].isQueuedAtGateway,
                         pendingSessionSends[index].admissionID == admissionID
                     {
-                        pendingSessionSends[index].acceptedStatus = "started"
+                        pendingSessionSends[index].markQueuedTurnStarted(at: streamingResponseStartedAt ?? .now)
                     }
                     confirmPendingSend(sendID, owner: owner, receipt: acknowledgment)
                 }

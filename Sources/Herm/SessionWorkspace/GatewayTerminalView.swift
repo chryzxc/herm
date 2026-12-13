@@ -70,7 +70,7 @@ final class GatewayTerminalSession: NSObject, ObservableObject, @preconcurrency 
                 while !Task.isCancelled {
                     switch try await socket.receive() {
                     case .data(let bytes):
-                        if isOpen { view.receiveOutput(Array(bytes)[...]) }
+                        if isOpen { await deliverOutput(Array(bytes), for: attempt) }
                     case .string(let text):
                         if let started = try HermesHostTerminal.start(from: text) {
                             handshakeDeadline.cancel()
@@ -83,7 +83,7 @@ final class GatewayTerminalSession: NSObject, ObservableObject, @preconcurrency 
                             isOpen = true
                             resize(columns: dimensions.0, rows: dimensions.1)
                         } else if isOpen {
-                            view.receiveOutput(Array(text.utf8)[...])
+                            await deliverOutput(Array(text.utf8), for: attempt)
                         }
                     @unknown default:
                         break
@@ -94,6 +94,14 @@ final class GatewayTerminalSession: NSObject, ObservableObject, @preconcurrency 
                     issue = isOpen ? "The remote terminal disconnected." : "The gateway could not open a terminal."
                 }
             }
+        }
+    }
+
+    private func deliverOutput(_ bytes: [UInt8], for attempt: UUID) async {
+        await TerminalOutputDelivery.shared.deliver(bytes) { [weak self] chunk in
+            guard let self, self.connectionID == attempt, self.isOpen else { return false }
+            self.view.receiveOutput(chunk)
+            return true
         }
     }
 

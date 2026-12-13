@@ -2,7 +2,7 @@ import Foundation
 
 /// A projection of the edit previews Hermes supplied, not a working-tree diff.
 enum ConversationChangeSummary {
-    struct File: Identifiable, Equatable {
+    struct File: Identifiable, Equatable, Sendable {
         let path: String
         var previews: [String]
         var id: String { path }
@@ -27,7 +27,24 @@ enum ConversationChangeSummary {
         return rows
     }
 
-    static func turnFiles(messages: [ChatMessage], at index: Int, streamingID: UUID?) -> [File] {
+    /// Hash once when an immutable message is created. Equality still verifies the exact previews.
+    struct Input: Hashable, Sendable {
+        let previews: [String]
+        private let fingerprint: Int
+
+        init?(_ activity: [ActiveToolCall]) {
+            let previews = activity.compactMap { $0.isComplete ? $0.diffPreview : nil }
+            guard !previews.isEmpty else { return nil }
+            self.previews = previews
+            fingerprint = previews.hashValue
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(fingerprint)
+        }
+    }
+
+    static func turnInput(messages: [ChatMessage], at index: Int, streamingID: UUID?) -> [Input] {
         guard messages.indices.contains(index), messages[index].role == .hermes,
             messages[index].systemEvent == nil, messages[index].kanbanNotice == nil,
             !messages[index].isBotHandoffReply, messages[index].id != streamingID
@@ -41,45 +58,21 @@ enum ConversationChangeSummary {
             }
         }
         let start = messages[..<index].lastIndex(where: { $0.role == .user }).map { $0 + 1 } ?? 0
-        return files(in: messages[start...index].lazy.flatMap(\.activity))
+        return messages[start...index].compactMap(\.changePreviews)
     }
 
-    /// Every transcript body evaluation asks each mounted row for its turn's
-    /// files; re-splitting completed diffs each time is pure waste because a
-    /// completed call's preview never changes. Keyed by call id plus preview size
-    /// and hash, so reused ids with different previews never share an entry.
-    private struct CacheKey: Hashable {
-        let calls: [String]
-        let sizes: [Int]
-        let hashes: [Int]
+    static func turnFiles(messages: [ChatMessage], at index: Int, streamingID: UUID?) -> [File] {
+        files(for: turnInput(messages: messages, at: index, streamingID: streamingID))
     }
-
-    private static let cacheLock = NSLock()
-    nonisolated(unsafe) private static var cache: [CacheKey: [File]] = [:]
-    static let cacheLimit = 256
 
     static func files(in calls: some Sequence<ActiveToolCall>) -> [File] {
-        let diffs = calls.filter { $0.isComplete && $0.diffPreview != nil }
-        guard !diffs.isEmpty else { return [] }
-        let key = CacheKey(
-            calls: diffs.map(\.id), sizes: diffs.map { $0.diffPreview?.utf8.count ?? 0 },
-            hashes: diffs.map { $0.diffPreview?.hashValue ?? 0 })
-        cacheLock.lock()
-        let cached = cache[key]
-        cacheLock.unlock()
-        if let cached { return cached }
-        let result = parseFiles(in: diffs)
-        cacheLock.lock()
-        if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
-        cache[key] = result
-        cacheLock.unlock()
-        return result
+        files(for: Input(Array(calls)).map { [$0] } ?? [])
     }
 
-    private static func parseFiles(in calls: [ActiveToolCall]) -> [File] {
+    static func files(for inputs: [Input]) -> [File] {
         var files: [File] = []
-        for call in calls where call.isComplete {
-            guard let diff = call.diffPreview else { continue }
+        for diff in inputs.lazy.flatMap(\.previews) {
+            guard !Task.isCancelled else { return [] }
             var path: String?
             var lines: [String] = []
             func appendSection() {

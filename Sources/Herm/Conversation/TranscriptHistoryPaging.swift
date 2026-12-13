@@ -71,7 +71,9 @@ enum TranscriptHistoryPaging {
     /// Bounds one timeline read at 10,000 prompts.
     static let maximumTimelinePages = 20
 
-    static func pagePath(sessionID: String, profileID: String?, limit: Int, offset: Int) -> String? {
+    static func pagePath(
+        sessionID: String, profileID: String?, limit: Int, offset: Int, inlineImages: Bool = true
+    ) -> String? {
         sessionPath(
             sessionID: sessionID, endpoint: "messages", profileID: profileID,
             query: [
@@ -81,7 +83,7 @@ enum TranscriptHistoryPaging {
                 // Rows archived by in-place compaction are still display history;
                 // without them the transcript ends at the compaction boundary.
                 URLQueryItem(name: "include_compacted", value: "true"),
-            ])
+            ] + (inlineImages ? [] : [URLQueryItem(name: "inline_images", value: "false")]))
     }
 
     // A backend that cannot provide a reliable one-row marker keeps the bounded full-read fallback.
@@ -189,7 +191,9 @@ enum TranscriptHistoryPaging {
     /// Hermes applies there: hidden scaffolding never renders, system rows
     /// keep their `display_kind` for the system card, compaction summaries show their display projection, and a
     /// slash-skill turn shows the invocation instead of the expanded skill.
-    static func displayRows(fromStoredRows rows: [[String: Any]], cancelOnTask: Bool = false) -> [[String: Any]] {
+    static func displayRows(
+        fromStoredRows rows: [[String: Any]], cancelOnTask: Bool = false, includeActivity: Bool = true
+    ) -> [[String: Any]] {
         rows.compactMap { row in
             guard !cancelOnTask || !Task.isCancelled else { return nil }
             guard let role = row["role"] as? String else { return nil }
@@ -197,6 +201,7 @@ enum TranscriptHistoryPaging {
             // Tool rows and tool-only assistant rows carry the turn's
             // activity; `parseMessages` attaches it to the next reply.
             if role == "tool" {
+                guard includeActivity else { return nil }
                 var tool: [String: Any] = [
                     "role": "tool", "name": (row["tool_name"] ?? row["name"]) as? String ?? "tool",
                 ]
@@ -211,15 +216,17 @@ enum TranscriptHistoryPaging {
             guard role == "user" || role == "assistant" || role == "system" else { return nil }
             var activity: [String: Any] = [:]
             if role == "assistant" {
-                var toolCalls = row["tool_calls"]
-                if let encoded = toolCalls as? String {
-                    toolCalls = try? JSONSerialization.jsonObject(with: Data(encoded.utf8))
+                if includeActivity {
+                    var toolCalls = row["tool_calls"]
+                    if let encoded = toolCalls as? String {
+                        toolCalls = try? JSONSerialization.jsonObject(with: Data(encoded.utf8))
+                    }
+                    activity["tool_calls"] = toolCalls as? [[String: Any]]
+                    activity["reasoning"] =
+                        (row["display_reasoning"] ?? row["reasoning"] ?? row["reasoning_content"]) as? String
                 }
-                activity["tool_calls"] = toolCalls as? [[String: Any]]
                 // Codex commentary rides beside empty `content`; live it arrives as `message.interim`.
                 activity["display_commentary"] = row["display_commentary"] as? [String]
-                activity["reasoning"] =
-                    (row["display_reasoning"] ?? row["reasoning"] ?? row["reasoning_content"]) as? String
             }
             var text = storedText(row["display_content"] as? String ?? row["content"])
             if role == "user" {
@@ -231,12 +238,23 @@ enum TranscriptHistoryPaging {
                 )
                 if let invocation = skillInvocationText(text) { text = invocation }
             }
+            if !includeActivity, role != "system", text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                let parts = row["content"] as? [[String: Any]],
+                parts.contains(where: { ($0["type"] as? String) == "image_url" || ($0["type"] as? String) == "image" })
+            {
+                // Older Hermes versions may return image parts even when inline images were disabled.
+                text = "[image]"
+            }
             guard
                 !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !activity.isEmpty
-                    || (role == "user" && !DockModel.embeddedTranscriptImages(row["content"]).isEmpty)
+                    || (!includeActivity && row["display_kind"] as? String == "failed_turn")
+                    || (includeActivity && role == "user"
+                        && !DockModel.embeddedTranscriptImages(row["content"]).isEmpty)
             else { return nil }
             var display: [String: Any] = activity.merging(["role": role, "text": text]) { _, new in new }
-            if role == "user", row["content"] is [[String: Any]] { display["content"] = row["content"] }
+            if includeActivity, role == "user", row["content"] is [[String: Any]] {
+                display["content"] = row["content"]
+            }
             if let id = rowID(row) { display["row_id"] = id }
             if let uid = row["message_uid"] as? String { display["message_uid"] = uid }
             if let timestamp = row["timestamp"] { display["timestamp"] = timestamp }
