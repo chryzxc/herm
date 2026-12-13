@@ -39,13 +39,18 @@ struct SessionActivityGlyph: View {
 }
 
 /// Aggregate the resolved statuses used by conversation rows.
-struct ChatRailActivity: Equatable {
+struct ChatRailActivity: Equatable, Sendable {
     let isWorking: Bool
     let unreadCount: Int
 
     init(statuses: [SidebarSessionStatus], foregroundWorking: Bool, isConnected: Bool) {
         isWorking = isConnected && (foregroundWorking || statuses.contains(.working))
         unreadCount = statuses.filter { $0 == .unreadComplete }.count
+    }
+
+    init(merging activities: [Self]) {
+        isWorking = activities.contains(where: \.isWorking)
+        unreadCount = activities.reduce(0) { $0 + $1.unreadCount }
     }
 
     var unreadBadgeLabel: String { unreadCount > 99 ? "99+" : "\(unreadCount)" }

@@ -144,12 +144,11 @@ final class ConversationTranscriptSource: ObservableObject {
     private var showingPreview = false
     let markdownPrefetch = ConversationMarkdownPrefetch()
 
-    private struct BotInputs: Equatable {
-        let records: [BotActivityRecord]
-        let steps: [String: String]
-    }
-
+    @MainActor
     private final class MountedRows {
+        typealias Input = [ConversationChangeSummary.Input]
+        typealias Files = [ConversationChangeSummary.File]
+
         struct Key: Equatable {
             let sessionID: String?
             let revision: UInt64
@@ -165,19 +164,77 @@ final class ConversationTranscriptSource: ObservableObject {
 
         private var key: Key?
         private var rows: [ConversationTranscriptSnapshot.Row] = []
+        private var inputs: [Int: Input] = [:]
+        private var prepared: [Input: Files] = [:]
+        private var preparation: Task<Void, Never>?
+        var onPrepared: (() -> Void)?
         private(set) var buildCount = 0
+
+        deinit { preparation?.cancel() }
+
+        func cancel() {
+            preparation?.cancel()
+            preparation = nil
+            key = nil
+        }
+
+        func isPrepared(at index: Int) -> Bool {
+            inputs[index].map { prepared[$0] != nil } ?? true
+        }
 
         func project(_ messages: [ChatMessage], key: Key) -> [ConversationTranscriptSnapshot.Row] {
             guard self.key != key else { return rows }
+            if let current = self.key, current.sessionID != key.sessionID || current.preview !== key.preview {
+                cancel()
+            }
             self.key = key
             buildCount += 1
+            let page = ConversationMessageWindow.pageSize
+            let nearby = max(0, key.range.lowerBound - page)..<min(messages.count, key.range.upperBound + page)
+            inputs = [:]
+            for index in nearby {
+                let input = ConversationChangeSummary.turnInput(
+                    messages: messages, at: index, streamingID: key.streamingID)
+                if !input.isEmpty { inputs[index] = input }
+            }
             rows = key.range.map { index in
                 .init(
                     index: index, message: messages[index],
-                    changes: ConversationChangeSummary.turnFiles(
-                        messages: messages, at: index, streamingID: key.streamingID))
+                    changes: inputs[index].flatMap { prepared[$0] } ?? [])
             }
+            prepareMissing()
             return rows
+        }
+
+        private func prepareMissing() {
+            guard preparation == nil else { return }
+            let needed = Set(inputs.values.filter { prepared[$0] == nil })
+            guard !needed.isEmpty else { return }
+            preparation = Task { [weak self] in
+                let worker = Task.detached(priority: .userInitiated) {
+                    var result: [Input: Files] = [:]
+                    for input in needed {
+                        guard !Task.isCancelled else { break }
+                        result[input] = ConversationChangeSummary.files(for: input)
+                    }
+                    return result
+                }
+                let result = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+                guard let self, !Task.isCancelled else { return }
+                preparation = nil
+                // Keep the current viewport and lookahead even when a far jump exhausts the cache.
+                if prepared.count + result.count > 128 {
+                    let retained = Set(inputs.values)
+                    prepared = prepared.filter { retained.contains($0.key) }
+                }
+                prepared.merge(result) { existing, _ in existing }
+                key = nil
+                onPrepared?()
+            }
         }
     }
 
@@ -199,6 +256,11 @@ final class ConversationTranscriptSource: ObservableObject {
             messages: coordinator.openingMessages(model: model), range: coordinator.mountedRange,
             generation: coordinator.generation,
             navigator: Self.readyNavigator(model, demanded: needsNavigator), mountedRows: mountedRows)
+        mountedRows.onPrepared = { [weak self] in
+            guard let self, isActive else { return }
+            refresh()
+            coordinator.retryPreparedPage()
+        }
         coordinator.onTailSettled = { [weak self] in
             guard let self,
                 self.model.messages.count > TranscriptHistoryPaging.conversationRetainedMessageLimit
@@ -254,22 +316,20 @@ final class ConversationTranscriptSource: ObservableObject {
             guard let self, hasVisibleActivityChanges else { return }
             scheduleRefresh()
         }.store(in: &subscriptions)
-        let selectedBotRecords = model.$sessionStorageID.combineLatest(model.$sessionID, model.$botActivityBySessionID)
-            .map { storedID, runtimeID, activity in
-                (storedID ?? runtimeID).flatMap { activity[$0] } ?? []
+        model.botArchiveChanges.sink { [weak self] sessionID in
+            guard let self, sessionID == nil || sessionID == (model.sessionStorageID ?? model.sessionID) else { return }
+            scheduleRefresh()
+        }.store(in: &subscriptions)
+        model.$botLiveSteps.dropFirst().sink { [weak self] steps in
+            guard let self, isActive else { return }
+            let context = snapshot.context
+            func changed(_ record: BotActivityRecord) -> Bool { steps[record.id] != context.botSteps[record.id] }
+            if context.dispatches.values.contains(where: changed)
+                || context.workingBots.contains(where: changed) || context.mentions.contains(where: changed)
+            {
+                scheduleRefresh()
             }
-            .removeDuplicates()
-        observe(
-            selectedBotRecords.combineLatest(model.$botLiveSteps)
-                .map { records, steps in
-                    BotInputs(
-                        records: records,
-                        steps: Dictionary(
-                            records.lazy.compactMap { record in steps[record.id].map { (record.id, $0) } },
-                            uniquingKeysWith: { first, _ in first }))
-                }
-                .removeDuplicates()
-        )
+        }.store(in: &subscriptions)
         observe(model.$approvalTitle)
         observe(model.$approvalText)
         observe(model.$approvalDetails)
@@ -381,6 +441,7 @@ final class ConversationTranscriptSource: ObservableObject {
         isActive = false
         model.visibleTranscriptCoordinators.remove(coordinator)
         cancelNavigator()
+        mountedRows.cancel()
         coordinator.cancelHistoryRequest()
         markdownPrefetch.cancel()
     }
@@ -482,9 +543,10 @@ final class ConversationTranscriptSource: ObservableObject {
         let ordered = direction < 0 ? Array(added.reversed()) : added
         let ids = ordered.compactMap { snapshot.nearbyMessage(at: $0)?.id }
         let ready = markdownPrefetch.readyPrefix(messageIDs: ids, context: context)
+        let count = ordered.prefix(ready.count).prefix { mountedRows.isPrepared(at: $0) }.count
         return .init(
-            count: ready.count, preparedPage: ready.page,
-            bodyHeights: ids.prefix(ready.count).map(markdownPrefetch.preparedBodyHeight))
+            count: count, preparedPage: ready.page,
+            bodyHeights: ids.prefix(count).map(markdownPrefetch.preparedBodyHeight))
     }
 
     private static func makeSnapshot(
@@ -500,7 +562,19 @@ final class ConversationTranscriptSource: ObservableObject {
         let streamingID = preview == nil ? model.streamingMessageIDForPresentation : nil
         let openApproval = model.currentConversationApproval.flatMap { $0.resolved ? nil : $0 }
         let streamingMounted = range.contains { messages[$0].id == streamingID }
-        let dispatches = model.botDispatchesByToolCallID
+        let streamingActivity = streamingMounted ? model.streamingTurnActivity : []
+        let dispatches: [String: BotActivityRecord]
+        if let owner = model.sessionStorageID ?? model.sessionID,
+            model.botActivityBySessionID[owner]?.isEmpty == false
+        {
+            let callIDs = Set(
+                range.lazy.flatMap { index in
+                    messages[index].id == streamingID ? streamingActivity : messages[index].activity
+                }.map(\.id))
+            dispatches = model.botDispatches(for: callIDs)
+        } else {
+            dispatches = [:]
+        }
         let workingBots = model.workingBotDispatches
         let mentions = model.pendingBotMentions
         let botRecordIDs = Set(dispatches.values.map(\.id) + workingBots.map(\.id) + mentions.map(\.id))
@@ -537,7 +611,7 @@ final class ConversationTranscriptSource: ObservableObject {
             context: .init(
                 status: model.status, streamingID: streamingID,
                 // The canonical turn keeps accumulating while its row is unmounted.
-                streamingActivity: streamingMounted ? model.streamingTurnActivity : [],
+                streamingActivity: streamingActivity,
                 streamingStartedAt: streamingMounted ? model.streamingResponseStartedAt : nil,
                 activeBotID: model.activeBotProfileID, sessionProfileID: model.sessionProfileID,
                 compactingID: model.compactingSessionID, approval: model.approvalDetails,
@@ -573,7 +647,8 @@ final class ConversationTranscriptSource: ObservableObject {
                 deliveryCheckAvailable: model.sessionStorageID != nil
             ), prepend: model.lastTranscriptPrepend,
             navigator: navigator,
-            navigatorCount: loadedCount + olderCount, hasEarlierHistory: preview == nil && model.hasUnloadedTranscript
+            navigatorCount: loadedCount + olderCount + (preview == nil ? model.deferredBotArchiveRows.count : 0),
+            hasEarlierHistory: preview == nil && model.hasUnloadedTranscript
         )
     }
 }

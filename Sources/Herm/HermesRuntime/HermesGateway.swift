@@ -825,6 +825,25 @@ final class HermesGateway: NSObject {
         return data
     }
 
+    func scanNativeSessionArchive(
+        _ path: String, onPage: @MainActor ([[String: Any]]) async -> Void
+    ) async throws -> Bool? {
+        try await connect()
+        guard let identity = nativeIdentity else { return nil }
+        guard let history = try HermesNativeSessionHistory(path) else { throw GatewayError.malformedResponse }
+        let incomplete = try await history.scanArchive { named in
+            guard isCurrentNativeIdentity(identity) else { throw CancellationError() }
+            let data = try await nativeRequest(named, identity: identity, timeout: 15)
+            let result = try await GatewayHTTP.decodeJSON(200, data)
+            guard isCurrentNativeIdentity(identity) else { throw CancellationError() }
+            return result
+        } onPage: { rows in
+            if isCurrentNativeIdentity(identity) { await onPage(rows) }
+        }
+        guard isCurrentNativeIdentity(identity) else { throw CancellationError() }
+        return incomplete
+    }
+
     private func nativeRequest(
         _ path: String, identity: NativeOwnerIdentity, timeout: TimeInterval, method: String = "GET",
         body: [String: Any]? = nil

@@ -232,12 +232,37 @@ extension DockModel {
         let failed =
             type == "error" || type == "message.error"
             || (type == "message.complete" && Self.messageCompletionError(from: noticePayload) != nil)
+        func acceptsCanonicalOwner(_ owner: String) -> Bool {
+            let profiles = [
+                params["profile"], params["profile_id"], noticePayload["profile"], noticePayload["profile_id"],
+            ]
+            .compactMap { $0 as? String }.filter { !$0.isEmpty }
+            return Set(profiles).count <= 1
+                && Self.eventBelongsToSession(
+                    type: type, envelopeSessionID: params["session_id"] as? String,
+                    eventSessionID: owner, payload: noticePayload, currentSessionID: owner, agents: [])
+        }
+        func canonicalProfile(_ owner: String) -> String? {
+            [params["profile"], params["profile_id"], noticePayload["profile"], noticePayload["profile_id"]]
+                .compactMap { $0 as? String }.first { !$0.isEmpty }
+                ?? attentionProfile(sessionID: owner, params: params)
+        }
         if type == "message.start", let owner = params["session_id"] as? String {
+            if isBotModeLoaded && acceptsCanonicalOwner(owner) {
+                botMode.canonicalChatActivity.record(
+                    sessionID: rowSessionID(owner), profileID: canonicalProfile(owner),
+                    state: .running)
+            }
             let reference = interruptionNotice(.information, owner: owner)
             interruptionCoordinator?.clearFailure(
                 owner: reference.sourceID, profileID: reference.profileID, gatewayID: reference.gatewayID)
         }
         if failed, let owner = (params["session_id"] as? String) ?? (noticePayload["session_id"] as? String) {
+            if isBotModeLoaded && acceptsCanonicalOwner(owner) {
+                botMode.canonicalChatActivity.record(
+                    sessionID: rowSessionID(owner), profileID: canonicalProfile(owner),
+                    state: nil)
+            }
             let identity =
                 (params["seq"] as? NSNumber).map { "\(gatewayReplayEpoch ?? "legacy"):\($0.stringValue)" }
                 ?? UUID().uuidString
@@ -276,6 +301,11 @@ extension DockModel {
                         agents: sessionAgents + activeSubagents)
                 } == true
             if !failed && !stoppedTail && !currentStoppedTail {
+                if isBotModeLoaded && acceptsCanonicalOwner(owner) {
+                    botMode.canonicalChatActivity.record(
+                        sessionID: rowSessionID(owner), profileID: canonicalProfile(owner),
+                        state: .finished)
+                }
                 let notice = interruptionNotice(
                     .completion, owner: owner, profileID: attentionProfile(sessionID: owner, params: params))
                 interruptionCoordinator?.recordCompletion(notice)
@@ -284,6 +314,10 @@ extension DockModel {
                         title: notice.kind.title, body: "Open the session to read the reply.",
                         identifier: "completed:\(owner)", origin: notice)
                 }
+            } else if isBotModeLoaded && acceptsCanonicalOwner(owner) {
+                botMode.canonicalChatActivity.record(
+                    sessionID: rowSessionID(owner), profileID: canonicalProfile(owner),
+                    state: nil)
             }
         }
         if secondaryGatewaySettings == nil, sharesMacWorkspace, let owner = params["session_id"] as? String,
@@ -300,9 +334,9 @@ extension DockModel {
                 completionRowID: completionRow)
         }
         if storedTranscriptAttach == nil { captureObservedKanbanTaskIDs(type: type, params: params) }
+        capturePendingClarification(type: type, params: params)
         eventRouter.route(event)
         reconcileDirectBotLifecycle(type: type, params: params)
-        capturePendingClarification(type: type, params: params)
         if secondaryGatewaySettings != nil, interruptionCoordinator != nil, let owner = eventSessionID {
             notifyRemoteDecision(type, owner: owner)
         }
@@ -317,12 +351,19 @@ extension DockModel {
                 resolveApproval(for: eventSessionID, requestID: id)
             }
         }
-        if type == "message.start" || type == "message.complete" || type == "sessions.changed" {
+        let changesRecency = type == "message.start" || type == "message.complete" || type == "sessions.changed"
+        let provesWorking = type == "message.start" || Self.isMidTurnEvent(type)
+        let changesUnread = Self.isUnreadUpdateEvent(type)
+        let eventProfile =
+            changesRecency || provesWorking || changesUnread
+            ? eventSessionID.flatMap { attentionProfile(sessionID: $0, params: params) } : nil
+        if changesRecency {
             touchSession(
                 sessionID: eventSessionID,
-                at: dateValue(params["timestamp"]) ?? dateValue(noticePayload["timestamp"]) ?? Date())
+                at: dateValue(params["timestamp"]) ?? dateValue(noticePayload["timestamp"]) ?? Date(),
+                profileID: eventProfile)
         }
-        if let eventSessionID, type == "message.start" || Self.isMidTurnEvent(type) {
+        if let eventSessionID, provesWorking {
             let ownerID = rowSessionID(eventSessionID)
             let matchingOwners = sessionStopAttempts.keys.filter { $0.sessionID == ownerID }
             let stop = matchingOwners.count == 1 ? matchingOwners.first.flatMap { sessionStopAttempts[$0] } : nil
@@ -330,7 +371,9 @@ extension DockModel {
             if type == "message.start"
                 || !(stoppedTail || (isDiscardingStoppedTurn && currentSessionIDs.contains(eventSessionID)))
             {
-                updateSessionActivity(sessionID: eventSessionID, isWorking: true)
+                updateSessionActivity(
+                    sessionID: eventSessionID, isWorking: true,
+                    profileID: eventProfile)
             }
         }
         if let eventSessionID {
@@ -344,11 +387,16 @@ extension DockModel {
         if type == "message.complete" || type == "sessions.changed" {
             refreshSessionIndexAfterActivity()
         }
-        if Self.isUnreadUpdateEvent(type) {
+        if changesUnread {
             markUnreadUpdate()
             if let eventSessionID {
-                let isCurrentLiveSession = eventSessionID == sessionID && !isStoredSelection
-                updateSessionActivity(sessionID: eventSessionID, isWorking: false, unread: !isCurrentLiveSession)
+                let isCurrentLiveSession =
+                    eventSessionID == sessionID && !isStoredSelection
+                    && (eventProfile != nil || !sessionProfileIsAmbiguous(eventSessionID))
+                    && (eventProfile == nil || eventProfile == (sessionProfileID ?? profileScopeID ?? "default"))
+                updateSessionActivity(
+                    sessionID: eventSessionID, isWorking: false, unread: !isCurrentLiveSession,
+                    profileID: eventProfile)
                 // A reply that lands in the chat being watched is read as it arrives.
                 if isCurrentLiveSession { markVisibleSessionSeen(eventSessionID) }
             }
@@ -462,11 +510,11 @@ extension DockModel {
         let payload = params["payload"] as? [String: Any] ?? [:]
         let eventSessionID = (params["session_id"] as? String) ?? (payload["session_id"] as? String)
         guard let eventSessionID, !eventSessionID.isEmpty else { return }
-        let mentions = inFlightBotActivities.values.filter {
-            $0.submissionStarted && $0.botChatSessionID == eventSessionID
+        let matching = inFlightBotActivities.values.filter {
+            $0.botChatSessionID == eventSessionID
         }
-        if !mentions.isEmpty, let step = Self.botMentionActivityTitle(type: type, payload: payload) {
-            for activity in mentions {
+        if !matching.isEmpty, let step = Self.botMentionActivityTitle(type: type, payload: payload) {
+            for activity in matching where activity.submissionStarted {
                 if botLiveSteps[activity.activityID] != step { botLiveSteps[activity.activityID] = step }
             }
         }
@@ -485,18 +533,20 @@ extension DockModel {
         case "message.start":
             setInFlightBotActivityWorking(for: eventSessionID)
         case "message.delta":
-            for activity in Array(inFlightBotActivities.values) where activity.botChatSessionID == eventSessionID {
-                inFlightBotActivities[activity.activityID]?.replyText +=
-                    (payload["delta"] as? String) ?? (payload["text"] as? String) ?? ""
-            }
+            guard let delta = (payload["delta"] as? String) ?? (payload["text"] as? String), !delta.isEmpty
+            else { return }
+            for activity in matching { activity.replyText.append(contentsOf: delta) }
         case "message.complete", "message.error", "error":
             let rawError =
                 Self.messageCompletionError(from: payload)
                 ?? (type == "message.complete" ? nil : Self.eventText(payload))
             let error = rawError.map(Self.safeUserDiagnostic)
-            for activity in Array(inFlightBotActivities.values) where activity.botChatSessionID == eventSessionID {
+            for activity in matching {
                 let completedText = Self.completedMessageText(from: payload).flatMap { $0.isEmpty ? nil : $0 }
                 let reply = error ?? completedText ?? activity.replyText
+                updateBotActivity(
+                    id: activity.activityID, state: error == nil ? .completed : .failed,
+                    result: reply.isEmpty ? nil : reply)
                 if currentSessionIDs.contains(activity.originSessionID), !currentSessionIDs.contains(eventSessionID),
                     !reply.isEmpty,
                     let record = botActivityBySessionID[activity.originSessionID]?.first(where: {
@@ -505,13 +555,10 @@ extension DockModel {
                 {
                     insertMentionReply(reply, for: record, isError: error != nil)
                 }
-                updateBotActivity(
-                    id: activity.activityID, state: error == nil ? .completed : .failed,
-                    result: reply.isEmpty ? nil : reply)
                 inFlightBotActivities.removeValue(forKey: activity.activityID)
             }
             if !currentSessionIDs.contains(eventSessionID),
-                mentions.contains(where: { currentSessionIDs.contains($0.originSessionID) })
+                matching.contains(where: { $0.submissionStarted && currentSessionIDs.contains($0.originSessionID) })
             {
                 drainQueuedPromptIfIdle()
             }
@@ -681,7 +728,9 @@ extension DockModel {
                             parsed.rowIDs.compactMap { row, id in stable.rowIDs[row].map { (id, $0) } },
                             uniquingKeysWith: { first, _ in first })
                         let restored = RestoredTranscript(
-                            messages: stable.messages, rowIDs: stable.rowIDs, trailingActivity: parsed.trailingActivity)
+                            messages: stable.messages, rowIDs: stable.rowIDs,
+                            timestampedMessageIndices: parsed.timestampedMessageIndices,
+                            trailingActivity: parsed.trailingActivity)
                         let pending = self.reconcilePendingSends(
                             for: self.composerDraftKey, restored: restored.messages,
                             rowIDs: restored.rowIDs, replacingTranscript: true)
@@ -689,7 +738,7 @@ extension DockModel {
                             self.unconfirmedUserMessagesBySessionID[
                                 ProfileScopedID(profileID: profile, resourceID: storageID)] ?? []
                         self.discardStreamingMessage()
-                        self.messages = restored.messages + pending.unmatchedMessages
+                        self.messages = pending.mergingUnmatchedSends(into: restored) + pending.queuedMessages
                         self.messages.append(contentsOf: Self.missingUserMessages(unconfirmed, from: self.messages))
                         self.replaceTranscriptRowIDs(restored.rowIDs)
                         self.storedMessageReferences = Dictionary(
@@ -1009,10 +1058,37 @@ extension DockModel {
             ?? (params["profile_id"] as? String) ?? (payload["profile_id"] as? String)
         // Native gateways multiplex profiles. A matching session ID alone
         // does not make an event belong to the currently displayed profile.
-        if sessionRPCClient.nativeVerified, let reported { return reported }
-        if promptSessionIDs.contains(sessionID) { return sessionProfileID ?? profileScopeID }
-        return reported ?? quickSessionOwners[sessionID]?.profileID
-            ?? sessions.first(where: { $0.id == sessionID })?.profileID
+        if let reported { return reported }
+        let profiles = sessionProfiles(sessionID)
+        guard profiles.count <= 1 else { return nil }
+        if let known = quickSessionOwners[sessionID]?.profileID { return known }
+        if promptSessionIDs.contains(sessionID), let current = sessionProfileID ?? profileScopeID { return current }
+        return profiles.first
+    }
+
+    private func sessionProfileIsAmbiguous(_ sessionID: String) -> Bool {
+        sessionProfiles(sessionID).count > 1
+    }
+
+    func sessionProfiles(_ sessionID: String) -> Set<String> {
+        let scanned: [HermesSession]
+        switch allBotSessionsState {
+        case .ready(let rows), .stale(let rows, _): scanned = rows
+        case .loading, .empty, .unavailable, .failed: scanned = []
+        }
+        var profiles = Set<String>()
+        let fallback = profileScopeID ?? "default"
+        recentInventory.addProfiles(for: sessionID, rows: sessions, fallback: fallback, to: &profiles)
+        pinnedInventory.addProfiles(for: sessionID, rows: pinnedSessions, fallback: fallback, to: &profiles)
+        allBotInventory.addProfiles(for: sessionID, rows: scanned, fallback: fallback, to: &profiles)
+        if let owner = quickSessionOwners[sessionID]?.profileID { profiles.insert(owner) }
+        for key in allBotPendingActivity.keys where key.resourceID == sessionID {
+            if let profile = key.profileID { profiles.insert(profile) }
+        }
+        for key in (allBotScanActivity ?? [:]).keys where key.resourceID == sessionID {
+            if let profile = key.profileID { profiles.insert(profile) }
+        }
+        return profiles
     }
 
     static func pendingClarification(from params: [String: Any]) -> PendingClarification {
@@ -2060,17 +2136,37 @@ extension DockModel {
     /// Places messages from outside the live stream (board events, pipeline
     /// feeds) at their timestamps, once each. Ones older than the loaded
     /// history are left for the sync that follows paging.
-    func insertTimelineMessages(_ items: [ChatMessage]) {
-        guard let floor = messages.first?.timestamp else { return }
+    func insertTimelineMessages(
+        _ items: [ChatMessage], references: [UUID: StoredMessageReference] = [:]
+    ) {
+        guard !items.isEmpty, let floor = messages.first?.timestamp else { return }
+        var acceptedReferences: [UUID: StoredMessageReference] = [:]
         for message in items.sorted(by: { $0.timestamp < $1.timestamp }) where message.timestamp >= floor {
-            guard !messages.contains(where: { $0.timestamp == message.timestamp && $0.text == message.text }) else {
-                continue
+            let reference = references[message.id]
+            if let reference, transcriptMessageIDsByRowID[reference.rowID] != nil { continue }
+            let duplicate = messages.last { existing in
+                guard existing.timestamp == message.timestamp, existing.text == message.text else { return false }
+                if reference == nil { return true }
+                return existing.systemEvent?.isFeed == false && !hasStoredTranscriptRow(for: existing.id)
             }
-            if let index = messages.firstIndex(where: { $0.timestamp > message.timestamp }) {
-                messages.insert(message, at: index)
+            let id: UUID
+            if let duplicate {
+                id = duplicate.id
             } else {
-                appendBelowLiveTurn(message)
+                if let index = messages.firstIndex(where: { $0.timestamp > message.timestamp }) {
+                    messages.insert(message, at: index)
+                } else {
+                    appendBelowLiveTurn(message)
+                }
+                id = message.id
             }
+            if let reference {
+                mergeTranscriptRowIDs([reference.rowID: id])
+                acceptedReferences[id] = reference
+            }
+        }
+        if !acceptedReferences.isEmpty {
+            storedMessageReferences.merge(acceptedReferences) { current, _ in current }
         }
     }
 
@@ -2083,29 +2179,34 @@ extension DockModel {
         let generation = sessionResumeGeneration
         let profileID = sessionProfileID ?? profileScopeID
         Task { @MainActor in
+            @MainActor func isCurrent() -> Bool {
+                !Task.isCancelled && !hasShutDown && generation == sessionResumeGeneration
+                    && sessionStorageID == storageID && (sessionProfileID ?? profileScopeID) == profileID
+            }
+            defer { if isCurrent() { scheduleLiveTranscriptRetention() } }
             guard
                 let loaded = try? await fetchEarlierTranscriptRows(
                     from: TranscriptHistoryCursor(storageSessionID: storageID, profileID: profileID),
                     limit: TranscriptHistoryPaging.pageRowLimit, minimumDisplayRows: 1, maximumPages: 1
-                ), generation == sessionResumeGeneration, sessionStorageID == storageID
+                ), isCurrent()
             else { return }
             // Legacy system notes can be stored as user text. Assistant rows need a display kind to qualify.
             let candidates = loaded.rows.filter { row in
                 let role = row["role"] as? String
                 return role == "system" || role == "user" || row["display_kind"] as? String != nil
             }
-            let (restored, _) = await Self.parseMessagesOffMain(
+            let (restored, references) = await Self.parseMessagesOffMain(
                 candidates, defaultBotProfileID: nil, defaultBotDisplayName: nil)
-            guard !Task.isCancelled, generation == sessionResumeGeneration, sessionStorageID == storageID else {
-                return
-            }
-            insertTimelineMessages(restored.messages.filter { $0.systemEvent?.isFeed == false })
+            guard isCurrent() else { return }
+            insertTimelineMessages(restored.messages.filter { $0.systemEvent?.isFeed == false }, references: references)
         }
     }
 
     func appendSystemEvent(_ event: SystemEvent, text: String, key: String? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        var event = event
+        event.isTransient = true
         let message = ChatMessage(role: .hermes, text: text, systemEvent: event)
         if let key, let id = systemEventMessageIDs[key], let index = messages.firstIndex(where: { $0.id == id }) {
             messages[index] = ChatMessage(
@@ -2444,7 +2545,6 @@ extension DockModel {
         streamingResponseStartedAt = nil
         turnStartedAtBySession[eventSessionID ?? sessionID ?? ""] = nil
         syncStoredSystemRows()
-        scheduleLiveTranscriptRetention()
     }
 
     static func isMidTurnEvent(_ type: String) -> Bool {

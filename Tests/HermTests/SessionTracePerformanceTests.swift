@@ -23,6 +23,38 @@ import Testing
 
 @MainActor
 struct SessionTracePerformanceTests {
+    @Test func liveToolChangesReuseTheSelectedSessionsBotHistory() {
+        let model = DockModel(initialSessionID: "trace", loadArchives: false)
+        model.messages = [ChatMessage(role: .user, text: "Start")]
+        let records = (0..<1_200).map { index in
+            BotActivityRecord(
+                id: "dispatch-\(index)", originSessionID: "trace", botID: "fixture-bot", botName: "Fixture Bot",
+                summary: "Work", state: .completed)
+        }
+        model.restoreBotActivityArchive(["trace": records])
+        let trace = SessionTraceModel()
+        trace.update(model)
+        let initial = trace.botHistoryBuildCount
+        #expect(trace.turns.count == records.count + 1)
+        model.activeToolCalls = [
+            ActiveToolCall(
+                id: "live-tool", name: "terminal", input: "", context: "", startedAt: .now,
+                isComplete: false)
+        ]
+        model.appendBotActivityRecord(
+            BotActivityRecord(
+                id: "unrelated", originSessionID: "other", botID: "fixture-bot", botName: "Fixture Bot",
+                summary: "Elsewhere"))
+        trace.update(model)
+        #expect(trace.botHistoryBuildCount == initial)
+        model.appendBotActivityRecord(
+            BotActivityRecord(
+                id: "current", originSessionID: "trace", botID: "fixture-bot", botName: "Fixture Bot", summary: "Here"))
+        trace.update(model)
+        #expect(trace.botHistoryBuildCount == initial + 1)
+        #expect(trace.turns.count == records.count + 2)
+    }
+
     @Test func pixelMovementPublishesOnlyWhenBufferedRowsChange() {
         let viewport = SessionTraceRowViewport()
         let host = NSView()
@@ -147,7 +179,8 @@ struct SessionTracePerformanceTests {
                 (view as? SessionTraceViewportObserver.Observer) ?? view.subviews.lazy.compactMap(observer).first
             }
             let viewport = try #require(observer(host)).viewport
-            #expect(SessionTraceRowViewport.range(count: rows.count, rect: viewport.visibleRect).contains(999))
+            // Finished runs open at their beginning. Live runs still follow the tail.
+            #expect(SessionTraceRowViewport.range(count: rows.count, rect: viewport.visibleRect).contains(0))
             for index in [0, 500, 999] {
                 evaluations.labels = 0
                 evaluations.bars = 0
@@ -188,6 +221,23 @@ struct SessionTracePerformanceTests {
         #expect(trace.turns.first?.title == "Remote request")
     }
 
+    @Test func aVisibleTimelineDoesNotPinTheChatTranscript() {
+        let model = DockModel(initialSessionID: "timeline-retention", loadArchives: false)
+        model.messages = (0...TranscriptHistoryPaging.conversationRetainedMessageLimit).map {
+            ChatMessage(role: .user, text: "Request \($0)")
+        }
+        let timeline = SessionTraceModel()
+        let journal = SessionTraceModel()
+        #expect(model.canReleaseTranscriptHistoryAtTail)
+        journal.observe(model, readsJournalWorkers: true)
+        #expect(model.canReleaseTranscriptHistoryAtTail)
+        timeline.observe(model, readsEarlierHistory: true)
+        #expect(model.canReleaseTranscriptHistoryAtTail)
+        timeline.suspend()
+        #expect(model.canReleaseTranscriptHistoryAtTail)
+        journal.suspend()
+    }
+
     @Test func liveUpdatesDoNotRescanCompletedHistory() {
         let model = DockModel(initialSessionID: "timeline-performance")
         model.messages = (0..<500).map { index in
@@ -211,7 +261,47 @@ struct SessionTracePerformanceTests {
         #expect(trace.turns.first?.title == "Prepended history")
     }
 
-    @Test func horizontalNavigationKeepsLabelsStaticAndBarWorkBounded() async throws {
+    @Test func aVisibleLongTimelinePublishesTheLatestHistoryAfterPreparation() async throws {
+        let model = DockModel(initialSessionID: "timeline-refresh", loadArchives: false)
+        model.messages = (0..<480).map { ChatMessage(role: .user, text: "Request \($0)") }
+        let trace = SessionTraceModel()
+        trace.observe(model)
+        defer { trace.suspend() }
+        #expect(trace.projectionCount == 0)
+        #expect(trace.isLoading)
+
+        model.messages.append(ChatMessage(role: .user, text: "Newest request"))
+        for _ in 0..<60 where trace.turns.last?.title != "Newest request" {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(trace.turns.count == 481)
+        #expect(trace.turns.last?.title == "Newest request")
+        #expect(trace.turns.first?.title == "Request 0")
+        #expect(!trace.isLoading)
+    }
+
+    @Test func aToolHeavyFirstTurnPreparesOffTheOpeningPath() async throws {
+        let model = DockModel(initialSessionID: "tool-history", loadArchives: false)
+        let calls = (0..<300).map { index in
+            ActiveToolCall(
+                id: "call-\(index)", name: "read_file", input: "", context: "", startedAt: .now, isComplete: true)
+        }
+        model.messages = [
+            ChatMessage(role: .user, text: "Inspect the project"),
+            ChatMessage(role: .hermes, text: "Review complete", activity: calls),
+        ]
+        let trace = SessionTraceModel()
+        trace.observe(model, readsEarlierHistory: true)
+        defer { trace.suspend() }
+        #expect(trace.turns.isEmpty && trace.isLoading)
+        for _ in 0..<50 where trace.isLoading {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(trace.turns.first?.toolCount == calls.count)
+        #expect(!trace.isLoading)
+    }
+
+    @Test func horizontalNavigationKeepsTimelineLabelsAndBarsStable() async throws {
         #if DEBUG
             let start = Date().addingTimeInterval(-8_000)
             let rows = (0..<1_000).map { index in
@@ -223,7 +313,7 @@ struct SessionTracePerformanceTests {
             let evaluations = Evaluations()
             let root = SessionTraceCanvas(
                 turns: [.init(id: "long", title: "Long request", start: start, rows: rows)],
-                connected: false, isVisible: false
+                connected: false
             )
             .environment(\.conversationRowEvaluation) { name, _ in
                 if name == "timeline-label" { evaluations.labels += 1 }
@@ -235,7 +325,7 @@ struct SessionTracePerformanceTests {
             let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
             window.contentView = host
             defer { window.orderOut(nil) }
-            for _ in 0..<6 {
+            for _ in 0..<40 where evaluations.bars == 0 {
                 host.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(30))
             }
@@ -248,6 +338,11 @@ struct SessionTracePerformanceTests {
                 return view.subviews.lazy.compactMap(horizontal).first
             }
             let scroll = try #require(horizontal(host))
+            // Let the vertical row window settle before testing horizontal-only movement.
+            for _ in 0..<6 {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(30))
+            }
             for x in [0.0, 40_000, 90_000] {
                 evaluations.labels = 0
                 evaluations.bars = 0
@@ -257,7 +352,7 @@ struct SessionTracePerformanceTests {
                     try await Task.sleep(for: .milliseconds(30))
                 }
                 #expect(evaluations.labels == 0)
-                #expect(evaluations.bars > 0 && evaluations.bars < 200)
+                #expect(evaluations.bars == 0)
             }
         #endif
     }

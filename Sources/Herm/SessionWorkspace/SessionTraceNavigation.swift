@@ -8,3 +8,16 @@ enum SessionTraceNavigation {
         return failures[(index + 1) % failures.count].id
     }
 }
+
+struct SessionTraceFocus: Equatable {
+    let workerID: String
+    let rowID: String
+    let id = UUID()
+
+    func target(in rows: [SessionTraceRow]) -> String? {
+        let worker = "agent:" + workerID
+        guard rows.contains(where: { $0.id == worker && $0.kind == .agent }) else { return nil }
+        if rows.contains(where: { $0.id == rowID && ($0.id == worker || $0.parentID == worker) }) { return rowID }
+        return worker
+    }
+}

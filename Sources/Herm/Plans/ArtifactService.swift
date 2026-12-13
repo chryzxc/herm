@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Mirrors Hermes Desktop's artifact index (apps/desktop/src/app/artifacts/artifact-utils.ts):
@@ -33,10 +34,32 @@ struct ArtifactService {
         let records: [ArtifactRecord]
         let messageCount: Int
         let hasMore: Bool
+        let newest: RowMarker?
+        let reachedPreviousTail: Bool
+    }
+
+    struct RowMarker: Equatable, Sendable {
+        let id: Int
+        let digest: SHA256.Digest
+
+        init?(_ row: [String: Any]) {
+            guard let id = Self.rowID(row),
+                let content = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys])
+            else { return nil }
+            self.id = id
+            digest = SHA256.hash(data: content)
+        }
+
+        static func rowID(_ row: [String: Any]) -> Int? {
+            TranscriptHistoryPaging.rowID(row, key: "row_id") ?? TranscriptHistoryPaging.rowID(row)
+        }
     }
 
     // Consume the entire response off the main actor; retain only compact artifact records.
-    nonisolated static func extractPageInBackground(session: HermesSession, page: sending [String: Any]) async throws
+    nonisolated static func extractPageInBackground(
+        session: HermesSession, page: sending [String: Any], previousTail: RowMarker? = nil,
+        capturesNewest: Bool = true
+    ) async throws
         -> PageResult
     {
         try Task.checkCancellation()
@@ -48,11 +71,18 @@ struct ArtifactService {
         if pagination != nil && (limit ?? 0) <= 0 {
             throw HermesGateway.GatewayError.malformedResponse
         }
-        let records = extract(session: session, messages: messages)
+        // Latest-order pages return their own rows oldest first. A matching ID alone
+        // is not enough after an in-place edit.
+        let boundary = previousTail.flatMap { marker in
+            messages.lastIndex { RowMarker.rowID($0) == marker.id && RowMarker($0) == marker }
+        }
+        let newRows = boundary.map { Array(messages[($0 + 1)...]) } ?? messages
+        let records = extract(session: session, messages: newRows)
         try Task.checkCancellation()
         return PageResult(
             records: records, messageCount: messages.count,
-            hasMore: limit.map { messages.count >= $0 } ?? false)
+            hasMore: limit.map { messages.count >= $0 } ?? false,
+            newest: capturesNewest ? messages.last.flatMap(RowMarker.init) : nil, reachedPreviousTail: boundary != nil)
     }
 
     static func extract(session: HermesSession, messages: [[String: Any]]) -> [ArtifactRecord] {

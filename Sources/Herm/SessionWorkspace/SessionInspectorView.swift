@@ -128,6 +128,7 @@ struct SessionInspector: View {
     @ObservedObject private var filePreview = FilePreviewCenter.shared
     @State private var attachmentDiffID = UUID()
     @State private var selectedExtraID: UUID?
+    @State private var timelineFocus: SessionTraceFocus?
     @ObservedObject private var tabOrder = SessionInspectorTabOrder.shared
     @State private var isSwitchingBranch = false
     @StateObject private var preferences = CommandCenterPreferencesStore()
@@ -268,10 +269,18 @@ struct SessionInspector: View {
                 .environment(\.dockHostVisible, hostVisible && showsBaseContent)
                 .allowsHitTesting(showsBaseContent)
                 if let selectedPreview {
-                    SessionDataPreviewView(
-                        content: selectedPreview.content, model: model, botMode: botMode,
-                        onOpenPullRequestChat: onOpenPullRequestChat
-                    )
+                    Group {
+                        if case .subagents(let request) = selectedPreview.content {
+                            SessionSubagentJournal(model: model, request: request) { workerID, rowID in
+                                timelineFocus = SessionTraceFocus(workerID: workerID, rowID: rowID)
+                                reopen(.timeline)
+                            }
+                        } else {
+                            SessionDataPreviewView(
+                                content: selectedPreview.content, model: model, botMode: botMode,
+                                onOpenPullRequestChat: onOpenPullRequestChat)
+                        }
+                    }
                     .id(selectedPreview.id)
                 }
                 if let plugin = selectedPlugin, let desktopPluginHost, hostVisible {
@@ -383,6 +392,7 @@ struct SessionInspector: View {
             closingExtra = nil
             closingTerminal = false
             selectedExtraID = nil
+            timelineFocus = nil
             let messageSelection = messageTabs.workspace(workspace).selection
             let pluginSelection = selectedPluginIDs[pluginWorkspace]
             if !usesGatewayTools, let legacy = UserDefaults.standard.string(forKey: "sessionInspector.selectedSection"),
@@ -1138,7 +1148,7 @@ struct SessionInspector: View {
             )
             .id(WorkspaceIdentity.session(model))
         case .timeline:
-            SessionTraceView(model: model, isVisible: showsBaseContent)
+            SessionTraceView(model: model, isVisible: showsBaseContent, focus: $timelineFocus)
                 .equatable()
                 .id(WorkspaceIdentity.session(model))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -325,6 +325,7 @@ extension DockModel {
         let answers = attentionAnswers.filter { liveRequests.contains($0.key) }
         if answers != attentionAnswers { attentionAnswers = answers }
         if requests != sessionAttention { sessionAttention = requests }
+        pendingPromptChanges.send()
     }
 
     func sidebarPrompts(_ requests: [String: SessionAttention]) -> [ProfileScopedID: SidebarSessionStatus] {
@@ -333,8 +334,10 @@ extension DockModel {
             let runtimeID = request.responseTarget?.sessionID ?? owner
             guard
                 let profileID = request.responseTarget?.profileID
+                    ?? pendingApprovalsBySessionID[owner]?.profileID
+                    ?? pendingClarificationsBySessionID[owner]?.profileID
                     ?? quickSessionOwners[runtimeID]?.profileID
-                    ?? (promptSessionIDs.contains(runtimeID) ? sessionProfileID ?? profileScopeID : nil)
+                    ?? (promptSessionIDs.contains(runtimeID) ? sessionProfileID ?? profileScopeID ?? "default" : nil)
             else { continue }
             let key = ProfileScopedID(profileID: profileID, resourceID: rowSessionID(runtimeID))
             if result[key] != .needsApproval {
@@ -368,8 +371,12 @@ extension DockModel {
     /// separate from `objectWillChange` prevents transcript deltas and other
     /// workspace activity from invalidating the navigation projection.
     var sidebarPresentationChanges: AnyPublisher<Void, Never> {
-        Publishers.MergeMany(
+        let changes: [AnyPublisher<Void, Never>] = [
             $sessionID.map { _ in () }.eraseToAnyPublisher(),
+            $sessionProfileID.map { _ in () }.eraseToAnyPublisher(),
+            $sessionStorageID.map { _ in () }.eraseToAnyPublisher(),
+            $activeBotProfileID.map { _ in () }.eraseToAnyPublisher(),
+            kanbanAttributionChanges.eraseToAnyPublisher(),
             $profileScopeID.map { _ in () }.eraseToAnyPublisher(),
             $runtimeConfiguration.map { _ in () }.eraseToAnyPublisher(),
             $status.map { _ in () }.eraseToAnyPublisher(),
@@ -385,18 +392,39 @@ extension DockModel {
             $pinningSessionID.map { _ in () }.eraseToAnyPublisher(),
             $isCreatingSession.map { _ in () }.eraseToAnyPublisher(),
             $allBotSessionsState.map { _ in () }.eraseToAnyPublisher(),
-            sidebarPinChanges.eraseToAnyPublisher()
-        ).eraseToAnyPublisher()
+            sidebarPinChanges.eraseToAnyPublisher(),
+        ]
+        return Publishers.MergeMany(changes).eraseToAnyPublisher()
     }
 
-    struct InFlightBotActivity: Equatable {
+    @MainActor
+    final class InFlightBotActivity {
         let activityID: String
         let originSessionID: String
         let botID: String
-        var botChatSessionID: String?
+        private(set) var botChatSessionID: String?
         var clarificationRequestID: String?
         var replyText = ""
-        var submissionStarted = false
+        private(set) var submissionStarted: Bool
+
+        init(
+            activityID: String, originSessionID: String, botID: String, botChatSessionID: String?,
+            clarificationRequestID: String? = nil, submissionStarted: Bool = false
+        ) {
+            self.activityID = activityID
+            self.originSessionID = originSessionID
+            self.botID = botID
+            self.botChatSessionID = botChatSessionID
+            self.clarificationRequestID = clarificationRequestID
+            self.submissionStarted = submissionStarted
+        }
+
+        func bind(to sessionID: String) -> Bool {
+            let ownerChanged = botChatSessionID != sessionID
+            botChatSessionID = sessionID
+            submissionStarted = true
+            return ownerChanged
+        }
     }
 
     /// Every id the open chat answers to: runtime alias, stored row, and the
@@ -425,48 +453,52 @@ extension DockModel {
         )
     }
 
-    /// Exact Kanban IDs observed in Hermes tool activity for this selected
-    /// session. A worker can create a card without copying the originating
-    /// session into the task row; the `kanban show <id>` command is still a
-    /// definitive, session-scoped association and lets the UI recover it.
+    private var kanbanEvidenceStamp: SessionKanbanEvidence.Stamp {
+        let aliases = Set(
+            botActivitySessionIDs.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty })
+        return .init(
+            archives: Dictionary(
+                uniqueKeysWithValues: aliases.map { alias in
+                    (alias, botActivityIndex.revisions[alias, default: 0])
+                }),
+            archiveEpoch: botActivityArchiveEpoch, activity: kanbanEvidenceRevision, messages: messagesRevision)
+    }
+
+    func captureKanbanEvidence() -> SessionKanbanEvidence {
+        let stamp = kanbanEvidenceStamp
+        return SessionKanbanEvidence(
+            stamp: stamp, observed: stamp.archives.keys.map { observedKanbanTaskIDsBySessionID[$0] ?? [] },
+            archives: stamp.archives.keys.map { botActivityBySessionID[$0] ?? [] },
+            activities: agentActivities, calls: activeToolCalls, events: recentEvents,
+            messages: UncheckedTranscriptValue(value: messages))
+    }
+
+    /// Exact task associations for the selected session, including restored activity.
     var observedKanbanTaskIDs: [String] {
-        let aliases = [sessionID, sessionStorageID, kanbanAttributionSessionID, kanbanSessionID]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        var ids = Set(aliases.flatMap { observedKanbanTaskIDsBySessionID[$0] ?? [] })
-        // Exact references survive process restarts in the bounded activity
-        // archive. They are identifiers only; prompts and tool results are
-        // never needed to restore the session-to-card association.
-        for alias in aliases {
-            let references = botActivityBySessionID[alias, default: []].filter(\.isKanbanReference)
-            // Older builds archived every ID a listing printed, all in the same
-            // instant; a lone reference is the only exact one.
-            let batchSizes = Dictionary(grouping: references) { Int($0.createdAt.timeIntervalSince1970) }.mapValues(
-                \.count)
-            ids.formUnion(
-                references
-                    .filter { batchSizes[Int($0.createdAt.timeIntervalSince1970)] == 1 }
-                    .compactMap(\.linkedCardID)
-                    // Older archives stored branch names like `t_ab12-plan-x`.
-                    .compactMap { Self.kanbanCardReference(in: $0) }
-            )
+        if let cachedKanbanEvidence, cachedKanbanEvidence.stamp == kanbanEvidenceStamp {
+            return cachedKanbanEvidence.ids
         }
-        // `recentEvents` is the bounded, persisted activity history. Include
-        // it so a completed terminal command observed before this view opens
-        // can still recover its exact Kanban card after session restoration.
-        let values =
-            agentActivities.map(\.text)
-            + activeToolCalls.map { $0.input + " " + $0.context }
-            + recentEvents.map(\.detail)
-        // These are truncated previews, so a cut-off listing can show one ID;
-        // only a command naming its card counts.
-        for value in values where value.localizedCaseInsensitiveContains("kanban") {
-            ids.formUnion(Self.kanbanCommandReferences(in: value))
+        let evidence = captureKanbanEvidence()
+        let ids = evidence.resolve()
+        if !Task.isCancelled { cachedKanbanEvidence = (evidence.stamp, ids) }
+        return ids
+    }
+
+    func resolveKanbanEvidence(_ evidence: SessionKanbanEvidence) async -> [String] {
+        if let cachedKanbanEvidence, cachedKanbanEvidence.stamp == evidence.stamp {
+            return cachedKanbanEvidence.ids
         }
-        // Hermes notifies a chat only about cards it subscribed to, so a
-        // notice in the transcript is an exact association too.
-        ids.formUnion(messages.compactMap(\.kanbanNotice?.taskID))
-        return ids.sorted()
+        let worker = Task.detached(priority: .utility) { evidence.resolve() }
+        let ids = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        if !Task.isCancelled, evidence.stamp == kanbanEvidenceStamp {
+            cachedKanbanEvidence = (evidence.stamp, ids)
+        }
+        return ids
     }
 
     var botActivitySessionIDs: [String?] {
@@ -542,5 +574,44 @@ extension DockModel {
         cachedAgentSnapshotInputs = inputs
         cachedAgentSnapshot = snapshot
         return snapshot
+    }
+}
+
+/// Captures copy-on-write collections from the requested session before a refresh suspends.
+struct SessionKanbanEvidence: Sendable {
+    struct Stamp: Equatable, Sendable {
+        let archives: [String: UInt64]
+        let archiveEpoch: UInt64
+        let activity: UInt64
+        let messages: UInt64
+    }
+
+    let stamp: Stamp
+    let observed: [Set<String>]
+    let archives: [[BotActivityRecord]]
+    let activities: [AgentActivity]
+    let calls: [ActiveToolCall]
+    let events: [AgentEvent]
+    let messages: UncheckedTranscriptValue<[ChatMessage]>
+
+    func resolve() -> [String] {
+        var ids = Set(observed.joined())
+        for archive in archives {
+            let references = archive.filter(\.isKanbanReference)
+            // Earlier archives stored every ID from a listing with the same timestamp.
+            let counts = Dictionary(grouping: references) { Int($0.createdAt.timeIntervalSince1970) }
+            for reference in references where counts[Int(reference.createdAt.timeIntervalSince1970)]?.count == 1 {
+                // Older receipts may carry a branch suffix after the card ID.
+                if let id = reference.linkedCardID.flatMap({ DockModel.kanbanCardReference(in: $0) }) { ids.insert(id) }
+            }
+        }
+
+        let texts = activities.map(\.text) + calls.map { $0.input + " " + $0.context } + events.map(\.detail)
+        for text in texts where text.localizedCaseInsensitiveContains("kanban") {
+            guard !Task.isCancelled else { return [] }
+            ids.formUnion(DockModel.kanbanCommandReferences(in: text))
+        }
+        ids.formUnion(messages.value.lazy.compactMap(\.kanbanNotice?.taskID))
+        return ids.sorted()
     }
 }

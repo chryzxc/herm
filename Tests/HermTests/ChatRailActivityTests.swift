@@ -37,4 +37,17 @@ struct ChatRailActivityTests {
         #expect(activity.unreadCount == 0)
         #expect(activity.summary.isEmpty)
     }
+
+    @MainActor @Test func unverifiedPeerContributesNeitherCachedUnreadNorWork() {
+        let session = HermesSession(
+            id: "chat", title: "Cached chat", preview: "", startedAt: nil, messageCount: 1, source: "test",
+            hasUnreadUpdate: true)
+        let unavailable = ChatRailActivityModel.peerActivity(
+            sessions: [session], bots: [], foregroundWorking: true, connected: false)
+        #expect(!unavailable.isWorking)
+        #expect(unavailable.unreadCount == 0)
+        let connected = ChatRailActivityModel.peerActivity(
+            sessions: [session], bots: [], foregroundWorking: false, connected: true)
+        #expect(connected.unreadCount == 1)
+    }
 }

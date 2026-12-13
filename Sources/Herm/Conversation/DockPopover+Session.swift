@@ -775,7 +775,7 @@ extension DockPopover {
 
     private func sessionList(snapshot: SessionNavSidebarSnapshot) -> some View {
         let style = DockThemePalette(theme: dockThemeStore.selectedThemeID)
-        let recent = snapshot.inputs.sessions
+        let recent = snapshot.inputs.sessions.filter(\.appearsInSessionList)
         let sessions = filteredPickerSessions(recent)
         // Same resolver and seen state as the rail, so both show the same marks.
         let statuses = SidebarSessionStatusResolver.statuses(

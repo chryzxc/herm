@@ -544,11 +544,11 @@ struct StreamingPerformanceTests {
             try? FileManager.default.removeItem(at: url)
         }
         let record = BotActivityRecord(originSessionID: "origin", botID: "bot", botName: "Bot", summary: "Review")
-        model.botActivityBySessionID["origin"] = [record]
+        model.appendBotActivityRecord(record)
         model.inFlightBotActivities[record.id] = .init(
             activityID: record.id, originSessionID: "origin", botID: "bot", botChatSessionID: sessionID)
         func send(_ type: String, _ payload: [String: Any] = [:]) {
-            model.handleEvent(type, params: ["session_id": sessionID, "payload": payload])
+            model.receiveGatewayEvent(type, params: ["session_id": sessionID, "payload": payload])
         }
         let reply = "The checks passed."
         send("message.start")
@@ -560,6 +560,42 @@ struct StreamingPerformanceTests {
         #expect(model.messages.last?.activity.map(\.id) == ["read"])
         #expect(model.messages.first?.tokenCount == 15)
         #expect(model.botActivityBySessionID["origin"]?.first?.result == reply)
+    }
+
+    @Test func concurrentMentionRepliesKeepRouterOwnershipStableAcrossChunks() {
+        let router = HermesEventRouter()
+        var routingChanges = 0
+        let chats = (0..<3).map { pane in
+            let chat = DockModel(
+                initialSessionID: "origin-\(pane)", loadArchives: false, rpcClient: StreamingAttachmentRPCClient())
+            _ = chat.subscribeSessionEvents(from: router, requestedSessionID: nil)
+            let refresh = chat.sessionEventOwnersChanged
+            chat.sessionEventOwnersChanged = {
+                routingChanges += 1
+                refresh?()
+            }
+            chat.inFlightBotActivities["mention"] = .init(
+                activityID: "mention", originSessionID: "origin-\(pane)", botID: "reviewer",
+                botChatSessionID: "recipient-\(pane)", submissionStarted: true)
+            return chat
+        }
+        defer { for chat in chats { chat.shutdown() } }
+        #expect(routingChanges == 3)
+        for _ in 0..<500 {
+            for pane in chats.indices {
+                router.route(
+                    type: "message.delta",
+                    params: [
+                        "session_id": "recipient-\(pane)", "payload": ["delta": "\(pane) "],
+                    ])
+            }
+        }
+        #expect(routingChanges == 3)
+        for (pane, chat) in chats.enumerated() {
+            #expect(chat.inFlightBotActivities["mention"]?.replyText == String(repeating: "\(pane) ", count: 500))
+        }
+        chats[0].inFlightBotActivities.removeValue(forKey: "mention")
+        #expect(routingChanges == 4)
     }
 
     @Test(arguments: [false, true])
@@ -597,7 +633,7 @@ struct StreamingPerformanceTests {
         model.replaceTranscriptRowIDs(rows)
         model.storedTranscriptAttach = .publishing
         func queue(_ type: String, _ payload: [String: Any] = [:]) {
-            model.handleEvent(type, params: ["session_id": sessionID, "payload": payload])
+            model.receiveGatewayEvent(type, params: ["session_id": sessionID, "payload": payload])
         }
 
         queue("message.start")

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import Testing
 
@@ -36,6 +37,293 @@ private final class AttentionAnswerRPC: HermesRPCClientProtocol {
 
 @MainActor
 struct AttentionAnswerTests {
+    @Test func decisionGlimpseHoverKeepsExactRequest() async throws {
+        let rpc = AttentionAnswerRPC()
+        let model = makeModel(rpc)
+        var scheduled: [(TimeInterval, DispatchWorkItem)] = []
+        let controller = EdgeDockController(
+            model: model, controlCenter: ControlCenterModel(), defaults: model.defaults,
+            openQuota: {}, openKanban: { _ in }, openDock: {}, startsRuntime: false,
+            scheduleCollapseWork: { scheduled.append(($0, $1)) }, pointerInPanel: { _ in false })
+        defer {
+            controller.shutdown()
+            controller.panel.orderOut(nil)
+            model.shutdown()
+        }
+        let request = try ask(model)
+        try await waitUntil { controller.state.glimpsing }
+        let deadline = try #require(scheduled.last)
+        #expect(deadline.0 == 6)
+        #expect(controller.state.glimpseTasks.contains { $0.attentionRequest == request })
+        controller.hoverChanged(true)
+        #expect(deadline.1.isCancelled)
+        #expect(controller.state.glimpsing)
+        #expect(controller.state.glimpseTasks.contains { $0.attentionRequest == request })
+        controller.hoverChanged(false)
+        #expect(scheduled.last?.0 == 0.4)
+        let exit = try #require(scheduled.last?.1)
+        controller.hoverChanged(true)
+        #expect(exit.isCancelled)
+        #expect(controller.state.glimpsing)
+        controller.hoverChanged(false)
+        scheduled.last?.1.perform()
+        #expect(!controller.state.expanded)
+        #expect(model.sessionAttention["current"]?.responseTarget == request)
+    }
+
+    @Test func decisionGlimpseTimesOutWithoutLosingPending() async throws {
+        let rpc = AttentionAnswerRPC()
+        let model = makeModel(rpc)
+        var scheduled: [(TimeInterval, DispatchWorkItem)] = []
+        let controller = EdgeDockController(
+            model: model, controlCenter: ControlCenterModel(), defaults: model.defaults,
+            openQuota: {}, openKanban: { _ in }, openDock: {}, startsRuntime: false,
+            scheduleCollapseWork: { scheduled.append(($0, $1)) }, pointerInPanel: { _ in false })
+        defer {
+            controller.shutdown()
+            controller.panel.orderOut(nil)
+            model.shutdown()
+        }
+        let request = try ask(model, approval: true)
+        try await waitUntil { controller.state.glimpsing }
+        let deadline = try #require(scheduled.last)
+        #expect(deadline.0 == 6)
+        deadline.1.perform()
+        #expect(!controller.state.expanded)
+        #expect(controller.state.glimpsing)
+        #expect(model.sessionAttention["current"]?.responseTarget == request)
+        #expect(!rpc.requests.contains { $0.0 == "approval.respond" })
+    }
+
+    @Test func decisionGlimpseSelectsOnlyItsLiveOwner() {
+        let request = AttentionRequest(sessionID: "session", profileID: "profile", requestID: "request")
+        let instance = UUID()
+        let otherInstance = UUID()
+        func row(_ instanceID: UUID, live: Bool = true) -> EdgeNotchTask {
+            EdgeNotchTask(
+                id: "session", gatewayID: "peer", gatewayInstanceID: instanceID,
+                title: "Session", phase: .attention, statusLabel: "Approval", detail: nil,
+                updatedAt: nil, isCurrent: false, isStatusCurrent: live, session: nil,
+                attentionRequest: request)
+        }
+        let glimpse = EdgeNotchDecisionGlimpse.request(request, gatewayID: "peer", instanceID: instance)
+        #expect(glimpse.select(from: [row(otherInstance), row(instance)]) == [row(instance)])
+        #expect(glimpse.select(from: [row(otherInstance), row(instance, live: false)]).isEmpty)
+        #expect(glimpse.select(from: []).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func decisionReplacementKeepsNewRequest(hovered: Bool) async throws {
+        let rpc = AttentionAnswerRPC()
+        let model = makeModel(rpc)
+        var scheduled: [(TimeInterval, DispatchWorkItem)] = []
+        let controller = EdgeDockController(
+            model: model, controlCenter: ControlCenterModel(), defaults: model.defaults,
+            openQuota: {}, openKanban: { _ in }, openDock: {}, startsRuntime: false,
+            scheduleCollapseWork: { scheduled.append(($0, $1)) }, pointerInPanel: { _ in false })
+        defer {
+            controller.shutdown()
+            controller.panel.orderOut(nil)
+            model.shutdown()
+        }
+        let old = try ask(model, id: "old")
+        try await waitUntil { controller.state.glimpseTasks.contains { $0.attentionRequest == old } }
+        if hovered { controller.hoverChanged(true) }
+        let replacement = try ask(model, id: "new")
+        try await waitUntil { controller.state.glimpseTasks.contains { $0.attentionRequest == replacement } }
+        #expect(controller.state.glimpsing)
+        #expect(!controller.state.glimpseTasks.contains { $0.attentionRequest == old })
+        if hovered { controller.hoverChanged(false) }
+        scheduled.last?.1.perform()
+        #expect(controller.state.glimpsing)
+        #expect(model.sessionAttention["current"]?.responseTarget == replacement)
+        let row = try #require(controller.state.tasks.first { $0.attentionRequest == replacement })
+        controller.answer(row, choice: "Staging")
+        try await waitUntil { rpc.pending != nil }
+        let params = try #require(rpc.requests.first { $0.0 == "request.answer" }?.1)
+        #expect(params["id"] as? String == "new")
+        #expect(params["profile"] as? String == "builder")
+        rpc.pending?.resume(returning: ["status": "ok"])
+        rpc.pending = nil
+        try await waitUntil { model.sessionAttention["current"] == nil }
+    }
+
+    @Test func queuedDecisionWaitsForCollapseCompletion() throws {
+        let model = makeModel(AttentionAnswerRPC())
+        var scheduled: [(TimeInterval, DispatchWorkItem)] = []
+        let controller = EdgeDockController(
+            model: model, controlCenter: ControlCenterModel(), defaults: model.defaults,
+            openQuota: {}, openKanban: { _ in }, openDock: {}, startsRuntime: false,
+            scheduleCollapseWork: { scheduled.append(($0, $1)) }, pointerInPanel: { _ in false })
+        defer {
+            controller.shutdown()
+            controller.panel.orderOut(nil)
+            model.shutdown()
+        }
+        func question(_ id: String) -> EdgeDeliveryQuestion {
+            EdgeDeliveryQuestion(
+                taskID: id, sessionID: id, profileID: "builder", question: "Choose?",
+                choices: ["Yes"], file: URL(fileURLWithPath: "/synthetic/\(id).json"))
+        }
+        let first = question("first")
+        let second = question("second")
+        controller.applyDeliveryQuestions([first])
+        controller.applyDeliveryQuestions([first, second])
+        try #require(scheduled.last).1.perform()
+        controller.applyDeliveryQuestions([second])
+        #expect(!controller.state.expanded)
+        let host = try #require(controller.panel.contentView?.subviews.first as? EdgeDockHostingView<EdgeNotchView>)
+        host.rootView.onCollapseCompleted()
+        #expect(controller.state.expanded)
+        #expect(controller.state.glimpseTasks.first?.deliveryQuestion == second)
+    }
+
+    @Test func quietNoticeDuringDecisionCollapseStaysInDigest() async throws {
+        let model = makeModel(AttentionAnswerRPC())
+        model.isHermesConnected = true
+        let interruptions = HermInterruptionCoordinator()
+        var scheduled: [(TimeInterval, DispatchWorkItem)] = []
+        let controller = EdgeDockController(
+            model: model, controlCenter: ControlCenterModel(), defaults: model.defaults,
+            interruptions: interruptions, openQuota: {}, openKanban: { _ in }, openDock: {}, startsRuntime: false,
+            scheduleCollapseWork: { scheduled.append(($0, $1)) }, pointerInPanel: { _ in false })
+        defer {
+            controller.shutdown()
+            controller.panel.orderOut(nil)
+            model.shutdown()
+        }
+        let question = EdgeDeliveryQuestion(
+            taskID: "fixture", sessionID: "current", profileID: "builder", question: "Choose?",
+            choices: ["Yes"], file: URL(fileURLWithPath: "/synthetic/question.json"))
+        controller.applyDeliveryQuestions([question])
+        try #require(scheduled.last).1.perform()
+        interruptions.start()
+        let notice = HermNotice(
+            kind: .information, source: .activity, profileID: nil, sourceID: "fixture", eventID: "event")
+        interruptions.remoteDecisions.send(notice)
+        try await waitUntil { interruptions.entries.contains { $0.id == notice.id } }
+        #expect(!controller.state.expanded)
+        interruptions.end()
+        #expect(!controller.state.expanded)
+        let host = try #require(controller.panel.contentView?.subviews.first as? EdgeDockHostingView<EdgeNotchView>)
+        host.rootView.onCollapseCompleted()
+        try await waitUntil { controller.state.showingDigest }
+        #expect(interruptions.entries.contains { $0.id == notice.id })
+        #expect(controller.state.showingDigest)
+        #expect(!controller.state.glimpseIDs.contains(notice.sourceID))
+    }
+
+    @Test func deliveryDecisionSurvivesCollapse() throws {
+        let model = makeModel(AttentionAnswerRPC())
+        var scheduled: [(TimeInterval, DispatchWorkItem)] = []
+        let controller = EdgeDockController(
+            model: model, controlCenter: ControlCenterModel(), defaults: model.defaults,
+            openQuota: {}, openKanban: { _ in }, openDock: {}, startsRuntime: false,
+            scheduleCollapseWork: { scheduled.append(($0, $1)) }, pointerInPanel: { _ in false })
+        defer {
+            controller.shutdown()
+            controller.panel.orderOut(nil)
+            model.shutdown()
+        }
+        let question = EdgeDeliveryQuestion(
+            taskID: "fixture", sessionID: "current", profileID: "builder", question: "Choose?",
+            choices: ["Yes", "No"], file: URL(fileURLWithPath: "/synthetic/question.json"))
+        controller.applyDeliveryQuestions([question])
+        #expect(controller.state.glimpseTasks.first?.deliveryQuestion == question)
+        let deadline = try #require(scheduled.last)
+        #expect(deadline.0 == 6)
+        deadline.1.perform()
+        #expect(!controller.state.expanded)
+        #expect(controller.state.tasks.contains { $0.deliveryQuestion == question })
+    }
+
+    @Test func stalePeerNoticeDoesNotSelectReplacement() throws {
+        let model = makeModel(AttentionAnswerRPC())
+        let controller = EdgeDockController(
+            model: model, controlCenter: ControlCenterModel(), defaults: model.defaults,
+            openQuota: {}, openKanban: { _ in }, openDock: {}, startsRuntime: false)
+        defer {
+            controller.shutdown()
+            controller.panel.orderOut(nil)
+            model.shutdown()
+        }
+        let old = try ask(model, id: "old")
+        let notice = HermNotice(
+            kind: .clarification, source: .session, profileID: old.profileID,
+            sourceID: old.sessionID, eventID: old.requestID, gatewayID: "peer",
+            gatewayInstanceID: model.notificationInstanceID)
+        #expect(controller.decision(for: notice, owner: model) != nil)
+        _ = try ask(model, id: "new")
+        #expect(controller.decision(for: notice, owner: model) == nil)
+        var replacedInstance = notice
+        replacedInstance.gatewayInstanceID = UUID()
+        #expect(controller.decision(for: replacedInstance, owner: model) == nil)
+    }
+
+    @Test func peerNoticesCarryCanonicalGenerationAndRejectStaleRequests() throws {
+        for kind in ["clarify", "approval"] {
+            let model = makeModel(AttentionAnswerRPC())
+            let interruptions = HermInterruptionCoordinator()
+            model.interruptionCoordinator = interruptions
+            let controller = EdgeDockController(
+                model: model, controlCenter: ControlCenterModel(), defaults: model.defaults,
+                openQuota: {}, openKanban: { _ in }, openDock: {}, startsRuntime: false)
+            defer {
+                controller.shutdown()
+                controller.panel.orderOut(nil)
+                model.shutdown()
+            }
+            var notices: [HermNotice] = []
+            let subscription = interruptions.remoteDecisions.sink { notices.append($0) }
+            defer { subscription.cancel() }
+            model.restoreOpenConversationPrompts(from: canonicalSnapshot(kind: kind, id: kind), for: "current")
+            model.notifyRemoteDecision(kind == "clarify" ? "clarify.request" : "approval.request", owner: "current")
+            let notice = try #require(notices.last)
+            #expect(notice.executionGeneration == 7)
+            #expect(controller.decision(for: notice, owner: model) != nil)
+            var stale = notice
+            stale.executionGeneration = 6
+            #expect(controller.decision(for: stale, owner: model) == nil)
+            #expect(interruptions.admit(notice, channel: .notch))
+            #expect(!interruptions.admit(notice, channel: .notch))
+            var replacement = notice
+            replacement.executionGeneration = 8
+            #expect(interruptions.admit(replacement, channel: .notch))
+        }
+    }
+
+    @Test func deferredDigestWaitsForDecisionCollapse() throws {
+        let model = makeModel(AttentionAnswerRPC())
+        let interruptions = HermInterruptionCoordinator()
+        var scheduled: [(TimeInterval, DispatchWorkItem)] = []
+        let controller = EdgeDockController(
+            model: model, controlCenter: ControlCenterModel(), defaults: model.defaults,
+            interruptions: interruptions, openQuota: {}, openKanban: { _ in }, openDock: {}, startsRuntime: false,
+            scheduleCollapseWork: { scheduled.append(($0, $1)) }, pointerInPanel: { _ in false })
+        defer {
+            controller.shutdown()
+            controller.panel.orderOut(nil)
+            model.shutdown()
+        }
+        interruptions.start()
+        _ = interruptions.admit(
+            HermNotice(kind: .information, source: .activity, profileID: nil, sourceID: "test", eventID: "event"),
+            channel: .notch)
+        let question = EdgeDeliveryQuestion(
+            taskID: "fixture", sessionID: "current", profileID: "builder", question: "Choose?",
+            choices: ["Yes"], file: URL(fileURLWithPath: "/synthetic/question.json"))
+        controller.applyDeliveryQuestions([question])
+        controller.hoverChanged(true)
+        interruptions.end()
+        controller.hoverChanged(false)
+        try #require(scheduled.last).1.perform()
+        #expect(interruptions.pendingDigest)
+        #expect(controller.state.glimpsing)
+        controller.decisionCollapseCompleted()
+        #expect(!interruptions.pendingDigest)
+        #expect(controller.state.showingDigest)
+    }
+
     @Test func remoteCanonicalSnapshotRestoresAnAnswerableClarification() async throws {
         let rpc = AttentionAnswerRPC()
         let model = makeModel(rpc)
@@ -157,7 +445,8 @@ struct AttentionAnswerTests {
         #expect(model.sessionProfileID == "builder")
     }
 
-    @Test func nativeForegroundReplayGapReconcilesWithoutOpening() async throws {
+    @Test(arguments: [false, true])
+    func nativeForegroundReplayGapReconcilesWithoutOpening(hasLocalPrompt: Bool) async throws {
         let rpc = AttentionAnswerRPC()
         rpc.nativeVerified = true
         rpc.replayResult = ["snapshot_required": true, "events": [], "epoch": "epoch"]
@@ -166,16 +455,33 @@ struct AttentionAnswerTests {
             "last_sequence": 15, "replay_epoch": "epoch", "open_requests": [],
         ]
         rpc.transcriptRows = [
-            ["role": "user", "content": "Question"],
-            ["role": "assistant", "content": "Completed while disconnected"],
+            ["role": "user", "id": 1, "timestamp": 100, "content": "Question"],
+            ["role": "assistant", "id": 3, "timestamp": 130, "content": "Completed while disconnected"],
         ]
         let model = makeModel(rpc)
+        defer { model.shutdown() }
         model.sessionStorageID = "current"
         model.messages = [ChatMessage(role: .user, text: "Question")]
+        let prompt = ChatMessage(role: .user, text: "Follow-up", timestamp: Date(timeIntervalSince1970: 120))
+        if hasLocalPrompt {
+            model.appendChatMessage(prompt)
+            model.pendingSessionSends = [
+                .init(
+                    id: UUID(), owner: model.composerDraftKey,
+                    snapshot: .init(
+                        text: prompt.text, images: [], pdfURLs: [], contexts: [], replyQuote: nil,
+                        attachmentError: nil, pdfError: nil),
+                    message: prompt, baselineRowID: 1, phase: .uncertain)
+            ]
+        }
         model.draft = "Keep this draft"
         model.replayGatewayEvents(for: "current", after: 12)
         try await waitUntil { model.gatewayReplayInFlight.isEmpty }
-        #expect(model.messages.contains { $0.text == "Completed while disconnected" })
+        let expected =
+            hasLocalPrompt
+            ? ["Question", "Follow-up", "Completed while disconnected"] : ["Question", "Completed while disconnected"]
+        #expect(model.messages.map(\.text) == expected)
+        if hasLocalPrompt { #expect(model.messages.dropFirst().first?.id == prompt.id) }
         #expect(model.sessionID == "current")
         #expect(model.sessionProfileID == "builder")
         #expect(model.draft == "Keep this draft")

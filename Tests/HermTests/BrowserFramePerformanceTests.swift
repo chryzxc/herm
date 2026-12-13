@@ -316,6 +316,24 @@ struct BrowserFramePerformanceTests {
         }
     }
 
+    @Test func ordinaryConsoleTrafficNeverEntersTheUIInbox() async throws {
+        let pump = ReceiveFixture()
+        let connection = pump.connection()
+        defer { connection.close() }
+        var events: [String] = []
+        connection.onEvent = { method, _, _ in events.append(method) }
+        for _ in 0..<500 {
+            pump.complete(.success(.string(#"{"method":"Runtime.consoleAPICalled","params":{"type":"log"}}"#)))
+        }
+        #expect(pump.registrations == 501)
+        pump.complete(.success(.string(#"{"method":"Runtime.consoleAPICalled","params":{"type":"error"}}"#)))
+        pump.complete(.success(.string(#"{"method":"Runtime.exceptionThrown"}"#)))
+        pump.complete(.success(.string(#"{"method":"Page.frameNavigated"}"#)))
+        try await waitUntil { events.last == "Page.frameNavigated" }
+        #expect(events == ["Runtime.consoleAPICalled", "Runtime.exceptionThrown", "Page.frameNavigated"])
+        #expect(pump.processed == 3)
+    }
+
     @Test func receivePumpPreservesReplyAndCloseContracts() async throws {
         let pump = ReceiveFixture()
         let connection = pump.connection()

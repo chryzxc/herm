@@ -29,9 +29,18 @@ A parked Chats or Bots layout keeps at most one ready, idle projection warm,
 with reuse limited to the same gateway connection epoch and a 30-second window.
 Bounds changes during landing do not affect reading state.
 Bot activity and live steps are filtered to the selected session before they
-can schedule a transcript snapshot.
+can schedule a transcript snapshot. Snapshots look up only mounted dispatches
+and active Bot records. Timeline reuses each session's Bot history between tool updates.
+Bot DM progress reads yield to scrolling and foreground transcript loads.
+Panes sharing a gateway coalesce identical reads and briefly reuse their results.
+Open group rooms prepare member tool history off the main actor. A verified
+row overlap allows a small tail read, and periodic full reads reconcile older changes.
 Split-tab badges reuse the sidebar's indexed session and status records. Each
 tab strip receives only changes to the tabs it displays.
+Rail badges index Bot ownership and prepare large counts off the main actor.
+Each gateway refreshes its own badge contribution.
+Profile ownership is indexed by session ID, including IDs shared by multiple
+profiles. Events that only add text do not resolve sidebar ownership.
 The live Bot status board uses a separate presentation source. Workspaces pass
 its stable reference through the environment, so Bot status changes update the
 badges and faces that read them without publishing through the workspace shell.
@@ -59,6 +68,12 @@ Completed replies reuse their current layout during an active resize
 and solve the final width when the drag ends. The transcript indexes stored
 rows in both directions so the outgoing cache gathers metadata for its 36
 retained messages directly.
+Live-only system notices can age out with a verified stored prefix without
+making pending sends or unconfirmed replies eligible for eviction.
+Notes discovered after a turn retain the Hermes row identity before compaction.
+Reconstructible Bot overlay rows keep only their archive identities while
+outside the loaded history. Earlier transcript pages restore those rows, and
+scrollback pages older than the stored transcript read directly from the Bot archive.
 `DockModel` buffers stored transcript history in 240-row pages by default.
 The coordinator requests a refill before its mounted window reaches the oldest loaded rows.
 For large disjoint prepends, the combined array is built off the main actor and
@@ -68,11 +83,35 @@ recent chats. The all-profile scan can fill the remaining preview cache. A foreg
 open can join the matching first-page read while it is in flight. New speculative
 reads wait for foreground history reads. An exact, complete stored preload with a
 current read boundary can paint before unread review.
+Native all-profile backstops run at a separate cadence from recent-session refresh.
+Native history ranks rows off the main actor. Older session pages are reconciled
+on a falling archive count, manual refresh, or the periodic backstop.
+All-profile archive scans advance a named cursor for each profile in turn.
+Opening previews merge only a bounded recent slice of Bot records. The full
+indexed overlay is prepared off the main actor and rebased if live rows change.
+Message pins share a decoded archive, with a coalesced cold read and transcript
+row lookups for loaded message previews.
+Unread counts use compact transcript pages and stop when a visible prompt
+proves the count. Older failure checks can advance on later badge polls.
+Rich reply identities are registered when a rich interaction uses them.
 The workspace shell observes the transcript tail and opening state. The composer
 and its trays observe the input and session controls they display. The session rail
 discovers references as history arrives and publishes changes for that session's cards.
+Plan discovery reuses matches while their messages are still present. PR discovery
+loads only missing cards and shares in-flight detail reads between rails.
+Artifacts prepares both progress updates and the final revision index on a worker.
+Running and Needs You share active-session reads per gateway profile. Approval
+checks share the same concurrency budget and follow the prompt revision.
+Quiet Kanban reads yield to transcript loading and reuse the board inventory
+longer for chats without active cards or unresolved references.
 Shell value publishers ignore identical refreshes and replayed state. GitHub pages,
 session review previews, and file annotations observe updates where they render.
+Timeline owns its older-page cursor and stores compact turns, not another chat
+transcript. Large live history updates prepare on a worker, and appending turns
+reuses the completed prefix of the trace projection. Large All activity
+projections prepare on a worker and reuse the completed time offsets when the
+last turn changes. Resource polls run on separate
+gateway lifetimes, so adding or removing one source doesn't wake other sources.
 Only the visible GitHub selection is projected back into workspace navigation.
 The desktop shell, list/detail pages, and local review use the same sized pane
 boundary. The split supplies exact geometry without measuring the pane's content
@@ -80,6 +119,16 @@ to decide its size. Divider input is coalesced on the owning window's display li
 The viewport reflows content on a slower shared clock during the gesture and
 commits the exact bounds on release, preserving the transcript's reading anchor.
 Split chats stagger their rich-content reflows on that shared tick grid.
+The split keeps one inspector view mounted across the docked and floating positions.
+The sidebar samples small width changes less often and suspends row hover and
+title masks during the drag.
+Each pane consumes its clock ticks even if its width stayed the same. Completed
+Markdown uses rounded-down drag widths and returns to exact measurement on
+release. The conversation defers new message-map history reads during the drag.
+Room polls publish run and completion status only when their values change.
+Large room updates prepare the indexed transcript off the main actor and reuse
+unchanged thread selections. The view measures rows for tail-following and
+reading-position adjustments.
 Session column layout and inspector
 selection observe separately, so changing a tab title does not rebuild the split.
 An externally running turn's history watch belongs to the selected transcript
@@ -99,12 +148,15 @@ Published transcript snapshots retain only mounted rows and the adjacent
 Markdown preparation window. Hermes remains the history owner. Stored image
 rows carry references and decode only when their tiles mount, through a shared
 byte-budgeted thumbnail cache. A larger image is loaded only for an open preview.
-Bot activity updates re-encode only the affected sessions before an atomic
-write of the existing v1 archive. The agent activity snapshot cap also applies
-in memory.
+Bot activity indexes record and process identities. Updates write only the
+affected session files, with the legacy v1 archive as a read-only fallback.
+The agent activity snapshot cap also applies in memory. Subagent journal
+history prepares on a worker keyed by the selected worker and source revision.
 Markdown section parsing is independent of AppKit;
 adjacent-page prefetch runs off the main actor, while styling and exact measurement
-remain on it. The shared completed-height cache retains numbers only. The native streaming
+remain on it. File-change summaries also prepare off the main actor, with a
+bounded per-transcript cache keyed by immutable edit previews.
+The shared completed-height cache retains numbers only. The native streaming
 coordinator retains stable chunk sections and byte offsets, rebuilding only changed
 suffixes and reading canonical text from `StreamingText`. Large restore and
 stream batches prepare their bounded chunks on a cancellable worker, with new
@@ -196,11 +248,13 @@ and does not save an unchanged refresh.
 Each composer shares one in-flight process read and queues one follow-up as needed.
 The optional status bar keeps terminal discovery scoped to the session and directory.
 Git fingerprint changes recheck test evidence without restarting server discovery.
-Terminal tabs share a bounded main-thread output queue with per-PTY backpressure.
+Local PTYs and gateway terminals share a bounded main-thread output queue.
+Each terminal waits for delivery before submitting more output.
 The inspector reads only the current workspace's tabs. The terminal store keeps
 owning inactive shells and their scrollback.
 WebKit and the agent browser retain recent console lines and publish counts
-when a host displays them. The inspector reads tab changes from its own browser
+when a host displays them. WebKit batches errors before sending them to Herm.
+The inspector reads tab changes from its own browser
 workspace. The browser store only broadcasts explicit presentation requests.
 The Chromium connection acknowledges screencast frames on receipt and keeps
 the newest compressed frame while the main thread is busy. Each connection
@@ -259,7 +313,10 @@ same RichDocument decoder as chat. Artifact records use typed content, original 
 and canonical message references, not fabricated paths. Artifact search builds a cancellable projection from a frozen index and reuses
 the counts, labels, and day metadata for query-only changes. ArtifactIndexStore coalesces
 reads per model/profile/session and keeps a bounded disposable cache shared by global
-and session browsers. Source history remains in Hermes. WorkspacePresentationStore
+and session browsers. The open session rail extends its last complete index at a
+verified stored-row checkpoint. Explicit refresh, reconnect, or a changed boundary
+rebuilds instead. Artifact discovery omits inline transcript image bytes.
+Source history remains in Hermes. WorkspacePresentationStore
 holds only references and bounded user input/selection preferences; exports are
 independent user documents. Existing provider models and action handlers own writes.
 

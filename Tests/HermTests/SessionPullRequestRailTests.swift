@@ -6,9 +6,11 @@ import Testing
 
 private actor RailPRTransport: GitHubIssueTransport {
     var unavailable = false
+    private(set) var paths: [String] = []
     func fail() { unavailable = true }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        paths.append(request.url!.path)
         if unavailable { throw GitHubRequestError.unavailable }
         if request.url!.path.hasSuffix("/reviews") {
             return (
@@ -16,10 +18,11 @@ private actor RailPRTransport: GitHubIssueTransport {
                 HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
             )
         }
+        let number = Int(request.url!.lastPathComponent) ?? 3
         let row: [String: Any] = [
-            "number": 3, "title": "Fetched PR", "state": "open", "body": "Description",
+            "number": number, "title": "Fetched PR", "state": "open", "body": "Description",
             "user": ["login": "ada"], "head": ["ref": "feature"], "base": ["ref": "main"],
-            "html_url": "https://github.com/owner/repo/pull/3",
+            "html_url": "https://github.com/owner/repo/pull/\(number)",
         ]
         return (
             try JSONSerialization.data(withJSONObject: row),
@@ -175,10 +178,34 @@ struct SessionPullRequestRailTests {
         #expect(details.records[id]?.title == "Fetched PR")
         #expect(rail.failures.isEmpty)
         await transport.fail()
-        await rail.refresh()
+        await rail.refresh(requestedAt: Date())
         #expect(details.records[id]?.title == "Fetched PR")
         #expect(rail.failures[id] != nil)
         #expect(!rail.isRefreshing)
+    }
+
+    @Test func discoveringAReferenceOnlyLoadsNewDetailsUntilManualRefresh() async {
+        let transport = RailPRTransport()
+        let details = PullRequestDetailStore()
+        let rail = SessionPullRequestRailModel(api: .init(transport: transport), details: details)
+        let old = ChatMessage(role: .hermes, text: "https://github.com/owner/repo/pull/3")
+        let new = ChatMessage(role: .hermes, text: "https://github.com/owner/repo/pull/4")
+        await rail.discover(messages: [old], revision: 1)
+        await rail.refresh()
+        let initialCount = await transport.paths.count
+        #expect(initialCount == 2)
+
+        await rail.discover(messages: [old, new], revision: 2)
+        await rail.refresh()
+        let laterPaths = await transport.paths
+        #expect(laterPaths.dropFirst(initialCount).allSatisfy { $0.contains("/pulls/4") })
+        #expect(laterPaths.count == initialCount + 2)
+        #expect(details.records.count == 2)
+
+        await rail.refresh(requestedAt: Date())
+        let refreshedPaths = await transport.paths
+        #expect(refreshedPaths.count == laterPaths.count + 4)
+        #expect(refreshedPaths.dropFirst(laterPaths.count).contains("/repos/owner/repo/pulls/3"))
     }
 
     @Test func sharedDetailUpdatesOnlyReachRailsReferencingTheirPullRequest() async throws {

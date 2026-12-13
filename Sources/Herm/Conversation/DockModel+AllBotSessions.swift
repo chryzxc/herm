@@ -4,8 +4,10 @@ extension DockModel {
     static let allBotSessionsLimit = 100
     static let transcriptPreloadLimit = 8
     private static let earlyTranscriptPreloadLimit = 2
-    /// Matches Hermes' sidebar cache TTL: a burst of completed turns costs one scan.
-    static let allBotSessionsRefreshInterval: TimeInterval = 5
+    static func allBotSessionsRefreshInterval(native: Bool) -> TimeInterval {
+        // Native attachment reads each named profile. Legacy Hermes coalesces the combined endpoint itself.
+        native ? 30 : 5
+    }
 
     /// Loads every bot's recent sessions in one request. One read runs at a
     /// time, and reads closer together than the refresh interval are skipped
@@ -13,7 +15,8 @@ extension DockModel {
     func loadAllBotSessions(force: Bool = false) {
         guard allBotSessionsTask == nil else { return }
         if !force, let loadedAt = allBotSessionsLoadedAt,
-            Date().timeIntervalSince(loadedAt) < Self.allBotSessionsRefreshInterval
+            Date().timeIntervalSince(loadedAt)
+                < Self.allBotSessionsRefreshInterval(native: sessionRPCClient.nativeVerified)
         {
             return
         }
@@ -25,17 +28,52 @@ extension DockModel {
                 guard await sessionTranscriptCache.waitForBackgroundReadWindow() else { return }
             }
             do {
-                let generation = sessionLoadGeneration
+                let previous: [HermesSession]
+                switch allBotSessionsState {
+                case .ready(let rows), .stale(let rows, _): previous = rows
+                case .loading, .empty, .unavailable, .failed: previous = []
+                }
+                let scanScope = profileScopeID
+                func identity(_ row: HermesSession) -> ProfileScopedID {
+                    ProfileScopedID(profileID: row.profileID ?? scanScope ?? "default", resourceID: row.id)
+                }
+                let previousActivity: [ProfileScopedID: (working: Bool?, unread: Bool?)] = Dictionary(
+                    previous.filter { $0.isWorking || $0.hasUnreadUpdate }.map {
+                        (identity($0), (working: $0.isWorking ? true : nil, unread: $0.hasUnreadUpdate ? true : nil))
+                    }, uniquingKeysWith: { first, _ in first })
+                allBotScanActivity = previousActivity.merging(allBotPendingActivity) { _, pending in pending }
+                defer { allBotScanActivity = nil }
                 let body = try await interruptRPC.allProfileSidebarSessions(limit: Self.allBotSessionsLimit)
                 let response = UncheckedTranscriptValue(value: body)
-                let loaded = try await Task.detached(priority: .utility) {
+                let scanned = try await Task.detached(priority: .utility) {
                     try Self.parseAllBotSessions(response.value)
                 }.value
                 guard !Task.isCancelled, !hasShutDown else { return }
-                allBotSessionsLoadedAt = Date()
                 let incomplete =
                     !(body["errors"] as? [[String: Any]] ?? []).isEmpty
                     || !(body["storage"] as? [String: String] ?? [:]).isEmpty
+                let scannedIDs = Set(scanned.map(identity))
+                let retained =
+                    incomplete
+                    ? previous.filter {
+                        let delta = allBotScanActivity?[identity($0)]
+                        return !scannedIDs.contains(identity($0))
+                            && ((delta?.working ?? $0.isWorking) || (delta?.unread ?? $0.hasUnreadUpdate))
+                    } : []
+                let loaded = (scanned + retained).map { row in
+                    guard let delta = allBotScanActivity?[identity(row)] else { return row }
+                    return HermesSession(
+                        id: row.id, profileID: row.profileID, title: row.title, preview: row.preview,
+                        startedAt: row.startedAt, updatedAt: row.updatedAt, messageCount: row.messageCount,
+                        source: row.source, isHidden: row.isHidden, isWorking: delta.working ?? row.isWorking,
+                        hasUnreadUpdate: delta.unread ?? row.hasUnreadUpdate, isPinned: row.isPinned,
+                        modelName: row.modelName, hasBotChatRoot: row.hasBotChatRoot)
+                }
+                allBotPendingActivity =
+                    incomplete
+                    ? (allBotScanActivity ?? [:]).filter { !scannedIDs.contains($0.key) }
+                    : [:]
+                allBotSessionsLoadedAt = Date()
                 let projection: HermesProjectionState<[HermesSession]> =
                     incomplete
                     ? .stale(loaded, safeMessage: "Some profile histories are unavailable.")
@@ -132,6 +170,7 @@ extension DockModel {
                     restored, references: references, for: key,
                     readCoverage: Self.preloadReadCoverage(page, response: response, session: session, profile: profile)
                 )
+                prepareBotPreview(for: key, sessionID: session.id)
             } catch is CancellationError {
                 return
             } catch {

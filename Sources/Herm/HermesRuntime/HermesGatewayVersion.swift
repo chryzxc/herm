@@ -23,6 +23,13 @@ struct HermesGatewayVersion: Decodable {
         }.first { !$0.isEmpty }
     }
 
+    @MainActor static func read(from client: HermesGateway, connection: UUID) async -> String? {
+        guard !Task.isCancelled, client.isCurrentConnection(connection) else { return nil }
+        let version = await read(from: client)
+        guard !Task.isCancelled, client.isCurrentConnection(connection) else { return nil }
+        return version
+    }
+
     static func label(_ version: String?) -> String {
         version.map { "Hermes \($0)" } ?? "Version unavailable"
     }

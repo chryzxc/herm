@@ -1061,12 +1061,12 @@ struct GatewayConnectionTests {
         try await slow.connect()
         try await peer.connect()
         let oldIdentity = slow.connectionIdentity
-        let delayed = Task { await GatewayVersionDetail.read(client: slow, identity: oldIdentity) }
+        let delayed = Task { await HermesGatewayVersion.read(from: slow, connection: oldIdentity) }
         let waitURL = URL(string: "http://127.0.0.1:\(slowFixture.port)/proxy/api/wait-health")!
         let (waitStatus, _) = try await GatewayHTTP.requestData(
             waitURL, token: "test+token&encoded=?", signIn: false, authBase: nil, timeout: 10)
         try #require(waitStatus == 200)
-        #expect(await GatewayVersionDetail.read(client: peer, identity: peer.connectionIdentity) == "peer-version")
+        #expect(await HermesGatewayVersion.read(from: peer, connection: peer.connectionIdentity) == "peer-version")
         slow.close()
         let releaseURL = URL(string: "http://127.0.0.1:\(slowFixture.port)/proxy/api/release-health")!
         let (releaseStatus, _) = try await GatewayHTTP.requestData(

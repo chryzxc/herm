@@ -44,6 +44,9 @@ final class WorkspaceStatusModel: ObservableObject {
     private var awaySince: Date?
     private var subscriptions = Set<AnyCancellable>()
     private var simulatorTask: Task<Void, Never>?
+    private var taskSummaryRefresh: Task<Void, Never>?
+    private var taskSummaryEnabled = false
+    private var localTaskSummary = TaskStatusCounts()
     private var clock: AnyCancellable?
     private var calendar: SystemCalendarService?
     private var calendarSubscription: AnyCancellable?
@@ -62,8 +65,11 @@ final class WorkspaceStatusModel: ObservableObject {
     func attach(
         edge: EdgeNotchState, model: DockModel, control: ControlCenterModel, pullRequests: PullRequestCenterModel
     ) {
-        guard self.edge !== edge || self.model !== model else { return }
+        guard self.edge !== edge || self.model !== model || self.control !== control else { return }
         subscriptions.removeAll()
+        taskSummaryRefresh?.cancel()
+        localTaskSummary = TaskStatusCounts()
+        input.taskSummary = TaskStatusCounts()
         clock = nil
         self.edge = edge
         self.model = model
@@ -77,18 +83,20 @@ final class WorkspaceStatusModel: ObservableObject {
             sources.$items.map { _ in () }.eraseToAnyPublisher(),
             sources.$state.map { _ in () }.eraseToAnyPublisher(),
             sources.$providers.map { _ in () }.eraseToAnyPublisher(),
+            sources.$projectByRepository.map { _ in () }.eraseToAnyPublisher(),
+            control.$projectProfileID.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in () }
                 .eraseToAnyPublisher(),
         ])
         .debounce(for: .milliseconds(150), scheduler: DispatchQueue.main)
-        .sink { [weak self] _ in self?.updateTaskSummary() }
+        .sink { [weak self] _ in self?.refreshLocalTaskSummary() }
         .store(in: &subscriptions)
         let primaryOffline = model.$status.map { $0 == .offline }.removeDuplicates()
         primaryOffline
             .combineLatest(edge.$hasSecondaryConnection).map { $0 && !$1 }.removeDuplicates()
             .sink { [weak self] in self?.update(\.isOffline, $0) }.store(in: &subscriptions)
         edge.$peerTaskCounts.removeDuplicates().receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.updateTaskSummary() }.store(in: &subscriptions)
+            .sink { [weak self] _ in self?.publishTaskSummary() }.store(in: &subscriptions)
         edge.$tasks.sink { [weak self] in self?.observe($0) }
             .store(in: &subscriptions)
         edge.$botActivity.combineLatest(edge.$bots, primaryOffline)
@@ -236,7 +244,7 @@ final class WorkspaceStatusModel: ObservableObject {
                         await control?.projectGitHubRemote(path: path)
                     })
                 }
-                updateTaskSummary()
+                refreshLocalTaskSummary()
             }
             do { try await Task.sleep(for: .seconds(300)) } catch { return }
         }
@@ -250,40 +258,46 @@ final class WorkspaceStatusModel: ObservableObject {
             githubEnabled: !TaskSourcePreferences.disabled(from: disabled).contains(.github))
     }
 
-    private func updateTaskSummary() {
+    private func refreshLocalTaskSummary() {
+        taskSummaryRefresh?.cancel()
         guard preferences.isEnabled, preferences.isOn(.taskSummary), let control else { return }
-        var counts = edge?.peerTaskCounts ?? TaskStatusCounts()
-        let tasks = control.globalKanbanTasks
-        if control.globalKanbanIsCurrent {
-            let parked = Set(control.taskLinks.parks.keys).subtracting(control.taskLinks.failures)
-            counts.needsYou =
-                (counts.needsYou ?? 0)
-                + tasks.count {
-                    !parked.contains($0.taskIdentity) && TaskWorkspacePresentation.includes($0, in: .inbox)
-                }
-        }
+        var snapshot = WorkspaceTaskSummaryInput(
+            tasks: control.globalKanbanTasks, tasksAreCurrent: control.globalKanbanIsCurrent,
+            parked: Array(control.taskLinks.parks.keys), failures: control.taskLinks.failures)
         let sources = control.taskSuggestionSources
         if let scope = taskSourceScope(for: control), scope == sources.scope, let gateway = model?.gatewaySettings {
             let states =
                 (scope.githubEnabled ? [sources.state] : []) + sources.providers.values.filter(\.connected).map(\.state)
-            let items = TaskSourcePresentation.merge([sources.items, sources.externalItems])
-            if states.contains(.loaded) || !items.isEmpty {
-                let hidden = UserDefaults.standard.string(forKey: TaskSuggestionMemory.hiddenKey(for: gateway)) ?? ""
-                counts.toPlan =
-                    TaskSourcePresentation.suggestions(
-                        items, in: .everything, projectByRepository: sources.projectByRepository,
-                        planned: TaskSourcePresentation.plannedTasks(tasks),
-                        hidden: TaskSuggestionMemory.hidden(from: hidden)
-                    ).visible.count
-            }
-            counts.sourcesStale =
-                counts.sourcesStale
-                || states.contains {
-                    if case .failed = $0 { return true }
-                    return false
-                }
-                || sources.providers.values.contains(where: \.requiresKeychainAccess)
+            snapshot.sources = .init(
+                batches: [sources.items] + TaskSourceModel.externalSources.map { sources.providers[$0]?.items ?? [] },
+                isLoaded: states.contains(.loaded),
+                isStale: states.contains(where: \.isFailure)
+                    || sources.providers.values.contains(where: \.requiresKeychainAccess),
+                projectByRepository: sources.projectByRepository,
+                hidden: UserDefaults.standard.string(forKey: TaskSuggestionMemory.hiddenKey(for: gateway)) ?? "")
         }
+        taskSummaryRefresh = Task { [weak self, snapshot] in
+            guard !Task.isCancelled else { return }
+            let worker = Task.detached(priority: .utility) { snapshot.counts() }
+            let counts = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard let self, !Task.isCancelled else { return }
+            localTaskSummary = counts
+            publishTaskSummary()
+        }
+    }
+
+    private func publishTaskSummary() {
+        guard preferences.isEnabled, preferences.isOn(.taskSummary) else { return }
+        var counts = edge?.peerTaskCounts ?? TaskStatusCounts()
+        if let local = localTaskSummary.needsYou {
+            counts.needsYou = (counts.needsYou ?? 0) + local
+        }
+        if let local = localTaskSummary.toPlan { counts.toPlan = local }
+        counts.sourcesStale = counts.sourcesStale || localTaskSummary.sourcesStale
         if counts != input.taskSummary { update(\.taskSummary, counts) }
     }
 
@@ -338,6 +352,18 @@ final class WorkspaceStatusModel: ObservableObject {
         } else {
             clock = nil
             awaySince = nil
+        }
+        let summaryIsOn = preferences.isEnabled && preferences.isOn(.taskSummary)
+        if taskSummaryEnabled != summaryIsOn {
+            taskSummaryEnabled = summaryIsOn
+            if summaryIsOn {
+                publishTaskSummary()
+                refreshLocalTaskSummary()
+            } else {
+                taskSummaryRefresh?.cancel()
+                localTaskSummary = TaskStatusCounts()
+                input.taskSummary = TaskStatusCounts()
+            }
         }
         input.enabled = preferences.enabledItems
         input.stalledAfter = TimeInterval(preferences.stalledMinutes * 60)
@@ -449,5 +475,47 @@ final class WorkspaceStatusModel: ObservableObject {
         }
     }
 
-    deinit { simulatorTask?.cancel() }
+    deinit {
+        simulatorTask?.cancel()
+        taskSummaryRefresh?.cancel()
+    }
+}
+
+struct WorkspaceTaskSummaryInput: Sendable {
+    struct Sources: Sendable {
+        let batches: [[TaskSourceItem]]
+        let isLoaded: Bool
+        let isStale: Bool
+        let projectByRepository: [String: String]
+        let hidden: String
+    }
+
+    let tasks: [KanbanTaskSummary]
+    let tasksAreCurrent: Bool
+    let parked: [KanbanTaskIdentity]
+    let failures: Set<KanbanTaskIdentity>
+    var sources: Sources?
+
+    func counts() -> TaskStatusCounts {
+        var counts = TaskStatusCounts()
+        if tasksAreCurrent {
+            let parked = Set(parked).subtracting(failures)
+            counts.needsYou = tasks.count {
+                !parked.contains($0.taskIdentity) && TaskWorkspacePresentation.includes($0, in: .inbox)
+            }
+        }
+        if let sources {
+            counts.sourcesStale = sources.isStale
+            if sources.isLoaded || sources.batches.contains(where: { !$0.isEmpty }) {
+                let items = TaskSourcePresentation.merge(sources.batches)
+                counts.toPlan =
+                    TaskSourcePresentation.suggestions(
+                        items, in: .everything, projectByRepository: sources.projectByRepository,
+                        planned: TaskSourcePresentation.plannedTasks(tasks),
+                        hidden: TaskSuggestionMemory.hidden(from: sources.hidden)
+                    ).visible.count
+            }
+        }
+        return counts
+    }
 }

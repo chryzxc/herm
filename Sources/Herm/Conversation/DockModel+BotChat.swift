@@ -157,8 +157,9 @@ extension DockModel {
                             "This Bot is already answering an earlier mention. Wait for its reply before sending again."
                         )
                     }
-                    self.inFlightBotActivities[activity.id]?.botChatSessionID = botSessionID
-                    self.inFlightBotActivities[activity.id]?.submissionStarted = true
+                    if self.inFlightBotActivities[activity.id]?.bind(to: botSessionID) == true {
+                        self.sessionEventOwnersChanged?()
+                    }
                     self.updateBotActivity(id: activity.id, state: .working, botChatSessionID: botSessionID)
                 }
                 guard self.sessionResumeGeneration == sendGeneration,
@@ -279,7 +280,7 @@ extension DockModel {
                         botName: mention.bot.name, gatewayID: gateway.id, gatewayName: gateway.name,
                         destination: destination)
                     insertBotActivity(record)
-                    if composerDraftKey == owner, let row = Self.peerBotReceiptRow(record) {
+                    if composerDraftKey == owner, let row = BotTranscriptProjection.peerBotReceiptRow(record) {
                         messages.append(row)
                     }
                 }
@@ -300,31 +301,18 @@ extension DockModel {
     }
 
     func projectBotMessagesIntoActivity() {
-        guard let originSessionID = sessionStorageID ?? sessionID, !originSessionID.isEmpty else { return }
-        var existing = Dictionary(grouping: botActivityBySessionID[originSessionID, default: []], by: \.botID)
-            .mapValues { Set($0.compactMap(\.result)) }
-        for (index, message) in messages.enumerated() {
-            guard message.role == .hermes, let botID = message.botProfileID,
-                !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                existing[botID]?.contains(message.text) != true
-            else { continue }
-            let request =
-                index > 0 && messages[index - 1].role == .user
-                ? messages[index - 1].text
-                : "Bot response"
-            insertBotActivity(
-                BotActivityRecord(
-                    originSessionID: originSessionID,
-                    botID: botID,
-                    botName: message.botDisplayName ?? botID,
-                    summary: request,
-                    state: .completed,
-                    createdAt: message.timestamp,
-                    updatedAt: message.timestamp,
-                    result: message.text
-                ))
-            existing[botID, default: []].insert(message.text)
-        }
+        guard let origin = sessionStorageID ?? sessionID, !origin.isEmpty else { return }
+        publishRecoveredBotActivity(
+            BotTranscriptProjection.recoveredRecords(
+                messages, known: botActivityBySessionID[origin] ?? [], origin: origin),
+            origin: origin)
+    }
+
+    private func publishRecoveredBotActivity(_ records: [BotActivityRecord], origin: String) {
+        guard !records.isEmpty else { return }
+        appendBotActivityRecords(records, origin: origin)
+        botActivityRevision &+= 1
+        enqueueBotActivityPersistence(for: origin)
     }
 
     static func botRelayMessage(request: String, transcript: [ChatMessage]) -> String {
@@ -340,153 +328,72 @@ extension DockModel {
     }
 
     func insertMentionReply(_ text: String, for record: BotActivityRecord, isError: Bool) {
-        let reply = ChatMessage(
-            id: UUID(uuidString: record.id) ?? UUID(), role: .hermes, text: text, isError: isError,
+        let index = messages.firstIndex { $0.id == record.requestMessageID }
+        let saved = botActivityIndex.location(for: record.id, in: record.originSessionID)
+            .flatMap { botActivityBySessionID[$0.sessionID]?[$0.index] }
+        let replayable = saved.flatMap {
+            !$0.isLive && $0.result == text && $0.requestMessageID != nil
+                && ($0.botChatSessionID.map { !currentSessionIDs.contains($0) } ?? true) ? $0 : nil
+        }
+        let replyID = UUID(uuidString: record.id)
+        var reply = ChatMessage(
+            id: replyID ?? UUID(), role: .hermes, text: text, timestamp: replayable?.updatedAt ?? .now,
+            isError: isError,
             botProfileID: record.botID, botDisplayName: record.botName)
-        let request = messages.firstIndex { $0.id == record.requestMessageID }
-        messages.insert(reply, at: request.map { $0 + 1 } ?? messages.endIndex)
+        if let replayable, replyID != nil {
+            let position = index.map { messages[$0].timestamp } ?? reply.timestamp
+            reply = BotTranscriptProjection.archived(reply, from: replayable, position: position)
+            if let index, messages[index].text == "@\(replayable.botName) \(replayable.summary)",
+                messages[index].botMentions.isEmpty, !messages[index].hasImages, messages[index].attachmentURLs.isEmpty
+            {
+                messages[index] = BotTranscriptProjection.archived(messages[index], from: replayable)
+            }
+        }
+        messages.insert(reply, at: index.map { $0 + 1 } ?? messages.endIndex)
     }
 
     func mergePersistedBotActivities(for sessionIDs: [String?]) {
-        messages = transcriptWithBotActivities(messages, for: sessionIDs)
+        let (ids, records) = botTranscriptRecords(for: sessionIDs)
+        guard !records.isEmpty else { return }
+        messages = BotTranscriptProjection.merge(messages, sessionIDs: ids, records: records)
     }
 
-    private static func peerBotReceiptRow(_ record: BotActivityRecord) -> ChatMessage? {
-        guard let receipt = record.peerBotReceipt else { return nil }
-        return ChatMessage(
-            id: record.transcriptRowID("peer-request"), role: .user, text: record.summary,
-            timestamp: record.createdAt, peerBotReceipt: receipt)
+    func preparePersistedBotActivities(for sessionIDs: [String?], generation: Int) async {
+        let (ids, records) = botTranscriptRecords(for: sessionIDs)
+        guard let origin = sessionStorageID ?? sessionID, !origin.isEmpty else { return }
+        guard !records.isEmpty || messages.contains(where: { $0.role == .hermes && $0.botProfileID != nil })
+        else { return }
+        let revision = messagesRevision
+        let activityRevision = botActivityRevision
+        let base = UncheckedTranscriptValue(value: messages)
+        let known = botActivityBySessionID[origin] ?? []
+        let task = Task.detached(priority: .userInitiated) {
+            let merged = BotTranscriptProjection.merge(base.value, sessionIDs: ids, records: records)
+            let recovered = BotTranscriptProjection.recoveredRecords(merged, known: known, origin: origin)
+            return (UncheckedTranscriptValue(value: merged), recovered)
+        }
+        let (merged, recovered) = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        guard !Task.isCancelled, !hasShutDown, sessionResumeGeneration == generation else { return }
+        if messagesRevision == revision,
+            botActivityRevision == activityRevision || records == botTranscriptRecords(for: sessionIDs).1
+        {
+            if !records.isEmpty { messages = merged.value }
+            publishRecoveredBotActivity(recovered, origin: origin)
+        } else {
+            // Rebase a notice or a live turn that arrived while the history was being prepared.
+            mergePersistedBotActivities(for: sessionIDs)
+            projectBotMessagesIntoActivity()
+        }
     }
 
-    func transcriptWithBotActivities(_ base: [ChatMessage], for sessionIDs: [String?]) -> [ChatMessage] {
-        guard sessionIDs.compactMap({ $0 }).contains(where: { botActivityBySessionID[$0]?.isEmpty == false })
-        else { return base }
-        var messages = base
-        var seenActivityIDs = Set<String>()
-        var peerReceiptIDs: Set<UUID>?
-        var repliesByRequest: [UUID: ChatMessage] = [:]
-        for sessionID in sessionIDs.compactMap({ $0 }).filter({ !$0.isEmpty }) {
-            guard let records = botActivityBySessionID[sessionID] else { continue }
-            for record in records {
-                guard seenActivityIDs.insert(record.id).inserted else { continue }
-                if let receipt = Self.peerBotReceiptRow(record) {
-                    if peerReceiptIDs == nil {
-                        peerReceiptIDs = Set(base.lazy.filter { $0.peerBotReceipt != nil }.map(\.id))
-                    }
-                    if peerReceiptIDs?.insert(receipt.id).inserted == true { messages.append(receipt) }
-                    continue
-                }
-                let result = record.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                // Sent mentions carry an exact request identity. Older accepted mentions
-                // can reconstruct the pair from their recipient session and activity ID.
-                let legacyMention =
-                    record.botChatSessionID != nil && !record.id.hasPrefix("bot-dispatch:")
-                    && record.summary != "Bot response" && record.linkedCardID == nil
-                if let replyID = UUID(uuidString: record.id), record.requestMessageID != nil || legacyMention,
-                    record.botChatSessionID.map({ !sessionIDs.contains($0) }) ?? true
-                {
-                    let request =
-                        record.requestMessageID.flatMap { id in messages.first { $0.id == id } }
-                        ?? (record.requestMessageID == nil
-                            ? messages.first {
-                                $0.role == .user && $0.botProfileID == record.botID
-                                    && $0.timestamp == record.createdAt && $0.text.hasSuffix(record.summary)
-                            } : nil)
-                    let requestID = request?.id ?? record.requestMessageID ?? record.transcriptRowID("request")
-                    if request == nil {
-                        messages.append(
-                            ChatMessage(
-                                id: requestID, role: .user, text: "@\(record.botName) \(record.summary)",
-                                timestamp: record.createdAt, botProfileID: record.botID, botDisplayName: record.botName)
-                        )
-                    }
-                    if !result.isEmpty, !record.isLive {
-                        repliesByRequest[requestID] =
-                            messages.first { $0.id == replyID }
-                            ?? ChatMessage(
-                                id: replyID, role: .hermes, text: record.result ?? result, timestamp: record.updatedAt,
-                                isError: record.state == .failed || record.state == .canceled,
-                                botProfileID: record.botID, botDisplayName: record.botName)
-                    }
-                    continue
-                }
-                // The request bubble belongs to this session even while the bot
-                // is still working, has no inline reply, or failed.
-                if result.isEmpty || record.isLive {
-                    if record.summary != "Bot response", !record.id.hasPrefix("bot-dispatch:"),
-                        !messages.contains(where: {
-                            $0.role == .user && $0.botProfileID == record.botID && $0.text.hasSuffix(record.summary)
-                        })
-                    {
-                        messages.append(
-                            ChatMessage(
-                                id: record.transcriptRowID("request"), role: .user,
-                                text: "@\(record.botName) \(record.summary)", timestamp: record.createdAt,
-                                botProfileID: record.botID, botDisplayName: record.botName))
-                    }
-                    continue
-                }
-                let alreadyPresent = messages.contains { $0.text == result && $0.botProfileID == record.botID }
-                guard !alreadyPresent else { continue }
-                // Kanban notices replay as notice cards, not as a bot request.
-                if let notices = Self.kanbanNotices(from: result) {
-                    for (index, notice) in notices.enumerated() {
-                        guard
-                            !messages.contains(where: {
-                                $0.kanbanNotice != nil && $0.text == notice.body && $0.botProfileID == record.botID
-                                    && $0.timestamp == record.updatedAt
-                            })
-                        else { continue }
-                        messages.append(
-                            ChatMessage(
-                                id: record.transcriptRowID("notice-\(index)"), role: .hermes, text: notice.body,
-                                timestamp: record.updatedAt,
-                                botProfileID: record.botID, botDisplayName: record.botName,
-                                kanbanNotice: KanbanNotice(text: notice.body)))
-                    }
-                    continue
-                }
-                // A card's outcome already arrives as a Kanban notice.
-                if record.linkedCardID != nil { continue }
-                // Another Bot asked, not the user: no request bubble.
-                if record.id.hasPrefix("bot-dispatch:") {
-                    let reply = Self.botReply(from: result).reply
-                    guard !reply.isEmpty,
-                        !messages.contains(where: { $0.text == reply && $0.botProfileID == record.botID })
-                    else { continue }
-                    messages.append(
-                        ChatMessage(
-                            id: record.transcriptRowID("reply"), role: .hermes, text: reply,
-                            timestamp: record.updatedAt, botProfileID: record.botID,
-                            botDisplayName: record.botName, isBotHandoffReply: true))
-                    continue
-                }
-                // "Bot response" marks a bot message nobody asked for (a
-                // delivery); show the message without inventing a user bubble.
-                if record.summary != "Bot response",
-                    !messages.contains(where: {
-                        $0.role == .user && $0.botProfileID == record.botID && $0.text.hasSuffix(record.summary)
-                    })
-                {
-                    messages.append(
-                        ChatMessage(
-                            id: record.transcriptRowID("request"), role: .user,
-                            text: "@\(record.botName) \(record.summary)", timestamp: record.createdAt,
-                            botProfileID: record.botID, botDisplayName: record.botName))
-                }
-                messages.append(
-                    ChatMessage(
-                        id: record.transcriptRowID("reply"), role: .hermes, text: result, timestamp: record.updatedAt,
-                        isError: record.state == .failed || record.state == .canceled,
-                        botProfileID: record.botID, botDisplayName: record.botName))
-            }
-        }
-        // Saved timestamps can tie; stable sorting keeps requests before their replies.
-        let pairedIDs = Set(repliesByRequest.values.map(\.id))
-        let ordered = messages.filter { !pairedIDs.contains($0.id) }.sorted { $0.timestamp < $1.timestamp }
-        return ordered.flatMap { message in
-            repliesByRequest[message.id].map { [message, $0] } ?? [message]
-        }
+    private func botTranscriptRecords(for sessionIDs: [String?]) -> (Set<String>, [BotActivityRecord]) {
+        var seen = Set<String>()
+        let ordered = sessionIDs.compactMap { $0 }.filter { !$0.isEmpty && seen.insert($0).inserted }
+        return (seen, ordered.flatMap { botActivityBySessionID[$0] ?? [] })
     }
 
     /// A Bot this turn hands work to: Hermes' `message_agent` tool, a
@@ -620,32 +527,28 @@ extension DockModel {
         let processID = Self.dispatchProcessID(result)
         let cardID = (json["task_id"] as? String).flatMap { $0.hasPrefix("t_") ? $0 : nil }
         let error = (json["error"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        for originSessionID in botActivityBySessionID.keys {
-            guard let index = botActivityBySessionID[originSessionID]?.firstIndex(where: { $0.id == id }) else {
-                continue
-            }
-            if let error {
-                updateBotActivity(id: id, state: .failed, result: error)
-            } else if let cardID {
+        guard let location = botActivityIndex.location(for: id) else { return }
+        if let error {
+            updateBotActivity(id: id, state: .failed, result: error)
+        } else if cardID != nil || processID != nil {
+            var record = botActivityBySessionID[location.sessionID]![location.index]
+            if let cardID {
                 // The card runs on the board; `reconcileKanbanAssignments` follows it.
-                botActivityBySessionID[originSessionID]![index].linkedCardID = cardID
-                botActivityRevision &+= 1
-                enqueueBotActivityPersistence(for: originSessionID)
-            } else if let processID {
-                botActivityBySessionID[originSessionID]![index].processID = processID
-                botActivityRevision &+= 1
-                enqueueBotActivityPersistence(for: originSessionID)
+                record.linkedCardID = cardID
             } else {
-                // A foreground `hermes -p <bot> chat` returns the reply itself:
-                // no process, so no completion notice will ever arrive.
-                let output = Self.botReply(from: (json["output"] as? String) ?? "")
-                let ok = ((json["exit_code"] as? Int) ?? 0) == 0
-                updateBotActivity(
-                    id: id, state: ok ? .completed : .failed,
-                    result: output.reply.isEmpty ? nil : String(output.reply.prefix(600)),
-                    botChatSessionID: output.sessionID)
+                record.processID = processID
             }
-            return
+            replaceBotActivityRecord(record, at: location)
+            botActivityRevision &+= 1
+            enqueueBotActivityPersistence(for: location.sessionID)
+        } else {
+            // A foreground Bot chat returns the reply itself and has no process exit notice.
+            let output = Self.botReply(from: (json["output"] as? String) ?? "")
+            let ok = ((json["exit_code"] as? Int) ?? 0) == 0
+            updateBotActivity(
+                id: id, state: ok ? .completed : .failed,
+                result: output.reply.isEmpty ? nil : String(output.reply.prefix(600)),
+                botChatSessionID: output.sessionID)
         }
     }
 
@@ -664,20 +567,20 @@ extension DockModel {
         }
         guard let head = heads.first else { return }
         let processID = String(head.1)
-        guard
-            let record = botActivityBySessionID.values.lazy.flatMap({ $0 }).first(where: { $0.processID == processID })
-        else { return }
+        guard let location = botActivityIndex.processes[processID] else { return }
+        let record = botActivityBySessionID[location.sessionID]![location.index]
         let output = text.range(of: "Output:\n").map { String(text[$0.upperBound...]) } ?? ""
         let (reply, botSessionID) = Self.botReply(from: output)
         let ok = head.2 == "completed" && text.contains("exit code 0")
         updateBotActivity(
             id: record.id, state: ok ? .completed : .failed, result: reply.isEmpty ? nil : String(reply.prefix(600)),
-            botChatSessionID: botSessionID)
+            botChatSessionID: botSessionID, origin: .init(profileID: location.profileID, resourceID: location.sessionID)
+        )
     }
 
     /// `hermes chat -Q` ends its answer with `session_id: <id>`; that line is
     /// plumbing, not part of the reply.
-    static func botReply(from output: String) -> (reply: String, sessionID: String?) {
+    nonisolated static func botReply(from output: String) -> (reply: String, sessionID: String?) {
         let sessionID = output.matches(of: /session_id: (\S+)/).last.map { String($0.1) }
         let reply = output.replacing(/(\n*session_id: \S+)?\s*\]?\s*$/, with: "").trimmingCharacters(
             in: .whitespacesAndNewlines)
@@ -693,13 +596,15 @@ extension DockModel {
             return
         }
         let generation = sessionResumeGeneration
-        let pending = conversationBotActivities.filter {
+        let pending = liveConversationBotActivities.filter {
             $0.id.hasPrefix("bot-dispatch:") && $0.processID != nil && ($0.state == .working || $0.state == .queued)
         }
         // `agents.list` lists every running and recently finished background
         // process without needing a live session. A transport ID, not a
         // capability: a failed call just leaves the records as they were.
         guard !pending.isEmpty,
+            await sessionTranscriptCache.waitForBackgroundReadWindow(),
+            generation == sessionResumeGeneration,
             let result = try? await sessionRPCClient.request(HermesFeatureIDs.ID.agentsList.rawValue, params: [:]),
             let rows = result["processes"] as? [[String: Any]],
             generation == sessionResumeGeneration, !Task.isCancelled
@@ -722,7 +627,7 @@ extension DockModel {
         // Hidden card references stay `.queued` forever and are not Bot work;
         // polling them spawned a `kanban show` per reference every pass.
         let generation = sessionResumeGeneration
-        let pending = conversationBotActivities.filter {
+        let pending = liveConversationBotActivities.filter {
             $0.linkedCardID != nil && $0.isLive && !$0.isKanbanReference
         }
         for record in pending {
@@ -742,11 +647,12 @@ extension DockModel {
         }
     }
 
-    private var conversationBotActivities: [BotActivityRecord] {
+    var liveConversationBotActivities: [BotActivityRecord] {
         var seenSessions: Set<String> = []
         var seenRecords: Set<String> = []
         return botActivitySessionIDs.compactMap { $0 }.filter { seenSessions.insert($0).inserted }
-            .flatMap { botActivityBySessionID[$0] ?? [] }.filter { seenRecords.insert($0.id).inserted }
+            .flatMap { botActivityIndex.liveRecords(in: $0, rows: botActivityBySessionID[$0] ?? []) }
+            .filter { seenRecords.insert($0.id).inserted }
     }
 
     /// Reads what each working Bot DM is doing from the Bot's own session.
@@ -755,31 +661,53 @@ extension DockModel {
     /// shows nothing rather than another conversation's step.
     func refreshBotLiveSteps() async {
         let generation = sessionResumeGeneration
+        let connectionEpoch = botSelectionConnectionEpoch
         var steps: [String: String] = [:]
         for records in Dictionary(grouping: workingBotDispatches, by: \.botID).values {
+            guard generation == sessionResumeGeneration, connectionEpoch == botSelectionConnectionEpoch,
+                !Task.isCancelled
+            else { return }
             // Two DMs to one Bot at once cannot be told apart.
             guard records.count == 1, let record = records.first,
                 let profile = record.botID.addingPercentEncoding(withAllowedCharacters: .alphanumerics)
             else { continue }
             var sessionID = record.botChatSessionID
             if sessionID == nil,
-                let rows = try? await sessionRPCClient.fetchHTTP(
-                    "/api/sessions?limit=20&order=recent&profile=\(profile)")["sessions"] as? [[String: Any]]
+                let rows = try? await sessionTranscriptCache.readBotActivity(
+                    "/api/sessions?limit=20&order=recent&profile=\(profile)",
+                    client: sessionRPCClient, project: Self.botSessionCandidates)["sessions"] as? [[String: Any]]
             {
                 sessionID = Self.liveBotSessionID(in: rows, dispatchedAt: record.createdAt)
             }
             guard let sessionID,
                 let path = TranscriptHistoryPaging.pagePath(
                     sessionID: sessionID, profileID: record.botID, limit: 6, offset: 0),
-                let rows = try? await sessionRPCClient.fetchHTTP(path)["messages"] as? [[String: Any]],
-                let step = Self.latestBotStep(in: rows)
+                let result = try? await sessionTranscriptCache.readBotActivity(
+                    path + "&inline_images=false", client: sessionRPCClient, project: Self.botStep),
+                let step = result["step"] as? String
             else { continue }
             steps[record.id] = step
         }
-        guard generation == sessionResumeGeneration, !Task.isCancelled else { return }
+        guard generation == sessionResumeGeneration, connectionEpoch == botSelectionConnectionEpoch,
+            !Task.isCancelled
+        else { return }
+        let active = Dictionary(grouping: workingBotDispatches, by: \.botID).values
+        let unambiguousIDs = Set(active.compactMap { $0.count == 1 ? $0.first?.id : nil })
+        steps = steps.filter { unambiguousIDs.contains($0.key) }
         // A mention may advance or finish while a DM's history read is awaiting Hermes.
         steps.merge(botLiveSteps.filter { inFlightBotActivities[$0.key] != nil }) { _, live in live }
         if steps != botLiveSteps { botLiveSteps = steps }
+    }
+
+    private static func botSessionCandidates(_ result: [String: Any]) -> [String: Any] {
+        let fields: Set<String> = ["id", "ended_at", "started_at"]
+        guard let rows = result["sessions"] as? [[String: Any]] else { return [:] }
+        return ["sessions": rows.map { $0.filter { fields.contains($0.key) } }]
+    }
+
+    private static func botStep(_ result: [String: Any]) -> [String: Any] {
+        guard let rows = result["messages"] as? [[String: Any]], let step = latestBotStep(in: rows) else { return [:] }
+        return ["step": step]
     }
 
     /// The one open session a Bot started after the DM was sent, if exactly one.
@@ -812,7 +740,7 @@ extension DockModel {
         // would leave a DM working forever; past 3h it is treated as stale,
         // matching `restoreBotDispatches`.
         let cutoff = Date().addingTimeInterval(-3 * 3600)
-        return botActivityBySessionID[id, default: []].filter {
+        return botActivityIndex.liveRecords(in: id, rows: botActivityBySessionID[id] ?? []).filter {
             $0.id.hasPrefix("bot-dispatch:") && ($0.state == .working || $0.state == .queued) && $0.createdAt > cutoff
         }
     }
@@ -823,23 +751,23 @@ extension DockModel {
         // ponytail: a relay Hermes accepted without naming the Bot's session
         // can never be followed, so it stops reading as working after 10 min.
         let cutoff = Date().addingTimeInterval(-600)
-        return botActivityBySessionID[id, default: []].filter {
-            inFlightBotActivities[$0.id] != nil && $0.isLive && ($0.state != .queued || $0.createdAt > cutoff)
+        return botActivityIndex.liveRecords(in: id, rows: botActivityBySessionID[id] ?? []).filter {
+            inFlightBotActivities[$0.id] != nil && ($0.state != .queued || $0.createdAt > cutoff)
         }
     }
 
     /// This session's Bot DMs, keyed by the tool call that sent each one.
-    var botDispatchesByToolCallID: [String: BotActivityRecord] {
-        guard let id = sessionStorageID ?? sessionID else { return [:] }
-        let prefix = "bot-dispatch:"
+    func botDispatches(for callIDs: Set<String>) -> [String: BotActivityRecord] {
+        guard let id = sessionStorageID ?? sessionID, let records = botActivityBySessionID[id] else { return [:] }
         return Dictionary(
-            botActivityBySessionID[id, default: []].compactMap {
-                $0.id.hasPrefix(prefix) ? (String($0.id.dropFirst(prefix.count)), $0) : nil
-            }, uniquingKeysWith: { first, _ in first })
+            uniqueKeysWithValues: callIDs.compactMap { callID in
+                botActivityIndex.location(for: "bot-dispatch:" + callID, in: id)
+                    .map { (callID, records[$0.index]) }
+            })
     }
 
     func insertBotActivity(_ record: BotActivityRecord) {
-        botActivityBySessionID[record.originSessionID, default: []].append(record)
+        appendBotActivityRecord(record)
         botActivityRevision &+= 1
         enqueueBotActivityPersistence(for: record.originSessionID)
     }
@@ -848,37 +776,25 @@ extension DockModel {
         id: String, state: BotActivityState, result: String? = nil, botChatSessionID: String? = nil,
         origin: ProfileScopedID? = nil
     ) {
-        for originSessionID in botActivityBySessionID.keys {
-            guard origin == nil || origin?.resourceID == originSessionID,
-                let index = botActivityBySessionID[originSessionID]?.firstIndex(where: {
-                    $0.id == id && (origin == nil || $0.originProfileID == origin?.profileID)
-                })
-            else {
-                continue
-            }
-            var record = botActivityBySessionID[originSessionID]![index]
-            if record.state == .completed || record.state == .failed || record.state == .canceled {
-                // The registry check can finish a DM before its notice lands;
-                // the late notice still brings the reply and Bot session.
-                guard record.result == nil || record.botChatSessionID == nil, result != nil || botChatSessionID != nil
-                else { return }
-                record.result = record.result ?? result
-                record.botChatSessionID = record.botChatSessionID ?? botChatSessionID
-                botActivityBySessionID[originSessionID]![index] = record
-                botActivityRevision &+= 1
-                enqueueBotActivityPersistence(for: originSessionID)
-                return
-            }
+        guard let location = botActivityIndex.location(for: id, origin: origin) else { return }
+        let originSessionID = location.sessionID
+        var record = botActivityBySessionID[originSessionID]![location.index]
+        if !record.isLive {
+            // The registry can finish a DM before its reply and session ID arrive.
+            guard record.result == nil || record.botChatSessionID == nil, result != nil || botChatSessionID != nil
+            else { return }
+            record.result = record.result ?? result
+            record.botChatSessionID = record.botChatSessionID ?? botChatSessionID
+        } else {
             record.state = state
             record.updatedAt = Date()
             if result != nil { record.result = result }
             if botChatSessionID != nil { record.botChatSessionID = botChatSessionID }
-            botActivityBySessionID[originSessionID]![index] = record
             if !record.isLive { botLiveSteps.removeValue(forKey: id) }
-            botActivityRevision &+= 1
-            enqueueBotActivityPersistence(for: originSessionID)
-            return
         }
+        replaceBotActivityRecord(record, at: location)
+        botActivityRevision &+= 1
+        enqueueBotActivityPersistence(for: originSessionID)
     }
 
     static func botMentionActivityTitle(type: String, payload: [String: Any]) -> String? {
@@ -948,7 +864,7 @@ extension DockModel {
     func setInFlightBotActivityWaiting(for eventSessionID: String?, requestID: String? = nil) {
         guard let eventSessionID else { return }
         for activity in inFlightBotActivities.values where activity.botChatSessionID == eventSessionID {
-            inFlightBotActivities[activity.activityID]?.clarificationRequestID = requestID
+            activity.clarificationRequestID = requestID
             updateBotActivity(id: activity.activityID, state: .waiting)
         }
     }

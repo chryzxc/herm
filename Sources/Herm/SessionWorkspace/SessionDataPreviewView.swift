@@ -18,7 +18,7 @@ struct SessionDataPreviewView: View {
             if case .message(let message) = content {
                 SessionMessageTabView(message: message, model: model)
             } else if case .file(let url) = content {
-                if !model.sharesMacWorkspace {
+                if url.isFileURL && !model.sharesMacWorkspace {
                     GatewayFilePreviewView(
                         client: model.controlRPCClient, path: url.path, profileID: model.sessionProfileID
                     )
@@ -58,7 +58,7 @@ struct SessionDataPreviewView: View {
 
     @ViewBuilder private var previewContent: some View {
         switch content {
-        case .message, .file, .pullRequest, .botSettings: EmptyView()
+        case .message, .file, .pullRequest, .botSettings, .subagents: EmptyView()
         case .bot(let captured):
             let bot = botMode.botsByID[captured.id] ?? captured
             header(bot.name, subtitle: bot.title ?? "Bot profile", icon: .robot, bot: bot)

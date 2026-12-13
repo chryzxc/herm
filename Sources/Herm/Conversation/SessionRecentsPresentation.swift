@@ -6,7 +6,7 @@ enum SessionRecentsType: Hashable {
     var rowName: String { self == .conversations ? "conversations" : "automations" }
 
     func matching(_ sessions: [HermesSession]) -> [HermesSession] {
-        sessions.filter { $0.isAutomationSession == (self == .automation) }
+        sessions.filter { $0.appearsInSessionList && $0.isAutomationSession == (self == .automation) }
     }
 }
 
@@ -17,7 +17,7 @@ struct SessionRecentsPresentation: Equatable, Sendable {
     init(_ sessions: [HermesSession]) {
         var conversations: [HermesSession] = []
         var automations: [HermesSession] = []
-        for session in sessions {
+        for session in sessions where session.appearsInSessionList {
             if session.isAutomationSession {
                 automations.append(session)
             } else {
@@ -70,6 +70,15 @@ struct GatewaySidebarSession: Identifiable {
 }
 
 extension HermesSession {
+    var appearsInSessionList: Bool { Self.appearsInSessionList(source: source) }
+
+    static func appearsInSessionList(source: String?) -> Bool {
+        switch source?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "tool", "oneshot", "subagent", "bot_room", "kanban": false
+        default: true
+        }
+    }
+
     var isKanbanWorkerSession: Bool {
         source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "kanban"
     }
