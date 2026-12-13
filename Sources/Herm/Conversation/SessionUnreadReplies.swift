@@ -1,4 +1,3 @@
-import Combine
 import CryptoKit
 import SwiftUI
 
@@ -36,6 +35,7 @@ final class SessionUnreadReplies {
         let projection: Projection
         let tail: Tail?
         let updatedAt: Date?
+        let messageCount: Int
         let expiresAt: Date
         /// When the projection was last built from a full read.
         let readAt: Date
@@ -47,21 +47,22 @@ final class SessionUnreadReplies {
         let failureOffset: Int?
     }
     private enum HistoryError: Error { case unreadBoundaryUnavailable }
-    /// Badges re-ask every 15 seconds and running sessions bump `updatedAt`
-    /// constantly, so an expired or outdated entry is first revalidated with a
-    /// one-row probe instead of re-reading and re-parsing the whole history.
+    /// An expired or outdated entry is first revalidated with a one-row probe
+    /// instead of re-reading and re-parsing the whole history.
     private static let freshFor: TimeInterval = 10
+    static let badgeRetryInterval: Duration = .seconds(15)
     /// The probe only sees the newest row. Hermes can still rewrite older rows
     /// in place (transcript repair, pruning), so a projection is periodically rebuilt.
     private static let maximumReuse: TimeInterval = 300
     private var cached: [Key: Entry] = [:]
     private var botCountEntries: [Key: Entry] = [:]
     private var botCountGeneration = 0
-    /// In-flight reads also key on the caller's `updatedAt`, so a caller holding
-    /// a newer session snapshot never joins a read started for an older one.
+    /// In-flight reads also key on the caller's history metadata so a newer
+    /// session snapshot never joins a read started for an older one.
     private struct PendingKey: Hashable {
         let key: Key
         let updatedAt: Date?
+        let messageCount: Int
     }
     private struct PendingRead {
         let id: UUID
@@ -71,8 +72,6 @@ final class SessionUnreadReplies {
     private var pending: [PendingKey: PendingRead] = [:]
     private var unprovenUntil: [PendingKey: Date] = [:]
     private let backgroundReads = SessionBackgroundReadQueue(limit: 3)
-    lazy var refreshTick = Timer.publish(every: 15, tolerance: 2, on: .main, in: .common)
-        .autoconnect().eraseToAnyPublisher()
 
     private let now: () -> Date
 
@@ -115,6 +114,7 @@ final class SessionUnreadReplies {
                 let previous = botCountEntries[key] ?? cached[key]
                 let entry: Entry
                 if let previous, previous.updatedAt == session.lastUpdatedAt,
+                    previous.messageCount == session.messageCount,
                     now().timeIntervalSince(previous.readAt) < Self.maximumReuse
                 {
                     entry = previous
@@ -174,10 +174,43 @@ final class SessionUnreadReplies {
     {
         let key = Key(
             identity: ProfileScopedID(profileID: profileID, resourceID: session.id), seenAt: seenAt, cutoff: cutoff)
+        return try await refreshEntry(session: session, key: key).projection
+    }
+
+    func projectBadge(session: HermesSession, profileID: String?, after seenAt: Date) async throws
+        -> (projection: Projection, refreshAfter: Duration)
+    {
+        try Task.checkCancellation()
+        let key = Key(
+            identity: ProfileScopedID(profileID: profileID, resourceID: session.id), seenAt: seenAt, cutoff: nil)
+        if let entry = cached[key] ?? botCountEntries[key],
+            let delay = idleBadgeDelay(entry, session: session, key: key)
+        {
+            return (entry.projection, delay)
+        }
+        let entry = try await refreshEntry(session: session, key: key)
+        return (entry.projection, idleBadgeDelay(entry, session: session, key: key) ?? Self.badgeRetryInterval)
+    }
+
+    private func idleBadgeDelay(_ entry: Entry, session: HermesSession, key: Key) -> Duration? {
+        guard !session.isWorking, !session.hasUnreadUpdate, let updatedAt = session.updatedAt,
+            entry.updatedAt == updatedAt, entry.messageCount == session.messageCount, updatedAt <= key.seenAt,
+            entry.projection.count == 0, !entry.projection.hasUnseenFailedTurn, entry.failureOffset == nil
+        else { return nil }
+        // Spread idle checks across the sidebar and keep the full-history
+        // backstop for repairs that do not change the session metadata or tail.
+        let interval = 60 + UInt(bitPattern: key.identity.hashValue) % 60
+        let nextProbe = entry.expiresAt.addingTimeInterval(Double(interval) - Self.freshFor)
+        let backstop = max(entry.expiresAt, entry.readAt.addingTimeInterval(Self.maximumReuse))
+        let remaining = min(nextProbe, backstop).timeIntervalSince(now())
+        return remaining > 0 ? .seconds(remaining) : nil
+    }
+
+    private func refreshEntry(session: HermesSession, key: Key) async throws -> Entry {
         let entry = try await resolve(session: session, key: key, previous: cached[key] ?? botCountEntries[key])
         if cached[key] == nil, cached.count >= 256, let expired = cached.keys.first { cached[expired] = nil }
         cached[key] = entry
-        return entry.projection
+        return entry
     }
 
     private func resolve(
@@ -186,12 +219,13 @@ final class SessionUnreadReplies {
         try Task.checkCancellation()
         let updatedAt = session.lastUpdatedAt
         let currentTime = now()
-        if let entry, entry.updatedAt == updatedAt, entry.expiresAt > currentTime,
+        if let entry, entry.updatedAt == updatedAt, entry.messageCount == session.messageCount,
+            entry.expiresAt > currentTime,
             advancesFailureSearch || currentTime.timeIntervalSince(entry.readAt) < Self.maximumReuse
         {
             return entry
         }
-        let pendingKey = PendingKey(key: key, updatedAt: updatedAt)
+        let pendingKey = PendingKey(key: key, updatedAt: updatedAt, messageCount: session.messageCount)
         if unprovenUntil[pendingKey].map({ $0 > now() }) == true { throw HistoryError.unreadBoundaryUnavailable }
         let consumer = UUID()
         let task: Task<Entry, Error>
@@ -246,7 +280,7 @@ final class SessionUnreadReplies {
     ) async throws -> Entry {
         let profile = key.identity.profileID
         let updatedAt = session.lastUpdatedAt
-        if let entry, let tail = entry.tail,
+        if let entry, entry.messageCount == session.messageCount, let tail = entry.tail,
             (advancesFailureSearch && entry.failureOffset != nil)
                 || now().timeIntervalSince(entry.readAt) < Self.maximumReuse,
             try await newestRow(session: session, profileID: profile) == tail
@@ -266,13 +300,13 @@ final class SessionUnreadReplies {
             }
             try Task.checkCancellation()
             return Entry(
-                projection: projection, tail: tail, updatedAt: updatedAt,
+                projection: projection, tail: tail, updatedAt: updatedAt, messageCount: session.messageCount,
                 expiresAt: now().addingTimeInterval(Self.freshFor), readAt: entry.readAt, failureOffset: failureOffset)
         }
         let read = try await read(session: session, profileID: profile, after: key.seenAt, through: key.cutoff)
         let readAt = now()
         return Entry(
-            projection: read.projection, tail: read.tail, updatedAt: updatedAt,
+            projection: read.projection, tail: read.tail, updatedAt: updatedAt, messageCount: session.messageCount,
             expiresAt: readAt.addingTimeInterval(Self.freshFor), readAt: readAt, failureOffset: read.failureOffset)
     }
 
@@ -455,8 +489,12 @@ struct SessionUnreadReplyBadge: View {
     private struct Read: Hashable {
         let identity: ProfileScopedID
         let updatedAt: Date?
+        let fallbackStartedAt: Date?
+        let messageCount: Int
         let seenAt: Date?
         let baselined: Bool
+        let isWorking: Bool
+        let hasUnreadUpdate: Bool
     }
 
     var body: some View {
@@ -464,9 +502,11 @@ struct SessionUnreadReplyBadge: View {
         let profileID = session.profileID ?? replies?.profileID
         let read = Read(
             identity: ProfileScopedID(profileID: profileID, resourceID: session.id),
-            updatedAt: session.lastUpdatedAt,
+            updatedAt: session.updatedAt, fallbackStartedAt: session.updatedAt == nil ? session.startedAt : nil,
+            messageCount: session.messageCount,
             seenAt: seenStore.seenAt(profileID: profileID, sessionID: session.id),
-            baselined: seenStore.isBaselined(profileID: profileID))
+            baselined: seenStore.isBaselined(profileID: profileID), isWorking: session.isWorking,
+            hasUnreadUpdate: session.hasUnreadUpdate)
         let showsFailure = !session.isWorking && (hasKnownFailure || loadedFailure)
         HStack(spacing: 4) {
             if showsFailure {
@@ -489,26 +529,26 @@ struct SessionUnreadReplyBadge: View {
             }
             lastRead = read
             guard let replies, read.seenAt != nil || read.baselined else { return }
-            await refreshBadge(read, from: replies.replies)
-            for await _ in replies.replies.refreshTick.values {
-                guard !Task.isCancelled else { return }
-                await refreshBadge(read, from: replies.replies)
+            while !Task.isCancelled {
+                let delay = await refreshBadge(read, from: replies.replies)
+                do { try await Task.sleep(for: delay) } catch { return }
             }
         }
     }
 
-    private func refreshBadge(_ read: Read, from replies: SessionUnreadReplies) async {
+    private func refreshBadge(_ read: Read, from replies: SessionUnreadReplies) async -> Duration {
         do {
-            let projection = try await replies.project(
+            let badge = try await replies.projectBadge(
                 session: session, profileID: read.identity.profileID, after: read.seenAt ?? .distantPast)
             try Task.checkCancellation()
-            let next = CountState.loaded(projection)
+            let next = CountState.loaded(badge.projection)
             if result != next { result = next }
+            return badge.refreshAfter
         } catch is CancellationError {
-            return
         } catch {
             if !Task.isCancelled && result != .unavailable { result = .unavailable }
         }
+        return SessionUnreadReplies.badgeRetryInterval
     }
 
     @ViewBuilder

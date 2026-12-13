@@ -5125,6 +5125,8 @@ to use the global cool-navy Herm tokens and does not inherit sidebar brand
 concept colors.
 The initial Explorer scan stops descending once its row budget is met, but always
 lists direct root entries. Expanding a folder loads its children on demand.
+Restoring previously expanded folders reuses complete listings from the initial
+scan and fetches missing listings with bounded concurrency.
 Disclosure visits open branches, and typing a new search cancels the previous one. Git
 badges reuse the same ancestor status index until the working-tree snapshot changes.
 
@@ -5277,7 +5279,8 @@ events, and main-agent tool activity.
   for another. Clear, interrupt, and restart are in the options menu immediately
   after Previews. Its grid resizes with the panel; failed and closed shells offer recovery.
   Local and gateway terminals share an output queue that keeps byte order and
-  yields between small batches. Covered terminals update their canvas when shown again.
+  yields between small slices. Each local PTY queues one slice at a time so
+  another shell can make progress during a burst. Covered terminals update their canvas when shown again.
   PTY input is queued in order and written in bounded, nonblocking chunks.
   Interrupt discards a blocked paste and signals the foreground job. Verification
   waits for a complete exit receipt before reporting a result.
@@ -6514,7 +6517,9 @@ a guessed number. Read sessions show no completion marker.
 
 The sidebar counts Hermes history after the existing profile/session seen timestamp.
 Marking a conversation as seen updates its visible badge immediately and writes
-the local timestamps in the background.
+the local timestamps in the background. Verified read, idle sessions stagger
+their history checks while changes to session activity or the seen timestamp
+trigger a refresh. Incomplete failure scans continue at their regular cadence.
 The floating latest-message control counts replies arriving while away from the tail.
 Both use `ConversationUnreadMessagePolicy`: only nonempty AI replies (including
 image replies) count, excluding user prompts, steering, tool/activity-only rows,
