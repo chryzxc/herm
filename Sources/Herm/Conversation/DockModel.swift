@@ -601,6 +601,10 @@ final class DockModel: ObservableObject {
     @Published var defaultBotName: String?
 
     let gateway: HermesGateway?
+    private let gatewayConnectionIdentity = CurrentValueSubject<UUID?, Never>(nil)
+    var gatewayConnectionUpdates: AnyPublisher<UUID?, Never> {
+        gatewayConnectionIdentity.eraseToAnyPublisher()
+    }
     let secondaryGatewaySettings: GatewayConnectionSettings?
     let sidebarSessionSeenStore: SidebarSessionSeenStore
     var gatewaySettings: GatewayConnectionSettings {
@@ -1094,6 +1098,8 @@ final class DockModel: ObservableObject {
             guard let self, let gateway else { return }
             let wasConnected = isHermesConnected
             let issue = connected ? nil : gateway.lastFailure
+            let identity = connected ? gateway.connectionIdentity : nil
+            if gatewayConnectionIdentity.value != identity { gatewayConnectionIdentity.send(identity) }
             if isHermesConnected != connected { isHermesConnected = connected }
             if hermesConnectionIssue != issue { hermesConnectionIssue = issue }
             DebugLog.write("model: Hermes connection \(connected ? "online" : "offline")")
