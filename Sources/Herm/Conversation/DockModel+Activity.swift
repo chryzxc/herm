@@ -560,6 +560,7 @@ extension DockModel {
             HermesAppRuntime.supportsUserNotifications
         else { return }
         let content = UNMutableNotificationContent()
+        content.filterCriteria = ControlTowerNotificationPolicy.focusCriteria(for: notice)
         content.title = notice.kind.title
         content.categoryIdentifier = HermNotificationAction.activityCategory
         content.body = String(body.prefix(240))
@@ -604,6 +605,7 @@ extension DockModel {
                 kind, popoverVisible: isPopoverVisible, appActive: NSApp?.isActive ?? false)
         else { return }
         let content = UNMutableNotificationContent()
+        content.filterCriteria = ControlTowerNotificationPolicy.focusCriteria(for: notice)
         content.title = title
         content.body = String(body.prefix(240))
         content.sound = HermNotificationPreferences.sound(defaults: notificationDefaults)

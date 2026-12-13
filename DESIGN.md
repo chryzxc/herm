@@ -1460,6 +1460,10 @@ Older sections are migrated to the template when they are next changed.
 
 ### Side activity notch
 
+The macOS Focus notification filter uses notification metadata to identify
+approvals, failures, and routine notices. The filter affects system delivery.
+Pending approvals and routine activity stay accessible in Herm.
+
 The notch is visible during startup while Herm reads local workspace preferences
 and activity archives. Clicks and shortcut requests can open the workspace as soon
 as those reads finish. The normal notch preview becomes available at that point.

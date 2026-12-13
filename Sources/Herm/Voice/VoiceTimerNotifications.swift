@@ -50,6 +50,7 @@ final class VoiceTimerNotifications {
             let body = String(timer.name.prefix(240))
             if pending.contains(where: { $0.identifier == identifier && $0.content.body == body }) { continue }
             let content = UNMutableNotificationContent()
+            content.filterCriteria = ControlTowerNotificationPolicy.ordinaryFocusCriteria
             content.title = "Reminder"
             content.body = body
             content.sound = HermNotificationPreferences.sound(defaults: .standard)
