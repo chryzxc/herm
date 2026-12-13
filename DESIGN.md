@@ -4362,6 +4362,8 @@ plan files and locally scoped checkpoint or process controls.
 Stored transcript images retain their place above the message while a thumbnail
 loads. Open image preview fetches a larger representation on demand. A missing
 source stays in the same attachment slot and is labeled unavailable.
+Standalone HTML MEDIA deliveries retain the complete local path, including spaces;
+missing local files remain unavailable.
 
 Local image attachments open the same session inspector file tab from the image
 and its Open action. The image viewer offers keyboard-accessible zoom controls
@@ -5353,6 +5355,9 @@ events, and main-agent tool activity.
 #### Session and runtime controls
 
 - Control actions call named Hermes RPCs and use Hermes responses as truth.
+- Manual compaction targets the current conversation and profile, including bot
+  main chats; distinguish confirmed compression, no change, refusal and an
+  unconfirmed completion.
 - Rename and in-turn steering are direct actions; branch, compress, undo,
   global delegation pause, agent interrupt, and process stop require
   confirmation.

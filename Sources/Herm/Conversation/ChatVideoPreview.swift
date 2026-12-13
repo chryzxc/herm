@@ -10,8 +10,7 @@ struct ChatVideoPreview: View {
     @State private var poster: CGImage?
 
     nonisolated static func supports(_ url: URL) -> Bool {
-        guard url.isFileURL || ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return false }
-        return ["mp4", "m4v", "mov", "webm", "mkv", "avi"].contains(url.pathExtension.lowercased())
+        ArtifactService.isVideo(url)
     }
 
     nonisolated static func poster(at url: URL) async -> CGImage? {
