@@ -150,7 +150,8 @@ struct ComposerQueueOrderingTests {
         let sibling = QueuedPrompt(
             sessionID: "composer-order", text: "Sibling message", images: [], profileID: "sibling")
         conversation.queuedPrompts.append(sibling)
-        conversation.holdQueuedPromptsForExternalNavigation(sessionID: "composer-order", profileID: "default")
+        conversation.holdQueuedPromptsForExternalNavigation(
+            sessionID: "composer-order", profileID: conversation.sessionProfileID ?? conversation.profileScopeID)
         #expect(conversation.queuedPrompts.map(\.requiresExplicitSend) == [true, false])
         conversation.queuedPrompts.removeLast()
         complete(conversation)
