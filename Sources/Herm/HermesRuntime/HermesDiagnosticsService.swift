@@ -68,7 +68,7 @@ final class HermesDiagnosticsService {
 
     nonisolated private static func scrubSecrets(in line: String) -> String {
         var scrubbed = replace(
-            in: line, pattern: #"\bbearer\s+[^\s"',;}]+"#, options: [.caseInsensitive], template: "Bearer ••••")
+            in: line, pattern: #"\bbearer\s+(?![:=])[^\s"',;}]+"#, options: [.caseInsensitive], template: "Bearer ••••")
         let credential = #"token|password|passwd|secret|api[_-]?key|auth[_-]?token|access[_-]?key|bearer"#
         let value = #""[^"]*"|'[^']*'|\S+"#
         scrubbed = replace(

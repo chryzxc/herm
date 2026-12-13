@@ -66,6 +66,12 @@ struct HermesDiagnosticsServiceTests {
         #expect(summary.contains("password: ••••"))
     }
 
+    @Test(arguments: ["bearer = opaque-assignment", "bearer : opaque-assignment", "bearer=opaque-assignment"])
+    func safeSummaryMasksBearerAssignments(line: String) {
+        let summary = HermesDiagnosticsService.safeSummary(line)
+        #expect(summary == "bearer: ••••")
+    }
+
     @Test func safeSummaryMasksKnownProviderTokenPrefixes() {
         let summary = HermesDiagnosticsService.safeSummary(
             """
