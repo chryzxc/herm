@@ -3,7 +3,7 @@ import SwiftUI
 
 extension DockPopover {
     func handleDeepLink(_ request: DockPanelPresentation.DeepLinkRequest) {
-        guard (NSApp.delegate as? HermDelegate)?.deepLinkVisit == request.visit else { return }
+        guard HermDelegate.current?.deepLinkVisit == request.visit else { return }
         switch request.result {
         case .ignored:
             return
@@ -11,7 +11,7 @@ extension DockPopover {
             DockActionErrorCenter.shared.report("Invalid link", message: "This Herm link is invalid or incomplete.")
         case .route(.approvals):
             leaveIntegrations {
-                guard (NSApp.delegate as? HermDelegate)?.deepLinkVisit == request.visit else { return }
+                guard HermDelegate.current?.deepLinkVisit == request.visit else { return }
                 gatewayPageSelection = nil
                 sessionNavNavigation.clearSelection()
                 panelPresentation.deepLinkAttentionVisit = request.visit
@@ -33,7 +33,7 @@ extension DockPopover {
         let client = ObjectIdentifier(workspaceModel.controlRPCClient)
         let generation = workspaceModel.sessionResumeGeneration
         let isCurrentRequest = {
-            (NSApp.delegate as? HermDelegate)?.deepLinkVisit == visit
+            HermDelegate.current?.deepLinkVisit == visit
                 && controlCenter.isCurrentClient(client, bindingGeneration: binding)
                 && workspaceModel.profileScopeID == profile && controlCenter.projectProfileID == projectProfile
                 && workspaceModel.isPopoverVisible
@@ -92,23 +92,24 @@ extension DockPopover {
         let binding = controlCenter.clientBindingGeneration
         let profile = workspaceModel.profileScopeID
         let client = ObjectIdentifier(workspaceModel.controlRPCClient)
+        let navigationRevision = sessionNavNavigation.selection.revision
+        let current = {
+            HermDelegate.current?.deepLinkVisit == visit
+                && controlCenter.isCurrentClient(client, bindingGeneration: binding)
+                && workspaceModel.profileScopeID == profile && !workspaceModel.profileScopeUnavailable
+                && workspaceModel.isPopoverVisible && sessionNavNavigation.selection.revision == navigationRevision
+        }
         do {
             guard let cli = controlCenter.cli else { throw HermesKanbanLinkInventory.Invalid() }
             let task = try await cli.kanbanLinkTask(id: id)
-            guard (NSApp.delegate as? HermDelegate)?.deepLinkVisit == visit,
-                controlCenter.isCurrentClient(client, bindingGeneration: binding),
-                workspaceModel.profileScopeID == profile
-            else { return }
+            guard current() else { return }
             guard let task else {
                 DockActionErrorCenter.shared.report(
                     "Task not found", message: "This task is not available in the current workspace.")
                 return
             }
             leaveIntegrations {
-                guard (NSApp.delegate as? HermDelegate)?.deepLinkVisit == visit,
-                    controlCenter.isCurrentClient(client, bindingGeneration: binding),
-                    workspaceModel.profileScopeID == profile
-                else { return }
+                guard current() else { return }
                 gatewayPageSelection = nil
                 groupedGatewayID = workspaceModel.gatewaySettings.id
                 sessionNavNavigation.selectGlobal(.kanban)
@@ -119,29 +120,28 @@ extension DockPopover {
                 controlCenter.revealKanbanTask(task)
             }
         } catch is HermesKanbanLinkInventory.Ambiguous {
-            guard (NSApp.delegate as? HermDelegate)?.deepLinkVisit == visit,
-                controlCenter.isCurrentClient(client, bindingGeneration: binding),
-                workspaceModel.profileScopeID == profile
-            else { return }
+            guard current() else { return }
             DockActionErrorCenter.shared.report("Task ambiguous", message: "More than one task has this ID.")
         } catch {
-            guard (NSApp.delegate as? HermDelegate)?.deepLinkVisit == visit,
-                controlCenter.isCurrentClient(client, bindingGeneration: binding),
-                workspaceModel.profileScopeID == profile
-            else { return }
+            guard current() else { return }
             DockActionErrorCenter.shared.report(
                 "Task unavailable", message: "Herm could not read this task. Try again.")
         }
     }
 
     private func openDeepLinkSession(_ id: String, visit: UUID) async {
+        guard workspaceModel.isHermesConnected else {
+            DockActionErrorCenter.shared.report(
+                "Chat unavailable", message: "Connect to Hermes before opening this link.")
+            return
+        }
         let navigationRevision = sessionNavNavigation.selection.revision
         let resumeGeneration = workspaceModel.sessionResumeGeneration
         let connection = workspaceModel.gateway?.connectionIdentity
         let client = workspaceModel.controlRPCClient
         let profile = workspaceModel.profileScopeID ?? "default"
         let current = {
-            (NSApp.delegate as? HermDelegate)?.deepLinkVisit == visit
+            HermDelegate.current?.deepLinkVisit == visit
                 && workspaceModel.isPopoverVisible
                 && sessionNavNavigation.selection.revision == navigationRevision
                 && workspaceModel.sessionResumeGeneration == resumeGeneration
