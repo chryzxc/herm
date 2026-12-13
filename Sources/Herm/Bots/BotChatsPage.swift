@@ -398,6 +398,7 @@ struct BotChatsPage: View, Equatable {
                         .dockFont(.body)
                         .foregroundStyle(style.metadataText)
                 }
+                .dockPadding(.horizontal, DockSpacing.group)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else {

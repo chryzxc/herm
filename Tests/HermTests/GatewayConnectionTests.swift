@@ -11,13 +11,15 @@ private final class SSHBridgeFixture: GatewaySSHConnecting {
     private let port: Int
     private let report: (String) -> Void
     private(set) var isRunning = false
+    private(set) var presentedReuseToken: String?
 
     init(port: Int, report: @escaping (String) -> Void) {
         self.port = port
         self.report = report
     }
 
-    func connect(_: GatewayConnectionSettings) async throws -> (URL, String) {
+    func connect(_: GatewayConnectionSettings, reuseToken: String) async throws -> (URL, String) {
+        presentedReuseToken = reuseToken
         isRunning = true
         report("open \(port)")
         return (URL(string: "http://127.0.0.1:\(port)")!, "fixture")
@@ -34,6 +36,52 @@ private final class SSHBridgeFixture: GatewaySSHConnecting {
 @MainActor
 struct GatewayConnectionTests {
     private enum LegacyLaunchIntercepted: Error { case attempted }
+
+    @Test(arguments: ["help", "discovery", "silent-discovery", "legacy-startup"])
+    func localConnectionPublishesRedactedCommandFailure(stage: String) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appendingPathComponent("hermes")
+        let script = """
+            #!/bin/sh
+            diagnostic() {
+                printf '%s\n' 'A previous update did not restart running gateways.' 'token=fixture' >&2
+            }
+            case "$*" in
+                'gateway --help')
+                    [ "$FAIL_STAGE" = discovery ] || diagnostic
+                    [ "$FAIL_STAGE" = help ] && exit 3
+                    exit 0 ;;
+                'config path') printf '%s\n' /scratch/profile/config.yaml; exit 0 ;;
+                'gateway attach --json --timeout 5')
+                    if [ "$FAIL_STAGE" = legacy-startup ]; then
+                        printf '%s\n' '{"state":"absent","reason_code":null,"endpoint":null}'
+                        exit 5
+                    fi
+                    printf '%s\n' '{"state":"inaccessible","reason_code":"fixture","endpoint":null}'
+                    [ "$FAIL_STAGE" = discovery ] && diagnostic ;;
+            esac
+            exit 3
+            """
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let cli = HermesLocalGatewayAttach.CLI(
+            executable: executable.path, environment: ["FAIL_STAGE": stage], profile: nil)
+        let gateway = HermesGateway(
+            connectionSettings: GatewayConnectionSettings(), localCLI: cli,
+            legacyLaunchInterceptor: { throw HermesGateway.GatewayError.backendUnavailable })
+        defer { gateway.close() }
+        var publishedIssue: String?
+        gateway.onConnectionChange = { [weak gateway] connected in
+            if !connected { publishedIssue = gateway?.lastFailure }
+        }
+        for _ in 0..<2 {
+            publishedIssue = nil
+            await #expect(throws: GatewayConnectionError.self) { try await gateway.connect() }
+            #expect(publishedIssue == "A previous update did not restart running gateways.  ·  token: ••••")
+        }
+    }
 
     @Test func localLegacyLaunchInterceptorWiring() async throws {
         let authority = try #require(HermesLocalGatewayAttach.ExpectedProfileAuthority("/scratch/default"))
@@ -787,6 +835,7 @@ struct GatewayConnectionTests {
             Issue.record("There is no tunnel to probe on first connect.")
             return false
         }
+        #expect(first.presentedReuseToken == "")
         try await gateway.prepareEndpoint(makeSSHBridge: make) { url, _ in
             #expect(url.port == 41001)
             return true
@@ -798,6 +847,7 @@ struct GatewayConnectionTests {
             throw URLError(.cannotConnectToHost)
         }
         #expect(lifecycle == ["open 41001", "detach 41001", "open 41002"])
+        #expect(second.presentedReuseToken == "fixture")
         try await gateway.prepareEndpoint(makeSSHBridge: make) { url, _ in
             #expect(url.port == 41002)
             return true

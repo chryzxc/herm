@@ -65,6 +65,21 @@ struct HermesGatewayLifecycleModelTests {
         #expect(service.error == nil)
     }
 
+    @Test("Status refresh shows the latest diagnostic and clears it after recovery")
+    @MainActor
+    func statusDiagnostic() async {
+        var result = HermesGatewayCommandResult(succeeded: false, diagnostic: "An update is pending.")
+        let service = HermesGatewayLifecycleModel(run: { _ in result })
+        await service.refresh()
+        #expect(service.detail.contains("An update is pending."))
+        result.diagnostic = "A gateway restart is pending."
+        await service.refresh()
+        #expect(service.detail.contains("A gateway restart is pending."))
+        result = .init(succeeded: true, output: Self.running)
+        await service.refresh()
+        #expect(service.error == nil)
+    }
+
     @Test("Manual processes and lost service ownership cannot launch a foreground restart")
     @MainActor
     func unmanaged() async {

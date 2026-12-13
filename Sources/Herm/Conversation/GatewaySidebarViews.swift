@@ -139,7 +139,7 @@ struct GatewaySidebarRows: View {
         case .gateway:
             Section {
                 if gateway.reachability != .connected {
-                    GatewayConnectionBanner(workspace: gateway)
+                    GatewaySidebarConnectionStatus(workspace: gateway)
                         .dockPadding(.horizontal, 12)
                 } else if isExpanded {
                     sessionRows(gateway.sidebarSessions, showEmpty: true)
@@ -317,7 +317,39 @@ struct GatewaySidebarRows: View {
     }
 }
 
-struct GatewayConnectionBanner: View {
+struct GatewayChatUnavailable: View {
+    let workspace: SecondaryGatewayWorkspace
+
+    var body: some View {
+        let state = workspace.reachability
+        let pending = state == .connecting || state == .reconnecting
+        DockEmptyState(
+            title: pending ? workspace.connectionStatusTitle : "Gateway unavailable",
+            detail: pending ? workspace.settings.name : "Herm can’t load chats from \(workspace.settings.name).",
+            icon: .plugs
+        ) {
+            Button("Reconnect", action: workspace.reconnect)
+                .buttonStyle(.dockPrimary)
+                .disabled(pending || workspace.isRefreshing)
+                .opacity(pending ? 0 : 1)
+                .accessibilityHidden(pending)
+                .accessibilityLabel("Reconnect \(workspace.settings.name)")
+                .help(workspace.issue ?? "Retry the gateway connection")
+                .overlay(alignment: .leading) {
+                    if pending {
+                        DockLoadingIndicator().controlSize(.small)
+                            .accessibilityHidden(true)
+                    }
+                }
+        }
+        .dockButtonSize(.compact)
+        .frame(maxWidth: 300, alignment: .leading)
+        .dockPadding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct GatewaySidebarConnectionStatus: View {
     let workspace: SecondaryGatewayWorkspace
     var showsName = false
 
@@ -338,8 +370,8 @@ struct GatewayConnectionBanner: View {
                     .frame(width: 14)
                     .accessibilityHidden(true)
                     Text(showsName ? "\(status) · \(workspace.settings.name)" : status)
-                        .dockFont(.body, weight: .medium)
-                        .foregroundStyle(Color.dockPrimaryText)
+                        .dockFont(.body)
+                        .foregroundStyle(Color.dockSecondaryText)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -355,9 +387,6 @@ struct GatewayConnectionBanner: View {
                         .accessibilityHidden(true)
                 }
             }
-            .dockPadding(.horizontal, DockSpacing.control)
-            .dockPadding(.vertical, 2)
-            .dockWell(.sunken)
             .dockPadding(.top, DockSpacing.control)
         }
     }

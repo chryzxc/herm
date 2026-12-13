@@ -6,6 +6,10 @@ import UniformTypeIdentifiers
 
 extension DockPopover {
     func observerLayerOne<V: View>(_ view: V) -> some View {
+        observeWorkspaceNotifications(observeWorkspaceLifecycle(view))
+    }
+
+    private func observeWorkspaceLifecycle<V: View>(_ view: V) -> some View {
         view
             .onReceive(model.objectWillChange) { _ in
                 conversationPerformance.recordModelPublication()
@@ -66,6 +70,10 @@ extension DockPopover {
                 // The agent started browsing: show its Browser tab (beside the orb in Talk).
                 if browsing, AgentBrowser.opensInHerm() { model.revealInspector(.browser) }
             }
+    }
+
+    private func observeWorkspaceNotifications<V: View>(_ view: V) -> some View {
+        view
             .onReceive(NotificationCenter.default.publisher(for: .hermOpenInBrowser)) { notification in
                 let browserTabID: UUID?
                 if let url = notification.object as? URL {
@@ -565,7 +573,7 @@ extension DockPopover {
             isHermesConnected: workspaceModel.isHermesConnected,
             hermesConnectionIssue: workspaceModel.hermesConnectionIssue,
             // A failure lands in `hermesConnectionIssue` through the gateway.
-            onReconnect: { try? await workspaceModel.controlRPCClient.connect() },
+            onReconnect: { try await workspaceModel.controlRPCClient.connect() },
             isDockedWindow: usesWindowChrome,
             onFullscreenToggle: toggleFullscreen,
             onOpenWindow: onOpenWindow
@@ -668,10 +676,8 @@ extension DockPopover {
         let owner = conversation.secondaryGatewaySettings.flatMap { gatewayWorkspaces.workspace($0.id) }
         guard conversation.secondaryGatewaySettings == nil || owner != nil else { return AnyView(EmptyView()) }
         if let owner, owner.reachability != .connected {
-            return AnyView(
-                GatewayConnectionBanner(workspace: owner)
-                    .dockPadding(.horizontal, DockSpacing.control)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
+            // The narrow layout shows either chat or inspector.
+            return isNarrowLayout ? AnyView(GatewayChatUnavailable(workspace: owner)) : AnyView(EmptyView())
         }
         return AnyView(
             sessionInspector(conversation: conversation, gateway: owner, panes: panes, usesWorkspaceFeatures: false)
@@ -944,6 +950,9 @@ extension DockPopover {
         let usesLaunchFeatures = host == nil && ownerID == nil
         let centersWelcome = isNarrowLayout || panes.panels.count < 2
         let conversation = conversation ?? (panel == nil ? host?.model ?? workspaceModel : nil)
+        let showsBotMainChatEmptyState =
+            (fullscreenSurface == .bots && !projectsChat && (panel?.usesWorkspaceConversation ?? true))
+            || conversation?.workspaceChatBot(in: (owner?.bots ?? botMode).botsByID) != nil
         let accessories = SessionPaneChatAccessories(
             supportsKeyboardSearch: active, centersWelcome: centersWelcome,
             messageSearch: active ? $isShowingMessageSearch : nil,
@@ -1020,6 +1029,7 @@ extension DockPopover {
                 .padding(.trailing, railWidth)
             }
         }
+        .environment(\.showsBotMainChatEmptyState, showsBotMainChatEmptyState)
     }
 
     private func workspaceChatCanvas<Content: View>(
@@ -1044,9 +1054,7 @@ extension DockPopover {
                 .environment(\.dockHostVisible, hostPresentation.isVisible && gatewayReady)
                 .overlay {
                     if let owner, !gatewayReady {
-                        GatewayConnectionBanner(workspace: owner, showsName: true)
-                            .frame(maxWidth: 360)
-                            .dockPadding(.horizontal, DockSpacing.control)
+                        GatewayChatUnavailable(workspace: owner)
                     }
                 }
                 .overlay(alignment: .trailing) {

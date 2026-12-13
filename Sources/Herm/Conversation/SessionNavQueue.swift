@@ -1135,7 +1135,8 @@ struct SessionNavQueue: View, Equatable {
         // Native sections keep headers visible without geometry tracking or eager row containers.
         return LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
             ForEach(scopedGateways.filter { $0.reachability != .connected }) { gateway in
-                GatewayConnectionBanner(workspace: gateway, showsName: showsGatewayBadges).dockPadding(.horizontal, 12)
+                GatewaySidebarConnectionStatus(workspace: gateway, showsName: showsGatewayBadges)
+                    .dockPadding(.horizontal, 12)
             }
             if !selectedGatewayIsReady {
                 // Keep the gateway selector and the status visible, without mounting stale sections.

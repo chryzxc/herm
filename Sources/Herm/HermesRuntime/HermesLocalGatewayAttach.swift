@@ -20,15 +20,18 @@ enum HermesLocalGatewayAttach {
             return Self(executable: executable, environment: environment, profile: profile)
         }
 
-        func capture(_ arguments: [String], input: Data = Data()) async throws -> HermesLocalProcessOutput {
+        func capture(_ arguments: [String], input: Data = Data(), capturesDiagnostic: Bool = false) async throws
+            -> HermesLocalProcessOutput
+        {
             try await HermesLocalProcess.captureInMemory(
                 executable, arguments: (profile.map { ["-p", $0] } ?? []) + arguments, timeout: 6,
-                environment: environment, input: input)
+                environment: environment, input: input, capturesDiagnostic: capturesDiagnostic)
         }
 
         func expectedAuthority() async throws -> ExpectedProfileAuthority {
-            let result = try await capture(["config", "path"])
+            let result = try await capture(["config", "path"], capturesDiagnostic: true)
             guard result.code == 0, var path = String(data: result.data, encoding: .utf8) else {
+                if let diagnostic = result.diagnostic { throw GatewayConnectionError.unavailable(diagnostic) }
                 throw HermesLocalProcessError.unavailable
             }
             if path.last == "\n" { path.removeLast() }

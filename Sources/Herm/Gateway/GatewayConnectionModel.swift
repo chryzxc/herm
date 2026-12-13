@@ -231,6 +231,7 @@ final class GatewayConnectionModel: ObservableObject {
             let gateway = HermesGateway(connectionSettings: probeSettings, sessionToken: token)
             defer { gateway.close() }
             try await gateway.testConnection()
+            if settings.mode == .ssh { return "The SSH test backend passed HTTP and WebSocket checks." }
             return "Gateway HTTP and WebSocket connections succeeded."
         }
     }

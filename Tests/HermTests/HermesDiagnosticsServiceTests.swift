@@ -52,6 +52,20 @@ struct HermesDiagnosticsServiceTests {
         #expect(summary.contains("api_key: ••••"))
     }
 
+    @Test func safeSummaryMasksBearerAndQuotedCredentials() {
+        let summary = HermesDiagnosticsService.safeSummary(
+            """
+            Authorization: Bearer opaque-test-value
+            {"token": "opaque JSON token"}
+            password='opaque password'
+            """)
+
+        #expect(!summary.contains("opaque"))
+        #expect(summary.contains("Authorization: Bearer ••••"))
+        #expect(summary.contains("token: ••••"))
+        #expect(summary.contains("password: ••••"))
+    }
+
     @Test func safeSummaryMasksKnownProviderTokenPrefixes() {
         let summary = HermesDiagnosticsService.safeSummary(
             """

@@ -41,9 +41,10 @@ struct HermesGatewaySettingsView: View {
             Text(service.detail)
                 .dockFont(.body)
                 .foregroundStyle(service.error == nil ? Color.dockSecondaryText : Color.dockWarning)
-                .lineLimit(3)
+                .lineLimit(service.error == nil ? 3 : nil)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
                 .help(service.detail)
         }
         .task {

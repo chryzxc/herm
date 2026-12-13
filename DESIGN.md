@@ -958,10 +958,10 @@ changing the active chat, open tabs or inspector. Show gateway badges in the
 combined list and omit them in a single-gateway filter. Compose asks for a
 destination in All gateways and uses the selected remote bot when scoped to one.
 Kanban worker transcripts are excluded from the Chats list, search, and unread inventory.
-Refresh stays with the section actions. The inline notice and connection popover
-offer Reconnect when a gateway is unavailable. Connecting and reconnecting show
-progress in that same notice. Replace an unavailable gateway's rows with the
-notice until its first or recovery refresh finishes. In All gateways, keep
+Refresh stays with the section actions. The sidebar status row and connection
+popover offer Reconnect when a gateway is unavailable. Connecting and reconnecting
+show progress in the same row. Replace an unavailable gateway's rows with this status
+until its first or recovery refresh finishes. In All gateways, keep
 other gateways' rows and counts visible.
 Keep Unread, Needs you, Running and Archived in the existing section order.
 They follow the selected gateway filter. Needs you shows open approvals and questions
@@ -1607,7 +1607,8 @@ has three parts:
 - A 40pt tab row with a Tasks / Quota segmented pill (selected segment on
   `surface`, track on `surface4`), and a trailing fixed slot led by a 28pt mic icon
   button and an ear toggle. The top island places the tabs and mic left of the camera
-  housing, and the ear and tab actions on the right. Both groups fit within equally
+  housing, and the ear and tab actions on the right. The toolbar follows the preview's
+  side gutters and adds a 4pt top inset beside the housing. Both groups fit within equally
   wide spaces. A wide camera housing moves the full row below it when either group needs more room.
   Voice is an action, not a tab: the mic (or ⌥⇧ Space) starts
   it and the notch voice stage replaces the panel. Minimizing voice keeps the call running
@@ -2391,17 +2392,24 @@ additional gateways, with a separate status for each.
 The main Local gateway shows its installed version; other gateways show their
 running version, or Version unavailable when it cannot be read or disconnected.
 Version availability does not change connection status. A gateway with an
-unavailable connection shows a Reconnect action in the popover and a compact
-inline notice inside its Chats section. The notice leaves an 8pt gap above it
-and uses a 24pt icon-only Reconnect action on the same row as the status. During
-a retry the status shows progress in place. The notice exposes diagnostics on
+unavailable connection shows a Reconnect action in the popover and a compact,
+unboxed status row inside its Chats section. The row leaves an 8pt gap above it
+and uses a 24pt icon-only Reconnect action beside the status. During
+a retry the status shows progress in place. The row exposes diagnostics on
 hover and to VoiceOver. Both actions retry only that gateway
 without replacing the workspace or dropping saved rows. The rail dot changes
 to warning when another gateway needs attention. Local messaging-service
 controls remain separate and appear only when a local gateway is enabled.
-An open chat on that gateway in the Chats workspace shows its connection state in the conversation
-area instead of the cached transcript. Preserve the tab, draft, and reading
-position while the gateway reconnects.
+The main gateway status reports a failed manual reconnect alongside the latest
+available diagnostic. Gateway diagnostics wrap at the popover width and can be
+selected and copied. If a local connection fails without a specific error, show
+the Hermes CLI diagnostic from that connection attempt when available.
+An open chat on that gateway shows a centered recovery state in the conversation
+area. It names the gateway and offers a primary Reconnect button. Connecting and
+reconnecting show progress in the action slot. The desktop inspector leaves its
+pane quiet. When the narrow layout shows the inspector in place of chat, it shows
+the same recovery state. Preserve the tab, draft, and reading position while the
+gateway reconnects.
 
 Working and unread activity follows each session through selection, pinned rows,
 and project summaries; the notch uses the same session activity state.
@@ -2447,6 +2455,8 @@ The bottom connection indicator opens a quick-action popover in every connection
 state. Show Herm's backend connection separately from the local default-profile
 messaging gateway. Reuse General's gateway status, refresh, confirmed restart,
 pending, and unavailable states; offer Reconnect when the backend is offline.
+Show the latest redacted diagnostic under its gateway status. Diagnostic text
+wraps across the popover and can be selected and copied.
 Keep the indicator's dot tied to backend connectivity.
 
 The sidebar is the reference implementation of the navigation patterns in
@@ -2677,6 +2687,8 @@ in Herm. A failed registration leaves the editor open without a client-only
 connection. This preserves the current main gateway. Test connection and Save changes
 stay with the editor. Manage gateway holds Enable or Disable, Make main, and
 Remove separately from editing. Saving an inactive connection leaves it inactive.
+The SSH connection test uses a separate backend. Reconnect checks the saved
+backend and shows the failed verification check in the gateway status.
 For a saved SSH connection, Manage gateway offers Register with Hermes Agent.
 This saves the entry in the local Agent's Webapp registry without changing the
 primary gateway or starting, stopping, or replacing either SSH connection.
@@ -4031,10 +4043,13 @@ mounts message rows as they approach the viewport. Windows reading the same
 room share its thread index. The last visible reader releases the loaded history,
 thread projections and image previews. Bot rows show “No message yet” in the
 usual preview line when the main chat has no message preview.
+The sidebar's “No Bots” empty state uses a 12pt horizontal inset so longer
+gateway diagnostics wrap inside the sidebar gutter.
 Main-chat running and group running or finished marks remain visible beside unread reply counts, including on hover. Group counts reflect member replies rather than bookkeeping events; unavailable room reads do not invent a count or a finished state.
 Opening a bot with no canonical conversation creates its hidden Bot Chat on its
 own gateway so the user can send the first message from the ordinary composer.
-No greeting is sent on open. A failed open of a known conversation remains a
+The empty transcript shows “No messages yet”. No greeting is sent on open.
+A failed open of a known conversation remains a
 load error and does not silently create a replacement.
 
 The header shows only the title; a search field above the list filters bots and

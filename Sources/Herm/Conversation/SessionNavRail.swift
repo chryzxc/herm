@@ -182,7 +182,7 @@ struct SessionNavRail: View {
     let isFullscreen: Bool
     var isHermesConnected = true
     var hermesConnectionIssue: String?
-    var onReconnect: () async -> Void = {}
+    var onReconnect: () async throws -> Void = {}
     let isDockedWindow: Bool
     let onFullscreenToggle: () -> Void
     let onOpenWindow: (() -> Void)?
@@ -582,14 +582,16 @@ private struct HermesConnectionButton: View {
     let installedVersion: String?
     @ObservedObject var service: HermesGatewayLifecycleModel
     let style: DockThemePalette
-    let onReconnect: () async -> Void
+    let onReconnect: () async throws -> Void
     @ObservedObject private var gateways = GatewayWorkspaces.shared
     @State private var showsActions = false
     @State private var isReconnecting = false
+    @State private var reconnectFailed = false
 
     private var title: String {
         if isConnected { return "Connected to Hermes Agent" }
-        return isReconnecting ? "Connecting to Hermes Agent…" : "Hermes Agent offline"
+        if isReconnecting { return "Connecting to Hermes Agent…" }
+        return reconnectFailed ? "Reconnect failed" : "Hermes Agent offline"
     }
 
     private var hasOtherIssues: Bool { gateways.workspaces.contains { $0.issue != nil } }
@@ -616,6 +618,9 @@ private struct HermesConnectionButton: View {
         .help(issue.map { "\(summary) · \($0)" } ?? summary)
         .accessibilityLabel("\(summary). Connection details")
         .accessibilityIdentifier("hermes-gateway-actions")
+        .onChange(of: isConnected) { _, connected in
+            if connected { reconnectFailed = false }
+        }
         .dockPopover(isPresented: $showsActions, arrowEdge: .trailing) {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -628,10 +633,15 @@ private struct HermesConnectionButton: View {
                         Spacer(minLength: 0)
                         if !isConnected {
                             Button {
+                                isReconnecting = true
                                 Task {
-                                    isReconnecting = true
-                                    await onReconnect()
-                                    isReconnecting = false
+                                    defer { isReconnecting = false }
+                                    do {
+                                        try await onReconnect()
+                                        reconnectFailed = false
+                                    } catch {
+                                        reconnectFailed = true
+                                    }
                                 }
                             } label: {
                                 DockActionLabel(
@@ -705,29 +715,35 @@ private struct GatewayConnectionRow: View {
 
     var body: some View {
         let state = workspace.reachability
-        HStack(alignment: .top, spacing: 8) {
-            Circle()
-                .fill(
-                    state == .connected ? Color.dockSuccess : state == .unavailable ? .dockWarning : .dockMetadataText
-                )
-                .frame(width: 7, height: 7)
-                .dockPadding(.top, 5)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(workspace.settings.name)
-                    .dockFont(.body, weight: .semibold)
-                    .foregroundStyle(Color.dockPrimaryText)
-                    .lineLimit(1)
-                GatewayVersionDetail(model: workspace.model, source: .runtime, prefix: [state.title])
-                    .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                if state == .unavailable, let issue = workspace.issue {
-                    Text(issue).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(2)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .top, spacing: 8) {
+                Circle()
+                    .fill(
+                        state == .connected
+                            ? Color.dockSuccess : state == .unavailable ? .dockWarning : .dockMetadataText
+                    )
+                    .frame(width: 7, height: 7)
+                    .dockPadding(.top, 5)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(workspace.settings.name)
+                        .dockFont(.body, weight: .semibold)
+                        .foregroundStyle(Color.dockPrimaryText)
+                        .lineLimit(1)
+                    GatewayVersionDetail(model: workspace.model, source: .runtime, prefix: [state.title])
+                        .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if workspace.issue != nil {
+                    GatewayReconnectButton(workspace: workspace)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .help(workspace.issue ?? workspace.settings.name)
-            if workspace.issue != nil {
-                GatewayReconnectButton(workspace: workspace)
+            if let issue = workspace.issue {
+                Text(issue)
+                    .dockFont(.metadata)
+                    .foregroundStyle(Color.dockWarning)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
         }
         .dockButtonSize(.compact)
@@ -748,7 +764,7 @@ struct GatewayReconnectButton: View {
                     icon: .arrowsClockwise, label: label, help: help, hasBackground: false, size: 24,
                     style: DockThemePalette(theme: DockThemeRuntime.current), action: workspace.reconnect
                 )
-                // The banner already shows progress. Keep its height without a second status control.
+                // Keep the sidebar status height stable while it shows progress.
                 .opacity(workspace.isRefreshing ? 0 : 1)
                 .accessibilityHidden(workspace.isRefreshing)
             } else {
