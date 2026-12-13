@@ -16,8 +16,9 @@ struct HermIntentEntityID: Codable, Equatable {
         guard identifier.utf8.count <= 4096, let data = Data(base64Encoded: identifier) else {
             throw HermIntentError.unavailable
         }
-        let id = try JSONDecoder().decode(Self.self, from: data)
-        guard !id.gatewayID.isEmpty, !id.profileID.isEmpty, !id.resourceID.isEmpty else {
+        guard let id = try? JSONDecoder().decode(Self.self, from: data),
+            !id.gatewayID.isEmpty, !id.profileID.isEmpty, !id.resourceID.isEmpty
+        else {
             throw HermIntentError.unavailable
         }
         return id

@@ -109,7 +109,10 @@ extension DockModel {
                 } else {
                     result = try await sessionRPCClient.request(method, params: params)
                 }
-                guard sessionAttention[request.sessionID]?.responseTarget == request else { return false }
+                guard sessionAttention[request.sessionID]?.responseTarget == request else {
+                    // A settlement event can remove the card before the matching reply arrives.
+                    return expectedApproval != nil && result["resolved"] as? Int == 1
+                }
                 let expired: Bool
                 if attention.status == .needsApproval {
                     guard let resolved = result["resolved"] as? Int, resolved >= 0 else {
