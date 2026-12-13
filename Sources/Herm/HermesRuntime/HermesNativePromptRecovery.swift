@@ -51,7 +51,8 @@ enum HermesNativePromptRecovery {
             let frame = try frames(snapshot, session: session, profile: profile).first(where: {
                 $0["id"] as? String == id && $0["method"] as? String == (approval ? "approval" : "clarify")
             }), let prompt = frame["params"] as? [String: Any],
-            let generation = snapshot["execution_generation"] as? Int
+            let generation = snapshot["execution_generation"] as? Int,
+            params["execution_generation"] == nil || params["execution_generation"] as? Int == generation
         else { throw HermesNativeChatAdapter.Invalid.request }
         let key = [profile, session, String(generation), id]
         let answer = (params["result"] as? [String: Any])?["answer"] as? String ?? params["answer"] as? String

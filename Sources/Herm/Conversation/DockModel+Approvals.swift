@@ -40,8 +40,25 @@ extension DockModel {
         submitAttention(request, choice: choice, freeText: freeText, inlineApproval: false)
     }
 
-    func submitAttention(_ request: AttentionRequest, choice: String, freeText: Bool, inlineApproval: Bool) {
-        guard let attention = sessionAttention[request.sessionID], attention.responseTarget == request else { return }
+    /// Returns a task that reports whether Hermes acknowledged the exact request.
+    @discardableResult
+    func submitAttention(
+        _ request: AttentionRequest, choice: String, freeText: Bool, inlineApproval: Bool,
+        expectedApproval: ConversationApproval? = nil, isCurrent: @escaping () -> Bool = { true }
+    ) -> Task<Bool, Never>? {
+        guard let attention = sessionAttention[request.sessionID], attention.responseTarget == request else {
+            return nil
+        }
+        func matchesExpectedApproval() -> Bool {
+            guard let expectedApproval else { return true }
+            guard let pending = pendingApprovalsBySessionID[request.sessionID],
+                let id = conversationApprovalID(sessionID: request.sessionID, pending: pending),
+                id == expectedApproval.id,
+                let current = conversationApprovals.first(where: { $0.id == id })
+            else { return false }
+            return current == expectedApproval
+        }
+        guard isCurrent(), matchesExpectedApproval() else { return nil }
         let allowed: Bool
         if freeText {
             allowed = attention.status == .needsClarification
@@ -51,19 +68,23 @@ extension DockModel {
             allowed = attention.choices.contains(choice)
         }
         guard allowed, attentionAnswers[request]?.blocksSubmission != true
-        else { return }
+        else { return nil }
         if currentSessionIDs.contains(request.sessionID) || rowSessionID(request.sessionID) == navigationSessionID {
-            guard sessionActionsReady, !isRespondingToApproval, !isRespondingToClarification else { return }
+            guard sessionActionsReady, !isRespondingToApproval, !isRespondingToClarification else { return nil }
         }
         attentionAnswers[request] = .sending(choice)
         let responseGeneration = sessionResumeGeneration
-        Task {
+        return Task {
             do {
                 guard await ApprovalAuthGate.allows(choice) else {
                     attentionAnswers[request] = .failed(choice, "Authentication was cancelled.")
-                    return
+                    return false
                 }
-                guard sessionAttention[request.sessionID]?.responseTarget == request else { return }
+                guard sessionAttention[request.sessionID]?.responseTarget == request else { return false }
+                guard isCurrent(), matchesExpectedApproval() else {
+                    attentionAnswers[request] = .failed(choice, "Approval changed before submission.")
+                    return false
+                }
                 var params: [String: Any]
                 let method: String
                 if attention.status == .needsApproval {
@@ -75,16 +96,23 @@ extension DockModel {
                     if sessionRPCClient.nativeVerified { params["session_id"] = request.sessionID }
                 }
                 if let profile = request.profileID { params["profile"] = profile }
+                if attention.status == .needsApproval, let generation = request.executionGeneration {
+                    params["execution_generation"] = generation
+                    if expectedApproval != nil, request.profileID == nil { params["profile"] = "default" }
+                }
                 let result: [String: Any]
                 if let generation = request.executionGeneration, !sessionRPCClient.nativeVerified {
                     result = try await HermesNativePromptRecovery.respond(
                         using: sessionRPCClient, approval: attention.status == .needsApproval,
-                        session: request.sessionID, profile: request.profileID, promptID: request.requestID,
+                        session: request.sessionID, profile: params["profile"] as? String, promptID: request.requestID,
                         generation: generation, value: choice)
                 } else {
                     result = try await sessionRPCClient.request(method, params: params)
                 }
-                guard sessionAttention[request.sessionID]?.responseTarget == request else { return }
+                guard sessionAttention[request.sessionID]?.responseTarget == request else {
+                    // A settlement event can remove the card before the matching reply arrives.
+                    return expectedApproval != nil && result["resolved"] as? Int == 1
+                }
                 let expired: Bool
                 if attention.status == .needsApproval {
                     guard let resolved = result["resolved"] as? Int, resolved >= 0 else {
@@ -102,7 +130,7 @@ extension DockModel {
                     _ = removePendingClarification(for: request.sessionID, requestID: request.requestID)
                     guard sessionResumeGeneration == responseGeneration,
                         currentSessionIDs.contains(request.sessionID), clarificationRequestID == request.requestID
-                    else { return }
+                    else { return false }
                     showClarification(nil)
                     if !expired {
                         messages.append(ChatMessage(role: .user, text: choice))
@@ -117,10 +145,12 @@ extension DockModel {
                         clarificationResponseError = "This question expired before Hermes received an answer."
                     }
                 }
+                return !expired
             } catch {
-                guard sessionAttention[request.sessionID]?.responseTarget == request else { return }
+                guard sessionAttention[request.sessionID]?.responseTarget == request else { return false }
                 attentionAnswers[request] = .failure(error, choice: choice)
                 DebugLog.write("model: notch answer failed: \(Self.safeUserDiagnostic(error.localizedDescription))")
+                return false
             }
         }
     }

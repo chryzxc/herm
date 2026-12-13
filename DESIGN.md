@@ -5656,6 +5656,11 @@ Command-Shift-T reopening continue to apply. Empty state persists on restoration
 
 ### Native review and local workflows
 
+Shortcuts identify projects and sessions by gateway, profile, and record ID.
+A project shortcut opens a new session with editable prompt text. Task creation
+and approval answers require confirmation. Approval dialogs omit request details
+and confirm the same gateway connection, record, and execution generation before responding.
+
 Shared diffs use the existing Dock canvas and code tokenizer. Newly opened files start at horizontal offset zero after the line-number gutter is laid out. File navigation remains
 flat, with a 220–360pt expanded navigator and a compact picker in narrow contexts.
 Split presentation falls back to unified below 680pt without changing the preference. Both split panes scroll vertically together without requiring focus. Split rows use the taller rendered line so corresponding old and new lines stay aligned when code wraps. Large split and unified diffs measure wrapping in the background and update during resizing. Split columns update together. Horizontal positions remain independent.

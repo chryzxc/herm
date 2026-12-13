@@ -1691,7 +1691,7 @@ visible through More. Connection and window-switch actions stay directly accessi
 - **Touch ID for broad approvals** (Settings → Privacy & safety, off by default). Requires Touch ID or your password before "always" or "session" approvals, from the banner or in the app. If authentication is unavailable, the approval is not sent.
 - **Explain approvals with Apple Intelligence** (Settings → Privacy & safety, off by default). See [Apple Intelligence](#apple-intelligence).
 - **Send to Herm service.** Select text in any app, then choose **Services → Send to Herm**. The text is added to the composer as a draft and is never sent automatically.
-- **Shortcuts and Siri.** The **Ask Herm** App Intent (and an **Open Herm** phrase) stages text in the composer from Shortcuts or Spotlight. It never sends on its own.
+- **Shortcuts and Siri.** The **Ask Herm** App Intent (and an **Open Herm** phrase) stages text in the composer from Shortcuts or Spotlight. It never sends on its own. Start Project Session creates a session in a local project and keeps any prompt in the composer. Create Kanban Task and Answer Approval ask for confirmation. Get Herm Agent Status reports running agents, active sessions, and pending approvals observed in Herm.
 - **Summarize replies with Apple Intelligence** (Settings → Chat, off by default). See [Apple Intelligence](#apple-intelligence).
 - **Name new sessions with Apple Intelligence** (Settings → Chat, on by default). See [Apple Intelligence](#apple-intelligence).
 - **Translate a reply.** In the notch reply view, **More → Translate reply** opens Apple's Translation sheet. Translation runs on your Mac once a language is downloaded. Needs macOS 15 or later.
