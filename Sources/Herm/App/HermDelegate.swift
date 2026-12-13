@@ -145,13 +145,19 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     /// The running delegate, for App Intents, which have no other route to the models.
     static private(set) weak var current: HermDelegate?
 
-    func startIntentProjectSession(projectID: String, prompt: String) async throws -> HermSessionEntity {
+    private func intentGateway() async throws -> HermesGateway {
         await startup?.value
+        guard ready, let gateway = model.gateway else { throw HermIntentError.unavailable }
+        do { try await gateway.connect() } catch { throw HermIntentError.unavailable }
+        guard model.isHermesConnected else { throw HermIntentError.unavailable }
+        return gateway
+    }
+
+    func startIntentProjectSession(projectID: String, prompt: String) async throws -> HermSessionEntity {
+        let gateway = try await intentGateway()
         let scope = try HermIntentEntityID.decode(projectID)
-        guard ready, model.isHermesConnected, model.sharesMacWorkspace,
-            scope.gatewayID == model.gatewaySettings.id,
-            scope.profileID == (model.profileScopeID ?? "default"), let rpc = controlCenter.rpc,
-            let gateway = model.gateway
+        guard model.sharesMacWorkspace, scope.gatewayID == model.gatewaySettings.id,
+            scope.profileID == (model.profileScopeID ?? "default"), let rpc = controlCenter.rpc
         else { throw HermIntentError.unavailable }
         let connection = gateway.connectionIdentity
         let generation = model.sessionResumeGeneration
@@ -187,10 +193,8 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     }
 
     func intentAgentStatus() async throws -> String {
-        await startup?.value
-        guard ready, model.isHermesConnected, let rpc = controlCenter.rpc, let gateway = model.gateway else {
-            throw HermIntentError.unavailable
-        }
+        let gateway = try await intentGateway()
+        guard let rpc = controlCenter.rpc else { throw HermIntentError.unavailable }
         let connection = gateway.connectionIdentity
         let payload = try await rpc.delegationStatus()
         guard payload["active"] is [[String: Any]] || payload["agents"] is [[String: Any]] else {
@@ -213,15 +217,14 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     }
 
     func createIntentKanbanTask(title: String, body: String, board: String?) async -> Bool {
-        await startup?.value
-        guard ready, model.isHermesConnected else { return false }
+        guard (try? await intentGateway()) != nil else { return false }
         return await controlCenter.createKanbanTask(
             title: title, body: body, boardSlug: board, attributeToCurrentSession: false)
     }
 
     func intentProjects() async throws -> [HermProjectEntity] {
-        await startup?.value
-        guard ready, model.isHermesConnected, let rpc = controlCenter.rpc else { throw HermIntentError.unavailable }
+        _ = try await intentGateway()
+        guard let rpc = controlCenter.rpc else { throw HermIntentError.unavailable }
         do {
             let profile = model.profileScopeID
             let payload = try await rpc.projectsTree(profileID: profile)
@@ -233,8 +236,8 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     }
 
     func intentSessions() async throws -> [HermSessionEntity] {
-        await startup?.value
-        guard ready, model.isHermesConnected, let rpc = controlCenter.rpc else { throw HermIntentError.unavailable }
+        _ = try await intentGateway()
+        guard let rpc = controlCenter.rpc else { throw HermIntentError.unavailable }
         do {
             let payload = try await rpc.allProfileSidebarSessions(limit: DockModel.allBotSessionsLimit)
             guard (payload["errors"] as? [[String: Any]] ?? []).isEmpty,
@@ -247,8 +250,7 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     }
 
     func intentBots() async throws -> [HermBotEntity] {
-        await startup?.value
-        guard ready, model.isHermesConnected else { throw HermIntentError.unavailable }
+        _ = try await intentGateway()
         let inventory = await BotService(client: model.controlRPCClient).rosterList()
         guard inventory.availability == .ready else { throw HermIntentError.unavailable }
         return try inventory.bots.filter { !$0.isHidden }.map {
