@@ -1,4 +1,3 @@
-import Combine
 import CryptoKit
 import SwiftUI
 
@@ -36,30 +35,34 @@ final class SessionUnreadReplies {
         let projection: Projection
         let tail: Tail?
         let updatedAt: Date?
+        let messageCount: Int
         let expiresAt: Date
         /// When the projection was last built from a full read.
         let readAt: Date
+        let failureOffset: Int?
     }
     private struct Read: Sendable {
         let projection: Projection
         let tail: Tail?
+        let failureOffset: Int?
     }
-    /// Badges re-ask every 15 seconds and running sessions bump `updatedAt`
-    /// constantly, so an expired or outdated entry is first revalidated with a
-    /// one-row probe instead of re-reading and re-parsing the whole history.
+    private enum HistoryError: Error { case unreadBoundaryUnavailable }
+    /// An expired or outdated entry is first revalidated with a one-row probe
+    /// instead of re-reading and re-parsing the whole history.
     private static let freshFor: TimeInterval = 10
+    static let badgeRetryInterval: Duration = .seconds(15)
     /// The probe only sees the newest row. Hermes can still rewrite older rows
-    /// in place (transcript repair, pruning), so a projection is rebuilt from a
-    /// full read at least this often.
+    /// in place (transcript repair, pruning), so a projection is periodically rebuilt.
     private static let maximumReuse: TimeInterval = 300
     private var cached: [Key: Entry] = [:]
     private var botCountEntries: [Key: Entry] = [:]
     private var botCountGeneration = 0
-    /// In-flight reads also key on the caller's `updatedAt`, so a caller holding
-    /// a newer session snapshot never joins a read started for an older one.
+    /// In-flight reads also key on the caller's history metadata so a newer
+    /// session snapshot never joins a read started for an older one.
     private struct PendingKey: Hashable {
         let key: Key
         let updatedAt: Date?
+        let messageCount: Int
     }
     private struct PendingRead {
         let id: UUID
@@ -67,11 +70,8 @@ final class SessionUnreadReplies {
         var consumers: Set<UUID>
     }
     private var pending: [PendingKey: PendingRead] = [:]
-    private static let backgroundReadLimit = 3
-    private var backgroundReads = 0
-    private var waiting: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
-    lazy var refreshTick = Timer.publish(every: 15, tolerance: 2, on: .main, in: .common)
-        .autoconnect().eraseToAnyPublisher()
+    private var unprovenUntil: [PendingKey: Date] = [:]
+    private let backgroundReads = SessionBackgroundReadQueue(limit: 3)
 
     private let now: () -> Date
 
@@ -114,11 +114,13 @@ final class SessionUnreadReplies {
                 let previous = botCountEntries[key] ?? cached[key]
                 let entry: Entry
                 if let previous, previous.updatedAt == session.lastUpdatedAt,
+                    previous.messageCount == session.messageCount,
                     now().timeIntervalSince(previous.readAt) < Self.maximumReuse
                 {
                     entry = previous
                 } else {
-                    entry = try await resolve(session: session, key: key, previous: previous)
+                    entry = try await resolve(
+                        session: session, key: key, previous: previous, advancesFailureSearch: false)
                 }
                 try Task.checkCancellation()
                 if generation == botCountGeneration { botCountEntries[key] = entry }
@@ -172,17 +174,59 @@ final class SessionUnreadReplies {
     {
         let key = Key(
             identity: ProfileScopedID(profileID: profileID, resourceID: session.id), seenAt: seenAt, cutoff: cutoff)
+        return try await refreshEntry(session: session, key: key).projection
+    }
+
+    func projectBadge(session: HermesSession, profileID: String?, after seenAt: Date) async throws
+        -> (projection: Projection, refreshAfter: Duration)
+    {
+        try Task.checkCancellation()
+        let key = Key(
+            identity: ProfileScopedID(profileID: profileID, resourceID: session.id), seenAt: seenAt, cutoff: nil)
+        if let entry = cached[key] ?? botCountEntries[key],
+            let delay = idleBadgeDelay(entry, session: session, key: key)
+        {
+            return (entry.projection, delay)
+        }
+        let entry = try await refreshEntry(session: session, key: key)
+        return (entry.projection, idleBadgeDelay(entry, session: session, key: key) ?? Self.badgeRetryInterval)
+    }
+
+    private func idleBadgeDelay(_ entry: Entry, session: HermesSession, key: Key) -> Duration? {
+        guard !session.isWorking, !session.hasUnreadUpdate, let updatedAt = session.updatedAt,
+            entry.updatedAt == updatedAt, entry.messageCount == session.messageCount, updatedAt <= key.seenAt,
+            entry.projection.count == 0, !entry.projection.hasUnseenFailedTurn, entry.failureOffset == nil
+        else { return nil }
+        // Spread idle checks across the sidebar and keep the full-history
+        // backstop for repairs that do not change the session metadata or tail.
+        let interval = 60 + UInt(bitPattern: key.identity.hashValue) % 60
+        let nextProbe = entry.expiresAt.addingTimeInterval(Double(interval) - Self.freshFor)
+        let backstop = max(entry.expiresAt, entry.readAt.addingTimeInterval(Self.maximumReuse))
+        let remaining = min(nextProbe, backstop).timeIntervalSince(now())
+        return remaining > 0 ? .seconds(remaining) : nil
+    }
+
+    private func refreshEntry(session: HermesSession, key: Key) async throws -> Entry {
         let entry = try await resolve(session: session, key: key, previous: cached[key] ?? botCountEntries[key])
         if cached[key] == nil, cached.count >= 256, let expired = cached.keys.first { cached[expired] = nil }
         cached[key] = entry
-        return entry.projection
+        return entry
     }
 
-    private func resolve(session: HermesSession, key: Key, previous entry: Entry?) async throws -> Entry {
+    private func resolve(
+        session: HermesSession, key: Key, previous entry: Entry?, advancesFailureSearch: Bool = true
+    ) async throws -> Entry {
         try Task.checkCancellation()
         let updatedAt = session.lastUpdatedAt
-        if let entry, entry.updatedAt == updatedAt, entry.expiresAt > now() { return entry }
-        let pendingKey = PendingKey(key: key, updatedAt: updatedAt)
+        let currentTime = now()
+        if let entry, entry.updatedAt == updatedAt, entry.messageCount == session.messageCount,
+            entry.expiresAt > currentTime,
+            advancesFailureSearch || currentTime.timeIntervalSince(entry.readAt) < Self.maximumReuse
+        {
+            return entry
+        }
+        let pendingKey = PendingKey(key: key, updatedAt: updatedAt, messageCount: session.messageCount)
+        if unprovenUntil[pendingKey].map({ $0 > now() }) == true { throw HistoryError.unreadBoundaryUnavailable }
         let consumer = UUID()
         let task: Task<Entry, Error>
         if let existing = pending[pendingKey] {
@@ -192,14 +236,28 @@ final class SessionUnreadReplies {
             let id = UUID()
             task = Task {
                 defer { if pending[pendingKey]?.id == id { pending[pendingKey] = nil } }
-                if key.cutoff != nil {
-                    // Opening a conversation must not queue behind sidebar refreshes.
-                    return try await readEntry(session: session, key: key, previous: entry)
+                do {
+                    if key.cutoff != nil {
+                        // Opening a conversation must not queue behind sidebar refreshes.
+                        return try await readEntry(session: session, key: key, previous: entry)
+                    }
+                    guard await DockScrollActivity.waitForInputIdle() else { throw CancellationError() }
+                    try await backgroundReads.acquire()
+                    defer { backgroundReads.release() }
+                    try Task.checkCancellation()
+                    return try await readEntry(
+                        session: session, key: key, previous: entry, advancesFailureSearch: advancesFailureSearch)
+                } catch HistoryError.unreadBoundaryUnavailable {
+                    if key.cutoff == nil, !Task.isCancelled {
+                        let time = now()
+                        unprovenUntil = unprovenUntil.filter { $0.value > time }
+                        if unprovenUntil.count >= 256, let expired = unprovenUntil.min(by: { $0.value < $1.value }) {
+                            unprovenUntil[expired.key] = nil
+                        }
+                        unprovenUntil[pendingKey] = time.addingTimeInterval(60)
+                    }
+                    throw HistoryError.unreadBoundaryUnavailable
                 }
-                try await acquireBackgroundRead()
-                defer { releaseBackgroundRead() }
-                try Task.checkCancellation()
-                return try await readEntry(session: session, key: key, previous: entry)
             }
             pending[pendingKey] = PendingRead(id: id, task: task, consumers: [consumer])
         }
@@ -217,54 +275,57 @@ final class SessionUnreadReplies {
         }
     }
 
-    private func acquireBackgroundRead() async throws {
-        try Task.checkCancellation()
-        if backgroundReads < Self.backgroundReadLimit {
-            backgroundReads += 1
-            return
-        }
-        let id = UUID()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { waiting.append((id, $0)) }
-        } onCancel: {
-            Task { @MainActor in
-                guard let index = self.waiting.firstIndex(where: { $0.id == id }) else { return }
-                self.waiting.remove(at: index).continuation.resume(throwing: CancellationError())
-            }
-        }
-    }
-
-    private func releaseBackgroundRead() {
-        if waiting.isEmpty {
-            backgroundReads -= 1
-        } else {
-            waiting.removeFirst().continuation.resume()
-        }
-    }
-
-    private func readEntry(session: HermesSession, key: Key, previous entry: Entry?) async throws -> Entry {
-        let profileID = key.identity.profileID
+    private func readEntry(
+        session: HermesSession, key: Key, previous entry: Entry?, advancesFailureSearch: Bool = true
+    ) async throws -> Entry {
+        let profile = key.identity.profileID
         let updatedAt = session.lastUpdatedAt
-        if let entry, let tail = entry.tail, now().timeIntervalSince(entry.readAt) < Self.maximumReuse,
-            try await newestRow(session: session, profileID: profileID) == tail
+        if let entry, entry.messageCount == session.messageCount, let tail = entry.tail,
+            (advancesFailureSearch && entry.failureOffset != nil)
+                || now().timeIntervalSince(entry.readAt) < Self.maximumReuse,
+            try await newestRow(session: session, profileID: profile) == tail
         {
+            var projection = entry.projection
+            var failureOffset = entry.failureOffset
+            if advancesFailureSearch, let offset = failureOffset,
+                let page = try? await historyPage(
+                    session: session, profileID: profile, limit: pageLimit, offset: offset),
+                let evidence = try? await summarize(page, after: key.seenAt, through: key.cutoff, failuresOnly: true)
+            {
+                projection.hasUnseenFailedTurn = evidence.projection.hasUnseenFailedTurn
+                let hasMore = page.isPaginated && page.returned >= pageLimit
+                failureOffset =
+                    hasMore && !evidence.reachedSeen && !projection.hasUnseenFailedTurn
+                    ? offset + page.returned : nil
+            }
+            try Task.checkCancellation()
             return Entry(
-                projection: entry.projection, tail: tail, updatedAt: updatedAt,
-                expiresAt: now().addingTimeInterval(Self.freshFor), readAt: entry.readAt)
+                projection: projection, tail: tail, updatedAt: updatedAt, messageCount: session.messageCount,
+                expiresAt: now().addingTimeInterval(Self.freshFor), readAt: entry.readAt, failureOffset: failureOffset)
         }
-        let read = try await read(session: session, profileID: profileID, after: key.seenAt, through: key.cutoff)
+        let read = try await read(session: session, profileID: profile, after: key.seenAt, through: key.cutoff)
         let readAt = now()
         return Entry(
-            projection: read.projection, tail: read.tail, updatedAt: updatedAt,
-            expiresAt: readAt.addingTimeInterval(Self.freshFor), readAt: readAt)
+            projection: read.projection, tail: read.tail, updatedAt: updatedAt, messageCount: session.messageCount,
+            expiresAt: readAt.addingTimeInterval(Self.freshFor), readAt: readAt, failureOffset: read.failureOffset)
+    }
+
+    private var pageLimit: Int { TranscriptHistoryPaging.maximumPageRowLimit }
+
+    private func historyPage(session: HermesSession, profileID: String?, limit: Int, offset: Int) async throws
+        -> TranscriptHistoryPaging.Page
+    {
+        guard
+            let path = TranscriptHistoryPaging.pagePath(
+                sessionID: session.id, profileID: profileID, limit: limit, offset: offset, inlineImages: false),
+            let page = TranscriptHistoryPaging.page(from: try await client.fetchHTTP(path))
+        else { throw HermesGateway.GatewayError.malformedResponse }
+        try Task.checkCancellation()
+        return page
     }
 
     private func newestRow(session: HermesSession, profileID: String?) async throws -> Tail? {
-        guard
-            let path = TranscriptHistoryPaging.pagePath(
-                sessionID: session.id, profileID: profileID, limit: 1, offset: 0),
-            let page = TranscriptHistoryPaging.page(from: try await client.fetchHTTP(path))
-        else { throw HermesGateway.GatewayError.malformedResponse }
+        let page = try await historyPage(session: session, profileID: profileID, limit: 1, offset: 0)
         return await Self.tail(of: UncheckedTranscriptValue(value: page.rows.last))
     }
 
@@ -277,53 +338,88 @@ final class SessionUnreadReplies {
         return Tail(rowID: id, timestamp: timestamp, fingerprint: SHA256.hash(data: fingerprint))
     }
 
+    private struct PageEvidence: Sendable {
+        let projection: Projection
+        let reachedSeen: Bool
+        let containsPrompt: Bool
+        let tail: Tail?
+    }
+
+    private func summarize(
+        _ page: TranscriptHistoryPaging.Page, uniqueRows: [[String: Any]]? = nil, after seenAt: Date,
+        through cutoff: Date?, failuresOnly: Bool = false, captureTail: Bool = false
+    ) async throws -> PageEvidence {
+        let input = UncheckedTranscriptValue(value: (all: page.rows, unique: uniqueRows ?? page.rows))
+        let worker = Task.detached(priority: cutoff == nil ? .utility : .userInitiated) {
+            let times = try input.value.all.map { row in
+                try Task.checkCancellation()
+                guard let time = (row["timestamp"] as? NSNumber)?.doubleValue, time.isFinite else {
+                    throw HermesGateway.GatewayError.malformedResponse
+                }
+                return time
+            }
+            let rows =
+                failuresOnly
+                ? input.value.unique.filter { $0["display_kind"] as? String == "failed_turn" }
+                : input.value.unique
+            let projected = TranscriptHistoryPaging.displayRows(
+                fromStoredRows: rows, cancelOnTask: true, includeActivity: false)
+            let transcript =
+                failuresOnly
+                ? RestoredTranscript(messages: [])
+                : DockModel.parseMessages(projected, cancelOnTask: true)
+            try Task.checkCancellation()
+            var projection = Self.projectTranscript(transcript, after: seenAt, through: cutoff)
+            projection.hasUnseenFailedTurn = SessionFailureWarningPolicy.hasUnseenFailure(
+                in: projected, after: seenAt, through: cutoff)
+            let containsPrompt = transcript.messages.contains { message in
+                message.role == .user && message.timestamp > seenAt
+                    && (cutoff.map { message.timestamp <= $0 } ?? true)
+            }
+            let tail = captureTail ? await Self.tail(of: UncheckedTranscriptValue(value: input.value.all.last)) : nil
+            return PageEvidence(
+                projection: projection, reachedSeen: times.allSatisfy { $0 <= seenAt.timeIntervalSince1970 },
+                containsPrompt: containsPrompt, tail: tail)
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
     private func read(session: HermesSession, profileID: String?, after seenAt: Date, through cutoff: Date?)
         async throws -> Read
     {
         var cursor = TranscriptHistoryCursor(storageSessionID: session.id, profileID: profileID)
-        var pages: [[[String: Any]]] = []
-        let limit = TranscriptHistoryPaging.maximumPageRowLimit
-        for _ in 0..<TranscriptHistoryPaging.maximumPagesPerLoad {
-            try Task.checkCancellation()
-            guard
-                let path = TranscriptHistoryPaging.pagePath(
-                    sessionID: session.id, profileID: profileID, limit: limit, offset: cursor.nextOffset),
-                let page = TranscriptHistoryPaging.page(from: try await client.fetchHTTP(path))
-            else { throw HermesGateway.GatewayError.malformedResponse }
-            try Task.checkCancellation()
-            pages.append(TranscriptHistoryPaging.advance(&cursor, with: page, limit: limit))
-            let reachedSeen = page.rows.allSatisfy { row in
-                (row["timestamp"] as? NSNumber).map { $0.doubleValue <= seenAt.timeIntervalSince1970 } ?? false
-            }
-            if !cursor.hasMore || reachedSeen {
-                let input = UncheckedTranscriptValue(value: pages)
-                let worker = Task.detached(priority: cutoff == nil ? .utility : .userInitiated) {
-                    let rows = input.value.reversed().flatMap { $0 }
-                    // Missing timestamps must not turn into Date() in the parser.
-                    guard rows.allSatisfy({ $0["timestamp"] is NSNumber }) else {
-                        throw HermesGateway.GatewayError.malformedResponse
-                    }
-                    let projected = TranscriptHistoryPaging.displayRows(fromStoredRows: rows, cancelOnTask: true)
-                    let transcript = DockModel.parseMessages(
-                        projected, defaultBotProfileID: nil, defaultBotDisplayName: nil, cancelOnTask: true)
-                    try Task.checkCancellation()
-                    var unread = Self.projectTranscript(transcript, after: seenAt, through: cutoff)
-                    unread.hasUnseenFailedTurn = SessionFailureWarningPolicy.hasUnseenFailure(
-                        in: projected, after: seenAt, through: cutoff)
-                    return Read(
-                        projection: unread,
-                        tail: await Self.tail(of: UncheckedTranscriptValue(value: rows.last)))
-                }
-                return try await withTaskCancellationHandler {
-                    try await worker.value
-                } onCancel: {
-                    worker.cancel()
-                }
+        var count = 0
+        var firstID: Int?
+        var foundFailure = false
+        var tail: Tail?
+        for index in 0..<TranscriptHistoryPaging.maximumPagesPerLoad {
+            let page = try await historyPage(
+                session: session, profileID: profileID, limit: pageLimit, offset: cursor.nextOffset)
+            let rows = TranscriptHistoryPaging.advance(&cursor, with: page, limit: pageLimit)
+            let evidence = try await summarize(
+                page, uniqueRows: rows, after: seenAt, through: cutoff, captureTail: index == 0)
+            if index == 0 { tail = evidence.tail }
+            foundFailure = foundFailure || evidence.projection.hasUnseenFailedTurn
+            count += evidence.projection.count
+            if evidence.projection.count > 0 { firstID = evidence.projection.firstRowID }
+
+            let reachedEnd = !cursor.hasMore || evidence.reachedSeen
+            // The newest visible prompt proves the count. An older unseen failure
+            // still matters to the badge, so continue its scan in bounded follow-up polls.
+            if reachedEnd || evidence.containsPrompt {
+                let failureOffset = cutoff == nil && !reachedEnd && !foundFailure ? cursor.nextOffset : nil
+                return Read(
+                    projection: Projection(count: count, firstRowID: firstID, hasUnseenFailedTurn: foundFailure),
+                    tail: tail, failureOffset: failureOffset)
             }
         }
-        // A partial history read cannot claim an exact unread count.
-        throw HermesGateway.GatewayError.malformedResponse
+        throw HistoryError.unreadBoundaryUnavailable
     }
+
 }
 
 struct SessionUnreadReplyContext {
@@ -347,13 +443,18 @@ struct UnreadCountPill: View {
     let label: String
     /// Least height (and width, so one digit is a disc); nil sizes to the text.
     var markSize: CGFloat? = nil
+    @Environment(\.dockWorkspaceScale) private var scale
 
     var body: some View {
+        let metrics = DockPillMetrics(compact: true)
+        let horizontal = DockWorkspaceScale.spacing(metrics.horizontal, scale: scale)
+        let vertical = DockWorkspaceScale.spacing(metrics.vertical, scale: scale)
         Text(label)
-            .dockFont(.compactStatus, weight: .semibold)
             .monospacedDigit()
-            // The compact pill adds 4pt each side and 1pt above and below.
-            .frame(minWidth: markSize.map { max(0, $0 - 8) }, minHeight: markSize.map { max(0, $0 - 2) })
+            .frame(
+                minWidth: markSize.map { max(0, $0 - 2 * horizontal) },
+                minHeight: markSize.map { max(0, $0 - 2 * vertical) }
+            )
             .foregroundStyle(DockAccentColor.unreadBadgeText)
             .dockPill(tint: DockAccentColor.unreadBadgeFill, solid: true, compact: true)
             .fixedSize()
@@ -388,8 +489,12 @@ struct SessionUnreadReplyBadge: View {
     private struct Read: Hashable {
         let identity: ProfileScopedID
         let updatedAt: Date?
+        let fallbackStartedAt: Date?
+        let messageCount: Int
         let seenAt: Date?
         let baselined: Bool
+        let isWorking: Bool
+        let hasUnreadUpdate: Bool
     }
 
     var body: some View {
@@ -397,9 +502,11 @@ struct SessionUnreadReplyBadge: View {
         let profileID = session.profileID ?? replies?.profileID
         let read = Read(
             identity: ProfileScopedID(profileID: profileID, resourceID: session.id),
-            updatedAt: session.lastUpdatedAt,
+            updatedAt: session.updatedAt, fallbackStartedAt: session.updatedAt == nil ? session.startedAt : nil,
+            messageCount: session.messageCount,
             seenAt: seenStore.seenAt(profileID: profileID, sessionID: session.id),
-            baselined: seenStore.isBaselined(profileID: profileID))
+            baselined: seenStore.isBaselined(profileID: profileID), isWorking: session.isWorking,
+            hasUnreadUpdate: session.hasUnreadUpdate)
         let showsFailure = !session.isWorking && (hasKnownFailure || loadedFailure)
         HStack(spacing: 4) {
             if showsFailure {
@@ -422,26 +529,26 @@ struct SessionUnreadReplyBadge: View {
             }
             lastRead = read
             guard let replies, read.seenAt != nil || read.baselined else { return }
-            await refreshBadge(read, from: replies.replies)
-            for await _ in replies.replies.refreshTick.values {
-                guard !Task.isCancelled else { return }
-                await refreshBadge(read, from: replies.replies)
+            while !Task.isCancelled {
+                let delay = await refreshBadge(read, from: replies.replies)
+                do { try await Task.sleep(for: delay) } catch { return }
             }
         }
     }
 
-    private func refreshBadge(_ read: Read, from replies: SessionUnreadReplies) async {
+    private func refreshBadge(_ read: Read, from replies: SessionUnreadReplies) async -> Duration {
         do {
-            let projection = try await replies.project(
+            let badge = try await replies.projectBadge(
                 session: session, profileID: read.identity.profileID, after: read.seenAt ?? .distantPast)
             try Task.checkCancellation()
-            let next = CountState.loaded(projection)
+            let next = CountState.loaded(badge.projection)
             if result != next { result = next }
+            return badge.refreshAfter
         } catch is CancellationError {
-            return
         } catch {
             if !Task.isCancelled && result != .unavailable { result = .unavailable }
         }
+        return SessionUnreadReplies.badgeRetryInterval
     }
 
     @ViewBuilder

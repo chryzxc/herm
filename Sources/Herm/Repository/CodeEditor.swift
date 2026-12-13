@@ -5,6 +5,7 @@ struct CodeEditorCursor: Equatable {
     var line = 1
     var column = 1
     var selectedCharacters = 0
+    var lineCount = 1
 }
 
 /// A hovered blame line plus its vertical position (top-down, in editor
@@ -47,6 +48,7 @@ struct CodeEditor: NSViewRepresentable {
         view.setTextScale(workspaceScale)
         view.applyThemeIfNeeded()
         view.onCursorChange = onCursorChange
+        view.selectionDidChange()
         view.gutter.onHoverBlame = onHoverBlame
         view.gutter.commitURL = commitURL
         view.setBlame(blame, showsGutter: showsBlameGutter)
@@ -68,6 +70,7 @@ final class CodeEditorContainerView: NSView {
     private var highlightTask: Task<Void, Never>?
     private var highlightedPages: [Int: CodeHighlightPage] = [:]
     private var observers: [NSObjectProtocol] = []
+    private var lastCursor: CodeEditorCursor?
 
     override var isFlipped: Bool { true }
 
@@ -130,6 +133,13 @@ final class CodeEditorContainerView: NSView {
                         else { return }
                         self.highlightTask?.cancel()
                         let edit = storage.editedRange
+                        let lineCount = self.textView.lineStarts.count
+                        self.textView.updateLineStarts(
+                            in: storage.mutableString, edited: edit, delta: storage.changeInLength)
+                        if self.textView.lineStarts.count != lineCount {
+                            self.gutter.updateThickness()
+                            self.gutter.needsDisplay = true
+                        }
                         self.highlightedPages = self.highlightedPages.filter { _, page in
                             NSMaxRange(page.range) <= edit.location
                                 || (storage.changeInLength == 0 && page.range.location >= NSMaxRange(edit))
@@ -205,7 +215,6 @@ final class CodeEditorContainerView: NSView {
         let selection = textView.selectedRange()
         self.filePath = filePath
         textView.string = text
-        textView.recomputeLineStarts()
         gutter.updateThickness()
         CodeSyntaxHighlighter.apply(to: textView, tokens: [])
         scheduleHighlight()
@@ -249,8 +258,6 @@ final class CodeEditorContainerView: NSView {
     }
 
     private func textDidChange() {
-        textView.recomputeLineStarts()
-        gutter.updateThickness()
         selectionDidChange()
         onTextChanged(textView.string)
         scheduleHighlight(debounced: true)
@@ -294,19 +301,25 @@ final class CodeEditorContainerView: NSView {
         }
     }
 
-    private func selectionDidChange() {
+    func selectionDidChange() {
         let selection = textView.selectedRange()
         let line = textView.lineNumber(at: selection.location)
         let lineStart = textView.lineStarts[line - 1]
         let cursor = CodeEditorCursor(
-            line: line, column: selection.location - lineStart + 1, selectedCharacters: selection.length)
+            line: line, column: selection.location - lineStart + 1, selectedCharacters: selection.length,
+            lineCount: textView.lineStarts.count)
+        guard lastCursor != cursor else { return }
+        lastCursor = cursor
         if textView.currentLine != line || textView.currentLine > textView.lineStarts.count {
             textView.currentLine = line
             gutter.needsDisplay = true
         }
         textView.needsDisplay = true
         // Selection also changes while SwiftUI pushes text in updateNSView.
-        DispatchQueue.main.async { [onCursorChange] in onCursorChange(cursor) }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, lastCursor == cursor else { return }
+            onCursorChange(cursor)
+        }
     }
 }
 
@@ -320,6 +333,20 @@ final class CodeTextView: NSTextView {
         var starts = [0]
         for (offset, unit) in string.utf16.enumerated() where unit == 10 { starts.append(offset + 1) }
         lineStarts = starts
+    }
+
+    func updateLineStarts(in text: NSString, edited: NSRange, delta: Int) {
+        // NSTextStorage reports the range in the new text. Offsets in the old
+        // range after its first position are replaced, including a deleted newline.
+        let first = lineNumber(at: edited.location)
+        let end = lineNumber(at: NSMaxRange(edited) - delta)
+        let inserted = (edited.location..<NSMaxRange(edited)).compactMap { offset in
+            text.character(at: offset) == 10 ? offset + 1 : nil
+        }
+        lineStarts.replaceSubrange(first..<end, with: inserted)
+        if delta != 0 {
+            for index in (first + inserted.count)..<lineStarts.count { lineStarts[index] += delta }
+        }
     }
 
     /// 1-based line containing the UTF-16 offset.

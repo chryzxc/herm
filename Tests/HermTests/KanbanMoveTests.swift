@@ -90,6 +90,58 @@ struct KanbanMoveTests {
         #expect(client.detailPaths == ["/api/plugins/kanban/tasks/task?board=main"])
         #expect(client.writes == (parked ? 0 : 1))
         #expect(client.status == (parked ? "blocked" : "todo"))
+        if parked {
+            #expect(control.lastError == "This task is parked and can’t be moved from Kanban.")
+        }
+    }
+
+    @Test func remoteRetryBreakerBlockCanResumeReviewThroughReady() async throws {
+        let client = KanbanMoveClient()
+        client.status = "blocked"
+        client.moveResultStatus = "review"
+        client.detailReply = [
+            "task": ["id": "task", "status": "blocked", "assignee": "reviewer"],
+            "links": ["parents": [String]()],
+            "events": [
+                ["id": 1, "kind": "gave_up", "payload": ["failures": 3, "retry_status": "review"]],
+                ["id": 2, "kind": "worker_result", "payload": ["exit_code": 1]],
+            ],
+        ]
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        control.refreshGlobalKanban()
+        try await settle(control)
+        let task = try #require(control.kanbanTasks.first)
+        #expect(!control.capabilityAvailable("kanban.boardArgument"))
+        #expect(!control.kanbanTaskMoveTargets(task, scope: .visible).contains(.review))
+
+        control.moveKanbanTask(task, to: .ready)
+        try await settle(control)
+        #expect(client.requestedStatus == "ready")
+        #expect(client.writes == 1)
+        #expect(control.kanbanTasks.first?.status == "review")
+        #expect(control.lastError == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func blockedMoveReportsMissingHistoryOrDetailReadFailure(readFailed: Bool) async throws {
+        let client = KanbanMoveClient()
+        client.status = "blocked"
+        client.failDetail = readFailed
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        control.refreshGlobalKanban()
+        try await settle(control)
+        let task = try #require(control.kanbanTasks.first)
+
+        control.moveKanbanTask(task, to: .ready)
+        try await settle(control)
+        #expect(client.writes == 0)
+        let message = try #require(control.lastError)
+        if readFailed {
+            #expect(message == "Couldn’t load task details from Hermes. Hermes returned HTTP status 403.")
+        } else {
+            #expect(message.contains("Hermes didn’t provide enough task history"))
+        }
+        #expect(!message.contains("Start"))
     }
 
     @Test func unchangedBoardRecoversMovesWithoutOpeningCardAndAggregateFailureDoesNotDisableThem() async throws {
@@ -271,6 +323,9 @@ private final class KanbanMoveClient: HermesRPCClientProtocol {
     var deleted = false
     var detailPaths: [String] = []
     var detailReply: [String: Any]?
+    var failDetail = false
+    var requestedStatus: String?
+    var moveResultStatus: String?
 
     func connect() async throws {}
     func close() {}
@@ -282,6 +337,7 @@ private final class KanbanMoveClient: HermesRPCClientProtocol {
         }
         if path.hasPrefix("/api/plugins/kanban/tasks/") {
             detailPaths.append(path)
+            if failDetail { throw HermesGateway.GatewayError.httpError(403) }
             return detailReply ?? ["task": task, "links": ["parents": [String]()]]
         }
         return ["columns": [["tasks": deleted ? [] : [task]]]]
@@ -296,7 +352,8 @@ private final class KanbanMoveClient: HermesRPCClientProtocol {
             return ["deleted": true, "task_id": confirmDelete ? "task" : "other-task"]
         }
         if rejectMove { throw URLError(.cannotConnectToHost) }
-        status = body["status"] as? String ?? status
+        requestedStatus = body["status"] as? String
+        status = moveResultStatus ?? requestedStatus ?? status
         title = body["title"] as? String ?? title
         return ["task": task]
     }

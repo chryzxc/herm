@@ -93,6 +93,34 @@ struct InspectorRevealTests {
     }
 
     @MainActor
+    @Test func sshReceiptKeepsSupportedToolsScopedToTheOwningChat() {
+        var backend = GatewayConnectionSettings()
+        backend.mode = .ssh
+        let owner = DockModel(initialSessionID: "ssh-chat", loadArchives: false, secondaryGatewaySettings: backend)
+        owner.sessionProfileID = "owner"
+        var revealed: [SessionInspector.Section] = []
+        let observer = NotificationCenter.default.publisher(for: .hermRevealInspector).sink { notification in
+            if notification.userInfo?["conversation"] as? ObjectIdentifier == ObjectIdentifier(owner),
+                let section = notification.object as? SessionInspector.Section
+            {
+                revealed.append(section)
+            }
+        }
+        defer { observer.cancel() }
+        owner.handleEvent(
+            "pane.reveal", params: ["session_id": "ssh-chat", "profile": "other", "payload": ["pane": "files"]])
+        owner.handleEvent(
+            "tool.start", params: ["session_id": "ssh-chat", "payload": ["id": "files", "name": "herm_inspector"]])
+        owner.handleEvent(
+            "tool.complete",
+            params: [
+                "session_id": "ssh-chat", "profile": "owner",
+                "payload": ["id": "files", "result": #"{"schema":"herm.inspector.v1","tab":"files"}"#],
+            ])
+        #expect(revealed == [.files])
+    }
+
+    @MainActor
     @Test(arguments: [false, true])
     func onlyThePresentableOwnerCanSelectTheExactBrowserTab(extra: Bool) throws {
         let owner = DockModel(initialSessionID: "same-chat", loadArchives: false)

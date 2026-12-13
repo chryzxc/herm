@@ -212,13 +212,28 @@ final class RichArtifactStateStore: ObservableObject {
         for (key, draft) in forms where key.hasPrefix(prefix + ":") { draft.values = [:] }
     }
     func reconcile(_ references: [RichArtifactReference]) {
-        let updated = bookmarks.map { bookmark in
-            if let current = references.first(where: { $0.matches(bookmark.reference) }) {
+        applyReconciledBookmarks(Self.reconciledBookmarks(bookmarks, with: references))
+    }
+
+    nonisolated static func reconciledBookmarks(
+        _ bookmarks: [RichArtifactBookmark], with references: [RichArtifactReference]
+    ) -> [RichArtifactBookmark] {
+        guard !bookmarks.isEmpty else { return [] }
+        let scoped = Dictionary(grouping: references) {
+            ProfileScopedID(profileID: $0.profileID, resourceID: $0.sessionID)
+        }
+        return bookmarks.map { bookmark in
+            let key = ProfileScopedID(
+                profileID: bookmark.reference.profileID, resourceID: bookmark.reference.sessionID)
+            if let current = scoped[key]?.first(where: { $0.matches(bookmark.reference) }) {
                 return RichArtifactBookmark(
                     reference: current, title: bookmark.title, sessionTitle: bookmark.sessionTitle)
             }
             return bookmark
         }
+    }
+
+    func applyReconciledBookmarks(_ updated: [RichArtifactBookmark]) {
         if updated != bookmarks {
             bookmarks = updated
             persistBookmarks()

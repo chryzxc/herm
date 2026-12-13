@@ -283,7 +283,7 @@ extension ControlCenterModel {
     /// `quiet` is the chat's background poll: it publishes only when the
     /// session's cards changed, since every publish re-renders the whole
     /// chat view and stutters a transcript being scrolled.
-    func refreshSessionKanban(for sessionID: String? = nil, quiet: Bool = false) {
+    func refreshSessionKanban(for sessionID: String? = nil, quiet: Bool = false, reuseInventory: Bool = false) {
         let candidateSessionID = sessionID ?? conversationModel?.sessionID
         let requestedSessionID =
             candidateSessionID == conversationModel?.sessionID
@@ -337,8 +337,10 @@ extension ControlCenterModel {
         let activeAliases = Set((conversationModel?.botActivitySessionIDs ?? []).compactMap { $0 })
         let isActiveSession = activeAliases.contains(requestedSessionID)
         let aliases = (isActiveSession ? activeAliases : []).union([requestedSessionID])
-        let observedIDs = isActiveSession ? (conversationModel?.observedKanbanTaskIDs ?? []) : []
-        sessionKanbanTask = Task { @MainActor [weak self] in
+        let evidenceOwner = isActiveSession ? conversationModel : nil
+        let evidence = evidenceOwner?.captureKanbanEvidence()
+        let knownTasks = sessionKanbanTasksByRequest[requested] ?? []
+        sessionKanbanTask = Task { @MainActor [weak self, weak evidenceOwner] in
             guard let self else { return }
             defer {
                 if generation == self.sessionKanbanRefreshGeneration {
@@ -351,7 +353,25 @@ extension ControlCenterModel {
                 }
             }
             do {
-                let inventory = try await cli.sessionKanbanInventory(background: quiet)
+                if quiet, let cache = conversationModel?.sessionTranscriptCache {
+                    guard await cache.waitForBackgroundReadWindow(), !Task.isCancelled,
+                        generation == sessionKanbanRefreshGeneration
+                    else { return }
+                }
+                let observedIDs: [String]
+                if let evidence, let evidenceOwner {
+                    observedIDs = await evidenceOwner.resolveKanbanEvidence(evidence)
+                } else {
+                    observedIDs = []
+                }
+                guard !Task.isCancelled, generation == sessionKanbanRefreshGeneration else { return }
+                let unresolved = Set(observedIDs).subtracting(knownTasks.lazy.map(\.id)).contains {
+                    !unrecoverableKanbanTaskIDs.contains("|\($0)")
+                }
+                let maximumAge = Self.sessionKanbanBackstopAge(
+                    quiet: quiet, knownTasks: knownTasks, hasUnresolvedReference: unresolved)
+                let inventory = try await cli.sessionKanbanInventory(
+                    background: quiet || reuseInventory, maximumAge: maximumAge)
                 guard
                     Self.isCurrentSessionKanbanResult(
                         generationMatches: generation == self.sessionKanbanRefreshGeneration,
@@ -420,6 +440,14 @@ extension ControlCenterModel {
                     "kanban.session", error: Self.safeUserDiagnostic(error.localizedDescription))
             }
         }
+    }
+
+    static func sessionKanbanBackstopAge(
+        quiet: Bool, knownTasks: [KanbanTaskSummary], hasUnresolvedReference: Bool
+    ) -> TimeInterval? {
+        guard quiet, !hasUnresolvedReference else { return nil }
+        let finished: Set<String> = ["done", "archived", "completed", "cancelled", "canceled"]
+        return knownTasks.allSatisfy { finished.contains($0.status.lowercased()) } ? 90 : nil
     }
 
     static func shouldCoalesceSessionKanbanRefresh(
@@ -1363,7 +1391,10 @@ extension ControlCenterModel {
                     result = try await cli.kanbanBlock(
                         boardSlug: board, taskID: task.id)
                 case .unblock:
-                    guard await canReleaseKanbanTask(task, board: board, using: cli, binding: binding, cliWrite: true)
+                    guard
+                        await canReleaseKanbanTask(
+                            task, board: board, using: cli, binding: binding, errorTitle: "Could not unblock task",
+                            cliWrite: true)
                     else { return }
                     result = try await cli.kanbanUnblock(
                         boardSlug: board, taskID: task.id)
@@ -1442,7 +1473,9 @@ extension ControlCenterModel {
                 case .promote:
                     guard
                         await canReleaseKanbanTask(
-                            request.task, board: board, using: cli, binding: binding, cliWrite: true
+                            request.task, board: board, using: cli, binding: binding,
+                            errorTitle: "Could not promote task",
+                            cliWrite: true
                         )
                     else {
                         return
@@ -1627,7 +1660,10 @@ extension ControlCenterModel {
         Task {
             defer { finishAction(actionID) }
             do {
-                guard await canReleaseKanbanTask(task, board: board, using: cli, binding: binding) else { return }
+                guard
+                    await canReleaseKanbanTask(
+                        task, board: board, using: cli, binding: binding, errorTitle: "Could not move task")
+                else { return }
                 _ = try await cli.kanbanMove(boardSlug: board, taskID: task.id, status: lane.status)
             } catch {
                 reportActionError(
@@ -1757,19 +1793,30 @@ extension ControlCenterModel {
 
     private func canReleaseKanbanTask(
         _ task: KanbanTaskSummary, board: String?, using cli: HermesCLIAdapter, binding: UInt64,
-        cliWrite: Bool = false
+        errorTitle: String, cliWrite: Bool = false
     ) async -> Bool {
         guard binding == clientBindingGeneration else { return false }
         // Both transports must use an explicit board; CLI commands additionally
         // require support for pinning it with --board.
-        guard let board, !board.isEmpty, !cliWrite || canReleaseViaCLI(board: board) else {
-            reportActionError("Could not release task", message: "Select a supported Kanban board and try again.")
+        guard let board, !board.isEmpty else {
+            reportActionError(
+                errorTitle, message: "Herm couldn’t identify the task’s board. Refresh the board and try again.")
+            return false
+        }
+        guard !cliWrite || canReleaseViaCLI(board: board) else {
+            reportActionError(errorTitle, message: "This gateway doesn’t support the command on a specific board.")
             return false
         }
         let key = KanbanTaskIdentity(boardSlug: board, taskID: task.id)
-        var reply = try? await cli.tasksDetail(key)
-        let needsFallback = reply.flatMap { Self.tasksDetailEvidence($0, for: key) } == nil
-        if needsFallback, canReleaseViaCLI(board: board),
+        var evidence: TasksDetailEvidence?
+        var readError: String?
+        do {
+            evidence = Self.tasksDetailEvidence(try await cli.tasksDetail(key), for: key)
+        } catch {
+            readError = Self.safeUserDiagnostic(error.localizedDescription)
+        }
+        guard binding == clientBindingGeneration else { return false }
+        if evidence?.parkEvidenceAvailable != true, canReleaseViaCLI(board: board),
             let output = try? await cli.kanbanShow(boardSlug: board, taskID: task.id), output.succeeded,
             let data = output.stdout.data(using: .utf8),
             var row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -1786,13 +1833,26 @@ extension ControlCenterModel {
                 }
                 return event
             }
-            reply = row
+            if let fallback = Self.tasksDetailEvidence(row, for: key) {
+                evidence = fallback
+                readError = nil
+            }
         }
         guard binding == clientBindingGeneration else { return false }
-        guard let reply, let detail = Self.tasksDetailEvidence(reply, for: key), detail.parkEvidenceAvailable,
-            detail.parkEpisode == nil
-        else {
-            reportActionError("Could not release task", message: "Refresh the task, then use Start if it is parked.")
+        guard let evidence, evidence.parkEvidenceAvailable else {
+            let message =
+                if let readError, !readError.isEmpty {
+                    "Couldn’t load task details from Hermes. \(readError)"
+                } else if evidence == nil {
+                    "Hermes returned task details Herm couldn’t verify. No status change was sent."
+                } else {
+                    "Hermes didn’t provide enough task history to tell whether this card is parked. No status change was sent."
+                }
+            reportActionError(errorTitle, message: message)
+            return false
+        }
+        guard evidence.parkEpisode == nil else {
+            reportActionError(errorTitle, message: "This task is parked and can’t be moved from Kanban.")
             return false
         }
         return true

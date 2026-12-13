@@ -14,11 +14,14 @@ private final class RecordingRPCClient: HermesRPCClientProtocol {
     var calls: [Call] = []
     var responses: [[String: Any]] = []
     var nativeVerified = false
+    var cannedReply: ((Call) -> [String: Any])?
 
     func connect() async throws {}
 
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
-        calls.append(Call(method: method, params: params))
+        let call = Call(method: method, params: params)
+        calls.append(call)
+        if let cannedReply { return cannedReply(call) }
         return responses.isEmpty ? [:] : responses.removeFirst()
     }
 
@@ -70,6 +73,35 @@ struct HermesControlTransportTests {
         #expect((result["sessions"] as? [[String: Any]])?.first?["id"] as? String == "a")
     }
 
+    @Test func nativeArchiveReadsEachNamedPageOnceAndRetainsAvailableProfiles() async throws {
+        let history = try #require(
+            try HermesNativeSessionHistory("/api/profiles/sessions?profile=all&archived=only&limit=2"))
+        var requests: [String] = []
+        var ids: [String] = []
+        let incomplete = try await history.scanArchive { path in
+            if path == "/api/profiles" {
+                requests.append("registry")
+                return ["profiles": [["name": "a"], ["name": "b"], ["name": "closed"]]]
+            }
+            let args = URLComponents(string: path)?.queryItems ?? []
+            let owner = try #require(args.first { $0.name == "profile" }?.value)
+            let offset = try #require(args.first { $0.name == "offset" }?.value.flatMap(Int.init))
+            requests.append("\(owner):\(offset)")
+            if owner == "closed" { return ["errors": [["profile": owner]]] }
+            let rows: [[String: Any]] = (offset..<min(3, offset + 2)).map {
+                ["id": "\(owner)-\($0)", "profile": owner, "archived": true]
+            }
+            return [
+                "sessions": rows + [["id": "pin", "profile": owner, "pinned": true, "archived": false]], "total": 3,
+            ]
+        } onPage: { rows in
+            ids += rows.compactMap { $0["id"] as? String }
+        }
+        #expect(incomplete)
+        #expect(requests == ["registry", "a:0", "b:0", "closed:0", "a:2", "b:2"])
+        #expect(ids == ["a-0", "a-1", "b-0", "b-1", "a-2", "b-2"])
+    }
+
     @Test func nativeAuthorizedHistoryProjection() async throws {
         let history = try #require(try HermesNativeSessionHistory("/api/profiles/sessions?profile=all&limit=1"))
         let result = try await history.read { path in
@@ -96,22 +128,21 @@ struct HermesControlTransportTests {
     }
     @Test func sidebarLiveSectionsShareProfileReadsAndReportFailuresIndependently() async throws {
         let client = RecordingRPCClient()
-        client.responses = [
-            [
-                "sessions": [
-                    ["id": "runtime", "session_key": "same", "status": "waiting"],
-                    ["id": "worker", "session_key": "running", "status": "working"],
-                ]
-            ],
-            ["approvals": [["request_id": "approval"]]],
-            ["sessions": [["id": "runtime", "session_key": "same", "status": "waiting"]]],
-            ["approvals": []],
-            ["sessions": [["id": "runtime", "session_key": "same", "status": "waiting"]]],
-            [:],
-        ]
+        client.cannedReply = { call in
+            let profile = call.params["profile"] as? String
+            if call.method == "approval.pending" {
+                if profile == "work" { return ["approvals": [["request_id": "approval"]]] }
+                return profile == "personal" ? ["approvals": []] : [:]
+            }
+            var rows = [["id": "runtime", "session_key": "same", "status": "waiting"]]
+            if profile == "work" {
+                rows.append(["id": "worker", "session_key": "running", "status": "working"])
+            }
+            return ["sessions": rows]
+        }
         let profiles = ["work", "personal", "unavailable"]
-        let statuses = await HermesControlRPC(client: client).sidebarLiveStatus(
-            for: [.needsYou, .running], profiles: profiles)
+        let statuses = await HermesControlRPC(client: client).sharedSidebarLiveStatus(
+            for: [.needsYou, .running], profiles: profiles, connectionEpoch: 1)
         let status = try #require(statuses[.needsYou])
         #expect(
             status.attention == [
@@ -121,9 +152,12 @@ struct HermesControlTransportTests {
             ])
         #expect(status.isIncomplete)
         #expect(statuses[.running] == SessionSidebarLiveStatus(ids: [.init(profileID: "work", resourceID: "running")]))
-        let methods = profiles.flatMap { _ in ["session.active_list", "approval.pending"] }
-        #expect(client.calls.map(\.method) == methods)
-        #expect(client.calls.compactMap { $0.params["profile"] as? String } == profiles.flatMap { [$0, $0] })
+        for method in ["session.active_list", "approval.pending"] {
+            let readProfiles = client.calls.filter { $0.method == method }.compactMap {
+                $0.params["profile"] as? String
+            }
+            #expect(readProfiles.sorted() == profiles.sorted())
+        }
     }
 
     @Test func sidebarWindowsShareMatchingReadsButNeverAcrossAReconnect() async {
@@ -145,6 +179,22 @@ struct HermesControlTransportTests {
         #expect(client.calls.count == 2)
     }
 
+    @Test func settledPromptForcesNewNeedsYouRead() async {
+        let client = RecordingRPCClient()
+        client.responses = [
+            ["sessions": [["id": "question", "status": "needs_clarification"]]],
+            ["sessions": [["id": "question", "status": "working"]]],
+        ]
+        let rpc = HermesControlRPC(client: client)
+        let before = await rpc.sharedSidebarLiveStatus(
+            for: [.needsYou], profiles: ["work"], connectionEpoch: 1, promptRevision: 1)
+        #expect(before[.needsYou]?.attention == [.init(profileID: "work", resourceID: "question"): .needsClarification])
+        let after = await rpc.sharedSidebarLiveStatus(
+            for: [.needsYou], profiles: ["work"], connectionEpoch: 1, promptRevision: 2)
+        #expect(after[.needsYou]?.attention.isEmpty == true)
+        #expect(client.calls.count == 2)
+    }
+
     @Test func sidebarNeedsYouUsesExplicitWaitStatesButOmitsIdleAndRunningSessions() async throws {
         let client = RecordingRPCClient()
         client.responses = [
@@ -162,7 +212,7 @@ struct HermesControlTransportTests {
             ["sessions": [["id": "runtime-question", "session_key": "question", "status": "working"]]],
         ]
         let rpc = HermesControlRPC(client: client)
-        let states = await rpc.sidebarLiveStatus(for: [.needsYou], profiles: ["work"])
+        let states = await rpc.sharedSidebarLiveStatus(for: [.needsYou], profiles: ["work"], connectionEpoch: 1)
         #expect(
             states[.needsYou]?.attention == [
                 .init(profileID: "work", resourceID: "question"): .needsClarification,
@@ -170,28 +220,48 @@ struct HermesControlTransportTests {
                 .init(profileID: "work", resourceID: "blocked"): .blocked,
                 .init(profileID: "work", resourceID: "input"): .needsInput,
             ])
-        let refreshed = await rpc.sidebarLiveStatus(for: [.needsYou], profiles: ["work"])
+        let refreshed = await rpc.sharedSidebarLiveStatus(
+            for: [.needsYou], profiles: ["work"], connectionEpoch: 1, promptRevision: 1)
         #expect(refreshed[.needsYou]?.attention.isEmpty == true)
         #expect(client.calls.map(\.method) == ["session.active_list", "session.active_list"])
     }
 
     @Test func sidebarRunningRetainsQualifiedMatchesWhenSiblingReadFails() async throws {
         let client = RecordingRPCClient()
-        client.responses = [
-            [
+        client.cannedReply = { call in
+            guard call.params["profile"] as? String == "work" else { return [:] }
+            return [
                 "sessions": [
                     ["id": "live", "session_key": "saved", "status": "working"],
                     ["id": "idle", "status": "idle"],
                 ]
-            ],
-            [:],
-        ]
-        let statuses = await HermesControlRPC(client: client).sidebarLiveStatus(
-            for: [.running], profiles: ["work", "personal"])
+            ]
+        }
+        let statuses = await HermesControlRPC(client: client).sharedSidebarLiveStatus(
+            for: [.running], profiles: ["work", "personal"], connectionEpoch: 1)
         let status = try #require(statuses[.running])
         #expect(status.ids == [.init(profileID: "work", resourceID: "saved")])
         #expect(status.isIncomplete)
         #expect(client.calls.map(\.method) == ["session.active_list", "session.active_list"])
+    }
+
+    @Test func sidebarWindowsWithDifferentFiltersReuseTheirOverlappingProfile() async {
+        let client = RecordingRPCClient()
+        client.cannedReply = { call in
+            if call.method == "approval.pending" { return ["approvals": []] }
+            let profile = call.params["profile"] as? String ?? ""
+            return ["sessions": [["id": profile, "status": profile == "work" ? "waiting" : "working"]]]
+        }
+        let rpc = HermesControlRPC(client: client)
+        async let running = rpc.sharedSidebarLiveStatus(
+            for: [.running], profiles: ["work", "personal"], connectionEpoch: 1, promptRevision: 2)
+        async let needsYou = rpc.sharedSidebarLiveStatus(
+            for: [.needsYou], profiles: ["work"], connectionEpoch: 1, promptRevision: 2)
+        let (active, waiting) = await (running, needsYou)
+        #expect(active[.running]?.ids == [.init(profileID: "personal", resourceID: "personal")])
+        #expect(waiting[.needsYou]?.attention == [.init(profileID: "work", resourceID: "work"): .needsInput])
+        #expect(client.calls.filter { $0.method == "session.active_list" }.count == 2)
+        #expect(client.calls.filter { $0.method == "approval.pending" }.count == 1)
     }
 
     @Test func concurrentConnectionRequestsShareOneAttempt() async throws {
@@ -577,7 +647,7 @@ extension HermesControlTransportTests {
 
     @Test func archivedSessionsPageByServerWindowAndKeepProfileIdentity() async throws {
         let firstPage: [[String: Any]] = (0..<100).map {
-            ["id": "session-\($0)", "profile": "work", "archived": true]
+            ["id": "session-\($0)", "profile": "work", "archived": true, "source": $0 == 99 ? "oneshot" : "gui"]
         }
         let livePin: [String: Any] = ["id": "live-pin", "profile": "work", "pinned": true, "archived": false]
         let client = HTTPEnvelopeRPCClient(responses: [
@@ -591,8 +661,8 @@ extension HermesControlTransportTests {
                 "/api/profiles/sessions?profile=all&archived=only&order=recent&limit=100&offset=100",
             ])
         #expect(!archive.isIncomplete)
-        #expect(archive.sessions.count == 101)
-        #expect(!archive.sessions.contains { $0.id == "live-pin" })
+        #expect(archive.sessions.count == 100)
+        #expect(!archive.sessions.contains { ["live-pin", "session-99"].contains($0.id) })
         #expect(archive.sessions.filter { $0.id == "session-0" }.compactMap(\.profileID) == ["work", "personal"])
     }
 

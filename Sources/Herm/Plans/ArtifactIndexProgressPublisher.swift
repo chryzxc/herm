@@ -7,6 +7,15 @@ final class ArtifactIndexProgressPublisher {
         let isComplete: Bool
     }
 
+    struct FinalIndex: Sendable {
+        let snapshot: RichArtifactIndex.Snapshot
+        let cache: [ProfileScopedID: ArtifactIndexLoader.CachedSession]
+        let failedSessionCount: Int
+        let allFailed: Bool
+        let lastFailure: String?
+        let bookmarks: [RichArtifactBookmark]
+    }
+
     typealias Prepare =
         @Sendable (RichArtifactIndex.Snapshot, [ProfileScopedID: Update]) async -> RichArtifactIndex.Snapshot?
 
@@ -67,6 +76,61 @@ final class ArtifactIndexProgressPublisher {
     nonisolated static func newestFirst(_ lhs: ArtifactRecord, _ rhs: ArtifactRecord) -> Bool {
         if lhs.timestamp != rhs.timestamp { return lhs.timestamp > rhs.timestamp }
         return lhs.id < rhs.id
+    }
+
+    nonisolated static func finalize(
+        base: RichArtifactIndex.Snapshot, previous: [ArtifactRecord],
+        results: [ArtifactIndexLoader.SessionResult], sessions: [ProfileScopedID: HermesSession],
+        partial: [ProfileScopedID: [ArtifactRecord]], incomplete: Bool, scope: ProfileScopedID?,
+        bookmarks: [RichArtifactBookmark], resources: [ArtifactResourceBookmark]
+    ) throws -> FinalIndex {
+        var next: [ArtifactRecord] = []
+        var failedSessionIDs = Set<ProfileScopedID>()
+        var lastFailure: String?
+        var cache: [ProfileScopedID: ArtifactIndexLoader.CachedSession] = [:]
+        for result in results {
+            try Task.checkCancellation()
+            let key = ProfileScopedID(profileID: result.profileID, resourceID: result.sessionID)
+            if let error = result.error {
+                failedSessionIDs.insert(key)
+                lastFailure = error
+            } else {
+                next.append(contentsOf: result.records)
+                if let session = sessions[key] {
+                    cache[key] = .init(session: session, records: result.records)
+                }
+            }
+        }
+        next.append(contentsOf: partial.values.flatMap { $0 })
+        // Keep prior files from unavailable sessions until an authoritative read can replace them.
+        next.append(
+            contentsOf: previous.filter {
+                failedSessionIDs.contains($0.scopedSessionID) || (incomplete && sessions[$0.scopedSessionID] == nil)
+            })
+        var records = Dictionary(next.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let allFailed = !failedSessionIDs.isEmpty && records.isEmpty
+        for bookmark in resources where records[bookmark.id] == nil {
+            guard scope == nil || scope == bookmark.record.scopedSessionID else { continue }
+            records[bookmark.id] = bookmark.record
+        }
+        try Task.checkCancellation()
+        var ordered = records.values.sorted(by: newestFirst)
+        let reconciled = RichArtifactStateStore.reconciledBookmarks(
+            bookmarks, with: ordered.compactMap { $0.generated?.reference })
+        for bookmark in reconciled where records[bookmark.id] == nil {
+            let reference = bookmark.reference
+            let owner = ProfileScopedID(profileID: reference.profileID, resourceID: reference.sessionID)
+            guard scope == nil || scope == owner else { continue }
+            ordered.append(
+                ArtifactRecord(
+                    value: "", sessionID: reference.sessionID, sessionTitle: bookmark.sessionTitle,
+                    timestamp: .distantPast, profileID: reference.profileID, unavailableBookmark: bookmark))
+        }
+        try Task.checkCancellation()
+        let snapshot = base.records == ordered ? base : RichArtifactIndex.Snapshot(ordered)
+        return FinalIndex(
+            snapshot: snapshot, cache: cache, failedSessionCount: failedSessionIDs.count, allFailed: allFailed,
+            lastFailure: lastFailure, bookmarks: reconciled)
     }
 
     nonisolated static func prepareInBackground(

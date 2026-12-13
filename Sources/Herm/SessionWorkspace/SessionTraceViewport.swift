@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Shared by drawing and navigation so short steps keep the same minimum hit width.
 struct SessionTraceBarLayout {
-    enum Offscreen { case earlier, later }
+    enum Offscreen: Equatable { case earlier, later }
     let x: CGFloat
     let width: CGFloat
 
@@ -25,7 +25,7 @@ struct SessionTraceBarLayout {
 }
 
 /// Resolve the full row set once per projection, never once per clock tick.
-struct SessionTraceTimeBounds {
+struct SessionTraceTimeBounds: Sendable {
     let origin: Date
     let finish: Date
     let activeShift: TimeInterval?
@@ -60,11 +60,34 @@ final class SessionTracePreparationCache {
         }
     }
 
-    struct Prepared {
+    struct Prepared: Sendable {
         let crew: SessionCrewProjection
         let lanes: SessionActivityLanes
         let bounds: SessionTraceTimeBounds
-        let toolGeometry: SessionActivityToolGeometry
+        let overview: SessionTraceOverviewGeometry
+        let byID: [String: SessionTraceRow]
+        let parentIDs: Set<String>
+        let slowestID: String?
+        let counts: (models: Int, tools: Int, workers: Int, errors: Int, tokens: Int?)
+    }
+
+    struct AllActivity: Sendable {
+        let turn: SessionTraceTurn
+        let prefix: SessionTraceProjection.CombinedPrefix
+        let prepared: Prepared
+        let visible: [(row: SessionTraceRow, depth: Int)]
+
+        nonisolated static func build(
+            _ turns: [SessionTraceTurn], reusing prefix: SessionTraceProjection.CombinedPrefix?
+        ) -> Self? {
+            guard let result = SessionTraceProjection.combined(turns, reusing: prefix), !Task.isCancelled else {
+                return nil
+            }
+            let prepared = SessionTracePreparationCache.build(result.turn)
+            let visible = SessionTraceProjection.visible(result.turn.rows, collapsed: [], query: "")
+            guard !Task.isCancelled else { return nil }
+            return Self(turn: result.turn, prefix: result.prefix, prepared: prepared, visible: visible)
+        }
     }
 
     private var previous: SessionTraceTurn?
@@ -74,16 +97,12 @@ final class SessionTracePreparationCache {
         (rows: [SessionTraceRow], collapsed: Set<String>, visible: [(row: SessionTraceRow, depth: Int)])?
     private(set) var buildCount = 0
     private(set) var disclosureBuildCount = 0
+    var lastCombined: SessionTraceTurn? { history?.combined }
 
     func combined(_ turns: [SessionTraceTurn]) -> SessionTraceTurn? {
         if let history, history.turns == turns { return history.combined }
         let combined = SessionTraceProjection.combined(turns)
-        // An earlier live turn can move later rows as wall-clock time advances.
-        let dependsOnClock = turns.contains { turn in
-            turn.rows.contains { $0.active && $0.start != nil }
-                && turns.contains { $0.id != turn.id && $0.start >= turn.start }
-        }
-        history = dependsOnClock ? nil : (turns, combined)
+        history = (turns, combined)
         return combined
     }
 
@@ -97,16 +116,23 @@ final class SessionTracePreparationCache {
 
     func prepare(_ turn: SessionTraceTurn) -> Prepared {
         if previous == turn, let cached { return cached }
-        let crew = SessionCrewProjection(rows: turn.rows)
-        let lanes = SessionActivityLanes(crew)
-        let bounds = SessionTraceTimeBounds(turn)
-        let prepared = Prepared(
-            crew: crew, lanes: lanes, bounds: bounds,
-            toolGeometry: SessionActivityToolGeometry(lanes: lanes, origin: bounds.origin))
+        let prepared = Self.build(turn)
         previous = turn
         cached = prepared
         buildCount += 1
         return prepared
+    }
+
+    private nonisolated static func build(_ turn: SessionTraceTurn) -> Prepared {
+        let crew = SessionCrewProjection(rows: turn.rows)
+        let lanes = SessionActivityLanes(crew)
+        let bounds = SessionTraceTimeBounds(turn)
+        return Prepared(
+            crew: crew, lanes: lanes, bounds: bounds,
+            overview: SessionTraceOverviewGeometry(rows: turn.rows, origin: bounds.origin),
+            byID: Dictionary(turn.rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+            parentIDs: Set(turn.rows.compactMap(\.parentID)), slowestID: turn.slowestRowID,
+            counts: (turn.modelCallCount, turn.toolCount, turn.agentCount, turn.errorCount, turn.reportedTokens))
     }
 }
 

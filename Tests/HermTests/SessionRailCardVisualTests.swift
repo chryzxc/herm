@@ -42,7 +42,7 @@ struct SessionRailCardVisualTests {
                 onViewPin: { _ in
                     navigations.append("pin")
                     return true
-                }, onViewTimeline: { navigations.append("timeline") }
+                }, onOpenSubagents: { navigations.append($0 ?? "journal") }
             )
             .padding(16)
         }.frame(width: 330).dockThemedRoot()
@@ -74,17 +74,11 @@ struct SessionRailCardVisualTests {
         #expect(elements(host).contains { ($0.accessibilityLabel?() ?? "").contains("In progress: Task 1") })
         #expect(!elements(host).contains { ($0.accessibilityLabel?() ?? "").contains("sh lane.sh 1") })
         try await press("Subagents")
-        // AppKit exposes combined static text as AXValue rather than AXLabel.
-        let agentValues = elements(host).filter { $0.accessibilityRole?() == .staticText }.compactMap {
-            ($0 as? NSObject)?.perform(NSSelectorFromString("accessibilityValue"))?.takeUnretainedValue() as? String
-        }
-        for text in ["Builder, Running", "Reviewer, Status not current", "Write tests, 12.0s", "Audit, Failed"] {
-            #expect(agentValues.contains(text))
-        }
-        let agentText = (agentValues + elements(host).compactMap { $0.accessibilityLabel?() }).joined(separator: " | ")
+        let agentText = elements(host).compactMap { $0.accessibilityLabel?() }.joined(separator: " | ")
         #expect(!agentText.contains("sh lane.sh 1") && !agentText.contains("Reviewing code"))
-        try await press("View in timeline")
-        #expect(navigations == ["timeline"])
+        try await press("Builder")
+        try await press("Open work journal")
+        #expect(navigations == ["a", "journal"])
         navigations.removeAll()
         for section in [
             "Needs attention", "Tasks", "Outputs", "Pinned items", "Workspace",

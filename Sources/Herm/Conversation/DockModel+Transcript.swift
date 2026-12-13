@@ -223,11 +223,13 @@ extension DockModel {
     /// running: a Bot's `hermes -p <bot> chat -Q` writes straight to its
     /// profile's state.db, so no events reach Herm. Show its activity as a
     /// live turn and re-read stored rows until the reply lands.
-    func showExternalTurn(_ activity: [ActiveToolCall], generation: Int) {
+    func showExternalTurn(_ activity: [ActiveToolCall], generation: Int, knownStopped: Bool = false) {
         // ponytail: idle-time heuristic; a single tool call quieter than this
         // reads as finished. Switch to a Hermes liveness flag if one appears.
         let idleLimit: TimeInterval = 15 * 60
-        guard let latest = activity.map(\.startedAt).max(), Date().timeIntervalSince(latest) < idleLimit else {
+        guard !knownStopped, let latest = activity.map(\.startedAt).max(),
+            Date().timeIntervalSince(latest) < idleLimit
+        else {
             // Long dead: keep what it did visible instead of dropping it.
             messages.append(
                 ChatMessage(
@@ -408,13 +410,19 @@ extension DockModel {
     }
 
     var canLoadEarlierTranscript: Bool {
-        guard let cursor = transcriptHistoryCursor, cursor.hasMore, !isLoadingEarlierTranscript else { return false }
+        guard let cursor = transcriptHistoryCursor, cursor.hasMore || !deferredBotArchiveRows.isEmpty,
+            !isLoadingEarlierTranscript
+        else { return false }
         return cursor.storageSessionID == sessionStorageID
     }
 
     /// Refills the stored history buffer before the reader reaches its oldest message.
     func loadEarlierTranscriptIfAvailable() {
         guard canLoadEarlierTranscript, let cursor = transcriptHistoryCursor else { return }
+        if !cursor.hasMore {
+            prependBotArchivePage()
+            return
+        }
         if let retryAfter = earlierTranscriptRetryAfter, retryAfter > Date() { return }
         isLoadingEarlierTranscript = true
         let generation = sessionResumeGeneration
@@ -492,7 +500,7 @@ extension DockModel {
     }
 
     private func canPrependDisjoint(_ restored: RestoredTranscript, cursor: TranscriptHistoryCursor) -> Bool {
-        guard !restored.messages.isEmpty,
+        guard deferredBotArchiveRows.isEmpty, !restored.messages.isEmpty,
             !restored.rowIDs.keys.contains(where: { transcriptMessageIDsByRowID[$0] != nil })
         else { return false }
         if cursor.readOnlyResolvedSessionID != nil { return true }
@@ -552,9 +560,20 @@ extension DockModel {
         storedMessageReferences.merge(references.lazy.map { (renamed[$0.key] ?? $0.key, $0.value) }) {
             current, _ in current
         }
+        let oldestDate = restored.timestampedMessageIndices.first.map { restored.messages[$0].timestamp }
+        let prefix = restoreBotArchiveRows(beforeStoredRows: inserted, oldestDate: oldestDate, archivePage: false)
         publishTranscriptPrepend(
-            inserted + retained, inserted: inserted.count, removed: messages.count - retained.count)
+            prefix + retained, inserted: prefix.count, removed: messages.count - retained.count)
         DebugLog.write("model: loaded \(restored.messages.count) earlier messages (offset \(cursor.nextOffset))")
+    }
+
+    private func prependBotArchivePage() {
+        let prefix = restoreBotArchiveRows(beforeStoredRows: [], oldestDate: nil, archivePage: true)
+        if prefix.isEmpty {
+            transcriptPresentationChanges.send()
+        } else {
+            publishTranscriptPrepend(prefix + messages, inserted: prefix.count, removed: 0)
+        }
     }
 
     private func publishTranscriptPrepend(_ joined: [ChatMessage], inserted: Int, removed: Int) {
@@ -576,7 +595,7 @@ extension DockModel {
             current.profileID == checkpoint.cursor.profileID,
             current.readOnlyResolvedSessionID == checkpoint.cursor.readOnlyResolvedSessionID,
             let boundary = messages.firstIndex(where: { $0.id == checkpoint.oldestRetainedMessageID }),
-            boundary > 0, messages.prefix(boundary).allSatisfy({ hasStoredTranscriptRow(for: $0.id) })
+            boundary > 0, canDiscardTranscriptPrefix(before: boundary)
         else { return }
 
         discardStoredTranscriptPrefix(before: boundary, cursor: checkpoint.cursor)
@@ -593,11 +612,13 @@ extension DockModel {
     /// True while stored history older than the loaded transcript remains.
     var hasUnloadedTranscript: Bool {
         guard let cursor = transcriptHistoryCursor else { return false }
-        return cursor.hasMore && cursor.storageSessionID == sessionStorageID
+        return (cursor.hasMore || !deferredBotArchiveRows.isEmpty) && cursor.storageSessionID == sessionStorageID
     }
 
     func loadTranscriptTimelineIfNeeded() {
-        guard hasUnloadedTranscript, transcriptTimelineTask == nil, sessionTranscriptPreview == nil else { return }
+        guard transcriptHistoryCursor?.hasMore == true, hasUnloadedTranscript,
+            transcriptTimelineTask == nil, sessionTranscriptPreview == nil
+        else { return }
         loadTranscriptTimeline(generation: sessionResumeGeneration)
     }
 
@@ -653,6 +674,25 @@ extension DockModel {
             return try await MessageNavigator.searchInBackground(items: input.snapshot.items, query: input.query)
         }
         let generation = sessionResumeGeneration
+        let sessionIDs = currentSessionIDs
+        let archived = deferredBotArchiveRows.compactMap { row in
+            botArchiveRecord(for: row).map { (row, $0) }
+        }
+        let archiveSearch: Task<[MessageNavigatorItem], Never>? =
+            archived.isEmpty
+            ? nil
+            : Task.detached(
+                priority: .userInitiated
+            ) {
+                let items = archived.enumerated().compactMap { index, entry -> MessageNavigatorItem? in
+                    guard !Task.isCancelled,
+                        let message = BotTranscriptProjection.restore(entry.0, record: entry.1, sessionIDs: sessionIDs)
+                    else { return nil }
+                    return MessageNavigator.item(for: message, ordinal: index + 1, sessionID: input.sessionID)
+                }
+                return MessageNavigator.search(items: items, query: input.query)
+            }
+        defer { archiveSearch?.cancel() }
         let index = try await loadStoredSearch(cursor: cursor, generation: generation)
         var batches: [[MessageNavigatorItem]] = []
         var olderCount = 0
@@ -677,18 +717,25 @@ extension DockModel {
             try await collect(page.projection)
             tail = page.cursor
         }
-        let loaded = try await MessageNavigator.searchLoadedInBackground(input, olderCount: olderCount)
+        let olderTotal = olderCount + archived.count
+        let loaded = try await MessageNavigator.searchLoadedInBackground(input, olderCount: olderTotal)
+        let archiveMatches = await withTaskCancellationHandler {
+            await archiveSearch?.value ?? []
+        } onCancel: {
+            archiveSearch?.cancel()
+        }
         try Task.checkCancellation()
         guard generation == sessionResumeGeneration, sessionStorageID == cursor.storageSessionID,
             transcriptHistoryCursor?.readOnlyResolvedSessionID == cursor.readOnlyResolvedSessionID
         else { throw CancellationError() }
-        return batches.reversed().flatMap { batch in
-            batch.map { item in
-                var result = item
-                result.ordinal += olderCount
-                return result
-            }
-        } + loaded
+        return archiveMatches
+            + batches.reversed().flatMap { batch in
+                batch.map { item in
+                    var result = item
+                    result.ordinal += olderTotal
+                    return result
+                }
+            } + loaded
     }
 
     func setTranscriptSearchDemand(_ host: ObjectIdentifier, active: Bool) {
@@ -760,11 +807,12 @@ extension DockModel {
 
     /// Loads through `rowID` (or to the beginning when nil) in turn-aligned prepends.
     @discardableResult
-    func loadTranscriptHistory(through rowID: Int?) async -> UUID? {
+    func loadTranscriptHistory(through rowID: Int?, archivedBotID: UUID? = nil) async -> UUID? {
         let generation = sessionResumeGeneration
         while true {
             guard !Task.isCancelled, generation == sessionResumeGeneration else { return nil }
             if let rowID, let loaded = loadedMessageID(forRowID: rowID) { return loaded }
+            if let archivedBotID, messages.contains(where: { $0.id == archivedBotID }) { return archivedBotID }
             guard isLoadingEarlierTranscript else { break }
             do {
                 try await Task.sleep(for: .milliseconds(20))
@@ -786,11 +834,21 @@ extension DockModel {
                 try Task.checkCancellation()
                 let loaded = try await fetchEarlierTranscriptRows(
                     from: cursor, limit: TranscriptHistoryPaging.maximumPageRowLimit,
-                    minimumDisplayRows: .max, maximumPages: .max, alignToTurn: true)
+                    minimumDisplayRows: archivedBotID == nil ? .max : 1,
+                    maximumPages: archivedBotID == nil ? .max : TranscriptHistoryPaging.maximumConversationBufferPages,
+                    alignToTurn: true)
                 try await prepareEarlierTranscript(loaded, previousCursor: cursor, generation: generation)
                 if let rowID, loaded.cursor.seenRowIDs.contains(rowID) { break }
+                if let archivedBotID, messages.contains(where: { $0.id == archivedBotID }) { return archivedBotID }
                 await Task.yield()
                 guard generation == sessionResumeGeneration else { throw CancellationError() }
+            }
+            while rowID == nil, !deferredBotArchiveRows.isEmpty {
+                try Task.checkCancellation()
+                guard generation == sessionResumeGeneration else { throw CancellationError() }
+                prependBotArchivePage()
+                if let archivedBotID, messages.contains(where: { $0.id == archivedBotID }) { return archivedBotID }
+                await Task.yield()
             }
         } catch is CancellationError {
             return nil

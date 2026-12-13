@@ -153,6 +153,7 @@ final class DeveloperWorkflowModel: ObservableObject {
     private var notificationsEnabled = false
     private var watchedPaths: [String: String] = [:]
     private var watchedFingerprints: [String: String] = [:]
+    private var watchedRevisions: [String: RepositoryWatchRevision] = [:]
     @Published private(set) var reviewedFileIDs = Set<String>()
     private weak var preferencesStore: CommandCenterPreferencesStore?
     private let watcher = RepositoryWatchService()
@@ -715,6 +716,9 @@ final class DeveloperWorkflowModel: ObservableObject {
         watchedFingerprints = watchedFingerprints.filter { key, _ in
             desired[key].map { $0 == watchedPaths[key] } ?? false
         }
+        watchedRevisions = watchedRevisions.filter { key, _ in
+            desired[key].map { $0 == watchedPaths[key] } ?? false
+        }
         watchedPaths = desired
         watcher.synchronize(desired)
         if let repositoryFingerprint, desired[repository.repositoryID] == repository.path {
@@ -723,12 +727,16 @@ final class DeveloperWorkflowModel: ObservableObject {
         let token = watchGeneration
         for (id, path) in desired where watchedFingerprints[id] == nil {
             Task { [weak self] in
-                guard let fingerprint = await RepositoryService.fingerprint(path: path) else { return }
+                let changes = await RepositoryService.changeSnapshot(path: path)
+                guard let revision = await RepositoryService.changeRevision(path: path, changes: changes) else {
+                    return
+                }
                 await MainActor.run {
                     guard let self, token == self.watchGeneration, self.watchedPaths[id] == path,
                         self.watchedFingerprints[id] == nil
                     else { return }
-                    self.watchedFingerprints[id] = fingerprint
+                    self.watchedFingerprints[id] = revision.fingerprint
+                    self.watchedRevisions[id] = RepositoryWatchRevision(changes: changes, revision: revision)
                 }
             }
         }
@@ -760,21 +768,30 @@ final class DeveloperWorkflowModel: ObservableObject {
                 ignored = false
             }
             guard !Task.isCancelled, token == self.watchGeneration else { return }
-            if !ignored { await self.refreshWatchedRepository(id, watchToken: token) }
+            if !ignored {
+                let paths: Set<String>?
+                if case .files(let files) = self.pendingWatchChanges[id] { paths = files } else { paths = nil }
+                await self.refreshWatchedRepository(id, watchToken: token, changedPaths: paths)
+            }
             guard !Task.isCancelled, token == self.watchGeneration else { return }
             self.pendingWatchChanges[id] = nil
             self.debounceTasks[id] = nil
         }
     }
 
-    private func refreshWatchedRepository(_ id: String, watchToken: UUID) async {
+    private func refreshWatchedRepository(_ id: String, watchToken: UUID, changedPaths: Set<String>?) async {
         guard let path = watchedPaths[id] else { return }
+        let priorRevision = watchedRevisions[id].flatMap {
+            $0.revision.fingerprint == watchedFingerprints[id] ? $0 : nil
+        }
         let changes = await RepositoryService.changeSnapshot(path: path)
-        let revision = await RepositoryService.changeRevision(path: path, changes: changes)
+        let revision = await RepositoryService.changeRevision(
+            path: path, changes: changes, previous: priorRevision, changedPaths: changedPaths)
         guard !Task.isCancelled, watchToken == watchGeneration, watchedPaths[id] == path, let revision else {
             return
         }
         let fingerprint = revision.fingerprint
+        watchedRevisions[id] = RepositoryWatchRevision(changes: changes, revision: revision)
         guard let prior = watchedFingerprints[id] else {
             watchedFingerprints[id] = fingerprint
             return

@@ -6,7 +6,7 @@ struct SessionRailSummarySections: View {
     let onOpenOutput: (ArtifactRecord) -> Void
     let onRespondInChat: () -> Void
     let onViewPin: (PinnedMessage) async -> Bool
-    var onViewTimeline: () -> Void = {}
+    var onOpenSubagents: (String?) -> Void = { _ in }
     var onRestoreCheckpoint: (RestoreCheckpoint) -> Void = { _ in }
     var onOpenPlan: (SessionPlan) -> Void = { _ in }
     var onTrackPlan: (SessionPlan) -> Void = { _ in }
@@ -70,12 +70,22 @@ struct SessionRailSummarySections: View {
                 detail: running > 0 ? "\(running) running" : nil
             ) {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(summary.subagents) { agent in
-                        SessionRailSubagentRow(agent: agent)
+                    ForEach(SessionSubagentJournalProjection.ordered(summary.subagents)) { agent in
+                        Button {
+                            onOpenSubagents(agent.id)
+                        } label: {
+                            HStack(spacing: 6) {
+                                SessionRailSubagentRow(agent: agent)
+                                DockIcon(.caretRight, size: 10, color: .dockMetadataText)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.dockHover)
+                        .accessibilityHint("Opens this subagent’s work journal")
                     }
                 }
             } footer: {
-                Button("View in timeline", action: onViewTimeline).buttonStyle(.dockLink)
+                Button("Open work journal") { onOpenSubagents(nil) }.buttonStyle(.dockLink)
             }
         }
         if !summary.checkpoints.isEmpty {

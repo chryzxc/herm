@@ -582,8 +582,12 @@ struct NotchAssistantTests {
         let workspace = makeVoiceModel(rpc)
         defer { workspace.shutdown() }
         workspace.isHermesConnected = true
-        workspace.approvalText = "Review access"
-        workspace.approvalTitle = "Approve publishing"
+        workspace.receiveGatewayEvent(
+            "approval.request",
+            params: [
+                "session_id": "approval",
+                "payload": ["request_id": "publish", "title": "Approve publishing", "command": "Review access"],
+            ])
         let control = ControlCenterModel()
         control.dockModel = workspace
         control.rpc = HermesControlRPC(client: rpc)

@@ -39,13 +39,18 @@ struct SessionActivityGlyph: View {
 }
 
 /// Aggregate the resolved statuses used by conversation rows.
-struct ChatRailActivity: Equatable {
+struct ChatRailActivity: Equatable, Sendable {
     let isWorking: Bool
     let unreadCount: Int
 
     init(statuses: [SidebarSessionStatus], foregroundWorking: Bool, isConnected: Bool) {
         isWorking = isConnected && (foregroundWorking || statuses.contains(.working))
         unreadCount = statuses.filter { $0 == .unreadComplete }.count
+    }
+
+    init(merging activities: [Self]) {
+        isWorking = activities.contains(where: \.isWorking)
+        unreadCount = activities.reduce(0) { $0 + $1.unreadCount }
     }
 
     var unreadBadgeLabel: String { unreadCount > 99 ? "99+" : "\(unreadCount)" }
@@ -243,9 +248,7 @@ struct SessionNavRail: View {
                     isConnected: isHermesConnected, issue: hermesConnectionIssue,
                     primaryName: model.gatewaySettings.name, primaryIsLocal: model.sharesMacWorkspace,
                     endpoint: (model.controlRPCClient as? HermesGateway)?.endpointDescription ?? "Hermes Agent",
-                    // The installed CLI only describes a local backend.
-                    version: GatewayConnectionStore.isLocalBackend
-                        ? agentUpdateService.installed.map { "Hermes \($0.displayVersion)" } : nil,
+                    primaryModel: model, installedVersion: agentUpdateService.installed?.displayVersion,
                     service: controlCenter.gatewayService, style: style, onReconnect: onReconnect)
                 destination(
                     "Settings and appearance", icon: .gear,
@@ -575,7 +578,8 @@ private struct HermesConnectionButton: View {
     let primaryName: String
     let primaryIsLocal: Bool
     let endpoint: String
-    let version: String?
+    let primaryModel: DockModel
+    let installedVersion: String?
     @ObservedObject var service: HermesGatewayLifecycleModel
     let style: DockThemePalette
     let onReconnect: () async -> Void
@@ -637,9 +641,9 @@ private struct HermesConnectionButton: View {
                             .disabled(isReconnecting)
                         }
                     }
-                    Text(
-                        [gateways.workspaces.isEmpty ? nil : title, endpoint, version]
-                            .compactMap(\.self).joined(separator: " · ")
+                    GatewayVersionDetail(
+                        model: primaryModel, source: primaryIsLocal ? .installed(installedVersion) : .runtime,
+                        prefix: [gateways.workspaces.isEmpty ? nil : title, endpoint].compactMap(\.self)
                     )
                     .dockFont(.body)
                     .foregroundStyle(Color.dockSecondaryText)
@@ -714,7 +718,7 @@ private struct GatewayConnectionRow: View {
                     .dockFont(.body, weight: .semibold)
                     .foregroundStyle(Color.dockPrimaryText)
                     .lineLimit(1)
-                Text(state.title)
+                GatewayVersionDetail(model: workspace.model, source: .runtime, prefix: [state.title])
                     .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                 if state == .unavailable, let issue = workspace.issue {
                     Text(issue).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(2)

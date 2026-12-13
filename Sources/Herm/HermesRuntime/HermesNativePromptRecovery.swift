@@ -21,6 +21,29 @@ enum HermesNativePromptRecovery {
         }
     }
 
+    static func generation(in payload: [String: Any]) -> Int? {
+        guard let id = payload["prompt_id"] as? String, !id.isEmpty,
+            let generation = payload["execution_generation"] as? Int, generation >= 0
+        else { return nil }
+        return generation
+    }
+
+    /// The relay exposes the same canonical prompt controls as a native owner,
+    /// even though the app uses the legacy-compatible WebSocket transport.
+    @MainActor static func respond(
+        using client: HermesRPCClientProtocol, approval: Bool, session: String, profile: String?,
+        promptID: String, generation: Int, value: String
+    ) async throws -> [String: Any] {
+        let method = approval ? "approval.respond" : "clarify.respond"
+        var params: [String: Any] = [
+            "session_id": session, "prompt_id": promptID, "execution_generation": generation,
+            approval ? "choice" : "answer": value,
+        ]
+        params["profile"] = profile
+        let reply = Reply(method: method, params: params, key: [])
+        return try await reply.acknowledged(client.request(method, params: params))
+    }
+
     static func reply(_ method: String, params: [String: Any], snapshot: [String: Any], profile: String) throws -> Reply
     {
         let approval = method == "approval.respond"

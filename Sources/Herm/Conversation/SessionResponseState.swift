@@ -23,8 +23,14 @@ struct SessionPendingSend {
     var acceptedStatus: String? = nil
     var admissionID: String? = nil
     var visibleMessageID: UUID? = nil
+    var queuedTurnStartedAt: Date? = nil
 
     var isQueuedAtGateway: Bool { phase == .acknowledged && acceptedStatus == "queued" }
+
+    mutating func markQueuedTurnStarted(at date: Date) {
+        acceptedStatus = "started"
+        queuedTurnStartedAt = date
+    }
 
     var deliveryStatus: MessageDeliveryStatus? {
         switch phase {
@@ -55,11 +61,57 @@ struct SessionPendingSendReconciliation {
         let messageID: UUID
         let rowID: Int
     }
-    var unmatchedMessages: [ChatMessage] = []
+    var unmatchedSends: [SessionPendingSend] = []
     var resolved: [Resolution] = []
+
+    var queuedMessages: [ChatMessage] {
+        unmatchedSends.filter(\.isQueuedAtGateway).map(\.message)
+    }
+
+    func mergingUnmatchedSends(into restored: RestoredTranscript) -> [ChatMessage] {
+        let submitted = unmatchedSends.filter { !$0.isQueuedAtGateway }
+        guard !submitted.isEmpty else { return restored.messages }
+        let indices = Dictionary(
+            restored.messages.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        var insertions: [Int: [ChatMessage]] = [:]
+        for send in submitted {
+            let baseline = send.baselineRowID.flatMap { restored.rowIDs[$0] }.flatMap { indices[$0] }
+            let start = baseline.map { $0 + 1 } ?? 0
+            let timestamp = send.queuedTurnStartedAt ?? send.message.timestamp
+            // Keep the server's sequence, even when compaction leaves its timestamps out of order.
+            let index =
+                restored.timestampedMessageIndices.first {
+                    $0 >= start && restored.messages[$0].timestamp > timestamp
+                } ?? restored.messages.endIndex
+            insertions[index, default: []].append(send.message)
+        }
+        var messages = restored.messages
+        for index in insertions.keys.sorted(by: >) {
+            messages.insert(contentsOf: insertions[index, default: []], at: index)
+        }
+        return messages
+    }
 }
 
 extension DockModel {
+    func resolveLostTurn(_ turn: HermesLostTurn, owner: SessionComposerDraft.Key) async {
+        guard !isResolvingLostTurn, sessionActionsReady, !isRestoringSession, let sessionID,
+            composerDraftKey == owner, conversationQueue?.lostTurn == turn
+        else { return }
+        let generation = sessionResumeGeneration
+        isResolvingLostTurn = true
+        defer { isResolvingLostTurn = false }
+        do {
+            try await HermesControlRPC(client: sessionRPCClient)
+                .resolveLostTurn(turn, sessionID: sessionID, profileID: sessionProfileID ?? profileScopeID)
+            guard generation == sessionResumeGeneration, composerDraftKey == owner else { return }
+            await refreshCurrentSession()
+        } catch {
+            guard generation == sessionResumeGeneration, composerDraftKey == owner else { return }
+            actionErrors.report("Could not clear lost turn", error: error)
+        }
+    }
+
     func observeQueuedSendStart(admissionID: String?) {
         let owner = composerDraftKey
         if let admissionID, !admissionID.isEmpty {
@@ -68,7 +120,7 @@ extension DockModel {
                     $0.owner == owner && $0.isQueuedAtGateway && $0.admissionID == admissionID
                 })
             else { return }
-            pendingSessionSends[index].acceptedStatus = "started"
+            pendingSessionSends[index].markQueuedTurnStarted(at: .now)
             return
         }
         // Older gateways don't identify the prompt on message.start. Re-read the
@@ -204,7 +256,7 @@ extension DockModel {
                 row.role == .user && row.text == parsedText && !rowIDs.values.contains(row.id)
             }
             if !legacyMatch {
-                result.unmatchedMessages.append(pending.message)
+                result.unmatchedSends.append(pending)
             }
             return false
         }

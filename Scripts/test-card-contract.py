@@ -28,6 +28,7 @@ class CardContractTests(unittest.TestCase):
 
     def test_flags_hand_built_capsules(self):
         self.assertTrue(cards.violations('x.background(Capsule().fill(Color.dockSurface4))'))
+        self.assertTrue(cards.violations('x.background(Color.dockSurface4, in: Capsule())'))
         self.assertTrue(cards.violations('    Capsule().fill(Color.dockBorderLight)'))
 
     def test_allows_unstroked_fills_and_dockcard(self):

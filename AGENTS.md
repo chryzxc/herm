@@ -110,7 +110,10 @@ user-visible changes. Do not commit or push unless asked.
 - Boxed surfaces use `.dockCard` (`isActive:` for hover/selected); never hand-build a
   fill+stroke box. Insets use `.dockWell`, label capsules `.dockPill(tint:)`, meters
   `DockProgressBar`. If none fits, extend the component rather than styling at the call site.
-  Run `make card-contract`; see `docs/cards.md`.
+  Run `make card-contract`; see `docs/cards.md`. Use `.dockPill` for text badges
+  and inline pills, including new features. The shared component supplies small,
+  regular-weight text and density-aware insets. Do not give pill labels local
+  font sizes, font weights, or padding. Keep semantic colors and accessible names.
 - Match the closest existing component before introducing a new visual
   treatment. Reuse shared `Dock*` components and color tokens.
 - Text actions use `.dockPrimary` for local priority and `.dockSecondary` for

@@ -103,12 +103,9 @@ struct GatewaySessionPill: View {
             }
             Text(name).lineLimit(1)
         }
-        .dockFont(.metadata, weight: .medium)
         .foregroundStyle(Color.dockSecondaryText)
         .frame(maxWidth: isLocal == nil ? 74 : 108)
         .fixedSize(horizontal: true, vertical: false)
-        .dockPadding(.horizontal, isLocal == nil ? 2 : 0)
-        .dockPadding(.vertical, isLocal == nil ? 1 : 0)
         .dockPill(compact: true)
         .help(name)
         .accessibilityLabel("Gateway: \(name)")
@@ -132,7 +129,6 @@ struct GatewaySidebarRows: View {
     var profileScope = GatewaySidebarProfileScope(profileID: nil)
     @State private var isExpanded = true
     @State private var showsMore = false
-    @State private var statuses: [String: DockModel.SessionAttention] = [:]
     @State private var activeStatus: HermesStatus = .idle
     @State private var pinningID: String?
     @State private var renamingID: String?
@@ -142,14 +138,17 @@ struct GatewaySidebarRows: View {
         switch contents {
         case .gateway:
             Section {
-                if gateway.issue != nil {
+                if gateway.reachability != .connected {
                     GatewayConnectionBanner(workspace: gateway)
                         .dockPadding(.horizontal, 12)
+                } else if isExpanded {
+                    sessionRows(gateway.sidebarSessions, showEmpty: true)
                 }
-                if isExpanded { sessionRows(gateway.sidebarSessions, showEmpty: true) }
             } header: {
                 DockSectionHeader(
-                    title: gateway.settings.name, count: gateway.sidebarSessions.count, isExpanded: $isExpanded,
+                    title: gateway.settings.name,
+                    count: gateway.reachability == .connected ? gateway.sidebarSessions.count : nil,
+                    isExpanded: $isExpanded,
                     style: style, icon: gateway.settings.mode == .local ? .desktop : .globe
                 ) {
                     DockIconButton(
@@ -174,9 +173,9 @@ struct GatewaySidebarRows: View {
         case .pinned:
             sessionRows(gateway.sidebarSessions.filter { $0.isPinned && profileScope.includes($0.profileID) })
         case .projects:
-            projectRows
+            if gateway.reachability == .connected { projectRows }
         case .session(let session, let status):
-            sessionRows([session], statusOverride: status)
+            if gateway.reachability == .connected { sessionRows([session], statusOverride: status) }
         }
     }
 
@@ -201,7 +200,6 @@ struct GatewaySidebarRows: View {
                     .dockPadding(.leading, 12)
             }
         }
-        .onReceive(gateway.model.$sessionAttention) { statuses = $0 }
         .onReceive(gateway.model.$status.removeDuplicates()) { activeStatus = $0 }
         .onReceive(gateway.model.$pinningSessionID.removeDuplicates()) { pinningID = $0 }
         .onReceive(gateway.model.$renamingSessionID.removeDuplicates()) { renamingID = $0 }
@@ -209,7 +207,7 @@ struct GatewaySidebarRows: View {
     }
 
     private var projectRows: some View {
-        let projects = gateway.projects.filter { profileScope.includes($0.profileID) }
+        let projects = gateway.sidebarProjects.filter { profileScope.includes($0.profileID) }
         return Group {
             if let issue = gateway.projectsIssue {
                 statusText("\(gateway.settings.name) · \(issue)")
@@ -276,18 +274,14 @@ struct GatewaySidebarRows: View {
         let model = gateway.model
         let isActive = model.navigationSessionID == session.id && model.sessionProfileID == session.profileID
         let selected = selection == gateway.reference(for: session)
-        let attention = statuses[session.id]
-        let owningStatus: SessionAttentionDot? =
-            attention?.responseTarget?.profileID == session.profileID
-            ? (attention?.status == .needsApproval
-                ? .warning
-                : attention?.status == .needsClarification ? .clarification : nil) : nil
+        let prompt = gateway.sidebarPrompts[
+            ProfileScopedID(profileID: session.profileID ?? "default", resourceID: session.id)]
         let status =
             gateway.reachability == .connected
-            ? statusOverride
+            ? prompt ?? statusOverride
                 ?? SidebarSessionStatusResolver.resolve(
                     session: session, summary: nil, activeSessionID: isActive ? session.id : nil,
-                    activeStatus: isActive ? activeStatus : nil, attention: owningStatus,
+                    activeStatus: isActive ? activeStatus : nil, attention: nil,
                     seenAt: model.sidebarSessionSeenStore.seenAt(profileID: session.profileID, sessionID: session.id),
                     isProfileBaselined: false
                 ) : .none
@@ -325,12 +319,14 @@ struct GatewaySidebarRows: View {
 
 struct GatewayConnectionBanner: View {
     let workspace: SecondaryGatewayWorkspace
+    var showsName = false
 
     var body: some View {
-        if let issue = workspace.issue {
+        let state = workspace.reachability
+        if state != .connected {
             HStack(spacing: DockSpacing.control) {
-                let pending = workspace.reachability == .reconnecting
-                let status = pending ? "Reconnecting…" : "Can’t connect"
+                let pending = state == .connecting || state == .reconnecting
+                let status = workspace.connectionStatusTitle
                 HStack(spacing: DockSpacing.tight) {
                     Group {
                         if pending {
@@ -341,18 +337,23 @@ struct GatewayConnectionBanner: View {
                     }
                     .frame(width: 14)
                     .accessibilityHidden(true)
-                    Text(status)
+                    Text(showsName ? "\(status) · \(workspace.settings.name)" : status)
                         .dockFont(.body, weight: .medium)
                         .foregroundStyle(Color.dockPrimaryText)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .help(issue)
+                .help(workspace.issue ?? workspace.settings.name)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(workspace.settings.name), \(status)")
-                .accessibilityHint(issue)
+                .accessibilityHint(workspace.issue ?? "")
 
-                GatewayReconnectButton(workspace: workspace, compact: true)
+                if state == .unavailable {
+                    GatewayReconnectButton(workspace: workspace, compact: true)
+                } else {
+                    Color.clear.frame(width: 24, height: 24)
+                        .accessibilityHidden(true)
+                }
             }
             .dockPadding(.horizontal, DockSpacing.control)
             .dockPadding(.vertical, 2)
@@ -370,11 +371,17 @@ struct GatewayChatMenu: View {
     var body: some View {
         DockMenu(gateway.settings.name, icon: .globe) {
             Button("New chat") { onNew(gateway) }.disabled(!gateway.canStartChat)
-            if let issue = gateway.issue {
-                Button("Retry connection", action: gateway.refresh).help(issue)
-            }
-            ForEach(gateway.sessions.prefix(10), id: \.scopedID) { session in
-                Button(session.displayTitle) { onOpen(gateway, session) }
+            if gateway.reachability == .connected {
+                ForEach(gateway.sessions.prefix(10), id: \.scopedID) { session in
+                    Button(session.displayTitle) { onOpen(gateway, session) }
+                }
+            } else {
+                Text(gateway.connectionStatusTitle)
+                if let issue = gateway.issue {
+                    Button("Retry connection", action: gateway.reconnect)
+                        .disabled(gateway.isRefreshing)
+                        .help(issue)
+                }
             }
         }
     }

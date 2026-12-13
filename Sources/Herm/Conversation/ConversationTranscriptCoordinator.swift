@@ -839,6 +839,9 @@ final class ConversationTranscriptCoordinator: ObservableObject {
             if let rowID = item.storedRowID {
                 guard let loadedID = await model.loadTranscriptHistory(through: rowID) else { return }
                 messageID = loadedID
+            } else if model.deferredBotArchiveRows.contains(where: { $0.messageID == item.messageID }) {
+                guard await model.loadTranscriptHistory(through: nil, archivedBotID: item.messageID) != nil
+                else { return }
             }
             guard let self, !Task.isCancelled, model.sessionID == sessionID,
                 self.navigationGeneration == requestGeneration,

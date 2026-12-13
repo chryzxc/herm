@@ -43,18 +43,29 @@ struct BotSessionSignal: Equatable, Sendable {
     let profileID: String?
     let isWorking: Bool
     let hasUnreadUpdate: Bool
+    let isCanonical: Bool
+    let isWorker: Bool
+    let isHidden: Bool
 
-    init(id: String, profileID: String?, isWorking: Bool = false, hasUnreadUpdate: Bool = false) {
+    init(
+        id: String, profileID: String?, isWorking: Bool = false, hasUnreadUpdate: Bool = false,
+        isCanonical: Bool = false, isWorker: Bool = false, isHidden: Bool = false
+    ) {
         self.id = id
         self.profileID = profileID
         self.isWorking = isWorking
         self.hasUnreadUpdate = hasUnreadUpdate
+        self.isCanonical = isCanonical
+        self.isWorker = isWorker
+        self.isHidden = isHidden
     }
 
     init(_ session: HermesSession) {
         self.init(
             id: session.id, profileID: session.profileID, isWorking: session.isWorking,
-            hasUnreadUpdate: session.hasUnreadUpdate)
+            hasUnreadUpdate: session.hasUnreadUpdate,
+            isCanonical: session.hasBotChatRoot || session.title == BotService.canonicalBotChatTitle,
+            isWorker: session.isKanbanWorkerSession, isHidden: session.isHidden)
     }
 }
 
@@ -99,10 +110,10 @@ struct BotActivityBoard: Equatable, Sendable {
     /// Roster and wholesale inventory changes rebuild this index. A live
     /// session update replaces only that session's contribution to its owners.
     struct Projection {
-        private var sessions: [String: BotSessionSignal] = [:]
-        private var attention: [String: String?] = [:]
-        private var scope: String?
-        private var live: [String: BotLiveSessionStatus] = [:]
+        private(set) var sessions: [String: BotSessionSignal] = [:]
+        private(set) var attention: [String: String?] = [:]
+        private(set) var scope: String?
+        private(set) var live: [String: BotLiveSessionStatus] = [:]
         private var rosterOwners: [String: String] = [:]
         private var visibleBots = Set<String>()
         private var workingBots = Set<String>()
@@ -184,6 +195,64 @@ struct BotActivityBoard: Equatable, Sendable {
             let status = max(rosterStatus, botSessions[bot]?.values.max() ?? .idle)
             board.statuses[bot] = status == .idle ? nil : status
         }
+    }
+}
+
+@MainActor @Observable
+final class CanonicalBotChatActivity {
+    enum State { case running, finished }
+    private(set) var revision = 0
+    private(set) var generation = 0
+    private var chats = Set<ProfileScopedID>()
+    private var states: [ProfileScopedID: State] = [:]
+    private var changedAt: [ProfileScopedID: Int] = [:]
+
+    func setChats(_ references: [BotChatReference]) {
+        let next = Set(references.map { ProfileScopedID(profileID: $0.profileID, resourceID: $0.sessionID) })
+        guard next != chats else { return }
+        revision += 1
+        for key in next.subtracting(chats) { changedAt[key] = revision }
+        chats = next
+        states = states.filter { next.contains($0.key) }
+        changedAt = changedAt.filter { next.contains($0.key) }
+    }
+
+    func status(for chat: BotChatReference) -> State? {
+        states[ProfileScopedID(profileID: chat.profileID, resourceID: chat.sessionID)]
+    }
+
+    func record(sessionID: String, profileID: String?, state: State?) {
+        let matches = chats.filter { $0.resourceID == sessionID && (profileID == nil || $0.profileID == profileID) }
+        guard matches.count == 1, let key = matches.first else { return }
+        revision += 1
+        changedAt[key] = revision
+        states[key] = state
+    }
+
+    func applyPoll(_ statuses: [String: BotLiveSessionStatus], succeeded: Bool, startedAt: Int) {
+        for key in chats where (changedAt[key] ?? 0) <= startedAt {
+            guard succeeded else {
+                states[key] = nil
+                continue
+            }
+            guard chats.filter({ $0.resourceID == key.resourceID }).count == 1 else {
+                states[key] = nil
+                continue
+            }
+            if let status = statuses[key.resourceID], status != .idle {
+                states[key] = .running
+            } else if states[key] == .running {
+                states[key] = nil
+            }
+        }
+    }
+
+    func reset() {
+        revision += 1
+        generation += 1
+        chats = []
+        states = [:]
+        changedAt = [:]
     }
 }
 

@@ -5,6 +5,7 @@ struct AttentionRequest: Hashable {
     let sessionID: String
     let profileID: String?
     let requestID: String
+    var executionGeneration: Int? = nil
 }
 
 enum AttentionAnswerState: Equatable {

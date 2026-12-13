@@ -1479,7 +1479,8 @@ extension DockModel {
             if isVoicePreviewDismissed { dismissedVoicePreviewTurn = nil }
         }
         if !isNotchVoiceConversation {
-            NotificationCenter.default.post(name: .hermRevealInspector, object: section)
+            NotificationCenter.default.post(
+                name: .hermRevealInspector, object: section, userInfo: ["conversation": ObjectIdentifier(self)])
         }
     }
 

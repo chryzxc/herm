@@ -65,7 +65,7 @@ struct DesktopPluginTabIcon: View {
 /// The pill that marks a Hermes Desktop plugin page in menus and its page header.
 struct DesktopPluginBadge: View {
     var body: some View {
-        Text("Plugin").dockFont(size: 10, weight: .medium)
+        Text("Plugin")
             .foregroundStyle(Color.dockSecondaryText).dockPill(compact: true)
             .help("A Hermes Desktop plugin page")
     }

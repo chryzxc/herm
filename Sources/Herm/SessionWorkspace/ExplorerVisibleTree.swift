@@ -10,14 +10,17 @@ final class ExplorerTreeIndex: Sendable {
     let entries: [ProjectFileEntry]
     let paths: [IndexedPath]
     let ancestors: [[String]]
+    let children: [[Int]]
+    let parentIDs: [String: Int]
 
     init(_ entries: [ProjectFileEntry]) {
         self.entries = entries
         var index: [IndexedPath] = []
         var ancestors: [[String]] = [[]]
         var parents = ["": 0]
+        var children: [[Int]] = [[]]
         index.reserveCapacity(entries.count)
-        for entry in entries {
+        for (offset, entry) in entries.enumerated() {
             let path = entry.path
             let slash = path.lastIndex(of: "/")
             let parent = slash.map { String(path[..<$0]) } ?? ""
@@ -30,11 +33,15 @@ final class ExplorerTreeIndex: Sendable {
                 parents[parent] = id
                 let parts = parent.split(separator: "/")
                 ancestors.append(parts.indices.map { parts[...$0].joined(separator: "/") })
+                children.append([])
             }
             index.append(IndexedPath(filename: filename.lowercased(), parent: id))
+            children[id].append(offset)
         }
         self.paths = index
         self.ancestors = ancestors
+        self.children = children
+        parentIDs = parents
     }
 }
 
@@ -42,9 +49,20 @@ final class ExplorerTreeIndex: Sendable {
 @MainActor
 final class ExplorerVisibleTree {
     struct Result: Sendable {
+        static let empty = Result(entries: [], fileCount: 0, firstFile: nil)
         let entries: [ProjectFileEntry]
         let fileCount: Int
         let firstFile: ProjectFileEntry?
+    }
+
+    nonisolated static func search(index: ExplorerTreeIndex, query: String) async -> Result? {
+        let worker = Task.detached(priority: .userInitiated) { project(index: index, expanded: [], query: query) }
+        let result = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        return Task.isCancelled ? nil : result
     }
 
     private var previousIndex: ExplorerTreeIndex?
@@ -73,20 +91,37 @@ final class ExplorerVisibleTree {
         let paths = index.paths
         let visible: [ProjectFileEntry]
         if query.isEmpty {
-            let open = ancestors.map { $0.allSatisfy(expanded.contains) }
-            visible = entries.indices.compactMap { open[paths[$0].parent] ? entries[$0] : nil }
+            var positions = index.children[0]
+            for directory in expanded {
+                guard let parent = index.parentIDs[directory], parent != 0,
+                    ancestors[parent].allSatisfy(expanded.contains)
+                else { continue }
+                positions.append(contentsOf: index.children[parent])
+            }
+            // Parent buckets can be interleaved in the original tree order.
+            visible = positions.sorted().map { entries[$0] }
         } else {
             var matchingParents = Set<Int>()
             var matches = [Bool](repeating: false, count: entries.count)
-            for i in entries.indices where !entries[i].isDirectory && paths[i].filename.contains(query) {
+            for i in entries.indices {
+                if i.isMultiple(of: 128), Task.isCancelled { return .empty }
+                guard !entries[i].isDirectory, paths[i].filename.contains(query) else { continue }
                 matches[i] = true
                 matchingParents.insert(paths[i].parent)
             }
             var directories = Set<String>()
-            for parent in matchingParents { directories.formUnion(ancestors[parent]) }
-            visible = entries.indices.compactMap { i in
-                matches[i] || (entries[i].isDirectory && directories.contains(entries[i].path)) ? entries[i] : nil
+            for parent in matchingParents {
+                guard !Task.isCancelled else { return .empty }
+                directories.formUnion(ancestors[parent])
             }
+            var results: [ProjectFileEntry] = []
+            for i in entries.indices {
+                if i.isMultiple(of: 128), Task.isCancelled { return .empty }
+                if matches[i] || (entries[i].isDirectory && directories.contains(entries[i].path)) {
+                    results.append(entries[i])
+                }
+            }
+            visible = results
         }
         return Result(
             entries: visible, fileCount: visible.count { !$0.isDirectory }, firstFile: visible.first { !$0.isDirectory }

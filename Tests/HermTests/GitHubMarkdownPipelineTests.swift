@@ -5,6 +5,17 @@ import Testing
 
 @MainActor
 struct GitHubMarkdownPipelineTests {
+    @Test func discussionMarkupIsPreparedAndReusedForTheSameComment() async {
+        let marker = UUID().uuidString
+        let body = "<details><summary>\(marker)</summary><p>Read <strong>this</strong>.</p></details>"
+        #expect(GitHubDiscussionMarkdown.cached(body) == nil)
+        let rendered = await GitHubDiscussionMarkdown.prepare(body)
+        #expect(rendered?.contains("**this**") == true)
+        #expect(rendered == PullRequestDescriptionContent.markdownFromHTML(body))
+        #expect(GitHubDiscussionMarkdown.cached(body) == rendered)
+        #expect(GitHubDiscussionMarkdown.cached(body + " Updated.") == nil)
+    }
+
     @Test func legacyNativeHostUsesTheCanonicalAttributedDocument() {
         let source =
             "# Heading\n\n1. First **bold**\n2. Second [safe](https://example.com)\n\n> Quote\n\n| Name | Value |\n| --- | --- |\n| a | b |\n\n```swift\nlet answer = 42\n```"

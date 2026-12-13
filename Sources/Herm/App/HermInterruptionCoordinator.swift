@@ -25,6 +25,8 @@ struct HermNotice: Codable, Identifiable, Equatable, Sendable {
     let sourceID: String
     let eventID: String
     var gatewayID: String? = nil
+    var gatewayInstanceID: UUID? = nil
+    var executionGeneration: Int? = nil
     var boardSlug: String? = nil
     var createdAt = Date()
     var unavailable = false
@@ -159,7 +161,12 @@ final class HermInterruptionCoordinator: ObservableObject {
             return false
         }
         guard channel != .record else { return false }
-        let identity = notice.id + "/" + channel.rawValue
+        let instance =
+            channel == .notch && notice.source == .session
+                && (notice.kind == .approval || notice.kind == .clarification)
+            ? notice.gatewayInstanceID?.uuidString ?? "" : ""
+        let generation = channel == .notch ? notice.executionGeneration.map(String.init) ?? "" : ""
+        let identity = notice.id + "/" + channel.rawValue + "/" + instance + "/" + generation
         guard admittedChannels.insert(identity).inserted else { return false }
         if admittedChannels.count > 500 { admittedChannels = [identity] }
         DebugLog.write("workflow: notice admitted on \(channel.rawValue)")

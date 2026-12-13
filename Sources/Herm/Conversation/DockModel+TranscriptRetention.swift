@@ -14,9 +14,19 @@ extension DockModel {
     /// page even if the user never scrolls back. Verify a new boundary before
     /// trimming. A count of display messages cannot replace a Hermes row offset.
     func scheduleLiveTranscriptRetention() {
-        guard liveTranscriptRetentionTask == nil, canCompactLiveTranscript,
+        guard liveTranscriptRetentionTask == nil, canCompactLiveTranscript else { return }
+        if transcriptHistoryCheckpoint == nil, let cursor = transcriptHistoryCursor,
+            let boundary = messages.firstIndex(where: { $0.systemEvent?.isTransient != true && !isArchivedBotRow($0) }),
+            boundary >= ConversationMessageWindow.initialLimit,
+            messages.count - boundary >= ConversationMessageWindow.initialLimit
+        {
+            discardStoredTranscriptPrefix(before: boundary, cursor: cursor)
+        }
+        guard canCompactLiveTranscript,
             liveTranscriptRetentionRetryAfter.map({ $0 <= .now }) ?? true,
-            let storageID = sessionStorageID, let oldest = messages.first, hasStoredTranscriptRow(for: oldest.id)
+            let storageID = sessionStorageID,
+            let oldest = messages.first(where: { $0.systemEvent?.isTransient != true && !isArchivedBotRow($0) }),
+            hasStoredTranscriptRow(for: oldest.id)
         else { return }
         let profileID = sessionProfileID ?? profileScopeID
         let previousCursor = transcriptHistoryCursor
@@ -75,7 +85,7 @@ extension DockModel {
             boundary >= ConversationMessageWindow.initialLimit,
             messages.count - boundary >= SessionTranscriptCache.messageLimit,
             messages[boundary...].lazy.map(\.id).filter({ mapped.contains($0) }).elementsEqual(sequence),
-            messages[..<boundary].allSatisfy({ hasStoredTranscriptRow(for: $0.id) }),
+            canDiscardTranscriptPrefix(before: boundary),
             cursor.seenRowIDs.allSatisfy({ row in
                 transcriptMessageIDsByRowID[row].map { mapped.contains($0) } ?? true
             })
@@ -83,10 +93,35 @@ extension DockModel {
         return boundary
     }
 
+    func canDiscardTranscriptPrefix(before boundary: Int) -> Bool {
+        messages[..<boundary].allSatisfy {
+            $0.systemEvent?.isTransient == true || hasStoredTranscriptRow(for: $0.id) || isArchivedBotRow($0)
+        }
+    }
+
+    private func isArchivedBotRow(_ message: ChatMessage) -> Bool {
+        guard let row = message.botArchiveRow, row.messageID == message.id, let record = botArchiveRecord(for: row)
+        else { return false }
+        return !record.isLive && (message.role == .user || record.updatedAt == row.updatedAt)
+    }
+
+    func botArchiveRecord(for row: BotTranscriptProjection.ArchiveRow) -> BotActivityRecord? {
+        guard let location = botActivityIndex.location(for: row.recordID, origin: row.owner) else { return nil }
+        return botActivityBySessionID[location.sessionID]?[location.index]
+    }
+
     func discardStoredTranscriptPrefix(before boundary: Int, cursor: TranscriptHistoryCursor) {
         let retained = Array(messages[boundary...])
         let rows = transcriptRowIDs(for: retained)
         let evicted = Set(messages[..<boundary].lazy.map(\.id))
+        let archived = messages[..<boundary].compactMap { message in
+            hasStoredTranscriptRow(for: message.id) ? nil : message.botArchiveRow
+        }
+        if !archived.isEmpty {
+            deferredBotArchiveRows.append(contentsOf: archived)
+            deferredBotArchiveRows.sort { $0.position < $1.position }
+        }
+        systemEventMessageIDs = systemEventMessageIDs.filter { !evicted.contains($0.value) }
         var cursor = cursor
         cursor.seenRowIDs.formUnion(rows.keys)
         replaceTranscriptRowIDs(rows)
@@ -97,5 +132,45 @@ extension DockModel {
         transcriptHistoryCheckpoint = nil
         lastTranscriptPrepend = nil
         messages = retained
+    }
+
+    /// Materialize only the archive rows reached by a stored page. Rows older
+    /// than all stored history have their own bounded scrollback pages.
+    func restoreBotArchiveRows(beforeStoredRows stored: [ChatMessage], oldestDate: Date?, archivePage: Bool)
+        -> [ChatMessage]
+    {
+        guard !deferredBotArchiveRows.isEmpty else { return stored }
+        let start: Int
+        if archivePage {
+            start = max(0, deferredBotArchiveRows.count - ConversationMessageWindow.pageSize)
+        } else if let oldestDate {
+            start = deferredBotArchiveRows.firstIndex { $0.position >= oldestDate } ?? deferredBotArchiveRows.count
+        } else {
+            return stored
+        }
+        guard start < deferredBotArchiveRows.count else { return stored }
+        let ids = currentSessionIDs
+        let archived = deferredBotArchiveRows[start...].compactMap { reference -> ChatMessage? in
+            guard let record = botArchiveRecord(for: reference) else { return nil }
+            return BotTranscriptProjection.restore(reference, record: record, sessionIDs: ids)
+        }
+        deferredBotArchiveRows.removeSubrange(start...)
+        guard !stored.isEmpty, !archived.isEmpty else { return stored.isEmpty ? archived : stored }
+        let storedIDs = Set(stored.lazy.map(\.id))
+        let available = archived.filter { !storedIDs.contains($0.id) }
+        var next = available.startIndex
+        var result: [ChatMessage] = []
+        result.reserveCapacity(stored.count + available.count)
+        for message in stored {
+            while next < available.endIndex,
+                (available[next].botArchiveRow?.position ?? available[next].timestamp) < message.timestamp
+            {
+                result.append(available[next])
+                next += 1
+            }
+            result.append(message)
+        }
+        result.append(contentsOf: available[next...])
+        return result
     }
 }
