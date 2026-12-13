@@ -4,6 +4,7 @@ struct SessionDashboard<Conversation: View>: View {
     let model: DockModel
     @ObservedObject var bots: BotModeModel
     let control: ControlCenterModel
+    let attentionVisit: UUID?
     @StateObject private var sidebar: SessionNavSidebarModel
     private let seen = SidebarSessionSeenStore.shared
     @State private var modelRevision = 0
@@ -20,6 +21,7 @@ struct SessionDashboard<Conversation: View>: View {
 
     init(
         model: DockModel, bots: BotModeModel, control: ControlCenterModel, store: WorkspaceStore,
+        attentionVisit: UUID? = nil,
         onNewConversation: @escaping () -> Void, onOpenWorkspace: @escaping () -> Void,
         onShowList: @escaping () -> Void, onSelectSession: @escaping (HermesSession) -> Void,
         @ViewBuilder conversation: @escaping () -> Conversation
@@ -27,6 +29,7 @@ struct SessionDashboard<Conversation: View>: View {
         self.model = model
         self.bots = bots
         self.control = control
+        self.attentionVisit = attentionVisit
         self.onNewConversation = onNewConversation
         self.onOpenWorkspace = onOpenWorkspace
         self.onShowList = onShowList
@@ -109,8 +112,8 @@ struct SessionDashboard<Conversation: View>: View {
     private var sessionList: some View {
         SessionDashboardList(
             sidebar: sidebar, selection: selection, isCurrent: isCurrent, onSelect: select,
-            client: model.controlRPCClient, model: model, tileBots: tileBots
-        ).equatable()
+            client: model.controlRPCClient, model: model, tileBots: tileBots, attentionVisit: attentionVisit
+        ).equatable().id(attentionVisit)
     }
 
     /// Bots only label tiles when more than one could own them.

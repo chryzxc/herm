@@ -137,10 +137,18 @@ extension DockPopover {
     }
 
     @discardableResult
-    func openSessionInWorkspace(_ session: HermesSession, profileID: String? = nil) -> DockModel {
+    func openSessionInWorkspace(
+        _ session: HermesSession, profileID: String? = nil, fromExternalLink: Bool = false
+    ) -> DockModel {
         gatewayPageSelection = nil
         let profile = profileID ?? session.profileID ?? workspaceModel.profileScopeID
-        if sessionPanes.focusOpenSession(session.id, profileID: profile) {
+        let holdQueue: ((DockModel) -> Void)? =
+            fromExternalLink
+            ? { model in
+                model.holdQueuedPromptsForExternalNavigation(sessionID: session.id, profileID: profile)
+            } : nil
+        holdQueue?(workspaceModel)
+        if sessionPanes.focusOpenSession(session.id, profileID: profile, beforeActivation: holdQueue) {
             return sessionPanes.focusedProjection ?? workspaceModel
         }
         sessionPanes.focusWorkspaceConversation()
@@ -329,17 +337,21 @@ extension DockPopover {
 
     private func startNewConversation(prepare: @escaping (DockModel) -> Void) {
         leaveIntegrations {
-            gatewayPageSelection = nil
-            pendingIssueChatInsets = false
-            issueChatInsetSessionID = nil
-            sessionNavNavigation.beginNewConversation()
-            fullscreenSurface = .conversation
-            inspectorScope = .session
-            sessionPanes.focusWorkspaceConversation()
+            prepareWorkspaceNewConversation()
             workspaceModel.newChat()
             prepare(workspaceModel)
             workspaceModel.requestComposerFocus()
         }
+    }
+
+    func prepareWorkspaceNewConversation() {
+        gatewayPageSelection = nil
+        pendingIssueChatInsets = false
+        issueChatInsetSessionID = nil
+        sessionNavNavigation.beginNewConversation()
+        fullscreenSurface = .conversation
+        inspectorScope = .session
+        sessionPanes.focusWorkspaceConversation()
     }
 
     var gatewayChatWorkspace: SecondaryGatewayWorkspace? {
@@ -786,6 +798,7 @@ extension DockPopover {
             if fullscreenSurface == .chatGrid {
                 SessionDashboard(
                     model: workspaceModel, bots: botMode, control: controlCenter, store: workspaceStore,
+                    attentionVisit: panelPresentation.deepLinkAttentionVisit,
                     onNewConversation: {
                         sessionNavNavigation.beginNewConversation()
                         inspectorScope = .session

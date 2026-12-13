@@ -314,7 +314,7 @@ final class HermesControlRPC {
     }
 
     /// Unlike the session list, this can resolve a chat that was just created or promoted.
-    func storedSessionDetail(id: String, profileID: String) async throws -> HermesSession? {
+    func storedSessionDetail(id: String, profileID: String, strict: Bool = false) async throws -> HermesSession? {
         let allowed = CharacterSet(charactersIn: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_")
         guard !id.isEmpty, id.unicodeScalars.allSatisfy(allowed.contains),
             var path = URLComponents(string: "/api/sessions/\(id)")
@@ -323,8 +323,15 @@ final class HermesControlRPC {
         guard let url = path.string else { throw HermesCLIError.invalidArgument }
         let row = try await client.fetchHTTP(url)
         // The endpoint also accepts titles and prefixes. A plugin open is an exact address.
+        if strict {
+            guard let rowID = row["id"] as? String, !rowID.isEmpty,
+                let profile = row["profile"] as? String, !profile.isEmpty
+            else { throw HermesGateway.GatewayError.malformedResponse }
+        }
         guard row["id"] as? String == id, row["profile"] as? String == profileID else { return nil }
-        return DockModel.parseSession(row, profileID: profileID)
+        let session = DockModel.parseSession(row, profileID: profileID)
+        if strict, session == nil { throw HermesGateway.GatewayError.malformedResponse }
+        return session
     }
     func sessions(limit: Int = 50, profileID: String? = nil) async throws -> [String: Any] {
         try await client.request(

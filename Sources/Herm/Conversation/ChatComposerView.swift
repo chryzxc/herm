@@ -1408,9 +1408,13 @@ private struct QueuedPromptList: View {
     var body: some View {
         let _ = presentationRevision
         VStack(alignment: .leading, spacing: 6) {
-            Text("Queued (\(prompts.count)) · Sends when Herm finishes")
-                .dockFont(.body, weight: .medium)
-                .foregroundStyle(Color.dockMetadataText)
+            Text(
+                prompts.first?.requiresExplicitSend == true
+                    ? "Queued (\(prompts.count)) · Paused"
+                    : "Queued (\(prompts.count)) · Sends when Herm finishes"
+            )
+            .dockFont(.body, weight: .medium)
+            .foregroundStyle(Color.dockMetadataText)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {

@@ -653,6 +653,17 @@ extension DockModel {
         cleanupImageAttachments(queuedPrompts.remove(at: index).images)
     }
 
+    func holdQueuedPromptsForExternalNavigation(sessionID: String, profileID: String?) {
+        let profile = Self.normalizedProfileID(profileID) ?? "default"
+        for index in queuedPrompts.indices
+        where queuedPrompts[index].sessionID == sessionID
+            && (Self.normalizedProfileID(queuedPrompts[index].profileID) ?? "default") == profile
+            && !queuedPrompts[index].requiresExplicitSend
+        {
+            queuedPrompts[index].requiresExplicitSend = true
+        }
+    }
+
     func drainQueuedPromptIfIdle(resumePausedQueue: Bool = false) {
         guard sessionActionsReady, !isSending, status == .idle, !isRestoringSession, !isUpdatingSessionModel,
             !isUpdatingSessionFast, conversationQueue?.lostTurn == nil,
@@ -680,6 +691,7 @@ extension DockModel {
             let index = queuedPrompts.firstIndex(where: { $0.sessionID == owner })
         else { return }
         let prompt = queuedPrompts[index]
+        guard resumePausedQueue || !prompt.requiresExplicitSend else { return }
         let usesSelectedConversation =
             prompt.botRecipient != nil
             || (prompt.images.isEmpty && prompt.pdfURLs.isEmpty && prompt.contexts.isEmpty

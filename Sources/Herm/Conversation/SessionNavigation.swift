@@ -28,6 +28,11 @@ func switchProfileOnly(_ switchScope: () -> HermesSession?, open: (HermesSession
 /// Native panel placement is owned by AppKit, while this state lets the
 /// SwiftUI surface match its silhouette without resetting conversation state.
 final class DockPanelPresentation: ObservableObject {
+    struct DeepLinkRequest: Equatable {
+        let result: HermDeepLink.ParseResult
+        let visit: UUID
+    }
+
     struct GatewayPageRequest: Equatable {
         let gatewayID: String
         let tab: ControlTab
@@ -38,6 +43,8 @@ final class DockPanelPresentation: ObservableObject {
     @Published var quotaRequest = 0
     @Published var kanbanRequest = 0
     @Published var needsYouVisit: UUID?
+    @Published var deepLinkRequest: DeepLinkRequest?
+    @Published var deepLinkAttentionVisit: UUID?
     @Published var settingsRequest = 0
     @Published var isEdgeAttached = false
     /// Drives the notch-style grow/shrink of the edge-attached panel: false is the collapsed notch shape.
@@ -75,7 +82,10 @@ enum SessionNavigationSelection: Equatable {
 
 @MainActor
 final class SessionNavigationSelectionState: ObservableObject {
-    @Published private(set) var selection: SessionNavigationSelection?
+    private(set) var revision: UInt64 = 0
+    @Published private(set) var selection: SessionNavigationSelection? {
+        didSet { revision &+= 1 }
+    }
 
     func clear() { selection = nil }
     func selectSession(_ id: String) { selection = .session(id) }

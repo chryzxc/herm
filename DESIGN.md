@@ -4318,6 +4318,11 @@ New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
 
+An external project link creates the scoped session before placing its text in
+an isolated, editable draft. Outgoing and project scratch drafts remain intact;
+lookup and creation failures use the existing error surface. Opening a stored
+chat from a link pauses its queued messages until the user sends them.
+
 Terminal uses the single-rule composer and places a `>_` shell prompt mark in
 the existing editor gutter. The mint mark brightens when the editor has keyboard
 focus. The text inset, caret, and composer footprint stay in place.
