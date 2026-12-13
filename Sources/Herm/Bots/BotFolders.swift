@@ -199,10 +199,17 @@ final class BotFolderStore: ObservableObject {
 /// A folder header being dragged to reorder folders.
 struct BotFolderDrag: Codable, Transferable {
     let folderID: String
+    let gatewayID: String?
     static let pasteboardType = NSPasteboard.PasteboardType("io.github.chryzxc.Herm.bot-folder")
 
     static var transferRepresentation: some TransferRepresentation {
         CodableRepresentation(contentType: UTType(exportedAs: pasteboardType.rawValue, conformingTo: .data))
+    }
+
+    @MainActor
+    func move(in store: BotFolderStore, before target: String?, gatewayID: String?) {
+        guard self.gatewayID == gatewayID else { return }
+        store.moveFolder(folderID, before: target)
     }
 }
 
