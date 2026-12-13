@@ -409,6 +409,18 @@ struct ProviderQuotaTests {
         #expect(QuotaWorkspacePresentation.reading([antigravity], for: "antigravity")?.remaining == 0)
     }
 
+    @Test func composerQuotaPrefersReportedShortWindowAndFallsBackToOverall() {
+        func label(_ windows: [(String, Double?, Date?)], provider: String = "openai-codex") -> String? {
+            let quotas = [snapshot("codex", windows), snapshot("claude", [("Session", 1, nil)])]
+            return QuotaWorkspacePresentation.reading(quotas, for: provider, preferShortWindow: true)?.window.label
+        }
+        #expect(label([("Overall", 1, nil), ("Weekly", 4, nil), ("Session", 80, nil)]) == "Session")
+        #expect(label([("Overall", 1, nil), ("Weekly", 0, nil), ("Session", nil, nil)]) == "Weekly")
+        #expect(label([("Overall", 0, nil), ("Session", nil, nil)]) == "Overall")
+        #expect(label([("Overall", nil, nil)]) == nil)
+        #expect(label([("Session", 50, nil)], provider: "glm") == nil)
+    }
+
     @MainActor @Test func compactQuotaUsesHermesActivePooledAccount() {
         func account(_ id: String, _ remaining: Double?) -> ProviderQuotaSnapshot {
             var result = snapshot("codex-hermes-\(id)", [("Weekly", remaining, nil)])

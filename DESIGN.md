@@ -4448,7 +4448,8 @@ output as a collapsed preview when available. Expanded rows keep state, command,
 output and confirmed Stop actions distinct; narrow rows move the action below the
 text. The bounded list retains the existing session-scoped process projection.
 
-The composer quota indicator uses the selected provider's limiting window and,
+The composer quota indicator labels the selected provider’s window. It prefers a reported
+short window, then another specific window, then the overall quota. It uses,
 for Hermes-pooled accounts, the account marked Active on the Quota page. When
 enabled, the control stays in the toolbar while routing or a reading is
 unavailable. It opens the provider quota list with a dash in place of a

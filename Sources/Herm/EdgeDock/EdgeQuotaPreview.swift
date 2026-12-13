@@ -424,7 +424,7 @@ struct EdgeQuotaPreview: View {
     }
 
     /// Remaining capacity clamped to 0–100, matching the Quota page.
-    static func remainingPercent(_ remaining: Double?) -> Double? {
+    nonisolated static func remainingPercent(_ remaining: Double?) -> Double? {
         guard let remaining, remaining.isFinite else { return nil }
         return min(100, max(0, remaining))
     }
@@ -558,31 +558,39 @@ struct ChatQuotaChip: View {
     @AppStorage(ChatQuotaSettingsKey.chip) private var enabled = true
     @State private var showingDetail = false
 
-    private var lowest: (snapshot: ProviderQuotaSnapshot, window: ProviderQuotaWindow, remaining: Double)? {
+    private var reading: (snapshot: ProviderQuotaSnapshot, window: ProviderQuotaWindow, remaining: Double)? {
         guard let selectedProvider, QuotaWorkspacePresentation.quotaProviderID(for: selectedProvider) != nil else {
             return nil
         }
-        return control.quotaReading(for: selectedProvider)
+        return control.quotaReading(for: selectedProvider, preferShortWindow: true)
     }
 
     var body: some View {
         if enabled {
-            let lowest = lowest
+            let reading = reading
             Button {
                 showingDetail.toggle()
             } label: {
                 HStack(spacing: 4) {
-                    if let lowest {
+                    if let reading {
                         ProviderMarkBadge(
                             mark: ProviderMark(
-                                providerID: lowest.snapshot.provider,
-                                displayName: lowest.snapshot.displayName), size: 14)
-                        Text("\(Int(lowest.remaining.rounded()))%")
-                            .dockFont(.metadata, weight: .medium, design: .monospaced)
-                            .foregroundStyle(QuotaWorkspaceView.color(for: lowest.window.threshold))
-                            .contentTransition(.numericText(value: lowest.remaining.rounded()))
-                            .animation(
-                                reduceMotion ? nil : .snappy(duration: 0.3), value: Int(lowest.remaining.rounded()))
+                                providerID: reading.snapshot.provider,
+                                displayName: reading.snapshot.displayName), size: 14)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("\(Int(reading.remaining.rounded()))%")
+                                .dockFont(.metadata, weight: .medium, design: .monospaced)
+                                .foregroundStyle(QuotaWorkspaceView.color(for: reading.window.threshold))
+                                .contentTransition(.numericText(value: reading.remaining.rounded()))
+                                .animation(
+                                    reduceMotion ? nil : .snappy(duration: 0.3), value: Int(reading.remaining.rounded())
+                                )
+                            Text(reading.window.label)
+                                .dockFont(.compactStatus)
+                                .foregroundStyle(Color.dockMetadataText)
+                                .lineLimit(1)
+                                .frame(maxWidth: 68, alignment: .leading)
+                        }
                     } else {
                         DockIcon(.gauge, size: 14, color: .dockSecondaryText)
                         Text("—")
@@ -596,11 +604,13 @@ struct ChatQuotaChip: View {
             }
             .buttonStyle(.dockHover)
             .help(
-                lowest.map { "\($0.snapshot.displayName) has \(Int($0.remaining.rounded()))% left" }
+                reading.map { "\($0.snapshot.displayName) · \($0.window.label) · \(Int($0.remaining.rounded()))% left" }
                     ?? (selectedProvider == nil ? "Provider quota" : "Quota unavailable for the selected provider")
             )
             .accessibilityLabel(
-                lowest.map { "Quota: \($0.snapshot.displayName) \(Int($0.remaining.rounded())) percent remaining" }
+                reading.map {
+                    "\($0.snapshot.displayName), \($0.window.label), \(Int($0.remaining.rounded())) percent remaining"
+                }
                     ?? "Provider quota"
             )
             .dockPopover(isPresented: $showingDetail, arrowEdge: .top) {
