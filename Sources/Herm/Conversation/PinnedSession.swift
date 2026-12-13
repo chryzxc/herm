@@ -198,12 +198,3 @@ struct PinnedSessionRowControls {
     let select: () -> Void
     let togglePin: () -> Void
 }
-
-enum PinnedSessionRowInteraction {
-    static func select(
-        _ sessionID: String,
-        selectedSessionID: inout String?
-    ) {
-        selectedSessionID = sessionID
-    }
-}
