@@ -197,6 +197,9 @@ final class HermesGateway: NSObject {
 
     private func establishConnection() async throws {
         if let connectionSettingsError { throw GatewayConnectionError.unavailable(connectionSettingsError) }
+        guard !HermNetworkPath.shared.blocks(connectionSettings) else {
+            throw GatewayConnectionError.unavailable("Network offline. Reconnect when a network is available.")
+        }
         var discoveryDiagnostic: String?
         if (isLocal || nativeStaging != nil) && backend?.isRunning != true {
             guard isLocal else { throw GatewayError.backendUnavailable }

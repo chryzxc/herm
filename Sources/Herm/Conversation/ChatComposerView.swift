@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 struct ChatComposerView: View {
     let model: DockModel
     @ObservedObject var composer: ComposerText
+    @ObservedObject private var networkPath = HermNetworkPath.shared
     let speechInput: SpeechInput
     let botMode: BotModeModel
     var onStop: () -> Void
@@ -277,7 +278,8 @@ struct ChatComposerView: View {
             hasContent: hasComposerContent, queuesAttachments: queuesAttachments, isSteering: isSteeringTurn)
         // An idle composer with a queue left by a stopped turn sends the next one.
         let canSubmit =
-            !isPaused && (model.secondaryGatewaySettings == nil || model.isHermesConnected)
+            !isPaused && !model.isGatewayNetworkOffline
+            && (model.secondaryGatewaySettings == nil || model.isHermesConnected)
             && (hasComposerContent || (!model.isSending && !queuedPrompts.isEmpty))
         let showStop = isResponding && !hasComposerContent && !speechInput.isRecording
         let stopLabel = isStopping ? "Stopping Herm response…" : "Stop Herm response"
@@ -740,7 +742,9 @@ struct ChatComposerView: View {
                                         ? "Send voice prompt"
                                         : (showStop
                                             ? stopLabel
-                                            : "\(submitLabel) (↩; ⇧↩ for newline)")
+                                            : model.isGatewayNetworkOffline
+                                                ? "Network offline. Your draft is kept."
+                                                : "\(submitLabel) (↩; ⇧↩ for newline)")
                                 )
                             }
                         }

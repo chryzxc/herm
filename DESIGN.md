@@ -4335,6 +4335,11 @@ New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
 
+The existing connection indicator shows network loss independently of gateway
+reachability. Offline remote chats keep the editor and draft available while
+Send is unavailable. On reconnect, paused queued messages require an explicit
+send. Local loopback connections keep their normal behavior.
+
 An external project link creates the scoped session before placing its text in
 an isolated, editable draft. Outgoing and project scratch drafts remain intact;
 lookup and creation failures use the existing error surface. Opening a stored
