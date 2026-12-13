@@ -9,7 +9,9 @@ struct ArtifactService {
     private static func regex(_ pattern: String) -> NSRegularExpression {
         try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
     }
-    private static let mediaPattern = regex(#"[`"']?MEDIA:\s*(`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|\S+)"#)
+    private static let mediaPattern = regex(
+        #"(?m:^[ \t]*MEDIA:[ \t]*((?:~/|/)(?:(?!MEDIA:)[^\r\n])+?\.html?)[ \t]*\r?$)|"#
+            + #"[`"']?MEDIA:\s*(`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|\S+)"#)
     private static let markdownImagePattern = regex(#"!\[[^\]]*\]\(([^)\s]+)\)"#)
     private static let markdownLinkPattern = regex(#"\[[^\]]+\]\(([^)\s]+)\)"#)
     private static let urlPattern = regex(#"(https?://[^\s<>"')`]+)"#)
@@ -179,13 +181,23 @@ struct ArtifactService {
                 }
                 out.append(value)
             }
-            for media in mediaValues(text) { push(media, explicit: true) }
-            for payload in [text, untrustedPayload(text)].compactMap({ $0 }).compactMap(parseJSON) {
-                collectStrings(payload, keyPath: "tool_result") { value, keyPath in
-                    guard explicitKey(keyPath, producer: true) else { return }
-                    push(value, explicit: true)
-                }
+            let payloadText = untrustedPayload(text) ?? text
+            guard let payload = parseJSON(payloadText) else {
+                for value in mediaValues(text) { push(value, explicit: true) }
+                continue
             }
+            var paths: [String] = []
+            collectStrings(payload, keyPath: "tool_result") { value, keyPath in
+                let explicit = explicitKey(keyPath, producer: true)
+                if explicit && isFilePath(normalize(value)) {
+                    paths.append(value)
+                    return
+                }
+                let directives = mediaValues(value)
+                for directive in directives { push(directive, explicit: true) }
+                if explicit && directives.isEmpty { paths.append(value) }
+            }
+            for path in paths { push(path, explicit: true) }
         }
         return out
     }
@@ -237,6 +249,11 @@ struct ArtifactService {
         test(filePathPrefix, value)
     }
 
+    nonisolated static func isVideo(_ url: URL) -> Bool {
+        guard url.isFileURL || ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return false }
+        return ["mp4", "m4v", "mov", "webm", "mkv", "avi"].contains(url.pathExtension.lowercased())
+    }
+
     private static func collectText(_ text: String, _ push: (String, Bool) -> Void) {
         for media in mediaValues(text) { push(media, true) }
         for match in matches(markdownImagePattern, in: text) { push(match, false) }
@@ -248,7 +265,20 @@ struct ArtifactService {
 
     static func mediaValues(_ text: String) -> [String] {
         guard text.contains("MEDIA:") else { return [] }
-        return matches(mediaPattern, in: text).map { raw in
+        return mediaPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            let group = match.range(at: 1).location == NSNotFound ? 2 : 1
+            guard let range = Range(match.range(at: group), in: text) else { return nil }
+            let raw = String(text[range])
+            if group == 1, let first = raw.split(whereSeparator: { $0.isWhitespace }).first {
+                let legacy = String(first).replacingOccurrences(
+                    of: #"[`"'*_]{1,3}$"#, with: "", options: .regularExpression)
+                let path = normalize(legacy)
+                if test(fileExtension, path) || path.lowercased().hasSuffix(".htm")
+                    || isVideo(URL(fileURLWithPath: path))
+                {
+                    return legacy
+                }
+            }
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
             if let quote = trimmed.first, "\"'`".contains(quote), trimmed.count > 1, trimmed.last == quote {
                 return String(trimmed.dropFirst().dropLast())
@@ -295,7 +325,9 @@ struct ArtifactService {
             }
         }
         if let object = value as? [String: Any] {
-            for (key, child) in object { collectStrings(child, keyPath: "\(keyPath).\(key)", collector) }
+            for field in object.sorted(by: { $0.key < $1.key }) {
+                collectStrings(field.value, keyPath: "\(keyPath).\(field.key)", collector)
+            }
         }
     }
 
