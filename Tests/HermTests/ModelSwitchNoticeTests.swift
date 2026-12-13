@@ -11,12 +11,23 @@ private final class ModelSwitchNoticeRPC: HermesRPCClientProtocol {
     var onFetch: (() -> Void)?
     var rejectsSwitch = false
     var paths: [String] = []
+    var snapshotExists = true
+    var liveID = "owner"
+    var liveProfile = "profile"
+    var resume: [String: Any]?
     var mutation: [String: Any]?
     var rows: [[String: Any]] = []
 
     func connect() async throws {}
     func close() {}
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
+        if method == "session.resume" {
+            resume = params
+            return [
+                "session_id": liveID, "info": ["profile_name": liveProfile],
+                "revision": 7, "execution_generation": 2,
+            ]
+        }
         if method == "session.mutate" {
             mutation = params
             if rejectsSwitch { throw NSError(domain: "fixture", code: 1) }
@@ -26,6 +37,9 @@ private final class ModelSwitchNoticeRPC: HermesRPCClientProtocol {
     }
     func fetchHTTP(_ path: String) async throws -> [String: Any] {
         if path.contains("/mutation-snapshot") {
+            if !snapshotExists {
+                return ["exists": false, "session_id": "owner", "runtime_revision": 0, "runtime_generation": NSNull()]
+            }
             return ["exists": true, "session_id": "owner", "runtime_revision": 12, "runtime_generation": 3]
         }
         paths.append(path)
@@ -49,6 +63,36 @@ struct ModelSwitchNoticeTests {
 
     private func row() -> [String: Any] {
         ["id": 42, "role": "user", "content": marker, "display_kind": "model_switch", "timestamp": 1000]
+    }
+
+    @Test func liveModelSwitchUsesTheOwnersRevisionWhenHistoryDoesNotHaveTheRuntimeID() async throws {
+        let rpc = ModelSwitchNoticeRPC()
+        rpc.snapshotExists = false
+        let model = try await HermesSessionModelMutation.apply(
+            HermesModelOption(provider: "example", model: "chosen"), sessionID: "owner", profileID: "profile",
+            client: rpc)
+
+        #expect(model == "chosen")
+        #expect(rpc.resume?["session_id"] as? String == "owner")
+        #expect(rpc.resume?["profile"] as? String == "profile")
+        #expect(rpc.resume?["omit_messages"] as? Bool == true)
+        #expect(rpc.mutation?["session_id"] as? String == "owner")
+        #expect(rpc.mutation?["profile"] as? String == "profile")
+        #expect(rpc.mutation?["expected_revision"] as? Int == 7)
+        #expect(rpc.mutation?["expected_generation"] as? Int == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func liveModelSwitchRefusesADifferentSessionOrProfile(wrongProfile: Bool) async {
+        let rpc = ModelSwitchNoticeRPC()
+        rpc.snapshotExists = false
+        if wrongProfile { rpc.liveProfile = "other-profile" } else { rpc.liveID = "other-chat" }
+        await #expect(throws: QuickDraftError.self) {
+            try await HermesSessionModelMutation.apply(
+                HermesModelOption(provider: "example", model: "chosen"),
+                sessionID: "owner", profileID: "profile", client: rpc)
+        }
+        #expect(rpc.mutation == nil)
     }
 
     @Test func noticeWrapsAtNarrowWidths() throws {

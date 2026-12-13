@@ -1336,6 +1336,7 @@ and input while the preview catches up.
 The model chip shows the current thinking effort beside the model name and a lightning icon when Fast is enabled. The speed switch moves immediately and indicates a pending change; the chip reflects the confirmed setting, and a failed change restores the switch. The picker stays open for model selection and catalog refresh, with vertical insets around its contents. The model picker keeps provider marks beside a search field and compact model list. Matching leading circles mark model choices, with a check identifying the active model; available thinking effort choices wrap into a compact grid below the choices, with a check and contour identifying the selected effort, with fast and catalog actions separated by a divider.
 
 Within each provider, the picker and model editor show model names in descending natural order; search preserves that order. This does not imply verified release dates.
+Model picks for open chats use the revision confirmed by Hermes, including for live sessions that do not yet appear in stored history.
 
 ### Compact workspace controls
 

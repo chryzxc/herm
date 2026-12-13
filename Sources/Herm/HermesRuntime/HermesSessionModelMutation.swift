@@ -36,11 +36,31 @@ enum HermesSessionModelMutation {
             }
             return model
         }
-        guard snapshot["exists"] as? Bool == true, snapshot["session_id"] as? String == sessionID,
-            let revision = snapshot["runtime_revision"] as? Int, revision >= 0,
-            let generation = snapshot["runtime_generation"] as? Int, generation >= 0
+        let verificationError = QuickDraftError.message(
+            "Hermes could not verify this session. Refresh it before switching models.")
+        guard snapshot["session_id"] as? String == sessionID, let exists = snapshot["exists"] as? Bool
         else {
-            throw QuickDraftError.message("Hermes could not verify this session. Refresh it before switching models.")
+            throw verificationError
+        }
+
+        var revision = snapshot["runtime_revision"] as? Int
+        var generation = snapshot["runtime_generation"] as? Int
+        if !exists || snapshot["runtime_generation"] is NSNull {
+            // A live runtime ID may not have a row in the HTTP history store.
+            var resume: [String: Any] = ["session_id": sessionID, "omit_messages": true]
+            resume["profile"] = profileID
+            let live = try await client.request(HermesFeatureIDs.ID.sessionResume.rawValue, params: resume)
+            let info = live["info"] as? [String: Any]
+            let owner = live["profile"] as? String ?? info?["profile_name"] as? String
+            guard live["session_id"] as? String == sessionID, profileID == nil || owner == profileID
+            else {
+                throw verificationError
+            }
+            revision = live["revision"] as? Int
+            generation = live["execution_generation"] as? Int
+        }
+        guard let revision, revision >= 0, let generation, generation >= 0 else {
+            throw verificationError
         }
 
         var payload = ["model": option.model, "provider": option.provider]
