@@ -730,6 +730,7 @@ struct BotChatsPage: View, Equatable {
 
     private func moveItem(_ drag: BotFolderRowDrop, to folderID: String?) {
         guard let id = drag.move(in: folders, to: folderID, gatewayID: gatewayID, bots: visibleBots) else { return }
+        if folderID != nil { HermHaptics.perform(.alignment) }
         guard !reduceMotion else { return }
         if let folderID { folderDrops[folderID, default: 0] += 1 }
         landedItemID = id

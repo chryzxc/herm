@@ -1695,6 +1695,7 @@ visible through More. Connection and window-switch actions stay directly accessi
 - **Summarize replies with Apple Intelligence** (Settings → Chat, off by default). See [Apple Intelligence](#apple-intelligence).
 - **Name new sessions with Apple Intelligence** (Settings → Chat, on by default). See [Apple Intelligence](#apple-intelligence).
 - **Translate a reply.** In the notch reply view, **More → Translate reply** opens Apple's Translation sheet. Translation runs on your Mac once a language is downloaded. Needs macOS 15 or later.
+- **Trackpad haptics.** On a Force Touch trackpad, Herm can provide drag alignment feedback and a cue for completions or approvals when the pointer is over the notch or floating workspace. Turn it off in Settings → Chat → Typing.
 - **Native typing assistance.** Chat composers use macOS autocorrect and spell checking, with an immediate toggle in Settings → Chat → Typing. See [Chat composer](#chat-composer).
 - **Spotlight search of sessions** (Settings → Privacy & safety, off by default). Session titles and short previews go into Spotlight's index on this Mac, and choosing a result opens that session. Turning it off removes them.
 - **Dock badge and ring.** While the workspace window is open, the Dock icon badges the number of requests waiting on you and shows a ring while an agent works.

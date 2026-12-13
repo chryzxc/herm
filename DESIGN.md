@@ -2719,7 +2719,7 @@ opens at the top when the category changes.
   divider and an 11pt semibold `settingsSubheading`.
 - **Predictable locations.** General contains Startup, Keyboard shortcuts, Power, and app Restart.
   Gateway owns backend connections and the local messaging gateway service.
-  Chat owns Typing (including autocorrect and Apple Intelligence follow-ups), visual Replies, reply summaries,
+  Chat owns Typing (including autocorrect Apple Intelligence follow-ups, and trackpad haptics), visual Replies, reply summaries,
   automatic session titles, quota display, personality, timezone, and attachments.
   Privacy & safety owns screen-sharing privacy, Spotlight indexing, window
   capture permissions, approval assistance and authentication, and checkpoints.

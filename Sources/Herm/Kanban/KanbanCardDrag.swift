@@ -84,6 +84,7 @@ final class KanbanDragController {
                     gapHeight: session.size.height + Self.cardSpacing)
             } ?? 0
         guard newTarget != target || newInsertion != insertion else { return }
+        if newTarget != nil, newTarget != target { HermHaptics.perform(.alignment) }
         withAnimation(motion) {
             target = newTarget
             insertion = newInsertion

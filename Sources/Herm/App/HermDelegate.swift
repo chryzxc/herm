@@ -138,6 +138,7 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         }
     }
     private var dockPanel: DockPanelController?
+    var pointerOverFloatingWorkspace: Bool { dockPanel?.containsPointer == true }
     private var edgeDock: EdgeDockController?
     private var dockWindow: DockWindowController?
     private let onboarding = DockOnboardingWindow()
@@ -889,6 +890,9 @@ private final class DockPanelController: NSObject, NSWindowDelegate {
     }
     private var workspaceHost: NSView?
     private var isWorkspaceVisible = false
+    var containsPointer: Bool {
+        isWorkspaceVisible && !isFullscreen && panel.isVisible && panel.frame.contains(NSEvent.mouseLocation)
+    }
     private var hideTask: DispatchWorkItem?
     private var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private let placement: () -> EdgeDockPlacement?
