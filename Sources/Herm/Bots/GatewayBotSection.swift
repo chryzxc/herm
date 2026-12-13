@@ -73,6 +73,14 @@ struct GatewayBotSection: View {
             items, folders: folders.folders, botSections: folders.botSections, isSearching: !needle.isEmpty)
         VStack(spacing: DockSidebarListMetrics.rowSpacing) {
             source.header(count: items.count, isExpanded: needle.isEmpty ? $isExpanded : nil, style: style)
+                .dockContextMenu {
+                    if needle.isEmpty {
+                        Button("New Folder", icon: .folderSimplePlus) {
+                            isExpanded = true
+                            renameRequest = withAnimation(BotFolderMotion.spring) { folders.create() }
+                        }
+                    }
+                }
             if isExpanded || !needle.isEmpty {
                 Group {
                     if items.isEmpty, sections.folders.isEmpty || bots.inventory.availability != .ready {

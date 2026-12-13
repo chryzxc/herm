@@ -4004,8 +4004,9 @@ bots across gateways and keeps results visible even in previously collapsed
 sections. The labeled gateway picker above search shares its selection with
 Sessions. Its menu shows All gateways and the individual gateways, with a check
 on the current scope. Selecting a bot opens its owning gateway. Each folder and
-group chat is edited on its owning gateway. Bot and group rows can be dragged
-into and out of that gateway's folders, and their Move to Folder menus remain available.
+group chat is edited on its owning gateway. A gateway heading’s context menu
+can create a folder, even when the section is empty. Bot and group rows can be
+dragged into and out of that gateway's folders, and their Move to Folder menus remain available.
 
 New Group Chat lists members under their gateway names and labels the room
 owner. Mixed groups include a bot on the owner gateway. Check the owner and

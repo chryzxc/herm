@@ -410,7 +410,16 @@ struct BotChatsPage: View, Equatable {
                         if let headerGateway {
                             headerGateway.header(
                                 count: items.count,
-                                isExpanded: isSearching ? nil : gatewayExpansion(headerGateway.id), style: style)
+                                isExpanded: isSearching ? nil : gatewayExpansion(headerGateway.id), style: style
+                            )
+                            .dockContextMenu {
+                                if !isSearching {
+                                    Button("New Folder", icon: .folderSimplePlus) {
+                                        collapsedGatewayIDs.remove(headerGateway.id)
+                                        newFolder()
+                                    }
+                                }
+                            }
                         }
                         if isSearching || (headerGateway.map { !collapsedGatewayIDs.contains($0.id) } ?? true) {
                             Group {
