@@ -50,10 +50,11 @@ struct SessionTraceRow: Identifiable, Equatable, Sendable {
     var status: String { outcome ?? (active ? "Running" : "Finished · outcome unavailable") }
 }
 
-struct SessionTraceTurn: Identifiable, Equatable {
+struct SessionTraceTurn: Identifiable, Equatable, Sendable {
     let id: String
     let title: String
     let start: Date
+    var storedRowID: Int? = nil
     var calls: [ActiveToolCall] = []
     var executionStart: Date? = nil
     var executionEnd: Date? = nil
@@ -86,10 +87,11 @@ struct SessionTraceTurn: Identifiable, Equatable {
 
 enum SessionTraceProjection {
     /// Transcript order is authoritative even if stored timestamps are out of order.
-    static func interleave(_ transcript: [SessionTraceTurn], with dispatches: [SessionTraceTurn]) -> [SessionTraceTurn]
-    {
+    static func interleave(
+        _ transcript: [SessionTraceTurn], with dispatches: [SessionTraceTurn], dispatchesAreSorted: Bool = false
+    ) -> [SessionTraceTurn] {
         guard !dispatches.isEmpty else { return transcript }
-        let sorted = dispatches.sorted { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }
+        let sorted = dispatchesAreSorted ? dispatches : sortedDispatches(dispatches)
         var result: [SessionTraceTurn] = []
         result.reserveCapacity(transcript.count + sorted.count)
         var next = 0
@@ -102,6 +104,10 @@ enum SessionTraceProjection {
         }
         result.append(contentsOf: transcript.dropFirst(next))
         return result
+    }
+
+    static func sortedDispatches(_ dispatches: [SessionTraceTurn]) -> [SessionTraceTurn] {
+        dispatches.sorted { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }
     }
 
     static func measuredDuration(_ value: Any?) -> Double? {
@@ -147,12 +153,12 @@ enum SessionTraceProjection {
     }
 
     fileprivate struct HistoryIndex {
-        let starts: [Date]
-        let ordered: Bool
-        let calls: [[String: ActiveToolCall]]
-        let ownerByCall: [String: Int]
-        let agentsByTurn: [Set<String>]
-        let turnsByAgent: [String: Set<Int>]
+        private(set) var starts: [Date]
+        private(set) var ordered: Bool
+        private(set) var calls: [[String: ActiveToolCall]]
+        private(set) var ownerByCall: [String: Int]
+        private(set) var agentsByTurn: [Set<String>]
+        private(set) var turnsByAgent: [String: Set<Int>]
 
         init(_ turns: [SessionTraceTurn]) {
             starts = turns.map(\.start)
@@ -172,6 +178,28 @@ enum SessionTraceProjection {
                 for id in ids { turnsByAgent[id, default: []].insert(index) }
             }
             self.turnsByAgent = turnsByAgent
+        }
+
+        mutating func replaceLast(with tail: ArraySlice<SessionTraceTurn>) {
+            let first = calls.count - 1
+            let previousCalls = calls.removeLast()
+            starts.removeLast()
+            for id in agentsByTurn.removeLast() {
+                turnsByAgent[id]?.remove(first)
+                if turnsByAgent[id]?.isEmpty == true { turnsByAgent[id] = nil }
+            }
+            let suffix = Self(Array(tail))
+            starts.append(contentsOf: suffix.starts)
+            calls.append(contentsOf: suffix.calls)
+            agentsByTurn.append(contentsOf: suffix.agentsByTurn)
+            for (key, index) in suffix.ownerByCall { ownerByCall[key] = first + index }
+            for key in previousCalls.keys where suffix.ownerByCall[key] == nil {
+                ownerByCall[key] = calls[..<first].lastIndex { $0[key] != nil }
+            }
+            for (id, indices) in suffix.turnsByAgent {
+                turnsByAgent[id, default: []].formUnion(indices.map { first + $0 })
+            }
+            ordered = zip(starts, starts.dropFirst()).allSatisfy { $0.0 <= $0.1 }
         }
 
         func lastTurn(startingBy date: Date) -> Int? {
@@ -210,19 +238,33 @@ enum SessionTraceProjection {
             let workers: [String: Worker]
             let placements: [String: [Int]]
         }
-        private var indexed: (revision: UInt64, count: Int, lastID: String?, lastStart: Date?, index: HistoryIndex)?
+        private var indexed: (revision: UInt64, turns: [SessionTraceTurn], index: HistoryIndex)?
+        fileprivate private(set) var retainedPrefix: Int?
         private(set) var indexBuildCount = 0
         fileprivate(set) var visitedTurnCount = 0
 
         fileprivate func historyIndex(for turns: [SessionTraceTurn], revision: UInt64?) -> HistoryIndex {
+            retainedPrefix = nil
             if let indexed, indexed.revision == revision,
-                indexed.count == turns.count, indexed.lastID == turns.last?.id, indexed.lastStart == turns.last?.start
+                indexed.turns.count == turns.count, indexed.turns.last?.id == turns.last?.id,
+                indexed.turns.last?.start == turns.last?.start
             {
                 return indexed.index
             }
-            let index = HistoryIndex(turns)
+            let index: HistoryIndex
+            if let indexed, revision != nil, indexed.turns.count > 1, turns.count >= indexed.turns.count,
+                turns.prefix(indexed.turns.count - 1).elementsEqual(indexed.turns.dropLast())
+            {
+                let prefix = indexed.turns.count - 1
+                retainedPrefix = prefix
+                var updated = indexed.index
+                updated.replaceLast(with: turns[prefix...])
+                index = updated
+            } else {
+                index = HistoryIndex(turns)
+            }
             indexBuildCount += 1
-            indexed = revision.map { ($0, turns.count, turns.last?.id, turns.last?.start, index) }
+            indexed = revision.map { ($0, turns, index) }
             return index
         }
 
@@ -245,10 +287,15 @@ enum SessionTraceProjection {
         }
         let history = cache?.historyIndex(for: input, revision: historyRevision) ?? HistoryIndex(input)
         let reuse = cache?.connected == connected
+        let retainedPrefix = cache?.retainedPrefix
+        let previousGeneration = cache.map { $0.indexBuildCount - (retainedPrefix == nil ? 0 : 1) }
         let prior = cache?.projection.flatMap {
-            reuse && historyRevision != nil && $0.generation == cache?.indexBuildCount ? $0 : nil
+            reuse && historyRevision != nil && $0.generation == previousGeneration ? $0 : nil
         }
         var turns = prior?.turns ?? input
+        if prior != nil, let retainedPrefix {
+            turns.replaceSubrange(retainedPrefix..., with: input[retainedPrefix...])
+        }
         var nextEntries = prior != nil ? cache?.entries ?? [:] : [:]
         var patchedCalls: [Int: [String: ActiveToolCall]] = [:]
         let agentByID = Dictionary(agents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -302,6 +349,7 @@ enum SessionTraceProjection {
                 dirty.formUnion(liveTurns)
             }
             dirty.insert(lastTurn)
+            if let retainedPrefix { dirty.formUnion(retainedPrefix...lastTurn) }
             indices = dirty.sorted()
             cache?.recordReuse(turns.count - indices.count)
         } else {
@@ -366,10 +414,7 @@ enum SessionTraceProjection {
                     end: end,
                     duration: duration,
                     timing: timing, active: active,
-                    outcome: active
-                        ? nil
-                        : (!connected && AgentActivityPresentation.isActiveStatus(agent.status)
-                            ? "Not current" : agent.status.capitalized),
+                    outcome: active ? nil : delegateOutcome(agent.status, connected: connected),
                     input: agent.goal, result: agent.summary, relatedSessionID: agent.childSessionID,
                     inputTokens: agent.inputTokens, outputTokens: agent.outputTokens,
                     apiCalls: agent.apiCalls,
@@ -383,10 +428,8 @@ enum SessionTraceProjection {
                         ? .thinking
                         : call.name == ActiveToolCall.compactionName ? .compaction : .tool
                     let timing = call.traceTiming ?? .unavailable
-                    let active =
-                        connected
-                        && ((current && working) || call.agentID.map(activeWorkerIDs.contains) == true)
-                        && !call.isComplete && timing != .unavailable
+                    let ownerIsWorking = call.agentID.map(activeWorkerIDs.contains) ?? (current && working)
+                    let active = connected && ownerIsWorking && !call.isComplete && timing != .unavailable
                     let stoppedAt = call.agentID.flatMap { agentByID[$0]?.completedAt } ?? turns[index].executionEnd
                     return SessionTraceRow(
                         id: "tool:" + callKey(call),
@@ -513,6 +556,13 @@ enum SessionTraceProjection {
 
     static let allTurnsID = "all"
 
+    private static func delegateOutcome(_ status: String, connected: Bool) -> String {
+        if status.lowercased() == "stale" || (!connected && AgentActivityPresentation.isActiveStatus(status)) {
+            return "Not current"
+        }
+        return status.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+
     /// An unnamed delegate is known by its task: the goal's first line, shortened.
     static func taskTitle(_ goal: String) -> String {
         let line =
@@ -558,27 +608,78 @@ enum SessionTraceProjection {
     static func combined(_ turns: [SessionTraceTurn], gap: TimeInterval = 2, now: Date = Date())
         -> SessionTraceTurn?
     {
+        combined(turns, reusing: nil, gap: gap, now: now)?.turn
+    }
+
+    struct CombinedPrefix: Sendable {
+        fileprivate var turns: [SessionTraceTurn] = []
+        fileprivate var rows: [SessionTraceRow] = []
+        fileprivate var seen = Set<String>()
+        fileprivate var offset = CombinedOffset()
+        fileprivate var gap: TimeInterval
+    }
+
+    fileprivate struct CombinedOffset: Sendable {
+        var finish: Date?
+        var shift: TimeInterval = 0
+        var hasLiveRows = false
+    }
+
+    static func combined(
+        _ turns: [SessionTraceTurn], reusing previous: CombinedPrefix?, gap: TimeInterval = 2, now: Date = Date()
+    ) -> (turn: SessionTraceTurn, prefix: CombinedPrefix)? {
         guard let first = turns.first else { return nil }
-        var rows: [SessionTraceRow] = []
-        var seen = Set<String>()
-        var cursor: Date?
-        for turn in turns.sorted(by: { $0.start < $1.start }) {
-            let starts = turn.rows.compactMap(\.start)
-            let ends = turn.rows.compactMap { $0.finish(at: now) }
-            var shift: TimeInterval = 0
-            if let start = starts.min() {
-                if let cursor { shift = max(0, start.timeIntervalSince(cursor) - gap) }
-                cursor = (ends.max() ?? start).addingTimeInterval(-shift)
+        let ordered = turns.sorted(by: { $0.start < $1.start })
+        let earlier = ordered.dropLast()
+        var prefix: CombinedPrefix
+        if let previous, !previous.offset.hasLiveRows, previous.gap == gap, previous.turns.elementsEqual(earlier) {
+            prefix = previous
+        } else {
+            prefix = CombinedPrefix(turns: Array(earlier), gap: gap)
+            prefix.rows.reserveCapacity(earlier.reduce(0) { $0 + $1.rows.count })
+            var seen = Set<String>()
+            for turn in earlier {
+                if Task.isCancelled { return nil }
+                appendOffsetRows(turn, to: &prefix.rows, offset: &prefix.offset, gap: gap, now: now) {
+                    seen.insert($0).inserted
+                }
             }
-            for var row in turn.rows where seen.insert(row.id).inserted {
-                row.start = row.start?.addingTimeInterval(-shift)
-                row.end = row.end?.addingTimeInterval(-shift)
-                row.shift = shift
-                rows.append(row)
-            }
+            prefix.seen = seen
         }
-        return SessionTraceTurn(
-            id: allTurnsID, title: "All activity", start: first.start, rows: rows)
+        var offset = prefix.offset
+        var seenTail = Set<String>()
+        var tail: [SessionTraceRow] = []
+        appendOffsetRows(ordered[ordered.count - 1], to: &tail, offset: &offset, gap: gap, now: now) {
+            !prefix.seen.contains($0) && seenTail.insert($0).inserted
+        }
+        return (
+            SessionTraceTurn(id: allTurnsID, title: "All activity", start: first.start, rows: prefix.rows + tail),
+            prefix
+        )
+    }
+
+    private static func appendOffsetRows(
+        _ turn: SessionTraceTurn, to rows: inout [SessionTraceRow], offset: inout CombinedOffset,
+        gap: TimeInterval, now: Date,
+        includes: (String) -> Bool
+    ) {
+        var first: Date?
+        var last: Date?
+        for row in turn.rows {
+            if let start = row.start, first.map({ start < $0 }) ?? true { first = start }
+            if let end = row.finish(at: now), last.map({ end > $0 }) ?? true { last = end }
+            if row.active { offset.hasLiveRows = true }
+        }
+        if let first {
+            if let finish = offset.finish { offset.shift += max(0, first.timeIntervalSince(finish) - gap) }
+            offset.finish = max(offset.finish ?? first, last ?? first)
+        }
+        for var row in turn.rows where includes(row.id) {
+            row.start = row.start?.addingTimeInterval(-offset.shift)
+            row.end = row.end?.addingTimeInterval(-offset.shift)
+            row.shift = offset.shift
+            rows.append(row)
+        }
     }
 
     static func agentCalls(_ activities: [AgentActivity]) -> [ActiveToolCall] {

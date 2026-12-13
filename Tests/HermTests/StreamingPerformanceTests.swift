@@ -89,8 +89,11 @@ struct StreamingPerformanceTests {
         for index in 0..<count {
             for (pane, model) in models.enumerated() {
                 let id = "step-\(pane)-\(index)"
-                model.handleEvent("tool.start", params: ["payload": ["id": id, "name": "terminal"]])
-                model.handleEvent("tool.result", params: ["payload": ["id": id, "result": "result \(index)"]])
+                let session = "tool-fixture-\(pane)"
+                model.receiveGatewayEvent(
+                    "tool.start", params: ["session_id": session, "payload": ["id": id, "name": "terminal"]])
+                model.receiveGatewayEvent(
+                    "tool.result", params: ["session_id": session, "payload": ["id": id, "result": "result \(index)"]])
             }
         }
         for (pane, model) in models.enumerated() {
@@ -99,25 +102,33 @@ struct StreamingPerformanceTests {
             #expect(model.streamingTurnActivity.count(where: \.isComplete) == count)
             #expect(model.streamingTurnActivity.last?.result == "result \(count - 1)")
             #expect(model.delegationRefreshTask == nil)
-            model.handleEvent("tool.start", params: ["payload": ["id": ordered[0], "name": "terminal"]])
+            model.receiveGatewayEvent(
+                "tool.start",
+                params: ["session_id": "tool-fixture-\(pane)", "payload": ["id": ordered[0], "name": "terminal"]])
             #expect(model.streamingTurnActivity.map(\.id) == ordered)
         }
     }
 
     @Test func delegationStillRefreshesForToolAliasesAndWorkerBoundaries() {
         let client = StreamingAttachmentRPCClient()
-        let model = DockModel(initialSessionID: "worker-fixture", loadArchives: false, rpcClient: client)
+        let session = "worker-fixture"
+        let model = DockModel(initialSessionID: session, loadArchives: false, rpcClient: client)
         defer { model.shutdown() }
-        model.handleEvent("tool_use", params: ["payload": ["id": "parent", "name": "delegate_task"]])
+        model.receiveGatewayEvent(
+            "tool_use", params: ["session_id": session, "payload": ["id": "parent", "name": "delegate_task"]])
         #expect(model.delegationRefreshTask != nil)
         model.delegationRefreshTask?.cancel()
         model.delegationRefreshTask = nil
-        model.handleEvent("tool_complete", params: ["payload": ["id": "parent", "result": "Done"]])
+        model.receiveGatewayEvent(
+            "tool_complete", params: ["session_id": session, "payload": ["id": "parent", "result": "Done"]])
         #expect(model.delegationRefreshTask != nil)
         model.delegationRefreshTask?.cancel()
         model.delegationRefreshTask = nil
-        model.handleEvent(
-            "tool.result", params: ["payload": ["id": "unseen-start", "name": "delegate_task", "result": "Done"]])
+        model.receiveGatewayEvent(
+            "tool.result",
+            params: [
+                "session_id": session, "payload": ["id": "unseen-start", "name": "delegate_task", "result": "Done"],
+            ])
         #expect(model.delegationRefreshTask != nil)
         #expect(DockModel.isDelegationLifecycleEvent("subagent.start"))
         #expect(DockModel.isDelegationLifecycleEvent("subagent.complete"))
@@ -533,11 +544,11 @@ struct StreamingPerformanceTests {
             try? FileManager.default.removeItem(at: url)
         }
         let record = BotActivityRecord(originSessionID: "origin", botID: "bot", botName: "Bot", summary: "Review")
-        model.botActivityBySessionID["origin"] = [record]
+        model.appendBotActivityRecord(record)
         model.inFlightBotActivities[record.id] = .init(
             activityID: record.id, originSessionID: "origin", botID: "bot", botChatSessionID: sessionID)
         func send(_ type: String, _ payload: [String: Any] = [:]) {
-            model.handleEvent(type, params: ["session_id": sessionID, "payload": payload])
+            model.receiveGatewayEvent(type, params: ["session_id": sessionID, "payload": payload])
         }
         let reply = "The checks passed."
         send("message.start")
@@ -549,6 +560,42 @@ struct StreamingPerformanceTests {
         #expect(model.messages.last?.activity.map(\.id) == ["read"])
         #expect(model.messages.first?.tokenCount == 15)
         #expect(model.botActivityBySessionID["origin"]?.first?.result == reply)
+    }
+
+    @Test func concurrentMentionRepliesKeepRouterOwnershipStableAcrossChunks() {
+        let router = HermesEventRouter()
+        var routingChanges = 0
+        let chats = (0..<3).map { pane in
+            let chat = DockModel(
+                initialSessionID: "origin-\(pane)", loadArchives: false, rpcClient: StreamingAttachmentRPCClient())
+            _ = chat.subscribeSessionEvents(from: router, requestedSessionID: nil)
+            let refresh = chat.sessionEventOwnersChanged
+            chat.sessionEventOwnersChanged = {
+                routingChanges += 1
+                refresh?()
+            }
+            chat.inFlightBotActivities["mention"] = .init(
+                activityID: "mention", originSessionID: "origin-\(pane)", botID: "reviewer",
+                botChatSessionID: "recipient-\(pane)", submissionStarted: true)
+            return chat
+        }
+        defer { for chat in chats { chat.shutdown() } }
+        #expect(routingChanges == 3)
+        for _ in 0..<500 {
+            for pane in chats.indices {
+                router.route(
+                    type: "message.delta",
+                    params: [
+                        "session_id": "recipient-\(pane)", "payload": ["delta": "\(pane) "],
+                    ])
+            }
+        }
+        #expect(routingChanges == 3)
+        for (pane, chat) in chats.enumerated() {
+            #expect(chat.inFlightBotActivities["mention"]?.replyText == String(repeating: "\(pane) ", count: 500))
+        }
+        chats[0].inFlightBotActivities.removeValue(forKey: "mention")
+        #expect(routingChanges == 4)
     }
 
     @Test(arguments: [false, true])
@@ -586,7 +633,7 @@ struct StreamingPerformanceTests {
         model.replaceTranscriptRowIDs(rows)
         model.storedTranscriptAttach = .publishing
         func queue(_ type: String, _ payload: [String: Any] = [:]) {
-            model.handleEvent(type, params: ["session_id": sessionID, "payload": payload])
+            model.receiveGatewayEvent(type, params: ["session_id": sessionID, "payload": payload])
         }
 
         queue("message.start")

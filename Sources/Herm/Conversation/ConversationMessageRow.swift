@@ -345,6 +345,7 @@ struct ConversationMessageRow: View, Equatable {
                     if !message.restoredImageURLs.isEmpty {
                         RestoredMessageImages(urls: message.restoredImageURLs, onPreview: onImagePreview)
                     }
+                    let segments = replySegments
                     if let event = message.systemEvent, event.isFeed {
                         FeedEventRow(
                             event: event, line: FeedLine(message.text), timeLabel: message.timeLabel,
@@ -358,9 +359,12 @@ struct ConversationMessageRow: View, Equatable {
                             timeLabel: message.timeLabel, botsByID: botsByID, avatarImages: avatarImages,
                             loadDetail: loadKanbanDetail.map { load in { await load(notice) } })
                     } else if !message.text.isEmpty || (isStreamingMessage && streamingHasText)
-                        || !ArtifactService.deliveredFiles(in: message.activity).isEmpty
+                        || segments.contains(where: {
+                            if case .media = $0 { return true }
+                            return false
+                        })
                     {
-                        let completion = completionMarkdown
+                        let completion = completionMarkdown(segments: segments)
                         Group {
                             if let streamingText, isStreamingMessage || completion != nil {
                                 // The row is an equatable boundary that does
@@ -383,7 +387,7 @@ struct ConversationMessageRow: View, Equatable {
                             } else if message.isBotHandoffReply {
                                 // A teammate's answer, quoted: it informs this
                                 // chat but is not the assistant speaking.
-                                assistantBody
+                                assistantBody(segments: segments)
                                     .dockPadding(.leading, 12)
                                     .overlay(alignment: .leading) {
                                         Capsule()
@@ -391,7 +395,7 @@ struct ConversationMessageRow: View, Equatable {
                                             .frame(width: 2.5)
                                     }
                             } else {
-                                assistantBody
+                                assistantBody(segments: segments)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -431,14 +435,22 @@ struct ConversationMessageRow: View, Equatable {
         .dockPadding(.top, message.role == .user ? 12 : 0)
     }
 
+    private var replySegments: [ChatMediaSegment] {
+        guard message.systemEvent == nil, message.kanbanNotice == nil else { return [] }
+        if isStreamingMessage || message.isError {
+            guard message.text.isEmpty, !streamingHasText, !message.activity.isEmpty else { return [] }
+        }
+        return ChatMediaSegment.prepared(
+            messageID: message.id, revision: message.contentRevision, text: message.text, activity: message.activity)
+    }
+
     /// Only ordinary streamed replies can keep their native body during completion.
-    private var completionMarkdown: String? {
+    private func completionMarkdown(segments: [ChatMediaSegment]) -> String? {
         guard !isStreamingMessage, !message.isError, !message.isBotHandoffReply, changes.isEmpty,
             let live = streamingText?.retainedCompletion(for: message.id),
             StreamingMarkdownRendererPolicy.usesNativeRenderer(for: live.text),
             !RichDocument.mentionsSurface(message.text),
-            ChatMediaSegment.split(message.text, delivered: ArtifactService.deliveredFiles(in: message.activity))
-                == [.markdown(message.text)]
+            segments == [.markdown(message.text)]
         else { return nil }
         let text = message.text.trimmingCharacters(in: .newlines)
         guard live.text.trimmingCharacters(in: .newlines) == text, !RichMarkdownPart.isCandidate(text) else {
@@ -472,10 +484,7 @@ struct ConversationMessageRow: View, Equatable {
     }
 
     @ViewBuilder
-    private var assistantBody: some View {
-        // Split deliveries before rich rendering, so a rich block cannot hide sibling attachments.
-        let segments = ChatMediaSegment.split(
-            message.text, delivered: ArtifactService.deliveredFiles(in: message.activity))
+    private func assistantBody(segments: [ChatMediaSegment]) -> some View {
         let delivered = segments.compactMap { segment -> String? in
             guard case .media(let path) = segment, !Self.inlineAttachment(path) else { return nil }
             return path
@@ -964,11 +973,9 @@ struct BotChip: View {
                 Text(displayName ?? id).underline(showsPreview)
             }
         }
-        .dockFont(.body, weight: .medium)
         .foregroundStyle(Color.dockSecondaryText)
         .lineLimit(1)
-        .dockPadding(.leading, 2).dockPadding(.trailing, 6).dockPadding(.vertical, 1)
-        .background(Capsule().fill(Color.dockPrimaryText.opacity(0.06)))
+        .dockPill(compact: true)
         .fixedSize()
     }
 }

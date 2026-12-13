@@ -840,9 +840,17 @@ struct VoiceQueueLifecycleTests {
         #expect(oldAnswers.first?.params["choice"] as? String == ApprovalChoice.deny)
 
         event(model, "approval.request", ["request_id": "second", "command": "Spotify playback"])
-        for _ in 0..<100 where model.voiceStage.spokenApprovalID != model.currentConversationApproval?.id {
+        func secondApprovalIsReady() -> Bool {
+            guard let approval = model.currentConversationApproval, approval.approval.requestID == "second" else {
+                return false
+            }
+            return model.isVoicePromptActive && model.voiceState == .listening
+                && model.voiceStage.spokenApprovalID == approval.id
+        }
+        for _ in 0..<100 where !secondApprovalIsReady() {
             try await Task.sleep(for: .milliseconds(10))
         }
+        try #require(secondApprovalIsReady())
         model.finishVoiceUtterance(transcript: "Yes")
         for _ in 0..<100 where model.approvalText != nil { try await Task.sleep(for: .milliseconds(10)) }
         let answers = client.requests.filter { $0.method == method }

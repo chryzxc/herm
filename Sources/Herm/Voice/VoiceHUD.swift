@@ -827,12 +827,9 @@ private struct BrowserCard: View {
                     ForEach(Array(browser.hosts.enumerated()), id: \.offset) { index, host in
                         let isCurrent = index == browser.hosts.count - 1
                         Text(host)
-                            .dockFont(.compactStatus, weight: isCurrent ? .semibold : .regular)
                             .lineLimit(1)
-                            .dockPadding(.horizontal, 6)
-                            .dockPadding(.vertical, 3)
-                            .background(Capsule().fill(Color.dockAccent.opacity(isCurrent ? 0.18 : 0.07)))
                             .foregroundStyle(isCurrent ? Color.dockAccent : Color.dockSecondaryText)
+                            .dockPill(tint: isCurrent ? .dockAccent : nil, compact: true)
                     }
                 }
             }
@@ -1221,11 +1218,8 @@ private struct ChipStyle: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .dockFont(.metadata, weight: .medium)
             .foregroundStyle(tint)
-            .dockPadding(.horizontal, 9)
-            .dockPadding(.vertical, 5)
-            .background(Capsule().fill(Color.dockSurface6.opacity(0.9)).stroke(tint.opacity(0.3), lineWidth: 0.6))
+            .dockPill(outline: tint.opacity(0.3))
     }
 }
 

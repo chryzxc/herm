@@ -1,4 +1,6 @@
 import AppKit
+import Combine
+import CryptoKit
 import Foundation
 import SwiftUI
 import Testing
@@ -223,6 +225,39 @@ struct GroupChatTests {
         #expect(store.transcript(in: "r").selection("main").events.first?.seq == 1)
     }
 
+    @Test(arguments: [false, true])
+    func loadEarlierConfirmationUpdatesPreviewOnlyWhenNewer(hasNewerMessage: Bool) async throws {
+        let client = RoomClient()
+        client.latest = GroupChatStore.historyWindow + 1
+        client.logOverrides[0] = ["events": [], "cursor": 0, "latest_seq": client.latest, "has_more": false]
+        let tail: [String: Any] =
+            hasNewerMessage
+            ? [
+                "seq": client.latest, "event_id": "newer", "kind": "message.member",
+                "payload": ["member_id": "bot", "text": "newer"],
+            ]
+            : ["seq": client.latest, "event_id": "notice", "kind": "room.renamed", "payload": ["name": "room"]]
+        client.logOverrides[1] = [
+            "events": [tail], "cursor": client.latest, "latest_seq": client.latest, "has_more": false,
+        ]
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        store.setViewing("r", true)
+        await store.poll("r")
+        #expect(store.earliestLoadedSeq["r"] == 1)
+        #expect(await store.send("older send", to: "r"))
+        let id = try #require(client.sent?["event_id"] as? String)
+        client.logOverrides[0] = [
+            "events": [["seq": 1, "event_id": id, "kind": "message.user", "payload": ["text": "older send"]]],
+            "cursor": 1, "latest_seq": client.latest, "has_more": false,
+        ]
+        await store.loadEarlier("r")
+        #expect(store.lastMessages["r"]?.text == (hasNewerMessage ? "bot: newer" : "You: older send"))
+        #expect(store.lastMessages["r"]?.delivery == .confirmed)
+        #expect(store.outgoingDelivery(for: id, in: "r") == nil)
+        #expect(store.transcriptRows(in: "r", thread: "main").filter { $0.id == id }.count == 1)
+    }
+
     @Test func memberTurnsSplitOnDriverPromptsAndMatchRoomReplies() {
         let rows: [[String: Any]] = [
             ["role": "user", "content": "[Discussion] ..."],
@@ -239,6 +274,24 @@ struct GroupChatTests {
         #expect(turns[0].tools.map(\.name) == ["terminal"])
         #expect(turns[0].matches("Found a.txt\n"))
         #expect(turns[1].reply == nil)
+    }
+
+    @Test func memberHistoryReusesIdenticalTailAndKeepsTheOpenTurn() throws {
+        let tool: [String: Any] = [
+            "id": 2, "role": "assistant", "tool_calls": [["name": "read_file", "input": ["path": "notes.md"]]],
+        ]
+        let stored = GroupMemberHistory(stored: [["id": 1, "role": "user"], tool])
+        let replay = GroupMemberHistory(stored: [tool])
+        #expect(stored.canRefreshTail)
+        #expect(stored.replacingTail(with: replay) == stored)
+
+        let tail = GroupMemberHistory(stored: [tool, ["id": 3, "role": "assistant", "content": "Notes reviewed."]])
+        let merged = try #require(stored.replacingTail(with: tail))
+        #expect(merged.turns.count == 1)
+        #expect(merged.turns.first?.tools == stored.turns.first?.tools)
+        #expect(merged.turns.first?.reply == "Notes reviewed.")
+        #expect(stored.replacingTail(with: GroupMemberHistory(stored: [["id": 4, "role": "user"]])) == nil)
+        #expect(!GroupMemberHistory(stored: [["role": "user"]]).canRefreshTail)
     }
 
     @Test func eventsCarryTheirThreadAndSendTargetsIt() async {
@@ -405,23 +458,6 @@ struct GroupChatTests {
         let editor = try #require(findEditor(host))
         window.makeFirstResponder(editor)
         editor.insertText("Keep draft", replacementRange: NSRange(location: NSNotFound, length: 0))
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        defer { pasteboard.clearContents() }
-        if clipboard.hasPrefix("clipboard") {
-            let data = clipboard == "clipboard TIFF" ? try #require(NSImage(data: png)?.tiffRepresentation) : png
-            #expect(pasteboard.setData(data, forType: clipboard == "clipboard TIFF" ? .tiff : .png))
-            #expect(AttachmentPopoverFileSelection.fileURLs(from: pasteboard).isEmpty)
-        } else if clipboard == "file URL and bitmap" {
-            let item = NSPasteboardItem()
-            #expect(item.setString(url.absoluteString, forType: .fileURL))
-            #expect(item.setData(png, forType: .png))
-            #expect(pasteboard.writeObjects([item]))
-        } else {
-            #expect(pasteboard.writeObjects([url as NSURL]))
-        }
-        let pasteItem = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "")
-        #expect(editor.validateUserInterfaceItem(pasteItem))
         let otherHost = NSHostingView(rootView: view)
         let otherWindow = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 420, height: 500),
@@ -432,7 +468,23 @@ struct GroupChatTests {
         otherHost.layoutSubtreeIfNeeded()
         let otherEditor = try #require(findEditor(otherHost))
         let submitFromOther = try #require(otherEditor.onSubmit)
-        editor.paste(nil)
+        try withTestClipboard { pasteboard in
+            if clipboard.hasPrefix("clipboard") {
+                let data = clipboard == "clipboard TIFF" ? try #require(NSImage(data: png)?.tiffRepresentation) : png
+                #expect(pasteboard.setData(data, forType: clipboard == "clipboard TIFF" ? .tiff : .png))
+                #expect(AttachmentPopoverFileSelection.fileURLs(from: pasteboard).isEmpty)
+            } else if clipboard == "file URL and bitmap" {
+                let item = NSPasteboardItem()
+                #expect(item.setString(url.absoluteString, forType: .fileURL))
+                #expect(item.setData(png, forType: .png))
+                #expect(pasteboard.writeObjects([item]))
+            } else {
+                #expect(pasteboard.writeObjects([url as NSURL]))
+            }
+            let pasteItem = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "")
+            #expect(editor.validateUserInterfaceItem(pasteItem))
+            editor.paste(nil)
+        }
         submitFromOther()
         #expect(store.composerDrafts["r"]?.uploadingCount == 1)
         #expect(store.composerDrafts["r"]?.text == "Keep draft")
@@ -507,21 +559,21 @@ struct GroupChatTests {
         let editor = try #require(findEditor(host))
         window.makeFirstResponder(editor)
         editor.insertText("Keep draft", replacementRange: NSRange(location: NSNotFound, length: 0))
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        defer { pasteboard.clearContents() }
-        let item = NSPasteboardItem()
-        let text = scenario == "text and bitmap single" ? "hello" : "hello world"
-        if scenario.hasPrefix("text") { #expect(item.setString(text, forType: .string)) }
-        if scenario != "text" {
-            let png = try #require(
-                Data(
-                    base64Encoded:
-                        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="))
-            #expect(item.setData(scenario == "bad PNG" ? Data("bad".utf8) : png, forType: .png))
+        try withTestClipboard { pasteboard in
+            let item = NSPasteboardItem()
+            let text = scenario == "text and bitmap single" ? "hello" : "hello world"
+            if scenario.hasPrefix("text") { #expect(item.setString(text, forType: .string)) }
+            if scenario != "text" {
+                let png = try #require(
+                    Data(
+                        base64Encoded:
+                            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+                    ))
+                #expect(item.setData(scenario == "bad PNG" ? Data("bad".utf8) : png, forType: .png))
+            }
+            #expect(pasteboard.writeObjects([item]))
+            editor.paste(nil)
         }
-        #expect(pasteboard.writeObjects([item]))
-        editor.paste(nil)
         if scenario.hasPrefix("text") {
             #expect(editor.string == "Keep draft" + text)
             #expect(store.errorMessage == nil)
@@ -571,13 +623,12 @@ struct GroupChatTests {
         let editor = try #require(findEditor(host))
         window.makeFirstResponder(editor)
         editor.insertText("Keep draft", replacementRange: NSRange(location: NSNotFound, length: 0))
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        defer { pasteboard.clearContents() }
-        #expect(pasteboard.writeObjects([URL(fileURLWithPath: "/tmp/group-file.txt") as NSURL]))
-        let pasteItem = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "")
-        #expect(editor.validateUserInterfaceItem(pasteItem))
-        editor.paste(nil)
+        withTestClipboard { pasteboard in
+            #expect(pasteboard.writeObjects([URL(fileURLWithPath: "/tmp/group-file.txt") as NSURL]))
+            let pasteItem = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "")
+            #expect(editor.validateUserInterfaceItem(pasteItem))
+            editor.paste(nil)
+        }
         #expect(editor.string == "Keep draft")
         #expect(client.uploaded == nil)
         #expect(store.errorMessage == "This gateway does not support group file attachments.")
@@ -634,11 +685,10 @@ struct GroupChatTests {
         let editor = try #require(findEditor(host))
         window.makeFirstResponder(editor)
         editor.insertText("Keep draft", replacementRange: NSRange(location: NSNotFound, length: 0))
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        defer { pasteboard.clearContents() }
-        #expect(pasteboard.writeObjects([url as NSURL]))
-        editor.paste(nil)
+        withTestClipboard { pasteboard in
+            #expect(pasteboard.writeObjects([url as NSURL]))
+            editor.paste(nil)
+        }
         for _ in 0..<200 {
             host.layoutSubtreeIfNeeded()
             if hasAttachment() { break }
@@ -735,12 +785,215 @@ struct GroupChatTests {
         for await _ in started { break }
         store.setViewing("r", false)
         client.latest = 3
+        client.logOverrides[2] = [
+            "events": [
+                [
+                    "seq": 3, "event_id": client.inFlightSend?["event_id"] ?? "", "kind": "message.user",
+                    "payload": ["text": "m3"],
+                ]
+            ],
+            "cursor": 3, "latest_seq": 3, "has_more": false,
+        ]
         release.yield(())
         #expect(await send.value)
         #expect(store.events["r"] == nil)
         #expect(store.earliestLoadedSeq["r"] == nil)
         #expect(store.lastMessages["r"]?.text == "You: m3")
         #expect(store.workingRooms.contains("r"))
+    }
+
+    @Test(arguments: [false, true])
+    func outgoingGroupMessageRemainsVisibleUntilDelivery(fails: Bool) async {
+        let client = RoomClient()
+        let (pause, release) = AsyncStream<Void>.makeStream()
+        let (started, didStart) = AsyncStream<Void>.makeStream()
+        client.sendPause = pause
+        client.sendStarted = didStart
+        client.failSendAfterPause = fails
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        await store.refreshRooms()
+        store.setViewing("r", true)
+        await store.poll("r")
+
+        let text = "Check the draft"
+        let send = Task { await store.send(text, to: "r", thread: "topic") }
+        for await _ in started { break }
+        #expect(store.pendingRooms.contains("r"))
+        #expect(store.transcriptRows(in: "r", thread: "topic").contains { $0.text == text })
+        #expect(store.transcriptRows(in: "r", thread: "main").allSatisfy { $0.text != text })
+        #expect(store.events["r"]?.allSatisfy { $0.text != text } == true)
+        #expect(store.lastMessages["r"]?.text.contains(text) == true)
+        #expect(store.lastMessages["r"]?.delivery == .pending)
+        #expect(client.sendCount == 1)
+
+        release.yield(())
+        release.finish()
+        #expect(await send.value == !fails)
+        #expect(!store.pendingRooms.contains("r"))
+        #expect(store.transcriptRows(in: "r", thread: "topic").contains { $0.text == text })
+        #expect(store.lastMessages["r"]?.text.contains(text) == true)
+        #expect(store.lastMessages["r"]?.delivery == (fails ? .failed : .pending))
+        if fails { #expect(store.errorMessage?.contains("refused") == true) }
+    }
+
+    @Test(arguments: ["exact", "echo", "event", "thread"])
+    func outgoingGroupMessageReceiptRequiresExactIdentity(variant: String) async {
+        let client = RoomClient()
+        client.receiptVariant = variant
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        store.setViewing("r", true)
+        await store.poll("r")
+        #expect(await store.send("receipt", to: "r", thread: "topic"))
+        #expect(store.lastMessages["r"]?.delivery == (variant == "exact" ? .confirmed : .pending))
+        #expect(store.transcriptRows(in: "r", thread: "topic").filter { $0.text == "receipt" }.count == 1)
+    }
+
+    @Test func outgoingGroupMessageReplayBeforeLateFailureWinsAndDoesNotDuplicate() async throws {
+        let client = RoomClient()
+        let (pause, release) = AsyncStream<Void>.makeStream()
+        let (started, didStart) = AsyncStream<Void>.makeStream()
+        client.sendPause = pause
+        client.sendStarted = didStart
+        client.failSendAfterPause = true
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        store.setViewing("r", true)
+        await store.poll("r")
+        let send = Task { await store.send("same text", to: "r", thread: "topic") }
+        for await _ in started { break }
+        let id = try #require(client.inFlightSend?["event_id"] as? String)
+        client.latest = 3
+        client.logOverrides[2] = [
+            "events": [
+                [
+                    "seq": 3, "event_id": "other", "kind": "message.user",
+                    "payload": ["text": "same text", "thread_id": "topic"],
+                ]
+            ],
+            "cursor": 3, "latest_seq": 3, "has_more": false,
+        ]
+        await store.poll("r")
+        #expect(store.outgoingDelivery(for: id, in: "r") == .pending)
+        #expect(store.transcriptRows(in: "r", thread: "topic").filter { $0.text == "same text" }.count == 2)
+        let replayID = "user:" + SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
+        client.latest = 4
+        client.logOverrides[3] = [
+            "events": [
+                [
+                    "seq": 4, "event_id": replayID, "kind": "message.user",
+                    "payload": ["text": "same text", "thread_id": "topic"],
+                ]
+            ],
+            "cursor": 4, "latest_seq": 4, "has_more": false,
+        ]
+        await store.poll("r")
+        await store.poll("r")
+        #expect(store.transcriptRows(in: "r", thread: "topic").filter { $0.id == replayID }.count == 1)
+        #expect(store.outgoingDelivery(for: id, in: "r") == nil)
+        release.yield(())
+        release.finish()
+        #expect(await send.value)
+        #expect(store.errorMessage == nil)
+        #expect(store.transcriptRows(in: "r", thread: "topic").filter { $0.id == replayID }.count == 1)
+    }
+
+    @Test func outgoingGroupMessageOlderFailureDoesNotReplaceNewerCanonicalPreview() async throws {
+        let client = RoomClient()
+        client.failSendAfterPause = true
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        store.setViewing("r", true)
+        await store.poll("r")
+        #expect(!(await store.send("earlier", to: "r")))
+        client.failSendAfterPause = false
+        #expect(await store.send("newer", to: "r"))
+        let id = try #require(client.sent?["event_id"] as? String)
+        client.latest = 3
+        client.logOverrides[2] = [
+            "events": [
+                [
+                    "seq": 3, "event_id": id, "kind": "message.user", "created_at": 1.0,
+                    "payload": ["text": "newer"],
+                ]
+            ],
+            "cursor": 3, "latest_seq": 3, "has_more": false,
+        ]
+        await store.poll("r")
+        #expect(store.lastMessages["r"]?.text == "You: newer")
+        client.listedSeq = 3
+        client.logOverrides[0] = client.logOverrides[2]
+        await store.refreshRooms()
+        #expect(store.lastMessages["r"]?.text == "You: newer")
+        #expect(store.transcriptRows(in: "r", thread: "main").contains { $0.text == "earlier" })
+    }
+
+    @Test(arguments: [false, true])
+    func outgoingGroupMessageOlderFailureDoesNotReplaceReply(samePage: Bool) async throws {
+        let client = RoomClient()
+        client.failSendAfterPause = true
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        store.setViewing("r", true)
+        await store.poll("r")
+        #expect(!(await store.send("earlier", to: "r")))
+        client.failSendAfterPause = false
+        #expect(await store.send("newer", to: "r"))
+        let id = try #require(client.sent?["event_id"] as? String)
+        let sent: [String: Any] = [
+            "seq": 3, "event_id": id, "kind": "message.user", "created_at": 1.0,
+            "payload": ["text": "newer"],
+        ]
+        let reply: [String: Any] = [
+            "seq": 4, "event_id": "reply", "kind": "message.member", "created_at": 2.0,
+            "payload": ["member_id": "bot", "text": "reply"],
+        ]
+        client.latest = samePage ? 4 : 3
+        client.logOverrides[2] = [
+            "events": samePage ? [sent, reply] : [sent],
+            "cursor": client.latest, "latest_seq": client.latest, "has_more": false,
+        ]
+        await store.poll("r")
+        if !samePage {
+            client.latest = 4
+            client.logOverrides[3] = [
+                "events": [reply], "cursor": 4, "latest_seq": 4, "has_more": false,
+            ]
+            await store.poll("r")
+        }
+        #expect(store.lastMessages["r"]?.text == "bot: reply")
+        let rows = store.transcriptRows(in: "r", thread: "main")
+        #expect(
+            rows.filter { ["earlier", "newer", "reply"].contains($0.text) }.map(\.text)
+                == ["earlier", "newer", "reply"]
+        )
+    }
+
+    @Test func outgoingGroupMessageAttachmentPreviewSurvivesReplay() async throws {
+        let client = RoomClient()
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        store.setViewing("r", true)
+        await store.poll("r")
+        let attachment = GroupRoomAttachment(id: "file-1", kind: "file", name: "notes.txt", mime: "text/plain", size: 1)
+        #expect(await store.send("", attachments: [attachment], to: "r"))
+        let id = try #require(client.sent?["event_id"] as? String)
+        client.latest = 3
+        client.logOverrides[2] = [
+            "events": [
+                [
+                    "seq": 3, "event_id": id, "kind": "message.user",
+                    "payload": ["text": "", "attachments": [attachment.manifest]],
+                ]
+            ],
+            "cursor": 3, "latest_seq": 3, "has_more": false,
+        ]
+        await store.poll("r")
+        #expect(store.lastMessages["r"]?.text == "You: notes.txt")
+        #expect(store.lastMessages["r"]?.delivery == .confirmed)
+        #expect(store.outgoingDelivery(for: id, in: "r") == nil)
+        #expect(store.transcriptRows(in: "r", thread: "main").filter { $0.id == id }.count == 1)
     }
 
     @Test func stopRemainsAvailableWhileSendIsPending() async {
@@ -1014,6 +1267,43 @@ struct GroupChatTests {
         #expect(client.sinceSeqs.count == calls, "unchanged rooms are not re-read")
     }
 
+    @Test func unchangedRoomPollingDoesNotWakeOtherOpenRooms() async {
+        let client = RoomClient()
+        client.logOverrides[0] = [
+            "events": [
+                [
+                    "seq": 2, "event_id": "e2", "kind": "message.member",
+                    "payload": ["member_id": "m", "text": "Finished"],
+                ]
+            ],
+            "cursor": 2, "latest_seq": 2, "has_more": false,
+        ]
+        client.stateOverride = ["room": ["latest_seq": 2], "driver_status": ["working": false]]
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        await store.refreshRooms()
+        await store.poll("r", markRead: true)
+        #expect(store.completedRooms.contains("r"))
+        #expect(store.roomRunStatus["r"] == false)
+
+        var publications = 0
+        let subscription = store.objectWillChange.sink { publications += 1 }
+        defer { subscription.cancel() }
+        await store.refreshRooms()
+        await store.poll("r", markRead: true)
+        #expect(publications == 0)
+
+        client.stateOverride = ["room": ["latest_seq": 2], "driver_status": ["working": true]]
+        await store.poll("r", markRead: true)
+        #expect(publications > 0)
+        #expect(!store.completedRooms.contains("r"))
+        #expect(store.workingRooms.contains("r"))
+
+        publications = 0
+        await store.poll("r", markRead: true)
+        #expect(publications == 0)
+    }
+
     @Test func memberRepliesPostABannerOnlyAfterTheFirstSighting() async {
         let client = RoomClient()
         let store = GroupChatStore(defaults: freshDefaults())
@@ -1057,12 +1347,14 @@ private final class RoomClient: HermesRPCClientProtocol {
     var onEvent: ((String, [String: Any]) -> Void)?
     var supportsAttachments = true
     var failSendAfterPause = false
+    var receiptVariant: String?
     var sendPause: AsyncStream<Void>?
     var sendStarted: AsyncStream<Void>.Continuation?
     var uploadPause: AsyncStream<Void>?
     var renamePause: AsyncStream<Void>?
     var renameStarted: AsyncStream<Void>.Continuation?
     var sendCount = 0
+    var inFlightSend: [String: Any]?
     var stopCount = 0
     var sessionListCount = 0
     var driver = true
@@ -1075,6 +1367,7 @@ private final class RoomClient: HermesRPCClientProtocol {
     var listStarted: AsyncStream<Void>.Continuation?
     var statePause: AsyncStream<Void>?
     var stateStarted: AsyncStream<Void>.Continuation?
+    var stateOverride: [String: Any]?
     var disbandResult: [String: Any] = [:]
     var logOverrides: [Int: [String: Any]] = [:]
     var logPause: AsyncStream<Void>?
@@ -1146,12 +1439,24 @@ private final class RoomClient: HermesRPCClientProtocol {
             return disbandResult
         case "groups.send":
             sendCount += 1
+            inFlightSend = params
             if let sendPause {
                 sendStarted?.yield(())
                 for await _ in sendPause { break }
             }
             if failSendAfterPause { throw HermesGateway.GatewayError.httpRefused(500, "refused") }
             sent = params
+            if let receiptVariant, let id = params["event_id"] as? String {
+                var payload = params["payload"] as? [String: Any] ?? [:]
+                if receiptVariant == "thread" { payload["thread_id"] = "other" }
+                return [
+                    "accepted": true, "client_event_id": receiptVariant == "echo" ? "other" : id,
+                    "event": [
+                        "seq": 3, "event_id": receiptVariant == "event" ? "other" : id,
+                        "kind": "message.user", "payload": payload,
+                    ],
+                ]
+            }
             return [:]
         case "groups.create":
             return ["room": params]
@@ -1189,7 +1494,7 @@ private final class RoomClient: HermesRPCClientProtocol {
                 stateStarted?.yield(())
                 for await _ in statePause { break }
             }
-            return [
+            return stateOverride ?? [
                 "driver_status": [
                     "working": true, "blocked": true,
                     "pending_actions": [
@@ -1205,6 +1510,24 @@ private final class RoomClient: HermesRPCClientProtocol {
             return [:]
         }
     }
+}
+
+@MainActor
+private func withTestClipboard(_ perform: (NSPasteboard) throws -> Void) rethrows {
+    let clipboard = NSPasteboard.general
+    let saved = (clipboard.pasteboardItems ?? []).map { item in
+        let copy = NSPasteboardItem()
+        for type in item.types {
+            if let data = item.data(forType: type) { copy.setData(data, forType: type) }
+        }
+        return copy
+    }
+    clipboard.clearContents()
+    defer {
+        clipboard.clearContents()
+        if !saved.isEmpty { clipboard.writeObjects(saved) }
+    }
+    try perform(clipboard)
 }
 
 private func freshDefaults() -> UserDefaults {

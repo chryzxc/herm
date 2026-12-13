@@ -5,8 +5,10 @@ extension DockModel {
     func makeComposerPresentationChanges() -> AnyPublisher<Void, Never> {
         Publishers.MergeMany(
             Self.change($sessionID), Self.change($sessionStorageID), Self.change($sessionTranscriptLoadState),
+            Self.change($sessionTranscriptPreview), Self.change($valuePrompt),
             Self.change($isRestoringSession), Self.change($status), Self.change($isSending),
             Self.change($interruptState),
+            conversationQueueChanges.eraseToAnyPublisher(),
             Self.change($composerFocusRequest), Self.change($pendingImages), Self.change($pendingPDFURLs),
             Self.change($attachedContexts), Self.change($replyQuote), Self.change($extractingImageTextIDs),
             Self.change($pendingPDFError), Self.change($pendingAttachmentError), Self.change($steeringError),

@@ -58,8 +58,8 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
             // would crowd them, it floats over the neighbor instead of squeezing every column.
             let fitsBeside =
                 (geometry.size.width - Self.inspectorWidth) / CGFloat(slots.count) >= SessionPaneStore.minColumnWidth
-            let docked = fitsBeside ? inspector : nil
-            let inspectorWidth = docked == nil ? 0 : Self.inspectorWidth + DockLayout.hairline
+            let docked = fitsBeside && inspector != nil
+            let inspectorWidth = docked ? Self.inspectorWidth + DockLayout.hairline : 0
             // Explicit widths from the column shares: columns never overflow the window or clip a composer.
             let available = max(
                 0, geometry.size.width - inspectorWidth - CGFloat(slots.count - 1) * DockLayout.hairline)
@@ -102,9 +102,8 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
                                 .frame(width: widths[index] * (isLast(index) ? 1 - zone : 1))
                             }
                         }
-                        if index == activeSlot, let inspector = docked {
-                            Color.dockBorderLight.frame(width: DockLayout.hairline)
-                            inspector.frame(width: Self.inspectorWidth)
+                        if index == activeSlot, docked {
+                            Color.clear.frame(width: inspectorWidth)
                         }
                     }
                     .transition(DockMotion.reveal(from: .trailing, reduceMotion: reduceMotion))
@@ -112,19 +111,19 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
             }
             .overlay(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
-                    if let inspector, docked == nil {
+                    if let inspector {
                         // After the active column, or before it when that would run off the window.
                         let end = inspectorStart
                         let x =
-                            end + Self.inspectorWidth <= geometry.size.width
+                            docked || end + Self.inspectorWidth <= geometry.size.width
                             ? end : max(0, end - widths[activeSlot] - Self.inspectorWidth - DockLayout.hairline)
                         HStack(spacing: 0) {
                             Color.dockBorderLight.frame(width: DockLayout.hairline)
                             inspector.frame(width: Self.inspectorWidth)
-                            Color.dockBorderLight.frame(width: DockLayout.hairline)
+                            if !docked { Color.dockBorderLight.frame(width: DockLayout.hairline) }
                         }
                         .frame(height: geometry.size.height)
-                        .background(Color.dockOpaqueCanvas)
+                        .background { if !docked { Color.dockOpaqueCanvas } }
                         .transition(
                             DockMotion.reveal(from: end == x ? .leading : .trailing, reduceMotion: reduceMotion)
                         )

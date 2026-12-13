@@ -119,7 +119,7 @@ extension DockModel {
         }
     }
 
-    static func isTerminalAgentStatus(_ status: String) -> Bool {
+    nonisolated static func isTerminalAgentStatus(_ status: String) -> Bool {
         let lower = status.lowercased()
         return lower.contains("complete") || lower.contains("done") || lower.contains("finish")
             || lower.contains("error") || lower.contains("fail") || lower.contains("interrupt")
@@ -510,7 +510,7 @@ extension DockModel {
     /// session boundary.
     /// A tool event naming exactly one card refers to it. One naming several
     /// is a listing (or a card body citing others) and attributes nothing.
-    static func kanbanCardReference(in text: String) -> String? {
+    nonisolated static func kanbanCardReference(in text: String) -> String? {
         let ids = kanbanTaskIDs(in: text)
         return ids.count == 1 ? ids.first : nil
     }
@@ -540,24 +540,26 @@ extension DockModel {
     }
 
     /// IDs a `kanban <verb> <id>` command targets (never `list`).
-    static func kanbanCommandReferences(in text: String) -> Set<String> {
-        let pattern = #"(?i)\bkanban[ _-]+(?!list\b)[a-z-]+[ \t]+(t_[A-Za-z0-9][A-Za-z0-9_]*)\b"#
-        guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
+    private nonisolated static let kanbanCommandPattern = try! NSRegularExpression(
+        pattern: #"(?i)\bkanban[ _-]+(?!list\b)[a-z-]+[ \t]+(t_[A-Za-z0-9][A-Za-z0-9_]*)\b"#)
+
+    nonisolated static func kanbanCommandReferences(in text: String) -> Set<String> {
         let range = NSRange(text.startIndex..., in: text)
         return Set(
-            expression.matches(in: text, range: range).compactMap {
+            kanbanCommandPattern.matches(in: text, range: range).compactMap {
                 Range($0.range(at: 1), in: text).map { String(text[$0]) }
             })
     }
 
-    static func kanbanTaskIDs(in text: String) -> Set<String> {
-        let pattern = #"\bt_[A-Za-z0-9][A-Za-z0-9_]*\b"#
-        guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
+    private nonisolated static let kanbanTaskPattern = try! NSRegularExpression(
+        pattern: #"\bt_[A-Za-z0-9][A-Za-z0-9_]*\b"#)
+
+    nonisolated static func kanbanTaskIDs(in text: String) -> Set<String> {
         // Serialized payloads escape newlines; `\nt_ab12` must still split.
         let text = text.replacingOccurrences(of: "\\n", with: " ").replacingOccurrences(of: "\\t", with: " ")
         let range = NSRange(text.startIndex..., in: text)
         return Set(
-            expression.matches(in: text, range: range).compactMap {
+            kanbanTaskPattern.matches(in: text, range: range).compactMap {
                 Range($0.range, in: text).map { String(text[$0]) }
             })
     }

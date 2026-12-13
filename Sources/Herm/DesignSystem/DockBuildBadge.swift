@@ -17,12 +17,9 @@ struct DockBuildBadge: View {
                     .scaleEffect(appeared || !wantsEntrance ? 1 : 0.65)
                     .opacity(appeared || !wantsEntrance ? 1 : 0.5)
                 Text(label)
-                    .dockFont(.metadata, weight: .semibold)
                     .foregroundStyle(Color.dockPrimaryText)
             }
-            .dockPadding(.horizontal, 2)
-            .dockPill(tint: tint.fill)
-            .overlay(Capsule().stroke(tint.color.opacity(0.3), lineWidth: DockLayout.hairline))
+            .dockPill(tint: tint.fill, outline: tint.color.opacity(0.3))
             .fixedSize()
             .accessibilityLabel("Herm \(label) build")
             .onAppear {

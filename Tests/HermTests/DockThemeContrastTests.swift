@@ -28,6 +28,23 @@ struct DockThemeContrastTests {
         return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 
+    @Test(arguments: [false, true])
+    func sharedPillUsesRegularTextAndStandardInsets(compact: Bool) {
+        _ = NSApplication.shared
+        func size(_ view: some View) -> CGSize {
+            NSHostingView(rootView: view.fixedSize().environment(\.dockWorkspaceScale, 1)).fittingSize
+        }
+        let title = "Gateway 93%"
+        let regular = size(
+            Text(title).dockFont(.compactStatus, weight: .regular, design: .default))
+        let pill = size(Text(title).dockPill(compact: compact))
+        let nested = size(HStack { Text(title).dockFont(.pageTitle, weight: .bold) }.dockPill(compact: compact))
+
+        #expect(abs(pill.width - regular.width - (compact ? 12 : 16)) <= 1)
+        #expect(abs(pill.height - regular.height - (compact ? 4 : 6)) <= 1)
+        #expect(pill == nested)
+    }
+
     @Test func unreadBadgeWhiteTextContrastsWithRedFill() {
         for dark in [false, true] {
             let text = resolve(DockAccentColor.unreadBadgeText, dark: dark)

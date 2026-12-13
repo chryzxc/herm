@@ -42,7 +42,9 @@ struct ConversationPopoutView: View {
 
     private var workspace: String? { chat.conversation.map { WorkspaceIdentity.session($0) } }
     private var previewState: SessionMessageTabs.Workspace? { workspace.map(previews.workspace) }
-    private var previewTabs: [SessionPreviewTab] { previewState?.tabs ?? [] }
+    private var previewTabs: [SessionPreviewTab] {
+        previewState?.tabs.filter { !$0.content.isInspectorOnly } ?? []
+    }
     private var isPreviewPanelVisible: Bool { showsPreviews && !previewTabs.isEmpty }
 
     var body: some View {
@@ -62,6 +64,9 @@ struct ConversationPopoutView: View {
         .overlay(alignment: .top) { titleRow }
         .onReceive(previewState?.openRequests.eraseToAnyPublisher() ?? Empty<Void, Never>().eraseToAnyPublisher()) {
             _ in
+            guard let previewState,
+                previewTabs.contains(where: { $0.id == previewState.selection })
+            else { return }
             showsPreviews = true
         }
         .onChange(of: isPreviewPanelVisible) { _, visible in

@@ -1,6 +1,7 @@
 /// Recent live and replayed sequence numbers within one gateway epoch.
 struct GatewayReplayHistory {
     private struct Session {
+        var epoch: String? = nil
         var highest = 0
         var lastTouched: UInt64 = 0
         var seen: Set<Int> = []
@@ -28,9 +29,15 @@ struct GatewayReplayHistory {
     var count: Int { sessions.count }
 
     func highest(for id: String) -> Int? { sessions[id].flatMap { $0.seen.isEmpty ? nil : $0.highest } }
+    func epoch(for id: String) -> String? { sessions[id]?.epoch }
 
-    mutating func accept(_ sequence: Int, for id: String) -> Int? {
+    mutating func accept(_ sequence: Int, for id: String, epoch: String? = nil) -> Int? {
         guard sequence >= 0 else { return nil }
+        if let epoch, !epoch.isEmpty, epoch != sessions[id]?.epoch {
+            // A canonical relay publishes a per-session epoch. Its sequence can restart
+            // without invalidating any other session's replay window.
+            sessions[id] = Session(epoch: epoch)
+        }
         stamp &+= 1
         return sessions[id, default: Session()].accept(sequence, stamp: stamp)
     }

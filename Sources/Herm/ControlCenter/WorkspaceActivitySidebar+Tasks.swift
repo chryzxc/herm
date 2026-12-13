@@ -14,33 +14,27 @@ extension WorkspaceActivitySidebar {
     }
 
     private var singleGatewayTasksContent: some View {
-        let planned = TaskSourcePresentation.plannedTasks(control.globalKanbanTasks)
-        let hidden = TaskSuggestionMemory.hidden(from: hiddenTaskSuggestionsRaw)
-        let sourceItems = currentSourceItems
-        let byRepository = taskProjectByRepository
-        let snapshot = TaskWorkspacePresentation.make(
-            tasks: control.globalKanbanTasks, projects: control.projects, scope: taskScope,
-            toPlan: TaskSourcePresentation.toPlanByProject(
-                sourceItems, projectByRepository: byRepository, planned: planned, hidden: hidden))
-        let scopeTitle = TaskWorkspacePresentation.title(for: taskScope, projects: control.projects)
+        let place = suggestionPlace
+        let hasSources = taskSourceScope.map { $0 == taskSources.scope } ?? false
+        let page = taskProjection.resolve(
+            .init(
+                tasks: control.globalKanbanTasks, projects: control.projects, scope: taskScope,
+                sourceBatches: hasSources ? [taskSources.items, taskSources.externalItems] : [],
+                projectByRepository: taskProjectByRepository, hiddenSuggestions: hiddenTaskSuggestionsRaw,
+                suggestionPlace: place),
+            make: TaskWorkspacePresentation.page)
+        let snapshot = page.snapshot
+        let scopeTitle = page.title
         let githubRetryAt =
             selectedMode == .tasks && hostVisible && hasCurrentTaskSourceScope
             ? taskSources.githubRetryAt : nil
-        let toPlanIDs = TaskSourcePresentation.suggestions(
-            sourceItems, in: .everything, projectByRepository: byRepository, planned: planned, hidden: hidden
-        ).visible.map(\.id)
+        let toPlanIDs = page.toPlanIDs
         let seen = TaskSuggestionMemory.seen(from: seenTaskSuggestionsRaw)
         let toPlanHasNew = !taskScope.isToPlan && toPlanIDs.contains { !seen.contains($0) }
-        let place = suggestionPlace
-        // Worked out once per render and shared by the subtitle and the section.
-        let split = place.map {
-            TaskSourcePresentation.suggestions(
-                sourceItems, in: $0, projectByRepository: byRepository, planned: planned, hidden: hidden)
-        }
         return VStack(spacing: 0) {
             TaskLinksReader(store: control.taskLinks) { links in
                 tasksHeader(
-                    scopeTitle, snapshot: snapshot, toPlan: split?.visible.count ?? 0,
+                    scopeTitle, snapshot: snapshot, toPlan: page.suggestions.visible.count,
                     parked: Set(links.parks.keys).subtracting(links.failures))
             }
             AdaptiveSplit(
@@ -104,7 +98,7 @@ extension WorkspaceActivitySidebar {
                             AnyView(
                                 suggestionsSection(
                                     place, snapshot: snapshot,
-                                    split: split ?? (visible: [], hidden: [])
+                                    split: page.suggestions
                                 )
                                 .id(taskScope))
                         },

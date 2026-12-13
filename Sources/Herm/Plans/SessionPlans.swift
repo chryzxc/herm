@@ -38,9 +38,11 @@ enum SessionPlans {
 
     private static func mentions(_ filename: String, in normalized: [NSString]) -> Bool {
         let name = filename.precomposedStringWithCanonicalMapping
-        return normalized.contains {
-            !Task.isCancelled && $0.range(of: name, options: .literal).location != NSNotFound
-        }
+        return normalized.contains { matches(name, in: $0) }
+    }
+
+    private static func matches(_ name: String, in text: NSString) -> Bool {
+        !Task.isCancelled && text.range(of: name, options: .literal).location != NSNotFound
     }
 
     static func plan(
@@ -77,34 +79,68 @@ enum SessionPlans {
         return loader.load(workspace: workspace, newTexts: texts, linked: linked, tasks: tasks)
     }
 
+    struct Mentions: Sendable {
+        private enum Match: Sendable {
+            case absent
+            case found(in: String)
+        }
+
+        private var texts: Set<String> = []
+        private var matches: [String: Match] = [:]
+
+        mutating func update(filenames: Set<String>, newTexts: [String]?) -> Set<String> {
+            let updated = newTexts.map(Set.init) ?? texts
+            let added = newTexts.map { _ in updated.subtracting(texts) } ?? []
+            func normalize(_ texts: Set<String>) -> [(String, NSString)] {
+                texts.map { ($0, $0.precomposedStringWithCanonicalMapping as NSString) }
+            }
+            let additions = normalize(added)
+            var allTexts: [(String, NSString)]?
+            var next: [String: Match] = [:]
+            var mentioned = Set<String>()
+            for filename in filenames {
+                guard !Task.isCancelled else { return [] }
+                let candidates: [(String, NSString)]
+                switch matches[filename] {
+                case .found(let text) where updated.contains(text):
+                    next[filename] = .found(in: text)
+                    mentioned.insert(filename)
+                    continue
+                case .absent:
+                    candidates = additions
+                case .found, nil:
+                    if allTexts == nil { allTexts = normalize(updated) }
+                    candidates = allTexts ?? []
+                }
+                let name = filename.precomposedStringWithCanonicalMapping
+                if let match = candidates.first(where: { SessionPlans.matches(name, in: $0.1) }) {
+                    next[filename] = .found(in: match.0)
+                    mentioned.insert(filename)
+                } else {
+                    next[filename] = .absent
+                }
+            }
+            guard !Task.isCancelled else { return [] }
+            texts = updated
+            matches = next
+            return mentioned
+        }
+    }
+
     /// One transcript mention index per visible rail. Files are shared across rails.
     struct Loader: Sendable {
-        private var texts: [String] = []
-        private var mentions: [String: Bool] = [:]
+        private var mentions = Mentions()
 
         mutating func load(
             workspace: String?, newTexts: [String]?, linked: [String], tasks: [TodoPlan.Item],
             discoveryMaxAge: TimeInterval = 0
         ) -> [SessionPlan] {
-            if let newTexts {
-                texts = newTexts.map(\.precomposedStringWithCanonicalMapping)
-                mentions.removeAll()
-            }
             var plans: [SessionPlan] = []
             if let workspace {
                 let service = PlanArtifactService(projectRoot: URL(fileURLWithPath: workspace))
                 let files = PlanFileCache.shared.candidates(in: service, maxAge: discoveryMaxAge)
-                let names = Set(files.map(\.lastPathComponent))
-                let unchecked = names.subtracting(mentions.keys)
-                if !unchecked.isEmpty {
-                    let normalized = texts.map { $0 as NSString }
-                    for name in unchecked {
-                        guard !Task.isCancelled else { return [] }
-                        mentions[name] = SessionPlans.mentions(name, in: normalized)
-                    }
-                }
-                mentions = mentions.filter { names.contains($0.key) }
-                for file in files where mentions[file.lastPathComponent] == true {
+                let names = mentions.update(filenames: Set(files.map(\.lastPathComponent)), newTexts: newTexts)
+                for file in files where names.contains(file.lastPathComponent) {
                     guard !Task.isCancelled else { return [] }
                     guard let validated = try? service.sourceURL(relativePath: service.relativePath(for: file))
                     else { continue }
@@ -124,6 +160,8 @@ enum SessionPlans {
                     }
                     return $0.path.localizedStandardCompare($1.path) == .orderedAscending
                 }
+            } else {
+                _ = mentions.update(filenames: [], newTexts: newTexts)
             }
             var paths = Set(plans.map(\.path))
             for path in linked where paths.insert(path).inserted {

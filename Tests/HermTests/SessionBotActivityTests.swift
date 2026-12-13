@@ -91,13 +91,14 @@ struct SessionBotActivityTests {
         #expect(loaded.originSessionID == record.originSessionID)
         #expect(loaded.state == record.state)
         #expect(loaded.summary == record.summary)
-        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: store.sessionDirectory)
     }
 
     @Test func writingDirtySessionsKeepsUntouchedArchivedSessions() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
         defer { try? FileManager.default.removeItem(at: url) }
         let store = BotActivityStore(fileURL: url)
+        defer { try? FileManager.default.removeItem(at: store.sessionDirectory) }
         let archivedID = "archived/\"session\""
         let old = BotActivityRecord(
             id: "old", originSessionID: archivedID, botID: "bot", botName: "Bot", summary: "Prior work",
@@ -110,12 +111,45 @@ struct SessionBotActivityTests {
         writer.flush()
         #expect(store.load()[archivedID] == [old])
         #expect(store.load()["second"]?.first?.id == "new")
+        let untouched = try #require(
+            FileManager.default.contentsOfDirectory(
+                at: store.sessionDirectory, includingPropertiesForKeys: nil
+            ).first)
+        let marker = Date(timeIntervalSince1970: 123_456)
+        try FileManager.default.setAttributes([.modificationDate: marker], ofItemAtPath: untouched.path)
+        let legacy = try Data(contentsOf: url)
         var updated = old
         updated.state = .completed
         writer.enqueue([updated], for: archivedID)
         writer.flush()
         #expect(store.load()[archivedID] == [updated])
         #expect(store.load()["second"]?.first?.id == "new")
+        #expect(try Data(contentsOf: url) == legacy)
+        #expect(
+            try FileManager.default.attributesOfItem(atPath: untouched.path)[.modificationDate] as? Date == marker)
+    }
+
+    @Test func activityIndexScopesAnIdenticalRecordIDToItsProfileAndTracksAProcess() throws {
+        var first = BotActivityRecord(
+            id: "shared", originSessionID: "same-session", botID: "worker", botName: "Worker", summary: "First")
+        first.originProfileID = "profile-a"
+        first.processID = "process-a"
+        var second = first
+        second.originProfileID = "profile-b"
+        second.processID = nil
+        var index = BotActivityIndex(["same-session": [first, second]])
+        let firstLocation = try #require(
+            index.location(
+                for: "shared", origin: .init(profileID: "profile-a", resourceID: "same-session")))
+        let secondLocation = try #require(
+            index.location(
+                for: "shared", origin: .init(profileID: "profile-b", resourceID: "same-session")))
+        #expect(firstLocation.index == 0)
+        #expect(secondLocation.index == 1)
+        #expect(index.processes["process-a"] == firstLocation)
+        index.replaceProcess("process-b", previous: "process-a", at: firstLocation)
+        #expect(index.processes["process-a"] == nil)
+        #expect(index.processes["process-b"] == firstLocation)
     }
 
     @Test func exactKanbanReferencesStayHiddenFromBotRowsButSurvivePersistence() async throws {

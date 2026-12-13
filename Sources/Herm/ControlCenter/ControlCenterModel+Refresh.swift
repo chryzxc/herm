@@ -185,11 +185,10 @@ extension ControlCenterModel {
         }
         bindVoiceAssistant(to: model)
         dockModel = model
-        attentionStateSubscription = Publishers.CombineLatest(
-            model.$status.removeDuplicates(), model.$approvalText.removeDuplicates()
+        attentionStateSubscription = Publishers.Merge3(
+            DockModel.changed(model.$status), DockModel.changed(model.$approvalText), model.pendingPromptChanges
         )
-        .dropFirst()
-        .sink { [weak self, weak model] _, _ in
+        .sink { [weak self, weak model] _ in
             Task { @MainActor in
                 guard let self, let model, self.dockModel === model else { return }
                 self.rebuildAttention()

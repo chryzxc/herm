@@ -101,6 +101,25 @@ struct SessionDashboardCardContentTests {
         #expect(client.paths.count == 2)
     }
 
+    @Test(.timeLimit(.minutes(1))) func cancelledPreviewWaiterReleasesItsPlaceWithoutWaitingForARead() async throws {
+        let reads = SessionBackgroundReadQueue(limit: 1)
+        try await reads.acquire()
+        let (started, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let waiting = Task {
+            signal.yield()
+            try await reads.acquire()
+            reads.release()
+        }
+        var iterator = started.makeAsyncIterator()
+        _ = await iterator.next()
+        waiting.cancel()
+        await #expect(throws: CancellationError.self) { try await waiting.value }
+        reads.release()
+        try await reads.acquire()
+        reads.release()
+        signal.finish()
+    }
+
     @Test func visibleTilesShareABoundedPreviewReadBudget() async {
         let client = DashboardCardRPC()
         client.delay = .milliseconds(50)

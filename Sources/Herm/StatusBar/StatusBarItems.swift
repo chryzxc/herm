@@ -5,7 +5,7 @@ import Foundation
 enum StatusBarItem: String, CaseIterable, Identifiable {
     case agentActivity, processes, nextSchedule, simulator
     case needsYou, stalled, readyToReview, unpushed, reviewRequested
-    case nextMeeting, verification, planProgress, queued, taskSummary
+    case nextMeeting, verification, planProgress, queued, taskSummary, gatewayResources
 
     enum Group: String, CaseIterable {
         case liveWork = "Live work"
@@ -31,6 +31,7 @@ enum StatusBarItem: String, CaseIterable, Identifiable {
         case .planProgress: "Plan progress"
         case .queued: "Queued prompts"
         case .taskSummary: "Tasks summary"
+        case .gatewayResources: "Gateway resources"
         }
     }
 
@@ -50,6 +51,7 @@ enum StatusBarItem: String, CaseIterable, Identifiable {
         case .planProgress: "Current step in a planned session"
         case .queued: "Prompts waiting for a busy agent"
         case .taskSummary: "Tasks that need you and suggestions from connected sources"
+        case .gatewayResources: "CPU, RAM, and storage reported by connected gateways"
         }
     }
 
@@ -57,14 +59,16 @@ enum StatusBarItem: String, CaseIterable, Identifiable {
         switch self {
         case .agentActivity, .processes, .nextSchedule, .simulator: .liveWork
         case .needsYou, .stalled, .readyToReview, .unpushed, .reviewRequested: .decisions
-        case .nextMeeting, .verification, .planProgress, .queued, .taskSummary: .context
+        case .nextMeeting, .verification, .planProgress, .queued, .taskSummary, .gatewayResources: .context
         }
     }
 
     /// The attention queue always appears when it has work.
     var isLocked: Bool { self == .needsYou }
 
-    var isOnByDefault: Bool { isLocked || self == .nextSchedule || self == .nextMeeting || self == .taskSummary }
+    var isOnByDefault: Bool {
+        isLocked || self == .nextSchedule || self == .nextMeeting || self == .taskSummary || self == .gatewayResources
+    }
 
     /// Where the item's data comes from, so the gateway decides whether it can show.
     var resource: BackendReach.Resource {

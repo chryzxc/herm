@@ -26,14 +26,18 @@ struct ConversationChangeSummaryTests {
             isComplete: complete, diffPreview: diff)
     }
 
-    @Test func cachedFilesNeverLeakAcrossDifferentPreviewsWithTheSameCallID() {
-        let first = ConversationChangeSummary.files(in: [call("same", diff: "a/x → b/x\n-old\n+new")])
-        let second = ConversationChangeSummary.files(in: [call("same", diff: "a/y → b/y\n-old\n+new")])
-        #expect(first.map(\.path) == ["x"])
-        #expect(second.map(\.path) == ["y"])
-        #expect(ConversationChangeSummary.files(in: [call("same", diff: "a/x → b/x\n-old\n+new")]) == first)
-        #expect(
-            ConversationChangeSummary.files(in: [call("same", diff: "a/x → b/x\n-old\n+new", complete: false)]).isEmpty)
+    @Test func preparationKeysDistinguishDifferentPreviewsWithTheSameCallID() throws {
+        let diff = "a/x → b/x\n-old\n+new"
+        let first = try #require(ConversationChangeSummary.Input([call("same", diff: diff)]))
+        let second = try #require(ConversationChangeSummary.Input([call("same", diff: "a/y → b/y\n-old\n+new")]))
+        let reread = try #require(ConversationChangeSummary.Input([call("same", diff: diff)]))
+        let prepared = [
+            first: ConversationChangeSummary.files(for: [first]),
+            second: ConversationChangeSummary.files(for: [second]),
+        ]
+        #expect(prepared[reread]?.map(\.path) == ["x"])
+        #expect(prepared[second]?.map(\.path) == ["y"])
+        #expect(ConversationChangeSummary.Input([call("same", diff: diff, complete: false)]) == nil)
     }
 
     @Test func groupsRenderedDiffsByFileWithoutInventingChanges() {

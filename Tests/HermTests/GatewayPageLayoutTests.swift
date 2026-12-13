@@ -460,7 +460,13 @@ struct GatewayPageLayoutTests {
             GatewayConnectionRows(workspaces: [up, down]).dockPadding(16)
             Spacer()
         }
-        try await Self.capture(popup, width: 400, file: "connection-popover", directory: directory)
+        for width in [300, 400] {
+            for light in [false, true] {
+                try await Self.capture(
+                    popup, width: width, file: "connection-popover-\(width)-\(light ? "light" : "dark")",
+                    directory: directory, light: light)
+            }
+        }
         for (width, light) in [(300, false), (365, false), (300, true)] {
             let sidebar = ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {

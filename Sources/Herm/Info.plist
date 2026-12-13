@@ -54,6 +54,16 @@
         </dict>
         <dict>
             <key>UTTypeIdentifier</key>
+            <string>io.github.chryzxc.Herm.bot-room-folder</string>
+            <key>UTTypeDescription</key>
+            <string>Herm group chat folder item</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
             <string>io.github.chryzxc.Herm.bot-folder</string>
             <key>UTTypeDescription</key>
             <string>Herm bot folder</string>

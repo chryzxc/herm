@@ -1767,12 +1767,10 @@ struct DockCallout<Content: View>: View {
     private func statusPill(_ badge: String, tint: Color) -> some View {
         HStack(spacing: DockSpacing.micro) {
             Circle().fill(tint).frame(width: 5, height: 5)
-            Text(badge).dockFont(.metadata, weight: .semibold)
+            Text(badge)
         }
         .foregroundStyle(tint)
-        .dockPadding(.horizontal, 8)
-        .dockPadding(.vertical, 3)
-        .background(Capsule().fill(tint.opacity(0.14)))
+        .dockPill(tint: tint)
         .fixedSize()
     }
 }
@@ -2356,7 +2354,11 @@ extension View {
         tint: Color?, solid: Bool, compact: Bool, outline: Color?, emphasized: Bool, theme: DockThemeID
     ) -> some View {
         let glassChip = !solid && theme.usesNativeMaterial
-        return dockPadding(.horizontal, compact ? 4 : 6).dockPadding(.vertical, compact ? 1 : 2)
+        let metrics = DockPillMetrics(compact: compact)
+        return dockFont(DockPillMetrics.role, weight: .regular, design: .default)
+            .environment(\.dockPillMetrics, metrics)
+            .dockPadding(.horizontal, metrics.horizontal)
+            .dockPadding(.vertical, metrics.vertical)
             .background {
                 if glassChip {
                     // Neutral pills share the chip so tinted and neutral pills match side by side.

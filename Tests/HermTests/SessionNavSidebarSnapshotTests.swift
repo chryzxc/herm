@@ -7,9 +7,6 @@ import Testing
 @MainActor
 struct SessionNavSidebarSnapshotTests {
     @Test func kanbanWorkersAreExcludedFromChatNavigationAndUnreadInventory() {
-        let model = DockModel(loadArchives: false)
-        defer { model.shutdown() }
-        let control = ControlCenterModel()
         let worker = session("worker", source: "kanban")
         let scannedWorker = session("scanned-worker", profileID: "rook", source: "Kanban")
         let chat = session("chat", preview: "Kanban task t_123")
@@ -20,14 +17,11 @@ struct SessionNavSidebarSnapshotTests {
             id: "repo", name: "/repo", repoCount: 1, sessionCount: 2, sessionIDs: [worker.id, chat.id],
             preview: nil, isActive: false,
             previewSessions: [.init(id: worker.id, title: "Worker", state: "done", preview: nil)])
-        var inputs = SessionNavSidebarSnapshot.inputs(model: model, control: control)
-        inputs.sessions = [worker, chat]
-        inputs.sessionProjectionState = .ready(inputs.sessions)
+        var inputs = inputs(sessions: [worker, chat], projects: [project], profileScopeID: nil, projectProfileID: nil)
         inputs.pinnedSessions = [worker, chat]
         inputs.allBotSessionsState = .ready([scannedWorker])
         inputs.resolvedAllProfilePins = [worker, chat]
         inputs.activeSessions = [runtime]
-        inputs.projects = [project]
 
         let snapshot = SessionNavSidebarSnapshot(inputs: inputs)
         #expect(snapshot.conversations.map(\.id) == [chat.id])
@@ -36,6 +30,45 @@ struct SessionNavSidebarSnapshotTests {
         #expect(snapshot.scopedPinPresentation.sessions.map(\.id) == [chat.id])
         #expect(snapshot.allProfilePinPresentation.sessions.map(\.id) == [chat.id])
         #expect(Set(snapshot.unreadInventory.rows.map(\.id)) == [chat.id])
+    }
+
+    @Test func executionSourcesStayOutOfRecentsProjectsPinsSearchAndLiveRows() throws {
+        let regular = session("chat", source: "gui")
+        let messaging = session("messaging", source: "discord")
+        let automation = session("scheduled", source: "cron_output")
+        let executionSources = [" TOOL ", "oneshot", "subagent", "bot_room", "kanban"]
+        let hidden = executionSources.enumerated().map { index, source in session("run-\(index)", source: source) }
+        var inputs = inputs(sessions: [regular, messaging, automation] + hidden)
+        inputs.pinnedSessions = [regular] + hidden
+        inputs.allBotSessionsState = .ready(hidden)
+        inputs.activeSessions = try #require(
+            ControlCenterModel.parseSessions([
+                "active": [
+                    ["id": "alias", "session_key": hidden[0].id],
+                    ["id": "live-only", "source": "oneshot"],
+                ]
+            ]))
+        let previews = ControlCenterModel.parseProjectSessions([
+            "sessions": [
+                ["id": "project-only", "state": "done", "source": "tool"],
+                ["id": hidden[1].id, "state": "done"],
+                ["id": regular.id, "state": "done"],
+            ]
+        ])
+        inputs.projects = [
+            ProjectSummary(
+                id: "repo", name: "/example", repoCount: 1, sessionCount: previews.count,
+                sessionIDs: Set(previews.map(\.id)), preview: nil, isActive: false, previewSessions: previews)
+        ]
+        let snapshot = SessionNavSidebarSnapshot(inputs: inputs)
+        #expect(Set(snapshot.scopedRecents.conversations.map(\.id)) == [regular.id, messaging.id])
+        #expect(snapshot.scopedRecents.automations.map(\.id) == [automation.id])
+        #expect(snapshot.linkedProjectGroups.first?.sessions.map(\.id) == [regular.id])
+        #expect(snapshot.scopedPinPresentation.sessions.map(\.id) == [regular.id])
+        #expect(snapshot.allProfilePinned.map(\.id) == [regular.id])
+        #expect(Set(snapshot.unreadInventory.sessions.map(\.id)) == [regular.id, messaging.id, automation.id])
+        #expect(SessionSidebarSearch.sessions(matching: "run", in: inputs.sessions, projects: [:]).isEmpty)
+        #expect(inputs.sessions.count == 8)
     }
 
     @Test func statusSnapshotUpdatesWhenTheLastReplyIsSeen() async throws {
@@ -425,7 +458,40 @@ struct SessionNavSidebarSnapshotTests {
 
         #expect(snapshot.attentionDots["s1"] == .warning)
         #expect(snapshot.attentionDots["s2"] == .failure)
-        #expect(snapshot.attentionDots["s3"] == .warning)
+        #expect(snapshot.attentionDots["s3"] == nil)
+    }
+
+    @Test(arguments: [SidebarSessionStatus.needsApproval, .needsClarification])
+    func settledPromptClearsSidebarPickerTabAndDashboardDespiteOldActivity(status: SidebarSessionStatus) {
+        let chat = session("chat", profileID: "work")
+        let old = LatestActivityItem(
+            id: "activity", sessionID: chat.id, sessionTitle: "Chat", state: "running",
+            activityName: status == .needsApproval ? "approval request" : "clarification request",
+            timestamp: .distantPast)
+        var input = inputs(sessions: [chat], latestActivities: [old], profileScopeID: "work")
+        input.pendingPrompts[chat.scopedID] = status
+        let pending = SessionNavSidebarSnapshot(inputs: input)
+        #expect(pending.sessionStatuses[chat.id] == status)
+        #expect(SessionDashboardBoard(snapshot: pending).rows.first?.status == status)
+
+        input.pendingPrompts = [:]
+        input.attention = [
+            AttentionItem(
+                id: "settled", reference: .init(source: .hermesSession, sourceID: chat.id, sessionID: chat.id),
+                kind: status == .needsApproval ? .approval : .clarification, title: "Already answered", detail: "",
+                createdAt: .distantPast, state: .resolved, actions: [])
+        ]
+        let settled = SessionNavSidebarSnapshot(inputs: input, reusing: pending)
+        #expect(settled.sessionStatuses[chat.id] == SidebarSessionStatus.none)
+        #expect(
+            SidebarSessionStatusResolver.statuses(
+                for: [chat], snapshot: settled, seenStore: .shared, fallbackProfileID: "work"
+            )[chat.id]?.requiresInput == false)
+        #expect(
+            settled.tabStatus(for: chat.id, seenAtByKey: [:], baselinedProfiles: [])?.status
+                == SidebarSessionStatus.none)
+        #expect(SessionDashboardBoard(snapshot: settled).rows.first?.status == SidebarSessionStatus.none)
+        #expect(SessionSidebarFilterInventory(inputs: input).matches(chat, section: .needsYou) == false)
     }
 
     @Test func identicalInputsProduceIdenticalSnapshots() {

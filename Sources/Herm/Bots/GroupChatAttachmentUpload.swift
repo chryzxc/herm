@@ -30,8 +30,16 @@ enum GroupChatAttachmentUpload {
             return true
         }
         guard let type = pasteboard.types?.first(where: { $0 == .png || $0 == .tiff }),
-            let data = pasteboard.data(forType: type), let image = NSImage(data: data)
+            let data = pasteboard.data(forType: type)
         else {
+            report("Could not paste image: the clipboard image could not be read.")
+            return true
+        }
+        guard data.count <= GroupChatStore.maxAttachmentBytes else {
+            report("Could not paste image: attachments are limited to 15 MB.")
+            return true
+        }
+        guard let image = NSImage(data: data) else {
             report("Could not paste image: the clipboard image could not be read.")
             return true
         }

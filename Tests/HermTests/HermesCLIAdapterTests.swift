@@ -250,6 +250,18 @@ struct HermesCLIAdapterTests {
         #expect(client.httpPaths.count == 6)
     }
 
+    @Test func idleKanbanBackstopReusesInventoryAfterTheActiveWindowAndManualRefreshBypassesIt() async throws {
+        let client = CLITestRPCClient()
+        let adapter = HermesCLIAdapter(rpc: HermesControlRPC(client: client))
+        adapter.backgroundBoardReadReuse = 0
+        _ = try await adapter.sessionKanbanInventory(background: true, maximumAge: 90)
+        #expect(client.httpPaths.count == 3)
+        _ = try await adapter.sessionKanbanInventory(background: true, maximumAge: 90)
+        #expect(client.httpPaths.count == 3)
+        _ = try await adapter.sessionKanbanInventory(background: false, maximumAge: 90)
+        #expect(client.httpPaths.count == 6)
+    }
+
     @Test func aggregateKanbanIncludesArchivedBoardsOnlyWhenRequested() async throws {
         let client = CLITestRPCClient()
         let adapter = HermesCLIAdapter(rpc: HermesControlRPC(client: client))

@@ -405,10 +405,25 @@ struct PullRequestRecord: Identifiable, Equatable, Sendable {
 
 struct PullRequestCenterFailure: Error { let repository: String }
 
-extension PullRequestRecord {
-    func activityItems(comments: [PullRequestComment], commits: [PullRequestCommit], events: [PullRequestEvent])
-        -> [GitHubConversationItem]
-    {
+struct PullRequestActivityInput: Equatable, Sendable {
+    let id: String
+    let reviews: [GitHubReviewSummary]
+    let comments: [PullRequestComment]
+    let commits: [PullRequestCommit]
+    let events: [PullRequestEvent]
+
+    init(
+        record: PullRequestRecord, comments: [PullRequestComment], commits: [PullRequestCommit],
+        events: [PullRequestEvent]
+    ) {
+        id = record.id
+        reviews = record.reviews
+        self.comments = comments
+        self.commits = commits
+        self.events = events
+    }
+
+    func items() -> [GitHubConversationItem] {
         var items = comments.map {
             GitHubConversationItem(
                 id: "comment:" + $0.id, author: $0.author, summary: "commented", body: $0.body, date: $0.createdAt,
@@ -435,5 +450,4 @@ extension PullRequestRecord {
         }
         return items.sorted { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }
     }
-
 }

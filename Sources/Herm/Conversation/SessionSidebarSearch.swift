@@ -22,6 +22,62 @@ struct SessionSidebarBotChats: Equatable, Sendable {
     }
 }
 
+struct BotRailSessionOwnership {
+    private let botsByID: [String: BotSummary]
+    private let pointersBySession: [String: [BotSummary]]
+
+    init(bots: [BotSummary]) {
+        botsByID = Dictionary(bots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var pointers: [String: [BotSummary]] = [:]
+        for bot in bots {
+            let chat = bot.chat?.sessionID
+            if let chat { pointers[chat, default: []].append(bot) }
+            if let worker = bot.worker?.sessionID, worker != chat {
+                pointers[worker, default: []].append(bot)
+            }
+        }
+        pointersBySession = pointers
+    }
+
+    func owner(id: String, profileID: String?, canonical: Bool = false, worker: Bool = false) -> String? {
+        let pointers = pointersBySession[id] ?? []
+        let scoped =
+            profileID.map { profile in
+                pointers.filter {
+                    ($0.chat?.sessionID == id && $0.chat?.profileID == profile)
+                        || ($0.worker?.sessionID == id && $0.id == profile)
+                }
+            } ?? pointers
+        if scoped.count == 1, let bot = scoped.first, !bot.isHidden { return bot.id }
+        if !scoped.isEmpty { return nil }
+        guard canonical || worker, let profileID,
+            let bot = botsByID[profileID], !bot.isHidden
+        else { return nil }
+        return bot.id
+    }
+
+    func owner(_ session: HermesSession, fallbackProfileID: String? = nil) -> String? {
+        guard !session.isHidden else { return nil }
+        return owner(
+            id: session.id, profileID: session.profileID ?? fallbackProfileID,
+            canonical: session.hasBotChatRoot || session.title == BotService.canonicalBotChatTitle,
+            worker: session.isKanbanWorkerSession)
+    }
+
+    func foregroundOwner(ids: [String], profileID: String?, signals: [BotSessionSignal]) -> String? {
+        for id in ids {
+            let row = signals.first { $0.id == id && ($0.profileID == nil || $0.profileID == profileID) }
+            if row?.isHidden == true { continue }
+            if let owner = owner(
+                id: id, profileID: profileID, canonical: row?.isCanonical == true, worker: row?.isWorker == true)
+            {
+                return owner
+            }
+        }
+        return nil
+    }
+}
+
 enum SessionSidebarSearch {
     struct Scope: Equatable, Sendable {
         let mainChatIDs: Set<String>
@@ -32,7 +88,8 @@ enum SessionSidebarSearch {
         var botChats = SessionSidebarBotChats()
 
         func includes(_ session: HermesSession) -> Bool {
-            guard !mainChatIDs.contains(session.id), botChats.includes(session, fallbackProfileID: profileScopeID)
+            guard session.appearsInSessionList, !mainChatIDs.contains(session.id),
+                botChats.includes(session, fallbackProfileID: profileScopeID)
             else { return false }
             if showsAllProfiles || session.source != "hermes-bot" { return true }
             let bot =
@@ -76,7 +133,9 @@ enum SessionSidebarSearch {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var seen = Set<String>()
         return sessions.filter { session in
-            guard !Task.isCancelled, seen.insert(session.id).inserted else { return false }
+            guard !Task.isCancelled, session.appearsInSessionList, seen.insert(session.id).inserted else {
+                return false
+            }
             return query.isEmpty
                 || session.displayTitle.localizedCaseInsensitiveContains(query)
                 || session.displayPreview?.localizedCaseInsensitiveContains(query) == true
