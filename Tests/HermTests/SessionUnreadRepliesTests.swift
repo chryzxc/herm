@@ -428,6 +428,32 @@ struct SessionUnreadRepliesTests {
         #expect(count == 2)
     }
 
+    @Test func botCountsRebuildAfterTheAgeLimitEvenWithAnUnfinishedFailureScan() async throws {
+        let client = Client()
+        client.rows = (1...503).map { row($0, role: "tool", text: "Activity", timestamp: Double($0)) }
+        client.rows[500] = row(501, role: "user", text: "Question", timestamp: 501)
+        client.rows[501] = row(502, role: "assistant", text: "Unread reply", timestamp: 502)
+        client.rows[502] = row(503, role: "system", text: "Notice", timestamp: 503)
+        let chat = session(updatedAt: 503)
+        let seen = SidebarSessionSeenStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        seen.baseline(profileID: "bot", sessions: [])
+        seen.markSeen(profileID: "bot", sessionID: chat.id, at: Date(timeIntervalSince1970: 100))
+        var now = Date(timeIntervalSince1970: 1_000)
+        let replies = SessionUnreadReplies(client: client, now: { now })
+        func count() async throws -> Int {
+            try await replies.botCounts(
+                sessions: [chat], scopeProfileID: nil, seenStore: seen, incomplete: false
+            ).counts["bot", default: 0]
+        }
+        #expect(try await count() == 1)
+        client.rows[501]["display_kind"] = "hidden"
+        now = now.addingTimeInterval(299)
+        #expect(try await count() == 1)
+        now = now.addingTimeInterval(1)
+        #expect(try await count() == 0)
+        #expect(client.paths.count == 2)
+    }
+
     @Test func unavailableHistoryDoesNotInventACount() async {
         let client = Client()
         client.fails = true

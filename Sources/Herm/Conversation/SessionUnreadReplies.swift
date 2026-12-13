@@ -52,8 +52,7 @@ final class SessionUnreadReplies {
     /// one-row probe instead of re-reading and re-parsing the whole history.
     private static let freshFor: TimeInterval = 10
     /// The probe only sees the newest row. Hermes can still rewrite older rows
-    /// in place (transcript repair, pruning), so a projection is rebuilt from a
-    /// full read at least this often.
+    /// in place (transcript repair, pruning), so a projection is periodically rebuilt.
     private static let maximumReuse: TimeInterval = 300
     private var cached: [Key: Entry] = [:]
     private var botCountEntries: [Key: Entry] = [:]
@@ -186,7 +185,12 @@ final class SessionUnreadReplies {
     ) async throws -> Entry {
         try Task.checkCancellation()
         let updatedAt = session.lastUpdatedAt
-        if let entry, entry.updatedAt == updatedAt, entry.expiresAt > now() { return entry }
+        let currentTime = now()
+        if let entry, entry.updatedAt == updatedAt, entry.expiresAt > currentTime,
+            advancesFailureSearch || currentTime.timeIntervalSince(entry.readAt) < Self.maximumReuse
+        {
+            return entry
+        }
         let pendingKey = PendingKey(key: key, updatedAt: updatedAt)
         if unprovenUntil[pendingKey].map({ $0 > now() }) == true { throw HistoryError.unreadBoundaryUnavailable }
         let consumer = UUID()
@@ -243,7 +247,8 @@ final class SessionUnreadReplies {
         let profile = key.identity.profileID
         let updatedAt = session.lastUpdatedAt
         if let entry, let tail = entry.tail,
-            entry.failureOffset != nil || now().timeIntervalSince(entry.readAt) < Self.maximumReuse,
+            (advancesFailureSearch && entry.failureOffset != nil)
+                || now().timeIntervalSince(entry.readAt) < Self.maximumReuse,
             try await newestRow(session: session, profileID: profile) == tail
         {
             var projection = entry.projection
