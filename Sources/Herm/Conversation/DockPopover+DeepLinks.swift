@@ -137,15 +137,13 @@ extension DockPopover {
         }
         let navigationRevision = sessionNavNavigation.selection.revision
         let resumeGeneration = workspaceModel.sessionResumeGeneration
-        let connection = workspaceModel.gateway?.connectionIdentity
         let client = workspaceModel.controlRPCClient
         let profile = workspaceModel.profileScopeID ?? "default"
-        let current = {
+        let selectionIsCurrent = {
             HermDelegate.current?.deepLinkVisit == visit
                 && workspaceModel.isPopoverVisible
                 && sessionNavNavigation.selection.revision == navigationRevision
                 && workspaceModel.sessionResumeGeneration == resumeGeneration
-                && workspaceModel.gateway?.connectionIdentity == connection
                 && (workspaceModel.profileScopeID ?? "default") == profile
         }
         guard !workspaceModel.profileScopeUnavailable else {
@@ -154,6 +152,10 @@ extension DockPopover {
             return
         }
         do {
+            try await client.connect()
+            guard selectionIsCurrent() else { return }
+            let connection = workspaceModel.gateway?.connectionIdentity
+            let current = { selectionIsCurrent() && workspaceModel.gateway?.connectionIdentity == connection }
             let session: HermesSession?
             do {
                 session = try await HermesControlRPC(client: client)
@@ -187,7 +189,7 @@ extension DockPopover {
                 }
             }
         } catch {
-            guard current() else { return }
+            guard selectionIsCurrent() else { return }
             if workspaceModel.profileScopeUnavailable {
                 DockActionErrorCenter.shared.report(
                     "Profile unavailable", message: "Select an available profile before opening this chat.")
