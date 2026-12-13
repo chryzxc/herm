@@ -21,6 +21,9 @@ with tempfile.TemporaryDirectory() as root:
     assert json.loads(herm.reference({'surface': 'herm.browser'}, session_id='s1'))['reference'] == 'Ref.\n\nloaded'
     assert 'error' in json.loads(herm.reference({'surface': 'nope'}))
     assert json.loads(herm.inspector({'tab': 'files'}))['schema'] == 'herm.inspector.v1'
+    terminal = json.loads(herm.inspector({'tab': 'terminal'}))
+    assert terminal['tab'] == 'terminal' and 'does not confirm' in terminal['message']
+    assert 'attach an existing' in terminal['message']
     assert 'error' in json.loads(herm.inspector({'tab': '../x'}))
     assert herm.rules({'session_id': 'new'}) == 'Use browser_navigate.' and herm.turn_context(session_id='new') is None
     assert 'supersede' in herm.turn_context(session_id='old')['context'] and herm.turn_context(session_id='old') is None

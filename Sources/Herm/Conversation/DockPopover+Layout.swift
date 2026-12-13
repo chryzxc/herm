@@ -95,7 +95,9 @@ extension DockPopover {
                 openGroupRoomID = roomID
             }
             .onReceive(NotificationCenter.default.publisher(for: .hermRevealInspector)) { notification in
-                guard let section = notification.object as? SessionInspector.Section else { return }
+                guard let section = notification.object as? SessionInspector.Section,
+                    notification.userInfo?["conversation"] as? ObjectIdentifier == ObjectIdentifier(model)
+                else { return }
                 if section == .browser {
                     SessionBrowserStore.shared.present(nil, model: model)
                 }
