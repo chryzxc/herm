@@ -29,7 +29,10 @@ struct ChatRailActivityModelTests {
 
     @Test func realStatusChangesUpdateOnceAndEqualAggregatesStayQuiet() async throws {
         let defaults = UserDefaults(suiteName: "ChatRailActivityTests.\(UUID())")!
-        let model = DockModel(defaults: defaults)
+        let model = DockModel(
+            defaults: defaults, initialSessionID: "rail-chat", loadArchives: false,
+            rpcClient: HermesOfflineFixtureRPCClient(scenario: .successAfterMutation))
+        defer { model.shutdown() }
         model.isHermesConnected = true
         let source = ChatRailActivityModel(
             model: model, control: ControlCenterModel(),

@@ -589,7 +589,7 @@ struct TranscriptHistoryPagingTests {
 
     @Test func aRecoveredStoredNoteKeepsItsIdentityAndDoesNotPinThePrefix() async throws {
         let rpc = PagedTranscriptRPCClient()
-        let model = liveTranscript(rpc)
+        let model = liveTranscript(rpc, timestamped: true)
         defer { model.shutdown() }
         let timestamp = try #require(model.messages.first?.timestamp).addingTimeInterval(0.5)
         let note = ChatMessage(
@@ -600,7 +600,7 @@ struct TranscriptHistoryPagingTests {
                 "id": reference.rowID, "role": "system", "content": note.text,
                 "timestamp": timestamp.timeIntervalSince1970,
             ],
-            at: 3)
+            at: 1)
         model.insertTimelineMessages([note], references: [note.id: reference])
         let reread = ChatMessage(
             role: .hermes, text: note.text, timestamp: timestamp, systemEvent: note.systemEvent)
@@ -670,8 +670,13 @@ struct TranscriptHistoryPagingTests {
         #expect(!model.hasUnloadedTranscript)
     }
 
-    private func liveTranscript(_ rpc: PagedTranscriptRPCClient, omittingRow: Int? = nil) -> DockModel {
+    private func liveTranscript(
+        _ rpc: PagedTranscriptRPCClient, omittingRow: Int? = nil, timestamped: Bool = false
+    ) -> DockModel {
         rpc.storedRows = storedTranscript(turns: 270)
+        if timestamped {
+            for index in rpc.storedRows.indices { rpc.storedRows[index]["timestamp"] = 1_000.0 + Double(index) }
+        }
         let model = DockModel(initialSessionID: "live", loadArchives: false, rpcClient: rpc)
         let restored = DockModel.parseMessages(TranscriptHistoryPaging.displayRows(fromStoredRows: rpc.storedRows))
         model.messages = restored.messages

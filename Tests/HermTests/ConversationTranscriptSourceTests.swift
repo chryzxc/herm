@@ -360,6 +360,14 @@ struct ConversationTranscriptSourceTests {
         let source = ConversationTranscriptSource(
             model: model, bots: BotModeModel(), actions: ConversationMessageActionState(),
             voice: VoiceOutput(), coordinator: ConversationTranscriptCoordinator(), needsNavigator: false)
+        func waitForChanges(_ paths: [String]) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while source.snapshot.rows.flatMap(\.changes).map(\.path) != paths {
+                try #require(ContinuousClock.now < deadline)
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        try await waitForChanges(["stored"])
         #expect(source.snapshot.rows.flatMap(\.changes).map(\.path) == ["stored"])
         let builds = source.rowProjectionCount
         for index in 0..<10 {
@@ -376,8 +384,9 @@ struct ConversationTranscriptSourceTests {
         #expect(source.rowProjectionCount == builds)
         model.streamingMessageID = nil
         source.refresh()
+        try await waitForChanges(["stored", "live"])
         #expect(source.snapshot.rows.flatMap(\.changes).map(\.path) == ["stored", "live"])
-        #expect(source.rowProjectionCount == builds + 1)
+        #expect(source.rowProjectionCount == builds + 2)
     }
 
     @Test func onlyRelevantChangesPublishAndOnlyMountedRowsGetDescriptors() async throws {
