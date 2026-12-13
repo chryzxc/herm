@@ -104,7 +104,7 @@ enum SessionDashboardProjection {
     ) -> [SessionDashboardRow] {
         var seen = Set<ProfileScopedID>()
         let rows = sessions.compactMap { session -> SessionDashboardRow? in
-            guard session.appearsInSessionList, !session.isHidden, seen.insert(session.scopedID).inserted
+            guard session.appearsInSessionList, seen.insert(session.scopedID).inserted, !session.isHidden
             else { return nil }
             return SessionDashboardRow(
                 session: session, status: statuses[session.id] ?? .none, project: projects[session.id])

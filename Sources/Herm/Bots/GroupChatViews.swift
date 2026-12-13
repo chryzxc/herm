@@ -814,7 +814,6 @@ struct GroupChatView: View {
     /// The newest member reply seen in each thread; newer ones mark the chip unread.
     @State private var threadSeen: [String: Int] = [:]
     @State private var scrollTarget: String?
-    @State private var positionedRowID: String?
     @State private var scrollController = ConversationScrollController()
     @State private var scrollPresentation = ConversationScrollPresentationState()
     /// Rows already on screen, so only a single landing reply animates in.
@@ -1208,7 +1207,6 @@ struct GroupChatView: View {
                     // Include the bottom inset in the tail anchor.
                     Color.clear.frame(height: 1).dockPadding(.bottom, 12).id("bottom")
                 }
-                .scrollTargetLayout()
                 .dockPadding(.horizontal, metrics.contentInset)
                 .dockPadding(.top, 12)
                 .frame(maxWidth: metrics.readingWidth)
@@ -1233,7 +1231,6 @@ struct GroupChatView: View {
                     )
                 }
             }
-            .scrollPosition(id: $positionedRowID, anchor: .center)
             .animation(
                 DockMotion.animation(reduceMotion: reduceMotion, duration: 0.25),
                 // A room's history loads in bulk; animating it would leave the
@@ -1260,7 +1257,7 @@ struct GroupChatView: View {
                     try? await Task.sleep(for: .milliseconds(80))
                     guard scrollTarget == target else { return }
                     withAnimation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.3)) {
-                        positionedRowID = target
+                        proxy.scrollTo(target, anchor: .center)
                     }
                     scrollTarget = nil
                     highlightedEventID = target
