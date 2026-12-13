@@ -70,10 +70,10 @@ final class HermesDiagnosticsService {
         var scrubbed = replace(
             in: line, pattern: #"\bbearer\s+(?![:=])[^\s"',;}]+"#, options: [.caseInsensitive], template: "Bearer ••••")
         let credential = #"token|password|passwd|secret|api[_-]?key|auth[_-]?token|access[_-]?key|bearer"#
-        let value = #""[^"]*"|'[^']*'|\S+"#
+        let value = #""(?:\\.|[^"\\])*(?:"|\\?$)|'(?:\\.|[^'\\])*(?:'|\\?$)|\S+"#
         scrubbed = replace(
             in: scrubbed,
-            pattern: #"\b(\#(credential))["']?\s*[:=]\s*(?:\#(value))"#,
+            pattern: #"(\#(credential))["']?\s*[:=]\s*(?:\#(value))"#,
             options: [.caseInsensitive], template: "$1: ••••")
         scrubbed = replace(
             in: scrubbed,

@@ -72,6 +72,15 @@ struct HermesDiagnosticsServiceTests {
         #expect(summary == "bearer: ••••")
     }
 
+    @Test(arguments: [
+        #"HERMES_API_KEY="opaque \"quoted\" value""#,
+        #"HERMES_API_KEY="opaque truncated value"#,
+        "HERMES_API_KEY=opaque-assignment",
+    ])
+    func safeSummaryMasksPrefixedCredentialNames(line: String) {
+        #expect(HermesDiagnosticsService.safeSummary(line) == "HERMES_API_KEY: ••••")
+    }
+
     @Test func safeSummaryMasksKnownProviderTokenPrefixes() {
         let summary = HermesDiagnosticsService.safeSummary(
             """
