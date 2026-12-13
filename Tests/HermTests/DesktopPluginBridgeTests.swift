@@ -107,7 +107,8 @@ struct DesktopPluginBridgeTests {
         client.response = ["id": "linked-chat-more", "profile": "work"]
         #expect(try await rpc.storedSessionDetail(id: "linked-chat", profileID: "work", strict: true) == nil)
         client.response = ["id": "linked-chat", "profile": "work"]
-        #expect(try await rpc.storedSessionDetail(id: "linked-chat", profileID: "work", strict: true)?.id == "linked-chat")
+        let match = try await rpc.storedSessionDetail(id: "linked-chat", profileID: "work", strict: true)
+        #expect(match?.id == "linked-chat")
     }
 
     @MainActor
