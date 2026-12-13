@@ -559,9 +559,9 @@ struct GroupChatTests {
         let editor = try #require(findEditor(host))
         window.makeFirstResponder(editor)
         editor.insertText("Keep draft", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let text = scenario == "text and bitmap single" ? "hello" : "hello world"
         try withTestClipboard { pasteboard in
             let item = NSPasteboardItem()
-            let text = scenario == "text and bitmap single" ? "hello" : "hello world"
             if scenario.hasPrefix("text") { #expect(item.setString(text, forType: .string)) }
             if scenario != "text" {
                 let png = try #require(
