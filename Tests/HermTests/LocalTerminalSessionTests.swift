@@ -120,6 +120,52 @@ struct LocalTerminalSessionTests {
         #expect(discarded == 1)
     }
 
+    @MainActor @Test func localOutputSlicesShareTheQueueAndPreserveParserState() async {
+        let delivery = TerminalOutputDelivery()
+        let view = LocalTerminalSession().emulator.view
+        let size = TerminalOutputDelivery.localChunkSize
+        let escape = Array("\u{1b}[31m".utf8)
+        let start = Array(repeating: UInt8(0), count: size - 1) + escape
+        let padding = Array(repeating: UInt8(0), count: 2 * size - start.count - 1)
+        let bytes = start + padding + Array("é sample\u{1b}[0m".utf8)
+        var order: [String] = []
+        var received: [UInt8] = []
+        await withCheckedContinuation { continuation in
+            delivery.enqueueLocal(bytes) { slice, isLast in
+                #expect(slice.count <= size)
+                order.append("output")
+                received.append(contentsOf: slice)
+                view.receiveOutput(slice)
+                #expect(isLast == (received == bytes))
+                return true
+            } finished: {
+                continuation.resume()
+            }
+            delivery.enqueueLocal([]) { slice, isLast in
+                #expect(slice.isEmpty)
+                #expect(isLast)
+                order.append("EOF")
+                return true
+            } finished: {
+                order.append("EOF finished")
+            }
+        }
+        #expect(order == ["output", "EOF", "EOF finished", "output", "output"])
+        #expect(received == bytes)
+        #expect(view.getTerminal().getLine(row: 0)?.translateToString(trimRight: true) == "é sample")
+
+        var discarded = 0
+        await withCheckedContinuation { continuation in
+            delivery.enqueueLocal(bytes) { _, _ in
+                discarded += 1
+                return false
+            } finished: {
+                continuation.resume()
+            }
+        }
+        #expect(discarded == 1)
+    }
+
     @MainActor @Test func commandsRequireAnOpenShell() {
         let terminal = LocalTerminalSession()
         #expect(!terminal.submitCommand("pwd"))
