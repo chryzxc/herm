@@ -92,8 +92,12 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
                         DragGesture(minimumDistance: 1, coordinateSpace: .global)
                             .updating($isDragging) { _, dragging, _ in dragging = true }
                             .onChanged { value in
-                                let offset = value.translation.width
-                                dividerUpdates.submit { dragOffset = offset }
+                                let width = min(
+                                    max(position + value.translation.width, limits.lowerBound), limits.upperBound)
+                                let offset = width - position
+                                dividerUpdates.submit {
+                                    if dragOffset != offset { dragOffset = offset }
+                                }
                             }
                             .onEnded { value in
                                 discardDrag()

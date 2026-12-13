@@ -15,6 +15,15 @@ final class BrowserConsoleBuffer: ObservableObject {
         scheduleUpdate()
     }
 
+    func appendBatch(_ batch: [String]) {
+        let incoming = batch.suffix(50)
+        guard !incoming.isEmpty else { return }
+        let overflow = lines.count + incoming.count - 50
+        if overflow > 0 { lines.removeFirst(overflow) }
+        lines.append(contentsOf: incoming.map { String($0.prefix(2000)) })
+        scheduleUpdate()
+    }
+
     func clear() {
         guard !lines.isEmpty else { return }
         lines.removeAll(keepingCapacity: true)

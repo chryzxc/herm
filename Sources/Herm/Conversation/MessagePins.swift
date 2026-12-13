@@ -18,7 +18,7 @@ struct StoredMessageReference: Equatable {
 }
 
 /// The persisted part of a pin: a reference to a stored Hermes message, never its text.
-struct MessagePinRecord: Codable, Equatable {
+struct MessagePinRecord: Codable, Equatable, Sendable {
     let rowID: Int
     let uid: String?
     let role: String

@@ -33,7 +33,7 @@ final class SessionDashboardCardContent: ObservableObject {
     private(set) var loading = false
     private var generation = UUID()
     private static let cache = SessionDashboardPreviewCache<String>(limit: 300)
-    private static var activeReads = 0
+    private static let reads = SessionBackgroundReadQueue(limit: 3)
 
     func load(session: HermesSession, profileID: String?, client: HermesRPCClientProtocol) async {
         let stamp = session.lastUpdatedAt?.timeIntervalSince1970 ?? 0
@@ -54,18 +54,15 @@ final class SessionDashboardCardContent: ObservableObject {
         try? await Task.sleep(for: .milliseconds(250))
         guard generation == request, !Task.isCancelled else { return }
         do {
-            while Self.activeReads >= 3 {
-                try await Task.sleep(for: .milliseconds(50))
-                guard generation == request else { return }
-            }
+            try await Self.reads.acquire()
+            defer { Self.reads.release() }
+            guard generation == request, !Task.isCancelled else { return }
             if let cached = Self.cache[key] {
                 apply(cached)
                 return
             }
-            Self.activeReads += 1
             loading = true
             defer {
-                Self.activeReads -= 1
                 if generation == request { loading = false }
             }
             let result = try await HermesControlRPC(client: client).sessionMessages(

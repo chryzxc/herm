@@ -50,17 +50,13 @@ final class PlanFileCache: Sendable {
         case rail, linked, preview, truncatedPreview
     }
 
-    private final class Entry {
-        let revision: PlanFileRevision
+    private final class Contents {
         let data: Data
         lazy var fullText = String(data: data, encoding: .utf8)
         lazy var previewContent = ArtifactTextPreview.Content.decode(data)
         var maps: [Use: Parsed] = [:]
 
-        init(revision: PlanFileRevision, data: Data) {
-            self.revision = revision
-            self.data = data
-        }
+        init(data: Data) { self.data = data }
 
         func map(text: String, use: Use, fallback: () -> String) -> SpecMap {
             if let match = maps[use] { return match.map }
@@ -87,6 +83,38 @@ final class PlanFileCache: Sendable {
         }
     }
 
+    private final class Entry: Sendable {
+        let revision: PlanFileRevision
+        let readLimit: Int
+        private let contents = OSAllocatedUnfairLock(uncheckedState: Optional<Contents>.none)
+
+        init(revision: PlanFileRevision) {
+            self.revision = revision
+            readLimit =
+                revision.bytes <= PlanFileCache.maximumPlanBytes
+                ? PlanFileCache.maximumPlanBytes : ArtifactTextPreview.Content.limit
+        }
+
+        func read<Value>(at file: URL, _ use: (Contents) -> Value?) -> Value? {
+            contents.withLockUnchecked { contents in
+                guard !Task.isCancelled else { return nil }
+                if let contents { return use(contents) }
+                guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+                defer { try? handle.close() }
+                guard let data = try? handle.read(upToCount: readLimit + 1) ?? Data(),
+                    PlanFileRevision(file) == revision
+                else { return nil }
+                let loaded = Contents(data: data)
+                contents = loaded
+                return use(loaded)
+            }
+        }
+    }
+
+    private final class Inventory: Sendable {
+        let snapshot = OSAllocatedUnfairLock(initialState: Optional<(expiresAt: TimeInterval, files: [URL])>.none)
+    }
+
     private let files = OSAllocatedUnfairLock(
         uncheckedState: {
             let entries = NSCache<NSString, Entry>()
@@ -95,23 +123,26 @@ final class PlanFileCache: Sendable {
             return entries
         }())
     private let inventories = OSAllocatedUnfairLock(
-        initialState: [URL: (expiresAt: TimeInterval, files: [URL])]())
+        uncheckedState: {
+            let entries = NSCache<NSURL, Inventory>()
+            entries.countLimit = 16
+            return entries
+        }())
 
     func candidates(in service: PlanArtifactService, maxAge: TimeInterval) -> [URL] {
         guard maxAge > 0 else { return service.planFileCandidates() }
-        return inventories.withLockUnchecked { inventories in
+        let key = service.plansRoot as NSURL
+        let inventory = inventories.withLockUnchecked { entries in
+            if let cached = entries.object(forKey: key) { return cached }
+            let entry = Inventory()
+            entries.setObject(entry, forKey: key)
+            return entry
+        }
+        return inventory.snapshot.withLockUnchecked { snapshot in
             let now = ProcessInfo.processInfo.systemUptime
-            if let cached = inventories[service.plansRoot], cached.expiresAt > now { return cached.files }
+            if let snapshot, snapshot.expiresAt > now { return snapshot.files }
             let files = service.planFileCandidates()
-            inventories = inventories.filter { $0.value.expiresAt > now }
-            if inventories.count >= 16,
-                let oldest = inventories.min(by: {
-                    $0.value.expiresAt < $1.value.expiresAt
-                })
-            {
-                inventories.removeValue(forKey: oldest.key)
-            }
-            inventories[service.plansRoot] = (ProcessInfo.processInfo.systemUptime + maxAge, files)
+            snapshot = (ProcessInfo.processInfo.systemUptime + maxAge, files)
             return files
         }
     }
@@ -120,11 +151,9 @@ final class PlanFileCache: Sendable {
         guard let revision = PlanFileRevision(file), revision.bytes <= maxBytes,
             FileManager.default.isReadableFile(atPath: file.path)
         else { return nil }
-        return files.withLockUnchecked { entries in
-            guard let entry = entry(at: file, revision: revision, entries: entries),
-                entry.data.count <= maxBytes, let text = entry.fullText
-            else { return nil }
-            return (revision, entry.map(text: text, use: linked ? .linked : .rail) { title(text) })
+        return entry(at: file, revision: revision).read(at: file) { contents in
+            guard contents.data.count <= maxBytes, let text = contents.fullText else { return nil }
+            return (revision, contents.map(text: text, use: linked ? .linked : .rail) { title(text) })
         }
     }
 
@@ -135,34 +164,27 @@ final class PlanFileCache: Sendable {
         if !markdown {
             return Preview(revision: revision, content: ArtifactTextPreview.Content.load(file), map: nil)
         }
-        return files.withLockUnchecked { entries in
-            guard let entry = entry(at: file, revision: revision, entries: entries) else {
-                return Preview(revision: nil, content: .missing, map: nil)
-            }
-            let content = entry.previewContent
+        let preview = entry(at: file, revision: revision).read(at: file) { contents in
+            let content = contents.previewContent
             let map: SpecMap?
             if case .text(let text, let truncated) = content {
-                map = entry.map(text: text, use: truncated ? .truncatedPreview : .preview) { file.lastPathComponent }
+                map = contents.map(text: text, use: truncated ? .truncatedPreview : .preview) { file.lastPathComponent }
             } else {
                 map = nil
             }
             return Preview(revision: revision, content: content, map: map)
         }
+        return preview ?? Preview(revision: nil, content: .missing, map: nil)
     }
 
-    private func entry(at file: URL, revision: PlanFileRevision, entries: NSCache<NSString, Entry>) -> Entry? {
+    private func entry(at file: URL, revision: PlanFileRevision) -> Entry {
         let key = file.standardizedFileURL.path as NSString
-        if let cached = entries.object(forKey: key), cached.revision == revision { return cached }
-        guard !Task.isCancelled, let handle = try? FileHandle(forReadingFrom: file) else { return nil }
-        defer { try? handle.close() }
-        let limit =
-            revision.bytes <= Self.maximumPlanBytes
-            ? Self.maximumPlanBytes : ArtifactTextPreview.Content.limit
-        guard let data = try? handle.read(upToCount: limit + 1) ?? Data(),
-            PlanFileRevision(file) == revision
-        else { return nil }
-        let entry = Entry(revision: revision, data: data)
-        entries.setObject(entry, forKey: key, cost: data.count * 3)
-        return entry
+        // Only registry operations share a lock. File reads and maps serialize per revision.
+        return files.withLockUnchecked { entries in
+            if let cached = entries.object(forKey: key), cached.revision == revision { return cached }
+            let entry = Entry(revision: revision)
+            entries.setObject(entry, forKey: key, cost: min(Int(revision.bytes), entry.readLimit + 1) * 3)
+            return entry
+        }
     }
 }

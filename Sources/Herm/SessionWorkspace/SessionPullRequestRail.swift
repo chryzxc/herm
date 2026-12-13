@@ -141,6 +141,7 @@ final class SessionPullRequestRailModel: ObservableObject {
     let details: PullRequestDetailStore
     private let api: PullRequestCenterAPI
     private var refreshGeneration = UUID()
+    private var failedReadAt: [String: Date] = [:]
     private var historyIndex = SessionPullRequestReferences.Index()
     private var activityIndex = SessionPullRequestReferences.Index()
     private var activityReferences: [GitHubItemReference] = []
@@ -223,22 +224,44 @@ final class SessionPullRequestRailModel: ObservableObject {
         if references != found { references = found }
     }
 
-    func refresh() async {
+    func refresh(requestedAt: Date? = nil) async {
         let generation = UUID()
         refreshGeneration = generation
+        let ids = Set(references.map(\.id))
+        failedReadAt = failedReadAt.filter { ids.contains($0.key) }
+        let retainedFailures = failures.filter { ids.contains($0.key) }
+        if failures != retainedFailures { failures = retainedFailures }
+        let now = api.now()
+        let pending = references.filter { reference in
+            if let requestedAt {
+                let lastRead = max(
+                    details.summaryReadAt[reference.id] ?? .distantPast,
+                    failedReadAt[reference.id] ?? .distantPast)
+                if lastRead < requestedAt { return true }
+            }
+            if let failed = failedReadAt[reference.id], now.timeIntervalSince(failed) < 60 { return false }
+            return details.records[reference.id] == nil
+        }
+        guard !pending.isEmpty else {
+            if isRefreshing { isRefreshing = false }
+            return
+        }
+        // Newly discovered references should appear ahead of refreshes of existing cards.
+        let (missing, cached) = pending.reduce(into: ([GitHubItemReference](), [GitHubItemReference]())) {
+            if details.records[$1.id] == nil { $0.0.append($1) } else { $0.1.append($1) }
+        }
         isRefreshing = true
         defer { if refreshGeneration == generation { isRefreshing = false } }
-        for reference in references {
+        for reference in missing + cached {
             guard !Task.isCancelled else { return }
             do {
-                let summary = try await api.resolve(
-                    reference, localPath: details.records[reference.id]?.localPath ?? "")
-                guard let record = await api.detail(summary) else { throw GitHubRequestError.unavailable }
+                try await details.loadRailSummary(reference, api: api)
                 guard !Task.isCancelled, refreshGeneration == generation else { return }
-                details.records[record.id] = record.retainingMergedState(from: details.records[record.id])
-                failures[reference.id] = nil
+                failedReadAt[reference.id] = nil
+                if failures[reference.id] != nil { failures[reference.id] = nil }
             } catch {
                 guard !Task.isCancelled, refreshGeneration == generation else { return }
+                failedReadAt[reference.id] = api.now()
                 failures[reference.id] = HermesDiagnosticsService.safeSummary(error.localizedDescription)
             }
         }
@@ -281,6 +304,7 @@ struct SessionPullRequestRail: View {
     @StateObject private var rail = SessionPullRequestRailModel()
     @StateObject private var outputs = SessionRailOutputsModel()
     @State private var refreshID = UUID()
+    @State private var pullRequestRefreshRequestedAt: Date?
     @State private var presentationRevision = 0
     @State private var lastOutputsRefreshID: UUID?
     @State private var contextFiles: (sessionID: String, files: [SessionContextFile])?
@@ -317,7 +341,10 @@ struct SessionPullRequestRail: View {
                     && workflow.repository.isStale,
                 references: rail.references, records: rail.details.records, failures: rail.failures,
                 isRefreshing: rail.isRefreshing || (usesMacTools && workflow.isRefreshing) || outputs.isRefreshing,
-                onRefresh: { refreshID = UUID() },
+                onRefresh: {
+                    pullRequestRefreshRequestedAt = Date()
+                    refreshID = UUID()
+                },
                 onViewAllChanges: onViewAllChanges, onViewPullRequest: onViewPullRequest,
                 summary: summary, onViewAllOutputs: onViewAllOutputs,
                 onOpenOutput: { SessionMessageTabs.shared.open(.output($0), in: WorkspaceIdentity.session(model)) },
@@ -367,7 +394,12 @@ struct SessionPullRequestRail: View {
         ) { _ in rail.scheduleActivityDiscovery(model) }
         .onDisappear { rail.cancelDiscovery() }
         .task(id: hostVisible ? rail.references.map(\.id) + [refreshID.uuidString] : []) {
-            if hostVisible && usesMacTools { await rail.refresh() }
+            guard hostVisible, usesMacTools else { return }
+            let requestedAt = pullRequestRefreshRequestedAt
+            await rail.refresh(requestedAt: requestedAt)
+            if !Task.isCancelled, pullRequestRefreshRequestedAt == requestedAt {
+                pullRequestRefreshRequestedAt = nil
+            }
         }
         .task(id: hostVisible ? [repositoryPath ?? "", refreshID.uuidString] : []) {
             if hostVisible && usesMacTools { await onRefreshChanges() }
@@ -389,9 +421,13 @@ struct SessionPullRequestRail: View {
             if usesMacTools { control.refreshCheckpoints(sessionID: id) }
             async let pins: Void = model.refreshMessagePins()
             async let context = model.fetchSessionContextDetails()
-            await outputs.refresh(session: session) {
+            await outputs.refresh(
+                session: session,
+                epoch: .init(resume: model.sessionResumeGeneration, connection: model.botSelectionConnectionEpoch)
+            ) { previous, epochChanged in
                 let results = await ArtifactIndexLoader.load(
-                    sessions: [session], index: .shared, owner: ObjectIdentifier(model), force: force,
+                    sessions: [session], index: .shared, owner: ObjectIdentifier(model), force: force || epochChanged,
+                    appendingTo: previous,
                     messages: { session, offset in try await model.artifactMessages(for: session, offset: offset) })
                 return results.first
                     ?? .init(sessionID: id, profileID: session.profileID, records: [], error: "Outputs unavailable")

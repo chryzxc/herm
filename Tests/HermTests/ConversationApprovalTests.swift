@@ -114,7 +114,8 @@ struct ConversationApprovalTests {
         let target = try #require(pending.responseTarget)
         var stale = try #require(model.currentConversationApproval)
         stale.resolved = true
-        let task = model.submitAttention(target, choice: "once", freeText: false, inlineApproval: true, expectedApproval: stale)
+        let task = model.submitAttention(
+            target, choice: "once", freeText: false, inlineApproval: true, expectedApproval: stale)
         #expect(task == nil)
         #expect(!rpc.requests.contains { $0.0 == "approval.respond" })
     }

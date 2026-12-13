@@ -39,6 +39,7 @@ struct PullRequestDetailView: View {
     @State private var sourceDiffFileIDs: Set<String> = []
     @State private var checksExpanded = true
     @State private var activityExpanded = true
+    @State private var activityProjection: (input: PullRequestActivityInput, items: [GitHubConversationItem])?
     @State private var changesExpanded = true
     @State private var chatExpanded = false
     @ObservedObject private var chats: PullRequestChatStore
@@ -353,7 +354,10 @@ struct PullRequestDetailView: View {
     }
 
     private func summaryConversation(_ pr: PullRequestRecord) -> some View {
-        let activity = activityItems(pr)
+        let input = PullRequestActivityInput(
+            record: pr, comments: center.commentsByID[pr.id] ?? [],
+            commits: center.commitsByID[pr.id] ?? [], events: center.eventsByID[pr.id] ?? [])
+        let activity = activityProjection.flatMap { $0.input.id == pr.id ? $0.items : nil }
         return VStack(alignment: .leading, spacing: 28) {
             if pr.body.isEmpty {
                 Text("No description provided.").dockFont(.body).foregroundStyle(Color.dockMetadataText)
@@ -365,14 +369,11 @@ struct PullRequestDetailView: View {
             Color.dockBorderLight.frame(height: DockLayout.hairline)
             VStack(alignment: .leading, spacing: 16) {
                 DockSectionHeader(
-                    title: "Activity", count: activity.count, isExpanded: $activityExpanded,
+                    title: "Activity", count: activity?.count, isExpanded: $activityExpanded,
                     style: DockThemePalette(theme: DockThemeRuntime.current), isContentHeader: true)
                 if activityExpanded {
                     VStack(alignment: .leading, spacing: 0) {
-                        if activity.isEmpty {
-                            Text(center.isLoadingDetail(for: pr.id) ? "Loading activity…" : "No activity loaded.")
-                                .dockFont(.body).foregroundStyle(Color.dockMetadataText)
-                        } else {
+                        if let activity, !activity.isEmpty {
                             GitHubTimelineView(
                                 reference: pr.reference, items: activity,
                                 commitCheckEvidence: center.commitCheckEvidence(for: pr.repository)
@@ -382,6 +383,12 @@ struct PullRequestDetailView: View {
                                         repository: pr.repository, commit: commit)
                                 }
                             }
+                        } else {
+                            Text(
+                                activity == nil || center.isLoadingDetail(for: pr.id)
+                                    ? "Loading activity…" : "No activity loaded."
+                            )
+                            .dockFont(.body).foregroundStyle(Color.dockMetadataText)
                         }
                     }
                     .transition(.dockPanelReveal)
@@ -389,6 +396,17 @@ struct PullRequestDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: hostVisible ? input : nil) {
+            guard hostVisible, activityProjection?.input != input else { return }
+            let worker = Task.detached(priority: .userInitiated) { input.items() }
+            let items = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            activityProjection = (input, items)
+        }
     }
 
     private func summarySidebar(_ pr: PullRequestRecord) -> some View {
@@ -514,12 +532,6 @@ struct PullRequestDetailView: View {
                 }
             }
         }
-    }
-
-    private func activityItems(_ pr: PullRequestRecord) -> [GitHubConversationItem] {
-        pr.activityItems(
-            comments: center.commentsByID[pr.id] ?? [], commits: center.commitsByID[pr.id] ?? [],
-            events: center.eventsByID[pr.id] ?? [])
     }
 
     private func commentComposer(_ pr: PullRequestRecord) -> some View {

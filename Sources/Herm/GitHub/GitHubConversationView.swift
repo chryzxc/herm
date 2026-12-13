@@ -203,7 +203,7 @@ struct GitHubTimelineView: View {
                     }
                     if !isEvent {
                         VStack(alignment: .leading, spacing: 8) {
-                            MarkdownMessageView(markdown: PullRequestDescriptionContent.markdownFromHTML(item.body))
+                            GitHubDiscussionBody(source: item.body)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             AttachToChatMenu {
                                 ChatContext(
@@ -218,6 +218,60 @@ struct GitHubTimelineView: View {
                     .modifier(GitHubTimelineRowSurface(grouped: grouped, compact: isEvent))
                 if grouped, item.id != items.last?.id { Color.dockBorderLight.frame(height: DockLayout.hairline) }
             }
+        }
+    }
+}
+
+@MainActor
+enum GitHubDiscussionMarkdown {
+    private static let cache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 256
+        cache.totalCostLimit = 8 * 1_024 * 1_024
+        return cache
+    }()
+    private static var inFlight: [String: Task<String, Never>] = [:]
+
+    static func cached(_ source: String) -> String? {
+        cache.object(forKey: source as NSString).map { $0 as String }
+    }
+
+    static func prepare(_ source: String) async -> String? {
+        if let cached = cached(source) { return cached }
+        if let worker = inFlight[source] {
+            let markdown = await worker.value
+            return Task.isCancelled ? nil : markdown
+        }
+        let worker = Task.detached(priority: .userInitiated) {
+            PullRequestDescriptionContent.markdownFromHTML(source)
+        }
+        inFlight[source] = worker
+        let markdown = await worker.value
+        cache.setObject(
+            markdown as NSString, forKey: source as NSString, cost: source.utf8.count + markdown.utf8.count)
+        inFlight[source] = nil
+        return Task.isCancelled ? nil : markdown
+    }
+}
+
+private struct GitHubDiscussionBody: View {
+    let source: String
+    @State private var prepared: (source: String, markdown: String)?
+
+    var body: some View {
+        if !source.contains("<") && !source.contains("&") {
+            MarkdownMessageView(markdown: source)
+        } else if let markdown =
+            prepared?.source == source ? prepared?.markdown : GitHubDiscussionMarkdown.cached(source)
+        {
+            MarkdownMessageView(markdown: markdown)
+        } else {
+            DockLoadingIndicator().accessibilityLabel("Loading comment")
+                .task(id: source) {
+                    if let markdown = await GitHubDiscussionMarkdown.prepare(source) {
+                        prepared = (source, markdown)
+                    }
+                }
         }
     }
 }

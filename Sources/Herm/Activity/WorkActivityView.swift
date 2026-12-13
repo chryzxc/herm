@@ -136,7 +136,7 @@ struct WorkActivityView: View, Equatable {
                                 .dockPadding(.trailing, 16)
                             }
                             .scrollIndicators(.hidden)
-                            .scrollClipDisabled()
+                            .clipped()
                             .frame(width: min(560, proxy.size.width * 0.45))
                             detail(index)
                         }

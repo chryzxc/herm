@@ -44,9 +44,11 @@ extension DockModel {
     @discardableResult
     func submitAttention(
         _ request: AttentionRequest, choice: String, freeText: Bool, inlineApproval: Bool,
-        expectedApproval: ConversationApproval? = nil
+        expectedApproval: ConversationApproval? = nil, isCurrent: @escaping () -> Bool = { true }
     ) -> Task<Bool, Never>? {
-        guard let attention = sessionAttention[request.sessionID], attention.responseTarget == request else { return nil }
+        guard let attention = sessionAttention[request.sessionID], attention.responseTarget == request else {
+            return nil
+        }
         func matchesExpectedApproval() -> Bool {
             guard let expectedApproval else { return true }
             guard let pending = pendingApprovalsBySessionID[request.sessionID],
@@ -56,7 +58,7 @@ extension DockModel {
             else { return false }
             return current == expectedApproval
         }
-        guard matchesExpectedApproval() else { return nil }
+        guard isCurrent(), matchesExpectedApproval() else { return nil }
         let allowed: Bool
         if freeText {
             allowed = attention.status == .needsClarification
@@ -79,7 +81,7 @@ extension DockModel {
                     return false
                 }
                 guard sessionAttention[request.sessionID]?.responseTarget == request else { return false }
-                guard matchesExpectedApproval() else {
+                guard isCurrent(), matchesExpectedApproval() else {
                     attentionAnswers[request] = .failed(choice, "Approval changed before submission.")
                     return false
                 }
@@ -94,11 +96,15 @@ extension DockModel {
                     if sessionRPCClient.nativeVerified { params["session_id"] = request.sessionID }
                 }
                 if let profile = request.profileID { params["profile"] = profile }
+                if attention.status == .needsApproval, let generation = request.executionGeneration {
+                    params["execution_generation"] = generation
+                    if expectedApproval != nil, request.profileID == nil { params["profile"] = "default" }
+                }
                 let result: [String: Any]
                 if let generation = request.executionGeneration, !sessionRPCClient.nativeVerified {
                     result = try await HermesNativePromptRecovery.respond(
                         using: sessionRPCClient, approval: attention.status == .needsApproval,
-                        session: request.sessionID, profile: request.profileID, promptID: request.requestID,
+                        session: request.sessionID, profile: params["profile"] as? String, promptID: request.requestID,
                         generation: generation, value: choice)
                 } else {
                     result = try await sessionRPCClient.request(method, params: params)

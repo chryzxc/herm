@@ -10,17 +10,15 @@ extension DockModel {
                 && (identity.map { client?.isCurrentNativeIdentity($0) == true } ?? sessionRPCClient.nativeVerified)
         }
         var groups: [ProfileScopedID: [BotActivityRecord]] = [:]
-        for records in botActivityBySessionID.values {
-            for record in records where record.id.hasPrefix("bot-dispatch:") {
-                guard record.processID != nil, record.state == .working || record.state == .queued else { continue }
-                // Default-profile dispatches (and older records) carry no origin: route them to the attached scope.
-                let profile = Self.normalizedProfileID(record.originProfileID ?? profileScopeID)
-                let key = ProfileScopedID(profileID: profile, resourceID: record.originSessionID)
-                groups[key, default: []].append(record)
-            }
+        for record in liveConversationBotActivities where record.id.hasPrefix("bot-dispatch:") {
+            guard record.processID != nil, record.state == .working || record.state == .queued else { continue }
+            // Default-profile dispatches (and older records) carry no origin: route them to the attached scope.
+            let profile = Self.normalizedProfileID(record.originProfileID ?? profileScopeID)
+            let key = ProfileScopedID(profileID: profile, resourceID: record.originSessionID)
+            groups[key, default: []].append(record)
         }
         for (origin, pending) in groups {
-            guard current() else { return }
+            guard current(), await sessionTranscriptCache.waitForBackgroundReadWindow(), current() else { return }
             var params: [String: Any] = ["session_id": origin.resourceID]
             params["profile"] = origin.profileID
             guard

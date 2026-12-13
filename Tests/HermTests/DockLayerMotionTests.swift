@@ -264,7 +264,11 @@ struct DockLayerMotionTests {
         let previous = DockThemeRuntime.current
         DockThemeRuntime.current = .glass
         defer { DockThemeRuntime.current = previous }
-        let model = DockModel(defaults: UserDefaults(suiteName: "ChatRailMotion.\(UUID())")!)
+        let model = DockModel(
+            defaults: UserDefaults(suiteName: "ChatRailMotion.\(UUID())")!,
+            initialSessionID: "rail-motion", loadArchives: false,
+            rpcClient: HermesOfflineFixtureRPCClient(scenario: .successAfterMutation))
+        defer { model.shutdown() }
         model.isHermesConnected = true
         model.status = .working
         let button = ChatRailButton(

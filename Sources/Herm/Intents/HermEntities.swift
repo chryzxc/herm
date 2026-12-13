@@ -1,6 +1,29 @@
 import AppIntents
 import Foundation
 
+struct HermIntentEntityID: Codable, Equatable {
+    let gatewayID: String
+    let profileID: String
+    let resourceID: String
+
+    func encoded() throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return try encoder.encode(self).base64EncodedString()
+    }
+
+    static func decode(_ identifier: String) throws -> Self {
+        guard identifier.utf8.count <= 4096, let data = Data(base64Encoded: identifier) else {
+            throw HermIntentError.unavailable
+        }
+        let id = try JSONDecoder().decode(Self.self, from: data)
+        guard !id.gatewayID.isEmpty, !id.profileID.isEmpty, !id.resourceID.isEmpty else {
+            throw HermIntentError.unavailable
+        }
+        return id
+    }
+}
+
 struct HermProjectEntity: AppEntity {
     static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Herm Project")
     static let defaultQuery = HermProjectQuery()

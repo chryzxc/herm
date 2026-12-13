@@ -145,15 +145,85 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     /// The running delegate, for App Intents, which have no other route to the models.
     static private(set) weak var current: HermDelegate?
 
+    func startIntentProjectSession(projectID: String, prompt: String) async throws -> HermSessionEntity {
+        await startup?.value
+        let scope = try HermIntentEntityID.decode(projectID)
+        guard ready, model.isHermesConnected, model.sharesMacWorkspace,
+            scope.gatewayID == model.gatewaySettings.id,
+            scope.profileID == (model.profileScopeID ?? "default"), let rpc = controlCenter.rpc,
+            let gateway = model.gateway
+        else { throw HermIntentError.unavailable }
+        let connection = gateway.connectionIdentity
+        let generation = model.sessionResumeGeneration
+        let payload = try await rpc.projectsTree(profileID: scope.profileID)
+        guard model.sessionResumeGeneration == generation, gateway.isCurrentConnection(connection),
+            !model.profileScopeUnavailable, model.voiceRecorderSessionID == nil,
+            !model.voiceState.isNativeConversationActive,
+            let project = ControlCenterModel.parseProjects(payload).first(where: { $0.id == scope.resourceID }),
+            project.isRenderableProject, project.name.hasPrefix("/"),
+            (try? URL(fileURLWithPath: project.name).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        else { throw HermIntentError.projectUnavailable }
+        SessionPaneStore.shared.focusWorkspaceConversation()
+        model.newChat(projectPath: project.name, profileID: scope.profileID)
+        model.newSessionProjectWasPicked = true
+        let scratch = model.composerDraftKey
+        model.composerDrafts[scratch] = model.takeComposerDraft()
+        let creating = model.sessionResumeGeneration
+        do {
+            let session = try await model.createAuthorizedSession(source: HermesFeatureIDs.sessionSource)
+            guard model.sessionResumeGeneration == creating, gateway.isCurrentConnection(connection),
+                model.sessionID == session, let saved = model.navigationSessionID
+            else { throw HermIntentError.projectUnavailable }
+            model.restoreComposerDraft(for: model.composerDraftKey)
+            let prefill = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !prefill.isEmpty { model.stageDraft(prefill) }
+            return HermSessionEntity(id: try intentScopedID(profile: scope.profileID, id: saved), name: "New session")
+        } catch {
+            if model.sessionResumeGeneration == creating, model.composerDraftKey == scratch {
+                model.restoreComposerDraft(for: scratch)
+            }
+            throw HermIntentError.projectUnavailable
+        }
+    }
+
+    func intentAgentStatus() async throws -> String {
+        await startup?.value
+        guard ready, model.isHermesConnected, let rpc = controlCenter.rpc, let gateway = model.gateway else {
+            throw HermIntentError.unavailable
+        }
+        let connection = gateway.connectionIdentity
+        let payload = try await rpc.delegationStatus()
+        guard payload["active"] is [[String: Any]] || payload["agents"] is [[String: Any]] else {
+            throw HermIntentError.unavailable
+        }
+        let active = try await rpc.activeSessions()
+        guard gateway.isCurrentConnection(connection), let sessions = ControlCenterModel.parseSessions(active) else {
+            throw HermIntentError.unavailable
+        }
+        let agents = ControlCenterModel.parseAgents(payload).map { agent in
+            agent.sessionID.map { "\(agent.name) (session \($0))" } ?? agent.name
+        }
+        let names = sessions.filter { AgentActivityPresentation.isActiveStatus($0.state) }.map(\.title)
+        let approvals = model.sessionAttention.filter { $0.value.status == .needsApproval }.keys.sorted()
+        return [
+            "Running agents: \(agents.isEmpty ? "None reported" : agents.joined(separator: ", ")).",
+            "Active sessions: \(names.isEmpty ? "None reported" : names.joined(separator: ", ")).",
+            "Pending approvals in session IDs: \(approvals.isEmpty ? "None observed" : approvals.joined(separator: ", ")).",
+        ].joined(separator: "\n")
+    }
+
     func createIntentKanbanTask(title: String, body: String, board: String?) async -> Bool {
-        guard ready else { return false }
-        return await controlCenter.createKanbanTask(title: title, body: body, boardSlug: board, attributeToCurrentSession: false)
+        await startup?.value
+        guard ready, model.isHermesConnected else { return false }
+        return await controlCenter.createKanbanTask(
+            title: title, body: body, boardSlug: board, attributeToCurrentSession: false)
     }
 
     func intentProjects() async throws -> [HermProjectEntity] {
+        await startup?.value
         guard ready, model.isHermesConnected, let rpc = controlCenter.rpc else { throw HermIntentError.unavailable }
         do {
-            let profile = model.sessionProfileID
+            let profile = model.profileScopeID
             let payload = try await rpc.projectsTree(profileID: profile)
             guard payload["projects"] is [[String: Any]] else { throw HermIntentError.unavailable }
             return try ControlCenterModel.parseProjects(payload).filter(\.isRenderableProject).map {
@@ -163,6 +233,7 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     }
 
     func intentSessions() async throws -> [HermSessionEntity] {
+        await startup?.value
         guard ready, model.isHermesConnected, let rpc = controlCenter.rpc else { throw HermIntentError.unavailable }
         do {
             let payload = try await rpc.allProfileSidebarSessions(limit: DockModel.allBotSessionsLimit)
@@ -176,45 +247,58 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     }
 
     func intentBots() async throws -> [HermBotEntity] {
+        await startup?.value
         guard ready, model.isHermesConnected else { throw HermIntentError.unavailable }
         let inventory = await BotService(client: model.controlRPCClient).rosterList()
         guard inventory.availability == .ready else { throw HermIntentError.unavailable }
-        return inventory.bots.filter { !$0.isHidden }.map { HermBotEntity(id: $0.id, name: $0.name) }
+        return try inventory.bots.filter { !$0.isHidden }.map {
+            HermBotEntity(id: try intentScopedID(profile: $0.id, id: $0.id), name: $0.name)
+        }
     }
 
-    func intentApproval(for sessionID: String) throws -> (AttentionRequest, String, ConversationApproval) {
-        guard ready, model.isHermesConnected,
-            let bytes = Data(base64Encoded: sessionID),
-            let scope = try? JSONDecoder().decode(ProfileScopedID.self, from: bytes),
-            let profileID = scope.profileID, !profileID.isEmpty
+    func intentApproval(for sessionID: String) throws -> (AttentionRequest, ConversationApproval, UUID) {
+        let scope = try HermIntentEntityID.decode(sessionID)
+        guard ready, model.isHermesConnected, scope.gatewayID == model.gatewaySettings.id,
+            let gateway = model.gateway, gateway.isCurrentConnection(gateway.connectionIdentity)
         else { throw HermIntentError.unavailable }
-        let targets = Set(model.sessionAttention.values.compactMap { attention -> AttentionRequest? in
-            guard attention.status == .needsApproval, let target = attention.responseTarget,
-                target.profileID == profileID, model.rowSessionID(target.sessionID) == scope.resourceID
-            else { return nil }
-            return target
-        })
+        let targets = Set(
+            model.sessionAttention.values.compactMap { attention -> AttentionRequest? in
+                guard attention.status == .needsApproval, let target = attention.responseTarget,
+                    target.executionGeneration != nil,
+                    (target.profileID ?? "default") == scope.profileID,
+                    model.rowSessionID(target.sessionID) == scope.resourceID
+                else { return nil }
+                return target
+            })
         guard targets.count == 1, let target = targets.first,
             let approval = model.pendingApprovalsBySessionID[target.sessionID], approval.responseTarget == target,
-            approval.profileID == profileID,
+            (approval.profileID ?? "default") == scope.profileID,
             let recordID = model.conversationApprovalID(sessionID: target.sessionID, pending: approval),
-            let record = model.conversationApprovals.first(where: { $0.id == recordID })
+            let record = model.conversationApprovals.first(where: { $0.id == recordID && !$0.resolved })
         else { throw HermIntentError.approvalUnavailable }
-        return (target, approval.detail.isEmpty ? approval.title : "\(approval.title): \(approval.detail)", record)
+        return (target, record, gateway.connectionIdentity)
     }
 
-    func answerIntentApproval(_ target: AttentionRequest, summary: String, record: ConversationApproval, sessionID: String, approve: Bool) async -> Bool {
-        guard ready, model.isHermesConnected,
-            let current = try? intentApproval(for: sessionID), current.0 == target, current.1 == summary, current.2 == record
+    func answerIntentApproval(
+        _ target: AttentionRequest, record: ConversationApproval, connection: UUID, sessionID: String, approve: Bool
+    ) async -> Bool {
+        guard let (current, currentRecord, currentConnection) = try? intentApproval(for: sessionID),
+            current == target, currentRecord == record, currentConnection == connection,
+            let gateway = model.gateway
         else { return false }
         let choice = approve ? ApprovalChoice.once : ApprovalChoice.deny
-        let task: Task<Bool, Never>? = model.submitAttention(target, choice: choice, freeText: false, inlineApproval: true, expectedApproval: record)
-        guard let task else { return false }
-        return await task.value
+        guard
+            let result = model.submitAttention(
+                target, choice: choice, freeText: false, inlineApproval: true, expectedApproval: record,
+                isCurrent: { gateway.isCurrentConnection(connection) })
+        else { return false }
+        return await result.value
     }
 
     private func intentScopedID(profile: String?, id: String) throws -> String {
-        try JSONEncoder().encode(ProfileScopedID(profileID: profile, resourceID: id)).base64EncodedString()
+        try HermIntentEntityID(
+            gatewayID: model.gatewaySettings.id, profileID: profile ?? "default", resourceID: id
+        ).encoded()
     }
 
     override init() {
@@ -319,7 +403,7 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             await workspace
             guard !Task.isCancelled else { return }
             model.agentStateBySessionID = archives.0
-            model.botActivityBySessionID = archives.1
+            model.restoreBotActivityArchive(archives.1)
             installApplication()
             ready = true
             DebugLog.writePerformance(

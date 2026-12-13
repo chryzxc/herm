@@ -62,7 +62,8 @@ struct DockPaneViewport<Content: View>: View {
 
 /// Hold the newest offered size once per tick, not once per pointer event.
 struct DockPaneLayoutSample {
-    private var lastTick: Date?
+    private var observedTick: Date?
+    private var appliedTick: Date?
     private var size: CGSize?
     private var placementInterval: TimeInterval = 0
     private(set) var acceptedNewSize = false
@@ -75,19 +76,25 @@ struct DockPaneLayoutSample {
     mutating func resolve(_ offered: CGSize, resizeTick: Date?) -> CGSize {
         acceptedNewSize = false
         guard let resizeTick else {
-            lastTick = nil
+            observedTick = nil
+            appliedTick = nil
             placementInterval = 0
             size = offered
             return offered
         }
-        if let size, let lastTick,
-            resizeTick == lastTick || resizeTick.timeIntervalSince(lastTick) < placementInterval
-        {
-            return size
+        let previousTick = observedTick
+        observedTick = resizeTick
+        if let size {
+            // A parent layout can arrive after an unchanged lane tick.
+            // Consume that tick even when there was no new width to apply.
+            guard let previousTick, resizeTick > previousTick else { return size }
+            if let appliedTick, resizeTick.timeIntervalSince(appliedTick) + 0.000_001 < placementInterval {
+                return size
+            }
         }
-        if offered.width > 0, offered.height > 0, offered != size || lastTick == nil {
+        if offered.width > 0, offered.height > 0, offered != size {
             acceptedNewSize = true
-            lastTick = resizeTick
+            appliedTick = resizeTick
             size = offered
         }
         return size ?? offered

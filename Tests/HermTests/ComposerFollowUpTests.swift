@@ -81,6 +81,7 @@ struct ComposerFollowUpTests {
             "", "NO_SUGGESTION", "no_suggestion.", "One\nTwo", "/help", "@bot", "User: Show the gutter.",
             "\"Show the gutter.\"", "- Show the gutter.", String(repeating: "x", count: 91),
             "Should I show the gutter?", "Do you want me to show the gutter?", "I'll show the gutter.",
+            "I can show a before-and-after view.", "I could compare both versions.",
         ] {
             #expect(OnDeviceAssist.cleanFollowUp(invalid, evidence: evidence, in: context) == nil)
         }
@@ -106,7 +107,24 @@ struct ComposerFollowUpTests {
                 "Update both sync settings.", evidence: olderReply, in: context) == nil)
     }
 
-    @Test func focusedComposerInsertsSuggestionAndAppliesSettingImmediately() async throws {
+    @Test func aDirectOfferCanBecomeAShortRequestWithoutDroppingItsConditions() throws {
+        let offer = "Should I test the keyboard shortcut"
+        let draft = "Test the keyboard shortcut"
+        for (reply, evidence, expected) in [
+            ("The review is ready. \(offer)?", "\(offer)?", draft),
+            ("\(offer) after sign-off?", offer, nil),
+            ("After sign-off, I can test the keyboard shortcut.", "I can test the keyboard shortcut.", nil),
+        ] {
+            let context = try #require(
+                ComposerFollowUp.context(in: [
+                    .init(role: .user, text: "Review the layout"), .init(role: .hermes, text: reply),
+                ]))
+            #expect(OnDeviceAssist.cleanFollowUp(draft, evidence: evidence, in: context) == expected)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func reopenedComposerUsesSavedHistoryBeforeLiveAttach(readOnly: Bool) async throws {
         _ = NSApplication.shared
         let suite = "ComposerFollowUpTests-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -116,9 +134,8 @@ struct ComposerFollowUpTests {
             sessionAgentStateFileURL: path.appendingPathComponent("agents.json"), defaults: defaults,
             initialSessionID: "follow-up-fixture", botActivityFileURL: path.appendingPathComponent("bots.json"))
         defer { model.shutdown() }
-        model.messages = [
-            .init(role: .user, text: "Review the layout."), .init(role: .hermes, text: "The gutter moved."),
-        ]
+        model.sessionTranscriptLoadState = readOnly ? .failed("Live attach unavailable") : .refreshing
+        model.status = readOnly ? .offline : .working
         let suggestion = "Can you show me where the gutter moved?"
         let composer = ChatComposerView(
             model: model, composer: model.composer, speechInput: SpeechInput(), botMode: BotModeModel(), onStop: {},
@@ -132,10 +149,25 @@ struct ComposerFollowUpTests {
         defer { window.orderOut(nil) }
         host.layoutSubtreeIfNeeded()
         let editor = try #require(findEditor(in: host))
-        try #require(window.makeFirstResponder(editor))
+        try #require(window.makeFirstResponder(nil))
+        let savedMessages: [ChatMessage] = [
+            .init(role: .user, text: "Review the layout."), .init(role: .hermes, text: "The gutter moved."),
+        ]
+        #expect(editor.onFollowUpSuggestion?() == nil)
+        if readOnly {
+            model.transcriptHistoryCursor = TranscriptHistoryCursor(
+                storageSessionID: "follow-up-fixture", profileID: nil, readOnlyResolvedSessionID: "follow-up-fixture")
+            model.messages = savedMessages
+        } else {
+            model.sessionTranscriptPreview = SessionTranscriptPreview(
+                messages: savedMessages, rowIDs: [:], references: [:])
+        }
         try await wait(in: host) { editor.onFollowUpSuggestion?() == suggestion }
-        #expect(model.draft.isEmpty)
+        #expect(!model.sessionActionsReady)
+        #expect(window.firstResponder !== editor)
         #expect(editor.accessibilityHelp()?.contains(suggestion) == true)
+        #expect(model.draft.isEmpty)
+        try #require(window.makeFirstResponder(editor))
 
         let tab = try #require(
             NSEvent.keyEvent(
@@ -144,10 +176,16 @@ struct ComposerFollowUpTests {
         editor.keyDown(with: tab)
         #expect(editor.string == suggestion)
         #expect(model.draft == suggestion)
-        #expect(model.messages.count == 2)
+        #expect(model.displayedTranscriptMessages.map(\.id) == savedMessages.map(\.id))
         #expect(editor.selectedRange().location == suggestion.utf16.count)
         #expect(editor.onFollowUpSuggestion?() == nil)
 
+        model.messages = savedMessages
+        model.sessionTranscriptPreview = nil
+        model.transcriptHistoryCursor = nil
+        model.sessionTranscriptLoadState = .ready
+        model.status = .idle
+        #expect(model.draft == suggestion)
         model.draft = ""
         try await wait(in: host) { editor.string.isEmpty && editor.onFollowUpSuggestion?() == suggestion }
         defaults.set(false, forKey: ComposerTypingSettings.followUpSuggestionsKey)

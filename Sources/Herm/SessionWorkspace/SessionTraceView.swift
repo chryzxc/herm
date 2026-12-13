@@ -40,10 +40,11 @@ struct SessionTraceView: View, Equatable {
 
     var body: some View {
         SessionTraceCanvas(
-            turns: trace.turns, connected: trace.connected,
+            turns: trace.turns, connected: trace.connected, projectionRevision: trace.projectionCount,
             availableSessionIDs: trace.sessionIDs, isVisible: inlineVisible,
             isLoading: trace.isLoading, listMaxHeight: 420, expand: expand, openSession: open,
-            focus: focus, didFocus: { focus = nil }, coverage: trace.coverage, retryHistory: trace.retryHistory
+            focus: focus, didFocus: { focus = nil }, coverage: trace.coverage,
+            loadEarlierHistory: { trace.loadEarlierHistory() }
         )
         // Cards need a gutter or their borders clip against the panel edges.
         .dockPadding(.horizontal, 16)
@@ -55,9 +56,9 @@ struct SessionTraceView: View, Equatable {
             .frame(minWidth: 900, minHeight: 640)
             .modifier(ReviewSheetContext())
         }
-        .onAppear { if active { trace.observe(model, fullHistory: true) } }
+        .onAppear { if active { trace.observe(model, readsEarlierHistory: true) } }
         .onChange(of: active) { _, active in
-            if active { trace.observe(model, fullHistory: true) } else { trace.suspend() }
+            if active { trace.observe(model, readsEarlierHistory: true) } else { trace.suspend() }
         }
         // A tab or session change must not leave an expanded copy holding this trace.
         .onDisappear {
@@ -117,13 +118,13 @@ private struct SessionTraceExpanded: View {
     var body: some View {
         DockExpandedPage(title: "Timeline", subtitle: "Session execution", close: close) {
             SessionTraceCanvas(
-                turns: trace.turns, connected: trace.connected,
+                turns: trace.turns, connected: trace.connected, projectionRevision: trace.projectionCount,
                 availableSessionIDs: trace.sessionIDs, isVisible: visibility.isVisible, isLoading: trace.isLoading,
                 initialView: selection,
                 openSession: { id, profile in
                     close()
                     open(id, profile)
-                }, coverage: trace.coverage, retryHistory: trace.retryHistory
+                }, coverage: trace.coverage, loadEarlierHistory: { trace.loadEarlierHistory() }
             )
             .dockPadding(.horizontal, 16)
         }
@@ -175,6 +176,7 @@ struct SessionTraceCanvas: View {
     #endif
     let turns: [SessionTraceTurn]
     let connected: Bool
+    var projectionRevision = 0
     var availableSessionIDs = Set<String>()
     var isVisible = true
     var isLoading = false
@@ -187,7 +189,7 @@ struct SessionTraceCanvas: View {
     var focus: SessionTraceFocus? = nil
     var didFocus: () -> Void = {}
     var coverage: SessionTraceModel.HistoryCoverage = .complete
-    var retryHistory: () -> Void = {}
+    var loadEarlierHistory: () -> Void = {}
     private var focusTarget: String? {
         guard isVisible, let focus, let turn = currentTurn else { return nil }
         return focus.target(in: turn.rows)
@@ -209,6 +211,8 @@ struct SessionTraceCanvas: View {
     @State private var scroll = SessionTraceScroll()
     @State private var rowViewport = SessionTraceRowViewport()
     @State private var preparation = SessionTracePreparationCache()
+    @State private var allActivity: SessionTracePreparationCache.AllActivity?
+    @State private var restoredInitialView = false
     @State private var searched:
         (input: SessionTracePreparationCache.Search, rows: [(row: SessionTraceRow, depth: Int)])?
     @State private var replay: SessionTraceReplay?
@@ -219,10 +223,14 @@ struct SessionTraceCanvas: View {
     private let rowHeight: CGFloat = 34
     private let speeds: [Double] = [0.5, 1, 1.5, 2, 4]
     private var showsAll: Bool { selectedTurnID == SessionTraceProjection.allTurnsID }
-    /// Resolve once per render: All mode rebuilds the combined timeline.
+    private var wantsAllWorker: Bool {
+        showsAll && turns.lazy.map { $0.rows.count }.reduce(0, +) > 240
+    }
+    private var allActivityRevision: Int? { wantsAllWorker && isVisible ? projectionRevision : nil }
+
     private var currentTurn: SessionTraceTurn? {
         showsAll
-            ? preparation.combined(turns)
+            ? (wantsAllWorker ? allActivity?.turn ?? preparation.lastCombined : preparation.combined(turns))
             : turns.first { $0.id == selectedTurnID } ?? turns.last
     }
     private var animates: Bool { !reduceMotion && DockThemeStyle.current.animates }
@@ -244,7 +252,7 @@ struct SessionTraceCanvas: View {
                     } else {
                         trace(turn, size: geometry.size, labelWidth: labelWidth)
                     }
-                } else if isLoading {
+                } else if isLoading || wantsAllWorker {
                     DockLoadingState(title: "Loading timeline…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 } else {
@@ -265,7 +273,6 @@ struct SessionTraceCanvas: View {
             .background(Color.dockCanvas)
         }
         .onAppear {
-            if let initialSelectionID { select(initialSelectionID) }
             if let turn, !turn.rows.contains(where: \.active) {
                 fittedSpan = extent(turn)
                 fitted = true
@@ -278,6 +285,21 @@ struct SessionTraceCanvas: View {
         .task(id: search) {
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             query = search
+        }
+        .task(id: allActivityRevision) {
+            guard allActivityRevision != nil else { return }
+            let turns = turns
+            let prefix = allActivity?.prefix
+            let worker = Task.detached(priority: .utility) {
+                SessionTracePreparationCache.AllActivity.build(turns, reusing: prefix)
+            }
+            let prepared = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            allActivity = prepared
         }
         // Park a finished replay so the clock stops ticking.
         .task(id: replay) {
@@ -301,12 +323,17 @@ struct SessionTraceCanvas: View {
                 follow = false
             }
         }
-        .task {
-            guard let initialView else { return }
-            selectedTurnID = initialView.turnID
-            await Task.yield()
-            laneFilter = initialView.laneID
-            select(initialView.rowID)
+        .task { if let initialView { selectedTurnID = initialView.turnID } }
+        .task(id: turn?.id) {
+            guard !restoredInitialView, let turn else { return }
+            if let initialView {
+                guard turn.id == (initialView.turnID ?? turns.last?.id) else { return }
+                laneFilter = initialView.laneID
+                select(initialView.rowID)
+            } else if let initialSelectionID {
+                select(initialSelectionID)
+            }
+            restoredInitialView = true
         }
         .task(id: Target(rowID: focusTarget, requestID: isVisible ? focus?.id : nil, showsAll: showsAll)) {
             guard isVisible, let focus else { return }
@@ -350,7 +377,7 @@ struct SessionTraceCanvas: View {
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Text(turn?.title.isEmpty == false ? turn!.title : "Session request")
+                    Text(showsAll ? "All activity" : (turn?.title.isEmpty == false ? turn!.title : "Session request"))
                         .lineLimit(1)
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Color.dockSecondaryText)
@@ -364,9 +391,12 @@ struct SessionTraceCanvas: View {
             if coverage == .loading {
                 Label("Loading earlier activity", systemImage: "clock.arrow.circlepath")
                     .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(1)
-            } else if coverage == .partial {
-                Button("Retry earlier activity", action: retryHistory)
-                    .buttonStyle(.dockLink).disabled(!connected)
+            } else if coverage == .partial || coverage == .more {
+                Button(
+                    coverage == .partial ? "Retry earlier activity" : "Load earlier activity",
+                    action: loadEarlierHistory
+                )
+                .buttonStyle(.dockLink).disabled(!connected)
             }
             if let expand {
                 DockIconButton(
@@ -530,7 +560,8 @@ struct SessionTraceCanvas: View {
     private func trace(_ turn: SessionTraceTurn, size: CGSize, labelWidth: CGFloat)
         -> some View
     {
-        let prepared = preparation.prepare(turn)
+        let all = wantsAllWorker ? allActivity : nil
+        let prepared = all?.prepared ?? preparation.prepare(turn)
         let crew = prepared.crew
         let lanes = prepared.lanes
         let filterLane = lanes.lanes.first { $0.id == laneFilter }
@@ -545,7 +576,8 @@ struct SessionTraceCanvas: View {
             : nil
         let visible =
             query.isEmpty
-            ? preparation.visible(steps, collapsed: disclosureOverrides)
+            ? (filterLane == nil && disclosureOverrides.isEmpty ? all?.visible : nil)
+                ?? preparation.visible(steps, collapsed: disclosureOverrides)
             : (searched.flatMap {
                 $0.input.turnID == turn.id && $0.input.laneID == filterLane?.id && $0.input.query == query
                     ? $0.rows : nil
@@ -812,15 +844,10 @@ struct SessionTraceCanvas: View {
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
                 VStack(spacing: 0) {
-                    SessionTraceScrolled(scroll: scroll) { offset in
-                        SessionTraceRowWindow(viewport: rowViewport.rowWindow, items: items) { row, _ in
-                            barRow(
-                                row, origin: frame.origin, now: now,
-                                replayTime: frame.replayTime, width: frame.width,
-                                scale: frame.scale, slowest: row.id == slowest,
-                                owner: row.parentID.flatMap { prepared.byID[$0] },
-                                viewport: CGRect(x: offset, y: 0, width: plotWidth, height: rowHeight))
-                        }
+                    SessionTraceRowWindow(viewport: rowViewport.rowWindow, items: items) { row, _ in
+                        barRow(
+                            row, frame: frame, now: now, slowest: row.id == slowest,
+                            owner: row.parentID.flatMap { prepared.byID[$0] }, plotWidth: plotWidth)
                     }
                     HStack {
                         Spacer(minLength: 0)
@@ -840,6 +867,16 @@ struct SessionTraceCanvas: View {
                 }
                 .background {
                     SessionTraceScrollObserver(scroll: scroll) { if isVisible { follow = false } }
+                }
+                .overlay(alignment: .topLeading) {
+                    SessionTraceRowWindow(viewport: rowViewport.rowWindow, items: items) { row, _ in
+                        edgeRow(
+                            row, frame: frame, now: now, plotWidth: plotWidth,
+                            owner: row.parentID.flatMap { prepared.byID[$0] })
+                    }
+                    .frame(width: plotWidth)
+                    .modifier(SessionTracePinnedToViewport(scroll: scroll))
+                    .accessibilityHidden(true)
                 }
             }
             .simultaneousGesture(
@@ -948,28 +985,78 @@ struct SessionTraceCanvas: View {
         .background(selectedRowID == row.id ? Color.dockSurface2 : Color.clear)
     }
 
+    private func barTiming(
+        _ row: SessionTraceRow, frame: Frame, now: Date
+    ) -> (full: TimeInterval?, visible: TimeInterval?, offset: TimeInterval) {
+        let full = row.elapsed(at: now)
+        let offset = row.start?.timeIntervalSince(frame.origin) ?? 0
+        let visible =
+            frame.replayTime.map { time in
+                full.flatMap { SessionTraceReplay.visibleElapsed(offset: offset, elapsed: $0, at: time) }
+            } ?? full
+        return (full, visible, offset)
+    }
+
     private func barRow(
-        _ row: SessionTraceRow, origin: Date, now: Date, replayTime: Double?, width: CGFloat,
-        scale: CGFloat, slowest: Bool, owner: SessionTraceRow?, viewport: CGRect
+        _ row: SessionTraceRow, frame: Frame, now: Date, slowest: Bool, owner: SessionTraceRow?, plotWidth: CGFloat
     ) -> some View {
         #if DEBUG
             let _ = evaluation?("timeline-bar", 0)
         #endif
-        let full = row.elapsed(at: now)
-        let offset = row.start?.timeIntervalSince(origin) ?? 0
-        let elapsed =
-            replayTime.map { time in
-                full.flatMap {
-                    SessionTraceReplay.visibleElapsed(offset: offset, elapsed: $0, at: time)
-                }
-            } ?? full
+        let timing = barTiming(row, frame: frame, now: now)
         return ZStack(alignment: .leading) {
-            if row.start != nil, let elapsed {
+            if row.start != nil, let elapsed = timing.visible {
                 let layout = SessionTraceBarLayout(
-                    offset: offset, elapsed: elapsed, scale: scale, contentWidth: width)
-                if let side = layout.offscreen(in: viewport) {
-                    HStack {
-                        if side == .later { Spacer(minLength: 0) }
+                    offset: timing.offset, elapsed: elapsed, scale: frame.scale, contentWidth: frame.width)
+                SessionTraceViewportSide(scroll: scroll, layout: layout, plotWidth: plotWidth) { side in
+                    ZStack(alignment: .leading) {
+                        Button {
+                            select(row.id)
+                        } label: {
+                            bar(row, width: layout.width)
+                        }
+                        .buttonStyle(.dockHover)
+                        HStack(spacing: 6) {
+                            Text(barLabel(row, elapsed: elapsed)).dockFont(.metadata).monospacedDigit()
+                                .foregroundStyle(Color.dockSecondaryText)
+                            if slowest, frame.replayTime.map({ $0 >= timing.offset + (timing.full ?? 0) }) ?? true {
+                                Text("Slowest").dockFont(.metadata, weight: .medium)
+                                    .foregroundStyle(DockAccentColor.amber.color)
+                                    .dockPill(tint: DockAccentColor.amber.fill)
+                                    .overlay(Capsule().stroke(DockAccentColor.amber.fill.opacity(0.4)))
+                            }
+                        }
+                        .fixedSize()
+                        .offset(x: layout.width + 6).allowsHitTesting(false)
+                    }
+                    .opacity(side == nil ? 1 : 0)
+                    .allowsHitTesting(side == nil)
+                }
+                .offset(x: layout.x)
+            }
+        }
+        .frame(width: frame.width, height: rowHeight, alignment: .leading)
+        .contentShape(Rectangle())
+        .modifier(SessionTraceHover(enabled: isVisible) { detail(row, owner: owner, origin: frame.origin) })
+        .background(selectedRowID == row.id ? Color.dockSurface2 : Color.clear)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "\(row.title), \(row.status), \(timing.full.map(time) ?? "timing unavailable"), \(row.timing.rawValue) timing"
+        )
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { select(row.id) }
+    }
+
+    private func edgeRow(
+        _ row: SessionTraceRow, frame: Frame, now: Date, plotWidth: CGFloat, owner: SessionTraceRow?
+    ) -> some View {
+        let timing = barTiming(row, frame: frame, now: now)
+        return Group {
+            if row.start != nil, let elapsed = timing.visible {
+                let layout = SessionTraceBarLayout(
+                    offset: timing.offset, elapsed: elapsed, scale: frame.scale, contentWidth: frame.width)
+                SessionTraceViewportSide(scroll: scroll, layout: layout, plotWidth: plotWidth) { side in
+                    if let side {
                         Button {
                             select(row.id)
                         } label: {
@@ -982,52 +1069,24 @@ struct SessionTraceCanvas: View {
                         .buttonStyle(.dockCompact)
                         .accessibilityHint(
                             side == .earlier
-                                ? "Show this step earlier in the timeline" : "Show this step later in the timeline")
-                        if side == .earlier { Spacer(minLength: 0) }
+                                ? "Show this step earlier in the timeline" : "Show this step later in the timeline"
+                        )
+                        .modifier(
+                            SessionTraceHover(enabled: isVisible) { detail(row, owner: owner, origin: frame.origin) }
+                        )
+                        .dockPadding(.horizontal, 6)
+                        .frame(maxWidth: .infinity, alignment: side == .earlier ? .leading : .trailing)
                     }
-                    .dockPadding(.horizontal, 6)
-                } else {
-                    Button {
-                        select(row.id)
-                    } label: {
-                        bar(row, width: layout.width)
-                    }
-                    .buttonStyle(.dockHover)
-                    .offset(x: layout.x - viewport.minX)
-                    HStack(spacing: 6) {
-                        Text(barLabel(row, elapsed: elapsed)).dockFont(.metadata).monospacedDigit()
-                            .foregroundStyle(Color.dockSecondaryText)
-                        if slowest, replayTime.map({ $0 >= offset + (full ?? 0) }) ?? true {
-                            Text("Slowest").dockFont(.metadata, weight: .medium)
-                                .foregroundStyle(DockAccentColor.amber.color)
-                                .dockPill(tint: DockAccentColor.amber.fill)
-                                .overlay(Capsule().stroke(DockAccentColor.amber.fill.opacity(0.4)))
-                        }
-                    }
-                    .fixedSize()
-                    .offset(x: layout.x - viewport.minX + layout.width + 6).allowsHitTesting(false)
                 }
-            } else if row.start == nil || full == nil {
+            } else if row.start == nil || timing.full == nil {
                 // Missing intervals stay explicit; future replay steps remain hidden.
                 Text(row.active ? "Running · timing unavailable" : "No timing")
                     .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                     .dockPadding(.leading, 8)
+                    .allowsHitTesting(false)
             }
         }
-        .frame(width: viewport.width, height: rowHeight, alignment: .leading)
-        .contentShape(Rectangle())
-        .clipped()
-        .modifier(SessionTraceHover(enabled: isVisible) { detail(row, owner: owner, origin: origin) })
-        .offset(x: viewport.minX)
-        .frame(width: width, height: rowHeight, alignment: .leading)
-        .background(selectedRowID == row.id ? Color.dockSurface2 : Color.clear)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            "\(row.title), \(row.status), \(full.map(time) ?? "timing unavailable"), \(row.timing.rawValue) timing"
-        )
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { select(row.id) }
+        .frame(width: plotWidth, height: rowHeight, alignment: .leading)
     }
 
     private func bar(_ row: SessionTraceRow, width: CGFloat) -> some View {
@@ -1356,7 +1415,7 @@ struct SessionTraceCanvas: View {
     private func select(_ id: String?) {
         if id != nil { follow = false }
         if let id, let turn = currentTurn {
-            let byID = Dictionary(turn.rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let byID = (wantsAllWorker ? allActivity?.prepared : nil)?.byID ?? preparation.prepare(turn).byID
             var parent = byID[id]?.parentID
             var visited = Set<String>()
             while let ancestor = parent, visited.insert(ancestor).inserted {
@@ -1370,9 +1429,8 @@ struct SessionTraceCanvas: View {
         selectionRevision &+= 1
     }
     private func extent(_ turn: SessionTraceTurn) -> Double {
-        let start = turn.rows.compactMap(\.start).min() ?? turn.start
-        let end = turn.rows.compactMap { $0.finish(at: Date()) }.max() ?? start
-        return max(1, end.timeIntervalSince(start))
+        let bounds = (wantsAllWorker ? allActivity?.prepared : nil)?.bounds ?? preparation.prepare(turn).bounds
+        return bounds.span(at: .now)
     }
 
     private func statusColor(_ row: SessionTraceRow) -> Color {
@@ -1523,6 +1581,29 @@ private struct SessionTraceHatching: Shape {
         scroll.contentView.scroll(to: NSPoint(x: x, y: scroll.contentView.bounds.minY))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
+}
+
+/// Native scrolling places the bars. Only crossing a viewport edge changes a row's presentation.
+private struct SessionTraceViewportSide<Content: View>: View {
+    let scroll: SessionTraceScroll
+    let layout: SessionTraceBarLayout
+    let plotWidth: CGFloat
+    @ViewBuilder let content: (SessionTraceBarLayout.Offscreen?) -> Content
+    @State private var side: SessionTraceBarLayout.Offscreen?
+
+    var body: some View {
+        content(side).onReceive(
+            scroll.$x.map { layout.offscreen(in: CGRect(x: $0, y: 0, width: plotWidth, height: 1)) }
+                .removeDuplicates()
+        ) { next in
+            if side != next { side = next }
+        }
+    }
+}
+
+private struct SessionTracePinnedToViewport: ViewModifier {
+    @ObservedObject var scroll: SessionTraceScroll
+    func body(content: Content) -> some View { content.offset(x: scroll.x) }
 }
 
 /// Observes horizontal position only where drawing depends on it.
