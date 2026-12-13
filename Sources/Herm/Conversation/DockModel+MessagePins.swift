@@ -98,7 +98,10 @@ extension DockModel {
         var records = messagePinStore.pins(profile: sessionProfileID, sessionID: owner)
         records.removeAll { $0.rowID == record.rowID }
         if pinned { records.append(record) }
-        messagePinStore.save(records, profile: sessionProfileID, sessionID: owner)
+        guard messagePinStore.save(records, profile: sessionProfileID, sessionID: owner) else {
+            recordMessagePinFeedback(error: "Couldn’t save pinned messages.")
+            return
+        }
         recordMessagePinFeedback(error: nil)
         reloadMessagePins()
     }

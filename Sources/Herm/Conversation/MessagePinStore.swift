@@ -67,10 +67,11 @@ struct MessagePinStore {
         }
     }
 
-    func save(_ pins: [MessagePinRecord], profile: String?, sessionID: String) {
+    @discardableResult
+    func save(_ pins: [MessagePinRecord], profile: String?, sessionID: String) -> Bool {
         guard var stored = all() else {
             DebugLog.write("message pins: archive could not be read")
-            return
+            return false
         }
         stored[scope(profile, sessionID)] = pins.isEmpty ? nil : pins
         do {
@@ -79,10 +80,16 @@ struct MessagePinStore {
             try JSONEncoder().encode(stored).write(to: fileURL, options: .atomic)
             Self.cache(stored, at: fileURL)
             NotificationCenter.default.post(name: Self.didChange, object: fileURL)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
         } catch {
             DebugLog.write("message pins: persistence failed")
+            return false
         }
+        do {
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        } catch {
+            DebugLog.write("message pins: file permissions could not be updated")
+        }
+        return true
     }
 
     private func all() -> Records? {

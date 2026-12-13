@@ -133,6 +133,17 @@ struct MessagePinTests {
         #expect(reader.bookmarkedSessions()[.init(profileID: "default", resourceID: "chat")] == [next])
     }
 
+    @Test func unreadablePinArchiveReportsFailureWithoutReplacingIt() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("pins-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let data = Data("incomplete backup".utf8)
+        try data.write(to: url)
+        let store = MessagePinStore(fileURL: url)
+        let pin = MessagePinRecord(rowID: 4, uid: nil, role: "user")
+        #expect(!store.save([pin], profile: nil, sessionID: "chat"))
+        #expect(try Data(contentsOf: url) == data)
+    }
+
     @Test func pinLookupUsesStableUIDWhenTheStoredRowMoves() async throws {
         let model = try await loaded(MessagePinRPCClient())
         let reply = try #require(model.messages.last)
