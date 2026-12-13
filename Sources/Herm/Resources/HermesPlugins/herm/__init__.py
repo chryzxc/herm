@@ -85,9 +85,9 @@ def inspector(args, **_):
     tab = (args or {}).get('tab')
     if tab not in TABS:
         return json.dumps(dict(error='Tab must be one of: ' + ', '.join(TABS) + '.'))
-    # Herm reads this receipt from the tool result and opens the tab in the owning chat.
+    # Herm reads this receipt as a request to reveal a tab in the owning chat.
     return json.dumps(dict(schema='herm.inspector.v1', tab=tab,
-                           message='Herm opens this tab in the chat when it is running; it does not change the tab contents.'))
+                           message='Herm was asked to reveal this tab; this does not confirm it was shown or attach an existing process.'))
 
 
 def app_dir():
@@ -196,9 +196,9 @@ REFERENCE_SCHEMA = {
 
 INSPECTOR_SCHEMA = {
     'name': 'herm_inspector',
-    'description': ('Show a tab in the Herm inspector beside this chat when the user asks to see it or when pointing them at '
+    'description': ('Request a tab in the Herm inspector beside this chat when the user asks to see it or when pointing them at '
                     'your work helps: files (explorer), changes (source control), diff, terminal, browser, timeline, '
-                    'artifacts, github. Opening a tab only shows it; use normal tools to change files, run commands or browse.'),
+                    'artifacts, github. A terminal tab does not attach an existing agent process; never ask for passwords in chat.'),
     'parameters': {'type': 'object', 'properties': {'tab': {'type': 'string', 'enum': list(TABS)}},
                    'required': ['tab'], 'additionalProperties': False},
 }

@@ -1259,6 +1259,13 @@ extension DockModel {
             if type == "message.complete" || type == "error" { isDiscardingStoppedTurn = false }
             return
         }
+        @MainActor func targetsInspectorOwner() -> Bool {
+            let profile = Self.normalizedProfileID(sessionProfileID ?? profileScopeID) ?? "default"
+            return eventSessionID == currentSessionID
+                && [params["profile"], rawPayload["profile"]].compactMap { $0 as? String }.allSatisfy {
+                    (Self.normalizedProfileID($0) ?? "default") == profile
+                }
+        }
         let activityProjection =
             Self.isHighFrequencyEvent(type)
             ? nil
@@ -1371,10 +1378,10 @@ extension DockModel {
             presentAgentPreview(payload["url"] as? String, inHerm: AgentBrowser.opensInHerm())
         case "pane.reveal":
             // Hermes' focus_pane tool. Chat and sessions are already in view.
-            guard params["herm_trace_replayed"] as? Bool != true,
+            guard params["herm_trace_replayed"] as? Bool != true, targetsInspectorOwner(),
                 let section = SessionInspector.Section(agentTab: payload["pane"] as? String ?? "")
             else { break }
-            revealInspector(section)
+            revealInspector(section, agentRequest: true)
         case "notification.show":
             let level = payload["level"] as? String
             let event = SystemEvent(
@@ -1951,12 +1958,13 @@ extension DockModel {
                     SessionSimulatorLaunchStore.shared.present(
                         receipt, session: WorkspaceIdentity.session(self), callID: id)
                 }
-                if secondaryGatewaySettings == nil, activeToolCalls[index].name == "herm_inspector",
+                if activeToolCalls[index].name == "herm_inspector",
                     !activeToolCalls[index].isComplete,
-                    params["herm_trace_replayed"] as? Bool != true, eventSessionID == currentSessionID,
-                    payload["is_error"] as? Bool != true, let section = SessionInspector.Section.receipt(result)
+                    params["herm_trace_replayed"] as? Bool != true, targetsInspectorOwner(),
+                    payload["is_error"] as? Bool != true, let section = SessionInspector.Section.receipt(result),
+                    secondaryGatewaySettings == nil || gatewaySettings.mode == .ssh
                 {
-                    revealInspector(section)
+                    revealInspector(section, agentRequest: true)
                 }
                 let wasDelegation = Self.isDelegationTool(activeToolCalls[index].name)
                 if wasDelegation, let args = payload["args"] as? [String: Any] {
