@@ -2333,14 +2333,7 @@ struct SessionNavQueue: View, Equatable {
     private func sessionRow(_ session: HermesSession, style: DockThemePalette) -> some View {
         let controls = SessionNavConversationSessionRow.controls(
             togglePin: { togglePin(session) },
-            onSelect: {
-                PinnedSessionRowInteraction.select(
-                    session.id,
-                    selectedSessionID: &navigationState.selectedSessionID
-                )
-                navigationState.selectSession(session.id)
-                onSelectSession(session)
-            }
+            onSelect: { onSelectSession(session) }
         )
 
         return SessionNavConversationSessionRow(

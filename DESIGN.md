@@ -4011,14 +4011,14 @@ gateway and its peers use the same collapsible section header with an icon and
 count. Under a header, the gateway's folders, Other heading and rows sit
 12pt further in, so they read as that section's contents. Every section
 lists its group chats as well as its bots, so a folder holding only rooms is
-never blank, and an empty folder says so. Disclosure follows the gateway when a different bot opens. Search matches
+never blank. Empty folders keep their header and actions. Disclosure follows the gateway when a different bot opens. Search matches
 bots across gateways and keeps results visible even in previously collapsed
 sections. The labeled gateway picker above search shares its selection with
 Sessions. Its menu shows All gateways and the individual gateways, with a check
-on the current scope. Selecting a bot opens its owning gateway. Folder and group-chat editing targets the selected
-gateway and does not move records between gateways.
-Bots and group rows in the selected gateway can be dragged into and out of its folders;
-their Move to Folder menus remain available.
+on the current scope. Selecting a bot opens its owning gateway. Each folder and
+group chat is edited on its owning gateway. A gateway heading’s context menu
+can create a folder, even when the section is empty. Bot and group rows can be
+dragged into and out of that gateway's folders, and their Move to Folder menus remain available.
 
 New Group Chat lists members under their gateway names and labels the room
 owner. Mixed groups include a bot on the owner gateway. Check the owner and
@@ -4112,7 +4112,8 @@ ticks, the row grows in from the header and flashes once. Reduce Motion keeps
 only the tint. Moves, collapses and reorders use one 0.32s spring. Row menus offer Move to Folder and Remove
 from Folder for keyboard users and bots without a main chat. Search flattens
 folders so no match hides in a collapsed one. Deleting a folder returns its
-items to the top level.
+items to the top level. In All Gateways, every gateway uses these folder
+headers, row menus, and within-gateway drag targets.
 
 Rows are compact. Each bot row shows a 38pt avatar whose face animates while the main chat
 works (no spinner), the name, a small pill in 10pt medium type with the bot's role (its Hermes
@@ -4463,7 +4464,8 @@ output as a collapsed preview when available. Expanded rows keep state, command,
 output and confirmed Stop actions distinct; narrow rows move the action below the
 text. The bounded list retains the existing session-scoped process projection.
 
-The composer quota indicator uses the selected provider's limiting window and,
+The composer quota indicator labels the selected provider’s window. It prefers a reported
+short window, then another specific window, then the overall quota. It uses,
 for Hermes-pooled accounts, the account marked Active on the Quota page. When
 enabled, the control stays in the toolbar while routing or a reading is
 unavailable. It opens the provider quota list with a dash in place of a
@@ -5799,8 +5801,9 @@ share the decoded image as layer contents. Blank WebKit tabs keep the full page
 area available and create their native web view on navigation. Hidden canvases
 release their previous image and restore the browser's cached frame when shown.
 Unchanged navigation state
-does not publish workspace updates. Resizes coalesce metrics updates, request
-layout at the new size and restart capture. The preview keeps the last usable
+does not publish workspace updates. During a window or divider drag, Chromium
+fits the existing frame to the panel. Releasing the drag updates the viewport
+and restarts capture at the settled size. The preview keeps the last usable
 frame if Chromium briefly sends pixels from the previous layout. It retries
 capture once when the first frame has the wrong proportions or resolution.
 Chromium emulates page focus so focus rings and carets show in form fields.
