@@ -76,28 +76,13 @@ final class GatewayResourceMonitor {
         .eraseToAnyPublisher()
     }
 
-    func monitor(_ gateways: [DockModel], connected sources: Set<Source>) async {
-        guard !Task.isCancelled else { return }
-        if sources.isEmpty {
-            markReadingsStale()
-            return
-        }
-        await withTaskGroup(of: Void.self) { group in
-            for gateway in gateways {
-                let source = Source(gateway)
-                guard sources.contains(source) else { continue }
-                group.addTask { await self.poll(source, gateway: gateway) }
-            }
-        }
-    }
-
     func markReadingsStale() {
         for source in samples.keys where samples[source]?.isStale == false {
             samples[source]?.isStale = true
         }
     }
 
-    private func poll(_ source: Source, gateway: DockModel) async {
+    func monitor(_ gateway: DockModel, source: Source) async {
         let client = gateway.controlRPCClient
         while !Task.isCancelled, connected.contains(source) {
             let delay: Duration

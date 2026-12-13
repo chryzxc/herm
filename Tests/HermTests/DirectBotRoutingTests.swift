@@ -440,6 +440,52 @@ struct DirectBotRoutingTests {
         #expect(model.botLiveSteps[id] == (completesDuringRead ? nil : "Thinking"))
     }
 
+    @Test func splitChatsShareBotActivityReadsForTheSameGatewayPath() async {
+        let rpc = DirectBotRoutingRPCClient()
+        let cache = SessionTranscriptCache()
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let panes = (0..<3).map { index in
+            DockModel(
+                initialSessionID: "origin-\(index)",
+                botActivityFileURL: scratch.appendingPathComponent("pane-\(index)/bots.json"), loadArchives: false,
+                rpcClient: rpc, sessionTranscriptCache: cache)
+        }
+        defer {
+            for pane in panes { pane.shutdown() }
+            try? FileManager.default.removeItem(at: scratch)
+        }
+        var requestedPaths: [String] = []
+        let dispatchedAt = Date()
+        rpc.onFetchHTTP = { path in
+            requestedPaths.append(path)
+            await Task.yield()
+            if path.hasPrefix("/api/sessions?") {
+                return ["sessions": [["id": "bot-run", "started_at": dispatchedAt.timeIntervalSince1970]]]
+            }
+            return [
+                "messages": [
+                    ["role": "assistant", "tool_calls": [["name": "read_file", "input": ["path": "notes.md"]]]]
+                ]
+            ]
+        }
+        for (index, pane) in panes.enumerated() {
+            pane.insertBotActivity(
+                BotActivityRecord(
+                    id: "bot-dispatch:\(index)", originSessionID: "origin-\(index)", botID: "worker",
+                    botName: "Worker", summary: "Review notes", state: .working, createdAt: dispatchedAt))
+        }
+
+        async let first: Void = panes[0].refreshBotLiveSteps()
+        async let second: Void = panes[1].refreshBotLiveSteps()
+        async let third: Void = panes[2].refreshBotLiveSteps()
+        _ = await (first, second, third)
+        #expect(requestedPaths.count == 2)
+        #expect(requestedPaths.last?.contains("inline_images=false") == true)
+        for (index, pane) in panes.enumerated() {
+            #expect(pane.botLiveSteps["bot-dispatch:\(index)"] == "Read notes.md")
+        }
+    }
+
     @Test func streamingCrewRetainsMentionUntilRecipientFinishes() async {
         let rpc = DirectBotRoutingRPCClient()
         let model = model(rpc)

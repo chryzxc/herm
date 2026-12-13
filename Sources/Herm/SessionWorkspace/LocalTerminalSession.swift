@@ -501,15 +501,30 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
 }
 
 /// One queue for all PTYs. Each reader holds at most one delivery while suspended.
-private final class TerminalOutputDelivery: Sendable {
+final class TerminalOutputDelivery: Sendable {
     typealias Work = @MainActor @Sendable () -> Void
 
     static let shared = TerminalOutputDelivery()
+    static let remoteChunkSize = 2_048
     private struct State {
         var queued: [Work] = []
         var scheduled = false
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
+
+    /// Await each slice so a socket cannot queue another read while its current frame is being parsed.
+    func deliver(
+        _ bytes: [UInt8], consume: @escaping @MainActor @Sendable (ArraySlice<UInt8>) -> Bool
+    ) async {
+        for start in stride(from: 0, to: bytes.count, by: Self.remoteChunkSize) {
+            guard !Task.isCancelled else { return }
+            let chunk = bytes[start..<min(start + Self.remoteChunkSize, bytes.count)]
+            let accepted = await withCheckedContinuation { continuation in
+                enqueue { continuation.resume(returning: consume(chunk)) }
+            }
+            guard accepted else { return }
+        }
+    }
 
     func enqueue(_ work: @escaping Work) {
         let shouldSchedule = state.withLock { state in

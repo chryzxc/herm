@@ -5,6 +5,34 @@ import Testing
 
 @MainActor
 struct ConversationTranscriptSourceTests {
+    @Test func toolHeavyTranscriptPreparesOnlyNearbyChangeSummaries() async throws {
+        let model = DockModel(initialSessionID: "change-summaries", loadArchives: false)
+        model.messages = (0..<1_100).flatMap { turn in
+            let calls = (0..<6).map { file in
+                ActiveToolCall(
+                    id: "\(turn)-\(file)", name: "patch", input: "", context: "", startedAt: .now,
+                    isComplete: true, diffPreview: "a/file-\(file) → b/file-\(file)\n-old\n+turn \(turn)")
+            }
+            return [
+                ChatMessage(role: .user, text: "Edit \(turn)"),
+                ChatMessage(role: .hermes, text: "Completed \(turn)", activity: calls),
+            ]
+        }
+        let source = ConversationTranscriptSource(
+            model: model, bots: BotModeModel(), actions: ConversationMessageActionState(),
+            voice: VoiceOutput(), coordinator: ConversationTranscriptCoordinator(), needsNavigator: false)
+        defer { source.suspend() }
+        #expect(source.snapshot.rows.allSatisfy { $0.changes.isEmpty })
+        for _ in 0..<100 where source.snapshot.rows.last?.changes.isEmpty != false {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(source.snapshot.rows.last?.changes.count == 6)
+        #expect(source.snapshot.nearbyMessage(at: 0) == nil)
+        let saved = source.snapshot.rows.last
+        source.refresh()
+        #expect(source.snapshot.rows.last == saved)
+    }
+
     @Test func publishedTranscriptDoesNotKeepTheEntireLoadedHistory() {
         let model = DockModel(initialSessionID: "bounded-snapshot", loadArchives: false)
         model.messages = (0..<5_000).map { ChatMessage(role: .hermes, text: "Reply \($0)") }
@@ -227,7 +255,16 @@ struct ConversationTranscriptSourceTests {
         let record = BotActivityRecord(
             id: "bot-dispatch:open-tool", originSessionID: "stored-open",
             botID: "bot", botName: "Bot", summary: "Selected-session work", state: .working)
-        model.botActivityBySessionID = ["stored-open": [record]]
+        model.messages = [
+            ChatMessage(
+                role: .hermes, text: "Work started",
+                activity: [
+                    ActiveToolCall(
+                        id: "open-tool", name: "message_agent", input: "", context: "", startedAt: .now,
+                        isComplete: true)
+                ])
+        ]
+        model.restoreBotActivityArchive(["stored-open": [record]])
         model.botLiveSteps = [record.id: "Selected step", "background-record": "Other step"]
         let source = ConversationTranscriptSource(
             model: model, bots: BotModeModel(),
@@ -239,11 +276,10 @@ struct ConversationTranscriptSourceTests {
             for index in 0..<8 {
                 let id = "background-\(index)"
                 let recordID = "bot-dispatch:\(id)"
-                model.botActivityBySessionID[id] = [
+                model.appendBotActivityRecord(
                     BotActivityRecord(
                         id: recordID, originSessionID: id,
-                        botID: "bot", botName: "Bot", summary: "Background batch \(batch)", state: .working)
-                ]
+                        botID: "bot", botName: "Bot", summary: "Background batch \(batch)", state: .working))
                 model.botLiveSteps[recordID] = "Background step \(batch)"
             }
             model.botActivityRevision &+= 1
@@ -255,7 +291,9 @@ struct ConversationTranscriptSourceTests {
         try await Task.sleep(for: .milliseconds(20))
         #expect(source.publicationCount == 1)
         #expect(source.snapshot.context.botSteps[record.id] == "Updated selected step")
-        model.botActivityBySessionID["stored-open"]?[0].state = .completed
+        var completed = record
+        completed.state = .completed
+        model.replaceBotActivityRecord(completed, at: try #require(model.botActivityIndex.location(for: record.id)))
         try await Task.sleep(for: .milliseconds(20))
         #expect(source.snapshot.context.workingBots.isEmpty)
         #expect(source.snapshot.context.dispatches["open-tool"]?.state == .completed)

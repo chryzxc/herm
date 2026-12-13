@@ -117,6 +117,33 @@ struct MessagePinTests {
         #expect(store.pins(profile: "work", sessionID: "a").isEmpty)
     }
 
+    @Test func coldPinReadSharesUpdatesWithAnotherViewOfTheSameStore() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("pins-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let first = MessagePinRecord(rowID: 1, uid: "first", role: "assistant")
+        let next = MessagePinRecord(rowID: 2, uid: "next", role: "assistant")
+        try JSONEncoder().encode(["default|chat": [first]]).write(to: url)
+        let reader = MessagePinStore(fileURL: url)
+        async let a: Void = reader.prepare()
+        async let b: Void = reader.prepare()
+        _ = await (a, b)
+        #expect(reader.pins(profile: nil, sessionID: "chat") == [first])
+        MessagePinStore(fileURL: url).save([next], profile: nil, sessionID: "chat")
+        #expect(reader.pins(profile: nil, sessionID: "chat") == [next])
+        #expect(reader.bookmarkedSessions()[.init(profileID: "default", resourceID: "chat")] == [next])
+    }
+
+    @Test func pinLookupUsesStableUIDWhenTheStoredRowMoves() async throws {
+        let model = try await loaded(MessagePinRPCClient())
+        let reply = try #require(model.messages.last)
+        model.messagePinStore.save(
+            [.init(rowID: -1, uid: "reply", role: "assistant")], profile: model.sessionProfileID, sessionID: "chat")
+        await model.refreshMessagePins()
+        let pin = try #require(model.pinnedMessages.first)
+        #expect(pin.preview == reply.text)
+        #expect(await model.messageID(forPin: pin) == reply.id)
+    }
+
     @Test func sidebarBookmarksListReferencesByProfileAndConversation() {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("pins-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

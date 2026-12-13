@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 enum RepositoryFileStatus: String, Equatable {
@@ -57,6 +58,11 @@ struct RepositoryDiff: Equatable, Sendable {
 struct RepositoryChangeRevision: Equatable {
     let fingerprint: String
     let fileIdentities: [String: String]
+}
+
+struct RepositoryWatchRevision {
+    let changes: RepositoryChangeSnapshot
+    let revision: RepositoryChangeRevision
 }
 
 enum RepositorySourceControlAction {
@@ -995,13 +1001,27 @@ enum RepositoryService {
         await changeRevision(path: path, changes: changes)?.fingerprint
     }
 
-    static func changeRevision(path: String, changes: RepositoryChangeSnapshot) async -> RepositoryChangeRevision? {
+    static func changeRevision(
+        path: String, changes: RepositoryChangeSnapshot, previous: RepositoryWatchRevision? = nil,
+        changedPaths: Set<String>? = nil
+    ) async -> RepositoryChangeRevision? {
         guard changes.error == nil else { return nil }
         var identities: [String: String] = [:]
         if !changes.files.isEmpty, let root = await topLevel(path: path) {
             let files = changes.files.filter { isSafeRelativePath($0.path) }
             let staged = files.filter(\.isStaged)
-            let working = files.filter { !$0.isStaged && $0.status != .deleted }
+            let priorFiles = reusableWatchFiles(previous, changes: changes, changedPaths: changedPaths)
+            var working: [RepositoryFileChange] = []
+            for file in files where !file.isStaged && file.status != .deleted {
+                guard !Task.isCancelled else { return nil }
+                if priorFiles[file.id] == file, let identity = previous?.revision.fileIdentities[file.id],
+                    isOrdinaryWatchFile(root.appendingPathComponent(file.path))
+                {
+                    identities[file.id] = identity
+                } else {
+                    working.append(file)
+                }
+            }
             for offset in stride(from: 0, to: staged.count, by: 128) {
                 guard !Task.isCancelled else { return nil }
                 let batch = staged[offset..<min(offset + 128, staged.count)]
@@ -1027,6 +1047,31 @@ enum RepositoryService {
             fingerprint: fingerprint(
                 repositoryID: changes.repositoryID, headRevision: changes.headRevision, identities: parts),
             fileIdentities: identities)
+    }
+
+    private static func reusableWatchFiles(
+        _ previous: RepositoryWatchRevision?, changes: RepositoryChangeSnapshot, changedPaths: Set<String>?
+    ) -> [String: RepositoryFileChange] {
+        guard let previous, let changedPaths, previous.changes.repositoryID == changes.repositoryID,
+            previous.changes.headRevision == changes.headRevision, previous.changes.branch == changes.branch,
+            !changedPaths.contains(where: { path in
+                let name = path.split(separator: "/").last
+                return name == ".gitignore" || name == ".gitattributes" || name == ".git"
+            })
+        else { return [:] }
+        return Dictionary(
+            previous.changes.files.lazy.filter { file in
+                !changedPaths.contains(file.path) && !(file.renameSource.map(changedPaths.contains) ?? false)
+            }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private static func isOrdinaryWatchFile(_ url: URL) -> Bool {
+        url.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return false }
+            var info = stat()
+            // A write through another link may be outside this watcher.
+            return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1
+        }
     }
 
     private static func stagedBlobIdentities(_ output: String) -> [String: String] {

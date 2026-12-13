@@ -101,18 +101,28 @@ struct PullRequestCenterAPI: Sendable, PullRequestMutationExecuting {
     }
 
     func detail(_ record: PullRequestRecord) async -> PullRequestRecord? {
+        try? await detail(repository: record.repository, number: record.number, localPath: record.localPath)
+    }
+
+    func detail(_ reference: GitHubItemReference, localPath: String) async throws -> PullRequestRecord {
+        try await detail(repository: reference.repository, number: reference.number, localPath: localPath)
+    }
+
+    private func detail(repository: GitHubRepositoryReference, number: Int, localPath: String) async throws
+        -> PullRequestRecord
+    {
         guard
             // `full+json` adds `body_html`; private attachments only load through the signed URLs it renders.
-            var payload = try? await client.request(
-                record.repository.apiRepositoryPath + "/pulls/\(record.number)",
+            var payload = try await client.request(
+                repository.apiRepositoryPath + "/pulls/\(number)",
                 accept: "application/vnd.github.full+json") as? [String: Any]
-        else { return nil }
+        else { throw GitHubRequestError.malformed }
         var warning: [String] = []
         if let sha = (payload["head"] as? [String: Any])?["sha"] as? String {
             async let runsLookup = try? client.pages(
-                record.repository.apiRepositoryPath + "/commits/\(sha)/check-runs",
+                repository.apiRepositoryPath + "/commits/\(sha)/check-runs",
                 query: ["filter": "latest"], key: "check_runs")
-            async let statusLookup = try? client.pages(record.repository.apiRepositoryPath + "/commits/\(sha)/statuses")
+            async let statusLookup = try? client.pages(repository.apiRepositoryPath + "/commits/\(sha)/statuses")
             let (runs, statuses) = await (runsLookup, statusLookup)
             var checks: [[String: Any]] = []
             var runIDs = Set<String>()
@@ -147,35 +157,35 @@ struct PullRequestCenterAPI: Sendable, PullRequestMutationExecuting {
                 warning.append("Some check sources are unavailable or incomplete.")
             }
         }
-        if let reviews = try? await client.pages(
-            record.repository.apiRepositoryPath + "/pulls/\(record.number)/reviews")
-        {
+        if let reviews = try? await client.pages(repository.apiRepositoryPath + "/pulls/\(number)/reviews") {
             payload["reviews"] = reviews.rows
             payload["reviews_available"] = !reviews.coverage.partial
             if reviews.coverage.partial { warning.append("Review history is incomplete.") }
         } else {
             warning.append("Reviews are unavailable.")
         }
-        var result = parse(payload, repository: record.repository, localPath: record.localPath)
-        if let nodeID = result?.nodeID,
+        guard var result = parse(payload, repository: repository, localPath: localPath) else {
+            throw GitHubRequestError.malformed
+        }
+        if let nodeID = result.nodeID,
             let data = try? await client.graphQL(
                 "query($id:ID!){node(id:$id){... on PullRequest{headRefOid baseRefOid state mergedAt updatedAt mergeable mergeStateStatus reviewDecision viewerCanUpdate}}}",
                 variables: ["id": nodeID]),
-            let node = data["node"] as? [String: Any], node["headRefOid"] as? String == result?.headRevision
+            let node = data["node"] as? [String: Any], node["headRefOid"] as? String == result.headRevision
         {
             if let mergedAt = date(node["mergedAt"]), node["state"] as? String == "MERGED" {
-                result?.mergedAt = mergedAt
-                result?.state = "closed"
-                result?.isDraft = false
-                if let updatedAt = date(node["updatedAt"]) { result?.updatedAt = updatedAt }
+                result.mergedAt = mergedAt
+                result.state = "closed"
+                result.isDraft = false
+                if let updatedAt = date(node["updatedAt"]) { result.updatedAt = updatedAt }
             }
-            result?.mergeState = node["mergeStateStatus"] as? String
-            result?.reviewDecision = node["reviewDecision"] as? String
-            result?.viewerCanUpdate = node["viewerCanUpdate"] as? Bool
-            result?.mergeability =
+            result.mergeState = node["mergeStateStatus"] as? String
+            result.reviewDecision = node["reviewDecision"] as? String
+            result.viewerCanUpdate = node["viewerCanUpdate"] as? Bool
+            result.mergeability =
                 GitHubMergeability(rawValue: (node["mergeable"] as? String ?? "UNKNOWN").lowercased()) ?? .unknown
         }
-        result?.detailWarning = warning.isEmpty ? nil : warning.joined(separator: " ")
+        result.detailWarning = warning.isEmpty ? nil : warning.joined(separator: " ")
         return result
     }
 

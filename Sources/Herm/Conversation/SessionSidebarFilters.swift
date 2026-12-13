@@ -109,8 +109,8 @@ struct SessionSidebarFilterInventory {
         return sessions.filter { session in
             let owner = session.profileID ?? scopedProfile
             let key = ProfileScopedID(profileID: owner, resourceID: session.id)
-            guard scope.showsAllProfiles || owner == profile,
-                section == .needsYou ? (!session.isHidden && !session.isKanbanWorkerSession) : scope.includes(session),
+            guard session.appearsInSessionList, scope.showsAllProfiles || owner == profile,
+                section == .needsYou ? !session.isHidden : scope.includes(session),
                 matches(session, section: section), seen.insert(key).inserted
             else { return false }
             return query.isEmpty

@@ -31,6 +31,18 @@ struct BrowserNavigationTests {
         #expect(updates == [50, 1])
         #expect(console.lines.last == "Hidden error")
     }
+
+    @MainActor @Test func consoleBatchesRetainOnlyTheLatestBoundedErrors() {
+        let console = BrowserConsoleBuffer()
+        console.appendBatch((0..<300).map { "Error \($0)" })
+        console.appendBatch(["Newest", String(repeating: "x", count: 2_500)])
+        #expect(console.lines.count == 50)
+        #expect(console.lines.first == "Error 252")
+        #expect(console.lines.dropLast().last == "Newest")
+        #expect(console.lines.last?.count == 2_000)
+        #expect(console.count == 0)
+    }
+
     @Test func addressEntryRecognizesLocalServersAndPreservesDestinations() {
         for address in [
             "localhost:5173/preview", "127.0.0.1:8080", "[::1]:3000/path", "demo.localhost:4000",

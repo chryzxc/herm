@@ -57,7 +57,11 @@ enum SessionDashboardProjection {
         case .ready(let rows), .stale(let rows, _): scanned = rows
         default: scanned = []
         }
-        let workerIDs = Set((saved + scanned).lazy.filter(\.isKanbanWorkerSession).map { aliases[$0.id] ?? $0.id })
+        let internalSessions = Set(
+            (saved + scanned).lazy.filter { !$0.appearsInSessionList }.map {
+                ProfileScopedID(
+                    profileID: $0.profileID ?? inputs.profileScopeID ?? "default", resourceID: aliases[$0.id] ?? $0.id)
+            })
         let savedIDs = Set(saved.map(\.id))
         let known = saved.filter { session in
             guard let storedID = aliases[session.id], storedID != session.id else { return true }
@@ -73,7 +77,10 @@ enum SessionDashboardProjection {
 
         let knownIDs = Set(known.map(\.id))
         let active = inputs.activeSessions.filter {
-            !knownIDs.contains(aliases[$0.id] ?? $0.id) && !workerIDs.contains($0.storedSessionID ?? $0.id)
+            let profile = $0.profileID ?? inputs.profileScopeID ?? "default"
+            let storedID = $0.storedSessionID ?? aliases[$0.id] ?? $0.id
+            return $0.appearsInSessionList && !knownIDs.contains(aliases[$0.id] ?? $0.id)
+                && !internalSessions.contains(.init(profileID: profile, resourceID: storedID))
         }.map {
             summary in
             HermesSession(
@@ -82,8 +89,13 @@ enum SessionDashboardProjection {
                 updatedAt: summary.updatedAt, messageCount: 0, source: HermesFeatureIDs.sessionSource,
                 isWorking: SessionLifecyclePresentation.status(for: summary) == .active)
         }
-        // A live runtime summary can alias a worker transcript without carrying its source.
-        return (known + active).filter { !workerIDs.contains($0.id) }
+        // A runtime alias can omit the source of its saved execution transcript.
+        return (known + active).filter {
+            $0.appearsInSessionList
+                && !internalSessions.contains(
+                    .init(
+                        profileID: $0.profileID ?? inputs.profileScopeID ?? "default", resourceID: $0.id))
+        }
     }
 
     static func rows(
@@ -92,7 +104,8 @@ enum SessionDashboardProjection {
     ) -> [SessionDashboardRow] {
         var seen = Set<ProfileScopedID>()
         let rows = sessions.compactMap { session -> SessionDashboardRow? in
-            guard seen.insert(session.scopedID).inserted, !session.isHidden else { return nil }
+            guard session.appearsInSessionList, !session.isHidden, seen.insert(session.scopedID).inserted
+            else { return nil }
             return SessionDashboardRow(
                 session: session, status: statuses[session.id] ?? .none, project: projects[session.id])
         }.sorted {
@@ -150,12 +163,15 @@ struct SessionDashboardBoard: Equatable, Sendable {
         for session in sessions where statuses[session.id] == nil {
             let summary = activeByID[session.id]
             let owner = session.profileID ?? inputs.profileScopeID
-            statuses[session.id] = SidebarSessionStatusResolver.resolve(
-                session: session, summary: summary, activeSessionID: activeID,
-                activeStatus: inputs.activeStatus,
-                attention: snapshot.attentionDots[session.id] ?? summary.flatMap { snapshot.attentionDots[$0.id] },
-                seenAt: inputs.seenAtByKey[SidebarSessionSeenStore.key(profileID: owner, sessionID: session.id)],
-                isProfileBaselined: inputs.baselinedProfiles.contains(owner ?? ""))
+            let prompt = inputs.pendingPrompts[ProfileScopedID(profileID: owner ?? "default", resourceID: session.id)]
+            statuses[session.id] =
+                prompt
+                ?? SidebarSessionStatusResolver.resolve(
+                    session: session, summary: summary, activeSessionID: activeID,
+                    activeStatus: inputs.activeStatus,
+                    attention: snapshot.attentionDots[session.id] ?? summary.flatMap { snapshot.attentionDots[$0.id] },
+                    seenAt: inputs.seenAtByKey[SidebarSessionSeenStore.key(profileID: owner, sessionID: session.id)],
+                    isProfileBaselined: inputs.baselinedProfiles.contains(owner ?? ""))
         }
         var projects = snapshot.projectNameBySessionID
         for (alias, id) in aliases where projects[id] == nil { projects[id] = projects[alias] }

@@ -97,6 +97,18 @@ struct SessionPlansTests {
         #expect(plans[0].total == nil)
     }
 
+    @Test func incrementalMentionsSurviveDuplicateRowsAndReplaceEditedText() {
+        var index = SessionPlans.Mentions()
+        let filenames: Set<String> = ["café.md", "other.md"]
+        let original = "See cafe\u{301}.md"
+        let alternative = "Open café.md"
+        #expect(index.update(filenames: filenames, newTexts: [original, original, alternative]) == ["café.md"])
+        #expect(index.update(filenames: filenames, newTexts: [alternative, "See other.md"]) == filenames)
+        #expect(index.update(filenames: filenames, newTexts: ["See other.md", "old new.md reference"]) == ["other.md"])
+        #expect(index.update(filenames: ["other.md", "new.md"], newTexts: nil) == ["other.md", "new.md"])
+        #expect(index.update(filenames: filenames, newTexts: []) == [])
+    }
+
     @Test func repeatedPollsFindNewFilesAndRefreshEditedOrRemovedPlans() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let directory = root.appendingPathComponent(".hermes/plans")
@@ -143,6 +155,35 @@ struct SessionPlansTests {
         try FileManager.default.removeItem(at: file)
         try FileManager.default.createSymbolicLink(at: file, withDestinationURL: outside)
         #expect(loader.load(workspace: root.path, newTexts: nil, linked: [], tasks: []).isEmpty)
+    }
+
+    @Test func anIndependentPreviewCompletesWhileAnotherFileIsParsing() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appendingPathComponent("first.md")
+        let second = directory.appendingPathComponent("second.md")
+        try "## Working plan\n- [ ] Prepare".write(to: first, atomically: true, encoding: .utf8)
+        try "# Small plan\n- [x] Verify".write(to: second, atomically: true, encoding: .utf8)
+        let cache = PlanFileCache()
+        #expect(cache.preview(at: second, markdown: true, after: nil)?.map?.title == "Small plan")
+        let (started, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let finish = DispatchSemaphore(value: 0)
+        let parsing = Task.detached {
+            defer { signal.finish() }
+            return cache.plan(at: first, maxBytes: PlanFileCache.maximumPlanBytes, linked: true) { _ in
+                signal.yield()
+                #expect(finish.wait(timeout: .now() + .seconds(3)) == .success)
+                return "Plan"
+            }
+        }
+        var iterator = started.makeAsyncIterator()
+        let parsingStarted: Void? = await iterator.next()
+        try #require(parsingStarted != nil)
+        let preview = await Task.detached { cache.preview(at: second, markdown: true, after: nil) }.value
+        finish.signal()
+        #expect(preview?.map?.title == "Small plan")
+        #expect(await parsing.value != nil)
     }
 
     @Test func previewAndRailRefreshTheSameAtomicReplacement() throws {

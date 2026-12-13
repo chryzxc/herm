@@ -49,6 +49,33 @@ struct CodeExplorerTests {
         #expect(cache.buildCount == 4)
     }
 
+    @Test func openingLargeExplorerBranchesPreservesOrderAndSearchCancellation() async {
+        let root = ProjectFileEntry(path: "Source", depth: 0, isDirectory: true)
+        let paths = (0..<180).map { "Source/folder\($0)" }
+        let entries =
+            [root]
+            + paths.flatMap { path in
+                [ProjectFileEntry(path: path, depth: 1, isDirectory: true)]
+                    + (0..<100).map {
+                        ProjectFileEntry(path: "\(path)/feature\($0).swift", depth: 2, isDirectory: false)
+                    }
+            }
+        let index = ExplorerTreeIndex(entries)
+        let tree = ExplorerVisibleTree()
+        let expanded = Set(["Source", paths[18], paths[40]])
+        let visible = tree.resolve(index: index, expanded: expanded, query: "")
+        let openFolders = [paths[18] + "/", paths[40] + "/"]
+        let expected = entries.filter { entry in
+            entry.isDirectory || openFolders.contains { entry.path.hasPrefix($0) }
+        }
+        #expect(visible.entries == expected)
+        #expect(visible.fileCount == 200)
+        let task = Task { await ExplorerVisibleTree.search(index: index, query: "feature99") }
+        task.cancel()
+        #expect(await task.value == nil)
+        #expect(await ExplorerVisibleTree.search(index: index, query: "feature99")?.fileCount == 180)
+    }
+
     @Test func treeListsFoldersBeforeFilesAtEveryLevel() {
         let entries = [
             ProjectFileEntry(path: "README.md", depth: 0, isDirectory: false),

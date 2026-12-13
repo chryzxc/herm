@@ -152,10 +152,30 @@ struct BrowserAnnotation: Decodable {
         (() => {
           const h = window.webkit?.messageHandlers?.hermConsole; if (!h) return;
           const str = (a) => a instanceof Error ? (a.stack || String(a)) : typeof a === 'object' ? (() => { try { return JSON.stringify(a) } catch { return String(a) } })() : String(a);
-          const send = (args) => { try { h.postMessage(args.map(str).join(' ').slice(0, 2000)) } catch {} };
+          const pending = new Array(50);
+          let next = 0, count = 0, timer = null;
+          const flush = () => {
+            clearTimeout(timer);
+            timer = null;
+            if (!count) return;
+            const first = (next + pending.length - count) % pending.length;
+            const batch = Array.from({length: count}, (_, i) => pending[(first + i) % pending.length]);
+            count = 0;
+            pending.fill(undefined);
+            try { h.postMessage(batch) } catch {}
+          };
+          const send = (args) => {
+            try {
+              pending[next] = args.map(str).join(' ').slice(0, 2000);
+              next = (next + 1) % pending.length;
+              count = Math.min(count + 1, pending.length);
+              if (timer === null) timer = setTimeout(flush, 50);
+            } catch {}
+          };
           const error = console.error; console.error = function (...a) { send(a); return error.apply(this, a) };
           addEventListener('error', (e) => send([e.error || e.message]));
           addEventListener('unhandledrejection', (e) => send(['Unhandled rejection:', e.reason]));
+          addEventListener('pagehide', flush);
         })();
         """
 
@@ -850,12 +870,16 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
     }
 
     func received(_ message: WKScriptMessage) {
-        guard let body = message.body as? String else { return }
         if message.name == "hermConsole" {
-            console.append(body)
+            if let batch = message.body as? [String] {
+                console.appendBatch(batch)
+            } else if let line = message.body as? String {
+                console.append(line)
+            }
             return
         }
-        guard message.name == "hermAnnotate", message.frameInfo.isMainFrame else { return }
+        guard message.name == "hermAnnotate", message.frameInfo.isMainFrame, let body = message.body as? String
+        else { return }
         switch BrowserPageMessage(json: body) {
         case .modeOff:
             annotating = false

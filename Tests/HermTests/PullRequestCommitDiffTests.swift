@@ -89,7 +89,8 @@ struct PullRequestCommitDiffTests {
                 ["number": 1, "title": "Fixture"], repository: repository, localPath: ""))
         let commit = PullRequestCommit(
             id: sha, message: "Fix timeout", author: "author", authorAvatarURL: nil, committedAt: nil, webURL: nil)
-        let item = try #require(record.activityItems(comments: [], commits: [commit], events: []).first)
+        let item = try #require(
+            PullRequestActivityInput(record: record, comments: [], commits: [commit], events: []).items().first)
         #expect(item.commitSHA == sha)
         #expect(item.summary == commit.message)
         let files = try #require(

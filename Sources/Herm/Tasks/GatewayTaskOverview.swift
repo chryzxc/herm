@@ -35,6 +35,7 @@ struct GatewayTaskOverview: View {
     var inspector: ((Row, KanbanTaskSummary, @escaping () -> Void) -> AnyView)? = nil
     @Environment(\.dockHostVisible) private var hostVisible
     @State private var projections: [ObjectIdentifier: Projection] = [:]
+    @State private var inventory = TaskWorkspaceProjectionCache<[InventoryInput], Inventory>()
     @State private var scope: GatewayTaskScope = .all
     @State private var selectedRow: Row?
     @State private var newTask: NewTask?
@@ -94,6 +95,23 @@ struct GatewayTaskOverview: View {
         let state: ProjectionRefreshState?
     }
 
+    private struct InventoryInput: Equatable {
+        let control: ObjectIdentifier
+        let gateway: GatewayPagePicker.Option
+        let binding: UInt64
+        let tasks: [KanbanTaskSummary]
+        let projects: [ProjectSummary]
+        let roster: ObjectIdentifier?
+        let bots: [BotSummary]
+        let avatars: [String: Data]
+    }
+
+    private struct Inventory {
+        let rows: [String: Row]
+        let snapshot: TaskWorkspaceSnapshot
+        let groups: [GatewayTaskSidebar.Group]
+    }
+
     var body: some View {
         let owners = sources.map { source in
             let key = ObjectIdentifier(source.control)
@@ -103,20 +121,37 @@ struct GatewayTaskOverview: View {
                 ?? Projection(binding: binding, tasks: [], projects: source.control.projects, state: nil)
             return (source, projection)
         }
-        let rows = owners.flatMap { source, projection in
-            let roster = rosterSources.first { $0.id == source.id }?.bots
-            let lookup = KanbanBoardPresentation.makeSnapshot(tasks: [], bots: roster?.bots ?? [])
-            return projection.tasks.map { task in
-                var row = Row(source: source, task: task)
-                row.roster = roster
-                row.bot = lookup.bot(for: task.assignee)
-                if let bot = row.bot { row.avatarImage = roster?.avatarImages[bot.id] }
-                return row
-            }
+        let rosters = owners.map { source, _ in rosterSources.first { $0.id == source.id }?.bots }
+        let inputs = zip(owners, rosters).map { owner, roster in
+            let (source, projection) = owner
+            return InventoryInput(
+                control: ObjectIdentifier(source.control), gateway: source.option, binding: projection.binding,
+                tasks: projection.tasks, projects: projection.projects, roster: roster.map(ObjectIdentifier.init),
+                bots: roster?.bots ?? [], avatars: roster?.avatarImages ?? [:])
         }
-        let byID = Dictionary(rows.map { ($0.scopedID, $0) }, uniquingKeysWith: { first, _ in first })
-        let snapshot = TaskWorkspacePresentation.make(
-            tasks: byID.values.map { $0.original.forCombinedBoard(id: $0.scopedID) }, projects: [], scope: .all)
+        let current = inventory.resolve(inputs) { inputs in
+            let rows = inputs.indices.flatMap { index in
+                let input = inputs[index]
+                let source = owners[index].0
+                let lookup = KanbanBoardPresentation.makeSnapshot(tasks: [], bots: input.bots)
+                return input.tasks.map { task in
+                    var row = Row(source: source, task: task)
+                    row.roster = rosters[index]
+                    row.bot = lookup.bot(for: task.assignee)
+                    if let bot = row.bot { row.avatarImage = input.avatars[bot.id] }
+                    return row
+                }
+            }
+            let byID = Dictionary(rows.map { ($0.scopedID, $0) }, uniquingKeysWith: { first, _ in first })
+            let snapshot = TaskWorkspacePresentation.make(
+                tasks: byID.values.map { $0.original.forCombinedBoard(id: $0.scopedID) }, projects: [], scope: .all)
+            let groups = owners.map { source, projection in
+                GatewayTaskSidebar.Group(source: source, tasks: projection.tasks, projects: projection.projects)
+            }
+            return Inventory(rows: byID, snapshot: snapshot, groups: groups)
+        }
+        let byID = current.rows
+        let snapshot = current.snapshot
         let scopedOwners = owners.filter { source, _ in
             guard let gatewayID = scope.gatewayID else { return true }
             return source.id == gatewayID
@@ -126,9 +161,7 @@ struct GatewayTaskOverview: View {
             return state.error != nil || (state.lastSuccess == nil && !state.isRefreshing)
         }.map { $0.0.name }
         let pending = scopedOwners.contains { $0.1.state == nil || $0.1.state?.isRefreshing == true }
-        let groups = owners.map { source, projection in
-            GatewayTaskSidebar.Group(source: source, tasks: projection.tasks, projects: projection.projects)
-        }
+        let groups = current.groups
         let attention = snapshot.sections.filter { $0.lane == .blocked || $0.lane == .review }.map { section in
             TaskStatusSection(
                 lane: section.lane,

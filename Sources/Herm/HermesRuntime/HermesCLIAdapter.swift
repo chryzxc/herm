@@ -109,9 +109,11 @@ final class HermesCLIAdapter {
     }
 
     /// The workspace and session Activity share one indexed read of the archive.
-    func sessionKanbanInventory(background: Bool) async throws -> SessionKanbanInventory {
+    func sessionKanbanInventory(background: Bool, maximumAge: TimeInterval? = nil) async throws
+        -> SessionKanbanInventory
+    {
         if background, let read = sessionKanbanRead,
-            Date().timeIntervalSince(read.startedAt) < backgroundBoardReadReuse
+            Date().timeIntervalSince(read.startedAt) < (maximumAge ?? backgroundBoardReadReuse)
         {
             return try await read.task.value
         }
@@ -180,20 +182,25 @@ final class HermesCLIAdapter {
         -> [KanbanBoardRows]
     {
         try await withThrowingTaskGroup(of: KanbanBoardRows.self, returning: [KanbanBoardRows].self) { group in
-            for (index, boardSlug) in slugs.enumerated() {
+            var remaining = slugs.enumerated().makeIterator()
+            func schedule(_ entry: (offset: Int, element: String)) {
                 group.addTask {
                     try await self.fetchKanbanBoardRows(
-                        index: index, boardSlug: boardSlug, includeArchived: includeArchived,
+                        index: entry.offset, boardSlug: entry.element, includeArchived: includeArchived,
                         background: background)
                 }
+            }
+            for _ in 0..<4 {
+                if let entry = remaining.next() { schedule(entry) }
             }
             var results: [KanbanBoardRows] = []
             for try await result in group {
                 results.append(result)
+                try Task.checkCancellation()
+                if let entry = remaining.next() { schedule(entry) }
             }
             return results.sorted { $0.index < $1.index }
         }
-
     }
 
     private func invalidateKanbanReads() {

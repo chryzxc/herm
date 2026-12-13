@@ -135,6 +135,60 @@ struct SessionUnreadRepliesTests {
         #expect(client.paths.count == 2)
     }
 
+    @Test func deepUnreadHistoryPublishesTheCountAndContinuesFindingOlderFailures() async throws {
+        let client = Client()
+        client.rows = (1...4_500).map { row($0, role: "assistant", text: "Reply", timestamp: Double($0)) }
+        client.rows[4_498] = row(4_499, role: "user", text: "Latest question", timestamp: 4_499)
+        client.rows[2_989] = row(2_990, role: "system", text: "Failed turn", timestamp: 2_990)
+        client.rows[2_989]["display_kind"] = "failed_turn"
+        var now = Date(timeIntervalSince1970: 5_000)
+        let replies = SessionUnreadReplies(client: client, now: { now })
+        let seen = Date(timeIntervalSince1970: 10)
+        let first = try await replies.project(session: session(), profileID: "worker", after: seen)
+        #expect(first.count == 1 && first.firstRowID == 4_500 && !first.hasUnseenFailedTurn)
+        #expect(client.paths.count == 1)
+        for _ in 0..<3 {
+            now = now.addingTimeInterval(15)
+            _ = try await replies.project(session: session(), profileID: "worker", after: seen)
+        }
+        let completed = try await replies.project(session: session(), profileID: "worker", after: seen)
+        #expect(completed.count == 1 && completed.firstRowID == 4_500 && completed.hasUnseenFailedTurn)
+        #expect(client.paths.count == 7)
+        #expect(client.paths.allSatisfy { $0.contains("inline_images=false") })
+    }
+
+    @Test func imageOnlyUnreadRowsCountWithAndWithoutCompactImageProjection() async throws {
+        let client = Client()
+        client.rows = [
+            row(1, role: "user", text: "Question", timestamp: 101),
+            row(2, role: "assistant", text: "[image]", timestamp: 102),
+            [
+                "id": 3, "role": "assistant", "timestamp": 103,
+                "content": [["type": "image_url", "image_url": ["url": "data:image/png;base64,AA=="]]],
+            ],
+        ]
+        let result = try await SessionUnreadReplies(client: client).project(
+            session: session(), profileID: "worker", after: Date(timeIntervalSince1970: 100))
+        #expect(result.count == 2 && result.firstRowID == 2)
+        #expect(client.paths.count == 1 && client.paths[0].contains("inline_images=false"))
+    }
+
+    @Test func repeatedUnprovenUnreadBoundaryBacksOffUntilMetadataChanges() async {
+        let client = Client()
+        client.rows = (1...4_001).map { row($0, role: "assistant", text: "Reply", timestamp: Double($0)) }
+        let replies = SessionUnreadReplies(client: client)
+        for _ in 0..<2 {
+            await #expect(throws: (any Error).self) {
+                try await replies.count(session: session(updatedAt: 5_000), profileID: "worker", after: .distantPast)
+            }
+        }
+        #expect(client.paths.count == 8)
+        client.rows[3_999] = row(4_000, role: "user", text: "New prompt", timestamp: 4_000)
+        let next = try? await replies.count(
+            session: session(updatedAt: 5_001), profileID: "worker", after: .distantPast)
+        #expect(next == 1 && client.paths.count == 9)
+    }
+
     @Test func activityWithoutAnAIReplyHasNoUnreadMessages() async throws {
         let client = Client()
         client.rows = [

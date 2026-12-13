@@ -64,20 +64,29 @@ struct RichGeneratedArtifact: Equatable, Sendable {
 }
 
 enum RichArtifactIndex {
-    private static func earlier(_ previous: ArtifactRecord, than record: ArtifactRecord) -> Bool {
-        guard previous.scopedSessionID == record.scopedSessionID, previous.id != record.id else { return false }
-        if previous.timestamp != record.timestamp { return previous.timestamp < record.timestamp }
-        guard let old = previous.generated?.reference.rowID, let new = record.generated?.reference.rowID else {
+    fileprivate struct IndexedRecord {
+        let value: ArtifactRecord
+        let id: String
+    }
+    private static func earlier(_ previous: IndexedRecord, than record: IndexedRecord) -> Bool {
+        guard previous.value.scopedSessionID == record.value.scopedSessionID, previous.id != record.id else {
+            return false
+        }
+        if previous.value.timestamp != record.value.timestamp {
+            return previous.value.timestamp < record.value.timestamp
+        }
+        guard let old = previous.value.generated?.reference.rowID, let new = record.value.generated?.reference.rowID
+        else {
             return false
         }
         return old < new
     }
     private static func parent(
-        of record: ArtifactRecord, lookup: [String: ArtifactRecord], aliases: [String: ArtifactRecord]
-    ) -> ArtifactRecord? {
-        guard let reference = record.generated?.surface.revisionOf,
+        of record: IndexedRecord, lookup: [String: IndexedRecord], aliases: [String: IndexedRecord]
+    ) -> IndexedRecord? {
+        guard let reference = record.value.generated?.surface.revisionOf,
             let previous = lookup[reference.id] ?? aliases[reference.presentationKey],
-            previous.generated?.reference.matches(reference) == true, earlier(previous, than: record)
+            previous.value.generated?.reference.matches(reference) == true, earlier(previous, than: record)
         else { return nil }
         return previous
     }
@@ -90,12 +99,15 @@ enum RichArtifactIndex {
 
         init(_ records: [ArtifactRecord]) {
             self.records = records
-            let lookup = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let entries = records.map { IndexedRecord(value: $0, id: $0.id) }
+            let lookup = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let aliases = Dictionary(
-                records.compactMap { value in value.generated.map { ($0.reference.presentationKey, value) } },
+                entries.compactMap { entry in
+                    entry.value.generated.map { ($0.reference.presentationKey, entry) }
+                },
                 uniquingKeysWith: { first, _ in first })
             var roots: [String: String] = [:]
-            for record in records {
+            for record in entries {
                 var current = record
                 var path: [String] = []
                 var seen = Set<String>()
@@ -107,12 +119,12 @@ enum RichArtifactIndex {
                 let root = roots[current.id] ?? current.id
                 for id in path { roots[id] = root }
             }
-            let groups = Dictionary(grouping: records) { roots[$0.id] ?? $0.id }
+            let groups = Dictionary(grouping: entries) { roots[$0.id] ?? $0.id }
                 .mapValues { $0.sorted { earlier($1, than: $0) } }
             let ids = Set(groups.values.compactMap { $0.first?.id })
             self.roots = roots
-            self.groups = groups
-            latest = records.filter { ids.contains($0.id) }
+            self.groups = groups.mapValues { $0.map(\.value) }
+            latest = entries.compactMap { ids.contains($0.id) ? $0.value : nil }
         }
 
         func versions(of record: ArtifactRecord) -> [ArtifactRecord] {
