@@ -83,4 +83,27 @@ struct GroupRoomTranscriptTests {
             )
         }
     }
+
+    @Test func liveRepliesReuseOtherThreadsAndOlderPagesPreserveRoomOrder() {
+        let original = (0..<1_500).map { turn in
+            event(turn + 10, .member(memberID: "member"), turn.isMultiple(of: 2) ? "main" : "side", text: "## Result")
+        }
+        let history = GroupRoomTranscript(events: original, signals: [])
+        let main = history.selection("main")
+        let side = history.selection("side")
+        let reply = event(1_510, .member(memberID: "member"), "side")
+        let appended = history.merging(events: [reply], signals: [], prepending: false)
+        #expect(appended.selection("main") === main)
+        #expect(appended.selection("side").rows == side.rows + [reply])
+        #expect(appended.latestReplySeq["side"] == reply.seq)
+
+        let notice = event(1, .notice, nil)
+        let oldPrompt = event(2, .user, "side", text: "Original title")
+        let merged = appended.merging(events: [notice, oldPrompt], signals: [], prepending: true)
+        #expect(merged.events == [notice, oldPrompt] + original + [reply])
+        #expect(merged.selection("main").rows == [notice] + main.rows)
+        #expect(merged.selection("side").rows == [notice, oldPrompt] + side.rows + [reply])
+        #expect(merged.titles["side"] == "Original title")
+        #expect(merged.lastReplies["member"] == reply)
+    }
 }

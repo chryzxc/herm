@@ -17,6 +17,43 @@ struct StatusBarLayoutTests {
         #expect(!StatusBarLayout.make(input).trailing.contains { $0.item == .taskSummary })
     }
 
+    @Test func backgroundTaskSummaryUsesTheLatestPeerCounts() async throws {
+        let domain = "StatusBarTaskSummaryTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let preferences = StatusBarPreferences(defaults: defaults)
+        preferences.isEnabled = true
+        preferences.set(.nextMeeting, on: false)
+        let status = WorkspaceStatusModel(preferences: preferences)
+        let model = DockModel()
+        let control = ControlCenterModel(capabilities: [])
+        let pullRequests = PullRequestCenterModel()
+        let edge = EdgeNotchState()
+        control.globalKanbanTasks = [
+            .init(id: "review", title: "Review", status: "review", detail: nil, priority: nil, assignee: nil),
+            .init(id: "parked", title: "Parked", status: "blocked", detail: nil, priority: nil, assignee: nil),
+        ]
+        control.taskLinks.parks = [control.globalKanbanTasks[1].taskIdentity: "dependent"]
+        control.globalKanbanIsCurrent = true
+
+        func awaitCounts(_ expected: TaskStatusCounts) async throws {
+            for _ in 0..<150 {
+                if status.layout.trailing.first(where: { $0.item == .taskSummary })?.taskSummary == expected { return }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            Issue.record("Tasks summary did not publish \(expected)")
+        }
+
+        edge.peerTaskCounts = .init(needsYou: 2)
+        status.attach(edge: edge, model: model, control: control, pullRequests: pullRequests)
+        edge.peerTaskCounts = .init(needsYou: 4, sourcesStale: true)
+        try await awaitCounts(.init(needsYou: 5, sourcesStale: true))
+        edge.peerTaskCounts = .init(needsYou: 3)
+        try await awaitCounts(.init(needsYou: 4))
+        control.globalKanbanIsCurrent = false
+        try await awaitCounts(.init(needsYou: 3))
+    }
+
     private func task(
         _ id: String, _ phase: EdgeNotchTask.Phase, failure: Bool = false, current: Bool = true
     ) -> EdgeNotchTask {

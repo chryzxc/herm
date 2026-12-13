@@ -37,8 +37,23 @@ struct WorkspaceStatusBar: View {
 
     private var isVisible: Bool { preferences.isVisible(inFloatingPanel: isFloating) }
 
-    private var resourceMonitoring: Set<GatewayResourceMonitor.Source> {
-        isVisible && hostIsVisible && preferences.isOn(.gatewayResources) ? resourceMonitor.connected : []
+    private var monitorsResources: Bool {
+        isVisible && hostIsVisible && preferences.isOn(.gatewayResources)
+    }
+
+    @ViewBuilder private var resourcePolling: some View {
+        if monitorsResources {
+            // ForEach keeps each poll's lifetime tied to its source, even when the active gateway moves first.
+            ForEach(resourceGateways.map { (source: GatewayResourceMonitor.Source($0), gateway: $0) }, id: \.source) {
+                entry in
+                let connected = resourceMonitor.connected.contains(entry.source)
+                Color.clear.frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+                    .task(id: connected) {
+                        if connected { await resourceMonitor.monitor(entry.gateway, source: entry.source) }
+                    }
+            }
+        }
     }
 
     var body: some View {
@@ -74,9 +89,7 @@ struct WorkspaceStatusBar: View {
                     .onReceive(GatewayResourceMonitor.connections(for: resourceGateways)) {
                         resourceMonitor.updateConnections($0)
                     }
-                    .task(id: resourceMonitoring) { [sources = resourceMonitoring] in
-                        await resourceMonitor.monitor(resourceGateways, connected: sources)
-                    }
+                    .background { resourcePolling }
                     .task(id: monitor) {
                         await status.monitorTerminals(in: monitor.scope, servers: monitor.servers)
                     }
@@ -96,8 +109,10 @@ struct WorkspaceStatusBar: View {
             hoveredPreview = nil
             pinnedItem = nil
             status.isTrayPresented = false
-            resourceMonitor.markReadingsStale()
             status.updateTerminalScope(nil, tests: false)
+        }
+        .onChange(of: monitorsResources) { _, active in
+            if !active { resourceMonitor.markReadingsStale() }
         }
         .task(id: isVisible && hostIsVisible && preferences.isOn(.taskSummary)) {
             guard isVisible, hostIsVisible, preferences.isOn(.taskSummary) else { return }

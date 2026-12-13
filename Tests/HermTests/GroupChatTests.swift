@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CryptoKit
 import Foundation
 import SwiftUI
@@ -273,6 +274,24 @@ struct GroupChatTests {
         #expect(turns[0].tools.map(\.name) == ["terminal"])
         #expect(turns[0].matches("Found a.txt\n"))
         #expect(turns[1].reply == nil)
+    }
+
+    @Test func memberHistoryReusesIdenticalTailAndKeepsTheOpenTurn() throws {
+        let tool: [String: Any] = [
+            "id": 2, "role": "assistant", "tool_calls": [["name": "read_file", "input": ["path": "notes.md"]]],
+        ]
+        let stored = GroupMemberHistory(stored: [["id": 1, "role": "user"], tool])
+        let replay = GroupMemberHistory(stored: [tool])
+        #expect(stored.canRefreshTail)
+        #expect(stored.replacingTail(with: replay) == stored)
+
+        let tail = GroupMemberHistory(stored: [tool, ["id": 3, "role": "assistant", "content": "Notes reviewed."]])
+        let merged = try #require(stored.replacingTail(with: tail))
+        #expect(merged.turns.count == 1)
+        #expect(merged.turns.first?.tools == stored.turns.first?.tools)
+        #expect(merged.turns.first?.reply == "Notes reviewed.")
+        #expect(stored.replacingTail(with: GroupMemberHistory(stored: [["id": 4, "role": "user"]])) == nil)
+        #expect(!GroupMemberHistory(stored: [["role": "user"]]).canRefreshTail)
     }
 
     @Test func eventsCarryTheirThreadAndSendTargetsIt() async {
@@ -1121,6 +1140,43 @@ struct GroupChatTests {
         #expect(client.sinceSeqs.count == calls, "unchanged rooms are not re-read")
     }
 
+    @Test func unchangedRoomPollingDoesNotWakeOtherOpenRooms() async {
+        let client = RoomClient()
+        client.logOverrides[0] = [
+            "events": [
+                [
+                    "seq": 2, "event_id": "e2", "kind": "message.member",
+                    "payload": ["member_id": "m", "text": "Finished"],
+                ]
+            ],
+            "cursor": 2, "latest_seq": 2, "has_more": false,
+        ]
+        client.stateOverride = ["room": ["latest_seq": 2], "driver_status": ["working": false]]
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        await store.refreshRooms()
+        await store.poll("r", markRead: true)
+        #expect(store.completedRooms.contains("r"))
+        #expect(store.roomRunStatus["r"] == false)
+
+        var publications = 0
+        let subscription = store.objectWillChange.sink { publications += 1 }
+        defer { subscription.cancel() }
+        await store.refreshRooms()
+        await store.poll("r", markRead: true)
+        #expect(publications == 0)
+
+        client.stateOverride = ["room": ["latest_seq": 2], "driver_status": ["working": true]]
+        await store.poll("r", markRead: true)
+        #expect(publications > 0)
+        #expect(!store.completedRooms.contains("r"))
+        #expect(store.workingRooms.contains("r"))
+
+        publications = 0
+        await store.poll("r", markRead: true)
+        #expect(publications == 0)
+    }
+
     @Test func memberRepliesPostABannerOnlyAfterTheFirstSighting() async {
         let client = RoomClient()
         let store = GroupChatStore(defaults: freshDefaults())
@@ -1183,6 +1239,7 @@ private final class RoomClient: HermesRPCClientProtocol {
     var listStarted: AsyncStream<Void>.Continuation?
     var statePause: AsyncStream<Void>?
     var stateStarted: AsyncStream<Void>.Continuation?
+    var stateOverride: [String: Any]?
     var disbandResult: [String: Any] = [:]
     var logOverrides: [Int: [String: Any]] = [:]
     var logPause: AsyncStream<Void>?
@@ -1304,7 +1361,7 @@ private final class RoomClient: HermesRPCClientProtocol {
                 stateStarted?.yield(())
                 for await _ in statePause { break }
             }
-            return [
+            return stateOverride ?? [
                 "driver_status": [
                     "working": true, "blocked": true,
                     "pending_actions": [

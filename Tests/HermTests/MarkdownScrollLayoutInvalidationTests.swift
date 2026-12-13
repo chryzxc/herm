@@ -106,16 +106,58 @@ import Testing
         let document = fixture.container
         let previousWidth = document.cachedSolveWidth
         let measured = document.sectionMeasurementCount
-        document.defersWidthMeasurement = true
+        document.resizeMeasurement = .deferred
         let narrowWidth = previousWidth / 2
 
         #expect(document.measuredHeight(forWidth: narrowWidth) == fixture.height)
         #expect(document.cachedSolveWidth == previousWidth)
         #expect(document.sectionMeasurementCount == measured)
 
-        document.defersWidthMeasurement = false
+        document.resizeMeasurement = .exact
         #expect(document.measuredHeight(forWidth: narrowWidth) > fixture.height)
         #expect(document.cachedSolveWidth == narrowWidth)
+    }
+
+    @Test func pacedResizeReusesNearbyWidthsForLongMarkdownAndSettlesExactly() {
+        let document = NativeMarkdownDocumentContainerView()
+        let key = MarkdownRenderKey(messageID: UUID(), contentRevision: 1, themeRevision: DockThemeRuntime.revision)
+        let source = (0..<64).map { step in
+            """
+            ### Step \(step)
+
+            \(String(repeating: "Review **the result** before continuing. ", count: 8))
+
+            | File | Result |
+            | --- | --- |
+            | `example-\(step).swift` | Ready to review |
+
+            ```swift
+            print("Step \(step)")
+            ```
+            """
+        }.joined(separator: "\n\n")
+        guard !NSApp.isFullKeyboardAccessEnabled else { return }
+        document.apply(document: MarkdownRenderDocumentBuilder.build(source: source, key: key))
+        let initialHeight = document.measuredHeight(forWidth: 503)
+        let initialMeasurements = document.sectionMeasurementCount
+        document.resizeMeasurement = .paced
+        #expect(document.measuredHeight(forWidth: 503) == initialHeight)
+        #expect(document.sectionMeasurementCount == initialMeasurements)
+
+        let height = document.measuredHeight(forWidth: 487)
+        #expect(document.cachedSolveWidth == 480)
+        let measurements = document.sectionMeasurementCount
+        for width in 488...495 {
+            #expect(document.measuredHeight(forWidth: CGFloat(width)) == height)
+        }
+        #expect(document.sectionMeasurementCount == measurements)
+        _ = document.measuredHeight(forWidth: 477)
+        #expect(document.cachedSolveWidth == 464)
+        #expect(document.sectionMeasurementCount > measurements)
+
+        document.resizeMeasurement = .exact
+        _ = document.measuredHeight(forWidth: 477)
+        #expect(document.cachedSolveWidth == 477)
     }
 
     /// Scrolling far enough to need other sections mounts them from the scroll

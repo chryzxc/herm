@@ -20,7 +20,6 @@ private func blameDetails(_ entry: RepositoryBlameLine) -> String {
 }
 
 struct NativeDiffCanvas: NSViewRepresentable {
-    @Environment(\.dockHostResizing) private var hostResizing
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     let document: DiffDocument
     let split: Bool
@@ -37,7 +36,6 @@ struct NativeDiffCanvas: NSViewRepresentable {
     var noteEditor: ((@escaping () -> Void) -> DiffNoteEditor)? = nil
     func makeNSView(context: Context) -> DiffCanvasContainer { DiffCanvasContainer() }
     func updateNSView(_ view: DiffCanvasContainer, context: Context) {
-        view.hostResizing = hostResizing
         view.update(
             document, split: split, wraps: wraps, wordDiffs: wordDiffs, findRequest: findRequest, reveal: reveal,
             viewport: viewport, blame: blame,
@@ -60,33 +58,6 @@ struct DiffNoteEditor {
 }
 
 final class DiffCanvasContainer: NSView {
-    var hostResizing = false {
-        didSet { if oldValue && !hostResizing { needsLayout = true } }
-    }
-    override func viewDidEndLiveResize() {
-        super.viewDidEndLiveResize()
-        needsLayout = true
-    }
-    private var waitingForDivider = false
-    private func deferDividerLayout() -> Bool {
-        if waitingForDivider { return true }
-        var parent = superview
-        while let view = parent {
-            if (view as? FractionPreservingSplitView)?.isDraggingDivider == true {
-                waitingForDivider = true
-                // The default run-loop mode resumes after AppKit's divider tracking loop exits.
-                RunLoop.main.perform(inModes: [.default]) { [weak self] in
-                    MainActor.assumeIsolated {
-                        self?.waitingForDivider = false
-                        self?.needsLayout = true
-                    }
-                }
-                return true
-            }
-            parent = view.superview
-        }
-        return false
-    }
     private let stack = NSStackView()
     private var textScale: CGFloat = 1
     private var codeFont: NSFont {
@@ -99,9 +70,11 @@ final class DiffCanvasContainer: NSView {
     }
     private var fingerprint = ""
     private var findRevision = 0
-    private var alignmentKey = ""
-    private var sizingKey = ""
+    private var textWidths: [CGFloat]?
+    private var alignmentTask: Task<Void, Never>?
+    private var alignmentRevision = 0
     private var revealedID: String?
+    private var pendingReveal: DiffSearchMatch?
     private var lastViewportRestore = -1
     private var previousPath: String?
     private var pendingScroll: [NSPoint] = []
@@ -114,6 +87,8 @@ final class DiffCanvasContainer: NSView {
         addSubview(stack)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    deinit { alignmentTask?.cancel() }
+
     static func wrappedTextWidth(in scroll: NSScrollView) -> CGFloat {
         scroll.contentSize.width - (scroll.rulersVisible ? scroll.verticalRulerView?.ruleThickness ?? 0 : 0)
     }
@@ -121,32 +96,35 @@ final class DiffCanvasContainer: NSView {
         super.layout()
         stack.frame = bounds
         stack.layoutSubtreeIfNeeded()
-        // Whole-document sizing only changes with content or column width; scrolling re-enters layout.
         let scrolls = stack.arrangedSubviews.compactMap { $0 as? NSScrollView }
-        let key = fingerprint + ":" + scrolls.map { String(Double($0.contentSize.width)) }.joined(separator: ",")
-        let deferSizing = sizingKey != key && (hostResizing || inLiveResize || deferDividerLayout())
-        if sizingKey != key && !deferSizing {
-            sizingKey = key
-            for scroll in scrolls {
-                guard let text = scroll.documentView as? NSTextView else { continue }
-                // The line ruler floats over the clip view, so wrapped text fits the width beside it.
-                let width = max(100, Self.wrappedTextWidth(in: scroll))
-                // Wrapped text tracks its view's width, so the container follows the frame.
-                if !text.isHorizontallyResizable { text.frame.size.width = width }
-                text.sizeToFit()
-                if !text.isHorizontallyResizable { text.frame.size.width = width }
-            }
+        let texts = scrolls.compactMap { $0.documentView as? DiffSelectableTextView }
+        let widths = zip(scrolls, texts).map { scroll, text in
+            text.isHorizontallyResizable ? 0 : max(100, Self.wrappedTextWidth(in: scroll))
         }
-        if !deferSizing { alignWrappedRows() }
-        if !deferSizing, !pendingScroll.isEmpty {
-            for (index, view) in stack.arrangedSubviews.enumerated() {
-                if pendingScroll.indices.contains(index), let scroll = view as? NSScrollView {
-                    scroll.layoutSubtreeIfNeeded()
-                    scroll.contentView.scroll(to: pendingScroll[index])
-                    scroll.reflectScrolledClipView(scroll.contentView)
-                }
-            }
-            pendingScroll = []
+        guard textWidths != widths else {
+            restoreScroll(in: scrolls)
+            return
+        }
+        if widths.contains(where: { $0 > 0 }) {
+            layoutWrappedText(texts, widths: widths)
+        } else {
+            textWidths = widths
+            for text in texts { text.sizeToFit() }
+            restoreScroll(in: scrolls)
+        }
+    }
+
+    private func restoreScroll(in scrolls: [NSScrollView]) {
+        let origins = pendingScroll
+        pendingScroll = []
+        for (scroll, point) in zip(scrolls, origins) {
+            scroll.layoutSubtreeIfNeeded()
+            scroll.contentView.scroll(to: point)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        if let reveal = pendingReveal {
+            pendingReveal = nil
+            revealMatch(reveal)
         }
     }
     private struct GutterInput: Equatable {
@@ -199,46 +177,87 @@ final class DiffCanvasContainer: NSView {
         return layout
     }
 
-    private func alignWrappedRows() {
-        let key = fingerprint + ":" + String(Double(bounds.width))
-        guard alignmentKey != key, stack.arrangedSubviews.count == 2 else { return }
-        alignmentKey = key
-        let texts = stack.arrangedSubviews.compactMap { ($0 as? NSScrollView)?.documentView as? DiffSelectableTextView }
-        guard texts.count == 2, texts.allSatisfy({ !$0.isHorizontallyResizable }) else { return }
+    private func layoutWrappedText(_ texts: [DiffSelectableTextView], widths: [CGFloat]) {
+        guard alignmentTask == nil else { return }
         let base = CodeSyntaxHighlighter.baseAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
-        // Measure the same line fragments AppKit draws, including empty rows.
-        let heights = texts.compactMap { text -> [CGFloat]? in
-            guard let storage = text.textStorage, let manager = text.layoutManager,
-                let container = text.textContainer
-            else { return nil }
-            storage.addAttribute(.paragraphStyle, value: base, range: NSRange(location: 0, length: storage.length))
-            manager.ensureLayout(for: container)
-            let starts = text.lineOffsets.starts.map { offset in
-                manager.lineFragmentRect(
-                    forGlyphAt: manager.glyphIndexForCharacter(at: offset), effectiveRange: nil
-                ).minY
-            }
-            let ends = starts.dropFirst() + [manager.extraLineFragmentRect.minY]
-            return zip(starts, ends).map { $1 - $0 }
+        let fontSize = codeFont.pointSize
+        let lineSpacing = base.lineSpacing
+        let alignsRows = texts.count == 2
+        let columns = zip(texts, widths).map { text, width in
+            DiffWrappedColumn(
+                source: text.string, starts: alignsRows ? text.lineOffsets.starts : [],
+                width: max(1, width - 2 * text.textContainerInset.width),
+                fragmentPadding: text.textContainer?.lineFragmentPadding ?? 5,
+                verticalInset: text.textContainerInset.height)
         }
-        guard heights.count == 2 else { return }
-        for (column, text) in texts.enumerated() {
-            guard let storage = text.textStorage else { continue }
-            var offset = 0
-            storage.beginEditing()
-            for index in text.lines.indices {
-                let length = ((text.lines[index].map(DiffDocument.source) ?? "") as NSString).length
-                let style = base.mutableCopy() as! NSMutableParagraphStyle
-                style.paragraphSpacing = max(0, max(heights[0][index], heights[1][index]) - heights[column][index])
-                let range = NSRange(location: offset, length: min(length + 1, storage.length - offset))
-                if range.length > 0 { storage.addAttribute(.paragraphStyle, value: style, range: range) }
-                offset += length + 1
-            }
-            storage.endEditing()
-            let width = text.frame.width
-            text.sizeToFit()
-            text.frame.size.width = width
+
+        if texts.allSatisfy({ $0.lines.count <= 128 }), columns.allSatisfy({ $0.source.utf8.count <= 4096 }) {
+            let layout = DiffWrappedColumn.align(columns, fontSize: fontSize, lineSpacing: lineSpacing)
+            applyWrappedLayout(layout, texts: texts, widths: widths, base: base)
+            return
         }
+        // Leave the last aligned text in place while one worker measures the next width.
+        let revision = alignmentRevision
+        alignmentTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let layout = DiffWrappedColumn.align(columns, fontSize: fontSize, lineSpacing: lineSpacing)
+            guard !Task.isCancelled else { return }
+            // AppKit tracks its dividers in an event loop that can outlast many width changes.
+            RunLoop.main.perform(inModes: [.common, .eventTracking]) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.alignmentRevision == revision else { return }
+                    let texts = self.stack.arrangedSubviews.compactMap {
+                        ($0 as? NSScrollView)?.documentView as? DiffSelectableTextView
+                    }
+                    let base = CodeSyntaxHighlighter.baseAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
+                    self.applyWrappedLayout(layout, texts: texts, widths: widths, base: base)
+                    self.alignmentTask = nil
+                    // Frame changes during the measurement are coalesced to the current width.
+                    self.needsLayout = true
+                    self.layoutSubtreeIfNeeded()
+                }
+            }
+        }
+    }
+
+    private func resetAlignment() {
+        alignmentRevision &+= 1
+        alignmentTask?.cancel()
+        alignmentTask = nil
+        textWidths = nil
+    }
+
+    private func applyWrappedLayout(
+        _ layout: [DiffWrappedColumn.Alignment], texts: [DiffSelectableTextView], widths: [CGFloat],
+        base: NSParagraphStyle
+    ) {
+        textWidths = widths
+        var styles: [CGFloat: NSParagraphStyle] = [0: base]
+        for (index, text) in texts.enumerated() {
+            let column = layout[index]
+            if !column.spacing.isEmpty, let storage = text.textStorage {
+                storage.beginEditing()
+                for (row, spacing) in column.spacing.enumerated()
+                where spacing != (text.splitSpacing.indices.contains(row) ? text.splitSpacing[row] : 0) {
+                    let style =
+                        styles[spacing]
+                        ?? {
+                            let adjusted = base.mutableCopy() as! NSMutableParagraphStyle
+                            adjusted.paragraphSpacing = spacing
+                            styles[spacing] = adjusted
+                            return adjusted
+                        }()
+                    let start = text.lineOffsets.starts[row]
+                    let end = row + 1 < text.lines.count ? text.lineOffsets.starts[row + 1] : storage.length
+                    storage.addAttribute(
+                        .paragraphStyle, value: style, range: NSRange(location: start, length: end - start))
+                }
+                text.splitSpacing = column.spacing
+                storage.endEditing()
+            }
+            let width = widths[index]
+            text.setFrameSize(NSSize(width: width, height: max(text.minSize.height, column.height)))
+        }
+        restoreScroll(in: stack.arrangedSubviews.compactMap { $0 as? NSScrollView })
     }
     func update(
         _ document: DiffDocument, split: Bool, wraps: Bool, wordDiffs: Bool, findRequest: Int, reveal: DiffSearchMatch?,
@@ -276,8 +295,7 @@ final class DiffCanvasContainer: NSView {
                     ruler.ruleThickness = gutterWidth
                     ruler.needsDisplay = true
                     if changed {
-                        sizingKey = ""
-                        alignmentKey = ""
+                        resetAlignment()
                         if wasAtStart {
                             scroll.contentView.scroll(to: NSPoint(x: -gutterWidth, y: scroll.contentView.bounds.minY))
                         }
@@ -306,7 +324,7 @@ final class DiffCanvasContainer: NSView {
             previousPath = document.path
             fingerprint = key
             needsLayout = true
-            alignmentKey = ""
+            resetAlignment()
             revealedID = nil
             for task in tasks { task.cancel() }
             tasks = []
@@ -351,11 +369,11 @@ final class DiffCanvasContainer: NSView {
                 text.textContainerInset = NSSize(width: 8, height: 8)
                 text.isVerticallyResizable = true
                 text.isHorizontallyResizable = !wraps
-                text.autoresizingMask = wraps ? [.width] : []
+                text.autoresizingMask = []
                 text.textContainer?.widthTracksTextView = wraps
                 text.textContainer?.containerSize = NSSize(
                     width: wraps
-                        ? max(100, bounds.width / CGFloat(columns.count) - gutterWidth) : .greatestFiniteMagnitude,
+                        ? max(1, text.frame.width - 2 * text.textContainerInset.width) : .greatestFiniteMagnitude,
                     height: .greatestFiniteMagnitude)
                 let clip = DiffSyncedClipView()
                 clip.onScroll = { [weak viewport] point in viewport?.record(point, column: columnIndex) }
@@ -448,18 +466,10 @@ final class DiffCanvasContainer: NSView {
                     })
             }
         }
-        if let reveal, revealedID != reveal.id {
-            for case let scroll as NSScrollView in stack.arrangedSubviews {
-                guard let text = scroll.documentView as? DiffSelectableTextView,
-                    let index = text.lines.firstIndex(where: { $0?.index == reveal.lineIndex })
-                else { continue }
-                let offset = text.lineOffsets.starts[index]
-                let range = NSRange(location: offset + reveal.range.location, length: reveal.range.length)
-                guard NSMaxRange(range) <= (text.string as NSString).length else { continue }
-                text.setSelectedRange(range)
-                text.scrollRangeToVisible(range)
-                revealedID = reveal.id
-            }
+        if textWidths == nil {
+            pendingReveal = reveal
+        } else if let reveal {
+            revealMatch(reveal)
         }
         if findRevision != findRequest {
             findRevision = findRequest
@@ -472,6 +482,70 @@ final class DiffCanvasContainer: NSView {
             }
         }
     }
+
+    private func revealMatch(_ reveal: DiffSearchMatch) {
+        guard revealedID != reveal.id else { return }
+        for case let scroll as NSScrollView in stack.arrangedSubviews {
+            guard let text = scroll.documentView as? DiffSelectableTextView,
+                let index = text.lines.firstIndex(where: { $0?.index == reveal.lineIndex })
+            else { continue }
+            let offset = text.lineOffsets.starts[index]
+            let range = NSRange(location: offset + reveal.range.location, length: reveal.range.length)
+            guard NSMaxRange(range) <= (text.string as NSString).length else { continue }
+            text.setSelectedRange(range)
+            text.scrollRangeToVisible(range)
+            revealedID = reveal.id
+        }
+    }
+}
+
+private struct DiffWrappedColumn: Sendable {
+    let source: String
+    let starts: [Int]
+    let width: CGFloat
+    let fragmentPadding: CGFloat
+    let verticalInset: CGFloat
+
+    struct Alignment: Sendable {
+        let spacing: [CGFloat]
+        let height: CGFloat
+    }
+
+    static func align(_ columns: [Self], fontSize: CGFloat, lineSpacing: CGFloat) -> [Alignment] {
+        let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = lineSpacing
+        let natural = columns.map { column in
+            column.measure(font: font, style: style)
+        }
+        guard natural.count == 2 else {
+            return natural.map { Alignment(spacing: [], height: ceil($0.height)) }
+        }
+        let rowHeights = zip(natural[0].rows, natural[1].rows).map { max($0, $1) }
+        return natural.map { measured in
+            let spacing = zip(rowHeights, measured.rows).map { $0 - $1 }
+            return Alignment(spacing: spacing, height: ceil(measured.height + spacing.reduce(0, +)))
+        }
+    }
+
+    private func measure(font: NSFont, style: NSParagraphStyle) -> (rows: [CGFloat], height: CGFloat) {
+        // The worker owns a separate TextKit stack and never accesses the live text views.
+        let storage = NSTextStorage(string: source, attributes: [.font: font, .paragraphStyle: style])
+        let manager = NSLayoutManager()
+        manager.backgroundLayoutEnabled = false
+        let container = NSTextContainer(size: NSSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = fragmentPadding
+        storage.addLayoutManager(manager)
+        manager.addTextContainer(container)
+        manager.ensureLayout(for: container)
+        let positions = starts.map { offset in
+            manager.lineFragmentRect(forGlyphAt: manager.glyphIndexForCharacter(at: offset), effectiveRange: nil).minY
+        }
+        let extra = manager.extraLineFragmentRect
+        let rows = zip(positions, positions.dropFirst() + [extra.minY]).map { $1 - $0 }
+        let height = max(manager.usedRect(for: container).maxY, extra.maxY) + 2 * verticalInset
+        return (rows, height)
+    }
 }
 
 private final class DiffSelectableTextView: NSTextView {
@@ -482,6 +556,7 @@ private final class DiffSelectableTextView: NSTextView {
         }
     }
     private(set) var lineOffsets = DiffLineOffsets(lengths: [])
+    var splitSpacing: [CGFloat] = []
     var side: String?
     var blame = DiffBlame()
     private var copiedBlame: String?

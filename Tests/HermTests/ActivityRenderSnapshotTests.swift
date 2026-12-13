@@ -58,32 +58,31 @@ struct ActivityRenderSnapshotTests {
         let document = try #require(scroll.documentView)
         let distance = document.frame.height - clip.bounds.height
         try #require(distance > 0)
+        let viewport = clip.convert(clip.bounds, to: host)
+        let header = NSRect(
+            x: viewport.minX, y: host.isFlipped ? host.bounds.minY : viewport.maxY,
+            width: viewport.width,
+            height: host.isFlipped ? viewport.minY - host.bounds.minY : host.bounds.maxY - viewport.maxY
+        ).integral
+        try #require(header.height > 0)
+
+        func snapshot(_ bounds: NSRect) throws -> Data {
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: bounds))
+            host.cacheDisplay(in: bounds, to: bitmap)
+            return try #require(bitmap.representation(using: .png, properties: [:]))
+        }
+        let headerBefore = try snapshot(header)
+        let contentBefore = try snapshot(viewport)
         let start = clip.bounds.origin
         clip.scroll(to: NSPoint(x: start.x, y: start.y + distance))
         scroll.reflectScrolledClipView(clip)
         host.layoutSubtreeIfNeeded()
         #expect(clip.bounds.origin.y > start.y)
-        #expect(clip.clipsToBounds, "Scrolled calendar content must be clipped below the Activity header")
+        let headerAfter = try snapshot(header)
+        let contentAfter = try snapshot(viewport)
+        #expect(contentAfter != contentBefore)
+        #expect(headerAfter == headerBefore, "Calendar content must stay below the Activity header")
 
-        func accessibilityElement(_ element: any NSAccessibilityProtocol, identifier: String) -> (any NSAccessibilityProtocol)? {
-            if element.accessibilityIdentifier() == identifier { return element }
-            for child in element.accessibilityChildren() ?? [] {
-                if let child = child as? any NSAccessibilityProtocol,
-                    let match = accessibilityElement(child, identifier: identifier)
-                {
-                    return match
-                }
-            }
-            return nil
-        }
-        let pageHeader = try #require(accessibilityElement(host, identifier: "activity-page-header"))
-        let toolbar = try #require(accessibilityElement(host, identifier: "activity-work-toolbar"))
-        let viewport = window.convertToScreen(clip.convert(clip.bounds, to: nil))
-        for header in [pageHeader, toolbar] {
-            let bounds = header.accessibilityFrame()
-            try #require(bounds.width > 0 && bounds.height > 0)
-            #expect(viewport.maxY <= bounds.minY, "Calendar viewport must remain below both headers")
-        }
     }
 
     @Test func renderActivity() async throws {

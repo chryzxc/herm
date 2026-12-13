@@ -305,6 +305,7 @@ struct SessionStartupTests {
             client.storedRows = (0..<151).map { ["id": "saved-\($0)"] }
             await model.loadSessions()?.value
             client.storedRows?.removeLast()
+            client.storedRows?.insert(["id": "replacement"], at: 0)
             model.sessionHistoryLoadedAt = (nil, Date().addingTimeInterval(-DockModel.sessionHistoryReuseWindow - 1))
             let beforeExpiry = client.sessionPageReads
             await model.loadSessions(quiet: true)?.value
@@ -320,7 +321,7 @@ struct SessionStartupTests {
         }
     }
 
-    @Test func completionAndDatabaseChangeRefreshesReuseHistoryUntilItExpires() async throws {
+    @Test func activityRefreshesReuseHistoryOnGrowthAndReconcileAFallingCount() async throws {
         try await withModel { model, client in
             client.rows = []
             client.storedRows = (0..<151).map { ["id": "saved-\($0)"] }
@@ -332,16 +333,16 @@ struct SessionStartupTests {
             #expect(client.sessionPageReads - initialReads == 1)
             #expect(model.sessions.count == 151)
 
-            client.storedRows?.removeLast()
+            client.storedRows?.insert(["id": "new"], at: 0)
             model.receiveGatewayEvent("sessions.changed", params: [:])
             await model.sessionLoadTask?.value
             #expect(client.sessionPageReads - initialReads == 2)
-            #expect(model.sessions.count == 151)
+            #expect(model.sessions.count == 152)
 
-            // Database writes are frequent; reconcile older external deletions on expiry.
-            model.sessionHistoryLoadedAt = (nil, Date().addingTimeInterval(-DockModel.sessionHistoryReuseWindow - 1))
+            client.storedRows?.removeLast()
             model.receiveGatewayEvent("sessions.changed", params: [:])
             await model.sessionLoadTask?.value
+            #expect(client.sessionPageReads - initialReads == 4)
             #expect(!model.sessions.contains { $0.id == "saved-150" })
         }
     }

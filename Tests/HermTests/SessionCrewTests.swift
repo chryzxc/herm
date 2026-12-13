@@ -128,13 +128,13 @@ struct SessionCrewTests {
 
     @Test func directBotProjectionClearsOnSessionSwitch() {
         let model = DockModel(initialSessionID: "crew-origin")
-        model.botActivityBySessionID = [
+        model.restoreBotActivityArchive([
             "crew-origin": [
                 BotActivityRecord(
                     id: "job", originSessionID: "crew-origin", botID: "builder", botName: "Builder",
                     summary: "Task", state: .completed, createdAt: origin, updatedAt: origin)
             ]
-        ]
+        ])
         let trace = SessionTraceModel()
         trace.update(model)
         #expect(trace.turns.contains { $0.id == "bot-dispatch:job" })

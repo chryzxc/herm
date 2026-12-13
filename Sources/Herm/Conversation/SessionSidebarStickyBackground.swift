@@ -39,8 +39,9 @@ extension View {
         // ponytail: fixed header height (12 top spacing + 30 header + 2 bottom); measure if headers change size.
         return dockPauseHitTestingWhileScrolling()
             .visualEffect { content, proxy in
+                guard fades else { return content.opacity(1) }
                 let minY = proxy.frame(in: .named(SessionSidebarStickyBackground.coordinateSpace)).minY
-                return content.opacity(fades ? min(max((minY - 28) / 16, 0), 1) : 1)
+                return content.opacity(min(max((minY - 28) / 16, 0), 1))
             }
     }
 }

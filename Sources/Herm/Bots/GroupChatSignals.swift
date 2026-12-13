@@ -251,7 +251,7 @@ struct GroupRoundSummary: Equatable, Sendable {
     var isNotable: Bool { bounded || !passed.isEmpty || replied.count + failed.count + passed.count > 1 }
 
     /// Each discussion's latest outcome, oldest first.
-    @MainActor static func summaries(events: [GroupRoomEvent], signals: [GroupRoomSignal]) -> [GroupRoundSummary] {
+    static func summaries(events: [GroupRoomEvent], signals: [GroupRoomSignal]) -> [GroupRoundSummary] {
         var order: [String] = []
         var ends: [String: GroupRoomSignal] = [:]
         var continues: [String: Int] = [:]
@@ -336,7 +336,6 @@ struct GroupRoundSummary: Equatable, Sendable {
     }
 }
 
-@MainActor
 enum GroupReadReceipts {
     /// Each member's newest receipt in the thread, placed under the last visible
     /// row it had seen. Members replying right now are left out; their face is live.

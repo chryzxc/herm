@@ -262,7 +262,8 @@ struct DiffReviewStateTests {
                     layout.ensureLayout(for: container)
                     #expect(!scroll.hasHorizontalScroller)
                     #expect(!text.isHorizontallyResizable)
-                    #expect(container.widthTracksTextView)
+                    #expect(
+                        abs(container.containerSize.width - (text.frame.width - 2 * text.textContainerInset.width)) < 1)
                     #expect(text.frame.width <= scroll.contentSize.width + 1)
                     #expect(layout.usedRect(for: container).height > CGFloat(document.lines.count) * 21)
                     #expect(text.string.contains(longLine))
@@ -313,6 +314,106 @@ struct DiffReviewStateTests {
         }
         #expect(clips.map { $0.bounds.minX } == horizontalOffsets)
         #expect(viewport.origins.map(\.y) == clips.map { $0.bounds.minY })
+    }
+
+    @Test func largeWrappedSplitKeepsMatchingRowsAlignedAcrossRapidResizes() async throws {
+        let patch = (0..<180).flatMap { row in
+            [
+                "-let old\(row) = source.value",
+                "+let new\(row) = service.makeValue(context: request.context, fallback: source.value, validate: true)",
+                " let shared\(row) = source.identifier",
+            ]
+        }.joined(separator: "\n")
+        let document = DiffDocument(path: "example.swift", patch: "@@ -1,360 +1,360 @@\n" + patch)
+        #expect(!document.isTruncated)
+        let canvas = DiffCanvasContainer(frame: NSRect(x: 0, y: 0, width: 1040, height: 600))
+        canvas.update(
+            document, split: true, wraps: true, wordDiffs: false, findRequest: 0,
+            reveal: nil, viewport: nil, onNote: nil, onComment: nil)
+        canvas.layoutSubtreeIfNeeded()
+        let stack = try #require(canvas.subviews.first as? NSStackView)
+        let scrolls = try stack.arrangedSubviews.map { try #require($0 as? NSScrollView) }
+        let texts = try scrolls.map { try #require($0.documentView as? NSTextView) }
+        func matchingRows() throws -> [CGFloat] {
+            try texts.map { text in
+                let manager = try #require(text.layoutManager)
+                let offset = (text.string as NSString).range(of: "let shared0").location
+                return manager.lineFragmentRect(
+                    forGlyphAt: manager.glyphIndexForCharacter(at: offset), effectiveRange: nil
+                ).minY
+            }
+        }
+        func awaitAlignedWidth() async throws {
+            for _ in 0..<100 {
+                canvas.layoutSubtreeIfNeeded()
+                let widths = scrolls.map { max(100, DiffCanvasContainer.wrappedTextWidth(in: $0)) }
+                let positions = try matchingRows()
+                let resized = zip(texts, widths).allSatisfy { text, width in
+                    text.textContainer?.containerSize.width == width - 2 * text.textContainerInset.width
+                }
+                if resized, positions[0] == positions[1] { return }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            Issue.record("The latest split width did not align both columns")
+        }
+        try await awaitAlignedWidth()
+        let initial = try matchingRows()
+        for width in [960.0, 880.0, 800.0, 720.0] {
+            canvas.setFrameSize(NSSize(width: width, height: 600))
+            canvas.layoutSubtreeIfNeeded()
+            let positions = try matchingRows()
+            #expect(positions[0] == positions[1])
+        }
+        try await awaitAlignedWidth()
+        let resized = try matchingRows()
+        #expect(resized[0] > initial[0])
+    }
+
+    @Test func largeWrappedUnifiedDiffAppliesTheLatestWidthAndKeepsSelection() async throws {
+        let lines = (0..<650).map {
+            "+let entry\($0) = request.validatedPayload(for: response.identifier)"
+        }.joined(separator: "\n")
+        let document = DiffDocument(path: "example.swift", patch: "@@ -0,0 +1,650 @@\n" + lines)
+        #expect(!document.isTruncated)
+        let canvas = DiffCanvasContainer(frame: NSRect(x: 0, y: 0, width: 660, height: 600))
+        canvas.update(
+            document, split: false, wraps: true, wordDiffs: false, findRequest: 0,
+            reveal: nil, viewport: nil, onNote: nil, onComment: nil)
+        canvas.layoutSubtreeIfNeeded()
+        let stack = try #require(canvas.subviews.first as? NSStackView)
+        let scroll = try #require(stack.arrangedSubviews.first as? NSScrollView)
+        let text = try #require(scroll.documentView as? NSTextView)
+        let container = try #require(text.textContainer)
+
+        func awaitWidth() async throws {
+            for _ in 0..<150 {
+                canvas.layoutSubtreeIfNeeded()
+                let width = max(100, DiffCanvasContainer.wrappedTextWidth(in: scroll))
+                if text.frame.height > 600, text.frame.width == width,
+                    container.containerSize.width == width - 2 * text.textContainerInset.width
+                {
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            Issue.record("The latest unified width did not apply")
+        }
+        try await awaitWidth()
+        let wideSize = text.frame.size
+        let measuredWidth = container.containerSize.width
+        let selection = (text.string as NSString).range(of: "entry400")
+        text.setSelectedRange(selection)
+        for width in [600.0, 540.0, 460.0, 380.0] {
+            canvas.setFrameSize(NSSize(width: width, height: 600))
+            canvas.layoutSubtreeIfNeeded()
+        }
+        #expect(container.containerSize.width == measuredWidth)
+        try await awaitWidth()
+        #expect(text.frame.width < wideSize.width && text.frame.height > wideSize.height)
+        #expect(text.selectedRange() == selection)
+        let manager = try #require(text.layoutManager)
+        manager.ensureLayout(for: container)
+        #expect(text.frame.height >= manager.usedRect(for: container).maxY + 2 * text.textContainerInset.height)
     }
 
     @Test func oneSidedSplitDiffUsesOneFullWidthPane() throws {

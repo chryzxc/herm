@@ -19,9 +19,10 @@ struct SessionFilesView: View {
         let directory: HermesGatewayDirectory
     }
 
-    @State private var usedInitialGatewayDirectory = false
+    @State private var inventoryIdentity: String?
     @Environment(\.chatContextRouter) private var contextRouter
     @State private var fileIndex = ExplorerTreeIndex.empty
+    @State private var inventoryID = UUID()
     @State private var gitStatus: [String: RepositoryFileStatus] = [:]
     @State private var gitFolderStatus: [String: RepositoryFileStatus] = [:]
     @State private var expandedDirectories = Set<String>()
@@ -88,7 +89,7 @@ struct SessionFilesView: View {
             let saved = WorkspacePresentationStore.shared.loadReferences(ExplorerPresentation.self, identity: identity)
             selectedPath = saved?.selected
             expandedDirectories = Set((saved?.expandedDirectories ?? []).filter(RepositoryService.isSafeRelativePath))
-            await reload(resetDisclosure: false)
+            await reload()
             guard !Task.isCancelled, presentationIdentity == identity else { return }
             if gateway == nil, onOpenFile == nil, document == nil, let file = saved?.openFile, let projectPath,
                 RepositoryService.isSafeRelativePath(file)
@@ -163,11 +164,9 @@ struct SessionFilesView: View {
         .task(id: largeTreeSearch) {
             guard let search = largeTreeSearch, searchResult?.0 != search else { return }
             do { try await Task.sleep(for: .milliseconds(70)) } catch { return }
-            let worker = Task.detached(priority: .userInitiated) {
-                ExplorerVisibleTree.project(index: search.index, expanded: [], query: search.query)
-            }
-            let result = await worker.value
-            guard !Task.isCancelled, largeTreeSearch == search else { return }
+            guard let result = await ExplorerVisibleTree.search(index: search.index, query: search.query),
+                !Task.isCancelled, largeTreeSearch == search
+            else { return }
             searchResult = (search, result)
             if submittedSearch == search {
                 submittedSearch = nil
@@ -497,38 +496,61 @@ struct SessionFilesView: View {
     /// children. Load the folder's own level on expand, like VS Code.
     private func loadChildren(of directory: String) async {
         guard let projectPath else { return }
+        let inventory = inventoryID
         let includeGenerated = showsGeneratedFiles
-        let children = await directoryChildren(
+        let listing = await directoryChildren(
             projectPath: projectPath, directory: directory, includeGenerated: includeGenerated)
-        guard !Task.isCancelled, showsGeneratedFiles == includeGenerated, expandedDirectories.contains(directory)
+        guard !Task.isCancelled, inventoryID == inventory, showsGeneratedFiles == includeGenerated,
+            expandedDirectories.contains(directory)
         else { return }
-        await mergeChildren(children)
+        switch listing {
+        case .listed(let children):
+            error = nil
+            await mergeChildren(children, inventory: inventory)
+        case .unavailable(let message):
+            error = message
+        }
+    }
+
+    enum DirectoryListing: Sendable {
+        case listed([ProjectFileEntry])
+        case unavailable(String)
     }
 
     private func directoryChildren(
         projectPath: String, directory: String, includeGenerated: Bool
-    ) async -> [ProjectFileEntry] {
-        if let gateway {
-            guard RepositoryService.isSafeRelativePath(directory),
-                let listed = await gatewayDirectory(
-                    gateway, path: Self.childPath(root: projectPath, relative: directory))
-            else { return [] }
-            return Self.gatewayEntries(listed, parent: directory)
+    ) async -> DirectoryListing {
+        let unavailable = "Could not read \(directory)."
+        guard !Task.isCancelled, RepositoryService.isSafeRelativePath(directory) else {
+            return .unavailable(unavailable)
         }
-        return await RepositoryService.projectDirectory(
-            path: projectPath, directory: directory, includeGenerated: includeGenerated)
+        if let gateway {
+            do {
+                let listed = try await HermesControlRPC(client: gateway.client)
+                    .gatewayDirectory(
+                        path: Self.childPath(root: projectPath, relative: directory), profileID: gateway.profile)
+                return .listed(Self.gatewayEntries(listed, parent: directory))
+            } catch {
+                return .unavailable(HermesDiagnosticsService.safeSummary(error.localizedDescription))
+            }
+        }
+        guard
+            let children = await RepositoryService.projectDirectory(
+                path: projectPath, directory: directory, includeGenerated: includeGenerated)
+        else { return .unavailable(unavailable) }
+        return .listed(children)
     }
 
-    private func mergeChildren(_ children: [ProjectFileEntry]) async {
+    private func mergeChildren(_ children: [ProjectFileEntry], inventory: UUID) async {
         guard !children.isEmpty else { return }
-        while !Task.isCancelled {
+        while !Task.isCancelled, inventoryID == inventory {
             let current = fileIndex
             let merged = await Task.detached(priority: .utility) { () -> ExplorerTreeIndex? in
                 var known = Set(current.entries.map(\.id))
                 let missing = children.filter { known.insert($0.id).inserted }
                 return missing.isEmpty ? nil : ExplorerTreeIndex(Self.foldersFirst(current.entries + missing))
             }.value
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, inventoryID == inventory else { return }
             guard fileIndex === current else { continue }
             if let merged { fileIndex = merged }
             return
@@ -569,48 +591,100 @@ struct SessionFilesView: View {
         guard projectPath != nil else { return }
         isRefreshing = true
         await onRefresh()
-        await reload(resetDisclosure: false)
+        await reload()
         isRefreshing = false
     }
 
-    private func reload(resetDisclosure: Bool) async {
+    private func reload() async {
+        let inventory = UUID()
+        inventoryID = inventory
+        let identity = presentationIdentity
+        let changedProject = inventoryIdentity != identity
+        if changedProject {
+            inventoryIdentity = identity
+            fileIndex = .empty
+            gitStatus = [:]
+            gitFolderStatus = [:]
+            error = nil
+        }
         guard let projectPath else {
             fileIndex = .empty
+            isLoading = false
             return
         }
         isLoading = true
         let includeGenerated = showsGeneratedFiles
         let initial: [ProjectFileEntry]?
+        var completeDirectories: Set<String> = []
+        var loadError: String?
         if let gateway {
-            if usedInitialGatewayDirectory {
-                initial = await gatewayDirectory(gateway, path: projectPath).map { Self.gatewayEntries($0) }
+            if !changedProject {
+                do {
+                    let directory = try await HermesControlRPC(client: gateway.client)
+                        .gatewayDirectory(path: projectPath, profileID: gateway.profile)
+                    initial = Self.gatewayEntries(directory)
+                } catch {
+                    initial = nil
+                    loadError = HermesDiagnosticsService.safeSummary(error.localizedDescription)
+                }
             } else {
-                usedInitialGatewayDirectory = true
                 initial = Self.gatewayEntries(gateway.directory)
             }
         } else {
-            initial = await RepositoryService.projectFiles(path: projectPath, includeGenerated: includeGenerated)
+            let project = await RepositoryService.projectFileInventory(
+                path: projectPath, includeGenerated: includeGenerated)
+            completeDirectories = project.completeDirectories
+            initial = project.entries
+            if !completeDirectories.contains("") { loadError = "Could not read the project folder." }
         }
         let sorted = await Task.detached(priority: .utility) {
             initial.map { ExplorerTreeIndex(Self.foldersFirst($0)) }
         }.value
-        guard !Task.isCancelled, showsGeneratedFiles == includeGenerated else { return }
+        guard !Task.isCancelled, inventoryID == inventory, showsGeneratedFiles == includeGenerated else { return }
         if let sorted { fileIndex = sorted }
-        if resetDisclosure { expandedDirectories.removeAll() }
         isLoading = false
-        var restored: [ProjectFileEntry] = []
-        for directory in expandedDirectories {
-            guard !Task.isCancelled, showsGeneratedFiles == includeGenerated else { return }
-            let children = await directoryChildren(
-                projectPath: projectPath, directory: directory, includeGenerated: includeGenerated)
-            if expandedDirectories.contains(directory) { restored += children }
+        error = loadError
+        guard loadError == nil else { return }
+
+        let restored = await Self.restoreDirectories(expandedDirectories, alreadyListed: completeDirectories) {
+            await directoryChildren(projectPath: projectPath, directory: $0, includeGenerated: includeGenerated)
         }
-        guard !Task.isCancelled, showsGeneratedFiles == includeGenerated else { return }
-        await mergeChildren(restored)
-        await reloadGitStatus()
+        guard !Task.isCancelled, inventoryID == inventory, showsGeneratedFiles == includeGenerated else { return }
+        var children: [ProjectFileEntry] = []
+        for (directory, listing) in restored where expandedDirectories.contains(directory) {
+            switch listing {
+            case .listed(let entries): children += entries
+            case .unavailable(let message): if error == nil { error = message }
+            }
+        }
+        await mergeChildren(children, inventory: inventory)
+        guard !Task.isCancelled, inventoryID == inventory else { return }
+        await reloadGitStatus(inventory: inventory)
     }
 
-    private func reloadGitStatus() async {
+    static func restoreDirectories(
+        _ expanded: Set<String>, alreadyListed: Set<String>,
+        read: @escaping @MainActor @Sendable (String) async -> DirectoryListing
+    ) async -> [String: DirectoryListing] {
+        let missing = expanded.subtracting(alreadyListed)
+        guard !missing.isEmpty, !Task.isCancelled else { return [:] }
+        return await withTaskGroup(of: (String, DirectoryListing).self) { group in
+            var paths = missing.makeIterator()
+            for _ in 0..<4 {
+                guard let path = paths.next() else { break }
+                group.addTask { (path, await read(path)) }
+            }
+            var listings: [String: DirectoryListing] = [:]
+            for await (path, listing) in group {
+                listings[path] = listing
+                if !Task.isCancelled, let next = paths.next() { group.addTask { (next, await read(next)) } }
+            }
+            return listings
+        }
+    }
+
+    private func reloadGitStatus(inventory: UUID? = nil) async {
+        let inventory = inventory ?? inventoryID
         guard gateway == nil, let projectPath, let root = RepositoryService.repositoryRoot(projectPath) else {
             gitStatus = [:]
             gitFolderStatus = [:]
@@ -621,7 +695,7 @@ struct SessionFilesView: View {
         let prefix = project.hasPrefix(root + "/") ? String(project.dropFirst(root.count + 1)) + "/" : ""
         let statuses = Self.projectRelativeStatus(snapshot.files, projectPrefix: prefix)
         let folders = await Task.detached(priority: .utility) { Self.folderStatuses(statuses) }.value
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, inventoryID == inventory else { return }
         gitStatus = statuses
         gitFolderStatus = folders
     }
@@ -639,20 +713,6 @@ struct SessionFilesView: View {
 
     private static func childPath(root: String, relative: String) -> String {
         root + (root.hasSuffix("/") ? "" : "/") + relative
-    }
-
-    private func gatewayDirectory(_ source: GatewaySource, path: String) async -> HermesGatewayDirectory? {
-        do {
-            let directory = try await HermesControlRPC(client: source.client)
-                .gatewayDirectory(path: path, profileID: source.profile)
-            guard !Task.isCancelled else { return nil }
-            error = nil
-            return directory
-        } catch {
-            guard !Task.isCancelled else { return nil }
-            self.error = HermesDiagnosticsService.safeSummary(error.localizedDescription)
-            return nil
-        }
     }
 
     private func empty(_ icon: Ph, _ title: String, _ detail: String) -> some View {

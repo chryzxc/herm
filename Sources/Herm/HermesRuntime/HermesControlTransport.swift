@@ -438,14 +438,19 @@ final class HermesControlRPC {
     /// Artifacts use the archive, independently of the sidebar's recent-session window.
     /// Returns whether any part of the archive was unavailable.
     func artifactSessions(onPage: @MainActor ([[String: Any]]) async -> Void) async throws -> Bool {
+        let filters = "&min_messages=1&archived=exclude&order=recent&profile=all"
+        if let gateway = client as? HermesGateway,
+            let incomplete = try await gateway.scanNativeSessionArchive(
+                "/api/profiles/sessions?limit=100" + filters, onPage: onPage)
+        {
+            return incomplete
+        }
         var offset = 0
         var isIncomplete = false
         while true {
             try Task.checkCancellation()
             do {
-                let page = try await client.fetchHTTP(
-                    "/api/profiles/sessions?limit=100&offset=\(offset)&min_messages=1&archived=exclude&order=recent&profile=all"
-                )
+                let page = try await client.fetchHTTP("/api/profiles/sessions?limit=100&offset=\(offset)" + filters)
                 guard let sessions = page["sessions"] as? [[String: Any]],
                     let total = page["total"] as? Int, total >= 0
                 else {
@@ -476,75 +481,153 @@ final class HermesControlRPC {
         return !approvals.isEmpty
     }
 
-    private struct SidebarReadKey: Hashable {
-        let sections: Set<SessionRailSection>
-        let profiles: [String]
+    private struct SidebarReadKey: Hashable, Sendable {
+        let scope: ProfileScopedID
         let connectionEpoch: Int
+        let promptRevision: UInt64
     }
 
-    private typealias SidebarStatuses = [SessionRailSection: SessionSidebarLiveStatus]
-    private var sidebarReads: [SidebarReadKey: Task<SidebarStatuses, Never>] = [:]
-    private var recentSidebarReads: [SidebarReadKey: (at: ContinuousClock.Instant, statuses: SidebarStatuses)] = [:]
-
-    /// Separate windows use the same transport. One poll owns their matching snapshot.
-    func sharedSidebarLiveStatus(
-        for sections: Set<SessionRailSection>, profiles: [String], connectionEpoch: Int
-    ) async -> [SessionRailSection: SessionSidebarLiveStatus] {
-        guard !Task.isCancelled else { return [:] }
-        let key = SidebarReadKey(
-            sections: sections, profiles: Array(Set(profiles)).sorted(),
-            connectionEpoch: connectionEpoch)
-        recentSidebarReads = recentSidebarReads.filter { $0.value.at.duration(to: .now) < .seconds(2) }
-        if let recent = recentSidebarReads[key] { return recent.statuses }
-        if let task = sidebarReads[key] { return await task.value }
-        let task = Task(priority: .utility) { await sidebarLiveStatus(for: sections, profiles: key.profiles) }
-        sidebarReads[key] = task
-        let result = await task.value
-        sidebarReads[key] = nil
-        if result.values.allSatisfy({ !$0.isIncomplete }), recentSidebarReads.count < 8 {
-            recentSidebarReads[key] = (.now, result)
+    @MainActor
+    private final class SidebarReads<Value: Sendable> {
+        private struct Flight {
+            let task: Task<Value, Error>
+            var readers: Set<UUID>
         }
-        return result
-    }
 
-    func sidebarLiveStatus(
-        for sections: Set<SessionRailSection>, profiles: [String]
-    ) async -> [SessionRailSection: SessionSidebarLiveStatus] {
-        var statuses = Dictionary(uniqueKeysWithValues: sections.map { ($0, SessionSidebarLiveStatus()) })
-        for profile in profiles {
-            guard !Task.isCancelled else { break }
-            do {
-                // Hermes routes explicit profile requests to that profile's session authority.
-                let result = try await activeSessions(profileID: profile)
-                guard let rows = ControlCenterModel.parseSessions(result) else {
-                    throw HermesGateway.GatewayError.malformedResponse
-                }
-                for row in rows where row.profileID == nil || row.profileID == profile {
-                    guard !Task.isCancelled else { break }
-                    let key = ProfileScopedID(profileID: profile, resourceID: row.storedSessionID ?? row.id)
-                    if sections.contains(.running), SessionSidebarFilterInventory.isRunning(row) {
-                        statuses[.running]?.ids.insert(key)
-                    } else if sections.contains(.needsYou),
-                        var attention = SessionSidebarLiveStatus.attentionStatus(for: row.state)
-                    {
-                        // Waiting is authoritative even if the approval-specific read fails or is empty.
-                        if row.state.lowercased() == "waiting" {
-                            do {
-                                if try await hasPendingSidebarApproval(runtimeID: row.id, profileID: profile) {
-                                    attention = .needsApproval
-                                }
-                            } catch {
-                                statuses[.needsYou]?.isIncomplete = true
-                            }
-                        }
-                        statuses[.needsYou]?.attention[key] = attention
-                    }
-                }
-            } catch {
-                for section in sections { statuses[section]?.isIncomplete = true }
+        private var pending: [SidebarReadKey: Flight] = [:]
+        private var recent: [SidebarReadKey: (at: ContinuousClock.Instant, value: Value)] = [:]
+
+        func load(_ key: SidebarReadKey, work: @escaping @MainActor () async throws -> Value) async throws -> Value {
+            try Task.checkCancellation()
+            recent = recent.filter { $0.value.at.duration(to: .now) < .seconds(2) }
+            if let recent = recent[key] { return recent.value }
+            let reader = UUID()
+            let task: Task<Value, Error>
+            if let current = pending[key] {
+                task = current.task
+                pending[key]?.readers.insert(reader)
+            } else {
+                task = Task(priority: .utility) { try await work() }
+                pending[key] = Flight(task: task, readers: [reader])
+            }
+            defer { release(reader, key: key) }
+            return try await withTaskCancellationHandler {
+                let value = try await task.value
+                try Task.checkCancellation()
+                if recent.count < 64 { recent[key] = (.now, value) }
+                return value
+            } onCancel: {
+                Task { @MainActor [weak self] in self?.release(reader, key: key) }
             }
         }
-        return statuses
+
+        private func release(_ reader: UUID, key: SidebarReadKey) {
+            guard pending[key]?.readers.remove(reader) != nil, pending[key]?.readers.isEmpty == true else { return }
+            pending.removeValue(forKey: key)?.task.cancel()
+        }
+    }
+
+    private let sidebarProfiles = SidebarReads<[SessionSummary]>()
+    private let sidebarApprovals = SidebarReads<Bool>()
+    private var sidebarActiveReads = 0
+    private var sidebarWaitingReads: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
+
+    private func performSidebarRead<Value>(_ work: @MainActor () async throws -> Value) async throws -> Value {
+        try Task.checkCancellation()
+        if sidebarActiveReads < 4 {
+            sidebarActiveReads += 1
+        } else {
+            let id = UUID()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { sidebarWaitingReads.append((id, $0)) }
+            } onCancel: {
+                Task { @MainActor in
+                    guard let index = self.sidebarWaitingReads.firstIndex(where: { $0.id == id }) else { return }
+                    self.sidebarWaitingReads.remove(at: index).continuation.resume(throwing: CancellationError())
+                }
+            }
+        }
+        defer {
+            if sidebarWaitingReads.isEmpty {
+                sidebarActiveReads -= 1
+            } else {
+                sidebarWaitingReads.removeFirst().continuation.resume()
+            }
+        }
+        try Task.checkCancellation()
+        return try await work()
+    }
+
+    /// A profile read is shared across overlapping sidebar selections. Approval
+    /// lookups are shared separately so Running never waits for them.
+    func sharedSidebarLiveStatus(
+        for sections: Set<SessionRailSection>, profiles: [String], connectionEpoch: Int, promptRevision: UInt64 = 0
+    ) async -> [SessionRailSection: SessionSidebarLiveStatus] {
+        guard !Task.isCancelled, !sections.isEmpty else { return [:] }
+        var statuses = Dictionary(uniqueKeysWithValues: sections.map { ($0, SessionSidebarLiveStatus()) })
+        let sources = await withTaskGroup(of: (String, [SessionSummary]?).self) { group in
+            for profile in Set(profiles) {
+                group.addTask {
+                    let key = SidebarReadKey(
+                        scope: .init(profileID: profile, resourceID: ""), connectionEpoch: connectionEpoch,
+                        promptRevision: promptRevision)
+                    let rows = try? await self.sidebarProfiles.load(key) {
+                        try await self.performSidebarRead {
+                            let result = try await self.activeSessions(profileID: profile)
+                            guard let rows = ControlCenterModel.parseSessions(result) else {
+                                throw HermesGateway.GatewayError.malformedResponse
+                            }
+                            return rows
+                        }
+                    }
+                    return (profile, rows)
+                }
+            }
+            var sources: [(String, [SessionSummary]?)] = []
+            for await source in group { sources.append(source) }
+            return sources
+        }
+        guard !Task.isCancelled else { return [:] }
+
+        var waiting: [(owner: ProfileScopedID, runtime: String)] = []
+        for (profile, rows) in sources {
+            guard let rows else {
+                for section in sections { statuses[section]?.isIncomplete = true }
+                continue
+            }
+            for row in rows where row.profileID == nil || row.profileID == profile {
+                let owner = ProfileScopedID(profileID: profile, resourceID: row.storedSessionID ?? row.id)
+                if sections.contains(.running), SessionSidebarFilterInventory.isRunning(row) {
+                    statuses[.running]?.ids.insert(owner)
+                } else if sections.contains(.needsYou),
+                    let attention = SessionSidebarLiveStatus.attentionStatus(for: row.state)
+                {
+                    statuses[.needsYou]?.attention[owner] = attention
+                    if row.state.lowercased() == "waiting" { waiting.append((owner, row.id)) }
+                }
+            }
+        }
+        await withTaskGroup(of: (ProfileScopedID, Bool?).self) { group in
+            for item in waiting {
+                guard let profile = item.owner.profileID else { continue }
+                group.addTask {
+                    let key = SidebarReadKey(
+                        scope: .init(profileID: profile, resourceID: item.runtime), connectionEpoch: connectionEpoch,
+                        promptRevision: promptRevision)
+                    let approval = try? await self.sidebarApprovals.load(key) {
+                        try await self.performSidebarRead {
+                            try await self.hasPendingSidebarApproval(runtimeID: item.runtime, profileID: profile)
+                        }
+                    }
+                    return (item.owner, approval)
+                }
+            }
+            for await (owner, approval) in group {
+                if approval == true { statuses[.needsYou]?.attention[owner] = .needsApproval }
+                if approval == nil { statuses[.needsYou]?.isIncomplete = true }
+            }
+        }
+        return Task.isCancelled ? [:] : statuses
     }
 
     func archivedSidebarSessions(scope: SessionSidebarArchive.Scope) async throws -> SessionSidebarArchive {
@@ -553,17 +636,35 @@ final class HermesControlRPC {
         // A literal plus must not be decoded as a space by the server.
         let profile = query.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B") ?? ""
         let pageSize = 100
+        let base = "/api/profiles/sessions?\(profile)&archived=only&order=recent&limit=\(pageSize)"
         var offset = 0
         var incomplete = false
         var sessions: [HermesSession] = []
         var seen = Set<ProfileScopedID>()
+        func accept(_ rows: [[String: Any]]) {
+            for row in rows {
+                guard let owner = row["profile"] as? String, !owner.isEmpty, scope.includes(owner),
+                    let session = DockModel.parseSession(row, profileID: owner)
+                else {
+                    incomplete = true
+                    continue
+                }
+                if session.appearsInSessionList, seen.insert(session.scopedID).inserted { sessions.append(session) }
+            }
+        }
+        if scope == .allProfiles, let gateway = client as? HermesGateway,
+            let partial = try await gateway.scanNativeSessionArchive(base, onPage: accept)
+        {
+            let ordered = await Task.detached(priority: Task.currentPriority) { [sessions] in
+                SidebarAgentGrouping.sortedNewestFirst(sessions, tieBreakByID: true)
+            }.value
+            try Task.checkCancellation()
+            return SessionSidebarArchive(sessions: ordered, isIncomplete: incomplete || partial)
+        }
         while true {
             try Task.checkCancellation()
             do {
-                let path =
-                    "/api/profiles/sessions?\(profile)&archived=only&order=recent"
-                    + "&limit=\(pageSize)&offset=\(offset)"
-                let page = try await client.fetchHTTP(path)
+                let page = try await client.fetchHTTP(base + "&offset=\(offset)")
                 try Task.checkCancellation()
                 guard let rows = page["sessions"] as? [[String: Any]],
                     let total = page["total"] as? Int, total >= 0
@@ -573,15 +674,7 @@ final class HermesControlRPC {
                     incomplete || !(page["errors"] as? [[String: Any]] ?? []).isEmpty
                     || !(page["storage"] as? [String: String] ?? [:]).isEmpty
                 let archivedRows = rows.filter { $0["archived"] as? Bool == true }
-                for row in archivedRows {
-                    guard let owner = row["profile"] as? String, !owner.isEmpty, scope.includes(owner),
-                        let session = DockModel.parseSession(row, profileID: owner)
-                    else {
-                        incomplete = true
-                        continue
-                    }
-                    if seen.insert(session.scopedID).inserted { sessions.append(session) }
-                }
+                accept(archivedRows)
                 // The server can append live pinned rows outside its archive window.
                 offset += min(pageSize, archivedRows.count)
                 if offset >= total { break }

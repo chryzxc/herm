@@ -122,8 +122,6 @@ struct WorkActivityView: View, Equatable {
         let _ = HermPerformanceRecorder.countBody("WorkActivityView")
         VStack(alignment: .leading, spacing: 16) {
             toolbar
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("activity-work-toolbar")
             if let index {
                 // Wide windows split into calendar | detail; narrow ones stack them.
                 GeometryReader { proxy in
