@@ -90,7 +90,7 @@ struct ConversationTranscriptView: View, Equatable {
         GeometryReader { viewport in
             let mapFits = viewport.size.width - trailingContentInset >= 820
             let showsMap = mapFits && snapshot.navigatorCount >= MessageNavigator.minimumMessagesToShowNavigator
-            let needsTimeline = hostVisible && mapFits && snapshot.hasEarlierHistory
+            let needsTimeline = hostVisible && !hostResizing && mapFits && snapshot.hasEarlierHistory
             let needsNavigator = hostVisible && (showsMap || isShowingMessageSearch)
             ScrollViewReader { proxy in
                 ZStack(alignment: .bottom) {

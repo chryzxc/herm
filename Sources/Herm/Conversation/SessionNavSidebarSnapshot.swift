@@ -86,7 +86,7 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
 
         /// Every input `conversationGroups` and `SidebarAgentGrouping.merged` read.
         func hasSameConversations(as other: Inputs) -> Bool {
-            sessions == other.sessions && projects == other.projects
+            sessions == other.sessions && pinnedSessions == other.pinnedSessions && projects == other.projects
                 && projectIDBySessionID == other.projectIDBySessionID
                 && projectSessionsByProjectID == other.projectSessionsByProjectID
                 && projectProfileID == other.projectProfileID
@@ -187,7 +187,7 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
             case .loading, .empty, .unavailable, .failed: []
             }
         if let resolved = inputs.resolvedAllProfilePins {
-            self.allProfilePinned = resolved.filter { !$0.isKanbanWorkerSession }
+            self.allProfilePinned = resolved.filter(\.appearsInSessionList)
         } else if let previous, previous.inputs.resolvedAllProfilePins == nil,
             previous.inputs.pinnedSessions == inputs.pinnedSessions,
             previous.inputs.allBotSessionsState == inputs.allBotSessionsState,
@@ -198,7 +198,7 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
             self.allProfilePinned = AllProfilesSessions.pinned(
                 scopePinned: inputs.pinnedSessions, scanned: scanned, scopeProfileID: inputs.profileScopeID
             )
-            .filter { !$0.isKanbanWorkerSession }
+            .filter(\.appearsInSessionList)
         }
         if let previous, previous.inputs.pinnedSessions == inputs.pinnedSessions {
             scopedPinIDs = previous.scopedPinIDs
@@ -225,8 +225,11 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
             self.scopedRecents = previous.scopedRecents
             self.allBotRecents = previous.allBotRecents
         } else {
-            let workerIDs = Set((inputs.sessions + scanned).lazy.filter(\.isKanbanWorkerSession).map(\.id))
-            let groups = Self.conversationGroups(inputs: inputs, excluding: workerIDs)
+            let internalSessions = Set(
+                (inputs.sessions + inputs.pinnedSessions + scanned).lazy.filter { !$0.appearsInSessionList }.map {
+                    ProfileScopedID(profileID: $0.profileID ?? inputs.profileScopeID ?? "default", resourceID: $0.id)
+                })
+            let groups = Self.conversationGroups(inputs: inputs, excluding: internalSessions)
             self.linkedProjectGroups = groups.filter(\.isLinked)
             self.conversations = Self.deduplicatedConversations(groups: groups)
             var linkedSessionIDs = Set<String>()
@@ -258,7 +261,7 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
             self.projectNameBySessionID = projectNameBySessionID
             self.projectPathBySessionID = projectPathBySessionID
             self.allBotConversations = SidebarAgentGrouping.merged(
-                all: scanned.filter { !$0.isKanbanWorkerSession }, scoped: self.conversations,
+                all: scanned.filter(\.appearsInSessionList), scoped: self.conversations,
                 scopeProfileID: inputs.profileScopeID)
             self.scopedRecents = SessionRecentsPresentation(self.conversations)
             // Both inventories have the same rows and order until the all-profile scan arrives.
@@ -272,7 +275,7 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
             self.scopedPinPresentation = previous.scopedPinPresentation
         } else {
             self.scopedPinPresentation = PinnedSessionPresentation(
-                pinned: inputs.pinnedSessions.filter { !$0.isKanbanWorkerSession }, live: conversations,
+                pinned: inputs.pinnedSessions.filter(\.appearsInSessionList), live: conversations,
                 projection: inputs.sessionProjectionState)
         }
         if let previous, reusesPinPresentation, previous.allProfilePinned == allProfilePinned {
@@ -302,6 +305,7 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
             previous.inputs.activeStatus == inputs.activeStatus,
             previous.inputs.seenAtByKey == inputs.seenAtByKey,
             previous.inputs.baselinedProfiles == inputs.baselinedProfiles,
+            previous.inputs.pendingPrompts == inputs.pendingPrompts,
             previous.attentionDots == attentionDots
         {
             self.sessionStatuses = previous.sessionStatuses
@@ -412,11 +416,18 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
         session.map(sessionDate) ?? .distantPast
     }
 
-    private static func conversationGroups(inputs: Inputs, excluding workerIDs: Set<String>)
+    private static func conversationGroups(inputs: Inputs, excluding internalSessions: Set<ProfileScopedID>)
         -> [SessionNavConversationGroup]
     {
         let recentSessions = SidebarAgentGrouping.sortedNewestFirst(
-            inputs.sessions.filter { !$0.isKanbanWorkerSession }, tieBreakByID: false)
+            inputs.sessions.filter(\.appearsInSessionList), tieBreakByID: false)
+        func showsProjectSession(_ summary: SessionSummary) -> Bool {
+            let profile = summary.profileID ?? inputs.projectProfileID ?? inputs.profileScopeID ?? "default"
+            return summary.appearsInSessionList
+                && !internalSessions.contains(.init(profileID: profile, resourceID: summary.id))
+                && !internalSessions.contains(
+                    .init(profileID: profile, resourceID: summary.storedSessionID ?? summary.id))
+        }
         var groups: [SessionNavConversationGroup] = []
         var assigned = Set<String>()
 
@@ -445,8 +456,7 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
             var sessionsByID = Dictionary(
                 members[index].map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             for summary in inputs.projectSessionsByProjectID[project.id] ?? project.previewSessions ?? [] {
-                guard !workerIDs.contains(summary.storedSessionID ?? summary.id), !workerIDs.contains(summary.id)
-                else { continue }
+                guard showsProjectSession(summary) else { continue }
                 let savedSession = sessionsByID[summary.id]
                 let updatedAt = [summary.updatedAt, savedSession?.updatedAt].compactMap { $0 }.max()
                 let savedSessionIsNewer = sessionDate(savedSession) > (summary.updatedAt ?? .distantPast)
@@ -460,7 +470,7 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
                     startedAt: savedSession?.startedAt,
                     updatedAt: updatedAt,
                     messageCount: savedSession?.messageCount ?? 0,
-                    source: savedSession?.source ?? "project",
+                    source: savedSession?.source ?? summary.source ?? "project",
                     isHidden: savedSession?.isHidden ?? false,
                     isWorking: savedSession?.isWorking ?? false,
                     hasUnreadUpdate: savedSession?.hasUnreadUpdate ?? false,
@@ -490,8 +500,7 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
         // group instead of dropping them with the bucket.
         for project in inputs.projects where !project.isRenderableProject && project.name != "__no_project__" {
             for summary in inputs.projectSessionsByProjectID[project.id] ?? [] {
-                guard !workerIDs.contains(summary.storedSessionID ?? summary.id), !workerIDs.contains(summary.id)
-                else { continue }
+                guard showsProjectSession(summary) else { continue }
                 let savedSession = unlinkedByID[summary.id]
                 let updatedAt = [summary.updatedAt, savedSession?.updatedAt].compactMap { $0 }.max()
                 let savedSessionIsNewer = sessionDate(savedSession) > (summary.updatedAt ?? .distantPast)
@@ -505,7 +514,7 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
                     startedAt: savedSession?.startedAt,
                     updatedAt: updatedAt,
                     messageCount: savedSession?.messageCount ?? 0,
-                    source: savedSession?.source ?? "conversation",
+                    source: savedSession?.source ?? summary.source ?? "conversation",
                     isHidden: savedSession?.isHidden ?? false,
                     isWorking: savedSession?.isWorking ?? false,
                     hasUnreadUpdate: savedSession?.hasUnreadUpdate ?? false,
@@ -547,7 +556,7 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
 
     private static func attentionDots(inputs: Inputs) -> [String: SessionAttentionDot] {
         var dots: [String: SessionAttentionDot] = [:]
-        for item in inputs.attention {
+        for item in inputs.attention where item.state == .open {
             guard let sessionID = item.reference.sessionID else { continue }
             dots[sessionID] =
                 item.kind == .approval
@@ -558,15 +567,10 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
         }
         for activity in inputs.latestActivities where dots[activity.sessionID] == nil {
             let state = activity.state.lowercased()
-            let name = activity.activityName.lowercased()
             if state.contains("fail") || state.contains("error") {
                 dots[activity.sessionID] = .failure
             } else if state.contains("complete") || state.contains("success") || state == "done" {
                 dots[activity.sessionID] = .success
-            } else if name.contains("clarif") {
-                dots[activity.sessionID] = .clarification
-            } else if name.contains("permission") || name.contains("approval") {
-                dots[activity.sessionID] = .warning
             }
         }
         return dots

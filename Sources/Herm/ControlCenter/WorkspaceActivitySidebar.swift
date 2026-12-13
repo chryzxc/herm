@@ -213,6 +213,9 @@ struct WorkspaceActivitySidebar: View {
     @State var projectsDisplayLimit = WorkspaceActivitySidebar.projectsPageSize
     @StateObject var commandCenterPreferences = CommandCenterPreferencesStore()
     @StateObject var taskSources: TaskSourceModel
+    @State var taskProjection = TaskWorkspaceProjectionCache<
+        TaskWorkspacePresentation.Inputs, TaskWorkspacePresentation.Page
+    >()
     struct SourcePlanKey: Hashable {
         let binding: UInt64
         let profile: String?

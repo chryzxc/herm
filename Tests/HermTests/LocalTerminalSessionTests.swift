@@ -84,6 +84,42 @@ struct LocalTerminalSessionTests {
         #expect(terminal.getScrollInvariantLine(row: 0)?.translateToString(trimRight: true) == "First")
     }
 
+    @MainActor @Test func remoteOutputSlicesPreserveOrderAndTerminalParserState() async {
+        let delivery = TerminalOutputDelivery()
+        let sessions = (0..<3).map { _ in LocalTerminalSession() }
+        let size = TerminalOutputDelivery.remoteChunkSize
+        var incoming = [[UInt8]]()
+        for index in sessions.indices {
+            let ansi = Array("\u{1b}[31m".utf8)
+            let first = Array(repeating: UInt8(0), count: size - 1) + ansi
+            let padding = Array(repeating: UInt8(0), count: 2 * size - first.count - 1)
+            incoming.append(first + padding + Array("é sample \(index)\u{1b}[0m".utf8))
+        }
+        var received = Array(repeating: [UInt8](), count: sessions.count)
+        let deliveries = sessions.indices.map { index in
+            Task {
+                await delivery.deliver(incoming[index]) { chunk in
+                    #expect(chunk.count <= size)
+                    received[index].append(contentsOf: chunk)
+                    sessions[index].emulator.view.receiveOutput(chunk)
+                    return true
+                }
+            }
+        }
+        for delivery in deliveries { await delivery.value }
+        #expect(received == incoming)
+        for (index, session) in sessions.enumerated() {
+            let line = session.emulator.view.getTerminal().getLine(row: 0)?.translateToString(trimRight: true)
+            #expect(line == "é sample \(index)")
+        }
+        var discarded = 0
+        await delivery.deliver(incoming[0]) { _ in
+            discarded += 1
+            return false
+        }
+        #expect(discarded == 1)
+    }
+
     @MainActor @Test func commandsRequireAnOpenShell() {
         let terminal = LocalTerminalSession()
         #expect(!terminal.submitCommand("pwd"))

@@ -6,6 +6,7 @@ import Testing
 @MainActor
 private final class PreloadingRegressionRPC: HermesRPCClientProtocol {
     var onEvent: ((String, [String: Any]) -> Void)?
+    var nativeVerified = false
     var fetchedPaths: [String] = []
     var failScan = false
     var holdTranscript = false
@@ -325,5 +326,22 @@ struct SessionPreloadingRegressionTests {
         await task?.value
         let key = WorkspaceIdentity.session(profileID: "two", sessionID: "shared")
         #expect(model.sessionTranscriptCache.value(for: key)?.messages.last?.text == "stored tail")
+    }
+
+    @Test func nativeSidebarFanOutHasItsOwnCadenceAndManualRefreshBypassesIt() async {
+        let client = PreloadingRegressionRPC()
+        client.nativeVerified = true
+        let model = DockModel(loadArchives: false, rpcClient: client)
+        defer { model.shutdown() }
+        model.loadAllBotSessions(force: true)
+        await model.allBotSessionsTask?.value
+        model.allBotSessionsLoadedAt = Date().addingTimeInterval(-10)
+        model.loadAllBotSessions()
+        #expect(model.allBotSessionsTask == nil)
+
+        model.loadAllBotSessions(force: true)
+        await model.allBotSessionsTask?.value
+        let scans = client.fetchedPaths.filter { $0.hasPrefix("/api/profiles/sessions/sidebar") }
+        #expect(scans.count == 2)
     }
 }

@@ -128,6 +128,11 @@ struct NativeMarkdownDocumentHost: NSViewRepresentable, Equatable {
     var bodySize: CGFloat = DockTypography.size(.conversation)
     var bodyWeight: NSFont.Weight = .regular
 
+    private var resizeMeasurement: NativeMarkdownDocumentContainerView.ResizeMeasurement {
+        guard hostResizing else { return .exact }
+        return panePacesLayout ? .paced : .deferred
+    }
+
     init(
         source: String, key: MarkdownRenderKey, streamingSections: [MarkdownRenderSection]? = nil,
         bodySize: CGFloat = DockTypography.size(.conversation), bodyWeight: NSFont.Weight = .regular,
@@ -153,7 +158,7 @@ struct NativeMarkdownDocumentHost: NSViewRepresentable, Equatable {
         view.scrollController = scrollController
         view.markdownOpenURL = context.environment.markdownOpenURL
         view.keepsAccessibilitySectionsMounted = voiceOverEnabled || switchControlEnabled
-        view.defersWidthMeasurement = hostResizing && !panePacesLayout
+        view.resizeMeasurement = resizeMeasurement
         view.setBodyStyle(size: DockWorkspaceScale.points(bodySize, scale: workspaceScale), weight: bodyWeight)
         context.coordinator.update(
             view, source: source, key: key, sections: streamingSections, cacheResult: cacheResult)
@@ -164,7 +169,7 @@ struct NativeMarkdownDocumentHost: NSViewRepresentable, Equatable {
         nsView.scrollController = scrollController
         nsView.markdownOpenURL = context.environment.markdownOpenURL
         nsView.keepsAccessibilitySectionsMounted = voiceOverEnabled || switchControlEnabled
-        nsView.defersWidthMeasurement = hostResizing && !panePacesLayout
+        nsView.resizeMeasurement = resizeMeasurement
         nsView.setBodyStyle(size: DockWorkspaceScale.points(bodySize, scale: workspaceScale), weight: bodyWeight)
         context.coordinator.update(
             nsView, source: source, key: key, sections: streamingSections, cacheResult: cacheResult)
@@ -446,11 +451,13 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
             if oldValue != keepsAccessibilitySectionsMounted { needsLayout = true }
         }
     }
-    var defersWidthMeasurement = false {
+    enum ResizeMeasurement { case exact, paced, deferred }
+
+    var resizeMeasurement: ResizeMeasurement = .exact {
         didSet {
-            guard oldValue != defersWidthMeasurement else { return }
-            clipsToBounds = defersWidthMeasurement
-            if !defersWidthMeasurement {
+            guard oldValue != resizeMeasurement else { return }
+            clipsToBounds = resizeMeasurement == .deferred
+            if resizeMeasurement == .exact || (oldValue == .deferred && resizeMeasurement == .paced) {
                 needsLayout = true
                 invalidateIntrinsicContentSize()
             }
@@ -458,8 +465,21 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     }
 
     private var usesFrozenWidth: Bool {
-        defersWidthMeasurement && !isStreamingDocument && !keepsAccessibilitySectionsMounted
-            && !fullKeyboardAccess && cachedIntrinsicHeight != nil
+        resizeMeasurement == .deferred && canReuseWidthDuringResize && cachedIntrinsicHeight != nil
+    }
+
+    private var canReuseWidthDuringResize: Bool {
+        !isStreamingDocument && !keepsAccessibilitySectionsMounted && !fullKeyboardAccess
+    }
+
+    private func measurementWidth(for proposed: CGFloat) -> CGFloat {
+        let width = max(1, proposed)
+        let step: CGFloat = 16
+        // Round down so the live text still fits inside the pane.
+        guard resizeMeasurement == .paced, canReuseWidthDuringResize, width >= step, width != cachedSolveWidth else {
+            return width
+        }
+        return (width / step).rounded(.down) * step
     }
 
     override var isFlipped: Bool { true }
@@ -551,15 +571,14 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     }
 
     func measuredHeight(forWidth proposedWidth: CGFloat) -> CGFloat {
-        // Keep using the solved reply while the divider moves. The final width
-        // reuses exact prepared or shared measurements on the next layout.
         if usesFrozenWidth, let cachedIntrinsicHeight { return cachedIntrinsicHeight }
-        let width = max(1, proposedWidth)
+        let width = measurementWidth(for: proposedWidth)
+        let isExactWidth = resizeMeasurement != .paced || width == proposedWidth
         let context = MeasurementContext(
             width: width, bodySize: bodySize, bodyWeight: bodyWeight,
             themeRevision: DockThemeRuntime.revision, mentionRevision: BotMentions.revision,
             themeID: DockThemeRuntime.current)
-        scrollController?.markdownMeasurementContext = context
+        if isExactWidth { scrollController?.markdownMeasurementContext = context }
         if let cached = cachedIntrinsicHeight, cachedSolveWidth == width {
             return cached
         }
@@ -598,7 +617,7 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
                     height = measuringView.measuredHeight(forWidth: width)
                     sectionMeasurementCount += 1
                     if Self.tracksPerformance { Self.totalForegroundMeasurements += 1 }
-                    if sharesHeight {
+                    if sharesHeight && isExactWidth {
                         NativeMarkdownCompletedHeightCache.store(height, for: key)
                     }
                 }
@@ -621,7 +640,7 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
-        let widthChanged = frame.width != newSize.width
+        let widthChanged = measurementWidth(for: frame.width) != measurementWidth(for: newSize.width)
         super.setFrameSize(newSize)
         if widthChanged && !usesFrozenWidth {
             needsLayout = true
@@ -680,7 +699,7 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     private func viewportDidChange(keepAll: Bool) {
         let start = HermPerformanceRecorder.active ? CACurrentMediaTime() : 0
         defer { if start > 0 { HermPerformanceRecorder.recordWork("markdown.viewport", since: start) } }
-        guard bounds.width > 1, cachedSolveWidth == bounds.width || usesFrozenWidth,
+        guard bounds.width > 1, cachedSolveWidth == measurementWidth(for: bounds.width) || usesFrozenWidth,
             entries.count == cachedFrames.count
         else {
             needsLayout = true

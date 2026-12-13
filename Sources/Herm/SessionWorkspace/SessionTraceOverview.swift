@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Three time-space routes, cached with the projection rather than rebuilt on clock ticks.
-struct SessionTraceOverviewGeometry {
-    enum Route: Int, CaseIterable {
+struct SessionTraceOverviewGeometry: Sendable {
+    enum Route: Int, CaseIterable, Sendable {
         case requests, workers, actions
 
         static let height: CGFloat = 14
@@ -33,7 +33,7 @@ struct SessionTraceOverviewGeometry {
         }
     }
 
-    struct RouteMarks {
+    struct RouteMarks: Sendable {
         var spans = Path()
         var moments = Path()
     }

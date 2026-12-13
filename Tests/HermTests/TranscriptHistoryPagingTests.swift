@@ -414,7 +414,7 @@ struct TranscriptHistoryPagingTests {
             ])
     }
 
-    @Test func timelineRecoversFullActivityAfterAnOlderPageFails() async throws {
+    @Test func timelinePagesAndRetriesWithoutChangingTheChatBuffer() async throws {
         let rpc = PagedTranscriptRPCClient()
         rpc.storedRows = storedTranscript(turns: 400)
         let model = DockModel(initialSessionID: "trace-history", loadArchives: false, rpcClient: rpc)
@@ -429,21 +429,30 @@ struct TranscriptHistoryPagingTests {
         rpc.failHTTP = true
         let trace = SessionTraceModel()
         defer { trace.suspend() }
-        trace.observe(model, fullHistory: true)
-        try await waitUntil({ trace.coverage != .loading }, timeout: 5)
+        let chatCursor = model.transcriptHistoryCursor
+        trace.observe(model, readsEarlierHistory: true)
+        #expect(trace.coverage == .more)
+        #expect(rpc.fetchedPaths.isEmpty)
+        await (try #require(trace.loadEarlierHistory())).value
         try #require(trace.coverage == .partial)
         #expect(trace.turns.first?.title != "question 0")
         #expect(trace.turns.last?.title == "question 399")
         rpc.failHTTP = false
-        trace.retryHistory()
-        try await waitUntil({ trace.coverage != .loading }, timeout: 5)
+        for _ in 0..<6 where trace.coverage != .complete {
+            await (try #require(trace.loadEarlierHistory())).value
+            #expect(model.messages.map(\.id) == [latest.id])
+            #expect(model.transcriptHistoryCursor == chatCursor)
+        }
         #expect(trace.coverage == .complete)
         #expect(trace.turns.count == 400)
         #expect(trace.turns.first?.title == "question 0")
         #expect(trace.turns.last?.title == "question 399")
-        let remaining = model.hasUnloadedTranscript
-        #expect(!remaining)
+        #expect(model.hasUnloadedTranscript)
         #expect(rpc.fetchedPaths.count > 2)
+
+        _ = try #require(await model.loadTranscriptHistory(through: 1))
+        trace.update(model)
+        #expect(trace.turns.count == 400, "Opening the same stored prompts in chat must not duplicate Timeline turns")
     }
 
     @Test func jumpingToAnUnloadedPromptLoadsHistoryThroughIt() async throws {
@@ -559,6 +568,55 @@ struct TranscriptHistoryPagingTests {
         }
     }
 
+    @Test func anOldLiveNoticeDoesNotPinStoredHistoryOrDiscardAPendingReply() async throws {
+        let rpc = PagedTranscriptRPCClient()
+        let model = liveTranscript(rpc)
+        defer { model.shutdown() }
+        let tail = model.messages.suffix(160).map(\.id)
+        model.appendSystemEvent(SystemEvent(label: "Status"), text: "Older live notice", key: "status")
+        let notice = model.messages.removeLast()
+        model.messages.insert(notice, at: 0)
+        let pending = ChatMessage(role: .user, text: "Not yet stored")
+        model.messages.append(pending)
+
+        model.scheduleLiveTranscriptRetention()
+        await (try #require(model.liveTranscriptRetentionTask)).value
+
+        #expect(model.messages.map(\.id) == tail + [pending.id])
+        #expect(model.systemEventMessageIDs["status"] == nil)
+        #expect(model.hasUnloadedTranscript)
+    }
+
+    @Test func aRecoveredStoredNoteKeepsItsIdentityAndDoesNotPinThePrefix() async throws {
+        let rpc = PagedTranscriptRPCClient()
+        let model = liveTranscript(rpc, timestamped: true)
+        defer { model.shutdown() }
+        let timestamp = try #require(model.messages.first?.timestamp).addingTimeInterval(0.5)
+        let note = ChatMessage(
+            role: .hermes, text: "Recovered stored note", timestamp: timestamp, systemEvent: .init(label: "Notice"))
+        let reference = StoredMessageReference(rowID: 50_000, uid: "stored-note")
+        rpc.storedRows.insert(
+            [
+                "id": reference.rowID, "role": "system", "content": note.text,
+                "timestamp": timestamp.timeIntervalSince1970,
+            ],
+            at: 1)
+        model.insertTimelineMessages([note], references: [note.id: reference])
+        let reread = ChatMessage(
+            role: .hermes, text: note.text, timestamp: timestamp, systemEvent: note.systemEvent)
+        model.insertTimelineMessages([reread], references: [reread.id: reference])
+        #expect(model.messages.filter { $0.text == note.text }.map(\.id) == [note.id])
+        #expect(model.transcriptMessageIDsByRowID[reference.rowID] == note.id)
+        #expect(model.storedMessageReferences[note.id] == reference)
+
+        model.scheduleLiveTranscriptRetention()
+        await (try #require(model.liveTranscriptRetentionTask)).value
+        #expect(!model.messages.contains { $0.id == note.id })
+        #expect(model.hasUnloadedTranscript)
+        _ = try #require(await model.loadTranscriptHistory(through: 1))
+        #expect(model.messages.filter { $0.text == note.text }.count == 1)
+    }
+
     @Test func liveRetentionKeepsTheReaderPositionWhenScrollbackStartsDuringTheRead() async throws {
         let rpc = PagedTranscriptRPCClient()
         rpc.pageDelay = .milliseconds(100)
@@ -578,8 +636,47 @@ struct TranscriptHistoryPagingTests {
         #expect(model.transcriptHistoryCursor == nil)
     }
 
-    private func liveTranscript(_ rpc: PagedTranscriptRPCClient, omittingRow: Int? = nil) -> DockModel {
+    @Test func archivedBotRepliesAgeOutAndKeepTheirIdentitiesInScrollback() async throws {
+        let rpc = PagedTranscriptRPCClient()
+        let model = liveTranscript(rpc)
+        defer { model.shutdown() }
+        let records = (0..<24).map { index in
+            BotActivityRecord(
+                id: "bot-dispatch:fixture-\(index)", originSessionID: "live", botID: "fixture-bot",
+                botName: "Fixture Bot", summary: "Review", state: .completed,
+                createdAt: Date(timeIntervalSince1970: Double(index)),
+                updatedAt: Date(timeIntervalSince1970: Double(index) + 0.5), result: "Archived reply \(index)")
+        }
+        model.restoreBotActivityArchive(["live": records])
+        model.mergePersistedBotActivities(for: ["live"])
+        let archiveIDs = records.map { $0.transcriptRowID("reply") }
+        #expect(model.messages.prefix(records.count).map(\.id) == archiveIDs)
+        let unsaved = ChatMessage(role: .user, text: "Pending")
+        model.messages.append(unsaved)
+
+        model.scheduleLiveTranscriptRetention()
+        await (try #require(model.liveTranscriptRetentionTask)).value
+        #expect(model.deferredBotArchiveRows.map(\.messageID) == archiveIDs)
+        #expect(model.messages.last?.id == unsaved.id)
+        #expect(!model.messages.contains { $0.id == archiveIDs[0] })
+
+        let search = MessageNavigatorSearchRequest(
+            snapshot: .empty, sessionID: "live", query: "Archived reply 0")
+        let matches = try await model.searchTranscript(search)
+        #expect(matches.map(\.messageID) == [archiveIDs[0]])
+        #expect(await model.loadTranscriptHistory(through: nil, archivedBotID: archiveIDs[0]) == archiveIDs[0])
+        #expect(model.messages.prefix(records.count).map(\.id) == archiveIDs)
+        #expect(model.messages.last?.id == unsaved.id)
+        #expect(!model.hasUnloadedTranscript)
+    }
+
+    private func liveTranscript(
+        _ rpc: PagedTranscriptRPCClient, omittingRow: Int? = nil, timestamped: Bool = false
+    ) -> DockModel {
         rpc.storedRows = storedTranscript(turns: 270)
+        if timestamped {
+            for index in rpc.storedRows.indices { rpc.storedRows[index]["timestamp"] = 1_000.0 + Double(index) }
+        }
         let model = DockModel(initialSessionID: "live", loadArchives: false, rpcClient: rpc)
         let restored = DockModel.parseMessages(TranscriptHistoryPaging.displayRows(fromStoredRows: rpc.storedRows))
         model.messages = restored.messages

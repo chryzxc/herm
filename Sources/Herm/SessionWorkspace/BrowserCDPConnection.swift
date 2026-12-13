@@ -213,6 +213,13 @@ final class CDPConnection {
         // Chrome replies even to every wheel event and frame acknowledgment. Only an
         // awaited command has a consumer. Discard other receipts before waking the UI.
         if let id = object["id"] as? Int, !pending.withLock({ $0[id] != nil }) { return nil }
+        // The shared browser's console displays errors, so ordinary log traffic
+        // can be dropped before it queues behind input and navigation.
+        if object["method"] as? String == "Runtime.consoleAPICalled",
+            (object["params"] as? [String: Any])?["type"] as? String != "error"
+        {
+            return nil
+        }
         let reply = Reply(value: object)
         guard object["method"] as? String == "Page.screencastFrame" else { return .object(reply) }
         guard let params = object["params"] as? [String: Any], let source = params["frameSource"] as? FrameSource

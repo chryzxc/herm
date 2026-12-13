@@ -144,6 +144,47 @@ struct SessionProcessIsolationTests {
         #expect(control.dockModel === primary)
     }
 
+    @Test func resizingThreeChatsKeepsTheInspectorMountedAcrossItsDockingThreshold() async throws {
+        let client = SessionProcessIsolationClient()
+        let primary = DockModel(initialSessionID: "primary", loadArchives: false, rpcClient: client)
+        let store = SessionPaneStore()
+        store.runtime = primary
+        defer { store.closeAll() }
+        for index in 1...2 {
+            store.open(
+                QuickDestination(profileID: nil, sessionID: "fixture-\(index)", title: "Conversation \(index)"),
+                target: .newPanel(index))
+        }
+        try #require(store.panels.count == 3)
+        var mounted = 0
+        var unmounted = 0
+        let inspector = AnyView(
+            Color.clear.onAppear { mounted += 1 }.onDisappear { unmounted += 1 })
+        let host = NSHostingView(
+            rootView: SessionPaneRow(
+                store: store, control: ControlCenterModel(rpc: HermesControlRPC(client: client)), bots: BotModeModel(),
+                isEnabled: true, headerHeight: 40, usesWindowChrome: false, leadingControls: nil, inspector: inspector,
+                activeHeader: { _ in Color.clear },
+                conversation: { _, _, _ in Color.clear }
+            ).environment(\.dockHostResizing, true))
+        host.sizingOptions = []
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1_340, height: 600), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+
+        for width: CGFloat in [1_340, 1_120, 1_340, 1_120] {
+            window.setContentSize(CGSize(width: width, height: 600))
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(host.bounds.width == width)
+            #expect(mounted == 1)
+            #expect(unmounted == 0)
+        }
+    }
+
     @Test func focusingThreeColumnsKeepsNativeScrollViewsAndOffsets() async throws {
         let client = SessionProcessIsolationClient()
         let primary = DockModel(initialSessionID: "fixture-primary", rpcClient: client)

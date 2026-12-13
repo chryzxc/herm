@@ -163,11 +163,9 @@ struct SessionFilesView: View {
         .task(id: largeTreeSearch) {
             guard let search = largeTreeSearch, searchResult?.0 != search else { return }
             do { try await Task.sleep(for: .milliseconds(70)) } catch { return }
-            let worker = Task.detached(priority: .userInitiated) {
-                ExplorerVisibleTree.project(index: search.index, expanded: [], query: search.query)
-            }
-            let result = await worker.value
-            guard !Task.isCancelled, largeTreeSearch == search else { return }
+            guard let result = await ExplorerVisibleTree.search(index: search.index, query: search.query),
+                !Task.isCancelled, largeTreeSearch == search
+            else { return }
             searchResult = (search, result)
             if submittedSearch == search {
                 submittedSearch = nil

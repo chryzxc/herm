@@ -39,7 +39,7 @@ struct SessionActivityGlyph: View {
 }
 
 /// Aggregate the resolved statuses used by conversation rows.
-struct ChatRailActivity: Equatable {
+struct ChatRailActivity: Equatable, Sendable {
     let isWorking: Bool
     let unreadCount: Int
 

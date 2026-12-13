@@ -128,6 +128,60 @@ struct ArtifactIndexLoaderTests {
         id: "s", profileID: "work", title: "Archive", preview: "", startedAt: nil,
         updatedAt: Date(timeIntervalSince1970: 100), messageCount: 650, source: "hermes")
 
+    @Test func outputRefreshKeepsItsStoredBoundaryAfterLocalHistoryTrims() async throws {
+        func row(_ id: Int, _ content: String) -> [String: Any] {
+            ["id": id, "role": "assistant", "content": content, "timestamp": Double(id)]
+        }
+        let newest = try #require(ArtifactService.RowMarker(row(3_498, "Old head")))
+        let prior = ArtifactIndexLoader.CachedSession(
+            session: session,
+            records: ArtifactService.extract(
+                session: session, messages: [row(4, "MEDIA: /tmp/old.png")]),
+            newest: newest)
+        let current = HermesSession(
+            id: session.id, profileID: session.profileID, title: session.title, preview: "", startedAt: nil,
+            updatedAt: Date(timeIntervalSince1970: 110), messageCount: 160, source: "hermes")
+        var offsets: [Int] = []
+        let result = await ArtifactIndexLoader.load(sessions: [current], appendingTo: prior) { _, offset in
+            offsets.append(offset)
+            guard offset == 0 else { return ["data": []] }
+            return [
+                "data": [
+                    row(3_497, "MEDIA: /tmp/already-indexed.png"), row(3_498, "Old head"),
+                    row(3_499, "MEDIA: /tmp/old.png"), row(3_500, "MEDIA: /tmp/new.png"),
+                ],
+                "pagination": ["limit": 4],
+            ]
+        }
+        #expect(offsets == [0])
+        let indexed = try #require(result.first)
+        #expect(Set(indexed.records.map(\.value)) == ["/tmp/old.png", "/tmp/new.png"])
+        #expect(indexed.records.first { $0.value == "/tmp/old.png" }?.timestamp == Date(timeIntervalSince1970: 4))
+        #expect(indexed.newest?.id == 3_500)
+    }
+
+    @Test func editedOutputCheckpointFallsBackToActualArchive() async throws {
+        let marker = try #require(ArtifactService.RowMarker(["id": 600, "role": "assistant", "content": "Old"]))
+        let prior = ArtifactIndexLoader.CachedSession(
+            session: session,
+            records: ArtifactService.extract(
+                session: session, messages: [["role": "assistant", "content": "MEDIA: /tmp/discard.png"]]),
+            newest: marker)
+        var offsets: [Int] = []
+        let result = await ArtifactIndexLoader.load(sessions: [session], appendingTo: prior) { _, offset in
+            offsets.append(offset)
+            if offset == 0 {
+                return [
+                    "data": [["id": 600, "role": "assistant", "content": "MEDIA: /tmp/edited.png"]],
+                    "pagination": ["limit": 1],
+                ]
+            }
+            return ["data": [], "pagination": ["limit": 1]]
+        }
+        #expect(offsets == [0, 1])
+        #expect(result.first?.records.map(\.value) == ["/tmp/edited.png"])
+    }
+
     @Test func sharedProgressReplaysToLateConsumersAndFailureDoesNotCache() async throws {
         let index = ArtifactIndexStore()
         let owner = NSObject()

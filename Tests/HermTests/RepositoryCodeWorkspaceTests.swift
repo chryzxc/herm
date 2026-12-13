@@ -39,6 +39,33 @@ private final class GitHubTokenResolverProbe: @unchecked Sendable {
 }
 
 struct RepositoryCodeWorkspaceTests {
+    @MainActor @Test func codeEditorLineIndexTracksNativeEditsAndWholeDocumentReplacements() throws {
+        let editor = CodeEditorContainerView(text: "🧩 first\r\nsecond\nthird", filePath: "sample.swift")
+        let text = editor.textView
+        let storage = try #require(text.textStorage)
+        func checkOffsets() {
+            let offsets = [0] + storage.string.utf16.enumerated().compactMap { $0.element == 10 ? $0.offset + 1 : nil }
+            #expect(text.lineStarts == offsets)
+            #expect(text.lineNumber(at: storage.length) == offsets.count)
+        }
+        checkOffsets()
+        storage.beginEditing()
+        let length = storage.length
+        storage.replaceCharacters(in: NSRange(location: length, length: 0), with: "\nLast")
+        storage.replaceCharacters(in: NSRange(location: 0, length: 2), with: "First\n")
+        storage.endEditing()
+        checkOffsets()
+        let crlf = (storage.string as NSString).range(of: "\r\n")
+        try #require(crlf.location != NSNotFound)
+        storage.replaceCharacters(in: crlf, with: " ")
+        checkOffsets()
+        storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: "")
+        checkOffsets()
+        editor.setText("New\nDocument\n", filePath: "new.swift")
+        checkOffsets()
+        #expect(text.lineStarts == [0, 4, 13])
+    }
+
     @Test func sessionRepositoryScopeKeepsSessionsDistinctForOnePath() {
         let first = SessionRepositoryScope(sessionID: "session-a", repositoryPath: "/workspace/repo")
         let second = SessionRepositoryScope(sessionID: "session-b", repositoryPath: "/workspace/repo")
@@ -587,6 +614,43 @@ struct RepositoryCodeWorkspaceTests {
             revision.fingerprint
                 == RepositoryService.fingerprint(
                     repositoryID: changes.repositoryID, headRevision: changes.headRevision, identities: parts))
+    }
+
+    @Test func namedWatchEventsReuseOnlyUntouchedWorkingFiles() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("herm-watch-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(runGit(path: root.path, arguments: ["init", "-q"]))
+        let edited = root.appendingPathComponent("edited.txt")
+        let untouched = root.appendingPathComponent("untouched.txt")
+        for file in [edited, untouched] {
+            try "before".write(to: file, atomically: true, encoding: .utf8)
+        }
+        let oldChanges = await RepositoryService.changeSnapshot(path: root.path)
+        let oldRevision = try #require(await RepositoryService.changeRevision(path: root.path, changes: oldChanges))
+        let previous = RepositoryWatchRevision(changes: oldChanges, revision: oldRevision)
+        try "after".write(to: edited, atomically: true, encoding: .utf8)
+        let changes = await RepositoryService.changeSnapshot(path: root.path)
+        let full = try #require(await RepositoryService.changeRevision(path: root.path, changes: changes))
+        let incremental = await RepositoryService.changeRevision(
+            path: root.path, changes: changes, previous: previous, changedPaths: ["edited.txt"])
+        #expect(incremental == full)
+        #expect(incremental?.fingerprint != oldRevision.fingerprint)
+
+        let cached = RepositoryWatchRevision(
+            changes: oldChanges,
+            revision: .init(
+                fingerprint: "fixture",
+                fileIdentities: [
+                    "worktree:edited.txt": "old",
+                    "worktree:untouched.txt": "cached",
+                ]))
+        let named = await RepositoryService.changeRevision(
+            path: root.path, changes: changes, previous: cached, changedPaths: ["edited.txt"])
+        #expect(named?.fileIdentities["worktree:untouched.txt"] == "cached")
+        #expect(named?.fileIdentities["worktree:edited.txt"] == full.fileIdentities["worktree:edited.txt"])
+        let uncertain = await RepositoryService.changeRevision(path: root.path, changes: changes, previous: cached)
+        #expect(uncertain == full)
     }
 
     private func runGit(path: String, arguments: [String]) -> Bool {

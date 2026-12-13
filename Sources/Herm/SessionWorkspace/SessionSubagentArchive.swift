@@ -11,6 +11,7 @@ enum SessionSubagentArchive {
     }
 
     struct Page {
+        let id = UUID()
         let rows: [SessionTraceRow]
         let partial: Bool
     }

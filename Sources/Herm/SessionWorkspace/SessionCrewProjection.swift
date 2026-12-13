@@ -1,8 +1,8 @@
 import Foundation
 
 /// A disposable index over the same rows the waterfall renders. No separate event store.
-struct SessionCrewProjection {
-    struct Actor: Identifiable, Equatable {
+struct SessionCrewProjection: Sendable {
+    struct Actor: Identifiable, Equatable, Sendable {
         let row: SessionTraceRow
         let parentID: String?
         let name: String
