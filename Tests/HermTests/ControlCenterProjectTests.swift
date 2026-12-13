@@ -4,7 +4,53 @@ import Testing
 @testable import Herm
 
 @MainActor
+private final class ProjectLinkRPCClient: HermesRPCClientProtocol {
+    var onEvent: ((String, [String: Any]) -> Void)?
+    var result: [String: Any] = [:]
+    var profile: String?
+    var fail = false
+    var requests: [String] = []
+    func connect() async throws {}
+    func close() {}
+    func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
+        requests.append(method)
+        if method == "projects.tree" {
+            profile = params["profile"] as? String
+            if fail { throw HermesGateway.GatewayError.disconnected }
+            return result
+        }
+        return [:]
+    }
+}
+
+@MainActor
 struct ControlCenterProjectTests {
+    @Test func projectLinkLookupDistinguishesMissFromUnavailable() async throws {
+        let client = ProjectLinkRPCClient()
+        let model = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        model.setProjectProfile("fixture")
+        let directory = FileManager.default.temporaryDirectory.path
+        client.result = ["projects": [["id": "p_demo", "repositories": [["path": directory]]]]]
+        #expect(try await model.projectDirectoryForDeepLink(id: "p_demo") == directory)
+        #expect(try await model.projectDirectoryForDeepLink(id: "p_dem") == nil)
+        #expect(client.profile == "fixture")
+        client.result = ["projects": []]
+        #expect(try await model.projectDirectoryForDeepLink(id: "p_demo") == nil)
+        for rows: Any in [[[:]], [["id": ""]], [["id": "p_demo"], ["id": "p_demo"]], "invalid"] {
+            client.result = ["projects": rows]
+            await #expect(throws: (any Error).self) { try await model.projectDirectoryForDeepLink(id: "p_demo") }
+        }
+        client.result = [:]
+        await #expect(throws: (any Error).self) { try await model.projectDirectoryForDeepLink(id: "p_demo") }
+        client.result = ["projects": [["id": "p_demo", "path": "/dev/null"]]]
+        await #expect(throws: (any Error).self) { try await model.projectDirectoryForDeepLink(id: "p_demo") }
+        client.fail = true
+        await #expect(throws: (any Error).self) { try await model.projectDirectoryForDeepLink(id: "p_demo") }
+        model.setProjectProfile(nil)
+        await #expect(throws: (any Error).self) { try await model.projectDirectoryForDeepLink(id: "p_demo") }
+        #expect(!client.requests.contains("session.create"))
+    }
+
     @Test func projectCreationAllowsNoSourceFolder() async {
         let client = ProjectSessionActionRPCClient()
         let model = ControlCenterModel(rpc: HermesControlRPC(client: client))

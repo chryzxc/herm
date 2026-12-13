@@ -1096,6 +1096,7 @@ struct QueuedPrompt: Identifiable {
     var botRecipient: BotSummary? = nil
     var profileID: String? = nil
     var mentionProfiles: [String] = []
+    var requiresExplicitSend = false
 }
 
 struct ImageAttachment: Identifiable {

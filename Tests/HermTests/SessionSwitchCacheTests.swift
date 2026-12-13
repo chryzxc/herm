@@ -587,7 +587,9 @@ struct SessionSwitchCacheTests {
         model.streamingMessageSessionID = runtimeID
 
         var focus: [String] = []
-        model.focusDetachedSession = { _ in
+        model.focusDetachedSession = { id, owner in
+            #expect(id == "a")
+            #expect(owner == profile)
             focus.append("detached")
             return true
         }
@@ -597,7 +599,7 @@ struct SessionSwitchCacheTests {
         }
         model.resumeBotChat(selected)
         #expect(focus == ["detached"])
-        model.focusDetachedSession = { _ in
+        model.focusDetachedSession = { _, _ in
             focus.append("detached")
             return false
         }

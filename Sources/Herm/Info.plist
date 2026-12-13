@@ -6,6 +6,17 @@
     <string>fIr16C9UFLv5pLY4UWX3wMdKn0oIkhxzcZVTIuilKjk=</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.chryzxc.Herm</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>io.github.chryzxc.Herm</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>CFBundleURLSchemes</key>
+            <array><string>herm</string></array>
+        </dict>
+    </array>
     <key>CFBundleName</key>
     <string>Herm</string>
     <key>CFBundleDisplayName</key>

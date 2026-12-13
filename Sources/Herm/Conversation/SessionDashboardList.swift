@@ -133,7 +133,7 @@ struct SessionDashboardList: View, Equatable {
     init(
         sidebar: SessionNavSidebarModel, selection: SessionDashboardSelection, isCurrent: Bool,
         onSelect: @escaping (HermesSession) -> Void, client: HermesRPCClientProtocol? = nil,
-        model: DockModel? = nil, tileBots: [String: SessionDashboardBot] = [:]
+        model: DockModel? = nil, tileBots: [String: SessionDashboardBot] = [:], attentionVisit: UUID? = nil
     ) {
         self.sidebar = sidebar
         self.selection = selection
@@ -142,6 +142,7 @@ struct SessionDashboardList: View, Equatable {
         self.client = client
         self.model = model
         self.tileBots = tileBots
+        _section = State(initialValue: attentionVisit == nil ? nil : .attention)
         _projection = StateObject(wrappedValue: SessionDashboardBoardModel(sidebar: sidebar))
     }
 

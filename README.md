@@ -500,6 +500,15 @@ Shared interface motion includes smoothly updating progress meters and section c
 
 ### Conversations
 
+Herm accepts external links for exact IDs in the current workspace and profile:
+`herm://session/<id>`, `herm://new?project=<id>&prompt=<text>`,
+`herm://kanban/<task-id>`, and `herm://approvals`. A project link requires an
+available local project folder. Encode each value separately: for example,
+`herm://new?project=p_demo&prompt=Review%20A%2BB%20%26%20notes` uses `%20` for
+spaces, `%2B` for plus, and `%26` for ampersand. The new chat opens with an
+editable draft; review and send it manually. Approvals opens Chats Needs you;
+each approval requires your action. Opening a saved chat from a link pauses its queued messages until you send them.
+
 Manual `/compact` and `/compress` target the current conversation and profile, including a bot's main chat.
 Herm distinguishes confirmed compression, no change, refusal and unconfirmed completion.
 

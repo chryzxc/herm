@@ -191,13 +191,19 @@ final class SessionPaneStore: ObservableObject {
     }
 
     @discardableResult
-    func focusOpenSession(_ sessionID: String, profileID: String?, includeWorkspace: Bool = true) -> Bool {
+    func focusOpenSession(
+        _ sessionID: String, profileID: String?, includeWorkspace: Bool = true,
+        beforeActivation: ((DockModel) -> Void)? = nil
+    ) -> Bool {
         guard let index = panelIndex(for: sessionID, profileID: profileID, includeWorkspace: includeWorkspace) else {
             return false
         }
         let key = QuickDestination(
             profileID: profileID, sessionID: sessionID, gatewayID: runtime?.secondaryGatewaySettings?.id)
-        if let id = key.paneID { activate(id, at: index) }
+        if let id = key.paneID {
+            if let projection = panels[index].chat.conversation { beforeActivation?(projection) }
+            activate(id, at: index)
+        }
         return true
     }
 
