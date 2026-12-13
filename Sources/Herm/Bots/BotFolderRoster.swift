@@ -147,14 +147,7 @@ struct BotFolderRoster<Row: View>: View {
             }
         }
         .animation(reduceMotion ? nil : BotFolderMotion.spring, value: hasGap)
-        // A drop squashes the folder and lets it bounce back, as if it swallowed the row.
-        .keyframeAnimator(initialValue: CGFloat(1), trigger: folderDrops[folder.id] ?? 0) { content, scale in
-            content.scaleEffect(x: 1 + (1 - scale) * 0.4, y: scale, anchor: .top)
-        } keyframes: { _ in
-            SpringKeyframe(0.94, duration: 0.1, spring: .snappy)
-            SpringKeyframe(1.03, duration: 0.16, spring: .bouncy)
-            SpringKeyframe(1, duration: 0.3, spring: .smooth)
-        }
+        .modifier(BotFolderLandingMotion(dropCount: folderDrops[folder.id] ?? 0))
         .onDrop(
             of: [
                 SessionPaneDrag.pasteboardType.rawValue, BotRoomFolderDrag.pasteboardType,
@@ -315,5 +308,19 @@ struct BotFolderRoster<Row: View>: View {
         guard let id = renamingFolderID else { return }
         folders.rename(id, to: folderName)
         renamingFolderID = nil
+    }
+}
+
+private struct BotFolderLandingMotion: ViewModifier {
+    let dropCount: Int
+
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(initialValue: CGFloat(1), trigger: dropCount) { content, scale in
+            content.scaleEffect(x: 1 + (1 - scale) * 0.4, y: scale, anchor: .top)
+        } keyframes: { _ in
+            SpringKeyframe(0.94, duration: 0.1, spring: .snappy)
+            SpringKeyframe(1.03, duration: 0.16, spring: .bouncy)
+            SpringKeyframe(1, duration: 0.3, spring: .smooth)
+        }
     }
 }
