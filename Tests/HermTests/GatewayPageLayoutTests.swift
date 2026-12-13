@@ -338,6 +338,11 @@ struct GatewayPageLayoutTests {
         try await Self.capture(
             remotePopover.desktopTrailingWorkspace, width: 860, file: "remote-chat-toolbar",
             directory: directory, light: true)
+
+        workspace.model.isHermesConnected = false
+        #expect(workspace.reachability == .unavailable)
+        try await Self.capture(
+            popover.desktopTrailingWorkspace, width: 1220, file: "mixed-chat-disconnected", directory: directory)
     }
 
     @Test func renderSessionsWithAllGatewaysAndOneGateway() async throws {
@@ -466,6 +471,11 @@ struct GatewayPageLayoutTests {
                     popup, width: width, file: "connection-popover-\(width)-\(light ? "light" : "dark")",
                     directory: directory, light: light)
             }
+        }
+        for (width, light) in [(300, false), (580, true)] {
+            try await Self.capture(
+                GatewayChatUnavailable(workspace: down), width: width, file: "chat-recovery-\(width)",
+                directory: directory, light: light)
         }
         for (width, light) in [(300, false), (365, false), (300, true)] {
             let sidebar = ScrollView {

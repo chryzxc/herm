@@ -3098,8 +3098,7 @@ struct EdgeNotchView: View {
                     }
                 }
                 .frame(height: max(state.notchSize.height, DockControlMetrics.compactHeight))
-                // The controls can use the shoulder inset while the scrolling body keeps its gutter.
-                .dockPadding(.horizontal, -DockSpacing.control)
+                .dockPadding(.top, DockSpacing.micro)
 
                 previewToolbarRow
                     .frame(height: max(state.notchSize.height, 34))

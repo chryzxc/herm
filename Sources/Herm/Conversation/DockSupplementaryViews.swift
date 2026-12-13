@@ -4,11 +4,16 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension EnvironmentValues {
+    @Entry var showsBotMainChatEmptyState = false
+}
+
 struct StartupAssistantView: View {
     var hermFaceID: String?
     var isActive = true
     @State private var appeared = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.showsBotMainChatEmptyState) private var showsBotMainChatEmptyState
 
     var body: some View {
         VStack(spacing: 6) {
@@ -18,12 +23,16 @@ struct StartupAssistantView: View {
                 .frame(width: 300, height: 300)
                 .scaleEffect(0.5)
                 .frame(width: 150, height: 150)
-            Text("What can I help with?")
-                .dockFont(.pageTitle)
-                .foregroundStyle(Color.dockPrimaryText)
-            Text("Ask a question, give it a task, or attach files and folders.")
-                .dockFont(.body)
-                .foregroundStyle(Color.dockSecondaryText)
+            if showsBotMainChatEmptyState {
+                DockEmptyState(title: "No messages yet")
+            } else {
+                Text("What can I help with?")
+                    .dockFont(.pageTitle)
+                    .foregroundStyle(Color.dockPrimaryText)
+                Text("Ask a question, give it a task, or attach files and folders.")
+                    .dockFont(.body)
+                    .foregroundStyle(Color.dockSecondaryText)
+            }
             Spacer(minLength: 0)
         }
         .multilineTextAlignment(.center)

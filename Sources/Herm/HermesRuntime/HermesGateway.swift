@@ -79,7 +79,6 @@ final class HermesGateway: NSObject {
     private var heartbeatTask: Task<Void, Never>?
     /// The socket whose last ping got a pong; only then is Hermes "connected".
     private var liveSocket: URLSessionWebSocketTask?
-    private var backendOutput = ""
     private var backendStartWaiters: [CheckedContinuation<Void, Error>] = []
     private var hasShutDown = false
     private let connectionGate = HermesConnectionGate()
@@ -198,6 +197,7 @@ final class HermesGateway: NSObject {
 
     private func establishConnection() async throws {
         if let connectionSettingsError { throw GatewayConnectionError.unavailable(connectionSettingsError) }
+        var discoveryDiagnostic: String?
         if (isLocal || nativeStaging != nil) && backend?.isRunning != true {
             guard isLocal else { throw GatewayError.backendUnavailable }
             nativeGeneration += 1
@@ -219,13 +219,19 @@ final class HermesGateway: NSObject {
                         ?? .installed(
                             profile: DockModel.normalizedProfileID(
                                 UserDefaults.standard.string(forKey: DockModel.selectedProfileKey)))
-                    let help = try await cli.capture(["gateway", "--help"])
+                    let help = try await cli.capture(["gateway", "--help"], capturesDiagnostic: true)
+                    discoveryDiagnostic = help.diagnostic
+                    if help.code != 0, let diagnostic = help.diagnostic {
+                        throw GatewayConnectionError.unavailable(diagnostic)
+                    }
                     if HermesLocalGatewayAttach.advertisesPreAttachGateway(code: help.code, help: help.data) {
                         (code, output, verdict) = (help.code, help.data, .legacyEligible)
                     } else {
                         authority = try await cli.expectedAuthority()
-                        let result = try await cli.capture(HermesLocalGatewayAttach.arguments(profile: nil))
+                        let result = try await cli.capture(
+                            HermesLocalGatewayAttach.arguments(profile: nil), capturesDiagnostic: true)
                         (code, output) = (result.code, result.data)
+                        discoveryDiagnostic = result.diagnostic ?? discoveryDiagnostic
                         verdict = HermesLocalGatewayAttach.verdict(exitCode: code, output: output)
                     }
                     guard nativeAttempt == attempt else { throw GatewayError.disconnected }
@@ -254,11 +260,15 @@ final class HermesGateway: NSObject {
                 }
             } catch {
                 abandonNative(attempt)
-                throw error
+                throw Self.connectionFailure(error, discoveryDiagnostic: discoveryDiagnostic)
             }
         }
         DebugLog.write("connect: starting")
-        try await prepareEndpoint()
+        do {
+            try await prepareEndpoint()
+        } catch {
+            throw Self.connectionFailure(error, discoveryDiagnostic: discoveryDiagnostic)
+        }
         guard let baseURL else { throw GatewayError.backendUnavailable }
         let request: URLRequest
         if usesBrowserSignIn {
@@ -289,6 +299,17 @@ final class HermesGateway: NSObject {
         Task { [weak self] in
             _ = try? await self?.request("client.capabilities", params: ["server_requests": true])
         }
+    }
+
+    private static func connectionFailure(_ error: Error, discoveryDiagnostic: String?) -> Error {
+        guard let discoveryDiagnostic else { return error }
+        if case .backendUnavailable? = error as? GatewayError {
+            return GatewayConnectionError.unavailable(discoveryDiagnostic)
+        }
+        if error is HermesLocalProcessError {
+            return GatewayConnectionError.unavailable(discoveryDiagnostic)
+        }
+        return error
     }
 
     private func establishNative(_ grant: HermesLocalGatewayAttach.Grant, attempt: UInt64) async throws {
@@ -769,7 +790,6 @@ final class HermesGateway: NSObject {
         baseURL = nil
         sshBridge?.close(stopRemoteBackend: stopRemoteBackend)
         sshBridge = nil
-        backendOutput = ""
         for waiter in backendStartWaiters { waiter.resume(throwing: GatewayError.disconnected) }
         backendStartWaiters.removeAll()
         for continuation in pending.values { continuation.resume(throwing: GatewayError.disconnected) }
@@ -965,10 +985,9 @@ final class HermesGateway: NSObject {
             try await sshBridge?.closeAndWait()
             try Task.checkCancellation()
             baseURL = nil
-            token = ""
             let bridge = makeSSHBridge()
             sshBridge = bridge
-            let endpoint = try await bridge.connect(connectionSettings)
+            let endpoint = try await bridge.connect(connectionSettings, reuseToken: token)
             try Task.checkCancellation()
             baseURL = endpoint.0
             token = endpoint.1
@@ -1283,6 +1302,8 @@ final class HermesGateway: NSObject {
             token = UUID().uuidString.replacingOccurrences(of: "-", with: "")
             let process = HermesBackendLaunch.process()
             let stdout = Pipe()
+            let startupOutput = OSAllocatedUnfairLock(initialState: Optional(""))
+            let maximumOutputLength = Self.maximumBackendOutputLength
             process.currentDirectoryURL = workingDirectory
             var environment = HermesEnvironment.processEnvironment()
                 .merging(HermAgentSurfaces.startPublishing()) { _, herm in herm }
@@ -1293,7 +1314,7 @@ final class HermesGateway: NSObject {
             process.standardError = stdout
             backend = process
 
-            stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            stdout.fileHandleForReading.readabilityHandler = { [weak self, weak process] handle in
                 let chunk = handle.availableData
                 // At EOF the handler keeps firing with empty data; left
                 // installed it spins a core until the app quits.
@@ -1301,19 +1322,20 @@ final class HermesGateway: NSObject {
                     handle.readabilityHandler = nil
                     return
                 }
-                guard let text = String(data: chunk, encoding: .utf8) else { return }
+                let isStarting = startupOutput.withLock { pending in
+                    guard var output = pending else { return false }
+                    output += String(decoding: chunk, as: UTF8.self)
+                    if output.count > maximumOutputLength { output.removeFirst(output.count - maximumOutputLength) }
+                    pending = output
+                    return true
+                }
+                guard isStarting else { return }
                 Task { @MainActor in
                     // Keep draining after the port is known: an unread pipe
                     // fills at 64 KB and blocks `hermes serve` on its next log write.
-                    guard self?.port == nil else { return }
-                    self?.backendOutput += text
-                    if let outputLength = self?.backendOutput.count,
-                        outputLength > Self.maximumBackendOutputLength
-                    {
-                        self?.backendOutput.removeFirst(outputLength - Self.maximumBackendOutputLength)
-                    }
+                    guard let self, let process, self.backend === process, self.port == nil else { return }
                     DebugLog.write("backend: output received")
-                    guard let output = self?.backendOutput else { return }
+                    guard let output = startupOutput.withLock({ $0 }) else { return }
                     let pattern = #"(?:HERMES_BACKEND_READY port=|listening on 127\.0\.0\.1:)(\d+)"#
                     guard
                         let match = try? NSRegularExpression(pattern: pattern).firstMatch(
@@ -1321,10 +1343,11 @@ final class HermesGateway: NSObject {
                         let portRange = Range(match.range(at: 1), in: output),
                         let value = Int(output[portRange])
                     else { return }
-                    self?.port = value
+                    self.port = value
+                    startupOutput.withLock { $0 = nil }
                     DebugLog.write("backend: discovered port \(value)")
-                    let waiters = self?.backendStartWaiters ?? []
-                    self?.backendStartWaiters.removeAll()
+                    let waiters = self.backendStartWaiters
+                    self.backendStartWaiters.removeAll()
                     for waiter in waiters { waiter.resume() }
                 }
             }
@@ -1335,12 +1358,14 @@ final class HermesGateway: NSObject {
                     self.backend = nil
                     self.port = nil
                     self.baseURL = nil
-                    self.backendOutput = ""
                     if wasReady { self.lastFailure = "The local Hermes backend stopped." }
                     self.onConnectionChange?(false)
                     let waiters = self.backendStartWaiters
                     self.backendStartWaiters.removeAll()
-                    for waiter in waiters { waiter.resume(throwing: GatewayError.backendUnavailable) }
+                    if !waiters.isEmpty {
+                        let failure = Self.startupFailure(startupOutput.withLock { $0 ?? "" })
+                        for waiter in waiters { waiter.resume(throwing: failure) }
+                    }
                     guard wasReady else { return }
 
                     DebugLog.write("backend: process terminated unexpectedly")
@@ -1362,18 +1387,25 @@ final class HermesGateway: NSObject {
                 for waiter in waiters { waiter.resume(throwing: error) }
             }
 
-            Task { [weak self] in
+            Task { [weak self, weak process] in
                 try? await Task.sleep(for: .seconds(15))
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    guard let self, self.port == nil, self.backend != nil else { return }
+                    guard let self, let process, self.backend === process, self.port == nil else { return }
                     DebugLog.write("backend: startup timed out")
                     self.backend?.terminate()
                     let waiters = self.backendStartWaiters
                     self.backendStartWaiters.removeAll()
-                    for waiter in waiters { waiter.resume(throwing: GatewayError.backendUnavailable) }
+                    let failure = Self.startupFailure(startupOutput.withLock { $0 ?? "" })
+                    for waiter in waiters { waiter.resume(throwing: failure) }
                 }
             }
         }
+    }
+
+    private static func startupFailure(_ output: String) -> Error {
+        let diagnostic = HermesDiagnosticsService.safeSummary(output)
+        if !diagnostic.isEmpty { return GatewayConnectionError.unavailable(diagnostic) }
+        return GatewayError.backendUnavailable
     }
 }

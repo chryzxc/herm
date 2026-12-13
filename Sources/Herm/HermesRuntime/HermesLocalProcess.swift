@@ -26,13 +26,15 @@ final class HermesLocalProcessCancellation: @unchecked Sendable {
 struct HermesLocalProcessOutput {
     let data: Data
     let code: Int32
+    var diagnostic: String? = nil
 }
 
 enum HermesLocalProcess {
-    /// Pipe capture for credential-bearing replies; stderr is discarded, never logged or merged.
+    /// Credential-bearing replies stay separate from optional, redacted stderr diagnostics.
     static func captureInMemory(
         _ executable: String, arguments: [String], timeout: TimeInterval,
-        environment: [String: String], maxOutputBytes: Int = 256 * 1_024, input: Data = Data()
+        environment: [String: String], maxOutputBytes: Int = 256 * 1_024, input: Data = Data(),
+        capturesDiagnostic: Bool = false
     ) async throws -> HermesLocalProcessOutput {
         let cancellation = HermesLocalProcessCancellation()
         let deadline = Date.now.addingTimeInterval(timeout)
@@ -40,7 +42,8 @@ enum HermesLocalProcess {
             try await Task.detached(priority: .utility) {
                 try runInMemory(
                     executable, arguments: arguments, environment: environment, deadline: deadline,
-                    maxOutputBytes: maxOutputBytes, cancellation: cancellation, input: input)
+                    maxOutputBytes: maxOutputBytes, cancellation: cancellation, input: input,
+                    capturesDiagnostic: capturesDiagnostic)
             }.value
         } onCancel: {
             cancellation.cancel()
@@ -49,7 +52,7 @@ enum HermesLocalProcess {
 
     private static func runInMemory(
         _ executable: String, arguments: [String], environment: [String: String], deadline: Date,
-        maxOutputBytes: Int, cancellation: HermesLocalProcessCancellation, input: Data
+        maxOutputBytes: Int, cancellation: HermesLocalProcessCancellation, input: Data, capturesDiagnostic: Bool
     ) throws -> HermesLocalProcessOutput {
         guard !cancellation.isCancelled else { throw CancellationError() }
         guard deadline > .now, maxOutputBytes > 0 else { throw HermesLocalProcessError.limit }
@@ -59,6 +62,11 @@ enum HermesLocalProcess {
             close(descriptors[0])
             if descriptors[1] >= 0 { close(descriptors[1]) }
         }
+        var errors: [Int32] = [-1, -1]
+        if capturesDiagnostic {
+            guard pipe(&errors) == 0 else { throw HermesLocalProcessError.unavailable }
+        }
+        defer { for descriptor in errors where descriptor >= 0 { close(descriptor) } }
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
         posix_spawn_file_actions_init(&actions)
@@ -83,7 +91,13 @@ enum HermesLocalProcess {
             posix_spawn_file_actions_adddup2(&actions, requestPipe[0], STDIN_FILENO)
             posix_spawn_file_actions_addclose(&actions, requestPipe[0])
         }
-        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+        if capturesDiagnostic {
+            posix_spawn_file_actions_adddup2(&actions, errors[1], STDERR_FILENO)
+            posix_spawn_file_actions_addclose(&actions, errors[0])
+            posix_spawn_file_actions_addclose(&actions, errors[1])
+        } else {
+            posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+        }
         posix_spawn_file_actions_adddup2(&actions, descriptors[1], STDOUT_FILENO)
         posix_spawn_file_actions_addclose(&actions, descriptors[0])
         posix_spawn_file_actions_addclose(&actions, descriptors[1])
@@ -102,7 +116,13 @@ enum HermesLocalProcess {
         guard spawned == 0 else { throw HermesLocalProcessError.unsupported }
         close(descriptors[1])
         descriptors[1] = -1
-        guard fcntl(descriptors[0], F_SETFL, O_NONBLOCK) != -1 else {
+        if capturesDiagnostic {
+            close(errors[1])
+            errors[1] = -1
+        }
+        guard fcntl(descriptors[0], F_SETFL, O_NONBLOCK) != -1,
+            !capturesDiagnostic || fcntl(errors[0], F_SETFL, O_NONBLOCK) != -1
+        else {
             kill(-pid, SIGKILL)
             while waitpid(pid, nil, 0) == -1 && errno == EINTR {}
             throw HermesLocalProcessError.unavailable
@@ -111,6 +131,8 @@ enum HermesLocalProcess {
         var status: Int32 = 0
         var exited = false
         var eof = false
+        var errorEOF = !capturesDiagnostic
+        var diagnosticBytes = Data()
         defer {
             if !exited {
                 kill(-pid, SIGKILL)
@@ -118,7 +140,7 @@ enum HermesLocalProcess {
             }
         }
         var buffer = [UInt8](repeating: 0, count: 8192)
-        while !exited || !eof {
+        while !exited || !eof || !errorEOF {
             if cancellation.isCancelled { throw CancellationError() }
             guard Date.now < deadline else { throw HermesLocalProcessError.limit }
             if !eof {
@@ -132,6 +154,16 @@ enum HermesLocalProcess {
                     throw HermesLocalProcessError.unavailable
                 }
             }
+            if !errorEOF {
+                let count = read(errors[0], &buffer, buffer.count)
+                if count > 0 {
+                    diagnosticBytes.append(contentsOf: buffer.prefix(min(count, 8192 - diagnosticBytes.count)))
+                } else if count == 0 {
+                    errorEOF = true
+                } else if errno != EAGAIN && errno != EINTR {
+                    throw HermesLocalProcessError.unavailable
+                }
+            }
             if !exited {
                 let result = waitpid(pid, &status, WNOHANG)
                 if result == pid {
@@ -140,15 +172,17 @@ enum HermesLocalProcess {
                     throw HermesLocalProcessError.unavailable
                 }
             }
-            if !exited || !eof { usleep(10_000) }
+            if !exited || !eof || !errorEOF { usleep(10_000) }
         }
         guard status & 0x7f == 0 else { throw HermesLocalProcessError.unavailable }
-        return HermesLocalProcessOutput(data: data, code: (status >> 8) & 0xff)
+        let diagnostic = HermesDiagnosticsService.safeSummary(String(decoding: diagnosticBytes, as: UTF8.self))
+        return HermesLocalProcessOutput(
+            data: data, code: (status >> 8) & 0xff, diagnostic: diagnostic.isEmpty ? nil : diagnostic)
     }
 
     static func capture(
         _ executable: String, arguments: [String], timeout: TimeInterval,
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment, capturesDiagnostic: Bool = false
     ) async throws -> HermesLocalProcessOutput {
         let cancellation = HermesLocalProcessCancellation()
         let deadline = Date.now.addingTimeInterval(timeout)
@@ -161,7 +195,8 @@ enum HermesLocalProcess {
                 defer { try? FileManager.default.removeItem(at: root) }
                 return try run(
                     executable, arguments: arguments, environment: environment,
-                    root: root, deadline: deadline, maxBytes: 4 * 1_024 * 1_024, cancellation: cancellation)
+                    root: root, deadline: deadline, maxBytes: 4 * 1_024 * 1_024, cancellation: cancellation,
+                    capturesDiagnostic: capturesDiagnostic)
             }.value
         } onCancel: {
             cancellation.cancel()
@@ -171,7 +206,8 @@ enum HermesLocalProcess {
     /// A process group lets cancellation terminate the command and its children.
     static func run(
         _ executable: String, arguments: [String], environment: [String: String], root: URL, deadline: Date,
-        maxBytes: Int, cancellation: HermesLocalProcessCancellation, maxOutputBytes: Int = 2 * 1_024 * 1_024
+        maxBytes: Int, cancellation: HermesLocalProcessCancellation, maxOutputBytes: Int = 2 * 1_024 * 1_024,
+        capturesDiagnostic: Bool = false
     ) throws -> HermesLocalProcessOutput {
         if cancellation.isCancelled { throw CancellationError() }
         guard Date.now < deadline else { throw HermesLocalProcessError.limit }
@@ -256,7 +292,15 @@ enum HermesLocalProcess {
         else {
             throw HermesLocalProcessError.limit
         }
-        return HermesLocalProcessOutput(data: try Data(contentsOf: output), code: code)
+        var diagnostic: String?
+        if capturesDiagnostic, let handle = try? FileHandle(forReadingFrom: stderr) {
+            defer { try? handle.close() }
+            if let data = try? handle.read(upToCount: 8192) {
+                let summary = HermesDiagnosticsService.safeSummary(String(decoding: data, as: UTF8.self))
+                diagnostic = summary.isEmpty ? nil : summary
+            }
+        }
+        return HermesLocalProcessOutput(data: try Data(contentsOf: output), code: code, diagnostic: diagnostic)
     }
     private static func fileBytes(_ url: URL) -> Int {
         (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0

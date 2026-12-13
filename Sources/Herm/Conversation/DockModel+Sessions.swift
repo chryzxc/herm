@@ -1162,7 +1162,9 @@ extension DockModel {
                     HermesFeatureIDs.ID.sessionResume.rawValue, params: resumeParams)
             } catch let error as NSError
                 where context.isBotChatOpen && session.id == BotService.canonicalBotChatTitle
-                && error.domain == "Hermes" && (error.userInfo["HermesRPCCode"] as? Int) == 4007
+                && error.domain == "Hermes"
+                && ((error.userInfo["HermesRPCCode"] as? Int) == 4007
+                    || (error.userInfo["HermesReason"] as? String) == "not_found")
             {
                 try Task.checkCancellation()
                 guard resumeGeneration == sessionResumeGeneration, let owningProfileID else { return false }

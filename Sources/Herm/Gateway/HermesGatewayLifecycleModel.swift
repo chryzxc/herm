@@ -53,6 +53,7 @@ struct HermesGatewayProcessStatus: Equatable, Sendable {
 struct HermesGatewayCommandResult: Sendable {
     var succeeded: Bool
     var output: String = ""
+    var diagnostic: String?
 }
 
 @MainActor
@@ -120,7 +121,9 @@ final class HermesGatewayLifecycleModel: ObservableObject {
             await pause()
         }
         if !result.succeeded {
-            error = "Gateway restart failed or timed out. Check `hermes gateway status` in Terminal, then retry."
+            error =
+                result.diagnostic
+                ?? "Gateway restart failed or timed out. Check `hermes gateway status` in Terminal, then retry."
         } else if !restartVerified(previousProcessID) {
             error =
                 "Restart command finished, but a replacement gateway is not confirmed running. Refresh to check again."
@@ -143,45 +146,25 @@ final class HermesGatewayLifecycleModel: ObservableObject {
         hasChecked = true
         status = result.succeeded ? .parse(result.output) : .init()
         // A restart error remains visible through automatic status refreshes.
-        if !result.succeeded && error == nil {
-            error = "Gateway status could not be read. Check that the Hermes CLI is installed and try refreshing."
+        if (!result.succeeded || (status.state == .unavailable && result.diagnostic != nil))
+            && (error == nil || error?.hasPrefix("Gateway status could not") == true)
+        {
+            let detail = result.diagnostic ?? "Check that the Hermes CLI is installed and try refreshing."
+            error = "Gateway status could not be read. " + detail
         } else if result.succeeded && error?.hasPrefix("Gateway status could not") == true {
             error = nil
         }
     }
 
-    /// Run outside the gateway so restarting it cannot sever the command's
-    /// transport. File output avoids pipe backpressure and inherited-pipe hangs.
+    /// Run outside the gateway so restarting it cannot sever the command's transport.
     nonisolated static func runCommand(_ command: HermesGatewayCommand) async -> HermesGatewayCommandResult {
-        let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "herm-gateway-\(UUID().uuidString)")
         guard
-            FileManager.default.createFile(
-                atPath: outputURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            let result = try? await HermesLocalProcess.capture(
+                "/usr/bin/env", arguments: command.arguments, timeout: command.timeout,
+                environment: HermesEnvironment.processEnvironment(), capturesDiagnostic: true)
         else { return .init(succeeded: false) }
-        defer { try? FileManager.default.removeItem(at: outputURL) }
-        guard let output = try? FileHandle(forUpdating: outputURL) else { return .init(succeeded: false) }
-        defer { try? output.close() }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = command.arguments
-        process.environment = HermesEnvironment.processEnvironment()
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return .init(succeeded: false) }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(command.timeout))
-        while process.isRunning, ContinuousClock.now < deadline, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        guard !process.isRunning else {
-            process.terminate()
-            try? await Task.sleep(for: .milliseconds(200))
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            return .init(succeeded: false)
-        }
-        try? output.seek(toOffset: 0)
-        let data = (try? output.read(upToCount: 65_536)) ?? Data()
-        return .init(succeeded: process.terminationStatus == 0, output: String(decoding: data, as: UTF8.self))
+        return .init(
+            succeeded: result.code == 0, output: String(decoding: result.data, as: UTF8.self),
+            diagnostic: result.diagnostic)
     }
 }

@@ -14,6 +14,7 @@ private final class SessionIsolationRPCClient: HermesRPCClientProtocol {
     private(set) var requests: [(method: String, params: [String: Any])] = []
     var resumeResponses: [[String: Any]] = []
     var missingResumeIDs: Set<String> = []
+    var usesCanonicalMissingReason = false
     var canonicalCreationResponse: [String: Any]?
     var canonicalRegistryRows: [[String: Any]]?
     /// Closure invoked during the `session.resume` await, before its response resolves.
@@ -29,6 +30,14 @@ private final class SessionIsolationRPCClient: HermesRPCClientProtocol {
         case "session.resume":
             duringResume?()
             if let id = params["session_id"] as? String, missingResumeIDs.contains(id) {
+                if usesCanonicalMissingReason {
+                    throw NSError(
+                        domain: "Hermes", code: 1,
+                        userInfo: [
+                            "HermesRPCCode": 4001, "HermesReason": "not_found",
+                            NSLocalizedDescriptionKey: "not_found",
+                        ])
+                }
                 throw NSError(
                     domain: "Hermes", code: 1,
                     userInfo: ["HermesRPCCode": 4007, NSLocalizedDescriptionKey: "session not found"])
@@ -1176,9 +1185,10 @@ struct SessionConversationIsolationTests {
         #expect(parsed.messages[1].activity[1].context == "swift test")
     }
 
-    @Test(arguments: [false, true])
-    func firstBotChatCreatesTheCanonicalSessionBeforeTheUserSends(remote: Bool) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func firstBotChatCreatesTheCanonicalSessionBeforeTheUserSends(remote: Bool, canonicalReason: Bool) async throws {
         let rpc = SessionIsolationRPCClient()
+        rpc.usesCanonicalMissingReason = canonicalReason
         rpc.missingResumeIDs = [BotService.canonicalBotChatTitle]
         rpc.canonicalCreationResponse = [
             "session_id": "fresh-runtime", "stored_session_id": "fresh-chat", "info": ["profile_name": "kite"],
@@ -1199,6 +1209,7 @@ struct SessionConversationIsolationTests {
         model.resumeBotChat(kite)
         let opening = try #require(model.sessionResumeTask)
         #expect(await opening.value)
+        #expect(model.sessionTranscriptLoadState == .ready)
         #expect(model.messages.isEmpty)
         #expect(model.sessionActionsReady)
         #expect(model.sessionStorageID == "fresh-chat")
@@ -1222,8 +1233,10 @@ struct SessionConversationIsolationTests {
         #expect(send.params["text"] as? String == "Hello, Kite")
     }
 
-    @Test func missingStoredBotChatDoesNotSilentlyCreateAnotherConversation() async throws {
+    @Test(arguments: [false, true])
+    func missingStoredBotChatDoesNotSilentlyCreateAnotherConversation(canonicalReason: Bool) async throws {
         let rpc = SessionIsolationRPCClient()
+        rpc.usesCanonicalMissingReason = canonicalReason
         let bot = approvalFixtureBot()
         rpc.missingResumeIDs = [try #require(bot.chat?.sessionID)]
         let model = DockModel(loadArchives: false, rpcClient: rpc)
@@ -1231,6 +1244,7 @@ struct SessionConversationIsolationTests {
         model.resumeBotChat(bot)
         let opening = try #require(model.sessionResumeTask)
         #expect(!(await opening.value))
+        #expect(model.sessionTranscriptLoadState.failureMessage != nil)
         #expect(!model.sessionActionsReady)
         #expect(!rpc.requests.contains { $0.method == "session.create" })
     }

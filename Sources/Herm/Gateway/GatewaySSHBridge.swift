@@ -4,7 +4,7 @@ import Foundation
 @MainActor
 protocol GatewaySSHConnecting: AnyObject {
     var isRunning: Bool { get }
-    func connect(_ settings: GatewayConnectionSettings) async throws -> (URL, String)
+    func connect(_ settings: GatewayConnectionSettings, reuseToken: String) async throws -> (URL, String)
     func close(stopRemoteBackend: Bool)
     func closeAndWait() async throws
 }
@@ -24,7 +24,7 @@ final class GatewaySSHBridge: GatewaySSHConnecting {
         SHA256.hash(data: Data(("herm:" + id).utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
-    func connect(_ settings: GatewayConnectionSettings) async throws -> (URL, String) {
+    func connect(_ settings: GatewayConnectionSettings, reuseToken: String) async throws -> (URL, String) {
         if process != nil { throw GatewayConnectionError.unavailable("SSH connection is already starting.") }
         let settings = try settings.validated()
         try Task.checkCancellation()
@@ -77,7 +77,7 @@ final class GatewaySSHBridge: GatewaySSHConnecting {
             "host": target.host, "user": target.user, "port": target.port,
             "keyPath": NSString(string: settings.sshKeyPath).expandingTildeInPath,
             "remoteHermesPath": settings.remoteHermesPath, "remoteProfile": settings.remoteProfile,
-            "ownershipId": Self.ownershipID(settings.id),
+            "ownershipId": Self.ownershipID(settings.id), "reuseToken": reuseToken,
         ]
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
