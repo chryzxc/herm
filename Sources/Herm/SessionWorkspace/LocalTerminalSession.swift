@@ -188,10 +188,9 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
             let bytes = Array(data)
             // Keep just one delivery outstanding and give AppKit a turn between batches.
             source.suspend()
-            TerminalOutputDelivery.shared.enqueue { [weak self] in
-                defer { outputQueue.async { source.resume() } }
-                guard let self, self.lifecycleID == lifecycleID, self.masterFD >= 0 else { return }
-                if bytes.isEmpty {
+            TerminalOutputDelivery.shared.enqueueLocal(bytes) { [weak self] slice, isLast in
+                guard let self, self.lifecycleID == lifecycleID, self.masterFD >= 0 else { return false }
+                if slice.isEmpty {
                     if !text.isEmpty { self.consume(text) }
                     self.reader?.cancel()
                     self.reader = nil
@@ -202,10 +201,13 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
                     self.processID = 0
                     self.state = .exited
                 } else {
-                    self.emulator.view.receiveOutput(bytes[...])
-                    self.consume(text)
+                    self.emulator.view.receiveOutput(slice)
+                    if isLast { self.consume(text) }
                     if self.state == .starting { self.state = .ready }
                 }
+                return true
+            } finished: {
+                outputQueue.async { source.resume() }
             }
         }
         source.resume()
@@ -501,17 +503,50 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
 }
 
 /// One queue for all PTYs. Each reader holds at most one delivery while suspended.
-private final class TerminalOutputDelivery: Sendable {
+final class TerminalOutputDelivery: Sendable {
     typealias Work = @MainActor @Sendable () -> Void
+    typealias LocalConsumer = @MainActor @Sendable (ArraySlice<UInt8>, Bool) -> Bool
 
     static let shared = TerminalOutputDelivery()
+    static let localChunkSize = 512
+    static let remoteChunkSize = 2_048
     private struct State {
         var queued: [Work] = []
         var scheduled = false
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    func enqueue(_ work: @escaping Work) {
+    /// Await each slice so a socket cannot queue another read while its current frame is being parsed.
+    func deliver(
+        _ bytes: [UInt8], consume: @escaping @MainActor @Sendable (ArraySlice<UInt8>) -> Bool
+    ) async {
+        for start in stride(from: 0, to: bytes.count, by: Self.remoteChunkSize) {
+            guard !Task.isCancelled else { return }
+            let chunk = bytes[start..<min(start + Self.remoteChunkSize, bytes.count)]
+            let accepted = await withCheckedContinuation { continuation in
+                enqueue { continuation.resume(returning: consume(chunk)) }
+            }
+            guard accepted else { return }
+        }
+    }
+
+    /// Keep one queued slice per PTY. Requeue at the tail so another shell can
+    /// make progress before this one feeds its next slice to the emulator.
+    func enqueueLocal(
+        _ bytes: [UInt8], from start: Int = 0, consume: @escaping LocalConsumer, finished: @escaping Work
+    ) {
+        let end = min(start + Self.localChunkSize, bytes.count)
+        let isLast = end == bytes.count
+        enqueue {
+            if consume(bytes[start..<end], isLast), !isLast {
+                self.enqueueLocal(bytes, from: end, consume: consume, finished: finished)
+            } else {
+                finished()
+            }
+        }
+    }
+
+    private func enqueue(_ work: @escaping Work) {
         let shouldSchedule = state.withLock { state in
             state.queued.append(work)
             guard !state.scheduled else { return false }

@@ -48,6 +48,7 @@ struct ChatComposerView: View {
     @FocusState private var isComposerFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.composerReservesFolderBar) private var reservesFolderBar
+    @Environment(\.dockHostVisible) private var hostVisible
 
     private struct LostTurnConfirmation: Identifiable {
         let owner: SessionComposerDraft.Key
@@ -66,7 +67,7 @@ struct ChatComposerView: View {
             .onReceive(model.composerPresentationChanges) { _ in presentationRevision &+= 1 }
             .onReceive(model.$messages) { messages in
                 // @Published emits before the model stores the new transcript.
-                if canSuggestFollowUp,
+                if model.sessionTranscriptPreview == nil, canSuggestFollowUp,
                     ComposerFollowUp.context(in: messages) != ComposerFollowUp.context(in: model.messages)
                 {
                     presentationRevision &+= 1
@@ -231,15 +232,23 @@ struct ChatComposerView: View {
     }
 
     private var canSuggestFollowUp: Bool {
-        followUpSuggestionsEnabled && isComposerFirstResponder && composer.text.isEmpty
+        let hasSavedHistory = model.sessionTranscriptPreview != nil || model.isShowingReadOnlyStoredTranscript
+        // Session attachment can report working or offline while a saved exchange is already visible.
+        let canReadSavedHistory =
+            hasSavedHistory && !model.sessionActionsReady && model.streamingMessageID == nil
+            && model.status != .needsApproval && model.status != .needsClarification
+        let canReadLiveHistory = model.sessionActionsReady && !model.isRestoringSession && model.status == .idle
+        return followUpSuggestionsEnabled && hostVisible && composer.text.isEmpty
             && model.composerIsEmptyForRecovery
-            && model.sessionID != nil && model.sessionActionsReady && !model.isRestoringSession
-            && model.status == .idle && !model.isSending && model.currentSessionQueuedPrompts.isEmpty
+            && model.sessionID != nil && (canReadSavedHistory || canReadLiveHistory)
+            && returnApprovalID == nil && model.valuePrompt == nil
+            && !model.isSending && model.currentSessionQueuedPrompts.isEmpty
             && !completions.isPresented && !dictation.isRecording && !speechInput.isRecording
     }
 
     private var followUpRequest: ComposerFollowUp.Request? {
-        guard canSuggestFollowUp, let context = ComposerFollowUp.context(in: model.messages) else { return nil }
+        guard canSuggestFollowUp, let context = ComposerFollowUp.context(in: model.displayedTranscriptMessages)
+        else { return nil }
         return .init(owner: model.composerDraftKey, context: context)
     }
 
@@ -1399,9 +1408,13 @@ private struct QueuedPromptList: View {
     var body: some View {
         let _ = presentationRevision
         VStack(alignment: .leading, spacing: 6) {
-            Text("Queued (\(prompts.count)) · Sends when Herm finishes")
-                .dockFont(.body, weight: .medium)
-                .foregroundStyle(Color.dockMetadataText)
+            Text(
+                prompts.first?.requiresExplicitSend == true
+                    ? "Queued (\(prompts.count)) · Paused"
+                    : "Queued (\(prompts.count)) · Sends when Herm finishes"
+            )
+            .dockFont(.body, weight: .medium)
+            .foregroundStyle(Color.dockMetadataText)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {

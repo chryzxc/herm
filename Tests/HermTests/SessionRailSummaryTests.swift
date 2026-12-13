@@ -195,20 +195,23 @@ struct SessionRailSummaryTests {
         let session = HermesSession(
             id: "session", profileID: "profile", title: "Session", preview: "", startedAt: nil, messageCount: 1,
             source: HermesFeatureIDs.sessionSource)
-        await outputs.refresh(session: session) {
+        await outputs.refresh(session: session) { _, _ in
             .init(sessionID: "session", profileID: "profile", records: [output()], error: nil)
         }
         #expect(outputs.snapshot?.records.count == 1)
-        await outputs.refresh(session: session) {
-            .init(sessionID: "session", profileID: "profile", records: [], error: "Unavailable")
+        await outputs.refresh(session: session) { previous, invalidated in
+            #expect(previous?.records.count == 1)
+            #expect(!invalidated)
+            return .init(sessionID: "session", profileID: "profile", records: [], error: "Unavailable")
         }
         #expect(outputs.snapshot?.records.count == 1)
         #expect(outputs.error == "Unavailable")
         let other = HermesSession(
             id: "other", profileID: "profile", title: "Other", preview: "", startedAt: nil, messageCount: 0,
             source: HermesFeatureIDs.sessionSource)
-        await outputs.refresh(session: other) {
-            .init(sessionID: "other", profileID: "profile", records: [], error: nil)
+        await outputs.refresh(session: other) { previous, _ in
+            #expect(previous == nil)
+            return .init(sessionID: "other", profileID: "profile", records: [], error: nil)
         }
         #expect(outputs.snapshot?.records.isEmpty == true && outputs.error == nil && !outputs.isRefreshing)
     }
@@ -223,12 +226,12 @@ struct SessionRailSummaryTests {
             source: HermesFeatureIDs.sessionSource)
         var continuation: CheckedContinuation<ArtifactIndexLoader.SessionResult, Never>?
         let delayed = Task {
-            await outputs.refresh(session: first) {
+            await outputs.refresh(session: first) { _, _ in
                 await withCheckedContinuation { continuation = $0 }
             }
         }
         while continuation == nil { await Task.yield() }
-        await outputs.refresh(session: next) {
+        await outputs.refresh(session: next) { _, _ in
             .init(sessionID: "next", profileID: "profile", records: [output("next")], error: nil)
         }
         continuation?.resume(

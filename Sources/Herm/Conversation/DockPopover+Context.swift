@@ -137,10 +137,18 @@ extension DockPopover {
     }
 
     @discardableResult
-    func openSessionInWorkspace(_ session: HermesSession, profileID: String? = nil) -> DockModel {
+    func openSessionInWorkspace(
+        _ session: HermesSession, profileID: String? = nil, fromExternalLink: Bool = false
+    ) -> DockModel {
         gatewayPageSelection = nil
         let profile = profileID ?? session.profileID ?? workspaceModel.profileScopeID
-        if sessionPanes.focusOpenSession(session.id, profileID: profile) {
+        let holdQueue: ((DockModel) -> Void)? =
+            fromExternalLink
+            ? { model in
+                model.holdQueuedPromptsForExternalNavigation(sessionID: session.id, profileID: profile)
+            } : nil
+        holdQueue?(workspaceModel)
+        if sessionPanes.focusOpenSession(session.id, profileID: profile, beforeActivation: holdQueue) {
             return sessionPanes.focusedProjection ?? workspaceModel
         }
         sessionPanes.focusWorkspaceConversation()

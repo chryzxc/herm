@@ -260,7 +260,7 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             await workspace
             guard !Task.isCancelled else { return }
             model.agentStateBySessionID = archives.0
-            model.botActivityBySessionID = archives.1
+            model.restoreBotActivityArchive(archives.1)
             installApplication()
             ready = true
             DebugLog.writePerformance(

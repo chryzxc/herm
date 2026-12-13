@@ -17,6 +17,40 @@ struct BotMentionsTests {
         #expect(BotMentions.revision == revision)
         #expect(BotMentions.matches(in: "@fixture").first?.bot.liveBusy == true)
     }
+
+    @Test func changingOneBotKeepsOtherPillsWarm() throws {
+        _ = DockThemeStore.shared
+        let first = BotSummary(
+            id: "fixture-first", name: "Fixture First", title: nil, description: nil, model: nil, isActive: false,
+            chat: nil, avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false,
+            isDefault: false)
+        var second = BotSummary(
+            id: "fixture-second", name: "Fixture Second", title: nil, description: nil, model: nil, isActive: false,
+            chat: nil, avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false,
+            isDefault: false)
+        BotMentions.update(bots: [first, second], avatars: [:])
+        defer { BotMentions.update(bots: [], avatars: [:]) }
+        let firstImage = try #require(BotMentions.pill(for: first, colorScheme: .dark))
+        let secondImage = try #require(BotMentions.pill(for: second, colorScheme: .dark))
+        let revision = BotMentions.revision
+
+        second.faceAccessory = .scarf
+        BotMentions.update(bots: [first, second], avatars: [:])
+        let accessorized = try #require(BotMentions.pill(for: second, colorScheme: .dark))
+        #expect(BotMentions.revision != revision)
+        #expect(BotMentions.pill(for: first, colorScheme: .dark) === firstImage)
+        #expect(accessorized !== secondImage)
+
+        let upload = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in true }
+        let avatar = try #require(upload.tiffRepresentation)
+        BotMentions.update(bots: [first, second], avatars: [second.id: avatar])
+        let uploaded = try #require(BotMentions.pill(for: second, colorScheme: .dark))
+        #expect(uploaded !== accessorized)
+        #expect(BotMentions.pill(for: first, colorScheme: .dark) === firstImage)
+        BotMentions.update(bots: [first, second], avatars: [:])
+        #expect(BotMentions.pill(for: second, colorScheme: .dark) === accessorized)
+    }
+
     @Test func pillsKnownBotsAnywhereButLeavesCodeLinksAndStrangersAlone() {
         let rook = BotSummary(
             id: "rook", name: "Rook", title: nil, description: nil, model: nil, isActive: false, chat: nil,

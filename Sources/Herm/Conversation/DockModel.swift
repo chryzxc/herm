@@ -13,6 +13,8 @@ struct RestoredTranscript {
     let messages: [ChatMessage]
     /// Stored Hermes row id of each message that carried one.
     var rowIDs: [Int: UUID] = [:]
+    /// Only runtime timestamps can anchor a locally retained prompt.
+    var timestampedMessageIndices = IndexSet()
     /// Tool calls after the last reply: a turn still running, possibly in
     /// another process (a Bot's `hermes chat -Q`), or one that died.
     var trailingActivity: [ActiveToolCall] = []
@@ -160,10 +162,15 @@ final class DockModel: ObservableObject {
     var pendingClarificationsBySessionID: [String: PendingClarification] = [:] {
         didSet { refreshSessionAttention() }
     }
+    let pendingPromptChanges = PassthroughSubject<Void, Never>()
 
     @Published var sessionAttention: [String: SessionAttention] = [:] {
-        didSet { syncBotActivitySignals() }
+        didSet {
+            if oldValue != sessionAttention { sidebarPromptRevision &+= 1 }
+            syncBotActivitySignals()
+        }
     }
+    private(set) var sidebarPromptRevision: UInt64 = 0
     @Published var attentionAnswers: [AttentionRequest: AttentionAnswerState] = [:]
 
     var pendingClarificationAliasesBySessionID: [String: Set<String>] = [:]
@@ -198,9 +205,12 @@ final class DockModel: ObservableObject {
         update()
     }
 
-    private(set) var recentIndexByID: [String: Int] = [:]
-    private(set) var pinnedIndexByID: [String: Int] = [:]
-    private(set) var allBotIndexByID: [String: Int] = [:]
+    private(set) var recentInventory = SessionInventoryIndex()
+    private(set) var pinnedInventory = SessionInventoryIndex()
+    private(set) var allBotInventory = SessionInventoryIndex()
+    var recentIndexByID: [String: Int] { recentInventory.first }
+    var pinnedIndexByID: [String: Int] { pinnedInventory.first }
+    var allBotIndexByID: [String: Int] { allBotInventory.first }
     private(set) var sessionIndexRevision: UInt64 = 0
     private let archivedSidebarMutations = CurrentValueSubject<UInt64, Never>(0)
     var archivedSidebarMutationRevision: UInt64 { archivedSidebarMutations.value }
@@ -212,14 +222,11 @@ final class DockModel: ObservableObject {
         archivedSidebarMutations.send(archivedSidebarMutationRevision &+ 1)
     }
 
-    private static func indices(_ rows: [HermesSession]) -> [String: Int] {
-        Dictionary(rows.indices.lazy.map { (rows[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
-    }
     @Published var sessions: [HermesSession] = [] {
         didSet {
             sessionIndexRevision &+= 1
             if !updatingSessionMetadata {
-                recentIndexByID = Self.indices(sessions)
+                recentInventory = SessionInventoryIndex(sessions)
                 syncBotActivitySignals()
             }
         }
@@ -283,9 +290,10 @@ final class DockModel: ObservableObject {
     var isPollingSessions = false
     /// Older rows are reused between full history reads. Each `/api/sessions`
     /// page ranks every stored session in Hermes, so a full walk costs one
-    /// ranking per 100 sessions; only cold start, a profile switch, an explicit
-    /// refresh, or an expired window pays for it.
+    /// ranking per 100 sessions. Reconcile on a falling count, a cold or
+    /// expired scope, or an explicit refresh.
     var sessionHistoryLoadedAt: (profileID: String?, date: Date)?
+    var sessionHistoryLastTotal: Int?
     /// Each visited profile's last conversation list and open chat, by
     /// profile ID, so switching back shows it while Hermes is re-read.
     var retainedProfileSessions: [String: RetainedProfileSessions] = [:]
@@ -324,7 +332,7 @@ final class DockModel: ObservableObject {
         didSet {
             sessionIndexRevision &+= 1
             if !updatingSessionMetadata {
-                pinnedIndexByID = Self.indices(pinnedSessions)
+                pinnedInventory = SessionInventoryIndex(pinnedSessions)
                 syncBotActivitySignals()
             }
         }
@@ -338,10 +346,10 @@ final class DockModel: ObservableObject {
             if !updatingSessionMetadata {
                 switch allBotSessionsState {
                 case .ready(let rows):
-                    allBotIndexByID = Self.indices(rows)
+                    allBotInventory = SessionInventoryIndex(rows)
                     if allBotSessionsTask == nil, !isPatchingAllProfilePins { reconcileScannedPins(rows) }
-                case .stale(let rows, _): allBotIndexByID = Self.indices(rows)
-                default: allBotIndexByID = [:]
+                case .stale(let rows, _): allBotInventory = SessionInventoryIndex(rows)
+                default: allBotInventory = SessionInventoryIndex()
                 }
                 syncBotActivitySignals()
             }
@@ -414,6 +422,7 @@ final class DockModel: ObservableObject {
     }
 
     private func activeCallsDidChange(updateBrowser: Bool) {
+        kanbanEvidenceRevision &+= 1
         if updateBrowser {
             let browser = activeCalls.calls.last { !$0.isComplete && $0.name.hasPrefix("browser_") }?.id
             if browserActivityID != browser { browserActivityID = browser }
@@ -484,7 +493,13 @@ final class DockModel: ObservableObject {
     }
     @Published var hasUnreadResponse = false
     @Published var completionNotificationsEnabled: Bool
-    var recentEvents: [AgentEvent] = [] { didSet { if oldValue != recentEvents { scheduleActivityPresentation() } } }
+    var recentEvents: [AgentEvent] = [] {
+        didSet {
+            guard oldValue != recentEvents else { return }
+            kanbanEvidenceRevision &+= 1
+            scheduleActivityPresentation()
+        }
+    }
     var activeSubagents: [HermesSubagent] = [] {
         didSet { if oldValue != activeSubagents { scheduleActivityPresentation() } }
     }
@@ -492,7 +507,11 @@ final class DockModel: ObservableObject {
         didSet { if oldValue != sessionAgents { scheduleActivityPresentation() } }
     }
     var agentActivities: [AgentActivity] = [] {
-        didSet { if oldValue != agentActivities { scheduleActivityPresentation() } }
+        didSet {
+            guard oldValue != agentActivities else { return }
+            kanbanEvidenceRevision &+= 1
+            scheduleActivityPresentation()
+        }
     }
     /// The sole UI invalidation signal for high-frequency agent activity.
     /// Canonical arrays above update immediately; this revision is coalesced.
@@ -582,6 +601,10 @@ final class DockModel: ObservableObject {
     @Published var defaultBotName: String?
 
     let gateway: HermesGateway?
+    private let gatewayConnectionIdentity = CurrentValueSubject<UUID?, Never>(nil)
+    var gatewayConnectionUpdates: AnyPublisher<UUID?, Never> {
+        gatewayConnectionIdentity.eraseToAnyPublisher()
+    }
     let secondaryGatewaySettings: GatewayConnectionSettings?
     let sidebarSessionSeenStore: SidebarSessionSeenStore
     var gatewaySettings: GatewayConnectionSettings {
@@ -643,7 +666,46 @@ final class DockModel: ObservableObject {
     @Published var activeBotDisplayName: String?
     /// Explicit Bot dispatches are retained by their origin session. This is
     /// presentation state, not a second transcript or task database.
-    @Published var botActivityBySessionID: [String: [BotActivityRecord]] = [:]
+    @Published private(set) var botActivityBySessionID: [String: [BotActivityRecord]] = [:]
+    private(set) var botActivityIndex = BotActivityIndex()
+    private(set) var botActivityArchiveEpoch: UInt64 = 0
+    let botPreviewOwner = UUID()
+    let botArchiveChanges = PassthroughSubject<String?, Never>()
+
+    func restoreBotActivityArchive(_ archive: [String: [BotActivityRecord]]) {
+        botActivityIndex = BotActivityIndex(archive)
+        botActivityArchiveEpoch &+= 1
+        botActivityBySessionID = archive
+        refreshCachedBotPreviews()
+        botArchiveChanges.send(nil)
+    }
+
+    func appendBotActivityRecord(_ record: BotActivityRecord) {
+        let id = record.originSessionID
+        botActivityIndex.append(record, sessionID: id, index: botActivityBySessionID[id]?.count ?? 0)
+        botActivityBySessionID[id, default: []].append(record)
+        refreshCachedBotPreviews(sessionID: id)
+        botArchiveChanges.send(id)
+    }
+
+    func appendBotActivityRecords(_ records: [BotActivityRecord], origin: String) {
+        let start = botActivityBySessionID[origin]?.count ?? 0
+        for (offset, record) in records.enumerated() {
+            botActivityIndex.append(record, sessionID: origin, index: start + offset)
+        }
+        botActivityBySessionID[origin, default: []].append(contentsOf: records)
+        refreshCachedBotPreviews(sessionID: origin)
+        botArchiveChanges.send(origin)
+    }
+
+    func replaceBotActivityRecord(_ record: BotActivityRecord, at location: BotActivityIndex.Location) {
+        let previous = botActivityBySessionID[location.sessionID]![location.index]
+        botActivityIndex.replaceProcess(record.processID, previous: previous.processID, at: location)
+        botActivityIndex.updateLive(record.isLive, at: location)
+        botActivityBySessionID[location.sessionID]![location.index] = record
+        refreshCachedBotPreviews(sessionID: location.sessionID)
+        botArchiveChanges.send(location.sessionID)
+    }
     @Published var botActivityRevision = 0
     /// The latest step each working Bot DM is on, keyed by record id.
     @Published var botLiveSteps: [String: String] = [:]
@@ -671,7 +733,11 @@ final class DockModel: ObservableObject {
     /// A Kanban task may legitimately have no `session_id` in Hermes' durable
     /// store. Keep only exact task IDs seen in a tool command/result for the
     /// owning chat session; do not infer ownership from titles or assignees.
-    var observedKanbanTaskIDsBySessionID: [String: Set<String>] = [:]
+    var observedKanbanTaskIDsBySessionID: [String: Set<String>] = [:] {
+        didSet { kanbanEvidenceRevision &+= 1 }
+    }
+    private(set) var kanbanEvidenceRevision: UInt64 = 0
+    var cachedKanbanEvidence: (stamp: SessionKanbanEvidence.Stamp, ids: [String])?
     let transcriptPresentationChanges = PassthroughSubject<Void, Never>()
     var streamingMessageID: UUID? { didSet { transcriptPresentationChanges.send() } }
     var streamingResponseStartedAt: Date?
@@ -740,7 +806,10 @@ final class DockModel: ObservableObject {
     let agentStateWriter: SessionAgentStateWriter
     /// The latest ordered agent-state commit; tests await it before relaunching.
     var agentStateCommit: Task<Void, Never>?
-    var sessionResumeGeneration = 0
+    var sessionResumeGeneration = 0 {
+        didSet { if sessionResumeGeneration != oldValue { deferredBotArchiveRows.removeAll() } }
+    }
+    var deferredBotArchiveRows: [BotTranscriptProjection.ArchiveRow] = []
     var confirmedBotSelection:
         (
             generation: Int, connectionEpoch: Int, profileID: String, runtimeID: String, pointer: String
@@ -797,7 +866,6 @@ final class DockModel: ObservableObject {
     var liveTranscriptRetentionTask: Task<Void, Never>?
     var liveTranscriptRetentionRetryAfter: ContinuousClock.Instant?
     let visibleTranscriptCoordinators = NSHashTable<ConversationTranscriptCoordinator>.weakObjects()
-    let transcriptHistoryReaders = NSHashTable<SessionTraceModel>.weakObjects()
     var storedSearchCache: (NavigatorHistorySearchKey, NavigatorStoredSearchIndex)?
     var storedSearchTask:
         (
@@ -976,7 +1044,6 @@ final class DockModel: ObservableObject {
         let botActivityStore = BotActivityStore(fileURL: botActivityFileURL)
         self.botActivityStore = botActivityStore
         self.botActivityWriter = BotActivityWriter(store: botActivityStore)
-        self.botActivityBySessionID = loadArchives ? botActivityStore.load() : [:]
         self.defaults = defaults
         self.voiceTimers = voiceTimers ?? VoiceTimerBoard()
         self.voiceCapture = voiceCapture ?? VoiceCaptureCoordinator()
@@ -1016,6 +1083,7 @@ final class DockModel: ObservableObject {
             (secondaryGatewaySettings == nil && GatewayConnectionStore.isLocalBackend
             ? defaults : UserDefaults.standard)
             .bool(forKey: completionNotificationsKey)
+        if loadArchives { restoreBotActivityArchive(botActivityStore.load()) }
         DebugLog.write("model: initialized")
         voiceStage.observe(self)
         if let gateway { observeOwnedGateway(gateway) }
@@ -1030,6 +1098,8 @@ final class DockModel: ObservableObject {
             guard let self, let gateway else { return }
             let wasConnected = isHermesConnected
             let issue = connected ? nil : gateway.lastFailure
+            let identity = connected ? gateway.connectionIdentity : nil
+            if gatewayConnectionIdentity.value != identity { gatewayConnectionIdentity.send(identity) }
             if isHermesConnected != connected { isHermesConnected = connected }
             if hermesConnectionIssue != issue { hermesConnectionIssue = issue }
             DebugLog.write("model: Hermes connection \(connected ? "online" : "offline")")

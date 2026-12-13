@@ -53,20 +53,26 @@ enum SessionSubagentJournalProjection {
         }.joined(separator: " ")
     }
 
-    struct History {
+    struct History: Sendable {
         let workerRow: SessionTraceRow?
         let events: [SessionTraceRow]
         let linkedRows: Set<String>
+        let currentEvent: SessionTraceRow?
+        let earlierEvents: [SessionTraceRow]
 
         init(
             workerID: String, turns: [SessionTraceTurn], captured: [AgentActivity] = [],
             stored: [SessionTraceRow] = []
         ) {
             let id = "agent:" + workerID
-            workerRow = turns.reversed().lazy.compactMap { turn in turn.rows.first { $0.id == id } }.first
-            let traced = turns.reversed().flatMap { turn in
-                turn.rows.reversed().filter { $0.parentID == id && $0.kind != .model }
+            var worker: SessionTraceRow?
+            var traced: [SessionTraceRow] = []
+            for turn in turns.reversed() {
+                if Task.isCancelled { break }
+                if worker == nil { worker = turn.rows.first { $0.id == id } }
+                traced.append(contentsOf: turn.rows.reversed().lazy.filter { $0.parentID == id && $0.kind != .model })
             }
+            workerRow = worker
             linkedRows = Set(traced.map(\.id))
             let reported = captured.filter { $0.agentID == workerID }
             let calls = SessionTraceProjection.agentCalls(reported)
@@ -100,7 +106,8 @@ enum SessionSubagentJournalProjection {
                     id: "event:" + event.id.uuidString, parentID: id, kind: .marker, title: title,
                     start: timing == .unavailable ? nil : event.timestamp, end: event.timestamp,
                     timing: timing, outcome: event.kind == "subagent.error" ? "Error" : "Reported activity",
-                    result: detail, diff: event.diffPreview, toolName: event.toolName)
+                    result: detail, diff: event.diffPreview, toolName: event.toolName,
+                    context: event.kind == "subagent.tool" ? event.text : nil)
             }
             var merged: [SessionTraceRow] = []
             var indexByID: [String: Int] = [:]
@@ -109,12 +116,17 @@ enum SessionSubagentJournalProjection {
                     if merged[index].input?.isEmpty != false { merged[index].input = row.input }
                     if merged[index].result?.isEmpty != false { merged[index].result = row.result }
                     if merged[index].diff?.isEmpty != false { merged[index].diff = row.diff }
+                    if merged[index].context?.isEmpty != false { merged[index].context = row.context }
                 } else {
                     indexByID[row.id] = merged.count
                     merged.append(row)
                 }
             }
-            events = merged.sorted { ($0.start ?? $0.end ?? .distantPast) > ($1.start ?? $1.end ?? .distantPast) }
+            let sorted = merged.sorted { ($0.start ?? $0.end ?? .distantPast) > ($1.start ?? $1.end ?? .distantPast) }
+            events = sorted
+            let current = sorted.first(where: \.active)
+            currentEvent = current
+            earlierEvents = current.map { row in sorted.filter { $0.id != row.id } } ?? sorted
         }
 
         static func tool(_ call: ActiveToolCall, workerID: String) -> SessionTraceRow {
@@ -126,12 +138,13 @@ enum SessionSubagentJournalProjection {
                 kind: .tool, title: AgentActivityPresentation.toolActivityTitle(name: call.name, context: call.context),
                 start: timing == .unavailable ? nil : call.startedAt, end: call.completedAt,
                 duration: call.traceDuration, timing: timing, outcome: call.traceOutcome ?? "Reported activity",
-                input: call.input, result: call.result, diff: call.diffPreview, toolName: call.name)
+                input: call.input, result: call.result, diff: call.diffPreview, toolName: call.name,
+                context: call.context.isEmpty ? call.input : call.context)
         }
 
         func current(connected: Bool, worker: HermesSubagent) -> SessionTraceRow? {
             guard connected, Group(worker) == .running else { return nil }
-            return events.first(where: \.active)
+            return currentEvent
         }
     }
 }
@@ -151,12 +164,25 @@ struct SessionSubagentJournal: View {
     @State private var showsBrief = false
     @State private var showsResult = false
     @State private var archive: (key: SessionSubagentArchive.Key, result: Result<SessionSubagentArchive.Page, Error>)?
+    @State private var history: (key: HistoryKey, value: SessionSubagentJournalProjection.History)?
     @State private var reloadArchive = 0
     @State private var sheet = false
     @State private var layerID: UUID?
     private struct ArchiveRequest: Equatable {
         let key: SessionSubagentArchive.Key
         let attempt: Int
+    }
+    private struct HistoryOwner: Equatable {
+        let session: String
+        let generation: Int
+        let worker: String
+    }
+
+    private struct HistoryKey: Equatable {
+        let owner: HistoryOwner
+        let revision: UInt64
+        let page: UUID?
+        let summary: String?
     }
 
     private var archiveKey: SessionSubagentArchive.Key? {
@@ -170,6 +196,19 @@ struct SessionSubagentJournal: View {
     private var archiveRequest: ArchiveRequest? {
         guard isVisible, trace.connected, let archiveKey else { return nil }
         return ArchiveRequest(key: archiveKey, attempt: reloadArchive)
+    }
+    private var storedArchive: Result<SessionSubagentArchive.Page, Error>? {
+        archive.flatMap { archiveKey == $0.key ? $0.result : nil }
+    }
+
+    private var historyKey: HistoryKey? {
+        guard isVisible, let selected else { return nil }
+        return HistoryKey(
+            owner: HistoryOwner(
+                session: WorkspaceIdentity.session(model), generation: model.sessionResumeGeneration,
+                worker: selected.id),
+            revision: trace.journalRevision, page: storedArchive.flatMap { try? $0.get().id }, summary: selected.summary
+        )
     }
     private var isVisible: Bool { hostVisible && uncovered && visibility.isVisible && !sheet }
 
@@ -225,6 +264,26 @@ struct SessionSubagentJournal: View {
                 guard !Task.isCancelled, archiveRequest == request else { return }
                 archive = (request.key, .failure(error))
             }
+        }
+        .task(id: historyKey) {
+            guard let key = historyKey, history?.key != key else { return }
+            let turns = trace.turns
+            let captured = trace.journalActivity
+            let stored = storedArchive.flatMap { try? $0.get().rows } ?? []
+            let workerID = key.owner.worker
+            let summary = key.summary
+            let work = Task.detached(priority: .userInitiated) {
+                SessionSubagentJournalProjection.History(
+                    workerID: workerID, turns: turns, captured: captured,
+                    stored: stored.filter { !($0.id.hasPrefix("child-update:") && $0.result == summary) })
+            }
+            let value = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            guard !Task.isCancelled, historyKey == key else { return }
+            history = (key, value)
         }
         .onDisappear {
             trace.suspend()
@@ -321,11 +380,9 @@ struct SessionSubagentJournal: View {
     }
 
     private func journal(_ worker: HermesSubagent, showsPicker: Bool) -> some View {
-        let loaded = archive.flatMap { saved in archiveKey == saved.key ? saved.result : nil }
-        let page = loaded.flatMap { try? $0.get() }
-        let history = SessionSubagentJournalProjection.History(
-            workerID: worker.id, turns: trace.turns, captured: trace.journalActivity,
-            stored: page?.rows.filter { !($0.id.hasPrefix("child-update:") && $0.result == worker.summary) } ?? [])
+        let owner = HistoryOwner(
+            session: WorkspaceIdentity.session(model), generation: model.sessionResumeGeneration, worker: worker.id)
+        let prepared = history.flatMap { $0.key.owner == owner ? $0.value : nil }
         let group = SessionSubagentJournalProjection.Group(worker)
         let status = !trace.connected && group == .running ? "Status not current" : group.title
         return VStack(alignment: .leading, spacing: 0) {
@@ -339,7 +396,7 @@ struct SessionSubagentJournal: View {
                 }
                 .layoutPriority(1)
                 Spacer(minLength: 0)
-                if let row = history.workerRow {
+                if let row = prepared?.workerRow {
                     journalIcon(.arrowUpRight, label: "View worker in Timeline") {
                         onViewTimeline(worker.id, row.id)
                     }
@@ -354,7 +411,11 @@ struct SessionSubagentJournal: View {
             }
             Divider()
             ScrollView {
-                ledger(worker, history: history, group: group, archiveResult: loaded)
+                if let prepared {
+                    ledger(worker, history: prepared, group: group, archiveResult: storedArchive)
+                } else {
+                    DockLoadingState(title: "Reading activity…").dockPadding(DockSpacing.inspectorInset)
+                }
                 VStack(alignment: .leading, spacing: 12) {
                     if !worker.goal.isEmpty, worker.goal != SessionSubagentJournalProjection.title(worker) {
                         document("Assignment", worker.goal, expanded: $showsBrief)
@@ -392,7 +453,7 @@ struct SessionSubagentJournal: View {
         archiveResult: Result<SessionSubagentArchive.Page, Error>?
     ) -> some View {
         let current = history.current(connected: trace.connected, worker: worker)
-        let earlier = history.events.filter { $0.id != current?.id }
+        let earlier = current == nil ? history.events : history.earlierEvents
         return LazyVStack(alignment: .leading, spacing: 0) {
             if let current {
                 ledgerHeader("Current action")
@@ -471,6 +532,18 @@ struct SessionSubagentJournal: View {
         .buttonStyle(.dockLink)
     }
 
+    @ViewBuilder private func eventIcon(_ row: SessionTraceRow) -> some View {
+        if !row.failed, let name = row.toolName, TurnActivityView.isFileTool(name), let path = row.context,
+            let image = ArtifactFileIcon.inlineImage(forPath: path, size: 14)
+        {
+            Image(nsImage: image)
+        } else {
+            DockIcon(
+                row.failed ? .warningCircle : row.toolName.map(TurnActivityView.icon(for:)) ?? .clock,
+                size: 13, color: row.failed ? .dockDestructive : row.active ? .dockInfo : .dockSecondaryText)
+        }
+    }
+
     private func eventRow(_ row: SessionTraceRow, workerID: String, linked: Bool) -> some View {
         let expanded = openEvent == row.id
         let title = SessionSubagentJournalProjection.actionLabel(row.title)
@@ -481,12 +554,9 @@ struct SessionSubagentJournal: View {
                 openEvent = expanded ? nil : row.id
             } label: {
                 HStack(spacing: 8) {
-                    DockIcon(
-                        row.failed ? .warningCircle : row.toolName.map(TurnActivityView.icon(for:)) ?? .clock,
-                        size: 13, color: row.failed ? .dockDestructive : row.active ? .dockInfo : .dockSecondaryText
-                    )
-                    .frame(width: 16)
-                    .accessibilityHidden(true)
+                    eventIcon(row)
+                        .frame(width: 16, height: 16)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title).dockFont(.body, weight: row.active || row.failed ? .semibold : .regular)
                             .lineLimit(1).truncationMode(.middle)

@@ -127,6 +127,11 @@ enum SidebarSessionStatusResolver {
         fallbackProfileID: String? = nil
     ) -> SidebarSessionStatus {
         let profileID = session.profileID ?? inputs.profileScopeID ?? fallbackProfileID
+        if let prompt = inputs.pendingPrompts[
+            ProfileScopedID(profileID: profileID ?? "default", resourceID: session.id)]
+        {
+            return prompt
+        }
         return resolve(
             session: session, summary: summary, activeSessionID: inputs.activeSessionID,
             activeStatus: inputs.activeStatus, attention: attention,

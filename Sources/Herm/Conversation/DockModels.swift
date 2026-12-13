@@ -253,7 +253,7 @@ struct HermesBackgroundTask: Identifiable, Equatable {
     var completedAt: Date?
 }
 
-struct AgentActivity: Identifiable, Equatable, Codable {
+struct AgentActivity: Identifiable, Equatable, Codable, Sendable {
     let id: UUID
     let timestamp: Date
     let agentID: String?
@@ -592,6 +592,7 @@ struct ChatMessage: Identifiable, Equatable {
     let durationLabel: String?
     /// Tool calls Hermes ran while producing this response, oldest first.
     let activity: [ActiveToolCall]
+    let changePreviews: ConversationChangeSummary.Input?
     /// Set only for Hermes kanban wake notices, which render as a status card.
     let kanbanNotice: KanbanNotice?
     /// Set for rows Hermes wrote itself (system rows, gateway notes, live
@@ -600,6 +601,8 @@ struct ChatMessage: Identifiable, Equatable {
     /// A Bot's answer to a DM another Bot sent from this session.
     let isBotHandoffReply: Bool
     let peerBotReceipt: PeerBotReceipt?
+    /// Provenance for a presentation row that can be recreated from the local Bot archive.
+    var botArchiveRow: BotTranscriptProjection.ArchiveRow? = nil
     /// Emoji reactions Hermes stored on this message; set after init from history or `message.reaction`.
     var reactions: [MessageReaction] = []
 
@@ -633,6 +636,7 @@ struct ChatMessage: Identifiable, Equatable {
         self.timeLabel = timestamp.formatted(date: .abbreviated, time: .shortened)
         self.durationLabel = responseDuration.map { ResponseDurationFormatting.string(seconds: $0) }
         self.activity = activity
+        self.changePreviews = ConversationChangeSummary.Input(activity)
         self.kanbanNotice = kanbanNotice
         self.systemEvent = systemEvent
         self.isBotHandoffReply = isBotHandoffReply
@@ -729,6 +733,8 @@ struct SystemEvent: Equatable {
     /// A plugin feed row: rendered as a one-line activity entry.
     var isFeed = false
     var isModelSwitch = false
+    /// Live-only chrome that can age out behind a confirmed stored boundary.
+    var isTransient = false
 
     static func modelSwitchSummary(_ text: String) -> String {
         let prefix = "[System: The active model for this chat has changed to "
@@ -1090,6 +1096,7 @@ struct QueuedPrompt: Identifiable {
     var botRecipient: BotSummary? = nil
     var profileID: String? = nil
     var mentionProfiles: [String] = []
+    var requiresExplicitSend = false
 }
 
 struct ImageAttachment: Identifiable {

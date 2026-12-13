@@ -262,11 +262,17 @@ extension DockModel {
         }
         var messages: [ChatMessage] = []
         var rowIDs: [Int: UUID] = [:]
+        var timestampedMessageIndices = IndexSet()
         // Tool calls since the last visible assistant reply; they attach to
         // the next one so restored turns show the same activity as live ones.
         var pendingActivity: [ActiveToolCall] = []
         var pendingActivityRowID: Int?
         var turnStartedAt: Date?
+
+        func append(_ message: ChatMessage, storedAt: Date?) {
+            if storedAt != nil { timestampedMessageIndices.insert(messages.count) }
+            messages.append(message)
+        }
 
         func takeActivity() -> [ActiveToolCall] {
             let activity = pendingActivity
@@ -289,7 +295,9 @@ extension DockModel {
         for row in rows {
             if cancelOnTask && Task.isCancelled { break }
             guard let role = row["role"] as? String else { continue }
-            let rowTimestamp = (row["timestamp"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
+            let rowTimestamp = (row["timestamp"] as? NSNumber).flatMap {
+                $0.doubleValue.isFinite ? Date(timeIntervalSince1970: $0.doubleValue) : nil
+            }
             // `display_reasoning` is `reasoning` minus the commentary shown below.
             if let reasoning = ((row["display_reasoning"] ?? row["reasoning"] ?? row["reasoning_content"]) as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines), !reasoning.isEmpty
@@ -313,7 +321,7 @@ extension DockModel {
                         ? nil : turnStartedAt.flatMap { start in rowTimestamp.map { $0.timeIntervalSince(start) } },
                     botProfileID: defaultBotProfileID, botDisplayName: defaultBotDisplayName, activity: activity
                 )
-                messages.append(message)
+                append(message, storedAt: rowTimestamp)
                 if let rowID = TranscriptHistoryPaging.rowID(row, key: "row_id") { rowIDs[rowID] = message.id }
             }
             // The requesting row and the result row are both stamped by Hermes,
@@ -388,7 +396,7 @@ extension DockModel {
                         role: .hermes, text: notice.body, timestamp: timestamp,
                         botProfileID: notice.profileID, botDisplayName: notice.displayName,
                         kanbanNotice: KanbanNotice(text: notice.body))
-                    messages.append(message)
+                    append(message, storedAt: rowTimestamp)
                     if index == 0, let rowID = TranscriptHistoryPaging.rowID(row, key: "row_id") {
                         rowIDs[rowID] = message.id
                     }
@@ -398,7 +406,7 @@ extension DockModel {
             if let event = SystemEvent.classify(role: role, text: text, displayKind: row["display_kind"] as? String) {
                 flushActivity(before: timestamp)
                 let message = ChatMessage(role: .hermes, text: text, timestamp: timestamp, systemEvent: event)
-                messages.append(message)
+                append(message, storedAt: rowTimestamp)
                 if let rowID = TranscriptHistoryPaging.rowID(row, key: "row_id") { rowIDs[rowID] = message.id }
                 continue
             }
@@ -424,13 +432,14 @@ extension DockModel {
                 activity: activity, restoredImageURLs: imageURLs
             )
             message.reactions = MessageReaction.parse(displayMetadata: row["display_metadata"])
-            messages.append(message)
+            append(message, storedAt: rowTimestamp)
             if let rowID = TranscriptHistoryPaging.rowID(row, key: "row_id") {
                 rowIDs[rowID] = message.id
             }
         }
         return RestoredTranscript(
-            messages: messages, rowIDs: rowIDs, trailingActivity: pendingActivity)
+            messages: messages, rowIDs: rowIDs, timestampedMessageIndices: timestampedMessageIndices,
+            trailingActivity: pendingActivity)
     }
 
     nonisolated static func userTextWithoutRecalledMemory(_ text: String) -> String {
@@ -455,13 +464,15 @@ extension DockModel {
 
     /// Tool calls an assistant history row requested, in either the OpenAI
     /// `tool_calls` shape or Anthropic-style `tool_use` content parts.
-    nonisolated static func historyToolCalls(in row: [String: Any], timestamp: Date) -> [ActiveToolCall] {
+    nonisolated static func historyToolCalls(
+        in row: [String: Any], timestamp: Date, fallbackIDPrefix: String? = nil
+    ) -> [ActiveToolCall] {
         let parts =
             ((row["tool_calls"] as? [[String: Any]]) ?? [])
             + ((row["content"] as? [[String: Any]]) ?? []).filter {
                 (($0["type"] as? String)?.lowercased() ?? "").contains("tool_use")
             }
-        return parts.compactMap { part in
+        return parts.enumerated().compactMap { index, part in
             let function = part["function"] as? [String: Any]
             guard let name = (part["name"] as? String) ?? (function?["name"] as? String), !name.isEmpty else {
                 return nil
@@ -471,7 +482,7 @@ extension DockModel {
                 ["command", "path", "file_path", "pattern", "query", "url", "goal"]
                 .lazy.compactMap { args[$0] as? String }.first ?? ""
             return ActiveToolCall(
-                id: (part["id"] as? String) ?? UUID().uuidString,
+                id: (part["id"] as? String) ?? fallbackIDPrefix.map { "\($0):\(index)" } ?? UUID().uuidString,
                 name: name,
                 input: truncatedForPersistence(args.compactMap { "\($0.key): \($0.value)" }.joined(separator: ", ")),
                 context: context,

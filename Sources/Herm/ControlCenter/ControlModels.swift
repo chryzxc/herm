@@ -365,6 +365,9 @@ struct SessionSummary: Identifiable, Codable, Equatable, Sendable {
     let state: String
     let preview: String?
     let updatedAt: Date?
+    let source: String?
+
+    var appearsInSessionList: Bool { HermesSession.appearsInSessionList(source: source) }
 
     var displayPreview: String? {
         SessionPreviewPresentation.summary(preview)
@@ -375,7 +378,8 @@ struct SessionSummary: Identifiable, Codable, Equatable, Sendable {
     func projectConversation(profileID fallbackProfileID: String?) -> HermesSession {
         HermesSession(
             id: storedSessionID ?? id, profileID: profileID ?? fallbackProfileID, title: title,
-            preview: displayPreview ?? "", startedAt: nil, updatedAt: updatedAt, messageCount: 0, source: "project")
+            preview: displayPreview ?? "", startedAt: nil, updatedAt: updatedAt, messageCount: 0,
+            source: source ?? "project")
     }
 
     var projectConversationID: ProfileScopedID {
@@ -384,7 +388,7 @@ struct SessionSummary: Identifiable, Codable, Equatable, Sendable {
 
     init(
         id: String, title: String, state: String, preview: String?, updatedAt: Date? = nil,
-        profileID: String? = nil, storedSessionID: String? = nil
+        profileID: String? = nil, storedSessionID: String? = nil, source: String? = nil
     ) {
         self.storedSessionID = storedSessionID
         self.id = id
@@ -393,6 +397,7 @@ struct SessionSummary: Identifiable, Codable, Equatable, Sendable {
         self.state = state
         self.preview = preview
         self.updatedAt = updatedAt
+        self.source = source
     }
 }
 

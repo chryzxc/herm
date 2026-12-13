@@ -135,6 +135,68 @@ struct SessionUnreadRepliesTests {
         #expect(client.paths.count == 2)
     }
 
+    @Test(arguments: [true, false])
+    func deepUnreadHistoryPublishesTheCountAndContinuesFindingOlderFailures(hasReply: Bool) async throws {
+        let client = Client()
+        client.rows = (1...4_500).map { row($0, role: "assistant", text: "Reply", timestamp: Double($0)) }
+        let prompt = hasReply ? 4_499 : 4_500
+        client.rows[prompt - 1] = row(prompt, role: "user", text: "Latest question", timestamp: Double(prompt))
+        client.rows[2_989] = row(2_990, role: "system", text: "Failed turn", timestamp: 2_990)
+        client.rows[2_989]["display_kind"] = "failed_turn"
+        var now = Date(timeIntervalSince1970: 5_000)
+        let replies = SessionUnreadReplies(client: client, now: { now })
+        let seen = Date(timeIntervalSince1970: 10)
+        let chat = session(updatedAt: 10)
+        let first = try await replies.projectBadge(session: chat, profileID: "worker", after: seen)
+        #expect(first.projection.count == (hasReply ? 1 : 0))
+        #expect(first.projection.firstRowID == (hasReply ? 4_500 : nil))
+        #expect(!first.projection.hasUnseenFailedTurn)
+        #expect(first.refreshAfter == .seconds(15))
+        #expect(client.paths.count == 1)
+        for _ in 0..<3 {
+            now = now.addingTimeInterval(15)
+            _ = try await replies.projectBadge(session: chat, profileID: "worker", after: seen)
+        }
+        let completed = try await replies.projectBadge(session: chat, profileID: "worker", after: seen)
+        #expect(completed.projection.count == first.projection.count)
+        #expect(completed.projection.firstRowID == first.projection.firstRowID)
+        #expect(completed.projection.hasUnseenFailedTurn)
+        #expect(client.paths.count == 7)
+        #expect(client.paths.allSatisfy { $0.contains("inline_images=false") })
+    }
+
+    @Test func imageOnlyUnreadRowsCountWithAndWithoutCompactImageProjection() async throws {
+        let client = Client()
+        client.rows = [
+            row(1, role: "user", text: "Question", timestamp: 101),
+            row(2, role: "assistant", text: "[image]", timestamp: 102),
+            [
+                "id": 3, "role": "assistant", "timestamp": 103,
+                "content": [["type": "image_url", "image_url": ["url": "data:image/png;base64,AA=="]]],
+            ],
+        ]
+        let result = try await SessionUnreadReplies(client: client).project(
+            session: session(), profileID: "worker", after: Date(timeIntervalSince1970: 100))
+        #expect(result.count == 2 && result.firstRowID == 2)
+        #expect(client.paths.count == 1 && client.paths[0].contains("inline_images=false"))
+    }
+
+    @Test func repeatedUnprovenUnreadBoundaryBacksOffUntilMetadataChanges() async {
+        let client = Client()
+        client.rows = (1...4_001).map { row($0, role: "assistant", text: "Reply", timestamp: Double($0)) }
+        let replies = SessionUnreadReplies(client: client)
+        for _ in 0..<2 {
+            await #expect(throws: (any Error).self) {
+                try await replies.count(session: session(updatedAt: 5_000), profileID: "worker", after: .distantPast)
+            }
+        }
+        #expect(client.paths.count == 8)
+        client.rows[3_999] = row(4_000, role: "user", text: "New prompt", timestamp: 4_000)
+        let next = try? await replies.count(
+            session: session(updatedAt: 5_001), profileID: "worker", after: .distantPast)
+        #expect(next == 1 && client.paths.count == 9)
+    }
+
     @Test func activityWithoutAnAIReplyHasNoUnreadMessages() async throws {
         let client = Client()
         client.rows = [
@@ -317,10 +379,82 @@ struct SessionUnreadRepliesTests {
             seenAt: seenAt, isProfileBaselined: true)
         #expect(status == .none)
         #expect(status.allowsUnreadCount)
-        let projection = try await SessionUnreadReplies(client: client).project(
+        let badge = try await SessionUnreadReplies(client: client).projectBadge(
             session: session, profileID: "bot", after: seenAt)
-        #expect(projection.count == 1)
-        #expect(projection.firstRowID == 1)
+        #expect(badge.projection.count == 1)
+        #expect(badge.projection.firstRowID == 1)
+        #expect(badge.refreshAfter == .seconds(15))
+    }
+
+    @Test func idleBadgeInventoryStaggersProbesAndKeepsTheHistoryBackstop() async throws {
+        let client = Client()
+        let seen = Date(timeIntervalSince1970: 100)
+        client.rows = [row(1, role: "assistant", text: "Read", timestamp: 99)]
+        let started = Date(timeIntervalSince1970: 1_000)
+        var now = started
+        let replies = SessionUnreadReplies(client: client, now: { now })
+        let sessions = (0..<48).map {
+            HermesSession(
+                id: "session-\($0)", profileID: "bot", title: "Chat", preview: "", startedAt: nil,
+                updatedAt: seen, messageCount: 1, source: "test")
+        }
+        var intervals: Set<Duration> = []
+        for second in stride(from: 0, through: 300, by: 15) {
+            now = started.addingTimeInterval(Double(second))
+            for session in sessions {
+                let badge = try await replies.projectBadge(session: session, profileID: "bot", after: seen)
+                #expect(badge.projection.count == 0)
+                if second == 0 { intervals.insert(badge.refreshAfter) }
+            }
+            if second == 15 { #expect(client.paths.count == sessions.count) }
+        }
+        #expect(intervals.count > 1)
+        #expect(client.paths.count <= sessions.count * 6)
+        #expect(client.paths.filter { !$0.contains("limit=1&") }.count == sessions.count * 2)
+    }
+
+    @Test func idleBadgeRechecksWhenMetadataChangesAndRepairsCanSurfaceWithoutIt() async throws {
+        let client = Client()
+        client.rows = [
+            row(1, role: "system", text: "Notice", timestamp: 101),
+            row(2, role: "system", text: "Latest activity", timestamp: 102),
+        ]
+        let started = Date(timeIntervalSince1970: 1_000)
+        var now = started
+        let replies = SessionUnreadReplies(client: client, now: { now })
+        let seen = Date(timeIntervalSince1970: 100)
+        func badge(updatedAt: Double) async throws -> (
+            projection: SessionUnreadReplies.Projection, refreshAfter: Duration
+        ) {
+            try await replies.projectBadge(session: session(updatedAt: updatedAt), profileID: "bot", after: seen)
+        }
+        #expect(try await badge(updatedAt: 99).refreshAfter >= .seconds(60))
+        #expect(client.paths.count == 1)
+        now = started.addingTimeInterval(1)
+        #expect(try await badge(updatedAt: 100).projection.count == 0)
+        #expect(client.paths.count == 2)
+        client.rows[0]["role"] = "assistant"
+        now = started.addingTimeInterval(300)
+        #expect(try await badge(updatedAt: 100).projection.firstRowID == 1)
+        #expect(client.paths.count == 3)
+    }
+
+    @Test func idleBadgeRechecksWhenOnlyTheMessageCountChanges() async throws {
+        let client = Client()
+        client.rows = [row(1, role: "assistant", text: "Read", timestamp: 99)]
+        let seen = Date(timeIntervalSince1970: 100)
+        let replies = SessionUnreadReplies(client: client)
+        func chat(messages: Int) -> HermesSession {
+            HermesSession(
+                id: "session", profileID: "bot", title: "Chat", preview: "", startedAt: nil,
+                updatedAt: seen, messageCount: messages, source: "test")
+        }
+        let before = try await replies.projectBadge(session: chat(messages: 1), profileID: "bot", after: seen)
+        #expect(before.refreshAfter > .seconds(15))
+        client.rows.append(row(2, role: "assistant", text: "Unread", timestamp: 101))
+        let after = try await replies.projectBadge(session: chat(messages: 2), profileID: "bot", after: seen)
+        #expect(after.projection.firstRowID == 2)
+        #expect(client.paths.count == 2)
     }
 
     @Test func projectionReturnsFirstUnreadStoredRowAndHonorsCutoff() async throws {
@@ -372,6 +506,32 @@ struct SessionUnreadRepliesTests {
         let count = try await service.count(
             session: automation, profileID: "a", after: Date(timeIntervalSince1970: 100))
         #expect(count == 2)
+    }
+
+    @Test func botCountsRebuildAfterTheAgeLimitEvenWithAnUnfinishedFailureScan() async throws {
+        let client = Client()
+        client.rows = (1...503).map { row($0, role: "tool", text: "Activity", timestamp: Double($0)) }
+        client.rows[500] = row(501, role: "user", text: "Question", timestamp: 501)
+        client.rows[501] = row(502, role: "assistant", text: "Unread reply", timestamp: 502)
+        client.rows[502] = row(503, role: "system", text: "Notice", timestamp: 503)
+        let chat = session(updatedAt: 503)
+        let seen = SidebarSessionSeenStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        seen.baseline(profileID: "bot", sessions: [])
+        seen.markSeen(profileID: "bot", sessionID: chat.id, at: Date(timeIntervalSince1970: 100))
+        var now = Date(timeIntervalSince1970: 1_000)
+        let replies = SessionUnreadReplies(client: client, now: { now })
+        func count() async throws -> Int {
+            try await replies.botCounts(
+                sessions: [chat], scopeProfileID: nil, seenStore: seen, incomplete: false
+            ).counts["bot", default: 0]
+        }
+        #expect(try await count() == 1)
+        client.rows[501]["display_kind"] = "hidden"
+        now = now.addingTimeInterval(299)
+        #expect(try await count() == 1)
+        now = now.addingTimeInterval(1)
+        #expect(try await count() == 0)
+        #expect(client.paths.count == 2)
     }
 
     @Test func unavailableHistoryDoesNotInventACount() async {

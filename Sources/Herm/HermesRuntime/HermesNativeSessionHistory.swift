@@ -34,20 +34,12 @@ struct HermesNativeSessionHistory {
     }
 
     func read(_ fetch: (String) async throws -> [String: Any]) async throws -> [String: Any] {
-        let registry = try await fetch("/api/profiles")
-        guard let profiles = registry["profiles"] as? [[String: Any]], profiles.count <= 1024 else {
-            throw Invalid.response
-        }
+        let profiles = try await profileNames(fetch)
         var rows: [[String: Any]] = []
         var totals: [String: Int] = [:]
         var errors: [[String: String]] = []
         var storage: [String: String] = [:]
-        var seenNames = Set<String>()
-        for entry in profiles {
-            guard let name = entry["name"] as? String, name != "all",
-                name.range(of: #"\A[a-z0-9][a-z0-9_-]{0,63}\z"#, options: .regularExpression) != nil,
-                seenNames.insert(name).inserted
-            else { throw Invalid.response }
+        for name in profiles {
             do {
                 let page = try await prefix(name, fetch: fetch)
                 totals[name] = page.total
@@ -61,20 +53,18 @@ struct HermesNativeSessionHistory {
         }
         try Task.checkCancellation()
         let created = url.queryItems?.contains(URLQueryItem(name: "order", value: "created")) == true
-        func time(_ row: [String: Any]) -> Double {
-            if !created {
-                for key in ["last_activity_at", "updated_at", "last_active", "last_message_at"] {
-                    if let date = DockModel.dateValue(row[key]) { return date.timeIntervalSince1970 }
-                }
-            }
-            return (row["started_at"] as? NSNumber)?.doubleValue ?? 0
+        let raw = UncheckedTranscriptValue(value: rows)
+        let worker = Task.detached(priority: Task.currentPriority) { [offset, limit, archived] in
+            try UncheckedTranscriptValue(
+                value: Self.sessionWindow(raw.value, created: created, offset: offset, limit: limit, archived: archived)
+            )
         }
-        rows.sort { time($0) > time($1) }
-        let eligible = archived ? rows.filter { $0["archived"] as? Bool == true } : rows
-        let window = eligible.dropFirst(offset).prefix(limit)
-        let pins = eligible.dropFirst(offset + limit).filter { $0["pinned"] as? Bool == true }
-        var sessions = Array(window) + pins
-        if archived { sessions += rows.filter { $0["archived"] as? Bool != true && $0["pinned"] as? Bool == true } }
+        let sessions = try await withTaskCancellationHandler {
+            try await worker.value.value
+        } onCancel: {
+            worker.cancel()
+        }
+        try Task.checkCancellation()
         var result: [String: Any] = ["errors": errors, "storage": storage]
         if sidebar {
             result["recents"] =
@@ -93,6 +83,88 @@ struct HermesNativeSessionHistory {
         return result
     }
 
+    /// Walk each authority forward once, with newer pages from every profile arriving first.
+    func scanArchive(
+        fetch: (String) async throws -> [String: Any], onPage: @MainActor ([[String: Any]]) async -> Void
+    ) async throws -> Bool {
+        guard !sidebar, offset == 0 else { throw Invalid.query }
+        var pending = try await profileNames(fetch).map { (profile: $0, offset: 0, total: Optional<Int>.none) }
+        var lastIDs: [String: String] = [:]
+        var incomplete = false
+        while !pending.isEmpty {
+            let batch = pending
+            pending.removeAll(keepingCapacity: true)
+            for cursor in batch {
+                try Task.checkCancellation()
+                do {
+                    let page = try await namedPage(
+                        cursor.profile, offset: cursor.offset, limit: limit, previousTotal: cursor.total, fetch: fetch)
+                    let eligible = archived ? page.rows.filter { $0["archived"] as? Bool == true } : page.rows
+                    let window = Array(eligible.prefix(limit))
+                    if let lastID = window.last?["id"] as? String {
+                        guard lastIDs[cursor.profile] != lastID else {
+                            incomplete = true
+                            continue
+                        }
+                        lastIDs[cursor.profile] = lastID
+                    }
+                    let next = cursor.offset + window.count
+                    if !window.isEmpty { await onPage(window) }
+                    try Task.checkCancellation()
+                    if next < page.total {
+                        if window.isEmpty || next > 100_000 {
+                            incomplete = true
+                        } else {
+                            pending.append((cursor.profile, next, page.total))
+                        }
+                    }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    incomplete = true
+                }
+            }
+        }
+        return incomplete
+    }
+
+    private func profileNames(_ fetch: (String) async throws -> [String: Any]) async throws -> [String] {
+        let registry = try await fetch("/api/profiles")
+        guard let profiles = registry["profiles"] as? [[String: Any]], profiles.count <= 1024 else {
+            throw Invalid.response
+        }
+        var seen = Set<String>()
+        return try profiles.map { entry in
+            guard let name = entry["name"] as? String, name != "all",
+                name.range(of: #"\A[a-z0-9][a-z0-9_-]{0,63}\z"#, options: .regularExpression) != nil,
+                seen.insert(name).inserted
+            else { throw Invalid.response }
+            return name
+        }
+    }
+
+    nonisolated private static func sessionWindow(
+        _ source: [[String: Any]], created: Bool, offset: Int, limit: Int, archived: Bool
+    ) throws -> [[String: Any]] {
+        let ranked = try source.map { row in
+            try Task.checkCancellation()
+            let recent =
+                created
+                ? nil
+                : ["last_activity_at", "updated_at", "last_active", "last_message_at"].lazy
+                    .compactMap { DockModel.dateValue(row[$0]) }.first
+            let time = recent?.timeIntervalSince1970 ?? (row["started_at"] as? NSNumber)?.doubleValue ?? 0
+            return (row: row, time: time)
+        }.sorted { $0.time > $1.time }
+        let rows = ranked.map(\.row)
+        let eligible = archived ? rows.filter { $0["archived"] as? Bool == true } : rows
+        let window = eligible.dropFirst(offset).prefix(limit)
+        let pins = eligible.dropFirst(offset + limit).filter { $0["pinned"] as? Bool == true }
+        var sessions = Array(window) + pins
+        if archived { sessions += rows.filter { $0["archived"] as? Bool != true && $0["pinned"] as? Bool == true } }
+        return sessions
+    }
+
     private struct StorageFailure: Error { let state: String }
 
     private func prefix(_ profile: String, fetch: (String) async throws -> [String: Any]) async throws -> (
@@ -106,41 +178,47 @@ struct HermesNativeSessionHistory {
         let want = offset + limit
         repeat {
             try Task.checkCancellation()
-            var query = url
-            var items = (url.queryItems ?? []).filter {
-                !["profile", "recents_profile", "offset", "limit"].contains($0.name)
-            }
             let size = min(500, want - (archived ? count : cursor))
-            items.append(URLQueryItem(name: sidebar ? "recents_profile" : "profile", value: profile))
-            if sidebar, url.queryItems?.contains(where: { $0.name == "profile" }) == true {
-                items.append(URLQueryItem(name: "profile", value: profile))
-            }
-            if !sidebar {
-                items += [.init(name: "limit", value: String(size)), .init(name: "offset", value: String(cursor))]
-            }
-            query.queryItems = items
-            guard let path = query.string else { throw Invalid.query }
-            let body = try await fetch(path)
-            if let state = (body["storage"] as? [String: String])?[profile] { throw StorageFailure(state: state) }
-            guard (body["errors"] as? [[String: Any]] ?? []).isEmpty,
-                let slice = sidebar ? body["recents"] as? [String: Any] : body,
-                slice["failed"] as? Bool != true, let page = slice["sessions"] as? [[String: Any]]
-            else { throw Invalid.response }
-            if sidebar { total = page.count } else if total == nil { total = body["total"] as? Int }
-            guard let total, total >= 0 else { throw Invalid.response }
+            let page = try await namedPage(profile, offset: cursor, limit: size, previousTotal: total, fetch: fetch)
+            if total == nil { total = page.total }
+            let expected = total ?? page.total
             let before = seen.count
-            for row in page {
-                guard row["profile"] as? String == profile, let id = row["id"] as? String, !id.isEmpty else {
-                    throw Invalid.response
-                }
-                if seen.insert(id).inserted {
+            for row in page.rows {
+                if let id = row["id"] as? String, seen.insert(id).inserted {
                     collected.append(row)
                     if !archived || row["archived"] as? Bool == true { count += 1 }
                 }
             }
             cursor += size
-            if sidebar || (archived ? count : cursor) >= min(total, want) { return (collected, total) }
+            if sidebar || (archived ? count : cursor) >= min(expected, want) { return (collected, expected) }
             guard seen.count > before, cursor <= 100_000 else { throw Invalid.response }
         } while true
+    }
+
+    private func namedPage(
+        _ profile: String, offset: Int, limit: Int, previousTotal: Int?, fetch: (String) async throws -> [String: Any]
+    ) async throws -> (rows: [[String: Any]], total: Int) {
+        var query = url
+        var items = (url.queryItems ?? []).filter {
+            !["profile", "recents_profile", "offset", "limit"].contains($0.name)
+        }
+        items.append(.init(name: sidebar ? "recents_profile" : "profile", value: profile))
+        if sidebar, url.queryItems?.contains(where: { $0.name == "profile" }) == true {
+            items.append(.init(name: "profile", value: profile))
+        }
+        if !sidebar {
+            items += [.init(name: "limit", value: String(limit)), .init(name: "offset", value: String(offset))]
+        }
+        query.queryItems = items
+        guard let path = query.string else { throw Invalid.query }
+        let body = try await fetch(path)
+        if let state = (body["storage"] as? [String: String])?[profile] { throw StorageFailure(state: state) }
+        guard (body["errors"] as? [[String: Any]] ?? []).isEmpty,
+            let slice = sidebar ? body["recents"] as? [String: Any] : body,
+            slice["failed"] as? Bool != true, let rows = slice["sessions"] as? [[String: Any]],
+            let total = sidebar ? rows.count : (body["total"] as? Int ?? previousTotal), total >= 0,
+            rows.allSatisfy({ $0["profile"] as? String == profile && ($0["id"] as? String)?.isEmpty == false })
+        else { throw Invalid.response }
+        return (rows, total)
     }
 }

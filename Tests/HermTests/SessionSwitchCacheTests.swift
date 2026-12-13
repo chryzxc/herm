@@ -315,13 +315,68 @@ struct SessionSwitchCacheTests {
                 state: .completed, createdAt: .distantFuture, updatedAt: .distantFuture, result: "Report"))
         rpc.holdNextA = true
         model.resumeSession(session("a"))
-        try await waitUntil { rpc.held != nil }
+        try await waitUntil { rpc.held != nil && model.sessionTranscriptPreview?.messages.last?.text == "Report" }
         let preview = try #require(model.sessionTranscriptPreview)
         #expect(preview.messages.map(\.text) == ["question a", "answer a", "Report"])
         #expect(model.messages.isEmpty)
         rpc.release()
         try await waitUntil { model.sessionActionsReady && model.sessionStorageID == "a" }
         #expect(model.messages.map(\.id) == preview.messages.map(\.id))
+    }
+
+    @Test func openingPreviewUsesBoundedBotRecordsAndKeepsLateRepliesEligible() throws {
+        var records = (0..<1_200).map { index in
+            BotActivityRecord(
+                id: "bot-dispatch:\(index)", originSessionID: "fixture", botID: "fixture-worker",
+                botName: "Fixture worker", summary: "Review", state: .completed,
+                createdAt: Date(timeIntervalSince1970: Double(index)),
+                updatedAt: Date(timeIntervalSince1970: Double(index)), result: "Done \(index)")
+        }
+        records[0].updatedAt = Date(timeIntervalSince1970: 1_500)
+        let references = (0..<40).map { index in
+            BotActivityRecord(
+                id: "kanban-reference:fixture:t_\(index)", originSessionID: "fixture",
+                botID: "kanban-reference", botName: "Hermes Kanban", summary: "Exact Hermes card reference",
+                createdAt: Date(timeIntervalSince1970: 1_600 + Double(index)),
+                updatedAt: Date(timeIntervalSince1970: 1_600 + Double(index)), linkedCardID: "t_\(index)")
+        }
+        records.append(contentsOf: references)
+        let recent = BotTranscriptProjection.previewRecords(records, limit: SessionTranscriptCache.messageLimit)
+        #expect(recent.count == SessionTranscriptCache.messageLimit)
+        #expect(recent.contains { $0.id == records[0].id })
+        #expect(recent.allSatisfy { !$0.isKanbanReference })
+        let merged = BotTranscriptProjection.merge([], sessionIDs: ["fixture"], records: recent)
+        #expect(merged.last?.id == records[0].transcriptRowID("reply"))
+        #expect(merged.count == SessionTranscriptCache.messageLimit)
+        #expect(BotTranscriptProjection.merge([], sessionIDs: ["fixture"], records: references).isEmpty)
+    }
+
+    @Test func aNewArchiveRevisionRefreshesTheCachedBotTail() async {
+        let model = makeModel(SessionSwitchRPC())
+        defer { model.shutdown() }
+        let request = ChatMessage(role: .user, text: "Question", timestamp: .distantPast)
+        model.sessionTranscriptCache.store(.init(messages: [request]), references: [:], for: "fixture")
+        let reply = BotActivityRecord(
+            originSessionID: "fixture", botID: "fixture-worker", botName: "Fixture worker",
+            summary: "Bot response", state: .completed, result: "First result")
+        model.restoreBotActivityArchive(["fixture": [reply]])
+        let first = model.prepareBotPreview(for: "fixture", sessionID: "fixture")
+        #expect(model.openingPreview(for: "fixture", session: session("fixture"), seenAt: nil)?.messages == [request])
+        await first?.value
+        #expect(model.openingPreview(for: "fixture", session: session("fixture"), seenAt: nil)?.messages.count == 2)
+
+        var updated = reply
+        updated.result = "Updated result"
+        model.restoreBotActivityArchive(["fixture": [updated]])
+        #expect(model.openingPreview(for: "fixture", session: session("fixture"), seenAt: nil)?.messages == [request])
+        let superseded = model.prepareBotPreview(for: "fixture", sessionID: "fixture")
+        updated.result = "Latest result"
+        model.restoreBotActivityArchive(["fixture": [updated]])
+        await superseded?.value
+        await model.prepareBotPreview(for: "fixture", sessionID: "fixture")?.value
+        let preview = model.openingPreview(for: "fixture", session: session("fixture"), seenAt: nil)
+        #expect(preview?.messages.map(\.text) == ["Question", "Latest result"])
+        #expect(model.prepareBotPreview(for: "fixture", sessionID: "fixture") == nil)
     }
 
     @Test func cachedTranscriptAppearsBeforeResumeAndIsReadOnlyUntilConfirmed() async throws {

@@ -665,6 +665,12 @@ extension DockPopover {
         guard isVisible else { return AnyView(EmptyView()) }
         let owner = conversation.secondaryGatewaySettings.flatMap { gatewayWorkspaces.workspace($0.id) }
         guard conversation.secondaryGatewaySettings == nil || owner != nil else { return AnyView(EmptyView()) }
+        if let owner, owner.reachability != .connected {
+            return AnyView(
+                GatewayConnectionBanner(workspace: owner)
+                    .dockPadding(.horizontal, DockSpacing.control)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
+        }
         return AnyView(
             sessionInspector(conversation: conversation, gateway: owner, panes: panes, usesWorkspaceFeatures: false)
                 .id(ObjectIdentifier(conversation))
@@ -1021,12 +1027,26 @@ extension DockPopover {
         let usesMacTools = active && usesLaunchFeatures && conversation?.sharesMacWorkspace == true
         let repositoryPath = usesMacTools ? activeSessionRepositoryScope?.repositoryPath : nil
         return GeometryReader { geometry in
+            let gatewayReady = owner.map { $0.reachability == .connected } ?? true
             let railWidth =
-                active && isSessionRailVisible && conversation != nil
+                gatewayReady && active && isSessionRailVisible && conversation != nil
                 ? ConversationWorkspaceMetrics.sessionRailWidth(
                     availableWidth: geometry.size.width)
                 : 0
             content(railWidth)
+                // Keep the transcript mounted so reconnecting doesn't reset its reading position or draft.
+                .opacity(gatewayReady ? 1 : 0)
+                .disabled(!gatewayReady)
+                .allowsHitTesting(gatewayReady)
+                .accessibilityHidden(!gatewayReady)
+                .environment(\.dockHostVisible, hostPresentation.isVisible && gatewayReady)
+                .overlay {
+                    if let owner, !gatewayReady {
+                        GatewayConnectionBanner(workspace: owner, showsName: true)
+                            .frame(maxWidth: 360)
+                            .dockPadding(.horizontal, DockSpacing.control)
+                    }
+                }
                 .overlay(alignment: .trailing) {
                     ZStack(alignment: .trailing) {
                         if railWidth > 0, let conversation {
@@ -1244,7 +1264,9 @@ private struct WorkspaceGatewayChatRecovery: View {
     @State private var failure: String?
 
     var body: some View {
-        let issue = failure ?? workspace.issue ?? (connected ? nil : "Connecting to \(workspace.settings.name)…")
+        let issue =
+            workspace.reachability == .connected
+            ? failure ?? (connected ? nil : "Connecting to \(workspace.settings.name)…") : nil
         return Group {
             if let issue {
                 DockIconButton(

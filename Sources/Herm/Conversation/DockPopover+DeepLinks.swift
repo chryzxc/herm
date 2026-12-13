@@ -136,26 +136,34 @@ extension DockPopover {
 
     private func openDeepLinkSession(_ id: String, visit: UUID) async {
         let navigationRevision = sessionNavNavigation.selection.revision
+        let resumeGeneration = workspaceModel.sessionResumeGeneration
+        let connection = workspaceModel.gateway?.connectionIdentity
+        let client = workspaceModel.controlRPCClient
+        let profile = workspaceModel.profileScopeID ?? "default"
+        let current = {
+            (NSApp.delegate as? HermDelegate)?.deepLinkVisit == visit
+                && workspaceModel.isPopoverVisible
+                && sessionNavNavigation.selection.revision == navigationRevision
+                && workspaceModel.sessionResumeGeneration == resumeGeneration
+                && workspaceModel.gateway?.connectionIdentity == connection
+                && (workspaceModel.profileScopeID ?? "default") == profile
+        }
         guard !workspaceModel.profileScopeUnavailable else {
             DockActionErrorCenter.shared.report(
                 "Profile unavailable", message: "Select an available profile before opening this chat.")
             return
         }
-        let profile = workspaceModel.profileScopeID ?? "default"
         do {
             let session: HermesSession?
             do {
-                session = try await HermesControlRPC(client: workspaceModel.controlRPCClient)
+                session = try await HermesControlRPC(client: client)
                     .storedSessionDetail(id: id, profileID: profile, strict: true)
             } catch HermesGateway.GatewayError.httpError(404) {
                 session = nil
             } catch HermesGateway.GatewayError.httpRefused(404, _) {
                 session = nil
             }
-            guard (NSApp.delegate as? HermDelegate)?.deepLinkVisit == visit,
-                sessionNavNavigation.selection.revision == navigationRevision,
-                (workspaceModel.profileScopeID ?? "default") == profile
-            else { return }
+            guard current() else { return }
             guard !workspaceModel.profileScopeUnavailable else {
                 DockActionErrorCenter.shared.report(
                     "Profile unavailable", message: "Select an available profile before opening this chat.")
@@ -167,25 +175,19 @@ extension DockPopover {
                 return
             }
             leaveIntegrations {
-                guard (NSApp.delegate as? HermDelegate)?.deepLinkVisit == visit,
-                    sessionNavNavigation.selection.revision == navigationRevision,
-                    (workspaceModel.profileScopeID ?? "default") == profile,
-                    !workspaceModel.profileScopeUnavailable
-                else { return }
+                guard current(), !workspaceModel.profileScopeUnavailable else { return }
                 let destination = QuickDestination(profileID: profile, sessionID: id, title: session.displayTitle)
                 if let window = ConversationWindowStore.shared.window(for: destination) {
+                    window.attachmentModel?.holdQueuedPromptsForExternalNavigation(sessionID: id, profileID: profile)
                     window.focus()
                 } else {
                     fullscreenSurface = .conversation
                     sessionNavNavigation.selectSession(id)
-                    openSessionInWorkspace(session, profileID: profile)
+                    openSessionInWorkspace(session, profileID: profile, fromExternalLink: true)
                 }
             }
         } catch {
-            guard (NSApp.delegate as? HermDelegate)?.deepLinkVisit == visit,
-                sessionNavNavigation.selection.revision == navigationRevision,
-                (workspaceModel.profileScopeID ?? "default") == profile
-            else { return }
+            guard current() else { return }
             if workspaceModel.profileScopeUnavailable {
                 DockActionErrorCenter.shared.report(
                     "Profile unavailable", message: "Select an available profile before opening this chat.")

@@ -98,6 +98,26 @@ struct ComposerQueueOrderingTests {
         #expect(client.submitted.count == count)
     }
 
+    @Test func externalNavigationHoldsQueueUntilTheUserSends() async throws {
+        let client = ComposerQueueRPCClient()
+        let conversation = model(client)
+        parkFirstMessage(conversation)
+        let sibling = QueuedPrompt(
+            sessionID: "composer-order", text: "Sibling message", images: [], profileID: "sibling")
+        conversation.queuedPrompts.append(sibling)
+        conversation.holdQueuedPromptsForExternalNavigation(sessionID: "composer-order", profileID: "default")
+        #expect(conversation.queuedPrompts.map(\.requiresExplicitSend) == [true, false])
+        conversation.queuedPrompts.removeLast()
+        complete(conversation)
+        conversation.drainQueuedPromptIfIdle()
+        await Task.yield()
+        #expect(client.submitted.isEmpty)
+        #expect(conversation.queuedPrompts.map(\.text) == ["Earlier message"])
+        conversation.submitComposerInput()
+        try await waitForSubmissions(1, client: client)
+        #expect(client.submitted == ["Earlier message"])
+    }
+
     @Test(arguments: ["rejected", "redirected", "queued"])
     func redirectReplyAfterCompletionPreservesSubmissionOrder(status: String) async throws {
         let client = ComposerQueueRPCClient()

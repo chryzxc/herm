@@ -9,6 +9,7 @@ struct RetainedProfileSessions: Equatable {
     /// When the full history walk behind `sessions` finished, so a return
     /// inside the reuse window reads only the first page again.
     var historyLoadedAt: Date?
+    var historyLastTotal: Int? = nil
     /// The chat that was open when the profile was left, if any.
     var openSession: HermesSession?
 }
@@ -27,6 +28,7 @@ extension DockModel {
         }
         retainedProfileSessions[scope] = RetainedProfileSessions(
             sessions: sessions, pinnedSessions: pinnedSessions, historyLoadedAt: historyLoadedAt,
+            historyLastTotal: historyLoadedAt == nil ? nil : sessionHistoryLastTotal,
             openSession: openSessionToRetain(scope: scope))
     }
 

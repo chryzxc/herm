@@ -898,6 +898,23 @@ struct ControlCenterProjectTests {
             ))
     }
 
+    @Test func onlyIdleQuietSessionKanbanRequestsUseTheSlowerBackstop() {
+        let task = KanbanTaskSummary(
+            id: "card", title: "Review", status: "running", detail: nil, priority: nil, assignee: nil)
+        #expect(
+            ControlCenterModel.sessionKanbanBackstopAge(quiet: true, knownTasks: [], hasUnresolvedReference: false)
+                == 90)
+        #expect(
+            ControlCenterModel.sessionKanbanBackstopAge(quiet: true, knownTasks: [task], hasUnresolvedReference: false)
+                == nil)
+        #expect(
+            ControlCenterModel.sessionKanbanBackstopAge(quiet: true, knownTasks: [], hasUnresolvedReference: true)
+                == nil)
+        #expect(
+            ControlCenterModel.sessionKanbanBackstopAge(quiet: false, knownTasks: [], hasUnresolvedReference: false)
+                == nil)
+    }
+
     @Test func sessionKanbanResultRemainsCurrentWhileGlobalBoardSelectionResolves() {
         // Session Activity owns a distinct projection. The global board picker
         // resolving from nil to a board must not discard that in-flight result.
@@ -1661,24 +1678,32 @@ struct ControlCenterProjectTests {
         #expect(scoped.first?.boardSlug == "other")
     }
 
-    @Test func restoringSessionAfterFocusClearStartsANewSessionKanbanQuery() async throws {
-        let client = DelayedSessionKanbanClient()
+    @Test func restoringSessionAfterFocusClearPublishesTheSharedKanbanRead() async throws {
+        let client = QueuedSessionKanbanClient()
         let model = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        defer { model.focus(sessionID: nil) }
 
         model.focus(sessionID: "session-a")
-        for _ in 0..<100 where client.kanbanListCalls == 0 {
-            await Task.yield()
+        for _ in 0..<100 where client.pending == nil {
+            try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(client.kanbanListCalls == 1)
+        let pending = try #require(client.pending)
+        client.pending = nil
 
         model.focus(sessionID: nil)
+        #expect(model.sessionKanbanTasks.isEmpty)
         model.focus(sessionID: "session-a")
-        for _ in 0..<100 where client.kanbanListCalls < 2 {
-            await Task.yield()
+        pending.resume(returning: [
+            "columns": [
+                ["tasks": [["id": "task-a", "title": "Ready", "status": "ready", "session_id": "session-a"]]]
+            ]
+        ])
+        for _ in 0..<100 where model.sessionKanbanTasks.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
         }
 
-        #expect(client.kanbanListCalls == 2)
-        model.focus(sessionID: nil)
+        #expect(model.sessionKanbanTasks.map(\.id) == ["task-a"])
+        #expect(client.calls == 1)
     }
 
     @Test func switchingSessionsRestoresCachedKanbanActivityImmediately() async throws {
@@ -2060,46 +2085,6 @@ private final class ProjectNewChatHandoffClient: HermesRPCClientProtocol {
         default:
             return [:]
         }
-    }
-}
-
-@MainActor
-private final class DelayedSessionKanbanClient: HermesRPCClientProtocol {
-    var onEvent: ((String, [String: Any]) -> Void)?
-    private(set) var kanbanListCalls = 0
-
-    func connect() async throws {}
-    func close() {}
-
-    func fetchHTTP(_ path: String) async throws -> [String: Any] {
-        if path.hasPrefix("/api/plugins/kanban/boards") {
-            return ["boards": [["slug": "default", "name": "Default", "is_current": true, "archived": false]]]
-        }
-        if path == "/api/plugins/kanban/board?board=default&include_archived=true" {
-            kanbanListCalls += 1
-            try await Task.sleep(for: .seconds(10))
-            return ["columns": []]
-        }
-        return [:]
-    }
-
-    func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
-        if method == HermesFeatureIDs.ID.shellExec.rawValue,
-            let command = params["command"] as? String
-        {
-            if command.contains("'kanban' 'boards' 'list'") {
-                return [
-                    "code": 0,
-                    "stdout": "[{\"slug\":\"default\",\"name\":\"Default\",\"is_current\":true,\"archived\":false}]",
-                ]
-            }
-            if command.contains("'kanban' 'list'") && command.contains("'--session'") {
-                kanbanListCalls += 1
-                try await Task.sleep(for: .seconds(10))
-                return ["code": 0, "stdout": "[]"]
-            }
-        }
-        return ["code": 0, "stdout": "[]"]
     }
 }
 

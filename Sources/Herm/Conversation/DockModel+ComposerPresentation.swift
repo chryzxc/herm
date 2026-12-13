@@ -5,6 +5,7 @@ extension DockModel {
     func makeComposerPresentationChanges() -> AnyPublisher<Void, Never> {
         Publishers.MergeMany(
             Self.change($sessionID), Self.change($sessionStorageID), Self.change($sessionTranscriptLoadState),
+            Self.change($sessionTranscriptPreview), Self.change($valuePrompt),
             Self.change($isRestoringSession), Self.change($status), Self.change($isSending),
             Self.change($interruptState),
             conversationQueueChanges.eraseToAnyPublisher(),

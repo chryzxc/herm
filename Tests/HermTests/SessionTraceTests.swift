@@ -78,6 +78,34 @@ struct SessionTraceTests {
         #expect(cache.visitedTurnCount == 2)
     }
 
+    @Test func newTimelineTurnsReuseCompletedRowsAndKeepDuplicateCallOwnership() {
+        var input = (0..<480).map { index in
+            SessionTraceTurn(
+                id: "turn-\(index)", title: "Request \(index)", start: origin.addingTimeInterval(Double(index) * 10),
+                calls: [call("tool-\(index)", Double(index) * 10 + 1, duration: 1)])
+        }
+        let cache = SessionTraceProjection.HistoryCache()
+        func project(_ live: [ActiveToolCall] = [], cache: SessionTraceProjection.HistoryCache?, revision: UInt64)
+            -> [SessionTraceTurn]
+        {
+            SessionTraceProjection.make(
+                turns: input, live: live, agents: [], working: true, connected: true, cache: cache,
+                historyRevision: revision)
+        }
+
+        input[input.count - 1].calls.append(call("tool-4", 4_791))
+        _ = project(cache: cache, revision: 1)
+        input[input.count - 1].calls.removeLast()
+        input.append(.init(id: "new", title: "New request", start: origin.addingTimeInterval(4_800)))
+        let late = [call("tool-4", 41, duration: 2)]
+        #expect(project(late, cache: cache, revision: 2) == project(late, cache: nil, revision: 2))
+        #expect(cache.visitedTurnCount == 3)
+
+        input.insert(.init(id: "older", title: "Older request", start: origin.addingTimeInterval(-10)), at: 0)
+        #expect(project(cache: cache, revision: 3) == project(cache: nil, revision: 3))
+        #expect(cache.visitedTurnCount == input.count)
+    }
+
     @Test func newDelegateActivityKeepsUnrelatedHistoryCached() {
         let turns = [
             SessionTraceTurn(id: "first", title: "First", start: origin),
@@ -579,6 +607,24 @@ struct SessionTraceTests {
         let row = try #require(all.rows.first { $0.id == "tool:session:b" && $0.active })
         #expect(row.elapsed(at: now) == 10)
         #expect(row.finish(at: now) == row.start?.addingTimeInterval(10))
+    }
+
+    @Test func allActivityReusesPriorRowsWithoutRepeatingSharedSteps() throws {
+        let first = SessionTraceRow(
+            id: "shared", kind: .tool, title: "Earlier action", start: origin, end: origin + 4, timing: .runtime)
+        let next = SessionTraceRow(
+            id: "last", kind: .tool, title: "Running", start: origin + 30, timing: .runtime, active: true)
+        var turns: [SessionTraceTurn] = [
+            .init(id: "one", title: "First", start: origin, rows: [first]),
+            .init(id: "two", title: "Second", start: origin + 30, rows: [first, next]),
+        ]
+        let initial = try #require(SessionTraceProjection.combined(turns, reusing: nil, now: origin + 31))
+        turns[1].rows[1].result = "New result"
+        let reused = try #require(SessionTraceProjection.combined(turns, reusing: initial.prefix, now: origin + 32))
+        #expect(reused.turn == SessionTraceProjection.combined(turns, now: origin + 32))
+        #expect(reused.turn.rows.map(\.id) == ["shared", "last"])
+        #expect(reused.turn.rows.first == initial.turn.rows.first)
+        #expect(reused.turn.rows.last?.result == "New result")
     }
 
     @Test func detailMarkdownFencesToolPayloadsAndKeepsAgentProse() {

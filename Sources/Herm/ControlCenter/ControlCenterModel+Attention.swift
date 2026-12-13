@@ -544,15 +544,27 @@ extension ControlCenterModel {
         // A completed response is already visible in the conversation and is
         // not an action item. Keep NEEDS ME reserved for work that requires a
         // decision, response, recovery, or explicit completion.
-        knownAttention = knownAttention.filter { $0.value.kind != .completed }
+        knownAttention = knownAttention.filter { _, item in
+            guard item.kind != .completed else { return false }
+            // Only a bound event feed shares the conversation's prompt inventory.
+            guard eventSubscription != nil, let dockModel, let sessionID = item.reference.sessionID else { return true }
+            switch item.kind {
+            case .approval:
+                return dockModel.pendingApprovalsBySessionID[sessionID] != nil
+            case .clarification:
+                guard let pending = dockModel.pendingClarificationsBySessionID[sessionID] else { return false }
+                return item.reference.clarificationRequestID == nil
+                    || item.reference.clarificationRequestID == pending.requestID
+            default:
+                return true
+            }
+        }
         if let dockModel {
             if dockModel.status != .offline {
                 knownAttention.removeValue(forKey: "failure:hermes")
             }
-            if let sessionID = dockModel.sessionID, dockModel.approvalText == nil {
-                knownAttention.removeValue(forKey: "approval:\(sessionID)")
-            }
             if let approval = dockModel.approvalText, let sessionID = dockModel.sessionID,
+                dockModel.pendingApprovalsBySessionID[sessionID] != nil,
                 knownAttention["approval:\(sessionID)"]?.state != .resolved,
                 knownAttention["approval:\(sessionID)"]?.state != .dismissed
             {
@@ -642,7 +654,7 @@ extension ControlCenterModel {
         }
         processSessionID = sessionID
         processes = []
-        refreshSessionKanban(for: sessionID)
+        refreshSessionKanban(for: sessionID, reuseInventory: true)
         refreshSessionCockpit(for: sessionID)
         refreshVerification(for: sessionID)
 

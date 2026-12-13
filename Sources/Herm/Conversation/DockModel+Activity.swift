@@ -22,13 +22,9 @@ extension DockModel {
         if profileID == nil {
             guard sessionProfiles(sessionID).count <= 1 else { return }
         }
-        let index =
-            recentIndexByID[sessionID].flatMap {
-                profileID == nil || (sessions[$0].profileID ?? profileScopeID ?? "default") == profileID ? $0 : nil
-            }
-            ?? sessions.firstIndex {
-                $0.id == sessionID && ($0.profileID ?? profileScopeID ?? "default") == profileID
-            }
+        let index = recentInventory.index(for: sessionID) {
+            profileID == nil || (sessions[$0].profileID ?? profileScopeID ?? "default") == profileID
+        }
         guard let index else {
             guard sessionID == navigationSessionID,
                 profileID == nil || profileID == (sessionProfileID ?? profileScopeID ?? "default")
@@ -95,8 +91,11 @@ extension DockModel {
             }
         }
         if allBotScanActivity != nil {
-            let existing = (sessions + pinnedSessions + scanned).first(where: { $0.id == sessionID })
-            let owner = profileID ?? existing.flatMap { $0.profileID ?? profileScopeID }
+            let owner =
+                profileID
+                ?? (recentIndexByID[sessionID].map { sessions[$0] }
+                ?? pinnedIndexByID[sessionID].map { pinnedSessions[$0] }
+                ?? allBotIndexByID[sessionID].map { scanned[$0] }).flatMap { $0.profileID ?? profileScopeID }
             if let owner {
                 let key = ProfileScopedID(profileID: owner, resourceID: sessionID)
                 let previous = allBotScanActivity?[key]
@@ -130,12 +129,8 @@ extension DockModel {
         func matches(_ row: HermesSession) -> Bool {
             row.id == sessionID && (profileID == nil || (row.profileID ?? profileScopeID ?? "default") == profileID)
         }
-        let recentIndex =
-            recentIndexByID[sessionID].flatMap { matches(sessions[$0]) ? $0 : nil }
-            ?? sessions.firstIndex(where: matches)
-        let pinnedIndex =
-            pinnedIndexByID[sessionID].flatMap { matches(pinnedSessions[$0]) ? $0 : nil }
-            ?? pinnedSessions.firstIndex(where: matches)
+        let recentIndex = recentInventory.index(for: sessionID) { matches(sessions[$0]) }
+        let pinnedIndex = pinnedInventory.index(for: sessionID) { matches(pinnedSessions[$0]) }
         var changed = false
         var scannedSession: HermesSession?
         if let recentIndex, let row = updated(sessions[recentIndex]) {
@@ -153,7 +148,7 @@ extension DockModel {
         var foundInScan = false
         switch allBotSessionsState {
         case .ready(var rows):
-            if let index = profileID == nil ? allBotIndexByID[sessionID] : rows.firstIndex(where: matches) {
+            if let index = allBotInventory.index(for: sessionID, matching: { matches(rows[$0]) }) {
                 foundInScan = true
                 if let row = updated(rows[index]) {
                     rows[index] = row
@@ -163,7 +158,7 @@ extension DockModel {
                 scannedSession = rows[index]
             }
         case .stale(var rows, let message):
-            if let index = profileID == nil ? allBotIndexByID[sessionID] : rows.firstIndex(where: matches) {
+            if let index = allBotInventory.index(for: sessionID, matching: { matches(rows[$0]) }) {
                 foundInScan = true
                 if let row = updated(rows[index]) {
                     rows[index] = row

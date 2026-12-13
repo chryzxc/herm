@@ -282,13 +282,14 @@ final class ConversationMarkdownPrefetch {
             var segmented: [(Candidate, [String])] = []
             for candidate in candidates {
                 guard !Task.isCancelled else { return }
+                let segments = ChatMediaSegment.prepared(
+                    messageID: candidate.messageID, revision: candidate.revision, text: candidate.source,
+                    activity: candidate.activity)
                 let sources: [String]
                 if RichDocument.mentionsSurface(candidate.source) {
                     sources = []
                 } else {
-                    sources = ChatMediaSegment.split(
-                        candidate.source, delivered: ArtifactService.deliveredFiles(in: candidate.activity)
-                    ).compactMap { segment in
+                    sources = segments.compactMap { segment in
                         guard case .markdown(let text) = segment else { return nil }
                         let source = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         return source.isEmpty ? nil : source

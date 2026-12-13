@@ -39,6 +39,7 @@ extension DockModel {
         }
         let shown = next.flatMap(profileSessionsToShow(for:))
         sessionHistoryLoadedAt = shown?.historyLoadedAt.map { (next, $0) }
+        sessionHistoryLastTotal = shown?.historyLastTotal
         pendingSessionIndexRefresh = false
         sessionIndexRefreshTask?.cancel()
         sessionIndexRefreshTask = nil
@@ -79,7 +80,7 @@ extension DockModel {
         do {
             return try await interruptRPC.sessionMessages(
                 sessionID: session.id, profileID: session.profileID, latest: true,
-                limit: 100, offset: offset, includeCompacted: true)
+                limit: 100, offset: offset, includeCompacted: true, inlineImages: false)
         } catch HermesGateway.GatewayError.httpError(404) {
             return ["data": []]  // pruned since the session list was read
         }
@@ -184,8 +185,6 @@ extension DockModel {
                 }
                 guard !Task.isCancelled, !hasShutDown, sessionLoadGeneration == generation, profileScopeID == scope
                 else { return }
-                let reuseStoredHistory = Self.canReuseSessionHistory(
-                    loadedAt: sessionHistoryLoadedAt, scope: scope, now: Date(), reconcile: reconcileHistory)
                 sessionIndexWorkingEvents = [:]
                 let firstPage = try? await sessionRPCClient.fetchHTTP(Self.sessionIndexPath(profileID: scope))
                 guard !self.hasShutDown, self.sessionLoadGeneration == generation, self.profileScopeID == scope else {
@@ -204,6 +203,9 @@ extension DockModel {
                 guard !Task.isCancelled, !hasShutDown, sessionLoadGeneration == generation, profileScopeID == scope
                 else { return }
                 let total = (firstPage?["total"] as? Int).flatMap { $0 >= 0 ? $0 : nil }
+                let reuseStoredHistory = Self.canReuseSessionHistory(
+                    loadedAt: sessionHistoryLoadedAt, scope: scope, now: Date(), reconcile: reconcileHistory,
+                    previousTotal: sessionHistoryLastTotal, total: total)
                 let storedRecent = reuseStoredHistory || total != nil ? recent?.conversations ?? [] : []
                 var publishedRecent = false
                 if sessions.isEmpty, let recent, !live.isEmpty || !storedRecent.isEmpty || !recent.pinned.isEmpty {
@@ -253,7 +255,10 @@ extension DockModel {
                         loadGeneration: generation, scope: scope, quiet: quiet,
                         retainingHistory: reuseStoredHistory, recordPins: !publishedRecent)
                 else { return }
-                if !reuseStoredHistory, !stored.isEmpty { sessionHistoryLoadedAt = (scope, Date()) }
+                if let total, recentRows != nil {
+                    if !reuseStoredHistory { sessionHistoryLoadedAt = (scope, Date()) }
+                    sessionHistoryLastTotal = total
+                }
                 // Hermes names a session after its first turn; the header follows the list.
                 if let current = sessions.first(where: { currentSessionIDs.contains($0.id) }) {
                     updateCurrentSessionTitle(current.title)
@@ -481,13 +486,15 @@ extension DockModel {
         return rows
     }
 
-    /// External deletions in older pages can linger until the next full read.
-    static let sessionHistoryReuseWindow: TimeInterval = 300
+    /// A falling count reconciles immediately. Changes with no net decrease still get a periodic full read.
+    static let sessionHistoryReuseWindow: TimeInterval = 900
 
     static func canReuseSessionHistory(
-        loadedAt: (profileID: String?, date: Date)?, scope: String?, now: Date, reconcile: Bool
+        loadedAt: (profileID: String?, date: Date)?, scope: String?, now: Date, reconcile: Bool,
+        previousTotal: Int? = nil, total: Int? = nil
     ) -> Bool {
         guard !reconcile, let loadedAt, loadedAt.profileID == scope else { return false }
+        if let previousTotal, let total, total < previousTotal { return false }
         return now.timeIntervalSince(loadedAt.date) < sessionHistoryReuseWindow
     }
 
@@ -1003,6 +1010,7 @@ extension DockModel {
             extra: "cache_hit=\(sessionTranscriptPreview == nil ? 0 : 1)")
         let openingRowIDs =
             sessionTranscriptPreview?.rowIDs ?? (isRefreshingActiveSession ? transcriptMessageIDsByRowID : [:])
+        let openingEntryID = sessionTranscriptPreview == nil ? nil : sessionTranscriptCache.entryID(for: previewKey)
         if !keepsStoredTranscript {
             transcriptHistoryCursor = nil
             transcriptTimeline = []
@@ -1077,8 +1085,12 @@ extension DockModel {
             reviewCutoff: needsUnreadReview ? reviewCutoff : nil, seenAt: seenAt)
         let task = Task { [weak self] in
             guard let self, context.generation == sessionResumeGeneration else { return false }
+            async let botPreview: Void = finishOpeningBotPreview(
+                for: previewKey, entryID: openingEntryID, session: session, seenAt: seenAt, generation: resumeGeneration
+            )
             let loaded = await finishSessionResume(
                 session, reportFailure: reportFailure, profileID: profileID, context: context)
+            await botPreview
             if context.generation == sessionResumeGeneration {
                 sessionResumeTask = nil
                 if !Task.isCancelled { onComplete?(loaded) }
@@ -1325,6 +1337,7 @@ extension DockModel {
             let restored = RestoredTranscript(
                 messages: stable.messages,
                 rowIDs: stable.rowIDs,
+                timestampedMessageIndices: parsed.timestampedMessageIndices,
                 trailingActivity: parsed.trailingActivity)
             replaceTranscriptRowIDs(restored.rowIDs)
             storedMessageReferences = Dictionary(
@@ -1332,6 +1345,7 @@ extension DockModel {
             let resolvedKey = workspaceIdentity(profileID: owningProfileID, sessionID: sessionStorageID)
             if sessionStorageID != BotService.canonicalBotChatTitle {
                 sessionTranscriptCache.store(restored, references: storedMessageReferences, for: resolvedKey)
+                if let id = sessionStorageID { prepareBotPreview(for: resolvedKey, sessionID: id) }
             }
             // A turn that went live while the transcript loaded keeps its row.
             let liveRow = streamingMessageID.flatMap { id in messages.first { $0.id == id } }
@@ -1343,10 +1357,9 @@ extension DockModel {
                         forKey: ProfileScopedID(profileID: owningProfileID, resourceID: $0))
                 }
                 .map { Self.missingUserMessages($0, from: restored.messages) } ?? []
-            messages = restored.messages + [liveRow].compactMap { $0 }
             let pendingSends = reconcilePendingSends(
                 for: composerDraftKey, restored: restored.messages, rowIDs: restored.rowIDs, replacingTranscript: true)
-            messages.append(contentsOf: pendingSends.unmatchedMessages)
+            messages = pendingSends.mergingUnmatchedSends(into: restored) + [liveRow].compactMap { $0 }
             if let stop = sessionStopAttempts[composerDraftKey] {
                 if stop.outcome == .accepted, stop.tailPending {
                     isDiscardingStoppedTurn = true
@@ -1393,11 +1406,15 @@ extension DockModel {
                 let index = messages.firstIndex { $0.id == streamingMessageID } ?? messages.endIndex
                 messages.insert(contentsOf: Self.missingUserMessages(recoverableMessages, from: messages), at: index)
             }
+            let queuedMessages = pendingSends.queuedMessages
+            if !queuedMessages.isEmpty { messages.append(contentsOf: queuedMessages) }
             guard resumeGeneration == sessionResumeGeneration, !Task.isCancelled else { return false }
             restorePendingClarification(for: [session.id, resolvedSessionID, sessionStorageID])
             restorePendingApproval(for: [session.id, resolvedSessionID, sessionStorageID])
-            mergePersistedBotActivities(for: [session.id, sessionStorageID, kanbanAttributionSessionID])
-            projectBotMessagesIntoActivity()
+            await preparePersistedBotActivities(
+                for: [session.id, sessionStorageID, kanbanAttributionSessionID], generation: resumeGeneration)
+            try Task.checkCancellation()
+            guard resumeGeneration == sessionResumeGeneration, !hasShutDown else { return false }
             restoreBotDispatches(
                 calls: restored.messages.flatMap(\.activity) + restored.trailingActivity,
                 rows: transcriptRows as? [[String: Any]] ?? [])
@@ -1643,10 +1660,12 @@ extension DockModel {
             let id = sessionStorageID, id != BotService.canonicalBotChatTitle
         else { return }
         let tail = Array(messages.suffix(SessionTranscriptCache.messageLimit))
+        let key = workspaceIdentity(profileID: sessionProfileID, sessionID: id)
         sessionTranscriptCache.refresh(
             RestoredTranscript(messages: tail, rowIDs: transcriptRowIDs(for: tail)),
             references: storedMessageReferences,
-            for: workspaceIdentity(profileID: sessionProfileID, sessionID: id))
+            for: key)
+        prepareBotPreview(for: key, sessionID: id)
     }
 
     func newChat(projectPath: String? = nil, profileID: String? = nil) {
