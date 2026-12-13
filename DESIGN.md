@@ -4295,7 +4295,7 @@ member's face attached; clicking it opens the room at that message. All motion f
 `DockMotion.isEnabled`; under Reduce Motion faces hold still and rows appear without movement.
 Group chat action errors use toast notifications without an inline error row above the composer. The group composer reuses the main chat composer chrome (`composerCard`, `composerTray`, `composerColumn`, `ComposerFolderBarSlot`, `ComposerControlLabel`, `ComposerSubmitLabel`), so its input sits at the same position and size as a session composer. When `groups.capabilities` lists `groups.attachment.upload`, the **+** popover adds Files and Images, and files dropped or pasted onto the editor upload through the same `ComposerInputEditor(onDropFiles:)` path as sessions; uploaded files show as removable chips above the controls (Send waits for uploads), and sent messages use the main chat's user-message chrome (`UserMessageImages`, `UserMessageAttachmentRow`, `.userMessageBubble()`): images read back with `groups.attachment.download` sit above the bubble and open the image preview, other files (and images Hermes refuses) are named rows inside it, and a timestamp and copy action sit underneath. Group actions (thread, Edit Group…, Disband…) sit at the trailing edge of the toolbar, including in a tab column where the tab row carries them. Edit Group renames the room in place and edits members with the New Group Chat checklist (`GroupMemberPicker`); Hermes fixes a room's members at creation, so a changed roster says so and creates a new group (the old one and its history stay). Groups with bots from another Mac keep their members read-only. A group chat opened from Bots accepts a dropped session like any chat: the room becomes the first column's tab and the session opens as a tab or new column beside it. Bot, group and session rows in the sidebar take their insets and gaps from `DockSidebarListMetrics`, so the Bots list spaces rows exactly like Recents, including the shared `titleToPreview` gap between a row title and its last message. In Sessions, New chat is an icon button (tooltip "New chat") to the right of the search field, mirroring the Bots + menu.
 
-The group composer's Files action is labeled **Attach File**. Pasting a file when the gateway lacks attachment support reports an error without changing the draft.
+The group composer's Files action is labeled **Attach File**. Pasting a file or clipboard image when the gateway lacks attachment support reports an error without changing the draft. Clipboard images upload as PNG and use the same removable chips and error toasts as files.
 
 Sent group messages appear in the conversation and list preview as Pending until confirmed. A failed send stays copyable with Send failed; an exact room-log match replaces the local message without a duplicate.
 
@@ -4362,6 +4362,8 @@ plan files and locally scoped checkpoint or process controls.
 Stored transcript images retain their place above the message while a thumbnail
 loads. Open image preview fetches a larger representation on demand. A missing
 source stays in the same attachment slot and is labeled unavailable.
+Standalone HTML MEDIA deliveries retain the complete local path, including spaces;
+missing local files remain unavailable.
 
 Local image attachments open the same session inspector file tab from the image
 and its Open action. The image viewer offers keyboard-accessible zoom controls
@@ -5351,6 +5353,9 @@ events, and main-agent tool activity.
 #### Session and runtime controls
 
 - Control actions call named Hermes RPCs and use Hermes responses as truth.
+- Manual compaction targets the current conversation and profile, including bot
+  main chats; distinguish confirmed compression, no change, refusal and an
+  unconfirmed completion.
 - Rename and in-turn steering are direct actions; branch, compress, undo,
   global delegation pause, agent interrupt, and process stop require
   confirmation.
