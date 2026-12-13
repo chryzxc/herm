@@ -56,7 +56,7 @@ struct CreateKanbanTaskIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         let input = try HermIntentTaskInput(title: taskTitle, body: taskDescription ?? "", board: board)
         guard let delegate = HermDelegate.current else { throw HermIntentError.unavailable }
-        try await requestConfirmation(dialog: "Create this task in Hermes Kanban?")
+        try await confirmHermAction("Create this task in Hermes Kanban?")
         guard await delegate.createIntentKanbanTask(title: input.title, body: input.body, board: input.board) else {
             throw HermIntentError.taskCreationFailed
         }
@@ -83,8 +83,8 @@ struct AnswerApprovalIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         guard let delegate = HermDelegate.current else { throw HermIntentError.unavailable }
         let (target, record, connection) = try delegate.intentApproval(for: session.id)
-        try await requestConfirmation(
-            dialog: decision == .approve
+        try await confirmHermAction(
+            decision == .approve
                 ? "Approve this request once? Review its details in Herm before confirming."
                 : "Deny this pending request?")
         guard
@@ -119,6 +119,16 @@ struct GetHermAgentStatusIntent: AppIntent {
         guard let delegate = HermDelegate.current else { throw HermIntentError.unavailable }
         let status = try await delegate.intentAgentStatus()
         return .result(value: status, dialog: IntentDialog(stringLiteral: status))
+    }
+}
+
+extension AppIntent {
+    fileprivate func confirmHermAction(_ dialog: IntentDialog) async throws {
+        if #available(macOS 15.0, *) {
+            try await requestConfirmation(dialog: dialog)
+        } else {
+            try await requestConfirmation()
+        }
     }
 }
 
