@@ -156,7 +156,7 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
     func startIntentProjectSession(projectID: String, prompt: String) async throws -> HermSessionEntity {
         let gateway = try await intentGateway()
         let scope = try HermIntentEntityID.decode(projectID)
-        guard model.sharesMacWorkspace, scope.gatewayID == model.gatewaySettings.id,
+        guard model.sharesMacWorkspace, scope.gatewayID == HermIntentEntityID.gatewayKey(for: model.gatewaySettings),
             scope.profileID == (model.profileScopeID ?? "default"), let rpc = controlCenter.rpc
         else { throw HermIntentError.unavailable }
         let connection = gateway.connectionIdentity
@@ -260,7 +260,8 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
 
     func intentApproval(for sessionID: String) throws -> (AttentionRequest, ConversationApproval, UUID) {
         let scope = try HermIntentEntityID.decode(sessionID)
-        guard ready, model.isHermesConnected, scope.gatewayID == model.gatewaySettings.id,
+        guard ready, model.isHermesConnected,
+            scope.gatewayID == HermIntentEntityID.gatewayKey(for: model.gatewaySettings),
             let gateway = model.gateway, gateway.isCurrentConnection(gateway.connectionIdentity)
         else { throw HermIntentError.unavailable }
         let targets = Set(
@@ -299,7 +300,8 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
 
     private func intentScopedID(profile: String?, id: String) throws -> String {
         try HermIntentEntityID(
-            gatewayID: model.gatewaySettings.id, profileID: profile ?? "default", resourceID: id
+            gatewayID: HermIntentEntityID.gatewayKey(for: model.gatewaySettings),
+            profileID: profile ?? "default", resourceID: id
         ).encoded()
     }
 

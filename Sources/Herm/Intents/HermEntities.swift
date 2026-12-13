@@ -1,10 +1,25 @@
 import AppIntents
+import CryptoKit
 import Foundation
 
 struct HermIntentEntityID: Codable, Equatable {
     let gatewayID: String
     let profileID: String
     let resourceID: String
+
+    static func gatewayKey(for settings: GatewayConnectionSettings) -> String {
+        let parts: [String]
+        switch settings.endpoint {
+        case .local:
+            return "local"
+        case .url(let url):
+            parts = [settings.mode.rawValue, url, settings.cloudOrganization, settings.authentication.rawValue]
+        case .ssh(let host, let user, let port, let path, let profile):
+            parts = [settings.mode.rawValue, host, user, String(port), path, profile]
+        }
+        let bytes = Data(parts.map { "\($0.utf8.count):\($0)" }.joined().utf8)
+        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }
 
     func encoded() throws -> String {
         let encoder = JSONEncoder()

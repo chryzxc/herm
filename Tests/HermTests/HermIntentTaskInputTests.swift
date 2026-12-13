@@ -33,6 +33,18 @@ final class HermIntentTaskInputTests: XCTestCase {
             XCTAssertNotEqual(try sibling.encoded(), encoded)
         }
 
+        func testGatewayIdentitySurvivesLocalRelaunchAndRejectsEndpointChanges() {
+            let local = GatewayConnectionSettings()
+            var other = GatewayConnectionSettings()
+            XCTAssertNotEqual(local.id, other.id)
+            XCTAssertEqual(HermIntentEntityID.gatewayKey(for: local), HermIntentEntityID.gatewayKey(for: other))
+            other.mode = .remote
+            other.remoteURL = "https://first.example"
+            let remote = HermIntentEntityID.gatewayKey(for: other)
+            other.remoteURL = "https://second.example"
+            XCTAssertNotEqual(HermIntentEntityID.gatewayKey(for: other), remote)
+        }
+
         func testNativeApprovalCannotAdoptANewerGeneration() throws {
             let parameters: [String: Any] = [
                 "session_id": "shared", "request_id": "approval", "execution_generation": 6, "choice": "deny",
