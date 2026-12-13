@@ -184,7 +184,8 @@ extension ControlCenterModel {
     }
 
     func compressActiveSession(focusTopic: String? = nil) async -> Bool {
-        guard capabilityAvailable("rpc-sessions"), let rpc, let sessionID = conversationModel?.sessionID,
+        guard capabilityAvailable("rpc-sessions"), rpc != nil, let dockModel = conversationModel,
+            let sessionID = dockModel.sessionID,
             !sessionID.isEmpty
         else {
             reportActionError(
@@ -192,11 +193,29 @@ extension ControlCenterModel {
             )
             return false
         }
+        let generation = dockModel.sessionResumeGeneration
+        let profile = dockModel.scopedSessionParams([:])["profile"] as? String
+        func isStillSelected() -> Bool {
+            conversationModel === dockModel && dockModel.sessionResumeGeneration == generation
+                && dockModel.sessionID == sessionID
+        }
         do {
-            _ = try await rpc.compress(sessionID: sessionID, focusTopic: focusTopic)
+            let result = try await dockModel.interruptRPC.compress(
+                sessionID: sessionID, focusTopic: focusTopic, profileID: profile)
+            guard isStillSelected() else { return false }
             refreshSessionCockpit()
-            return true
+            switch result["status"] as? String {
+            case "compressed": return true
+            case "noop", "pending": return false
+            default:
+                let detail = Self.safeUserDiagnostic(result["message"] as? String ?? "")
+                reportActionError(
+                    "Could not compress session",
+                    message: detail.isEmpty ? "Compaction completion could not be confirmed." : detail)
+                return false
+            }
         } catch {
+            guard isStillSelected() else { return false }
             reportActionError(
                 "Could not compress session",
                 message: HermesDiagnosticsService.safeSummary(Self.safeUserDiagnostic(error.localizedDescription)))

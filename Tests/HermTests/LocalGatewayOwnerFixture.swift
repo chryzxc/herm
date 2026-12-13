@@ -166,6 +166,33 @@ enum LocalGatewayOwnerFixture {
                         header = bytes([129, len(payload)]) if len(payload) < 126 else bytes([129, 126]) + struct.pack('!H', len(payload))
                         c.sendall(header + payload)
                     print('chat=2', flush=True)
+                if mode in ('compact', 'compact-mismatch'):
+                    with s.accept()[0] as http:
+                        http.settimeout(5)
+                        raw = b''
+                        while b'\r\n\r\n' not in raw:
+                            part = http.recv(4096)
+                            if not part or len(raw) > 16384: raise RuntimeError('bad read')
+                            raw += part
+                        lines = raw.decode('ascii').split('\r\n')
+                        headers = dict((k.lower(), v.strip()) for k, v in (line.split(':', 1) for line in lines[1:] if ':' in line))
+                        assert lines[0] == 'GET /api/sessions/bot_tip/mutation-snapshot?profile=second HTTP/1.1'
+                        assert headers.get('x-hermes-gateway-ticket') == 'fixture-read'
+                        body = json.dumps({'exists': True, 'session_id': 'bot_tip', 'runtime_revision': 7, 'runtime_generation': 3}).encode()
+                        http.sendall(f'HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n'.encode() + body)
+                    opcode, body = read_non_ping()
+                    assert opcode == 1
+                    request = json.loads(body)
+                    params = request['params']
+                    assert request['method'] == 'session.mutate'
+                    assert params['session_id'] == 'bot_tip' and params['profile'] == 'second'
+                    assert params['operation'] == 'compress' and params['payload'] == {'focus': 'decisions'}
+                    assert params['expected_revision'] == 7 and params['expected_generation'] == 3 and params['request_id']
+                    result = {'session_id': 'other' if mode == 'compact-mismatch' else 'bot_tip', 'operation': 'compress', 'revision': 8}
+                    payload = json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}, separators=(',', ':')).encode()
+                    header = bytes([129, len(payload)]) if len(payload) < 126 else bytes([129, 126]) + struct.pack('!H', len(payload))
+                    c.sendall(header + payload)
+                    print('compact=1', flush=True)
                 if mode == 'http-reads':
                     for i in (1, 2, 3, 4):
                         with s.accept()[0] as http:
@@ -204,7 +231,9 @@ enum LocalGatewayOwnerFixture {
                         c.sendall(header + payload)
                     print('lists=' + str(index + 1), flush=True)
                 # The client may close cleanly or reset; either ends the session.
-                try: read_non_ping()
+                try:
+                    opcode, _ = read_non_ping()
+                    if mode in ('compact', 'compact-mismatch'): assert opcode in (None, 8)
                 except (OSError, EOFError): pass
         finally:
             c.close()
