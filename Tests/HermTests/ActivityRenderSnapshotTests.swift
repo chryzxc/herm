@@ -4,9 +4,87 @@ import Testing
 
 @testable import Herm
 
-/// Opt-in native visual fixtures, with no live Hermes connection.
+/// Native Activity checks and opt-in visual fixtures, with no live Hermes connection.
 @MainActor
 struct ActivityRenderSnapshotTests {
+    @Test func wideWorkScrollClipsAtViewport() async throws {
+        _ = NSApplication.shared
+        let suite = "Herm.ActivityScroll.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set(ActivityTab.work.rawValue, forKey: "dock.activity.tab")
+        defaults.set("day", forKey: "dock.calendar.scope")
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let control = ControlCenterModel()
+        control.workCalendar = WorkCalendarIndex.build(
+            month: Date(), sessions: [], tasks: [], commits: [], pullRequests: [], runs: [], usage: [])
+        let sidebar = WorkspaceActivitySidebar(
+            model: DockModel(), botMode: BotModeModel(),
+            store: WorkspaceStore(
+                fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("\(suite).json")),
+            control: control, workflow: DeveloperWorkflowModel(), showsHeader: false, showsModePicker: false,
+            initialMode: .usage, agentUpdateService: HermesUpdateService())
+        let frame = NSRect(x: 0, y: 0, width: 1380, height: 520)
+        var mounted: CheckedContinuation<Void, Never>?
+        let host = NSHostingView(
+            rootView: sidebar.defaultAppStorage(defaults).dockThemedRoot().environment(\.dockHostVisible, false)
+                .onAppear {
+                    mounted?.resume()
+                    mounted = nil
+                })
+        host.frame = frame
+        let window = NSPanel(
+            contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        defer { window.close() }
+        await withCheckedContinuation { continuation in
+            mounted = continuation
+            window.contentView = host
+            window.orderBack(nil)
+        }
+        host.layoutSubtreeIfNeeded()
+
+        // Stop descending at a scroll view so the nested summary scroller cannot match.
+        func outerScrollViews(in view: NSView) -> [NSScrollView] {
+            if let scroll = view as? NSScrollView { return [scroll] }
+            return view.subviews.flatMap { outerScrollViews(in: $0) }
+        }
+        let scroll = try #require(
+            outerScrollViews(in: host).first {
+                $0.convert($0.bounds, to: host).midX < host.bounds.midX
+            })
+        let clip = scroll.contentView
+        let document = try #require(scroll.documentView)
+        let distance = document.frame.height - clip.bounds.height
+        try #require(distance > 0)
+        let viewport = clip.convert(clip.bounds, to: host)
+        let header = NSRect(
+            x: viewport.minX, y: host.isFlipped ? host.bounds.minY : viewport.maxY,
+            width: viewport.width,
+            height: host.isFlipped ? viewport.minY - host.bounds.minY : host.bounds.maxY - viewport.maxY
+        ).integral
+        try #require(header.height > 0)
+
+        func snapshot(_ bounds: NSRect) throws -> Data {
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: bounds))
+            host.cacheDisplay(in: bounds, to: bitmap)
+            return try #require(bitmap.representation(using: .png, properties: [:]))
+        }
+        let headerBefore = try snapshot(header)
+        let contentBefore = try snapshot(viewport)
+        let start = clip.bounds.origin
+        clip.scroll(to: NSPoint(x: start.x, y: start.y + distance))
+        scroll.reflectScrolledClipView(clip)
+        host.layoutSubtreeIfNeeded()
+        #expect(clip.bounds.origin.y > start.y)
+        let headerAfter = try snapshot(header)
+        let contentAfter = try snapshot(viewport)
+        #expect(contentAfter != contentBefore)
+        #expect(headerAfter == headerBefore, "Calendar content must stay below the Activity header")
+
+    }
+
     @Test func renderActivity() async throws {
         guard let path = ProcessInfo.processInfo.environment["HERM_ACTIVITY_REVIEW_DIR"] else { return }
         try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
