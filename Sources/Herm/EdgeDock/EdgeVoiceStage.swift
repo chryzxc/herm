@@ -405,7 +405,6 @@ struct EdgeVoiceWidget: View {
     let onMinimize: (() -> Void)?
     @State private var heldCue: (generation: Int, text: String)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @DockChromeTheme private var theme
 
     init(
         model: DockModel, mic: MicLevelMeter, bots: BotModeModel, shown: Bool, inNotch: Bool = false,
@@ -504,8 +503,8 @@ struct EdgeVoiceWidget: View {
         let showSignal =
             shown && error == nil && failure == nil && !waitingForCapture
             && !model.isVoiceMicMuted && stage.orbMode != .idle
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
+        return VStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Button {
                     _ = model.voiceOrbTapped()
                 } label: {
@@ -524,21 +523,23 @@ struct EdgeVoiceWidget: View {
                 .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.72), value: bot?.id)
                 .help(stage.orbHelp)
                 .accessibilityLabel(stage.orbHelp)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(error == nil ? status : "Voice input unavailable")
-                            .dockFont(size: caption == nil && error == nil ? 18 : 13, weight: .semibold)
-                            .foregroundStyle(error != nil ? Color.dockWarning : Color.dockPrimaryText)
-                            .lineLimit(2)
-                            .contentTransition(.opacity)
-                        EdgeVoiceHelperFaces(agents: model.activeSubagents.filter(\.isRunning))
-                    }
+                .frame(width: controlWidth, alignment: .leading)
+                VStack(spacing: 4) {
+                    Text(error == nil ? status : "Voice input unavailable")
+                        .dockFont(
+                            size: caption == nil && error == nil && status.count < 15 ? 18 : 13, weight: .semibold
+                        )
+                        .foregroundStyle(error != nil ? Color.dockWarning : Color.dockPrimaryText)
+                        .lineLimit(2)
+                        .contentTransition(.opacity)
+
                     if showSignal {
                         EdgeVoiceSignal(level: mic.reading, mode: stage.orbMode, tint: stage.statusTint)
                             .transition(.opacity)
                     }
+                    EdgeVoiceHelperFaces(agents: model.activeSubagents.filter(\.isRunning))
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity)
                 controls
             }
             if let problem = error ?? failure {
@@ -563,6 +564,7 @@ struct EdgeVoiceWidget: View {
                 VoiceScreenChip(context: seen).transition(unfold)
             }
         }
+        .multilineTextAlignment(.center)
         .animation(DockMotion.animation(reduceMotion: reduceMotion), value: status)
         .animation(DockMotion.animation(reduceMotion: reduceMotion), value: error)
     }
@@ -574,12 +576,13 @@ struct EdgeVoiceWidget: View {
             : .asymmetric(
                 insertion: .opacity.combined(with: .offset(y: 4)),
                 removal: .opacity.combined(with: .offset(y: -3)))
-        return ZStack(alignment: .topLeading) {
+        return ZStack(alignment: .top) {
             Text(caption.text)
                 .dockFont(size: 18, weight: .medium)
                 .foregroundStyle(Color.dockPrimaryText)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
                 .id(caption.handoff)
                 .transition(handoff)
         }
@@ -589,33 +592,42 @@ struct EdgeVoiceWidget: View {
         .accessibilityLabel(Text(caption.text))
     }
 
-    /// Compact call controls at the end of the row.
+    private static let actionSide: CGFloat = 32
+    private static let actionGap: CGFloat = 4
+
+    /// Equal side columns keep the signal centered even without Minimize.
+    private var controlWidth: CGFloat {
+        let count: CGFloat = onMinimize == nil ? 2 : 3
+        return count * Self.actionSide + (count - 1) * Self.actionGap
+    }
+
     private var controls: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 2) {
-                DockIconButton(
-                    icon: model.isVoiceMicMuted ? .microphoneSlash : .microphone,
-                    label: model.isVoiceMicMuted ? "Unmute mic" : "Mute mic", hasBackground: false, size: 30,
-                    style: DockThemePalette(theme: theme), action: model.toggleVoiceMicMuted)
-                if let onMinimize {
-                    DockIconButton(
-                        icon: .minus, label: "Minimize voice", hasBackground: false, size: 30,
-                        style: DockThemePalette(theme: theme), action: onMinimize)
-                }
+        HStack(spacing: Self.actionGap) {
+            voiceAction(
+                model.isVoiceMicMuted ? .microphoneSlash : .microphone,
+                label: model.isVoiceMicMuted ? "Unmute mic" : "Mute mic",
+                action: model.toggleVoiceMicMuted)
+            if let onMinimize {
+                voiceAction(.minus, label: "Minimize voice", action: onMinimize)
             }
-            .dockPadding(3)
-            .dockWell(.raised, radius: 18)
-            Button(action: model.stopVoiceConversation) {
-                DockIcon(.phoneDisconnect, size: 18, weight: .fill, color: .dockDestructive)
-                    .frame(width: 36, height: 36)
-                    .dockWell(.raised, radius: 18)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.dockHover)
-            .help("End voice")
-            .accessibilityLabel("End voice")
+            voiceAction(.phoneDisconnect, label: "End voice", destructive: true, action: model.stopVoiceConversation)
         }
         .fixedSize()
+    }
+
+    private func voiceAction(
+        _ icon: Ph, label: String, destructive: Bool = false, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            DockIcon(icon, size: 16, color: destructive ? .dockDestructive : .dockPrimaryText)
+                .frame(width: Self.actionSide, height: Self.actionSide)
+                .dockWell(.raised, radius: Self.actionSide / 2)
+                .clipShape(Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.dockHover)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
