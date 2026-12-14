@@ -289,13 +289,25 @@ extension DockModel {
                 var outgoingText = isVoiceTurn ? VoicePrompts.conversationPrompt(annotated) : annotated
                 if !isVoiceTurn, secondaryGatewaySettings == nil, sharesMacWorkspace {
                     let localProfile = profile ?? "default"
-                    let file = DesignFile(profile: localProfile, session: promptSessionID)
+                    let designSession = storageIDsByRuntimeID[promptSessionID] ?? promptSessionID
+                    let file = DesignFile(profile: localProfile, session: designSession)
+                    try await designDrafts.savePending(to: file)
+                    guard canSubmit(to: promptSessionID) else { return }
+                    if designSession != promptSessionID, !FileManager.default.fileExists(atPath: file.url.path),
+                        FileManager.default.fileExists(
+                            atPath: DesignFile(profile: localProfile, session: promptSessionID).url.path)
+                    {
+                        try await Task.detached(priority: .userInitiated) {
+                            try file.prepare(profile: localProfile, session: designSession, runtime: promptSessionID)
+                        }.value
+                        guard canSubmit(to: promptSessionID) else { return }
+                    }
                     outgoingText = DesignCommand.prompt(
                         outgoingText, file: file,
                         selection: contexts.contains { $0.id.hasPrefix("design:") })
                     if outgoingText != annotated, !FileManager.default.fileExists(atPath: file.url.path) {
                         try await Task.detached(priority: .userInitiated) {
-                            try DesignLegacy.migrate(to: file, profile: localProfile, session: promptSessionID)
+                            try file.prepare(profile: localProfile, session: designSession, runtime: promptSessionID)
                         }.value
                         guard canSubmit(to: promptSessionID) else { return }
                     }

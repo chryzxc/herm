@@ -1517,7 +1517,10 @@ Integrations loads each category on first use and keeps its inventory in memory 
 Plugins and hub-installed skills show **New version available** when Hermes reports one. Plugins read `update_available` from `plugins.manage`, and **Check for update** asks Hermes directly. Skills are checked once per profile with `hermes skills check`, and Installed Skills has a **Check for updates** button. Updating shows an indeterminate progress card because Hermes reports no step progress. Plugin updates that request new capabilities ask for consent first, and updates blocked by Hermes' security scan say so. Locally edited skills are never overwritten. Hermes has no update path for toolsets, connectors or MCP servers. Detail panes close with an icon-only X in the top-right corner.
 
 **Design** is built into Herm and updates with the app. In a local chat,
-open **+ → Design** and choose **Add artboard**. No plugin setup is needed.
+open **+ → Design** and choose **Add artboard**, even before sending a message.
+The canvas stays in memory with the new chat draft until Hermes creates the
+session. Send a message before quitting Herm to save the artwork with that chat.
+No plugin setup is needed.
 To watch the agent work, ask “Design three editable posters in Herm Design,
 one artboard at a time.” Agent editing uses the local terminal tool to call
 Herm’s built-in Design command. Approve it if your terminal policy prompts.

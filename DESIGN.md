@@ -3121,6 +3121,11 @@ content below the title row does not move.
 
 **Design** is an on-demand native tab for a local chat. Its empty canvas and
 manual editing are available independently of plugin and terminal settings.
+A new local chat opens the same editable canvas before its first message.
+Keep unsent artwork in memory with the profile and project draft. When Hermes
+creates the chat, keep the active Design tab open and save the artwork and
+undo history under its stored session ID. A runtime alias change must not
+switch documents.
 Agent edits use Herm’s built-in command through the local terminal tool.
 Open it from the picker or
 on the first successful live design change in a turn. Replay and background chats

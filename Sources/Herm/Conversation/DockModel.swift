@@ -50,6 +50,7 @@ final class DockModel: ObservableObject {
     /// Hermes keeps a runtime alive after Herm switches away; its approval and
     /// clarify requests carry only the runtime sid, so rows need the durable id.
     var storageIDsByRuntimeID: [String: String] = [:]
+    let designDrafts = DesignChatDrafts()
     @Published var status: HermesStatus = .idle
     @Published var isHermesConnected = false {
         didSet {
@@ -776,7 +777,11 @@ final class DockModel: ObservableObject {
     /// A backend session may only be created after the user explicitly starts
     /// a new chat. Resuming an existing session never grants this permission.
     var newSessionCreationAuthorized = false
-    var newSessionProjectPath: String?
+    var newSessionProjectPath: String? {
+        didSet {
+            if oldValue != newSessionProjectPath { designDrafts.projectChanged.send() }
+        }
+    }
     /// True when the user picked `newSessionProjectPath` in the new-chat project picker, so the
     /// created session is grouped under that project straight away.
     var newSessionProjectWasPicked = false

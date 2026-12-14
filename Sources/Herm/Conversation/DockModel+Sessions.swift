@@ -1623,7 +1623,9 @@ extension DockModel {
         guard sessionID == nil, newSessionCreationAuthorized, !isCreatingSession else { return }
         // A worktree chat expects its own folder back from Hermes; a picked project replaces it.
         pendingWorktreeDirectory = nil
+        let previous = DesignOwner(self)
         newSessionProjectPath = path
+        designDrafts.move(from: previous, to: DesignOwner(self))
         newSessionProjectWasPicked = true
         objectWillChange.send()
     }

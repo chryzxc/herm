@@ -210,10 +210,19 @@ extension DockModel {
         if let newSessionProjectPath, !newSessionProjectPath.isEmpty {
             createdSessionProjectPaths[createdSessionID] = newSessionProjectPath
         }
+        let designDraft = linkPrefill == nil ? DesignOwner(self) : nil
         sessionID = createdSessionID
         sessionProfileID = creatingProfile ?? (secondaryGatewaySettings == nil ? nil : result["profile"] as? String)
         sessionStorageID = Self.stableSessionID(from: result) ?? createdSessionID
         storageIDsByRuntimeID[createdSessionID] = sessionStorageID
+        if let designDraft, let owner = DesignOwner(self) {
+            designDrafts.bind(designDraft, to: owner)
+            Task {
+                do { try await designDrafts.savePending(to: owner.file) } catch {
+                    DebugLog.write("design: draft save pending retry")
+                }
+            }
+        }
         if let pendingWorktreeDirectory {
             let key = workspaceIdentity(profileID: sessionProfileID, sessionID: sessionStorageID)
             pendingWorktreeDirectories[key] = pendingWorktreeDirectory

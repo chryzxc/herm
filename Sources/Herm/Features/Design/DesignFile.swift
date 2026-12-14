@@ -39,6 +39,22 @@ struct DesignFile: Sendable {
         }
     }
 
+    /// Earlier builds addressed documents by the streaming alias. Import a
+    /// known alias once when moving a chat to its durable session key.
+    func prepare(profile: String, session: String, runtime: String?) throws {
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        if let runtime, runtime != session {
+            let previous = DesignFile(profile: profile, session: runtime, root: root)
+            if FileManager.default.fileExists(atPath: previous.url.path) {
+                let document = try previous.load()
+                _ = try transact { if $0.revision == 0 { $0 = document } }
+                return
+            }
+            try DesignLegacy.migrate(to: self, profile: profile, session: runtime)
+        }
+        try DesignLegacy.migrate(to: self, profile: profile, session: session)
+    }
+
     func read() throws -> DesignScene { try load().scene }
 
     func apply(_ edit: DesignEdit, revision: Int) throws -> DesignScene {

@@ -136,7 +136,7 @@ extension DockModel {
         Publishers.MergeMany(
             Self.change($status), Self.change($sessionID), Self.change($sessionStorageID),
             Self.change($profileScopeID), Self.change($sessionProfileID), Self.change($currentSessionTitle),
-            Self.change($sessionWorkspace)
+            Self.change($sessionWorkspace), designDrafts.projectChanged.eraseToAnyPublisher()
         ).debounce(for: .milliseconds(1), scheduler: DispatchQueue.main).eraseToAnyPublisher()
     }
 

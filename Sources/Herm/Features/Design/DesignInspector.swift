@@ -40,6 +40,10 @@ struct DesignSurface: View {
             } else if let scene = workspace.scene, !scene.nodes.isEmpty {
                 selectionBar(scene)
             }
+            if workspace.owner.draft != nil, workspace.scene?.nodes.isEmpty == false {
+                Text("Send a message to save this design with the chat.")
+                    .dockFont(.body).foregroundStyle(Color.dockSecondaryText).multilineTextAlignment(.center)
+            }
             if let error = workspace.stale ?? workspace.notice {
                 HStack {
                     Text(error).dockFont(.body).lineLimit(3).help(error)

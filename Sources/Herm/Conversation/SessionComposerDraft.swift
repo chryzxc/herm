@@ -83,7 +83,9 @@ extension DockModel {
     /// attachments included, into it instead of leaving it behind.
     func newChatMovingDraft(projectPath: String) {
         let previous = composerDraftKey
+        let design = DesignOwner(self)
         newChat(projectPath: projectPath)
+        designDrafts.move(from: design, to: DesignOwner(self))
         pendingWorktreeDirectory = projectPath
         composerDrafts[composerDraftKey] = composerDrafts.removeValue(forKey: previous)
         restoreComposerDraft(for: composerDraftKey)

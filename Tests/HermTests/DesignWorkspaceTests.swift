@@ -40,6 +40,78 @@ private final class DesignFixtureClient: HermesRPCClientProtocol {
 
 @MainActor
 struct DesignWorkspaceTests {
+    @Test func newChatEditsWithoutConnectingAndBindsOnlyToItsCreatedChat() async throws {
+        let client = DesignFixtureClient()
+        let model = DockModel(loadArchives: false, rpcClient: client)
+        let draft = try #require(DesignOwner(model))
+        #expect(draft.draft != nil)
+        let workspace = DesignWorkspace(model: model, owner: draft, file: client.file)
+        await workspace.refresh()
+        #expect(workspace.editable)
+        workspace.addBoard()
+        let id = try #require(workspace.selected?.id)
+        #expect(client.calls.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: client.file.url.path))
+        let reopened = DesignWorkspace(model: model, owner: draft, file: client.file)
+        await reopened.refresh()
+        #expect(reopened.scene?.boards.first?.id == id)
+        model.newSessionProjectPath = "/another/project"
+        #expect(!workspace.current)
+        let otherKey = try #require(DesignOwner(model)?.draft)
+        #expect(model.designDrafts.scene(for: otherKey).nodes.isEmpty)
+        model.newSessionProjectPath = nil
+        model.sessionID = "runtime"
+        model.sessionStorageID = "saved"
+        model.storageIDsByRuntimeID["runtime"] = "saved"
+        let created = try #require(DesignOwner(model))
+        #expect(created.session == "saved")
+        model.designDrafts.bind(draft, to: created)
+        let file = DesignFile(profile: created.profile, session: created.session, root: client.file.root)
+        // Use an isolated root with the same document key as the real destination.
+        async let first: Void = model.designDrafts.savePending(to: file)
+        async let second: Void = model.designDrafts.savePending(to: file)
+        _ = try await (first, second)
+        #expect(try file.read().boards.first?.id == id)
+        #expect(try file.read().canUndo == true)
+        #expect(!workspace.current)
+        model.sessionID = nil
+        #expect(DesignOwner(model)?.file.key == created.file.key)
+        model.sessionStorageID = nil
+        await reopened.refresh()
+        #expect(reopened.scene?.nodes.isEmpty == true)
+    }
+
+    @Test func pickingAProjectMovesTheCanvasWithTheNewChat() async throws {
+        let client = DesignFixtureClient()
+        let model = DockModel(loadArchives: false, rpcClient: client)
+        model.newSessionCreationAuthorized = true
+        let original = try #require(DesignOwner(model))
+        let workspace = DesignWorkspace(model: model, owner: original, file: client.file)
+        await workspace.refresh()
+        workspace.addBoard()
+        model.chooseNewChatProject("/work/project")
+        let moved = try #require(DesignOwner(model))
+        #expect(!workspace.current)
+        let destination = try #require(moved.draft)
+        let source = try #require(original.draft)
+        #expect(model.designDrafts.scene(for: destination).boards.count == 1)
+        #expect(model.designDrafts.scene(for: source).boards.isEmpty)
+        #expect(client.calls.isEmpty)
+    }
+
+    @Test func importsRuntimeArtworkOnceAndPreservesDurableEdits() throws {
+        let client = DesignFixtureClient()
+        try client.seed()
+        let saved = DesignFile(profile: "default", session: "stored", root: client.file.root)
+        try saved.prepare(profile: "default", session: "stored", runtime: "chat")
+        let initial = try client.file.read()
+        #expect(try saved.read() == initial)
+        _ = try saved.apply(.board("second", .zero, "Second"), revision: 1)
+        try saved.prepare(profile: "default", session: "stored", runtime: "chat")
+        #expect(try saved.read().boards.count == 2)
+        #expect(try client.file.read().boards.count == 1)
+    }
+
     @Test func projectsOnlyValidatedArtboardsAndPreservesLastGoodRevision() async throws {
         let client = DesignFixtureClient()
         try client.seed()
@@ -141,9 +213,17 @@ struct DesignWorkspaceTests {
         #expect(!DesignCommand.committed(output, key: "different"))
     }
 
-    @Test func onlyFirstLiveCommitOpensTheOwningInspector() {
-        let model = DockModel(initialSessionID: "design-chat", loadArchives: false, rpcClient: DesignFixtureClient())
-        let key = DesignFile(profile: "default", session: "design-chat").key
+    @Test(arguments: ["design-chat", "saved-chat"])
+    func onlyFirstLiveCommitOpensTheOwningInspector(stored: String) throws {
+        let suite = "design-reveal-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = DockModel(
+            defaults: defaults, initialSessionID: "design-chat", loadArchives: false, rpcClient: DesignFixtureClient())
+        model.sessionStorageID = stored
+        model.storageIDsByRuntimeID["design-chat"] = stored
+        let key = DesignFile(profile: "default", session: stored).key
+        #expect(DesignOwner(model)?.file.key == key)
         var reveals = 0
         let observer = NotificationCenter.default.publisher(for: .hermRevealInspector).sink { note in
             if note.object as? SessionInspector.Section == .design,

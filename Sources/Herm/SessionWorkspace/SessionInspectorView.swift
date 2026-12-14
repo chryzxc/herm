@@ -401,6 +401,11 @@ struct SessionInspector: View {
             {
                 selectedSection = .timeline
             }
+            let transition = model.designDrafts.transition
+            let keepDesign =
+                !usesGatewayTools && selectedSection == .design && showsBaseContent
+                && simulatorSections.contains(Section.design.rawValue)
+                && transition?.from == restoredWorkspace && transition?.to == workspace
             simulatorSections = []
             if usesGatewayTools {
                 selectedSection = .files
@@ -440,6 +445,7 @@ struct SessionInspector: View {
             } else if selectedSection == .diff {
                 selectedSection = .changes
             }
+            if keepDesign { reopen(.design) }
             if keepsTalkOpen {
                 if !simulatorSections.contains(Section.talk.rawValue) {
                     simulatorSections.append(Section.talk.rawValue)
@@ -1144,7 +1150,7 @@ struct SessionInspector: View {
                 DesignInspector(model: model, owner: owner, visible: hostVisible && showsBaseContent)
                     .id(owner)
             } else {
-                Text("Connect this chat to use Design.").dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                Text("Design is available in local chats.").dockFont(.body).foregroundStyle(Color.dockSecondaryText)
             }
         case .artifacts:
             ArtifactsInspectorView(

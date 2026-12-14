@@ -10,16 +10,25 @@ struct DesignOwner: Hashable {
     let workspace: String
     let profile: String
     let session: String
+    let draft: SessionComposerDraft.Key?
+    let runtime: String?
     var file: DesignFile { DesignFile(profile: profile, session: session) }
 
     @MainActor init?(_ model: DockModel) {
-        guard model.sharesMacWorkspace, model.secondaryGatewaySettings == nil,
-            let id = model.sessionID, !id.isEmpty
-        else { return nil }
+        guard model.sharesMacWorkspace, model.secondaryGatewaySettings == nil else { return nil }
         conversation = ObjectIdentifier(model)
         workspace = WorkspaceIdentity.session(model)
         profile = model.sessionProfileID ?? model.profileScopeID ?? "default"
-        session = id
+        runtime = model.sessionID.flatMap { $0.isEmpty ? nil : $0 }
+        let saved = model.sessionStorageID.flatMap { $0.isEmpty ? nil : $0 }
+        if let id = runtime.flatMap({ model.storageIDsByRuntimeID[$0] ?? $0 }) ?? saved {
+            session = id
+            draft = nil
+        } else {
+            session = "draft"
+            draft = SessionComposerDraft.Key(
+                profileID: profile, sessionID: nil, projectPath: model.newSessionProjectPath)
+        }
     }
 }
 
@@ -71,10 +80,16 @@ final class DesignWorkspace: ObservableObject {
                 stale = "The original chat is no longer connected."
                 return
             }
+            if let key = owner.draft, let model {
+                scene = model.designDrafts.scene(for: key)
+                stale = nil
+                return
+            }
             do {
+                try await model?.designDrafts.savePending(to: file)
                 let next = try await Task.detached(priority: .userInitiated) { [file, importsLegacy, owner] in
                     if importsLegacy {
-                        try DesignLegacy.migrate(to: file, profile: owner.profile, session: owner.session)
+                        try file.prepare(profile: owner.profile, session: owner.session, runtime: owner.runtime)
                     }
                     return try file.read()
                 }.value
@@ -100,6 +115,25 @@ final class DesignWorkspace: ObservableObject {
         }
         saving = true
         notice = nil
+        func didSave() {
+            guard current else { return }
+            editor = nil
+            if case .layer(let node) = edit { selection = node.id }
+            if case .board(let id, _, _) = edit { selection = id }
+            if let model { NotificationCenter.default.post(name: .hermDesignChanged, object: model) }
+        }
+        if let key = owner.draft, let model {
+            defer { saving = false }
+            do {
+                try model.designDrafts.apply(edit, at: revision, to: key)
+                scene = model.designDrafts.scene(for: key)
+                if selected == nil { selection = nil }
+                didSave()
+            } catch {
+                notice = HermesDiagnosticsService.safeSummary(error.localizedDescription)
+            }
+            return
+        }
         Task {
             defer { saving = false }
             guard current else { return }
@@ -107,11 +141,7 @@ final class DesignWorkspace: ObservableObject {
                 _ = try await Task.detached(priority: .userInitiated) { [file] in
                     try file.apply(edit, revision: revision)
                 }.value
-                guard current else { return }
-                editor = nil
-                if case .layer(let node) = edit { selection = node.id }
-                if case .board(let id, _, _) = edit { selection = id }
-                if let model { NotificationCenter.default.post(name: .hermDesignChanged, object: model) }
+                didSave()
             } catch DesignFailure.conflict {
                 notice = "The canvas changed. Review it before retrying."
             } catch {
