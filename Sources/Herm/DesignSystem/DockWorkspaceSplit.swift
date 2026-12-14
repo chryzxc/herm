@@ -15,6 +15,7 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
     var liveMinimumTrailingWidth: (@MainActor () -> CGFloat)?
     var leadingWidth: Binding<CGFloat>?
     var leadingResizePace: DockPaneResizePace = .richContent
+    var dividerWidth: CGFloat = DockLayout.hairline
     var isLeadingCollapsed = false
     var isTrailingCollapsed = false
 
@@ -32,7 +33,7 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
         return GeometryReader { geometry in
             let hidesTrailing = isTrailingCollapsed && !isLeadingCollapsed
             let hasDivider = !isLeadingCollapsed && !hidesTrailing
-            let dividedWidth = max(0, geometry.size.width - DockLayout.hairline)
+            let dividedWidth = max(0, geometry.size.width - dividerWidth)
             let available = hasDivider ? dividedWidth : geometry.size.width
             let limits = leadingLimits(available: dividedWidth, leading: leadingMinimum, trailing: trailingMinimum)
             let preferred =
@@ -46,7 +47,7 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
             // The split already knows every width. A stack would query the
             // panes' intrinsic widths again whenever their content lays out.
             DockWorkspaceSplitPlacement(
-                leading: leadingExtent, divider: hasDivider ? DockLayout.hairline : 0,
+                leading: leadingExtent, divider: hasDivider ? dividerWidth : 0,
                 trailing: trailingExtent, height: geometry.size.height
             ) {
                 pane(leading, hiddenWidth: isLeadingCollapsed ? start : nil, resizePace: leadingResizePace)
@@ -82,7 +83,7 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
     private func divider(position: CGFloat, limits: ClosedRange<CGFloat>) -> some View {
         Color.dockBorder
             .padding(.top, toolbarHeight)
-            .frame(width: DockLayout.hairline)
+            .frame(width: dividerWidth)
             .overlay {
                 Color.clear
                     .frame(width: 9)

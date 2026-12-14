@@ -122,6 +122,30 @@ struct SidebarSplitLayoutTests {
         #expect(sizes.trailing >= 359)
     }
 
+    @Test func sidebarDividerRendersAtFractionalWidths() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            for width: CGFloat in [300, 337.25, 337.75] {
+                let renderer = ImageRenderer(
+                    content: DockWorkspaceSplit(
+                        leading: Color.dockCanvas,
+                        trailing: Color.dockCanvas,
+                        initialLeadingWidth: width,
+                        minimumLeadingWidth: 300,
+                        minimumTrailingWidth: 360,
+                        dividerWidth: 1
+                    )
+                    .frame(width: 900, height: 200)
+                    .environment(\.dockShellToolbarHeight, 52)
+                    .environment(\.colorScheme, scheme))
+                let image = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+                let y = image.pixelsHigh / 2
+                let canvas = try #require(image.colorAt(x: Int(width) - 4, y: y))
+                let samples = (Int(width)..<Int(width) + 3).compactMap { image.colorAt(x: $0, y: y) }
+                #expect(samples.contains { $0 != canvas }, "Divider at \(width)pt in \(scheme)")
+            }
+        }
+    }
+
     private func waitForSplitLayout(_ host: NSView, until condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < deadline {

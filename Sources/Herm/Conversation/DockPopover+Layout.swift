@@ -479,6 +479,7 @@ extension DockPopover {
                             { minimum() + 1 + 360 }
                         },
                         leadingResizePace: .sidebar,
+                        dividerWidth: fullscreenSurface == .bots ? DockLayout.hairline : 1,
                         isLeadingCollapsed: isNarrowLayout || !showsChatsPanel || hidesChatList
                     )
                     workspaceStatusFooter

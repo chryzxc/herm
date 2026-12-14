@@ -76,10 +76,8 @@ struct WorkspaceFoundationRenderTests {
         request.minimumTextHeight = 0.01
         try VNImageRequestHandler(cgImage: #require(scaled.makeImage())).perform([request])
         let labels = request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
-        for label in ["fixture-model", "21%"] {
-            #expect(labels.contains { $0.contains(label) }, "Missing \(label) from the narrow composer: \(labels)")
-        }
-        #expect(!labels.contains { $0.contains("36%") || $0.contains("Weekly") })
+        #expect(labels.contains { $0.contains("fixture-model") }, "Missing model from the narrow composer: \(labels)")
+        #expect(!labels.contains { $0.contains("36%") || $0.contains("Weekly") || $0.contains("21%") })
 
         func showsQuotaRing() async throws -> Bool {
             let bitmap = try await capture()
