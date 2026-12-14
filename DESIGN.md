@@ -4500,8 +4500,8 @@ output and confirmed Stop actions distinct; narrow rows move the action below th
 text. The bounded list retains the existing session-scoped process projection.
 
 The composer quota indicator centers the selected provider’s mark inside the
-remaining allowance ring. Its outer diameter and hit area match the compact
-composer action buttons. The arc uses the shared quota colors: green above
+remaining allowance ring. The ring has a 22pt outer diameter and shares the
+compact composer action buttons’ hit area. The arc uses the shared quota colors: green above
 20% remaining, amber above 10% through 20%, and red at 10% or less. At zero,
 the ring shows an empty track. The tooltip and VoiceOver label include the
 provider, window, and percentage.

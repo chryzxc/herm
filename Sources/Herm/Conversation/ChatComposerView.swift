@@ -1189,7 +1189,7 @@ private struct SessionContextRing: View {
                 let compacting = model.compactingSessionID == model.sessionID
                 let tint: Color = compacting ? .dockAccent : fraction >= 0.8 ? .dockWarning : .dockMetadataText
                 let lineWidth: CGFloat = 2
-                let diameter = DockControlMetrics.compactHeight - lineWidth
+                let diameter = ComposerControlLabel.progressRingDiameter - lineWidth
                 ZStack {
                     Circle().stroke(Color.dockBorderLight, lineWidth: lineWidth)
                     Circle()

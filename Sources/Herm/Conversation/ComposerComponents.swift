@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ComposerControlLabel: View {
     static let hitSize = DockControlMetrics.compactHeight + 4
+    static let progressRingDiameter: CGFloat = 22
 
     let icon: Ph
     var isBusy = false

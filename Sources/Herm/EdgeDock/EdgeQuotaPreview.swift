@@ -573,7 +573,7 @@ struct ChatQuotaChip: View {
                 Group {
                     if let reading {
                         let lineWidth: CGFloat = 2
-                        let diameter = DockControlMetrics.compactHeight - lineWidth
+                        let diameter = ComposerControlLabel.progressRingDiameter - lineWidth
                         QuotaRingArc(
                             arc: .init(
                                 label: reading.window.label, remaining: reading.remaining,
@@ -583,7 +583,7 @@ struct ChatQuotaChip: View {
                         .frame(width: diameter, height: diameter)
                         .overlay {
                             ProviderMarkBadge(
-                                mark: QuotaWorkspaceView.mark(for: reading.snapshot), size: 20, tile: false)
+                                mark: QuotaWorkspaceView.mark(for: reading.snapshot), size: 16, tile: false)
                         }
                     } else {
                         DockIcon(.gauge, size: 14, color: .dockSecondaryText)
