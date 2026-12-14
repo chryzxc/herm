@@ -2,7 +2,7 @@ import SwiftUI
 
 struct HermesGatewaySettingsView: View {
     @ObservedObject var service: HermesGatewayLifecycleModel
-    @ObservedObject private var theme = DockThemeStore.shared
+    @DockChromeTheme private var theme
     @State private var confirmsRestart = false
 
     private var statusColor: Color {
@@ -17,11 +17,11 @@ struct HermesGatewaySettingsView: View {
                 Text(service.label)
                     .dockFont(.body, weight: .semibold)
                     .foregroundStyle(Color.dockPrimaryText)
-                    .accessibilityLabel("Hermes gateway: \(service.label)")
+                    .accessibilityLabel("Messaging gateway, \(service.label)")
                 Spacer(minLength: 0)
                 DockIconButton(
-                    icon: .arrowsClockwise, label: "Refresh gateway status", isBusy: service.isRefreshing,
-                    style: theme.palette
+                    icon: .arrowsClockwise, label: "Refresh messaging gateway status", isBusy: service.isRefreshing,
+                    hasBackground: false, style: DockThemePalette(theme: theme)
                 ) {
                     Task { await service.refresh() }
                 }
@@ -32,14 +32,13 @@ struct HermesGatewaySettingsView: View {
                     DockActionLabel(
                         title: "Restart gateway", pendingTitle: "Restarting…", isPending: service.isRestarting
                     )
-                    .frame(width: 140)
                 }
                 .buttonStyle(.dockSecondary)
-                .dockFont(.body, weight: .medium)
+                .fixedSize()
                 .disabled(!service.canRestart)
             }
             Text(service.detail)
-                .dockFont(.body)
+                .dockFont(.metadata)
                 .foregroundStyle(service.error == nil ? Color.dockSecondaryText : Color.dockWarning)
                 .lineLimit(service.error == nil ? 3 : nil)
                 .fixedSize(horizontal: false, vertical: true)

@@ -193,6 +193,7 @@ struct HermesGatewayLifecycleModelTests {
         await service.restart()
         #expect(polls == 3)
         #expect(service.status.processID == 9624)
+        #expect(service.detail.contains("PID 9624"))
         #expect(service.error == nil)
     }
 

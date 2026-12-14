@@ -85,10 +85,9 @@ final class HermesGatewayLifecycleModel: ObservableObject {
         if status.state == .unavailable {
             return "Hermes did not return a recognized process status. Refresh to check again."
         }
-        if !status.isManaged {
-            return "UI restart requires a Hermes launchd service. Manage manual gateways in Terminal."
-        }
-        return "Default-profile messaging gateway · checked every 15 seconds while visible."
+        let process = status.processID.map { "PID \($0)" }
+        let service = status.isManaged ? "Launchd service registered" : "Restart manual gateways in Terminal"
+        return [process, service].compactMap { $0 }.joined(separator: " · ")
     }
 
     func refresh() async {

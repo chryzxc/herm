@@ -8,37 +8,45 @@ struct GatewayVersionDetail: View {
 
     let model: DockModel
     let source: Source
-    let prefix: [String]
+    let transport: String
+    let isConnected: Bool
 
     @State private var connectionIdentity: UUID?
 
     var body: some View {
         switch source {
         case .installed(let version):
-            Text((prefix + [HermesGatewayVersion.label(version)]).joined(separator: " · "))
+            Text(version != nil || isConnected ? detail(version) : transport)
+        case .runtime where !isConnected:
+            Text(transport)
         case .runtime:
             Group {
-                if let gateway = model.gateway, let identity = connectionIdentity, gateway.isCurrentConnection(identity)
+                if let gateway = model.gateway, let identity = connectionIdentity,
+                    gateway.isCurrentConnection(identity)
                 {
-                    RuntimeGatewayVersionDetail(client: gateway, identity: identity, prefix: prefix)
+                    RuntimeGatewayVersionDetail(client: gateway, identity: identity, transport: transport)
                         .id(identity)
                 } else {
-                    Text((prefix + [HermesGatewayVersion.label(nil)]).joined(separator: " · "))
+                    Text(detail(nil))
                 }
             }
             .onReceive(model.gatewayConnectionUpdates) { connectionIdentity = $0 }
         }
+    }
+
+    private func detail(_ version: String?) -> String {
+        "\(transport) · \(HermesGatewayVersion.label(version))"
     }
 }
 
 private struct RuntimeGatewayVersionDetail: View {
     let client: HermesGateway
     let identity: UUID
-    let prefix: [String]
+    let transport: String
     @State private var version: String?
 
     var body: some View {
-        Text((prefix + [HermesGatewayVersion.label(version)]).joined(separator: " · "))
+        Text("\(transport) · \(HermesGatewayVersion.label(version))")
             .task {
                 let value = await HermesGatewayVersion.read(from: client, connection: identity)
                 guard !Task.isCancelled, client.isCurrentConnection(identity) else { return }

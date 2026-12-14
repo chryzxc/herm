@@ -204,7 +204,7 @@ struct WorkspaceActivitySidebar: View {
     @State var opensAtLogin = false
     @State var isShowingEmergencyStopConfirmation = false
     // Persisted so a skin change, which can rebuild this view, keeps the open Settings tab.
-    @AppStorage("herm.settings.category") var selectedSettingsCategory: SettingsCategory = .general
+    @AppStorage(SettingsCategory.preferenceKey) var selectedSettingsCategory: SettingsCategory = .general
     @State var isShowingEmergencyResumeConfirmation = false
     @State var checkpointForRestore: RestoreCheckpoint?
     @State var pendingProjectMutation: ProjectMutation?

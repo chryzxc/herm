@@ -23,6 +23,8 @@ enum SettingsCategoryGroup: String, CaseIterable, Identifiable {
 }
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
+    static let preferenceKey = "herm.settings.category"
+
     case general
     case gateway
     case appearance

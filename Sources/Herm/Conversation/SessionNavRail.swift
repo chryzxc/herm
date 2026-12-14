@@ -246,10 +246,13 @@ struct SessionNavRail: View {
                 }
                 HermesConnectionButton(
                     isConnected: isHermesConnected, issue: hermesConnectionIssue,
-                    primaryName: model.gatewaySettings.name, primaryIsLocal: model.sharesMacWorkspace,
-                    endpoint: (model.controlRPCClient as? HermesGateway)?.endpointDescription ?? "Hermes Agent",
                     primaryModel: model, installedVersion: agentUpdateService.installed?.displayVersion,
-                    service: controlCenter.gatewayService, style: style, onReconnect: onReconnect)
+                    service: controlCenter.gatewayService, style: style, onReconnect: onReconnect,
+                    onOpenSettings: {
+                        UserDefaults.standard.set(
+                            SettingsCategory.gateway.rawValue, forKey: SettingsCategory.preferenceKey)
+                        onOpenGlobal(.core)
+                    })
                 destination(
                     "Settings and appearance", icon: .gear,
                     isSelected: navigationState.selection.isGlobalSelected(.core),
@@ -575,14 +578,12 @@ struct SessionNavRail: View {
 private struct HermesConnectionButton: View {
     let isConnected: Bool
     let issue: String?
-    let primaryName: String
-    let primaryIsLocal: Bool
-    let endpoint: String
     let primaryModel: DockModel
     let installedVersion: String?
-    @ObservedObject var service: HermesGatewayLifecycleModel
+    let service: HermesGatewayLifecycleModel
     let style: DockThemePalette
     let onReconnect: () async throws -> Void
+    let onOpenSettings: () -> Void
     @ObservedObject private var gateways = GatewayWorkspaces.shared
     @ObservedObject private var networkPath = HermNetworkPath.shared
     @State private var showsActions = false
@@ -593,6 +594,12 @@ private struct HermesConnectionButton: View {
         if isConnected { return "Connected to Hermes Agent" }
         if isReconnecting { return "Connecting to Hermes Agent…" }
         return reconnectFailed ? "Reconnect failed" : "Hermes Agent offline"
+    }
+
+    private var primaryStatus: String {
+        if isConnected { return "Connected" }
+        if isReconnecting { return "Reconnecting…" }
+        return reconnectFailed ? "Reconnect failed" : "Offline"
     }
 
     private var hasOtherIssues: Bool { gateways.workspaces.contains { $0.issue != nil } }
@@ -632,69 +639,120 @@ private struct HermesConnectionButton: View {
             if connected { reconnectFailed = false }
         }
         .dockPopover(isPresented: $showsActions, arrowEdge: .trailing) {
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Circle().fill(isConnected ? Color.dockSuccess : Color.dockDestructive)
-                            .frame(width: 7, height: 7).accessibilityHidden(true)
-                        Text(gateways.workspaces.isEmpty ? title : "\(primaryName) · Main")
-                            .dockFont(.body, weight: .semibold)
-                            .foregroundStyle(Color.dockPrimaryText)
-                        Spacer(minLength: 0)
-                        if !isConnected {
-                            Button {
-                                isReconnecting = true
-                                Task {
-                                    defer { isReconnecting = false }
-                                    do {
-                                        try await onReconnect()
-                                        reconnectFailed = false
-                                    } catch {
-                                        reconnectFailed = true
-                                    }
-                                }
-                            } label: {
-                                DockActionLabel(
-                                    title: "Reconnect", pendingTitle: "Connecting…", isPending: isReconnecting)
+            GatewayConnectionPopover(
+                primaryModel: primaryModel, installedVersion: installedVersion, isConnected: isConnected,
+                status: primaryStatus, issue: issue, networkStatus: networkPath.status,
+                workspaces: gateways.workspaces, service: service
+            ) {
+                if !isConnected {
+                    Button {
+                        isReconnecting = true
+                        Task {
+                            defer { isReconnecting = false }
+                            do {
+                                try await onReconnect()
+                                reconnectFailed = false
+                            } catch {
+                                reconnectFailed = true
                             }
-                            .buttonStyle(.dockPrimary)
-                            .disabled(isReconnecting)
                         }
+                    } label: {
+                        DockActionLabel(title: "Reconnect", pendingTitle: "Reconnecting…", isPending: isReconnecting)
                     }
-                    GatewayVersionDetail(
-                        model: primaryModel, source: primaryIsLocal ? .installed(installedVersion) : .runtime,
-                        prefix: [
-                            networkPath.status == .offline ? "Network offline" : nil,
-                            networkPath.status == .constrained ? "Low Data Mode" : nil,
-                            gateways.workspaces.isEmpty ? nil : title, endpoint,
-                        ].compactMap(\.self)
-                    )
-                    .dockFont(.body)
-                    .foregroundStyle(Color.dockSecondaryText)
-                    if !isConnected, let issue {
-                        Text(issue)
-                            .dockFont(.body)
-                            .foregroundStyle(Color.dockWarning)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
+                    .buttonStyle(.dockPrimary)
+                    .disabled(isReconnecting)
+                    .fixedSize()
+                }
+            } onOpenSettings: {
+                showsActions = false
+                onOpenSettings()
+            }
+            .frame(width: 368)
+        }
+    }
+}
+
+struct GatewayConnectionPopover<Reconnect: View>: View {
+    let primaryModel: DockModel
+    let installedVersion: String?
+    let isConnected: Bool
+    let status: String
+    let issue: String?
+    var networkStatus: HermNetworkPath.Status = .checking
+    let workspaces: [SecondaryGatewayWorkspace]
+    let service: HermesGatewayLifecycleModel
+    @ViewBuilder let reconnect: () -> Reconnect
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        let settings = primaryModel.gatewaySettings
+        let isLocal = primaryModel.sharesMacWorkspace
+        let backendTransport =
+            isLocal
+            ? (primaryModel.controlRPCClient as? HermesGateway)?.endpointDescription ?? settings.connectionTransport
+            : settings.connectionTransport
+        let networkNotice: String? =
+            switch networkStatus {
+            case .offline: "Network offline"
+            case .constrained: "Low Data Mode"
+            case .checking, .online: nil
+            }
+        let transport = [networkNotice, backendTransport].compactMap { $0 }.joined(separator: " · ")
+        VStack(alignment: .leading, spacing: DockSpacing.group) {
+            HStack(spacing: DockSpacing.control) {
+                Text("Gateway connections")
+                    .dockFont(.body, weight: .semibold)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Button(action: onOpenSettings) {
+                    HStack(spacing: DockSpacing.micro) {
+                        Text("Gateway settings")
+                        DockIcon(.arrowUpRight, size: 11).accessibilityHidden(true)
                     }
                 }
-                .dockButtonSize(.compact)
-                if !gateways.workspaces.isEmpty {
-                    Divider()
-                    GatewayConnectionRows(workspaces: gateways.workspaces)
-                }
-                if primaryIsLocal || gateways.workspaces.contains(where: { $0.settings.mode == .local }) {
-                    Divider()
-                    Text("Messaging gateway · Default profile")
-                        .dockFont(.body, weight: .semibold)
-                        .foregroundStyle(Color.dockSecondaryText)
+                .buttonStyle(.dockLink)
+            }
+            Divider()
+            GatewayConnectionInfo(
+                name: settings.name, role: "Main", status: status,
+                tone: isConnected ? .dockSuccess : .dockWarning,
+                version: GatewayVersionDetail(
+                    model: primaryModel, source: isLocal ? .installed(installedVersion) : .runtime,
+                    transport: transport, isConnected: isConnected), issue: isConnected ? nil : issue, action: reconnect
+            )
+            if !workspaces.isEmpty {
+                Divider()
+                GatewayConnectionRows(workspaces: workspaces)
+            }
+            if isLocal || workspaces.contains(where: { $0.settings.mode == .local }) {
+                VStack(alignment: .leading, spacing: DockSpacing.tight) {
+                    HStack {
+                        DockSectionLabel(title: "Messaging gateway")
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: DockSpacing.control)
+                        Text("Default profile")
+                            .dockFont(.metadata)
+                            .foregroundStyle(Color.dockSecondaryText)
+                    }
                     HermesGatewaySettingsView(service: service)
                 }
+                .dockPadding(DockSpacing.group)
+                .dockWell()
             }
-            .dockPadding(16)
-            .frame(width: 400)
-            .background(Color.dockCanvas)
+        }
+        .foregroundStyle(Color.dockPrimaryText)
+        .dockPadding(DockSpacing.inspectorInset)
+        .background(Color.dockCanvas)
+    }
+}
+
+extension GatewayConnectionSettings {
+    fileprivate var connectionTransport: String {
+        switch mode {
+        case .local: "Local backend"
+        case .remote: "Remote URL"
+        case .ssh: "SSH"
+        case .cloud: "Hermes Cloud"
         }
     }
 }
@@ -704,9 +762,8 @@ struct GatewayConnectionRows: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Other gateways")
-                .dockFont(.body, weight: .semibold)
-                .foregroundStyle(Color.dockSecondaryText)
+            DockSectionLabel(title: "Other gateways", count: workspaces.count)
+                .accessibilityAddTraits(.isHeader)
             if workspaces.count > 3 {
                 ScrollView { rows }.frame(height: 195)
             } else {
@@ -729,30 +786,55 @@ private struct GatewayConnectionRow: View {
 
     var body: some View {
         let state = workspace.reachability
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .top, spacing: 8) {
-                Circle()
-                    .fill(
-                        state == .connected
-                            ? Color.dockSuccess : state == .unavailable ? .dockWarning : .dockMetadataText
-                    )
-                    .frame(width: 7, height: 7)
-                    .dockPadding(.top, 5)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(workspace.settings.name)
-                        .dockFont(.body, weight: .semibold)
-                        .foregroundStyle(Color.dockPrimaryText)
-                        .lineLimit(1)
-                    GatewayVersionDetail(model: workspace.model, source: .runtime, prefix: [state.title])
-                        .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if workspace.issue != nil {
-                    GatewayReconnectButton(workspace: workspace)
-                }
+        GatewayConnectionInfo(
+            name: workspace.settings.name, status: workspace.connectionStatusTitle,
+            tone: state == .connected ? .dockSuccess : state == .unavailable ? .dockWarning : .dockSecondaryText,
+            version: GatewayVersionDetail(
+                model: workspace.model, source: .runtime, transport: workspace.settings.connectionTransport,
+                isConnected: state == .connected),
+            issue: workspace.issue
+        ) {
+            if workspace.issue != nil {
+                GatewayReconnectButton(workspace: workspace)
             }
-            if let issue = workspace.issue {
+        }
+    }
+}
+
+private struct GatewayConnectionInfo<Action: View>: View {
+    let name: String
+    var role: String? = nil
+    let status: String
+    let tone: Color
+    let version: GatewayVersionDetail
+    let issue: String?
+    @ViewBuilder let action: () -> Action
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DockSpacing.micro) {
+            HStack(spacing: DockSpacing.control) {
+                Text(name)
+                    .dockFont(.body, weight: .semibold)
+                    .lineLimit(1)
+                    .help(name)
+                if let role {
+                    Text(role).dockPill()
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: DockSpacing.micro) {
+                    Circle().fill(tone).frame(width: 6, height: 6).accessibilityHidden(true)
+                    Text(status)
+                }
+                .dockPill(tint: tone)
+                .fixedSize()
+                action()
+            }
+            .frame(minHeight: DockControlMetrics.compactHeight)
+            version
+                .dockFont(.metadata)
+                .foregroundStyle(Color.dockSecondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            if let issue {
                 Text(issue)
                     .dockFont(.metadata)
                     .foregroundStyle(Color.dockWarning)

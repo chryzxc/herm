@@ -461,11 +461,29 @@ struct GatewayPageLayoutTests {
         #expect(down.reachability == .unavailable)
         #expect(down.sessions.count == 1)
         #expect(up.reachability == .connected)
-        let popup = VStack {
-            GatewayConnectionRows(workspaces: [up, down]).dockPadding(16)
-            Spacer()
+        var local = GatewayConnectionSettings()
+        local.name = "Studio Mac"
+        let primary = DockModel(
+            loadArchives: false, rpcClient: SettingsLayoutGatewayRPC(), secondaryGatewaySettings: local)
+        defer { primary.shutdown() }
+        let service = HermesGatewayLifecycleModel(run: { _ in
+            .init(
+                succeeded: true,
+                output: """
+                    Launchd plist: /Users/test/Library/LaunchAgents/ai.hermes.gateway.plist
+                    ✓ Gateway is supervised by launchd (PID 9623)
+                    """)
+        })
+        await service.refresh()
+        let popup = VStack(spacing: 0) {
+            GatewayConnectionPopover(
+                primaryModel: primary, installedVersion: "v1.0.3 (2026.9.24)", isConnected: true,
+                status: "Connected", issue: nil, workspaces: [up, down], service: service,
+                reconnect: { EmptyView() }, onOpenSettings: {}
+            )
+            Spacer(minLength: 0)
         }
-        for width in [300, 400] {
+        for width in [300, 368] {
             for light in [false, true] {
                 try await Self.capture(
                     popup, width: width, file: "connection-popover-\(width)-\(light ? "light" : "dark")",

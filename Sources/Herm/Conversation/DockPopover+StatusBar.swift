@@ -102,7 +102,7 @@ extension DockPopover {
     }
 
     private func openStatusBarSettings() {
-        UserDefaults.standard.set(SettingsCategory.statusBar.rawValue, forKey: "herm.settings.category")
+        UserDefaults.standard.set(SettingsCategory.statusBar.rawValue, forKey: SettingsCategory.preferenceKey)
         onOpenSettings()
     }
 
