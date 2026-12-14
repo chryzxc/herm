@@ -1188,23 +1188,31 @@ private struct SessionContextRing: View {
                 let percent = Int((fraction * 100).rounded())
                 let compacting = model.compactingSessionID == model.sessionID
                 let tint: Color = compacting ? .dockAccent : fraction >= 0.8 ? .dockWarning : .dockMetadataText
-                HStack(spacing: 4) {
-                    ZStack {
-                        Circle().stroke(Color.dockBorderLight, lineWidth: 2)
-                        Circle()
-                            .trim(from: 0, to: fraction)
-                            .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
+                let lineWidth: CGFloat = 2
+                let diameter = DockControlMetrics.compactHeight - lineWidth
+                ZStack {
+                    Circle().stroke(Color.dockBorderLight, lineWidth: lineWidth)
+                    Circle()
+                        .trim(from: 0, to: fraction)
+                        .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: fraction)
+                    if compacting {
+                        DockLoadingIndicator(size: 12)
+                    } else {
+                        Text("\(percent)%")
+                            .dockFont(size: 9, weight: .medium, design: .monospaced)
+                            .foregroundStyle(tint)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .frame(width: diameter - 2 * lineWidth)
+                            .contentTransition(.numericText(value: Double(percent)))
+                            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: percent)
                     }
-                    .frame(width: 12, height: 12)
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: fraction)
-                    Text(compacting ? "Compacting" : "\(percent)%")
-                        .dockFont(.metadata, weight: .medium, design: .monospaced)
-                        .foregroundStyle(tint)
-                        .fixedSize()
-                        .contentTransition(.numericText(value: Double(percent)))
-                        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: percent)
                 }
+                .frame(width: diameter, height: diameter)
+                .frame(width: ComposerControlLabel.hitSize, height: ComposerControlLabel.hitSize)
+                .contentShape(Rectangle())
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(compacting ? "Compacting context" : "Context \(percent) percent full")
                 .onHover { hovering in updateHover(hovering) }

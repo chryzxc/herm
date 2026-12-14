@@ -883,8 +883,9 @@ draft. Drafts are separate for each bot/profile and are cleared when Herm quits.
 Drafts are saved during navigation; typing continues to update only the composer.
 Short drafts keep the composer compact; it grows with wrapped and explicit lines and shrinks as text is removed.
 In narrow chat panes, the composer toolbar wraps so the model, quota, context,
-and send controls remain visible. Toolbar buttons have extra space from the sides
-and bottom of the input card, and Refresh uses the same button style as Attach.
+and send controls remain visible. The context usage percentage sits inside its ring.
+Toolbar buttons have extra space from the sides and bottom of the input card, and
+Refresh uses the same button style as Attach.
 Typing a leading `/` immediately opens the command menu while Hermes loads its commands.
 
 Background processes listed for the current chat can be stopped after confirmation,

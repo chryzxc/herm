@@ -4510,6 +4510,9 @@ quota. For Hermes-pooled accounts it uses the account marked Active on the Quota
 A gauge icon opens the provider list when a reading is unavailable or in a group chat,
 where a room can use several providers.
 
+The context usage ring shares the quota ring’s diameter and hit area. It shows
+the percentage inside the ring, with a loading indicator during compaction.
+
 Session and group composer toolbars add the tight spacing token at both sides and
 the micro token at the bottom inside the input card. Refresh uses the same compact
 icon button face as Attach.
