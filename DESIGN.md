@@ -949,8 +949,8 @@ label width and clear action slot across selections so the controls and list
 below stay aligned. The clear action is shown only when filtered. The Chats
 bot picker comes next, then full-width
 search and compose. Brief activity pills overlay the search row without moving
-it. Each pill pairs the bot's avatar and name with the shared activity icon and
-status text. Approval and clarification requests take precedence over a generic
+it. The shared activity icon leads each pill, followed by the bot's avatar, name,
+and status text. Approval and clarification requests take precedence over a generic
 waiting notice. The picker lists only bots on the chosen gateway and offers
 All bots within that gateway. The All bots label stacks up to three actual
 avatars from the current scope, with one per gateway before repeating a gateway.
@@ -978,6 +978,7 @@ both kinds of pins. Selecting a bookmark jumps to its original transcript row.
 Background recents updates do not switch the selected chat or show a refresh
 spinner. The connection warning follows connection state, not list updates.
 Session rows reuse the sidebar's pin and project-menu lookups while scrolling.
+The session list uses the shared overlay scrollbar, with the thumb drawn over the themed pane.
 The scroll gesture pauses row hover without disabling sticky section controls.
 While dragging the desktop divider, the sidebar and rich content reflow during
 the gesture. Each pane uses its last placement cost to pace the next width

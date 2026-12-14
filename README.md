@@ -21,7 +21,7 @@ Glance at the notch to see what your agents are doing and how much provider allo
 
 Session activity remains visible in the sidebar and notch when you switch conversations, including pinned and project sessions. Recently viewed conversations reopen instantly at your last reading position and refresh in the background.
 Saved chats can show their cached transcript while Herm prepares recent Bot replies.
-The Chats sidebar updates as you drag its divider and keeps your place in the session list, including with several conversations open side by side.
+The Chats sidebar updates as you drag its divider and keeps your place in the session list, including with several conversations open side by side. The session list uses a trackless overlay scrollbar.
 
 In-chat approvals, questions, and input requests keep their actions compact; errors use the same clear callout treatment.
 
@@ -591,8 +591,9 @@ from the current gateway scope, keeping each face distinct where they overlap. I
 picker lists every visible bot under its gateway name. Changing gateways keeps the
 sidebar header in place and does not switch the open chat. The sidebar stacks enabled session sections below
 search for the current scope.
-Brief activity banners beside Chats search show bot avatars and distinguish
-running, finished, waiting for input, approval, and clarification.
+Brief activity banners beside Chats search lead with a status icon, followed by
+the bot's avatar and name. They show running, finished, waiting for input,
+approval, and clarification.
 Recents, Projects, and Automations use a 6pt gap between
 header action buttons. In the bot picker, drag a profile's handle to reorder it,
 or focus the handle and use the arrow keys. In **All gateways**, each bot can

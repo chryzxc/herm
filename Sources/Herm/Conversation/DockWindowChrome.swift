@@ -47,9 +47,9 @@ struct BotActivityBanner: View {
             ForEach(events) { event in
                 if let bot = roster.botsByID[event.botID], !bot.isHidden, let state = event.status.activityState {
                     HStack(spacing: 6) {
+                        DockActivityIndicator(state: state)
                         BotAvatarView(bot: bot, imageData: roster.avatarImages[bot.id], size: 18, animated: false)
                         Text(event.name).lineLimit(1)
-                        DockActivityIndicator(state: state)
                         Text(event.statusText)
                             .lineLimit(2)
                             .layoutPriority(1)

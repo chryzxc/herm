@@ -518,6 +518,7 @@ struct SessionNavQueue: View, Equatable {
                     .dockButtonSize(.standard)
                     .dockPadding(.horizontal, 6)
                     .dockPadding(.bottom, 8)
+                    .dockOverlayScroller()
             }
             .coordinateSpace(name: SessionSidebarStickyBackground.coordinateSpace)
         }
