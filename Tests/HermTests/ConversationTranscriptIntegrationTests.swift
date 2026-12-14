@@ -436,7 +436,7 @@ struct ConversationTranscriptIntegrationTests {
                 id: UUID(), owner: model.composerDraftKey,
                 snapshot: SessionComposerDraft(
                     text: pending.text, images: [], pdfURLs: [], contexts: [], replyQuote: nil,
-                    attachmentError: nil, pdfError: nil), message: pending, baselineRowID: 10))
+                    attachmentError: nil, pdfError: nil), message: pending, baselineRowID: 10, phase: .uncertain))
         try await fixture.settle()
         let geometry = try #require(fixture.controller.geometry)
         try fixture.move(to: max(0, geometry.visibleTop - 200))

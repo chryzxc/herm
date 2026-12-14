@@ -12,6 +12,7 @@ private final class ComposerQueueRPCClient: HermesRPCClientProtocol {
     var holdRedirect = false
     var redirectStatus = "redirected"
     var steerStatus: String?
+    var steeringRefusal: String?
     var pendingRedirect: CheckedContinuation<[String: Any], Never>?
     var holdImageAttachment = false
     var pendingImageAttachment: CheckedContinuation<[String: Any], Never>?
@@ -34,6 +35,11 @@ private final class ComposerQueueRPCClient: HermesRPCClientProtocol {
             return ["status": redirectStatus]
         }
         if method == "session.steer", let steerStatus { return ["status": steerStatus] }
+        if method == "session.steer", let steeringRefusal {
+            throw NSError(
+                domain: "Hermes", code: 1,
+                userInfo: ["HermesReason": steeringRefusal, NSLocalizedDescriptionKey: steeringRefusal])
+        }
         if method == "session.interrupt" {
             if holdInterrupt { return await withCheckedContinuation { pendingInterrupt = $0 } }
             return ["status": "interrupted"]
@@ -258,6 +264,7 @@ struct ComposerQueueOrderingTests {
         // Not native-verified: a legacy-attached local gateway still fences steer by generation.
         let client = ComposerQueueRPCClient()
         let model = model(client)
+        model.sessionProfileID = "fixture-profile"
         parkFirstMessage(model)
         model.currentTurnRuntimeID = model.sessionID
         model.currentTurnExecutionGeneration = 7
@@ -271,6 +278,7 @@ struct ComposerQueueOrderingTests {
         }
         let redirect = try #require(client.requests.first { $0.method == "session.redirect" })
         #expect(redirect.params["execution_generation"] as? Int == 7)
+        #expect(redirect.params["profile"] as? String == "fixture-profile")
     }
 
     @Test func backgroundCompletionSendsItsOwnQueueInOrder() async throws {
@@ -436,6 +444,29 @@ struct ComposerQueueOrderingTests {
 
         try await waitForSubmissions(1, client: client)
         #expect(model.currentSessionQueuedPrompts.isEmpty)
+    }
+
+    @Test(arguments: ["not_found", "stale_generation", "permission_denied"])
+    func refusedSteerKeepsTheFollowUpQueuedUntilTheTurnEnds(reason: String) async throws {
+        let client = ComposerQueueRPCClient()
+        client.redirectStatus = "rejected"
+        client.steeringRefusal = reason
+        let model = model(client)
+        parkFirstMessage(model)
+        let queued = try #require(model.currentSessionQueuedPrompts.first)
+
+        model.steerQueuedPrompt(queued.id)
+
+        let deadline = Date().addingTimeInterval(2)
+        while model.isRedirectInFlight, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.currentSessionQueuedPrompts.map(\.text) == ["Earlier message"])
+        #expect(client.submitted.isEmpty)
+        #expect((model.steeringError != nil) == (reason == "permission_denied"))
+        complete(model)
+        try await waitForSubmissions(1, client: client)
+        #expect(client.submitted == ["Earlier message"])
     }
 
     @Test func sendNowStopsTheTurnAndSendsTheUnsteerablePromptFirst() async throws {

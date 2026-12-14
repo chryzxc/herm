@@ -29,7 +29,7 @@ extension DockModel {
                         startedAt: session.startedAt, updatedAt: session.updatedAt, messageCount: session.messageCount,
                         source: session.source, isHidden: session.isHidden, isWorking: true,
                         hasUnreadUpdate: session.hasUnreadUpdate, isPinned: session.isPinned,
-                        modelName: session.modelName)
+                        modelName: session.modelName, hasBotChatRoot: session.hasBotChatRoot)
                 }
                 let updatedAt: Date?
                 if let observedDate = observed.lastUpdatedAt, observedDate > (session.lastUpdatedAt ?? .distantPast) {
@@ -50,7 +50,8 @@ extension DockModel {
                     // A successful live snapshot also clears missed completion events.
                     // Preserve stream state only when that snapshot is unavailable.
                     isWorking: working.map { $0.contains(session.id) } ?? observed.isWorking,
-                    hasUnreadUpdate: observed.hasUnreadUpdate, isPinned: session.isPinned, modelName: session.modelName
+                    hasUnreadUpdate: observed.hasUnreadUpdate, isPinned: session.isPinned, modelName: session.modelName,
+                    hasBotChatRoot: session.hasBotChatRoot
                 )
             }
     }

@@ -808,7 +808,10 @@ final class HermesWorkflowRPC {
             HermesFeatureIDs.ID.modelOptions.rawValue,
             params: scoped(["session_id": runtime, "explicit_only": true]))
     }
-    func setSessionModel(_ session: HermesSession, option: HermesModelOption) async throws {
+    func setSessionModel(
+        _ session: HermesSession, option: HermesModelOption,
+        confirmContextSwitch: (String) async -> Bool = { _ in false }
+    ) async throws -> String? {
         let (runtime, running) = try await resumeOwned(session)
         guard !running else {
             throw QuickDraftError.message("The destination is busy. Change its model when idle.")
@@ -817,8 +820,10 @@ final class HermesWorkflowRPC {
         guard available.contains(option) else {
             throw QuickDraftError.message("That model is no longer configured.")
         }
-        _ = try await HermesSessionModelMutation.apply(
-            option, sessionID: runtime, profileID: profileID, client: client)
+        let result = try await HermesSessionModelMutation.apply(
+            option, sessionID: runtime, profileID: profileID, client: client, confirmContextSwitch: confirmContextSwitch
+        )
+        return result.contextWarning
     }
     func stopSession(_ session: HermesSession) async throws {
         let (runtime, _) = try await resumeOwned(session)

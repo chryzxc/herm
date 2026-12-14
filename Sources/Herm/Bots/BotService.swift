@@ -903,17 +903,19 @@ final class BotModeModel: ObservableObject {
 
     var bots: [BotSummary] { inventory.bots }
 
-    /// Short-lived banner for bots that just started or finished work.
-    @Published private(set) var activityBanner: [BotActivityEvent] = []
     private var bannerTask: Task<Void, Never>?
+    private var bannerPrompts: [ProfileScopedID: SidebarSessionStatus] = [:]
+    private var bannerAttention: [String: SidebarSessionStatus] = [:]
 
     private func announce(_ events: [BotActivityEvent]) {
-        activityBanner = events
-        NotificationCenter.default.post(name: .hermBotActivity, object: nil, userInfo: ["events": events])
+        let updatedBots = Set(events.map(\.botID))
+        let combined = events + activityPresentation.banner.filter { !updatedBots.contains($0.botID) }
+        activityPresentation.banner =
+            combined.filter { $0.status.requiresInput } + combined.filter { !$0.status.requiresInput }
         bannerTask?.cancel()
         bannerTask = Task {
             try? await Task.sleep(for: .seconds(3))
-            if !Task.isCancelled { activityBanner = [] }
+            if !Task.isCancelled { activityPresentation.banner = [] }
         }
     }
 
@@ -1043,7 +1045,7 @@ final class BotModeModel: ObservableObject {
             avatarImages = [:]
             routines = []
             isImageGenerationAvailable = false
-            activityBanner = []
+            activityPresentation.banner = []
             bannerTask?.cancel()
         } else {
             let avatarIDs = Set(refreshed.bots.filter(\.hasAvatar).map(\.id))
@@ -1057,7 +1059,11 @@ final class BotModeModel: ObservableObject {
         if inventory != refreshed {
             let events = BotActivityEvent.events(from: inventory.bots, to: refreshed.bots, excluding: selectedProfileID)
             inventory = refreshed
-            if !events.isEmpty { announce(events) }
+            if !events.isEmpty {
+                NotificationCenter.default.post(name: .hermBotActivity, object: nil, userInfo: ["events": events])
+                let visibleEvents = events.filter { bannerAttention[$0.botID] == nil }
+                if !visibleEvents.isEmpty { announce(visibleEvents) }
+            }
         } else {
             // A status-only poll or an aged-out heartbeat still changes the board.
             resolveActivity()
@@ -1071,7 +1077,11 @@ final class BotModeModel: ObservableObject {
 
     /// Session events (turn started, finished, waiting on you) land here the
     /// moment Herm sees them, ahead of the next roster poll.
-    func updateActivitySignals(_ signals: BotActivitySignals, railSessions: [BotSessionSignal]? = nil) {
+    func updateActivitySignals(
+        _ signals: BotActivitySignals, railSessions: [BotSessionSignal]? = nil,
+        prompts: [ProfileScopedID: SidebarSessionStatus] = [:]
+    ) {
+        bannerPrompts = prompts
         railActivitySignals = BotActivitySignals(
             sessions: railSessions ?? signals.sessions, attention: signals.attention,
             scopeProfileID: signals.scopeProfileID)
@@ -1101,8 +1111,26 @@ final class BotModeModel: ObservableObject {
     }
 
     private func publishActivity() {
-        activityPresentation.update(activityProjection.board)
+        let board = activityProjection.board
+        activityPresentation.update(board)
+        updateBannerAttention(board: board)
         railActivityChanges.send()
+    }
+
+    private func updateBannerAttention(board: BotActivityBoard) {
+        let next = BotActivityEvent.attentionStatuses(board: board, prompts: bannerPrompts)
+        guard next != bannerAttention else { return }
+        let previous = bannerAttention
+        bannerAttention = next
+        let current = activityPresentation.banner.filter { !$0.status.requiresInput || next[$0.botID] == $0.status }
+        if current != activityPresentation.banner { activityPresentation.banner = current }
+        let events = board.order.compactMap { id -> BotActivityEvent? in
+            guard let status = next[id], previous[id] != status, let bot = botsByID[id] else { return nil }
+            // The last poll can still report waiting after a specific prompt has cleared.
+            if status == .needsInput, previous[id] != nil { return nil }
+            return BotActivityEvent(botID: id, name: bot.name, status: status)
+        }
+        if !events.isEmpty { announce(events) }
     }
 
     private func finishProfileResolution() {

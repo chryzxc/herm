@@ -86,6 +86,7 @@ struct BotChatsPage: View, Equatable {
     @State private var faceGenerationResult: String?
     @State private var isGatewayConnected = true
     @State private var hoveredBotID: String?
+    @FocusState private var focusedBotID: String?
     @State private var renameRequest: String?
     @State private var roomInventoryRevision = 0
 
@@ -525,6 +526,8 @@ struct BotChatsPage: View, Equatable {
             .dockTapAction { open(bot) }
             .sessionPaneDraggable(SessionPaneDrag(bot: bot, gatewayID: gatewayID))
             .focusable()
+            .focusEffectDisabled()
+            .focused($focusedBotID, equals: bot.id)
             .onKeyPress(.return) {
                 open(bot)
                 return .handled
@@ -543,7 +546,8 @@ struct BotChatsPage: View, Equatable {
             RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
                 .fill(
                     isSelected
-                        ? style.selectedFill : hoveredBotID == bot.id ? style.selectedFill.opacity(0.4) : .clear)
+                        ? style.selectedFill
+                        : hoveredBotID == bot.id || focusedBotID == bot.id ? style.selectedFill.opacity(0.4) : .clear)
         )
         .onHover { hoveredBotID = $0 ? bot.id : (hoveredBotID == bot.id ? nil : hoveredBotID) }
         .dockContextMenu { menu.actions }
@@ -632,6 +636,18 @@ struct BotChatSidebarRowLabel: View {
     let style: DockThemePalette
     var showsUnread = false
     var source: GatewayBotListSource?
+    @State private var prompt: SidebarSessionStatus?
+
+    private var promptChanges: AnyPublisher<SidebarSessionStatus?, Never> {
+        guard let runtime = source?.runtime, let chat = bot.chat else {
+            return Just(nil).eraseToAnyPublisher()
+        }
+        let key = ProfileScopedID(profileID: chat.profileID, resourceID: chat.sessionID)
+        return runtime.$sessionAttention
+            .map { [weak runtime] in runtime?.sidebarPrompts($0)[key] }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -672,11 +688,12 @@ struct BotChatSidebarRowLabel: View {
                             .dockPill(compact: true)
                     }
                     Spacer(minLength: 4)
-                    if let chat = bot.chat, let source, source.profileClient != nil,
-                        let status = source.bots.canonicalChatActivity.status(for: chat)
-                    {
-                        DockActivityIndicator(state: status == .running ? .running : .done)
-                            .accessibilityLabel(status == .running ? "Main chat running" : "Main chat finished")
+                    if let chat = bot.chat, let source, source.profileClient != nil {
+                        if let prompt, let state = prompt.activityState {
+                            DockActivityIndicator(state: state).accessibilityLabel(prompt.label)
+                        } else if source.bots.canonicalChatActivity.status(for: chat) == .running {
+                            DockActivityIndicator(state: .running).accessibilityLabel("Main chat running")
+                        }
                     }
                     if let date = bot.chat?.lastActive {
                         Text(SidebarSessionTime.short(date))
@@ -695,6 +712,7 @@ struct BotChatSidebarRowLabel: View {
         .dockPadding(.trailing, DockSidebarListMetrics.rowTrailing)
         .dockPadding(.vertical, DockSidebarListMetrics.rowVertical)
         .contentShape(Rectangle())
+        .onReceive(promptChanges) { prompt = $0 }
     }
 }
 

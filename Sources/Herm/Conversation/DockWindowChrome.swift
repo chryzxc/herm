@@ -36,28 +36,36 @@ extension View {
     }
 }
 
-/// The 3-second "bot is running / finished" pill stack in the session navigation.
+/// The short-lived activity pills in the session navigation.
 struct BotActivityBanner: View {
-    let events: [BotActivityEvent]
+    @ObservedObject var roster: BotModeModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let events = roster.activityPresentation.banner
         VStack(alignment: .leading, spacing: 4) {
             ForEach(events) { event in
-                HStack(spacing: 6) {
-                    DockActivityIndicator(state: event.finished ? .done : .running)
-                    Text(event.text)
-                        .dockFont(.metadata, weight: .medium)
-                        .foregroundStyle(Color.dockPrimaryText)
-                        .lineLimit(1)
+                if let bot = roster.botsByID[event.botID], !bot.isHidden, let state = event.status.activityState {
+                    HStack(spacing: 6) {
+                        BotAvatarView(bot: bot, imageData: roster.avatarImages[bot.id], size: 18, animated: false)
+                        Text(event.name).lineLimit(1)
+                        DockActivityIndicator(state: state)
+                        Text(event.statusText)
+                            .lineLimit(2)
+                            .layoutPriority(1)
+                    }
+                    .foregroundStyle(Color.dockPrimaryText)
+                    .dockPill(tint: .dockOpaqueCanvas, solid: true, outline: .dockBorderLight)
+                    .shadow(
+                        color: .black.opacity(DockThemeStyle.current.material == .glass ? 0 : 0.12), radius: 6, y: 2
+                    )
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(event.text)
+                    .transition(DockMotion.reveal(from: .top, reduceMotion: reduceMotion))
                 }
-                .dockPadding(.horizontal, 10)
-                .dockPadding(.vertical, 6)
-                .dockFloatingSurface(Capsule(), tint: .dockSurface2, stroke: .dockBorderLight)
-                .shadow(color: .black.opacity(DockThemeStyle.current.material == .glass ? 0 : 0.12), radius: 6, y: 2)
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(events.map(\.text).joined(separator: ", "))
+        .animation(DockMotion.animation(reduceMotion: reduceMotion), value: events)
     }
 }
 

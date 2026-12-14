@@ -38,6 +38,7 @@ struct ChatComposerView: View {
     @State private var showingSavedPrompts = false
     @State private var showingConversationContext = false
     @State private var lostTurnConfirmation: LostTurnConfirmation?
+    @State private var refreshingConversation: SessionComposerDraft.Key?
     @State private var historyMonitor: Any?
     @State private var showingAttachmentPopover = false
     @State private var showingFilePicker = false
@@ -264,7 +265,7 @@ struct ChatComposerView: View {
         let isResponding =
             isStopping
             || (!isPaused && (model.status == .working || model.isSending))
-        let canRefresh =
+        let canResumeLostTurn =
             model.sessionID != nil && !model.isRestoringSession && !isStopping
             && !model.isResolvingLostTurn
         // Mid-turn input redirects the turn, or queues when it can't (attachments, approvals).
@@ -340,7 +341,8 @@ struct ChatComposerView: View {
 
                 if let queue = model.conversationQueue, let turn = queue.lostTurn {
                     pausedChatRow(
-                        turn, queuedCount: queue.queuedCount, canRecover: canRefresh && model.sessionActionsReady)
+                        turn, queuedCount: queue.queuedCount, canRecover: canResumeLostTurn && model.sessionActionsReady
+                    )
                 }
 
                 if let quote = model.replyQuote {
@@ -635,7 +637,10 @@ struct ChatComposerView: View {
                                             color: dictation.isRecording
                                                 ? Color.dockDestructive : Color.dockSecondaryText
                                         )
-                                        .frame(width: 28, height: 28)
+                                        .frame(
+                                            width: DockControlMetrics.compactHeight,
+                                            height: DockControlMetrics.compactHeight
+                                        )
                                         .background(
                                             RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
                                                 .dockControlFace(
@@ -644,7 +649,9 @@ struct ChatComposerView: View {
                                                         : DockSkinPresentation.current.composerControlFill,
                                                     outlined: !dictation.isRecording)
                                         )
-                                        .frame(width: 32, height: 32)
+                                        .frame(
+                                            width: ComposerControlLabel.hitSize, height: ComposerControlLabel.hitSize
+                                        )
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.dockHover)
@@ -654,18 +661,7 @@ struct ChatComposerView: View {
                                     .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate")
                                 }
 
-                                if model.sessionID != nil {
-                                    Button {
-                                        Task { await model.refreshCurrentSession() }
-                                    } label: {
-                                        DockIcon(.arrowClockwise, size: 14)
-                                            .frame(width: 28, height: 28)
-                                    }
-                                    .buttonStyle(.dockHover)
-                                    .disabled(!canRefresh)
-                                    .help("Refresh conversation from Hermes")
-                                    .accessibilityLabel("Refresh conversation")
-                                }
+                                conversationRefreshButton
 
                                 if showsInterruptControl {
                                     Button(action: { onStop() }) {
@@ -748,6 +744,7 @@ struct ChatComposerView: View {
                                 )
                             }
                         }
+                        .composerToolbarInsets()
                     }
 
                     // Voice Recording & Steering Status Messages
@@ -837,6 +834,28 @@ struct ChatComposerView: View {
         }
         .dockPadding(.horizontal, 12)
         .dockPadding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private var conversationRefreshButton: some View {
+        let owner = model.composerDraftKey
+        let isRefreshing = refreshingConversation == owner
+        if model.shouldOfferConversationRefresh || isRefreshing {
+            Button {
+                refreshingConversation = owner
+                Task {
+                    defer { if refreshingConversation == owner { refreshingConversation = nil } }
+                    guard model.composerDraftKey == owner, model.shouldOfferConversationRefresh else { return }
+                    await model.refreshCurrentSession()
+                }
+            } label: {
+                ComposerControlLabel(icon: .arrowClockwise, isBusy: isRefreshing)
+            }
+            .buttonStyle(.dockHover)
+            .disabled(isRefreshing)
+            .help(isRefreshing ? "Refreshing conversation…" : "Reload this conversation from Hermes")
+            .accessibilityLabel(isRefreshing ? "Refreshing conversation" : "Refresh conversation")
+        }
     }
 
     private func resumeChatConfirmation(_ confirmation: LostTurnConfirmation) -> some View {

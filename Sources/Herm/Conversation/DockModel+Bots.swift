@@ -53,6 +53,6 @@ extension DockModel {
         }
         botMode.updateActivitySignals(
             BotActivitySignals(sessions: rows, attention: attention, scopeProfileID: profileScopeID),
-            railSessions: railRows)
+            railSessions: railRows, prompts: sidebarPrompts(sessionAttention))
     }
 }

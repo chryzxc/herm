@@ -2,9 +2,16 @@ import Combine
 import Foundation
 
 extension DockModel {
+    var shouldOfferConversationRefresh: Bool {
+        sessionID != nil && !isRestoringSession && interruptState != .requesting && !isResolvingLostTurn
+            && conversationQueue?.lostTurn == nil
+            && (sessionTranscriptLoadState.failureMessage != nil || conversationReplayNeedsRefresh)
+    }
+
     func makeComposerPresentationChanges() -> AnyPublisher<Void, Never> {
         Publishers.MergeMany(
             Self.change($sessionID), Self.change($sessionStorageID), Self.change($sessionTranscriptLoadState),
+            conversationReplayChanges.eraseToAnyPublisher(),
             Self.change($sessionTranscriptPreview), Self.change($valuePrompt),
             Self.change($isRestoringSession), Self.change($status), Self.change($isSending),
             Self.change($interruptState),

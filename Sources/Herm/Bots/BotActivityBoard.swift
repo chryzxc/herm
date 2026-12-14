@@ -260,6 +260,7 @@ final class CanonicalBotChatActivity {
 @MainActor @Observable
 final class BotActivityPresentation {
     private(set) var board = BotActivityBoard()
+    var banner: [BotActivityEvent] = []
     @ObservationIgnored private let updates = PassthroughSubject<BotActivityBoard, Never>()
 
     var changes: AnyPublisher<BotActivityBoard, Never> { updates.prepend(board).eraseToAnyPublisher() }

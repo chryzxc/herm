@@ -104,6 +104,7 @@ struct EdgeNotchTask: Identifiable, Equatable {
     var isBotStatusOnly = false
     var dispatchOriginSessionID: String? = nil
     var dispatchStep: String? = nil
+    var isBotMainChat = false
 
     var botProfileID: String? { session?.profileID ?? profileID ?? attentionRequest?.profileID }
 
@@ -138,6 +139,28 @@ struct EdgeNotchTask: Identifiable, Equatable {
 
     func avatar(in bots: [BotSummary], images: [String: Data]) -> BotAvatarSource? {
         bot(in: bots).map { BotAvatarSource(bot: $0, imageData: gatewayID == nil ? images[$0.id] : gatewayBotImage) }
+    }
+
+    func previewTitle(in bots: [BotSummary]) -> String {
+        guard session != nil || isCurrent else { return title }
+        let bot = bot(in: bots)
+        let sessionID = session?.id ?? id
+        let mainChat = bot?.chat
+        if isBotMainChat || session?.hasBotChatRoot == true
+            || sessionID == BotService.canonicalBotChatTitle || session?.title == BotService.canonicalBotChatTitle
+            || (mainChat?.sessionID == sessionID && mainChat?.profileID == (botProfileID ?? "default"))
+        {
+            return bot?.name ?? "Main chat"
+        }
+        return Self.sessionTitle(title, sessionID: sessionID) ?? "Untitled chat"
+    }
+
+    static func sessionTitle(_ title: String, sessionID: String) -> String? {
+        let label = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty, label != sessionID,
+            !(label.count == 8 && label.allSatisfy(\.isHexDigit) && sessionID.hasPrefix(label))
+        else { return nil }
+        return label
     }
 
     var resolvedAttentionState: DockActivityState {
@@ -661,7 +684,7 @@ struct EdgeTaskPreview: View {
                             .buttonStyle(.dockCompact)
                             .dockFont(.metadata, weight: .medium)
                             .disabled(!task.isStatusCurrent)
-                            .accessibilityLabel("Retry answer to \(task.title)")
+                            .accessibilityLabel("Retry answer to \(task.previewTitle(in: bots))")
                     }
                     if case .uncertain = submission,
                         let request = task.attentionRequest, let runtime = taskRuntime(task)
@@ -670,7 +693,8 @@ struct EdgeTaskPreview: View {
                             .buttonStyle(.dockCompact)
                             .dockFont(.metadata, weight: .medium)
                             .disabled(!task.isStatusCurrent)
-                            .accessibilityLabel("Check whether request for \(task.title) is still pending")
+                            .accessibilityLabel(
+                                "Check whether request for \(task.previewTitle(in: bots)) is still pending")
                     }
                 }
             }
@@ -722,7 +746,7 @@ struct EdgeTaskPreview: View {
         .accessibilityHidden(!visible)
         .disabled(quickState?.quickSending == true)
         .dockHoverTip(isReplying ? "Close reply" : "Reply in the notch", edge: .trailing, gap: 30)
-        .accessibilityLabel(isReplying ? "Close reply" : "Reply to \(task.title)")
+        .accessibilityLabel(isReplying ? "Close reply" : "Reply to \(task.previewTitle(in: bots))")
     }
 
     /// Row avatars (and the status mark standing in for one) share this column.
@@ -762,7 +786,7 @@ struct EdgeTaskPreview: View {
         )
         .accessibilityLabel(
             [
-                task.title, task.gatewayName.map { "Gateway: \($0)" },
+                task.previewTitle(in: bots), task.gatewayName.map { "Gateway: \($0)" },
                 task.isCurrent ? "current session" : nil, task.displayStatus, task.detail,
             ]
             .compactMap { $0 }.joined(separator: ". ")
@@ -813,7 +837,7 @@ struct EdgeTaskPreview: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(task.title)
+                    Text(task.previewTitle(in: bots))
                         .dockFont(.body, weight: .semibold)
                         .lineLimit(1)
                     if let gateway = task.gatewayName {

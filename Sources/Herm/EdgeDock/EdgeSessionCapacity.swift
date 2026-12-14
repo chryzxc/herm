@@ -151,12 +151,19 @@ struct EdgeSessionCapacity: View {
         do {
             if stop {
                 try await service.stopSession(destination)
-            } else if let option {
-                try await service.setSessionModel(destination, option: option)
+            } else if let option,
+                let warning = try await service.setSessionModel(
+                    destination, option: option, confirmContextSwitch: DockActionErrorCenter.confirmModelSwitch)
+            {
+                DockActionErrorCenter.shared.report(
+                    "Model switched with a large context", message: warning, isWarning: true)
             }
             let updated = try await service.sessionCapacity(destination)
             snapshot = updated
             loaded(updated)
+        } catch is CancellationError {
+            pending = false
+            return
         } catch { self.error = HermesDiagnosticsService.safeSummary(error.localizedDescription) }
         pending = false
     }

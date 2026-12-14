@@ -550,7 +550,6 @@ enum ChatQuotaSettingsKey {
 /// Opens provider quota from the composer. Shows the selected provider's limiting
 /// window when available.
 struct ChatQuotaChip: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var control: ControlCenterModel
     let openQuota: () -> Void
     /// Hermes provider of the selected model (e.g. `openai-codex`); its quota is shown when known.
@@ -571,35 +570,26 @@ struct ChatQuotaChip: View {
             Button {
                 showingDetail.toggle()
             } label: {
-                HStack(spacing: 4) {
+                Group {
                     if let reading {
-                        ProviderMarkBadge(
-                            mark: ProviderMark(
-                                providerID: reading.snapshot.provider,
-                                displayName: reading.snapshot.displayName), size: 14)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("\(Int(reading.remaining.rounded()))%")
-                                .dockFont(.metadata, weight: .medium, design: .monospaced)
-                                .foregroundStyle(QuotaWorkspaceView.color(for: reading.window.threshold))
-                                .contentTransition(.numericText(value: reading.remaining.rounded()))
-                                .animation(
-                                    reduceMotion ? nil : .snappy(duration: 0.3), value: Int(reading.remaining.rounded())
-                                )
-                            Text(reading.window.label)
-                                .dockFont(.compactStatus)
-                                .foregroundStyle(Color.dockMetadataText)
-                                .lineLimit(1)
-                                .frame(maxWidth: 68, alignment: .leading)
+                        let lineWidth: CGFloat = 2
+                        let diameter = DockControlMetrics.compactHeight - lineWidth
+                        QuotaRingArc(
+                            arc: .init(
+                                label: reading.window.label, remaining: reading.remaining,
+                                threshold: ProviderQuotaWindow.threshold(forRemaining: reading.remaining)),
+                            lineWidth: lineWidth
+                        )
+                        .frame(width: diameter, height: diameter)
+                        .overlay {
+                            ProviderMarkBadge(
+                                mark: QuotaWorkspaceView.mark(for: reading.snapshot), size: 20, tile: false)
                         }
                     } else {
                         DockIcon(.gauge, size: 14, color: .dockSecondaryText)
-                        Text("—")
-                            .dockFont(.metadata, weight: .medium, design: .monospaced)
-                            .foregroundStyle(Color.dockMetadataText)
                     }
                 }
-                .fixedSize()
-                .frame(minWidth: 48, minHeight: 28)
+                .frame(width: ComposerControlLabel.hitSize, height: ComposerControlLabel.hitSize)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.dockHover)
@@ -611,7 +601,7 @@ struct ChatQuotaChip: View {
                 reading.map {
                     "\($0.snapshot.displayName), \($0.window.label), \(Int($0.remaining.rounded())) percent remaining"
                 }
-                    ?? "Provider quota"
+                    ?? (selectedProvider == nil ? "Provider quota" : "Quota unavailable for the selected provider")
             )
             .dockPopover(isPresented: $showingDetail, arrowEdge: .top) {
                 EdgeQuotaPreview(control: control) {

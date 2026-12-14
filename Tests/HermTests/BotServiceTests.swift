@@ -605,13 +605,48 @@ struct BotServiceTests {
         let activity = model.activityPresentation.changes.sink { statuses.append($0.status(of: "research")) }
         client.result["sessions"] = [["session_key": "background", "status": "waiting"]]
         await model.refreshNow()
+        #expect(model.activityPresentation.banner.map(\.status) == [.needsInput])
         client.result["sessions"] = [] as [[String: String]]
         await model.refreshNow()
+        #expect(model.activityPresentation.banner.isEmpty)
 
         #expect(statuses == [.working, .blocked, .idle])
         #expect(model.rosterRevision == initialRevision)
         #expect(workspaceUpdates == 0)
         withExtendedLifetime((workspace, activity)) {}
+    }
+
+    @Test func bannerReusesScopedPromptStatusAndClearsAnsweredRequests() async {
+        let client = BotFixtureClient(result: [
+            "profiles": [["name": "research"], ["name": "coding"]],
+            "sessions": [["session_key": "question", "status": "waiting"]],
+        ])
+        let model = BotModeModel()
+        model.bind(to: client, capabilityAvailable: true)
+        await model.refreshNow()
+
+        let question = ProfileScopedID(profileID: "research", resourceID: "question")
+        let approval = ProfileScopedID(profileID: "research", resourceID: "review")
+        let peer = ProfileScopedID(profileID: "coding", resourceID: "question")
+        let unknown = ProfileScopedID(profileID: "missing", resourceID: "question")
+        let prompts: [ProfileScopedID: SidebarSessionStatus] = [
+            question: .needsClarification, approval: .needsApproval, peer: .needsClarification, unknown: .needsApproval,
+        ]
+        let signals = BotActivitySignals(sessions: [.init(id: "question", profileID: "research")])
+        model.updateActivitySignals(signals, prompts: prompts)
+        let events = model.activityPresentation.banner
+        #expect(events.count == 2)
+        #expect(events.first { $0.botID == "research" }?.status.activityState == .approval)
+        #expect(events.first { $0.botID == "coding" }?.status.activityState == .clarification)
+        model.updateActivitySignals(signals, prompts: prompts)
+        #expect(model.activityPresentation.banner == events)
+
+        model.updateActivitySignals(signals, prompts: [question: .needsClarification])
+        #expect(model.activityPresentation.banner.map(\.botID) == ["research"])
+        #expect(model.activityPresentation.banner.map(\.status) == [.needsClarification])
+        model.updateActivitySignals(signals)
+        #expect(model.activity.status(of: "research") == .blocked)
+        #expect(model.activityPresentation.banner.isEmpty)
     }
 
     @Test func createParsesHermesCreateResultWithoutTitleParam() async throws {

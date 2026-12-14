@@ -283,15 +283,24 @@ struct BotRuntimeConfig: Equatable, Sendable {
     var compressionThreshold: Int?
 }
 
-/// A bot starting or finishing work, detected by diffing two roster reads.
+/// A short-lived notice about a Bot's work or a request for input.
 struct BotActivityEvent: Identifiable, Equatable, Sendable {
     let botID: String
     let name: String
-    let finished: Bool
-    /// The bot's `lastActive` epoch, so every observer derives the same notice id.
-    let stamp: String
-    var id: String { "\(botID)/\(finished)" }
-    var text: String { finished ? "\(name) finished" : "\(name) is running" }
+    let status: SidebarSessionStatus
+    /// The bot's `lastActive` epoch for roster notices shared with the notch.
+    var stamp = ""
+    var id: String { "\(botID)/\(status)" }
+    var statusText: String {
+        switch status {
+        case .working: "is running"
+        case .unreadComplete: "finished"
+        case .needsInput: "is waiting for your input"
+        case .blocked: "is blocked"
+        default: status.label.lowercased()
+        }
+    }
+    var text: String { "\(name) \(statusText)" }
 
     /// ponytail: "working" is the roster's own 90s/live heuristic, so a finish
     /// surfaces up to ~90s after the last write; Hermes has no bot push event.
@@ -301,13 +310,32 @@ struct BotActivityEvent: Identifiable, Equatable, Sendable {
         let before = Dictionary(
             old.map { ($0.id, $0.isWorkingNow || $0.isRecentlyActive) }, uniquingKeysWith: { _, n in n })
         return new.compactMap { bot in
-            guard bot.id != profileID, let was = before[bot.id] else { return nil }
+            guard !bot.isHidden, bot.id != profileID, let was = before[bot.id] else { return nil }
             let now = bot.isWorkingNow || bot.isRecentlyActive
             guard now != was else { return nil }
             return BotActivityEvent(
-                botID: bot.id, name: bot.name, finished: !now,
+                botID: bot.id, name: bot.name, status: now ? .working : .unreadComplete,
                 stamp: String(Int(bot.lastActive?.timeIntervalSince1970 ?? 0)))
         }
+    }
+
+    static func attentionStatuses(
+        board: BotActivityBoard, prompts: [ProfileScopedID: SidebarSessionStatus]
+    ) -> [String: SidebarSessionStatus] {
+        var statuses: [String: SidebarSessionStatus] = [:]
+        for id in board.blocked { statuses[id] = .needsInput }
+        guard !prompts.isEmpty else { return statuses }
+        let visible = Set(board.order)
+        for (session, status) in prompts {
+            guard let botID = session.profileID, visible.contains(botID), status.requiresInput else { continue }
+            let previous = statuses[botID]
+            if previous == nil || previous == .needsInput || status == .needsApproval
+                || (previous == .blocked && status == .needsClarification)
+            {
+                statuses[botID] = status
+            }
+        }
+        return statuses
     }
 }
 

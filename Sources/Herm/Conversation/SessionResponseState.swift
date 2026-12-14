@@ -26,6 +26,10 @@ struct SessionPendingSend {
     var queuedTurnStartedAt: Date? = nil
 
     var isQueuedAtGateway: Bool { phase == .acknowledged && acceptedStatus == "queued" }
+    var cancellableAdmissionID: String? {
+        guard isQueuedAtGateway, let admissionID, !admissionID.isEmpty else { return nil }
+        return admissionID
+    }
 
     mutating func markQueuedTurnStarted(at date: Date) {
         acceptedStatus = "started"
@@ -94,6 +98,53 @@ struct SessionPendingSendReconciliation {
 }
 
 extension DockModel {
+    func deleteQueuedMessage(_ messageID: UUID, owner: SessionComposerDraft.Key, generation: Int) async {
+        guard composerDraftKey == owner, sessionResumeGeneration == generation, sessionActionsReady,
+            !isRestoringSession, let sessionID,
+            let pending = pendingSessionSends.first(where: { $0.owner == owner && $0.message.id == messageID }),
+            let admissionID = pending.cancellableAdmissionID
+        else { return }
+        do {
+            let result = try await HermesControlRPC(client: sessionRPCClient).cancelQueuedPrompt(
+                sessionID: sessionID, admissionID: admissionID, profileID: sessionProfileID ?? profileScopeID
+            ) {
+                self.sessionResumeGeneration == generation && self.composerDraftKey == owner
+                    && self.pendingSessionSends.contains {
+                        $0.id == pending.id && $0.cancellableAdmissionID == admissionID
+                    }
+            }
+            switch result {
+            case .cancelled:
+                removeCancelledSend(admissionID: admissionID, owner: owner)
+            case .alreadyStarted:
+                if let index = pendingSessionSends.firstIndex(where: { $0.id == pending.id && $0.isQueuedAtGateway }) {
+                    pendingSessionSends[index].markQueuedTurnStarted(at: .now)
+                }
+                actionErrors.report("Could not delete queued message", message: "Hermes already started this message.")
+            }
+        } catch {
+            actionErrors.report("Could not delete queued message", error: error)
+        }
+    }
+
+    func removeCancelledSend(admissionID: String, owner: SessionComposerDraft.Key) {
+        guard
+            let index = pendingSessionSends.firstIndex(where: {
+                $0.owner == owner && $0.cancellableAdmissionID == admissionID
+            })
+        else { return }
+        let pending = pendingSessionSends.remove(at: index)
+        let messageID = pending.message.id
+        if composerDraftKey == owner, messages.contains(where: { $0.id == messageID }) {
+            messages.removeAll { $0.id == messageID }
+        }
+        if let storageID = owner.sessionID {
+            let key = ProfileScopedID(profileID: owner.profileID, resourceID: storageID)
+            unconfirmedUserMessagesBySessionID[key]?.removeAll { $0.id == messageID }
+            sessionTranscriptCache.remove(workspaceIdentity(profileID: owner.profileID, sessionID: storageID))
+        }
+    }
+
     func resolveLostTurn(_ turn: HermesLostTurn, owner: SessionComposerDraft.Key) async {
         guard !isResolvingLostTurn, sessionActionsReady, !isRestoringSession, let sessionID,
             composerDraftKey == owner, conversationQueue?.lostTurn == turn
@@ -209,8 +260,12 @@ extension DockModel {
 
     func recoverPendingSend(_ id: UUID) {
         guard let index = pendingSessionSends.firstIndex(where: { $0.id == id }) else { return }
+        let pending = pendingSessionSends[index]
         pendingSessionSends[index].phase = .notSent
-        restorePendingSendIfPossible(for: pendingSessionSends[index].owner)
+        if pending.owner == composerDraftKey, let row = messages.firstIndex(where: { $0.id == pending.message.id }) {
+            messages.remove(at: row)
+        }
+        restorePendingSendIfPossible(for: pending.owner)
     }
 
     func restorePendingSendIfPossible(for owner: SessionComposerDraft.Key) {
@@ -236,6 +291,11 @@ extension DockModel {
             guard pending.owner == owner, pending.phase != .notSent,
                 restrictedTo?.contains(pending.id) ?? true
             else { return false }
+            // Preparation has not sent a prompt that stored history can confirm.
+            if pending.phase == .preparing {
+                result.unmatchedSends.append(pending)
+                return false
+            }
             let parsedText =
                 pending.submittedText.flatMap { text in
                     Self.parseMessages([["role": "user", "content": text]]).messages.first?.text
@@ -262,6 +322,8 @@ extension DockModel {
         }
         for index in pendingSessionSends.indices
         where pendingSessionSends[index].owner == owner
+            && pendingSessionSends[index].phase != .preparing
+            && pendingSessionSends[index].phase != .notSent
             && (restrictedTo?.contains(pendingSessionSends[index].id) ?? true)
         {
             let pending = pendingSessionSends[index]

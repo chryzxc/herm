@@ -810,7 +810,12 @@ final class DockModel: ObservableObject {
     /// The latest ordered agent-state commit; tests await it before relaunching.
     var agentStateCommit: Task<Void, Never>?
     var sessionResumeGeneration = 0 {
-        didSet { if sessionResumeGeneration != oldValue { deferredBotArchiveRows.removeAll() } }
+        didSet {
+            if sessionResumeGeneration != oldValue {
+                deferredBotArchiveRows.removeAll()
+                conversationReplayNeedsRefresh = false
+            }
+        }
     }
     var deferredBotArchiveRows: [BotTranscriptProjection.ArchiveRow] = []
     var confirmedBotSelection:
@@ -828,6 +833,10 @@ final class DockModel: ObservableObject {
     let ownsSessionTranscriptCache: Bool
     @Published var sessionTranscriptPreview: SessionTranscriptPreview?
     @Published var sessionTranscriptLoadState: SessionTranscriptLoadState = .ready
+    var conversationReplayNeedsRefresh = false {
+        didSet { if oldValue != conversationReplayNeedsRefresh { conversationReplayChanges.send() } }
+    }
+    let conversationReplayChanges = PassthroughSubject<Void, Never>()
     var sessionActionsReady: Bool { sessionTranscriptLoadState.allowsActions }
     var displayedTranscriptMessages: [ChatMessage] { sessionTranscriptPreview?.messages ?? messages }
     var cachedTranscriptPresentationID: (profileID: String?, sessionID: String, value: String)?

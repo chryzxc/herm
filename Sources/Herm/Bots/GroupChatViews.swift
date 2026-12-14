@@ -27,8 +27,7 @@ struct GroupChatSidebarRow: View {
     private var activity: DockActivityState? {
         guard isConnected else { return nil }
         if !(store.approvals[room.id] ?? []).isEmpty { return .approval }
-        if isWorking { return .running }
-        return store.roomRunStatus[room.id] == false && store.completedRooms.contains(room.id) ? .done : nil
+        return isWorking ? .running : nil
     }
 
     var body: some View {
@@ -58,10 +57,7 @@ struct GroupChatSidebarRow: View {
                     }
                     if let activity {
                         DockActivityIndicator(state: activity)
-                            .accessibilityLabel(
-                                !(store.approvals[room.id] ?? []).isEmpty
-                                    ? "Approval required"
-                                    : isWorking ? "Running" : "Finished")
+                            .accessibilityLabel(activity == .approval ? "Approval required" : "Running")
                     }
                     if isHovered {
                         DockMenu {
@@ -1677,6 +1673,7 @@ struct GroupChatView: View {
                         attachmentChips
                     }
                     composerControls
+                        .composerToolbarInsets()
                 }
                 .composerCard(isFocused: isEditorFocused)
             }

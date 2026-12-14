@@ -104,17 +104,35 @@ struct ConversationMessageActionsTests {
         ]
         let model = DockModel(initialSessionID: "source-session", rpcClient: rpc)
 
+        @MainActor func expectRefresh(_ expected: Bool, at sourceLocation: SourceLocation = #_sourceLocation) {
+            let offersRefresh = model.shouldOfferConversationRefresh
+            #expect(offersRefresh == expected, sourceLocation: sourceLocation)
+        }
+
+        expectRefresh(false)
+        model.status = .working
+        expectRefresh(false)
+        model.receiveGatewayEvent("session.replay_gap", params: ["session_id": "other-session"])
+        expectRefresh(false)
+        model.receiveGatewayEvent("session.replay_gap", params: ["session_id": "source-session"])
+        expectRefresh(true)
         await model.refreshCurrentSession()
         try await waitUntil { model.status == .idle && model.messages.count == 1 }
+        expectRefresh(false)
         #expect(model.messages[0].text == "authoritative answer")
         #expect(rpc.requests.contains { $0.method == "session.resume" })
 
         rpc.resumeResponse = ["session_id": "source-session", "messages": "malformed"]
         await model.refreshCurrentSession()
         try await waitUntil { model.status == .offline }
+        expectRefresh(true)
         #expect(model.sessionID == "source-session")
         #expect(model.messages.count == 1)
         #expect(model.messages[0].text == "authoritative answer")
+
+        rpc.resumeResponse = ["session_id": "source-session", "messages": []]
+        await model.refreshCurrentSession()
+        expectRefresh(false)
     }
 
     @Test func branchPendingStateCoversResumeAndSuppressesDuplicateBranch() async throws {

@@ -44,13 +44,14 @@ struct ConversationMessageRowTests {
     @Test func deliveryPresentationParticipatesInRowEquality() {
         let message = ChatMessage(role: .user, text: "hello")
         func row(
-            _ status: MessageDeliveryStatus?, checking: Bool = false, note: String? = nil, available: Bool = false
+            _ status: MessageDeliveryStatus?, checking: Bool = false, note: String? = nil, available: Bool = false,
+            deleteQueued: (() -> Void)? = nil
         ) -> ConversationMessageRow {
             ConversationMessageRow(
                 message: message, isStreamingMessage: false, streamingText: nil, activeBotProfileID: nil,
                 botsByID: [:], avatarImages: [:], botRosterRevision: 0, onImagePreview: { _ in },
                 delivery: status, deliveryChecking: checking, deliveryCheckNote: note,
-                deliveryCheckAvailable: available)
+                deliveryCheckAvailable: available, onDeleteQueued: deleteQueued)
         }
         let base = row(nil)
         for status: MessageDeliveryStatus in [.sending, .accepted, .queued, .unconfirmed] {
@@ -59,6 +60,7 @@ struct ConversationMessageRowTests {
         #expect(row(.unconfirmed) != row(.unconfirmed, checking: true))
         #expect(row(.unconfirmed) != row(.unconfirmed, note: "Unavailable"))
         #expect(row(.unconfirmed) != row(.unconfirmed, available: true))
+        #expect(row(.queued) != row(.queued, deleteQueued: {}))
     }
 
     @Test func deliveryMetadataKeepsHeightAtNarrowWidth() {
@@ -69,7 +71,7 @@ struct ConversationMessageRowTests {
                 ConversationMessageRow(
                     message: message, isStreamingMessage: false, streamingText: nil, activeBotProfileID: nil,
                     botsByID: [:], avatarImages: [:], botRosterRevision: 0, onImagePreview: { _ in },
-                    delivery: status, deliveryCheckAvailable: true
+                    delivery: status, deliveryCheckAvailable: true, onDeleteQueued: status == .queued ? {} : nil
                 )
                 .frame(width: 420)
                 .environment(\.dockWorkspaceScale, CGFloat(DockWorkspaceScale.compactTextSize))
@@ -124,6 +126,7 @@ struct ConversationMessageRowTests {
                 "Refresh this response",
                 "Reply to this message",
                 "Pin message",
+                "Delete queued message",
             ])
     }
 

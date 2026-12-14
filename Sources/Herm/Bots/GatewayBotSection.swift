@@ -54,6 +54,7 @@ struct GatewayBotSection: View {
     @State private var roomRevision = 0
     @State private var renameRequest: String?
     @State private var hoveredBotID: String?
+    @FocusState private var focusedBotID: String?
     @Binding var isExpanded: Bool
 
     private var groups: GroupChatStore { bots.groupChats }
@@ -146,6 +147,8 @@ struct GatewayBotSection: View {
                 .dockTapAction { onOpen(bot) }
                 .sessionPaneDraggable(SessionPaneDrag(bot: bot, gatewayID: source.gatewayID))
                 .focusable()
+                .focusEffectDisabled()
+                .focused($focusedBotID, equals: bot.id)
                 .onKeyPress(.return) {
                     onOpen(bot)
                     return .handled
@@ -161,7 +164,7 @@ struct GatewayBotSection: View {
             }
             .background(
                 RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
-                    .fill(hoveredBotID == bot.id ? style.selectedFill.opacity(0.4) : .clear)
+                    .fill(hoveredBotID == bot.id || focusedBotID == bot.id ? style.selectedFill.opacity(0.4) : .clear)
             )
             .onHover { hoveredBotID = $0 ? bot.id : (hoveredBotID == bot.id ? nil : hoveredBotID) }
             .dockContextMenu { menu.actions }

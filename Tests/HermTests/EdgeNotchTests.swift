@@ -4,6 +4,29 @@ import Testing
 @testable import Herm
 
 struct EdgeNotchTests {
+    @Test func previewLabelsUseTheSessionTitleOrTheOwningMainChatBot() throws {
+        let bot = BotSummary(
+            id: "rook", name: "Rook", title: nil, description: nil, model: nil, isActive: false,
+            chat: BotChatReference(sessionID: "main-chat", profileID: "rook"),
+            avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
+        for (id, profile, title, hasBotChatRoot, expected) in [
+            ("ordinary-chat", "rook", "Review the release", false, "Review the release"),
+            ("main-chat", "rook", "Bot Chat", false, "Rook"),
+            ("main-chat", "rook", "main-chat", false, "Rook"),
+            ("main-chat", "other", "Other chat", false, "Other chat"),
+            ("compacted-chat", "rook", "Former title", true, "Rook"),
+            ("aabbccddeeff", "rook", "aabbccdd", false, "Untitled chat"),
+            ("local-fixture", "rook", "local-fixture", false, "Untitled chat"),
+        ] {
+            let session = HermesSession(
+                id: id, profileID: profile, title: title, preview: "", startedAt: nil, messageCount: 0, source: "gui",
+                isWorking: true, hasBotChatRoot: hasBotChatRoot)
+            let row = try #require(
+                EdgeNotchTask.build(current: nil, sessions: [session], currentSessionIDs: [], isOnline: true).first)
+            #expect(row.previewTitle(in: [bot]) == expected)
+        }
+    }
+
     @Test @MainActor func quotaGatewayOnlyAppliesToAnActiveAnnouncement() {
         let state = EdgeNotchState()
         state.announcedQuotaGatewayID = "peer"

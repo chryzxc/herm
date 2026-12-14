@@ -6,6 +6,7 @@ struct DockActionError: Identifiable, Equatable {
     let id = UUID()
     let title: String
     let message: String
+    var isWarning = false
 }
 
 /// Transient feedback for explicit actions; background projections keep their own stale states.
@@ -19,11 +20,24 @@ final class DockActionErrorCenter: ObservableObject {
         report(title, message: error.localizedDescription)
     }
 
-    func report(_ title: String, message: String) {
+    func report(_ title: String, message: String, isWarning: Bool = false) {
         let safeMessage = HermesDiagnosticsService.safeSummary(message)
         current = DockActionError(
             title: HermesDiagnosticsService.safeSummary(title),
-            message: safeMessage.isEmpty ? "The action could not be completed. Try again." : safeMessage)
+            message: safeMessage.isEmpty ? "The action could not be completed. Try again." : safeMessage,
+            isWarning: isWarning)
+    }
+
+    static func confirmModelSwitch(_ warning: String) async -> Bool {
+        guard let window = NSApp?.keyWindow ?? NSApp?.mainWindow, window.attachedSheet == nil
+        else { return false }
+        let alert = NSAlert()
+        alert.messageText = "Switch models with a large context?"
+        alert.informativeText = warning
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Switch Model")
+        let response = await alert.beginSheetModal(for: window)
+        return response == .alertSecondButtonReturn
     }
 
     func dismiss(_ id: UUID) {
@@ -36,8 +50,10 @@ struct DockActionErrorPopup: View {
     let dismiss: () -> Void
 
     var body: some View {
+        let tint: Color = error.isWarning ? .dockWarning : .dockDestructive
+        let dismissLabel = error.isWarning ? "Dismiss warning" : "Dismiss error"
         HStack(alignment: .top, spacing: 10) {
-            DockIcon(.warningCircle, size: 18, weight: .fill, color: .dockDestructive)
+            DockIcon(.warningCircle, size: 18, weight: .fill, color: tint)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(error.title).dockFont(.body, weight: .semibold)
@@ -52,15 +68,15 @@ struct DockActionErrorPopup: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.dockHover)
-            .help("Dismiss error")
-            .accessibilityLabel("Dismiss error")
+            .help(dismissLabel)
+            .accessibilityLabel(dismissLabel)
         }
         .dockPadding(16)
         .background {
             let shape = DockThemeShape(cornerRadius: DockLayout.paneRadius, role: .pane)
             shape.fill(Color.dockOpaqueCanvas)
-            shape.fill(Color.dockDestructive.opacity(0.18))
-            shape.stroke(Color.dockDestructive.opacity(0.6), lineWidth: 1)
+            shape.fill(tint.opacity(0.18))
+            shape.stroke(tint.opacity(0.6), lineWidth: 1)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dock.action-error")

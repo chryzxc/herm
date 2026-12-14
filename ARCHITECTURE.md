@@ -283,6 +283,9 @@ without interrupting Hermes or the shared connection.
   events. The workspace model owns automatic session-index refreshes.
   The workspace owns the gateway and handles reconnect replay. Conversation
   projections borrow the client and close only their own subscriptions.
+Sequenced background terminal frames advance the workspace and owning
+conversation's replay cursor. They carry no terminal text into the projections
+and skip global activity subscribers.
   Loaded split columns retain their conversation models across focus changes.
   The inspector follows the focused model while global feeds stay bound to the
   workspace.
