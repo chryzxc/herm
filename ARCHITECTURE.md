@@ -307,12 +307,19 @@ and skip global activity subscribers.
 
 `Features/Design` holds the native AppKit canvas and transient SwiftUI workspace.
 The inspector and expanded layer share a workspace bound to a specific DockModel,
-gateway workspace, profile and runtime session. `HermesDesignRPC` uses the session
-client to read and edit revisioned scenes. The bundled `herm` agent integration owns
-the sole document in its profile-scoped plugin data directory. A live tool receipt
-reveals the inspector. Session events invalidate the projection. Writes check the
-prior revision and reread the authoritative scene. Selected layer references and
-optional image attachments go through the owning chat’s unsent composer.
+gateway workspace, profile and runtime session. Herm owns each artwork file,
+keyed by a digest of the local profile and runtime session. No chat state is copied.
+The inspector and the app’s headless `--design` command use the same validator,
+file lock, revision check and atomic replacement. Design prompts and selection
+references include the scoped command for the local terminal tool. A successful
+terminal receipt for that chat reveals the inspector and refreshes its document.
+Manual changes and agent updates never require a plugin. The legacy importer
+only reads the prior database when the native artwork is missing.
+
+The optional `herm` integration still handles rules, guards and MCP Apps.
+For native local connections, Herm checks an existing Herm-managed Git copy
+and uses the local CLI to update older versions from the app bundle while
+preserving activation. The legacy gateway uses `plugins.manage`.
 
 ## Generative UI and artifacts
 

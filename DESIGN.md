@@ -3117,7 +3117,10 @@ The active tab is revealed on selection, workspace change, reorder, and resize;
 if even the icons cannot all fit, horizontal scrolling remains available. The
 content below the title row does not move.
 
-**Design** is an on-demand native tab for a local chat. Open it from the picker or
+**Design** is an on-demand native tab for a local chat. Its empty canvas and
+manual editing are available independently of plugin and terminal settings.
+Agent edits use Herm’s built-in command through the local terminal tool.
+Open it from the picker or
 on the first successful live design change in a turn. Replay and background chats
 must not steal focus. The inspector and its expanded page share selection, camera
 and text draft. Use the window's expanded page stack, with a sheet in narrow layouts.

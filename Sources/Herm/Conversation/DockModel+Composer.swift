@@ -286,7 +286,20 @@ extension DockModel {
                         origin: baselineOrigin, path: directory, attemptID: baselineAttempt)
                     guard canSubmit(to: promptSessionID) else { return }
                 }
-                let outgoingText = isVoiceTurn ? VoicePrompts.conversationPrompt(annotated) : annotated
+                var outgoingText = isVoiceTurn ? VoicePrompts.conversationPrompt(annotated) : annotated
+                if !isVoiceTurn, secondaryGatewaySettings == nil, sharesMacWorkspace {
+                    let localProfile = profile ?? "default"
+                    let file = DesignFile(profile: localProfile, session: promptSessionID)
+                    outgoingText = DesignCommand.prompt(
+                        outgoingText, file: file,
+                        selection: contexts.contains { $0.id.hasPrefix("design:") })
+                    if outgoingText != annotated, !FileManager.default.fileExists(atPath: file.url.path) {
+                        try await Task.detached(priority: .userInitiated) {
+                            try DesignLegacy.migrate(to: file, profile: localProfile, session: promptSessionID)
+                        }.value
+                        guard canSubmit(to: promptSessionID) else { return }
+                    }
+                }
                 guard !contexts.contains(where: BrowserPageContext.needsReattachment),
                     sharedBrowserTabs.allSatisfy({ $0.owner == browserOwner })
                 else { throw PromptAdmissionError.sharedBrowserUnavailable }

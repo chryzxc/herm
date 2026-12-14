@@ -1514,11 +1514,17 @@ Integrations loads each category on first use and keeps its inventory in memory 
 
 Plugins and hub-installed skills show **New version available** when Hermes reports one. Plugins read `update_available` from `plugins.manage`, and **Check for update** asks Hermes directly. Skills are checked once per profile with `hermes skills check`, and Installed Skills has a **Check for updates** button. Updating shows an indeterminate progress card because Hermes reports no step progress. Plugin updates that request new capabilities ask for consent first, and updates blocked by Hermes' security scan say so. Locally edited skills are never overwritten. Hermes has no update path for toolsets, connectors or MCP servers. Detail panes close with an icon-only X in the top-right corner.
 
-**Design.** In a connected local chat, open **+ → Design** or ask Herm to
-“use herm_design_read and herm_design_apply to build three editable poster ideas,
-one artboard at a time.” Enable the bundled **herm** integration in Hermes Agent
-if its tools are disabled. No Desktop extension is required. The first successful
-agent edit in a turn opens the tab. Each saved batch updates the canvas.
+**Design** is built into Herm and updates with the app. In a local chat,
+open **+ → Design** and choose **Add artboard**. No plugin setup is needed.
+To watch the agent work, ask “Design three editable posters in Herm Design,
+one artboard at a time.” Agent editing uses the local terminal tool to call
+Herm’s built-in Design command. Approve it if your terminal policy prompts.
+The first successful edit opens the tab and each saved batch updates the canvas.
+Manual editing works even when the terminal tool is unavailable.
+
+Herm keeps artwork in `~/Library/Application Support/Herm/Design` by local
+profile and chat. Opening a canvas from the earlier integration imports its
+latest artwork, leaving the original database intact. Undo history starts fresh.
 
 Expand Design for more space. Use **Add** to create an artboard, text, a rectangle
 or an ellipse. Select a layer and open the sliders to preview changes to its

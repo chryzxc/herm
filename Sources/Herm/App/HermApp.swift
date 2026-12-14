@@ -1,6 +1,16 @@
 import SwiftUI
 
 @main
+enum HermEntry {
+    @MainActor static func main() {
+        let arguments = CommandLine.arguments
+        if arguments.dropFirst().first == "--design" {
+            exit(DesignCommand.run(arguments))
+        }
+        HermApp.main()
+    }
+}
+
 struct HermApp: App {
     @NSApplicationDelegateAdaptor(HermDelegate.self) private var appDelegate
 

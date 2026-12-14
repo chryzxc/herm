@@ -467,7 +467,7 @@ enum SessionPreviewPresentation {
         guard var value else { return nil }
         // Older Herm builds appended instruction blocks to prompts; Hermes
         // previews are truncated, so the closing marker is often missing.
-        for marker in ["[Herm rendering context v1]", "<herm-simulator-preference>"] {
+        for marker in ["[Herm rendering context v1]", "<herm-simulator-preference>", "<herm-design>"] {
             if let context = value.range(of: marker) { value = String(value[..<context.lowerBound]) }
         }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)

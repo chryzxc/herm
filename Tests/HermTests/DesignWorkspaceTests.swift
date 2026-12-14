@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import SQLite3
 import SwiftUI
 import Testing
 
@@ -9,8 +10,9 @@ import Testing
 private final class DesignFixtureClient: HermesRPCClientProtocol {
     var onEvent: ((String, [String: Any]) -> Void)?
     var calls: [(String, [String: Any])] = []
-    var revision = 1
-    var fail = false
+    let file = DesignFile(
+        profile: "default", session: "chat", root: URL.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    deinit { try? FileManager.default.removeItem(at: file.root) }
     var nodes: [[String: Any]] = [
         [
             "id": "cover", "kind": "board", "width": 800, "height": 500, "x": -30, "y": 10, "text": "Cover",
@@ -29,14 +31,10 @@ private final class DesignFixtureClient: HermesRPCClientProtocol {
     func close() {}
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
         calls.append((method, params))
-        if fail { throw CocoaError(.fileReadUnknown) }
-        if method == "plugin.herm.design.apply" {
-            guard params["revision"] as? Int == revision else { return ["error": "conflict", "revision": revision] }
-            revision += 1
-            return ["schema": "herm.design.v1", "revision": revision]
-        }
-        if params["since"] as? Int == revision { return ["revision": revision] }
-        return ["revision": revision, "nodes": nodes]
+        throw CocoaError(.fileReadUnknown)
+    }
+    func seed() throws {
+        _ = try file.publish(JSONSerialization.data(withJSONObject: ["revision": 0, "changes": nodes]))
     }
 }
 
@@ -44,35 +42,31 @@ private final class DesignFixtureClient: HermesRPCClientProtocol {
 struct DesignWorkspaceTests {
     @Test func projectsOnlyValidatedArtboardsAndPreservesLastGoodRevision() async throws {
         let client = DesignFixtureClient()
+        try client.seed()
         let model = DockModel(initialSessionID: "design-chat", loadArchives: false, rpcClient: client)
         let owner = try #require(DesignOwner(model))
-        let state = DesignWorkspace(model: model, owner: owner)
+        let state = DesignWorkspace(model: model, owner: owner, file: client.file)
         await state.refresh()
         let scene = try #require(state.scene)
-        #expect(client.calls.first?.0 == "plugin.herm.design.read")
-        #expect(client.calls.first?.1["session_id"] as? String == owner.session)
-        #expect(client.calls.first?.1["profile"] as? String == owner.profile)
+        #expect(client.calls.isEmpty)
         #expect(scene.bounds == CGRect(x: -30, y: 10, width: 800, height: 500))
         #expect(DesignArtwork.hit(CGPoint(x: 45, y: 80), in: scene)?.id == "title")
         #expect(DesignArtwork.hit(CGPoint(x: 431, y: 141), in: scene)?.id == "cover")
         #expect(DesignArtwork.hit(CGPoint(x: 550, y: 255), in: scene)?.id == "sun")
-        client.revision += 1
-        client.nodes[1]["board"] = "missing"
+        let good = try Data(contentsOf: client.file.url)
+        try Data("invalid".utf8).write(to: client.file.url)
         await state.refresh()
-        #expect(state.stale != nil && !state.editable)
-        #expect(state.scene == scene)
-        client.nodes[1]["board"] = "cover"
+        #expect(state.stale != nil && !state.editable && state.scene == scene)
+        try good.write(to: client.file.url)
         await state.refresh()
-        #expect(state.scene?.revision == 2 && state.editable)
-        client.fail = true
-        await state.refresh()
-        #expect(state.stale != nil && state.scene?.revision == 2)
+        #expect(state.editable && state.scene == scene)
     }
 
     @Test func nativeHandoffIncludesBoardAndNeverFollowsAReusedModel() async throws {
         let client = DesignFixtureClient()
+        try client.seed()
         let model = DockModel(initialSessionID: "design-chat", loadArchives: false, rpcClient: client)
-        let workspace = DesignWorkspace(model: model, owner: try #require(DesignOwner(model)))
+        let workspace = DesignWorkspace(model: model, owner: try #require(DesignOwner(model)), file: client.file)
         await workspace.refresh()
         model.draft = "Existing draft"
         workspace.selection = "title"
@@ -91,47 +85,65 @@ struct DesignWorkspaceTests {
         workspace.handoff(withImage: false) { closed += 1 }
         #expect(closed == 1 && model.draft == "Unrelated")
         await workspace.refresh()
-        #expect(client.calls.count == 1)
+        #expect(client.calls.isEmpty)
     }
 
     @Test func layerPreviewAndHistoryRespectRevisions() async throws {
         let client = DesignFixtureClient()
-        let rpc = HermesDesignRPC(client: client, session: "one", profile: "default")
-        let result = try await rpc.read(since: nil)
-        let scene = try #require(result)
+        try client.seed()
+        let file = client.file
+        let scene = try file.read()
         let board = try #require(scene.boards.first)
         var draft = DesignDraft.new(.rect, on: board, revision: scene.revision)
         draft.node.radius = 20
         #expect(draft.preview(in: scene)?.board == board.id)
         #expect(scene.nodes.count == 3)
-        #expect(try await rpc.apply(.layer(draft.node), revision: 1))
-        let patch = try #require((client.calls.last?.1["changes"] as? [[String: Any]])?.first)
-        #expect(patch["fill"] as? String == draft.node.fill.hex)
-        #expect(patch["radius"] as? Int == 20 && patch["kind"] as? String == "rect")
-        let newer = try await rpc.read(since: 1)
+        let newer = try file.apply(.layer(draft.node), revision: 1)
+        #expect(newer.nodes.last == draft.node)
         #expect(draft.preview(in: newer) == nil)
         draft.node.width = -1
         #expect(draft.preview(in: scene) == nil)
-        #expect(try await rpc.apply(.history(.undo), revision: 2))
-        #expect(client.calls.last?.1["history"] as? String == "undo")
-        #expect(client.calls.last?.1["changes"] == nil)
+        let undone = try file.apply(.history(.undo), revision: 2)
+        #expect(undone.nodes == scene.nodes && undone.canRedo == true)
+        let redone = try file.apply(.history(.redo), revision: 3)
+        #expect(redone.nodes == newer.nodes && redone.canUndo == true)
+        let agent = try file.publish(Data(#"{"revision":4,"changes":[{"id":"title","text":"New"}]}"#.utf8))
+        #expect(agent.canUndo == false && agent.canRedo == false)
+        #expect(agent.node("title")?.text == "New")
     }
 
-    @Test func writesUseExactRevisionAndSession() async throws {
+    @Test func writesUseExactRevisionAndSession() throws {
         let client = DesignFixtureClient()
-        let rpc = HermesDesignRPC(client: client, session: "one", profile: "default")
-        #expect(try await rpc.apply(.move("sun", CGPoint(x: 24, y: 7)), revision: 1))
-        let call = try #require(client.calls.first)
-        #expect(call.0 == "plugin.herm.design.apply")
-        #expect(call.1["session_id"] as? String == "one")
-        #expect(call.1["revision"] as? Int == 1)
-        let patch = try #require((call.1["changes"] as? [[String: Any]])?.first)
-        #expect(patch["id"] as? String == "sun" && patch["x"] as? CGFloat == 24)
-        #expect(try await !rpc.apply(.text("title", "Stale"), revision: 1))
+        try client.seed()
+        let file = client.file
+        let other = DesignFile(profile: "other", session: "chat", root: file.root)
+        #expect(try other.read().nodes.isEmpty)
+        #expect(DesignFile(key: "../other") == nil)
+        #expect(try file.apply(.move("sun", CGPoint(x: 24, y: 7)), revision: 1).node("sun")?.x == 24)
+        #expect(throws: DesignFailure.conflict) { try file.apply(.text("title", "Stale"), revision: 1) }
+        #expect(throws: DesignFailure.invalid) { try file.apply(.remove("cover"), revision: 2) }
+        let invalid = Data(
+            #"{"revision":2,"changes":[{"id":"title","text":"Changed"},{"id":"sun","board":"missing"}]}"#.utf8)
+        #expect(throws: (any Error).self) { try file.publish(invalid) }
+        #expect(try file.read().node("title")?.text == "The long day")
+        #expect(try file.read().revision == 2)
+    }
+
+    @Test func commandIsScopedAndHiddenInTranscript() throws {
+        let file = DesignFile(profile: "default", session: "fixture", root: .temporaryDirectory)
+        let prompt = DesignCommand.prompt("Design a poster", file: file, selection: false)
+        #expect(prompt.contains("--design") && prompt.contains(file.key))
+        #expect(GenerativeUIIntegration.displayUserText(prompt) == "Design a poster")
+        #expect(DesignCommand.prompt("Hello", file: file, selection: false) == "Hello")
+        let output = "herm-design-saved \(file.key) 7"
+        let receipt = try JSONSerialization.data(withJSONObject: ["output": output, "exit_code": 0])
+        #expect(DesignCommand.committed(String(decoding: receipt, as: UTF8.self), key: file.key))
+        #expect(!DesignCommand.committed(output, key: "different"))
     }
 
     @Test func onlyFirstLiveCommitOpensTheOwningInspector() {
         let model = DockModel(initialSessionID: "design-chat", loadArchives: false, rpcClient: DesignFixtureClient())
+        let key = DesignFile(profile: "default", session: "design-chat").key
         var reveals = 0
         let observer = NotificationCenter.default.publisher(for: .hermRevealInspector).sink { note in
             if note.object as? SessionInspector.Section == .design,
@@ -142,9 +154,9 @@ struct DesignWorkspaceTests {
         }
         defer { observer.cancel() }
         func send(_ id: String, session: String = "design-chat", replay: Bool = false, valid: Bool = true) {
-            let result = valid ? #"{"schema":"herm.design.v1","revision":1}"# : #"{"revision":1}"#
+            let result = valid ? "herm-design-saved \(key) 1" : "other"
             model.handleEvent(
-                "tool.start", params: ["session_id": session, "payload": ["id": id, "name": "herm_design_apply"]])
+                "tool.start", params: ["session_id": session, "payload": ["id": id, "name": "terminal"]])
             model.handleEvent(
                 "tool.complete",
                 params: [
@@ -163,6 +175,45 @@ struct DesignWorkspaceTests {
         #expect(reveals == 1)
     }
 
+    @Test func migrateOnlyOnceAndPreserveLayerOrder() throws {
+        let client = DesignFixtureClient()
+        let file = client.file
+        let directory = file.root.appendingPathComponent("plugin-data/agent-plugin-herm-26bbd553")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        let source = directory.appendingPathComponent("design.sqlite")
+        try #require(sqlite3_open(source.path, &db) == SQLITE_OK)
+        let sql = ##"""
+            CREATE TABLE scenes (chat TEXT PRIMARY KEY, rev INTEGER, scene TEXT);
+            INSERT INTO scenes VALUES ('chat',8,'{"z":{"id":"z","kind":"board","x":0,"y":0,"width":600,"height":300,"text":"Title","fill":"#ffffff"},"a":{"id":"a","kind":"text","board":"z","x":5,"y":5,"text":"First","fill":"#222222"}}');
+            """##
+        try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+        try DesignLegacy.migrate(to: file, profile: "default", session: "other", home: file.root)
+        #expect(try file.read().nodes.isEmpty)
+        try DesignLegacy.migrate(to: file, profile: "default", session: "chat", home: file.root)
+        #expect(try file.read().nodes.map(\.id) == ["z", "a"])
+        _ = try file.apply(.text("a", "Updated"), revision: 8)
+        try DesignLegacy.migrate(to: file, profile: "default", session: "chat", home: file.root)
+        #expect(try file.read().node("a")?.text == "Updated")
+    }
+
+    @Test func independentWritersCheckRevisionUnderLock() async throws {
+        let client = DesignFixtureClient()
+        try client.seed()
+        let file = client.file
+        let successes = await withTaskGroup(of: Bool.self) { group in
+            for name in ["First", "Second"] {
+                group.addTask { (try? file.apply(.text("title", name), revision: 1)) != nil }
+            }
+            var count = 0
+            for await saved in group where saved { count += 1 }
+            return count
+        }
+        #expect(successes == 1)
+        #expect(try file.read().revision == 2)
+    }
+
     @Test func zoomKeepsTheSameArtworkUnderThePointer() {
         let camera = DesignCamera.fit(
             CGRect(x: -800, y: 240, width: 3200, height: 900), in: CGSize(width: 400, height: 600))
@@ -174,8 +225,9 @@ struct DesignWorkspaceTests {
 
     @Test func rendersNativeInspectorAtTwoWidths() async throws {
         let client = DesignFixtureClient()
+        try client.seed()
         let model = DockModel(initialSessionID: "design-render", loadArchives: false, rpcClient: client)
-        let workspace = DesignWorkspace(model: model, owner: try #require(DesignOwner(model)))
+        let workspace = DesignWorkspace(model: model, owner: try #require(DesignOwner(model)), file: client.file)
         await workspace.refresh()
         workspace.selection = "title"
         let original = DockThemeRuntime.current

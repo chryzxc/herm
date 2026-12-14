@@ -10,6 +10,7 @@ struct DesignOwner: Hashable {
     let workspace: String
     let profile: String
     let session: String
+    var file: DesignFile { DesignFile(profile: profile, session: session) }
 
     @MainActor init?(_ model: DockModel) {
         guard model.sharesMacWorkspace, model.secondaryGatewaySettings == nil,
@@ -43,7 +44,12 @@ final class DesignWorkspace: ObservableObject {
         var draft: String
     }
 
-    init(model: DockModel, owner: DesignOwner) {
+    private let importsLegacy: Bool
+    private let file: DesignFile
+
+    init(model: DockModel, owner: DesignOwner, file: DesignFile? = nil) {
+        importsLegacy = file == nil
+        self.file = file ?? owner.file
         self.model = model
         self.owner = owner
     }
@@ -52,11 +58,6 @@ final class DesignWorkspace: ObservableObject {
     var board: DesignNode? { scene?.node(selected?.board ?? selection) }
     var editable: Bool { scene != nil && stale == nil && !saving && editor == nil }
     var current: Bool { model.flatMap(DesignOwner.init) == owner }
-    private var rpc: HermesDesignRPC? {
-        guard current, let model else { return nil }
-        return HermesDesignRPC(client: model.controlRPCClient, session: owner.session, profile: owner.profile)
-    }
-
     func refresh() async {
         if reading {
             pending = true
@@ -66,28 +67,33 @@ final class DesignWorkspace: ObservableObject {
         defer { reading = false }
         repeat {
             pending = false
-            guard let rpc else {
+            guard current else {
                 stale = "The original chat is no longer connected."
                 return
             }
             do {
-                let next = try await rpc.read(since: scene?.revision)
+                let next = try await Task.detached(priority: .userInitiated) { [file, importsLegacy, owner] in
+                    if importsLegacy {
+                        try DesignLegacy.migrate(to: file, profile: owner.profile, session: owner.session)
+                    }
+                    return try file.read()
+                }.value
                 guard current else { return }
-                if let next {
+                if next.revision != scene?.revision {
                     scene = next
                     if selected == nil { selection = nil }
                 }
                 stale = nil
             } catch {
                 stale =
-                    "Design unavailable. Check that the Herm tools are enabled in Hermes Agent. "
+                    "Couldn’t open this design. "
                     + HermesDiagnosticsService.safeSummary(error.localizedDescription)
             }
         } while pending
     }
 
     func commit(_ edit: DesignEdit, at revision: Int) {
-        guard !saving, stale == nil, let rpc else { return }
+        guard !saving, stale == nil, current else { return }
         guard revision == scene?.revision else {
             notice = "The canvas changed. Review it before retrying."
             return
@@ -98,13 +104,16 @@ final class DesignWorkspace: ObservableObject {
             defer { saving = false }
             guard current else { return }
             do {
-                if try await rpc.apply(edit, revision: revision) {
-                    editor = nil
-                    if case .layer(let node) = edit { selection = node.id }
-                    if case .board(let id, _, _) = edit { selection = id }
-                } else {
-                    notice = "The canvas changed. Review it before retrying."
-                }
+                _ = try await Task.detached(priority: .userInitiated) { [file] in
+                    try file.apply(edit, revision: revision)
+                }.value
+                guard current else { return }
+                editor = nil
+                if case .layer(let node) = edit { selection = node.id }
+                if case .board(let id, _, _) = edit { selection = id }
+                if let model { NotificationCenter.default.post(name: .hermDesignChanged, object: model) }
+            } catch DesignFailure.conflict {
+                notice = "The canvas changed. Review it before retrying."
             } catch {
                 notice = "Edit unconfirmed. " + HermesDiagnosticsService.safeSummary(error.localizedDescription)
             }
@@ -156,7 +165,7 @@ final class DesignWorkspace: ObservableObject {
             title: "Design · \(name)",
             body: """
                 Selected Design \(selected.kind.rawValue) [\(selected.id)] on board [\(board.id)], revision \(scene.revision).
-                Read the current document with herm_design_read before editing. Preserve unrelated layers.
+                Read the current Herm Design document before editing. Preserve unrelated layers.
                 """)
         model.attachedContexts.removeAll { $0.id == context.id }
         model.attachedContexts.append(context)

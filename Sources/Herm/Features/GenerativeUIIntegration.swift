@@ -51,6 +51,11 @@ enum GenerativeUIIntegration {
         {
             text = String(text[..<preference.lowerBound])
         }
+        if text.hasSuffix("\n</herm-design>"),
+            let design = text.range(of: "\n\n<herm-design>\n", options: .backwards)
+        {
+            text = String(text[..<design.lowerBound])
+        }
         guard text.hasSuffix("\n[/Herm rendering context]"),
             let context = text.range(of: "\n\n[Herm rendering context v1]\n", options: .backwards)
         else { return text }

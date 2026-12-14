@@ -1414,12 +1414,6 @@ extension DockModel {
                 })
             else { break }
             presentAgentPreview(payload["url"] as? String, inHerm: AgentBrowser.opensInHerm())
-        case "plugin.herm.design.changed":
-            guard targetsInspectorOwner(), envelopeSessionID == currentSessionID,
-                payloadSessionID == nil || payloadSessionID == currentSessionID,
-                params["herm_trace_replayed"] as? Bool != true, DesignOwner(self) != nil
-            else { break }
-            NotificationCenter.default.post(name: .hermDesignChanged, object: self)
         case "pane.reveal":
             // Hermes' focus_pane tool. Chat and sessions are already in view.
             guard params["herm_trace_replayed"] as? Bool != true, targetsInspectorOwner(),
@@ -2017,14 +2011,15 @@ extension DockModel {
                     SessionSimulatorLaunchStore.shared.present(
                         receipt, session: WorkspaceIdentity.session(self), callID: id)
                 }
-                if activeToolCalls[index].name == "herm_design_apply", !activeToolCalls[index].isComplete,
+                if activeToolCalls[index].name == "terminal", !activeToolCalls[index].isComplete,
                     targetsInspectorOwner(), envelopeSessionID == currentSessionID,
                     payloadSessionID == nil || payloadSessionID == currentSessionID,
                     params["herm_trace_replayed"] as? Bool != true, payload["is_error"] as? Bool != true,
-                    DesignOwner(self) != nil, HermesDesignRPC.committed(result)
+                    let owner = DesignOwner(self), DesignCommand.committed(result, key: owner.file.key)
                 {
+                    let key = owner.file.key
                     if !activeToolCalls.contains(where: {
-                        $0.name == "herm_design_apply" && $0.isComplete && HermesDesignRPC.committed($0.result ?? "")
+                        $0.name == "terminal" && $0.isComplete && DesignCommand.committed($0.result ?? "", key: key)
                     }) {
                         revealInspector(.design, agentRequest: true)
                     }
