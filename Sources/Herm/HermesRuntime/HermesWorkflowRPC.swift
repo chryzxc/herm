@@ -24,6 +24,7 @@ struct WorkflowPlugin: Identifiable, Equatable {
     var source = ""
     var status = ""
     var catalogVersion = ""
+    var installDirectory: String?
     var pinnedRevision = ""
     /// Hermes saw a newer git commit for this install.
     var updateAvailable = false
@@ -456,7 +457,7 @@ final class HermesWorkflowRPC {
                 settings: ($0["settings_schema"] as? [[String: Any]] ?? []).compactMap(Self.pluginSetting),
                 version: $0["version"] as? String ?? "", source: $0["source"] as? String ?? "",
                 status: status, catalogVersion: $0["catalog_version"] as? String ?? "",
-                pinnedRevision: $0["pinned_sha"] as? String ?? "",
+                installDirectory: $0["install_dir"] as? String, pinnedRevision: $0["pinned_sha"] as? String ?? "",
                 updateAvailable: $0["update_available"] as? Bool == true,
                 catalogName: $0["catalog_name"] as? String ?? "")
         }

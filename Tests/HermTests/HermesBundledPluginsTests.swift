@@ -29,7 +29,55 @@ struct HermesBundledPluginsTests {
         URL(fileURLWithPath: "/fixture/\(name)")
     }
 
+    private func checkout(_ root: URL) async throws -> (origin: URL, installed: URL) {
+        let origin = root.appendingPathComponent("Herm Data/herm", isDirectory: true)
+        let installed = root.appendingPathComponent("installed", isDirectory: true)
+        try FileManager.default.createDirectory(at: origin, withIntermediateDirectories: true)
+        try Data("name: herm\nversion: 1.1.0\n".utf8).write(to: origin.appendingPathComponent("plugin.yaml"))
+        try Data("original".utf8).write(to: origin.appendingPathComponent("__init__.py"))
+        let git = [
+            "-C", origin.path, "-c", "user.name=Herm", "-c", "user.email=herm@localhost", "-c", "commit.gpgSign=false",
+        ]
+        for args in [
+            ["init", "-q"], ["add", "-A"], ["commit", "-qm", "fixture"],
+            ["clone", "-q", origin.absoluteString, installed.path],
+        ] {
+            try #require(await HermesBundledPlugins.run("/usr/bin/git", git + args))
+        }
+        return (origin, installed)
+    }
+
+    @Test func sameVersionRefreshOnlyReplacesCleanManagedCopies() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (origin, installed) = try await checkout(root)
+        func needsUpdate(_ expected: URL) async throws -> Bool {
+            try await HermesBundledPlugins.needsManagedUpdate(
+                source: origin, installed: installed, version: "1.1.0", expectedOrigin: expected)
+        }
+        #expect(try await !needsUpdate(origin))
+        try Data("changed".utf8).write(to: origin.appendingPathComponent("__init__.py"))
+        let cache = installed.appendingPathComponent("__pycache__")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try Data().write(to: cache.appendingPathComponent("module.pyc"))
+        #expect(try await needsUpdate(origin))
+        #expect(try await !needsUpdate(root))
+        let extra = installed.appendingPathComponent("notes.txt")
+        try Data().write(to: extra)
+        #expect(try await !needsUpdate(origin))
+        try FileManager.default.removeItem(at: extra)
+        try Data("version: 1.0.0".utf8).write(to: origin.appendingPathComponent("plugin.yaml"))
+        #expect(try await !needsUpdate(origin))
+        try Data("version: 1.2.0".utf8).write(to: origin.appendingPathComponent("plugin.yaml"))
+        #expect(try await needsUpdate(origin))
+        try Data("edited".utf8).write(to: installed.appendingPathComponent("__init__.py"))
+        #expect(try await !needsUpdate(origin))
+    }
+
     @Test func installPreservesChoicesAndSkipsMatchingVersions() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (origin, installed) = try await checkout(root)
         let client = BundledPluginClient()
         #expect(await HermesBundledPlugins.install(client: client, stageRepository: stage))
         #expect(client.installs.count == 2)
@@ -38,16 +86,17 @@ struct HermesBundledPluginsTests {
 
         client.installs = []
         client.rows = [
-            ["name": "herm", "key": "herm", "status": "enabled", "version": "old"],
+            ["name": "herm", "key": "herm", "status": "enabled", "version": "1.1.0", "install_dir": installed.path],
             ["name": "herm-simulator", "key": "herm-simulator", "status": "disabled", "version": "old"],
         ]
-        #expect(await HermesBundledPlugins.install(client: client, stageRepository: stage))
+        #expect(await HermesBundledPlugins.install(client: client, expectedOrigin: origin, stageRepository: stage))
         #expect(client.installs.compactMap { $0["enable"] as? Bool } == [true, false])
 
         let folder = try #require(Bundle.module.url(forResource: "HermesPlugins", withExtension: nil))
         for index in client.rows.indices {
             let name = try #require(client.rows[index]["name"] as? String)
             let text = try String(contentsOf: folder.appendingPathComponent("\(name)/plugin.yaml"), encoding: .utf8)
+            client.rows[index]["install_dir"] = folder.appendingPathComponent(name).path
             client.rows[index]["version"] = HermesBundledPlugins.manifestVersion(text)
         }
         client.installs = []

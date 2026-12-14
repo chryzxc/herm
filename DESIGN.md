@@ -6200,6 +6200,9 @@ The first visit opens Skills; later visits restore the last category. Search,
 selection, discovery scope, and plugin filters stay separate per category in memory.
 Only the category preference is persisted; Hermes owns all inventories and settings.
 New bundled plugins are installed disabled; users enable them in Plugins → Installed.
+On local connection, Herm automatically refreshes its managed `herm` integration
+and keeps the existing enabled or disabled choice. Design remains available
+in the inspector regardless of that choice.
 Plugin cards with a Hermes Desktop half carry a plain tag: **Page in Herm**,
 **Pane in Herm**, **Page and pane in Herm**, **Needs a newer Herm**, **Desktop-only**,
 **Not checked** or, in a build without the plugin host, **Desktop UI unavailable**

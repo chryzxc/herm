@@ -20,9 +20,12 @@ Herm also handles Hermes' built-in `focus_pane` (files, terminal, review) and
 
 Design ships in Herm itself. This integration is optional for Design.
 
-On a native local connection, Herm updates older copies installed from its
-staging repository and preserves their enabled state. The legacy gateway
-installs the bundled version on connection and replaces differing versions. Manual
+After an app update, Herm refreshes its managed copy on local connection,
+including changes shipped under the same version. It preserves the enabled
+state and skips newer versions, edited copies and other sources. The legacy
+gateway also installs missing integrations disabled.
+
+Manual
 installation for development:
 
 ```sh

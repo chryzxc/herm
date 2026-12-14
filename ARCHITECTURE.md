@@ -317,9 +317,12 @@ Manual changes and agent updates never require a plugin. The legacy importer
 only reads the prior database when the native artwork is missing.
 
 The optional `herm` integration still handles rules, guards and MCP Apps.
-For native local connections, Herm checks an existing Herm-managed Git copy
-and uses the local CLI to update older versions from the app bundle while
-preserving activation. The legacy gateway uses `plugins.manage`.
+On local connections Herm compares the shipped files with the installed Git
+checkout, including when the manifest version is unchanged. Both the native
+CLI and legacy `plugins.manage` paths preserve activation and skip newer
+versions, foreign origins and local changes. Native checks are scoped to the
+verified profile and only update existing installs. The legacy gateway also
+installs missing integrations disabled.
 
 ## Generative UI and artifacts
 

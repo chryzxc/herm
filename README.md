@@ -1646,6 +1646,13 @@ The first visit opens Skills; later visits restore the last category. Search,
 selection, discovery scope, and plugin filters stay separate per category in memory.
 Only the category preference is persisted; Hermes owns all inventories and settings.
 
+**Automatic Herm integration updates.** After updating Herm, connect to your
+local Hermes Agent as usual. Herm automatically refreshes its installed
+`herm` integration for rules, tool guards and MCP Apps. Your enabled or
+disabled setting stays the same. Herm leaves newer versions, local edits
+and copies from other sources alone. Start a new session to load updated
+tools. The Design inspector works independently.
+
 One shared title row provides profile selection, Refresh, and a fixed status subtitle.
 Connectors instead identifies Account connections, including account-wide connection
 and member-policy effects in confirmations. Choosing a configuration profile never
