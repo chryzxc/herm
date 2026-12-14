@@ -85,6 +85,22 @@ struct GatewayResourceTests {
         #expect(clients.map { $0.paths.count } == [1, 1, 1, 2])
     }
 
+    @Test func peakSummaryNamesOnlyCurrentResources() throws {
+        let gateway = DockModel(loadArchives: false, rpcClient: StatsClient("{}"))
+        let stats = try decode(#"{"cpu_percent":100}"#)
+        let stale = GatewayResourceMonitor.Reading(
+            id: .init(gateway), name: "Backup", resources: stats, isStale: true, isConnected: true)
+        #expect(GatewayResourcePreview.peakSummary(in: [stale]) == nil)
+
+        let peer = DockModel(loadArchives: false, rpcClient: StatsClient("{}"))
+        let capacity = try decode(#"{"cpu_percent":20,"disk":{"total":100,"used":91}}"#)
+        let current = GatewayResourceMonitor.Reading(
+            id: .init(peer), name: "Development", resources: capacity, isStale: false, isConnected: true)
+        let storage = try #require(capacity.storage)
+        let summary = GatewayResourcePreview.peakSummary(in: [stale, current])
+        #expect(summary?.title == "Peak storage \(storage.percentLabel)")
+    }
+
     @Test func renderGatewayResourcePreview() throws {
         guard let path = ProcessInfo.processInfo.environment["HERM_GATEWAY_RESOURCE_SNAPSHOTS"] else { return }
         let directory = URL(fileURLWithPath: path)
@@ -103,7 +119,7 @@ struct GatewayResourceTests {
         let stats = try decode(
             """
             {
-              "cpu_percent": 61,
+              "cpu_percent": 100,
               "memory": {"total": 25770000000, "available": 5860000000},
               "disk": {"total": 994610000000, "used": 923010000000}
             }

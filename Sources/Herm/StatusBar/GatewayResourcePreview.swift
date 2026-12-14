@@ -13,41 +13,56 @@ struct GatewayResourcePreview: View {
             }
             .frame(maxHeight: 360)
         }
-        .frame(width: 344)
+        .frame(width: 376)
         .foregroundStyle(Color.dockPrimaryText)
     }
 
     private var header: some View {
         HStack(spacing: DockSpacing.control) {
             DockIcon(.gauge, size: 14, color: .dockSecondaryText).accessibilityHidden(true)
-            Text("Gateway resources").dockFont(.rowTitle, weight: .regular).accessibilityAddTraits(.isHeader)
+            Text("Gateway resources").dockFont(.rowTitle, weight: .semibold).accessibilityAddTraits(.isHeader)
             Spacer(minLength: DockSpacing.control)
-            if let peak = GatewayResourceMonitor.Reading.peak(in: readings) {
-                Text("Peak \(peak.percentLabel)")
+            if let peak = Self.peakSummary(in: readings) {
+                Text(peak.title)
                     .monospacedDigit()
-                    .foregroundStyle(peak.level.tint)
-                    .dockPill(tint: peak.level == .normal ? nil : peak.level.tint)
+                    .foregroundStyle(peak.metric.level.tint)
+                    .dockPill(tint: peak.metric.level == .normal ? nil : peak.metric.level.tint)
             }
         }
         .dockPadding(.horizontal, DockSpacing.section)
         .dockPadding(.vertical, DockSpacing.group)
     }
 
+    static func peakSummary(in readings: [GatewayResourceMonitor.Reading])
+        -> (title: String, metric: HermesGatewayResources.Metric)?
+    {
+        guard let peak = GatewayResourceMonitor.Reading.peak(in: readings),
+            let resources = readings.first(where: { !$0.isStale && $0.resources?.peak == peak })?.resources
+        else { return nil }
+        let name = resources.memory == peak ? "RAM" : resources.storage == peak ? "storage" : "CPU"
+        return ("Peak \(name) \(peak.percentLabel)", peak)
+    }
+
     private var gateways: some View {
-        VStack(alignment: .leading, spacing: DockSpacing.group) {
-            ForEach(readings) { gateway($0) }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(readings) { reading in
+                if reading.id != readings.first?.id {
+                    Color.dockBorder.frame(height: DockLayout.hairline)
+                }
+                gateway(reading)
+                    .dockPadding(.vertical, DockSpacing.group)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .dockPadding(.horizontal, DockSpacing.section)
-        .dockPadding(.vertical, DockSpacing.group)
     }
 
     private func gateway(_ reading: GatewayResourceMonitor.Reading) -> some View {
-        VStack(alignment: .leading, spacing: DockSpacing.tight) {
+        VStack(alignment: .leading, spacing: DockSpacing.group) {
             HStack(spacing: DockSpacing.tight) {
-                DockIcon(.hardDrives, size: 12, color: .dockPrimaryText).accessibilityHidden(true)
+                DockIcon(.hardDrives, size: 16, color: .dockPrimaryText).accessibilityHidden(true)
                 Text(reading.name)
-                    .dockFont(.metadata, weight: .regular)
+                    .dockFont(.navigation, weight: .semibold)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                     .help(reading.name)
@@ -62,13 +77,10 @@ struct GatewayResourcePreview: View {
                     connectionStatus("Connected", tint: .dockSuccess)
                 }
             }
-            .dockPadding(.horizontal, DockSpacing.control)
-            .dockPadding(.vertical, DockSpacing.micro)
-            .dockWell(.sunken, stroke: Color.dockSecondaryText.opacity(0.42))
             if let resources = reading.resources {
-                metric("RAM", resources.memory, stale: reading.isStale)
-                metric("Storage", resources.storage, stale: reading.isStale)
-                metric("CPU", resources.cpu, stale: reading.isStale)
+                metric("CPU", .cpu, resources.cpu, stale: reading.isStale)
+                metric("RAM", .memory, resources.memory, stale: reading.isStale)
+                metric("Storage", .hardDrive, resources.storage, stale: reading.isStale)
             }
         }
     }
@@ -80,41 +92,44 @@ struct GatewayResourcePreview: View {
             .fixedSize()
     }
 
-    private func status(_ title: String) -> some View {
-        Text(title).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-    }
-
-    private func metric(_ title: String, _ metric: HermesGatewayResources.Metric?, stale: Bool) -> some View {
-        HStack(spacing: DockSpacing.group) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: DockSpacing.tight) {
-                    Text(title).dockFont(.metadata, weight: .regular)
-                    if let metric, !stale, metric.level != .normal {
+    private func metric(
+        _ title: String, _ icon: Ph, _ metric: HermesGatewayResources.Metric?, stale: Bool
+    ) -> some View {
+        VStack(spacing: DockSpacing.micro) {
+            HStack(spacing: DockSpacing.tight) {
+                DockIcon(icon, size: 14, color: .dockSecondaryText).accessibilityHidden(true)
+                Text(title).dockFont(.rowTitle).fixedSize()
+                if let metric {
+                    if let used = metric.usedBytes, let total = metric.totalBytes {
+                        let amount = ByteCountFormatter.string(fromByteCount: used, countStyle: .file)
+                        let capacity = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+                        Text("\(amount) / \(capacity)")
+                            .dockFont(.metadata)
+                            .foregroundStyle(Color.dockSecondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    if !stale, metric.level != .normal {
                         Text(metric.level.title)
                             .foregroundStyle(metric.level.tint)
                             .dockPill(tint: metric.level.tint, compact: true)
+                            .fixedSize()
                     }
-                }
-                if let metric, let used = metric.usedBytes, let total = metric.totalBytes {
-                    let amount = ByteCountFormatter.string(fromByteCount: used, countStyle: .file)
-                    let capacity = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
-                    status("\(amount) of \(capacity)")
+                    Text(metric.percentLabel)
+                        .dockFont(.rowTitle, weight: .semibold)
+                        .foregroundStyle(stale ? Color.dockSecondaryText : metric.level.tint)
+                        .fixedSize()
+                } else {
+                    Spacer()
+                    Text("Unavailable").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                 }
             }
-            Spacer(minLength: 0)
             if let metric {
-                let tint = stale ? Color.dockMetadataText : metric.level.tint
                 DockProgressBar(
-                    fraction: metric.fraction, tint: tint,
-                    track: .dockBorderLight
+                    fraction: metric.fraction, tint: stale ? .dockMetadataText : metric.level.tint,
+                    height: 5, track: .dockBorderLight
                 )
-                .frame(width: 72)
-                Text(metric.percentLabel).dockFont(.metadata, weight: .regular)
-                    .foregroundStyle(stale ? Color.dockSecondaryText : metric.level.tint)
-                    .frame(minWidth: 36, alignment: .trailing)
-                    .fixedSize()
-            } else {
-                status("Unavailable")
+                .accessibilityHidden(true)
             }
         }
         .monospacedDigit()
