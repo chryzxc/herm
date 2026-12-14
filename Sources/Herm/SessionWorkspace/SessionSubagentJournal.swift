@@ -45,6 +45,11 @@ enum SessionSubagentJournalProjection {
             ?? SessionTraceProjection.taskTitle(worker.goal)
     }
 
+    static func preview(_ worker: HermesSubagent, title: String) -> String? {
+        [worker.summary, worker.latestActivity, worker.goal].compactMap { $0 }
+            .first { !$0.isEmpty && $0 != title && SessionTraceProjection.taskTitle($0) != title }
+    }
+
     /// Keep the action legible without using a workstation’s directory prefix as its label.
     /// The original text is still available in the expanded entry.
     static func actionLabel(_ title: String) -> String {
@@ -328,42 +333,26 @@ struct SessionSubagentJournal: View {
             session: WorkspaceIdentity.session(model), generation: model.sessionResumeGeneration, worker: worker.id)
         let prepared = history.flatMap { $0.key.owner == owner ? $0.value : nil }
         let group = SessionSubagentJournalProjection.Group(worker)
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text("Subagents").dockFont(size: 16, weight: .semibold)
-                Spacer()
-                if let row = prepared?.workerRow {
-                    journalIcon(.arrowUpRight, label: "View worker in Timeline") {
-                        onViewTimeline(worker.id, row.id)
-                    }
-                }
-                if allowsExpand {
-                    journalIcon(.arrowsOutSimple, label: "Expand work journal", action: expand)
-                }
-            }
-            .dockPadding(.horizontal, DockSpacing.inspectorInset)
-            .dockPadding(.vertical, 10)
-            GeometryReader { geometry in
-                let wide = geometry.size.width >= 720
-                let listHeight: CGFloat? = wide ? nil : max(64, geometry.size.height * 0.47 - 68)
-                let layout =
-                    wide
-                    ? AnyLayout(HStackLayout(alignment: .top, spacing: 0))
-                    : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                layout {
-                    Group {
-                        if let botMode {
-                            DockObservedPane(model: botMode) { roster in
-                                workerMap(
-                                    worker, listHeight: listHeight, bots: roster.botsByID, avatars: roster.avatarImages)
-                            }
-                        } else {
-                            workerMap(worker, listHeight: listHeight)
+        return GeometryReader { geometry in
+            let wide = geometry.size.width >= 720
+            let listHeight: CGFloat? = wide ? nil : max(64, geometry.size.height * 0.47 - 68)
+            let layout =
+                wide
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: 0))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            layout {
+                Group {
+                    if let botMode {
+                        DockObservedPane(model: botMode) { roster in
+                            workerMap(
+                                worker, listHeight: listHeight, bots: roster.botsByID, avatars: roster.avatarImages)
                         }
+                    } else {
+                        workerMap(worker, listHeight: listHeight)
                     }
-                    .frame(width: wide ? min(390, geometry.size.width * 0.44) : nil)
-                    details(worker, prepared: prepared, group: group)
                 }
+                .frame(width: wide ? min(390, geometry.size.width * 0.44) : nil)
+                details(worker, prepared: prepared, group: group)
             }
         }
     }
@@ -374,9 +363,22 @@ struct SessionSubagentJournal: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                Text(SessionSubagentJournalProjection.title(worker))
-                    .dockFont(.body, weight: .semibold).lineLimit(2).textSelection(.enabled)
-                DockSegmentedPicker(selection: $showsActivity, options: [(false, "Overview"), (true, "Activity")])
+                HStack(spacing: 8) {
+                    DockSegmentedPicker(selection: $showsActivity, options: [(false, "Overview"), (true, "Activity")])
+                    Spacer(minLength: 0)
+                    if let row = prepared?.workerRow {
+                        journalIcon(.arrowUpRight, label: "View worker in Timeline") {
+                            onViewTimeline(worker.id, row.id)
+                        }
+                    }
+                    if allowsExpand {
+                        journalIcon(.arrowsOutSimple, label: "Expand work journal", action: expand)
+                    }
+                }
+                let title = SessionSubagentJournalProjection.title(worker)
+                if showsActivity || (title != SessionTraceProjection.taskTitle(worker.goal) && title != worker.goal) {
+                    Text(title).dockFont(.body, weight: .semibold).lineLimit(2).textSelection(.enabled)
+                }
                 if showsActivity {
                     DockSearchField(placeholder: "Search activity", text: $query)
                 }
@@ -409,47 +411,50 @@ struct SessionSubagentJournal: View {
     private func overview(_ worker: HermesSubagent, history: SessionSubagentJournalProjection.History?) -> some View {
         let current = history?.current(connected: trace.connected, worker: worker)
         return VStack(alignment: .leading, spacing: 16) {
-            if let result = worker.summary, !result.isEmpty {
-                document("Result", result, expanded: $showsResult)
-            } else if let latest = current?.title ?? worker.latestActivity ?? history?.events.first?.title,
-                !latest.isEmpty
-            {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        DockIcon(.pulse, size: 14, color: .dockSecondaryText)
-                        Text(current == nil ? "Last reported" : "Current action").dockFont(.body, weight: .semibold)
-                        Spacer()
-                        Button("View activity") { showsActivity = true }.buttonStyle(.dockLink)
-                    }
-                    Text(latest).dockFont(.body).textSelection(.enabled)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
             if !worker.goal.isEmpty {
                 document("Assignment", worker.goal, expanded: $showsBrief)
+            }
+            if let result = worker.summary, !result.isEmpty {
+                document("Result", result, expanded: $showsResult)
+            } else if let latest = current?.title ?? worker.latestActivity, !latest.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(current == nil ? "Last reported" : "Current action").dockFont(.body, weight: .semibold)
+                    Text(verbatim: latest).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                        .textSelection(.enabled)
+                }
             }
             if let history {
                 let recent = history.earlierEvents.prefix(3)
                 if !recent.isEmpty {
                     VStack(alignment: .leading, spacing: 0) {
-                        ledgerHeader("Recent activity")
+                        Color.dockBorderLight.frame(height: DockLayout.hairline).dockPadding(.bottom, 12)
+                        HStack {
+                            Text("Recent activity").dockFont(.body, weight: .semibold)
+                            Spacer()
+                            Button("View all") { showsActivity = true }.buttonStyle(.dockLink)
+                        }
+                        .dockPadding(.bottom, 6)
                         ForEach(recent) { event in
                             eventRow(event, workerID: worker.id, linked: history.linkedRows.contains(event.id))
                         }
                     }
                 }
             }
-            if let profile = worker.profileID {
-                LabeledContent("Profile", value: profile).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-            }
-            if let route = worker.modelRoute {
-                LabeledContent("Model route", value: route).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-            }
-            if let role = worker.role, role != worker.name {
-                LabeledContent("Role", value: role).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-            }
-            if let model = worker.model, !model.isEmpty {
-                LabeledContent("Model", value: model).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+            VStack(alignment: .leading, spacing: 4) {
+                if let profile = worker.profileID {
+                    LabeledContent("Profile", value: profile).dockFont(.metadata).foregroundStyle(
+                        Color.dockSecondaryText)
+                }
+                if let route = worker.modelRoute {
+                    LabeledContent("Model route", value: route).dockFont(.metadata).foregroundStyle(
+                        Color.dockSecondaryText)
+                }
+                if let role = worker.role, role != worker.name {
+                    LabeledContent("Role", value: role).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                }
+                if let model = worker.model, !model.isEmpty {
+                    LabeledContent("Model", value: model).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -464,17 +469,26 @@ struct SessionSubagentJournal: View {
     }
 
     private func document(_ title: String, _ markdown: String, expanded: Binding<Bool>) -> some View {
-        DisclosureGroup(isExpanded: expanded) {
-            MarkdownMessageView(markdown: markdown, bodySize: DockTypography.size(.body)).equatable()
-                .frame(maxWidth: 640, alignment: .leading)
-                .dockPadding(.top, 8)
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(title).dockFont(.body, weight: .semibold)
-                if !expanded.wrappedValue {
-                    Text(verbatim: markdown).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
-                        .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 5) {
+            Button {
+                expanded.wrappedValue.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Text(title).dockFont(.body, weight: .semibold)
+                    DockIcon(expanded.wrappedValue ? .caretDown : .caretRight, size: 10, color: .dockSecondaryText)
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 0)
                 }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.dockHover)
+            .accessibilityValue(expanded.wrappedValue ? "Expanded" : "Collapsed")
+            if expanded.wrappedValue {
+                MarkdownMessageView(markdown: markdown, bodySize: DockTypography.size(.body)).equatable()
+                    .frame(maxWidth: 640, alignment: .leading)
+            } else {
+                Text(verbatim: markdown).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -594,7 +608,6 @@ struct SessionSubagentJournal: View {
                             Text(detail).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(2)
                         }
                     }
-                    .layoutPriority(1)
                     Spacer(minLength: 0)
                     if row.failed {
                         Text("Failed").dockFont(.metadata).foregroundStyle(Color.dockDestructive)
@@ -602,7 +615,7 @@ struct SessionSubagentJournal: View {
                         Text("Running").dockFont(.metadata).foregroundStyle(Color.dockInfo)
                     }
                     if let time {
-                        Text(time).dockFont(.metadata).monospacedDigit().lineLimit(1)
+                        Text(time).dockFont(.metadata).monospacedDigit().fixedSize()
                             .foregroundStyle(Color.dockMetadataText)
                     }
                     DockIcon(expanded ? .caretDown : .caretRight, size: 9, color: .dockMetadataText)

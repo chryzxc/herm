@@ -98,8 +98,15 @@ struct SessionSubagentMap: View {
                 }
             }
         }
-        .dockPadding(DockSpacing.inspectorInset)
-        .dockShellPane()
+        .dockPadding(.horizontal, DockSpacing.inspectorInset)
+        .dockPadding(.vertical, 12)
+        .overlay(alignment: listHeight == nil ? .trailing : .bottom) {
+            if listHeight == nil {
+                Color.dockBorder.frame(width: DockLayout.hairline)
+            } else {
+                Color.dockBorder.frame(height: DockLayout.hairline)
+            }
+        }
         .onChange(of: category) { _, value in filter = value }
     }
 
@@ -130,8 +137,7 @@ struct SessionSubagentMap: View {
         let title = bot?.name ?? SessionSubagentJournalProjection.title(worker)
         let tint = DockAccentColor.identity(for: worker.id).color
         let group = status(worker)
-        let preview = [worker.summary, worker.latestActivity, worker.goal].compactMap { $0 }
-            .first { !$0.isEmpty && $0 != title }
+        let preview = SessionSubagentJournalProjection.preview(worker, title: title)
         return Button {
             select(worker.id)
         } label: {

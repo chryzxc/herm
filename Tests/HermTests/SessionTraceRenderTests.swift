@@ -70,11 +70,19 @@ struct SessionTraceRenderTests {
                 startedAt: start + 40, isComplete: false, agentID: live.id, traceTiming: .runtime)
         ]
         let layouts: [(Double, DockThemeID)] = [
-            (860, .clean), (516, .slate), (516, .glass), (516, .mono), (516, .cartoon), (440, .clean),
+            (860, .clean), (516, .slate), (516, .glass), (516, .mono), (516, .cartoon), (658, .island), (440, .clean),
         ]
         for (width, skin) in layouts {
             DockThemeRuntime.current = skin
             DockThemeRuntime.revision &+= 1
+            if width == 658 {
+                model.sessionAgents.append(
+                    HermesSubagent(
+                        id: "checks",
+                        goal:
+                            "Check the configuration examples for missing values and report which fixtures need updates.",
+                        status: "stale", model: "Fixture model", latestActivity: "Comparing the examples"))
+            }
             if width == 440 {
                 model.messages = []
                 model.sessionAgents = []
@@ -93,7 +101,9 @@ struct SessionTraceRenderTests {
                         handoffTarget: nil, traceTiming: .runtime),
                 ]
             }
-            let view = SessionSubagentJournal(model: model, request: .init(workerID: live.id), botMode: bots) { _, _ in
+            let view = SessionSubagentJournal(
+                model: model, request: .init(workerID: width == 658 ? "checks" : live.id), botMode: bots
+            ) { _, _ in
             }
             .frame(width: width, height: 650).dockThemedRoot()
             let host = NSHostingView(rootView: view)

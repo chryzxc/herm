@@ -7,6 +7,15 @@ import Testing
 struct SessionSubagentJournalTests {
     private let start = Date(timeIntervalSince1970: 1_000)
 
+    @Test func longAssignmentDoesNotRepeatUnderItsGeneratedTitle() {
+        var worker = HermesSubagent(
+            id: "review", goal: String(repeating: "Review configuration examples. ", count: 5), status: "stale")
+        let title = SessionSubagentJournalProjection.title(worker)
+        #expect(SessionSubagentJournalProjection.preview(worker, title: title) == nil)
+        worker.latestActivity = "Reading examples"
+        #expect(SessionSubagentJournalProjection.preview(worker, title: title) == "Reading examples")
+    }
+
     @Test func workerSpansShareAnAxisAndExcludeUncertainTimes() {
         let workers = [
             HermesSubagent(id: "live", goal: "", status: "running", startedAt: start + 3),
