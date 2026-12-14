@@ -255,6 +255,9 @@ final class HermesGateway: NSObject {
                     else { throw GatewayError.backendUnavailable }
                     requiresNativeReconnect = true
                     try await establishNative(grant, attempt: attempt)
+                    if isLocal, let attachedCLI {
+                        HermesBundledPlugins.refreshInstalledHerm(cli: attachedCLI, home: authority.value)
+                    }
                     return
                 case .legacyEligible:
                     // After attaching, an absent discovery can mean the owner is restarting.

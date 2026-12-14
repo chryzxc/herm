@@ -10,6 +10,10 @@ struct HermesCLICommand: Equatable {
         self.words = words
     }
 
+    static func bundledHermUpdate(_ repository: URL, enabled: Bool) -> Self {
+        Self(["plugins", "install", repository.absoluteString, "--force", enabled ? "--enable" : "--no-enable"])
+    }
+
     func rendered() throws -> String {
         guard !words.isEmpty else { throw HermesCLIError.invalidCommand }
         return try words.map(Self.quote).joined(separator: " ")

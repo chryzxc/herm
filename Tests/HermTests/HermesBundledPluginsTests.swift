@@ -71,6 +71,20 @@ struct HermesBundledPluginsTests {
         #expect(client.installs.allSatisfy { $0["enable"] as? Bool == false })
     }
 
+    @Test func nativeBundleUpgradeRequiresKnownSourceAndPreservesChoice() throws {
+        let repository = URL(fileURLWithPath: "/fixture/Herm Data/herm", isDirectory: false)
+        #expect(HermesBundledPlugins.owns(Data((repository.absoluteString + "/\n").utf8), expected: repository))
+        #expect(!HermesBundledPlugins.owns(Data("file:///different/herm".utf8), expected: repository))
+        let inventory = Data(#"[{"name":"herm","version":"1.2.0","status":"disabled"}]"#.utf8)
+        #expect(try HermesBundledPlugins.installedChoice(inventory, version: "1.2.0") == false)
+        #expect(try HermesBundledPlugins.installedChoice(inventory, version: "1.1.0") == nil)
+        let enabled = Data(#"[{"name":"herm","version":"1.1.0","status":"enabled"}]"#.utf8)
+        #expect(try HermesBundledPlugins.installedChoice(enabled, version: "1.1.0") == true)
+        let command = HermesCLICommand.bundledHermUpdate(repository, enabled: true)
+        #expect(try command.rendered() == "'plugins' 'install' 'file:///fixture/Herm%20Data/herm' '--force' '--enable'")
+        #expect(HermesCLICommand.bundledHermUpdate(repository, enabled: false).words.last == "--no-enable")
+    }
+
     @Test func installsMissingOrDifferentVersionsOnly() {
         #expect(HermesBundledPlugins.needsInstall(bundled: "1.2.0", installed: nil))
         #expect(HermesBundledPlugins.needsInstall(bundled: "1.2.0", installed: "1.1.0"))
