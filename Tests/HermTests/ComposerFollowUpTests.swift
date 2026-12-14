@@ -123,6 +123,23 @@ struct ComposerFollowUpTests {
         #expect(OnDeviceAssist.cleanFollowUp(long, evidence: offer, in: review) == nil)
     }
 
+    @Test func shortAcceptanceRequiresOneUnambiguousOffer() throws {
+        let offer = "I can show the changes."
+        for (reply, evidence) in [
+            ("The changes are ready.", "The changes are ready."),
+            ("I can show the changes or push the branch.", "I can show the changes or push the branch."),
+            ("\(offer) I can push the branch.", offer),
+            ("After sign-off, \(offer)", offer),
+        ] {
+            let context = try #require(
+                ComposerFollowUp.context(in: [
+                    .init(role: .user, text: "Review the patch"), .init(role: .hermes, text: reply),
+                ]))
+            #expect(
+                OnDeviceAssist.cleanFollowUp("go ahead", evidence: evidence, in: context, shortReply: .accept) == nil)
+        }
+    }
+
     @Test func completedChangeDoesNotBecomeTheNextRequest() throws {
         let result = "Set the account’s default Node old-generation heap limit to **6 GiB**"
         let pending = "I haven’t rerun the failing tests"

@@ -205,10 +205,22 @@ enum OnDeviceAssist {
         ]
         let boundedDraft = " \(draft) "
         guard !draft.isEmpty, !assistantVoice.contains(where: { "\(draft) ".hasPrefix($0) }) else { return nil }
+        let before = reply[..<supportingRange.lowerBound].last { !$0.isWhitespace || $0.isNewline }
+        let after = reply[supportingRange.upperBound...].first { !$0.isWhitespace || $0.isNewline }
+        let completeClause =
+            (before.map({ ".!?".contains($0) || $0.isNewline }) ?? true)
+            && (quote.last.map({ ".!?".contains($0) }) == true
+                || reply[supportingRange.upperBound...].hasPrefix(", so ")
+                || (after.map({ ".!?".contains($0) || $0.isNewline }) ?? true))
         // A conversational response can recur across turns without repeating the earlier task.
         switch draft {
         case "yes", "yes please", "go ahead", "ok go ahead", "do it", "sure":
-            return shortReply == .accept ? value : nil
+            guard shortReply == .accept, completeClause else { return nil }
+            let offer = normalizedWords(quote)
+            let offers = reply.split { $0.isNewline || ".!?".contains($0) }
+                .map { normalizedWords(String($0)) }
+                .filter { candidate in offerPrefixes.contains { candidate.hasPrefix($0) } }
+            return offers == [offer] && !offer.contains(" or ") ? value : nil
         case "try again", "please try again", "retry":
             return shortReply == .retry ? value : nil
         default: break
@@ -218,13 +230,6 @@ enum OnDeviceAssist {
                 " \(normalizedWords($0.text)) ".contains(boundedDraft)
             })
         else { return nil }
-        let before = reply[..<supportingRange.lowerBound].last { !$0.isWhitespace || $0.isNewline }
-        let after = reply[supportingRange.upperBound...].first { !$0.isWhitespace || $0.isNewline }
-        let completeClause =
-            (before.map({ ".!?".contains($0) || $0.isNewline }) ?? true)
-            && (quote.last.map({ ".!?".contains($0) }) == true
-                || reply[supportingRange.upperBound...].hasPrefix(", so ")
-                || (after.map({ ".!?".contains($0) || $0.isNewline }) ?? true))
         if completeClause, requestsPendingAction(draft, quote: normalizedWords(quote)) { return value }
         guard !" \(normalizedWords(reply)) ".contains(boundedDraft), !repeatsAction(draft, in: context) else {
             return nil
@@ -232,13 +237,14 @@ enum OnDeviceAssist {
         return value
     }
 
+    private static let offerPrefixes = ["i can ", "i could ", "should i ", "shall i ", "would you like me to "]
+
     // Reuse the full action from an offer or an explicitly unfinished check, keeping any conditions.
     private static func requestsPendingAction(_ draft: String, quote: String) -> Bool {
         let request = draft.replacingOccurrences(
             of: #"^(?:(?:can|could|would) you )?(?:please )?"#, with: "", options: .regularExpression)
-        let offers = ["i can ", "i could ", "should i ", "shall i ", "would you like me to "]
         let pending = ["i haven t ", "i have not ", "i didn t ", "i did not "]
-        return offers.contains { quote == $0 + request }
+        return offerPrefixes.contains { quote == $0 + request }
             || pending.contains { quote == $0 + request || quote == $0 + request + " yet" }
     }
 
