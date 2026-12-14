@@ -126,19 +126,11 @@ struct EdgeQuotaPreview: View {
                         .id(change.current.updatedAt)
                         .frame(maxHeight: .infinity, alignment: .top)
                 } else if quotas.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(refreshing ? "Loading quota…" : "Quota unavailable")
-                            .dockFont(.body, weight: .semibold)
-                        Text(
-                            refreshing
-                                ? "Reading connected providers"
-                                : "Open Quota to connect a provider or review its status."
-                        )
-                        .dockFont(.body)
-                        .foregroundStyle(Color.dockSecondaryText)
-                    }
-                    .dockPadding(.top, 12)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    EdgePreviewEmptyState(
+                        icon: .gauge, title: refreshing ? "Loading quota…" : "Quota unavailable",
+                        detail: refreshing
+                            ? "Reading connected providers"
+                            : "Open Quota to connect a provider or review its status.")
                 } else {
                     ScrollView {
                         if layout == .grid { grid } else { list }
@@ -191,29 +183,48 @@ struct EdgeQuotaPreview: View {
     private var list: some View {
         VStack(spacing: 0) {
             ForEach(Array(quotas.enumerated()), id: \.element.provider) { index, snapshot in
-                if index > 0 { Divider().overlay(Color.dockBorderLight).dockPadding(.leading, 28) }
-                HStack(alignment: .top, spacing: 8) {
-                    ProviderMarkBadge(
-                        mark: ProviderMark(providerID: snapshot.provider, displayName: snapshot.displayName))
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(snapshot.displayName)
-                            .dockFont(.body, weight: .semibold)
-                            .lineLimit(1)
-                            .frame(height: 20)
-                        PeakNoticeBadge(quotaID: snapshot.provider, compact: true)
-                        let windows = Self.compactWindows(snapshot.windows)
-                        if windows.isEmpty {
-                            Text(snapshot.safeDetail ?? "No quota windows reported")
-                                .dockFont(.metadata)
-                                .foregroundStyle(Color.dockSecondaryText)
-                                .lineLimit(1)
+                if index > 0 { Divider().overlay(Color.dockBorderLight) }
+                VStack(alignment: .leading, spacing: 4) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            providerName(snapshot).frame(width: 148, alignment: .leading)
+                            meters(snapshot).frame(minWidth: 224)
                         }
-                        ForEach(windows, id: \.window.id) { item in
-                            listMeter(item.label, item.window)
+                        VStack(alignment: .leading, spacing: 6) {
+                            providerName(snapshot)
+                            meters(snapshot)
                         }
                     }
+                    PeakNoticeBadge(quotaID: snapshot.provider, compact: true)
                 }
-                .dockPadding(.vertical, 8)
+                .dockPadding(.vertical, 9)
+            }
+        }
+    }
+
+    private func providerName(_ snapshot: ProviderQuotaSnapshot) -> some View {
+        HStack(spacing: 6) {
+            ProviderMarkBadge(mark: QuotaWorkspaceView.mark(for: snapshot))
+            Text(snapshot.displayName)
+                .dockFont(.body, weight: .semibold)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .help(snapshot.displayName)
+    }
+
+    private func meters(_ snapshot: ProviderQuotaSnapshot) -> some View {
+        let windows = Self.compactWindows(snapshot.windows)
+        return VStack(alignment: .leading, spacing: 6) {
+            if windows.isEmpty {
+                Text(snapshot.safeDetail ?? "No quota windows reported")
+                    .dockFont(.metadata)
+                    .foregroundStyle(Color.dockSecondaryText)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            ForEach(windows, id: \.window.id) { item in
+                listMeter(item.label, item.window)
             }
         }
     }
@@ -227,24 +238,20 @@ struct EdgeQuotaPreview: View {
                 .frame(minWidth: 18, alignment: .leading)
                 .fixedSize()
             if let remaining {
-                GeometryReader { geometry in
-                    Capsule().fill(Color.dockBorder)
-                        .overlay(alignment: .leading) {
-                            Capsule()
-                                .fill(Self.color(window.threshold))
-                                .frame(width: geometry.size.width * remaining / 100)
-                        }
-                        .overlay(alignment: .leading) {
-                            if let marker {
+                DockProgressBar(fraction: remaining / 100, tint: Self.color(window.threshold), track: .dockBorder)
+                    .overlay(alignment: .leading) {
+                        if let marker {
+                            GeometryReader { geometry in
                                 RoundedRectangle(cornerRadius: 1)
                                     .fill(Color.dockWarningFill)
                                     .frame(width: 2, height: 9)
                                     .offset(x: min(max(0, geometry.size.width * marker / 100), geometry.size.width - 2))
                             }
+                            .frame(height: 9)
                         }
-                }
-                .frame(height: 4)
+                    }
                 Text("\(Int(remaining.rounded()))%")
+                    .fontWeight(.semibold)
                     .monospacedDigit()
                     .frame(width: 34, alignment: .trailing)
             } else {
@@ -252,9 +259,11 @@ struct EdgeQuotaPreview: View {
                     .foregroundStyle(Color.dockSecondaryText)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            resetText(window)
-                .foregroundStyle(Color.dockSecondaryText)
-                .frame(width: 48, alignment: .trailing)
+            ZStack(alignment: .trailing) {
+                Color.clear.frame(width: 54, height: 1)
+                resetText(window).monospacedDigit().foregroundStyle(Color.dockSecondaryText)
+            }
+            .frame(width: 54, alignment: .trailing)
         }
         .dockFont(.metadata)
         .lineLimit(1)

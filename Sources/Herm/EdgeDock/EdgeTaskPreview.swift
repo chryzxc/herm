@@ -511,36 +511,55 @@ struct EdgeTaskPreview: View {
         -> some View
     {
         if !items.isEmpty {
-            let showsBotCount = section == .inProgress && workingBotCount > 0
             let botStatuses = items.filter(\.isBotStatusOnly)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    DockSectionLabel(title: section.title, count: showsBotCount ? nil : items.count)
-                    Spacer(minLength: 0)
-                    if showsBotCount {
-                        Text(workingBotCount == 1 ? "1 bot working" : "\(workingBotCount) bots working")
-                            .dockFont(.metadata)
-                            .foregroundStyle(Color.dockMetadataText)
-                            .lineLimit(1)
+            let rows = items.filter { !$0.isBotStatusOnly }
+            VStack(alignment: .leading, spacing: 4) {
+                if botStatuses.isEmpty {
+                    sectionHeading(section, items: items)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            sectionHeading(section, items: items)
+                            workingBotStatuses(botStatuses).fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            sectionHeading(section, items: items)
+                            workingBotStatuses(botStatuses)
+                        }
                     }
-                    let targets = EdgeFinishedReadTargets(tasks: items)
-                    if section == .finished, let markFinishedRead, !targets.isEmpty {
-                        DockIconButton(
-                            icon: .checks, label: "Mark finished as read", size: 20,
-                            style: DockThemePalette(theme: chrome)
-                        ) { markFinishedRead(targets) }
-                    }
-                }.frame(height: 20)
-                if !botStatuses.isEmpty {
-                    workingBotStatuses(botStatuses)
                 }
-                ForEach(items.filter { !$0.isBotStatusOnly }, id: \.presentationID) { card($0, now: now) }
+                ForEach(rows, id: \.presentationID) { card($0, now: now) }
             }
         }
     }
 
+    private func sectionHeading(_ section: EdgeNotchTask.Section, items: [EdgeNotchTask]) -> some View {
+        let showsBotCount = section == .inProgress && workingBotCount > 0
+        return HStack(spacing: 8) {
+            DockSectionLabel(title: section.title, count: showsBotCount ? nil : items.count)
+            Color.dockBorderLight.frame(minWidth: 12, maxWidth: .infinity).frame(height: 1)
+            if showsBotCount {
+                Text(workingBotCount == 1 ? "1 bot working" : "\(workingBotCount) bots working")
+                    .dockFont(.metadata)
+                    .foregroundStyle(Color.dockMetadataText)
+                    .lineLimit(1)
+            }
+            if section == .finished, let markFinishedRead {
+                let targets = EdgeFinishedReadTargets(tasks: items)
+                if !targets.isEmpty {
+                    DockIconButton(
+                        icon: .checks, label: "Mark finished as read", size: 20,
+                        style: DockThemePalette(theme: chrome)
+                    ) { markFinishedRead(targets) }
+                }
+            }
+        }
+        .frame(minHeight: 20)
+        .dockPadding(.horizontal, 10)
+    }
+
     private func workingBotStatuses(_ tasks: [EdgeNotchTask]) -> some View {
-        DockChipFlow(spacing: 12) {
+        DockChipFlow(spacing: 12, hugsContent: true) {
             ForEach(tasks, id: \.presentationID) { task in
                 HStack(spacing: 6) {
                     if let avatar = task.avatar(in: bots, images: avatarImages) {
@@ -796,7 +815,7 @@ struct EdgeTaskPreview: View {
     }
 
     private func taskButtonLabel(_ task: EdgeNotchTask, now: Date) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(spacing: 10) {
             if let assignee = task.kanbanTask?.assignee, !assignee.isEmpty {
                 let avatar = task.avatar(in: bots, images: avatarImages)
                 Group {
@@ -810,7 +829,6 @@ struct EdgeTaskPreview: View {
                     statusMark(task, role: .badge)
                         .offset(x: 4, y: 4)
                 }
-                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                 .accessibilityLabel("Assigned to \(avatar?.bot.name ?? assignee)")
             } else if let avatar = task.avatar(in: bots, images: avatarImages) {
                 // The session's Bot (or the default one) stands in for the
@@ -827,13 +845,11 @@ struct EdgeTaskPreview: View {
                             .offset(x: 4, y: 4)
                     }
                 }
-                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                 .accessibilityLabel("\(avatar.bot.name), \(task.displayStatus)")
             } else {
                 // Same column as the avatars, so titles line up across rows.
                 statusMark(task)
                     .frame(width: Self.avatarSize, height: Self.avatarSize)
-                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -843,12 +859,23 @@ struct EdgeTaskPreview: View {
                     if let gateway = task.gatewayName {
                         GatewaySessionPill(name: gateway)
                     }
-                    Spacer(minLength: 6)
-                    trailing(for: task, now: now)
+                    if task.isCurrent {
+                        Text("Current")
+                            .foregroundStyle(Color.dockSecondaryText)
+                            .dockPill()
+                            .fixedSize()
+                    }
+                    Spacer(minLength: 0)
+                    if !task.isCurrent, let updatedAt = task.updatedAt {
+                        Text("\(EdgeQuotaPreview.shortDuration(now.timeIntervalSince(updatedAt))) ago")
+                            .dockFont(.metadata).monospacedDigit()
+                            .foregroundStyle(Color.dockMetadataText)
+                            .fixedSize()
+                    }
                 }
                 HStack(spacing: 0) {
                     // Hue only for trouble; everything else stays neutral.
-                    // The spinner and shimmer already say "Working"; show only the activity.
+                    // The activity mark already says "Working".
                     let showStatus = !(task.tone == .working && task.detail?.isEmpty == false)
                     if showStatus {
                         Text(task.displayStatus)
@@ -870,9 +897,6 @@ struct EdgeTaskPreview: View {
                 if task.detail?.hasPrefix(OnDeviceAssist.attribution + " · ") == true {
                     OnDeviceAssistNotice()
                 }
-                if task.tone == .working {
-                    DockShimmerTrack(tone: task.tone, muted: true).dockPadding(.top, 3)
-                }
             }
         }
         .dockPadding(.horizontal, 10)
@@ -891,34 +915,10 @@ struct EdgeTaskPreview: View {
         return model
     }
 
-    @ViewBuilder
-    private func trailing(for task: EdgeNotchTask, now: Date) -> some View {
-        if task.isCurrent {
-            Text("Current")
-                .dockFont(.metadata, weight: .medium)
-                .foregroundStyle(Color.dockSecondaryText)
-                .dockPill()
-                .fixedSize()
-        } else if let updatedAt = task.updatedAt {
-            Text("\(EdgeQuotaPreview.shortDuration(now.timeIntervalSince(updatedAt))) ago")
-                .dockFont(.metadata).monospacedDigit()
-                .foregroundStyle(Color.dockMetadataText)
-                .fixedSize()
-        }
-    }
-
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: DockSpacing.tight) {
-            Text(emptyTitle)
-                .dockFont(.body, weight: .semibold)
-            Text(emptyDetail)
-                .dockFont(.body)
-                .foregroundStyle(Color.dockSecondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .dockPadding(.horizontal, 10)
-        .dockPadding(.top, DockSpacing.group)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        EdgePreviewEmptyState(
+            icon: isOffline || kanbanUnavailable ? .warningCircle : .listChecks,
+            title: emptyTitle, detail: emptyDetail)
     }
 
     private var emptyTitle: String {
@@ -930,7 +930,7 @@ struct EdgeTaskPreview: View {
         if isOffline { return "Updates will resume when Herm reconnects." }
         return kanbanUnavailable
             ? "The board could not be refreshed. Herm will retry automatically."
-            : "Running sessions, Kanban cards and unopened results appear here."
+            : "Active chats, Kanban cards and new results appear here."
     }
 
     /// Both placements lead with a labelled message entry, then the shared icon actions.
@@ -939,14 +939,14 @@ struct EdgeTaskPreview: View {
             if let quickMessage {
                 Button(action: quickMessage) {
                     HStack(spacing: 8) {
-                        DockIcon(.chats, size: 13, color: .dockSecondaryText)
+                        DockIcon(.pencilSimple, size: 14, color: .dockSecondaryText)
                         Text("Quick message…").dockFont(.body).foregroundStyle(Color.dockSecondaryText)
                             .lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .dockPadding(.horizontal, 12)
                     .frame(maxWidth: .infinity, minHeight: 30)
-                    .background(Capsule().fill(Color.dockSurface4.opacity(0.6)))
+                    .dockWell(.sunken, radius: 15)
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.dockHover)

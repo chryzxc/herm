@@ -3138,6 +3138,8 @@ struct EdgeNotchView: View {
         }
     }
 
+    @Namespace private var previewSelection
+
     private var previewTabs: some View {
         HStack(spacing: 2) {
             tabButton("Tasks", isSelected: !state.displaysQuota && !state.displaysStatus) {
@@ -3155,7 +3157,7 @@ struct EdgeNotchView: View {
             }
         }
         .dockPadding(2)
-        .dockWell(.sunken, radius: 14)
+        .dockWell(.raised, radius: 14)
     }
 
     @ViewBuilder private var previewToolbarActions: some View {
@@ -3321,7 +3323,8 @@ struct EdgeNotchView: View {
     }
 
     private func tabButton(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        DockTabButton(title: title, isSelected: isSelected, height: 24, action: action)
+        DockTabButton(
+            title: title, isSelected: isSelected, selectionNamespace: previewSelection, height: 24, action: action)
     }
 }
 

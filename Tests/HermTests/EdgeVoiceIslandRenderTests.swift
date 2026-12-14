@@ -89,10 +89,13 @@ struct EdgeVoiceIslandRenderTests {
         defer { model.shutdown() }
         model.isNotchVoiceConversation = true
         model.voiceState = .listening
-        model.voiceMic.showForSnapshot(
-            transcript: "What’s on my calendar this afternoon?", level: 0.5, errorMessage: nil)
-
-        for side in [EdgeDockSide.top, .right] {
+        model.defaults.set("default", forKey: DockModel.voiceBotFaceKey)
+        for (side, transcript) in [
+            (EdgeDockSide.top, ""), (.top, "What’s on my calendar this afternoon?"),
+            (.right, "What’s on my calendar this afternoon?"),
+        ] {
+            model.voiceMic.showForSnapshot(
+                transcript: transcript, level: transcript.isEmpty ? 0.08 : 0.5, errorMessage: nil)
             let state = EdgeNotchState()
             state.side = side
             state.expanded = true
@@ -122,8 +125,9 @@ struct EdgeVoiceIslandRenderTests {
             let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
             let png = try #require(bitmap.representation(using: .png, properties: [:]))
+            let suffix = transcript.isEmpty ? "-listening" : ""
             try png.write(
-                to: URL(fileURLWithPath: directory).appendingPathComponent("voice-notch-\(side.rawValue).png"))
+                to: URL(fileURLWithPath: directory).appendingPathComponent("voice-notch-\(side.rawValue)\(suffix).png"))
         }
     }
 

@@ -436,11 +436,7 @@ struct EdgeVoiceWidget: View {
         }
         .dockPadding(.horizontal, 16)
         .dockPadding(.top, 10)
-        .dockPadding(.bottom, 20)
-        .overlay(alignment: .bottom) {
-            EdgeVoiceLightBand(
-                level: mic.reading, tint: stage.statusTint, thinking: stage.orbMode == .thinking, active: shown)
-        }
+        .dockPadding(.bottom, 12)
         // Content arrives just after the body opens and leaves before it folds.
         // Opacity and a short lift only: a blur over the whole content costs frames on the open.
         .opacity(shown ? 1 : 0)
@@ -503,82 +499,75 @@ struct EdgeVoiceWidget: View {
         let avatar = bot.flatMap { bot in
             bots.avatarImages[bot.id].flatMap { BotAvatarView.showsHermFace($0, id: bot.id) ? nil : (bot, $0) }
         }
-        return HStack(alignment: .center, spacing: 14) {
-            Button {
-                _ = model.voiceOrbTapped()
-            } label: {
-                EdgeVoiceWidgetOrb(
-                    level: mic.reading, mode: stage.orbMode, tint: stage.statusTint,
-                    faceID: bot?.id ?? model.defaults.string(forKey: DockModel.voiceBotFaceKey),
-                    avatar: avatar, active: shown
-                )
-                .frame(width: EdgeVoiceWidgetOrb.side, height: EdgeVoiceWidgetOrb.side)
-                // A Bot switch mid-call swaps the face: the old one spins away, the new one lands.
-                .id(bot?.id)
-                .transition(handoff)
-                .contentShape(Circle())
-            }
-            .buttonStyle(.dockHover)
-            .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.72), value: bot?.id)
-            .help(stage.orbHelp)
-            .accessibilityLabel(stage.orbHelp)
-            VStack(alignment: .leading, spacing: 3) {
-                if let error = mic.errorMessage {
-                    Text("Voice input unavailable")
-                        .dockFont(size: 12, weight: .semibold)
-                        .foregroundStyle(Color.dockWarning)
-                    Text(error)
-                        .dockFont(size: 15, weight: .medium)
-                        .foregroundStyle(Color.dockPrimaryText)
-                        .lineLimit(2)
-                    Button("Try again") {
-                        mic.stop()
-                        model.syncVoiceCapture()
-                    }
-                    .buttonStyle(.dockLink)
-                } else {
-                    HStack(spacing: 8) {
-                        // Work in progress reads as quiet metadata; only live states (listening) carry color.
-                        let quiet = stage.orbMode == .thinking
-                        let wakePrompt =
-                            stage.orbMode == .idle && stage.wakesByVoice && failure == nil && !waitingForCapture
-                        Text(status)
-                            .dockFont(size: wakePrompt ? 18 : 13, weight: quiet ? .regular : .semibold)
-                            .foregroundStyle(
-                                wakePrompt ? Color.dockPrimaryText : quiet ? Color.dockSecondaryText : stage.statusTint
-                            )
-                            .lineLimit(wakePrompt ? 2 : 1)
+        let error = mic.errorMessage
+        let caption = waitingForCapture || error != nil || failure != nil ? nil : line
+        let showSignal =
+            shown && error == nil && failure == nil && !waitingForCapture
+            && !model.isVoiceMicMuted && stage.orbMode != .idle
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                Button {
+                    _ = model.voiceOrbTapped()
+                } label: {
+                    EdgeVoiceWidgetOrb(
+                        level: mic.reading, mode: stage.orbMode, tint: stage.statusTint,
+                        faceID: bot?.id ?? model.defaults.string(forKey: DockModel.voiceBotFaceKey),
+                        avatar: avatar, active: shown
+                    )
+                    .frame(width: EdgeVoiceWidgetOrb.side, height: EdgeVoiceWidgetOrb.side)
+                    // A Bot switch mid-call swaps the face: the old one spins away, the new one lands.
+                    .id(bot?.id)
+                    .transition(handoff)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.dockHover)
+                .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.72), value: bot?.id)
+                .help(stage.orbHelp)
+                .accessibilityLabel(stage.orbHelp)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(error == nil ? status : "Voice input unavailable")
+                            .dockFont(size: caption == nil && error == nil ? 18 : 13, weight: .semibold)
+                            .foregroundStyle(error != nil ? Color.dockWarning : Color.dockPrimaryText)
+                            .lineLimit(2)
                             .contentTransition(.opacity)
                         EdgeVoiceHelperFaces(agents: model.activeSubagents.filter(\.isRunning))
                     }
-                    if let failure {
-                        // A paused call says why, not just "Paused"; the chat keeps the same message.
-                        Text(failure)
-                            .dockFont(size: 13)
-                            .foregroundStyle(Color.dockSecondaryText)
-                            .lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("Try again") { model.resumeVoiceListening(force: true) }
-                            .buttonStyle(.dockLink)
-                    } else if !waitingForCapture,
-                        let caption = line
-                            ?? (stage.orbMode == .listening ? VoiceWidgetCaption("Go ahead, I’m listening") : nil)
-                    {
-                        captionView(caption, dimmed: line == nil)
+                    if showSignal {
+                        EdgeVoiceSignal(level: mic.reading, mode: stage.orbMode, tint: stage.statusTint)
+                            .transition(.opacity)
                     }
                 }
-                if let seen = self.stage.screenContext {
-                    VoiceScreenChip(context: seen).transition(unfold)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                controls
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .animation(reduceMotion ? .easeOut(duration: 0.15) : EdgeVoiceWidget.liquid, value: status)
-            .animation(reduceMotion ? .easeOut(duration: 0.15) : EdgeVoiceWidget.liquid, value: mic.errorMessage)
-            controls
+            if let problem = error ?? failure {
+                Text(problem)
+                    .dockFont(.body)
+                    .foregroundStyle(Color.dockSecondaryText)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Try again") {
+                    if error != nil {
+                        mic.stop()
+                        model.syncVoiceCapture()
+                    } else {
+                        model.resumeVoiceListening(force: true)
+                    }
+                }
+                .buttonStyle(.dockLink)
+            } else if let caption {
+                captionView(caption)
+            }
+            if let seen = self.stage.screenContext {
+                VoiceScreenChip(context: seen).transition(unfold)
+            }
         }
+        .animation(DockMotion.animation(reduceMotion: reduceMotion), value: status)
+        .animation(DockMotion.animation(reduceMotion: reduceMotion), value: error)
     }
 
-    private func captionView(_ caption: VoiceWidgetCaption, dimmed: Bool) -> some View {
+    private func captionView(_ caption: VoiceWidgetCaption) -> some View {
         let handoff: AnyTransition =
             reduceMotion
             ? .opacity
@@ -587,8 +576,8 @@ struct EdgeVoiceWidget: View {
                 removal: .opacity.combined(with: .offset(y: -3)))
         return ZStack(alignment: .topLeading) {
             Text(caption.text)
-                .dockFont(size: 20, weight: .medium)
-                .foregroundStyle(dimmed ? Color.dockSecondaryText : Color.dockPrimaryText)
+                .dockFont(size: 18, weight: .medium)
+                .foregroundStyle(Color.dockPrimaryText)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .id(caption.handoff)
@@ -602,22 +591,30 @@ struct EdgeVoiceWidget: View {
 
     /// Compact call controls at the end of the row.
     private var controls: some View {
-        HStack(spacing: 2) {
-            DockIconButton(
-                icon: model.isVoiceMicMuted ? .microphoneSlash : .microphone,
-                label: model.isVoiceMicMuted ? "Unmute mic" : "Mute mic", hasBackground: false, size: 30,
-                style: DockThemePalette(theme: theme), action: model.toggleVoiceMicMuted)
-            if let onMinimize {
+        HStack(spacing: 8) {
+            HStack(spacing: 2) {
                 DockIconButton(
-                    icon: .minus, label: "Minimize voice", hasBackground: false, size: 30,
-                    style: DockThemePalette(theme: theme), action: onMinimize)
+                    icon: model.isVoiceMicMuted ? .microphoneSlash : .microphone,
+                    label: model.isVoiceMicMuted ? "Unmute mic" : "Mute mic", hasBackground: false, size: 30,
+                    style: DockThemePalette(theme: theme), action: model.toggleVoiceMicMuted)
+                if let onMinimize {
+                    DockIconButton(
+                        icon: .minus, label: "Minimize voice", hasBackground: false, size: 30,
+                        style: DockThemePalette(theme: theme), action: onMinimize)
+                }
             }
-            DockIconButton(
-                icon: .x, label: "End voice", hasBackground: false, size: 30,
-                style: DockThemePalette(theme: theme), action: model.stopVoiceConversation)
+            .dockPadding(3)
+            .dockWell(.raised, radius: 18)
+            Button(action: model.stopVoiceConversation) {
+                DockIcon(.phoneDisconnect, size: 18, weight: .fill, color: .dockDestructive)
+                    .frame(width: 36, height: 36)
+                    .dockWell(.raised, radius: 18)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.dockHover)
+            .help("End voice")
+            .accessibilityLabel("End voice")
         }
-        .dockPadding(3)
-        .dockWell(.raised, radius: 20)
         .fixedSize()
     }
 }
@@ -704,42 +701,45 @@ struct EdgeVoiceWidgetOrb: View {
     }
 }
 
-/// The widget's edge light, kept inside the body so nothing smears past its corners:
-/// a thin band of color along the bottom that widens with your voice and flows while it thinks.
-private struct EdgeVoiceLightBand: View {
+/// Only this small canvas and the orb observe audio levels. Listening follows
+/// the microphone. Other modes show call activity, never a simulated input level.
+private struct EdgeVoiceSignal: View {
     @ObservedObject var level: VoiceMeterReading
+    let mode: VoiceOrbMode
     let tint: Color
-    let thinking: Bool
-    /// False while the widget is folded away, so its light stops drawing.
-    var active = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let flows = active && thinking && !reduceMotion
-        TimelineView(.dockMotion(paused: !flows)) { context in
-            let time = flows ? context.date.timeIntervalSinceReferenceDate : 0
-            let phase = (time * 0.9).truncatingRemainder(dividingBy: 1)
-            let loud = thinking ? 0.55 : min(1, Double(level.level) * 1.6)
-            let light = LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: DockAccentColor.cyan.fill, location: 0.15 + 0.2 * phase),
-                    .init(color: tint, location: 0.5),
-                    .init(color: DockAccentColor.violet.fill, location: 0.65 + 0.2 * phase),
-                    .init(color: .clear, location: 1),
-                ], startPoint: .leading, endPoint: .trailing)
-            ZStack(alignment: .bottom) {
-                // A vertical fade stands in for a glow; a live blur re-rasterizes every frame.
-                Rectangle().foregroundStyle(light).frame(height: 10)
-                    .mask(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom))
-                    .opacity(0.2 + 0.45 * loud)
-                Capsule().foregroundStyle(light).frame(height: 1.5).opacity(0.5 + 0.5 * loud)
+        let moving = DockMotion.isEnabled(reduceMotion: reduceMotion)
+        TimelineView(.dockMotion(rate: 20, paused: !moving)) { context in
+            let time = moving ? context.date.timeIntervalSinceReferenceDate : 0
+            let input = moving ? min(1, max(0, Double(level.level) * 1.6)) : 0
+            Canvas { graphics, size in
+                let count = max(2, Int(size.width / 5))
+                for index in 0..<count {
+                    let x = Double(index) / Double(count - 1)
+                    let envelope = sin(.pi * x)
+                    let wave = abs(sin(15 * x - time * 5) * cos(8 * x + time * 3))
+                    let strength: Double
+                    switch mode {
+                    case .listening: strength = input * envelope * (0.3 + 0.7 * wave)
+                    case .speaking: strength = envelope * (0.25 + 0.75 * wave)
+                    case .thinking, .transcribing:
+                        let distance = x - (0.5 - 0.45 * cos(time * 3))
+                        strength = exp(-60 * distance * distance) * 0.75
+                    case .idle: strength = 0
+                    }
+                    let height = 3 + 13 * strength
+                    let bar = CGRect(x: Double(index) * 5, y: (size.height - height) / 2, width: 3, height: height)
+                    graphics.fill(
+                        Path(roundedRect: bar, cornerRadius: 1.5),
+                        with: .color(tint.opacity(0.4 + 0.6 * min(1, envelope * 0.5 + strength))))
+                }
             }
-            .scaleEffect(x: 0.45 + 0.55 * loud, anchor: .center)
-            .dockPadding(.horizontal, 36)
-            .animation(.smooth(duration: 0.18), value: loud)
         }
-        .frame(height: 12)
+        .frame(maxWidth: 180, maxHeight: 16)
+        .frame(height: 16)
+        .accessibilityHidden(true)
         .allowsHitTesting(false)
     }
 }

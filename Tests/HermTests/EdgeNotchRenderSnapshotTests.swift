@@ -27,45 +27,80 @@ struct EdgeNotchRenderSnapshotTests {
         state.side = .top
         state.bots = ["Pilot", "Rook", "Kite"].map { BotActivityBoardTests.bot($0, sessions: true) }
         state.botActivity = BotActivityBoard.resolve(roster: state.bots, live: [:], signals: BotActivitySignals())
-        state.tasks = ["Review the release", "Plan the next update"].map {
+        let titles = ["Review the release", "Plan the next update across all supported platforms"]
+        state.tasks = titles.enumerated().map { index, title in
             EdgeNotchTask(
-                id: $0, title: $0, phase: .working, statusLabel: "Working", detail: "Reading project files",
-                updatedAt: nil, isCurrent: false, isStatusCurrent: true, session: nil, profileID: "Pilot")
+                id: "task-\(index)", title: title, phase: .working, statusLabel: "Working",
+                detail: "Reading project files", updatedAt: nil, isCurrent: index == 1, isStatusCurrent: true,
+                session: nil,
+                profileID: "Pilot")
         }
         state.tasks[0].gatewayName = "Local"
         state.tasks[1].gatewayName = "Long Remote Gateway Name"
-        let size = state.panelSize
         let model = DockModel(defaults: UserDefaults(suiteName: UUID().uuidString)!, initialSessionID: "snapshot")
         defer { model.shutdown() }
-        let content = EdgeNotchView(
-            state: state, controlCenter: ControlCenterModel(), notchVoiceModel: model, openDock: {}
-        )
-        .frame(width: size.width, height: size.height)
-        .environment(\.colorScheme, .dark)
-        let host = NSHostingView(rootView: content)
-        host.frame = NSRect(origin: .zero, size: size)
-        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.appearance = EdgeNotchState.themeSurface(for: state.side).windowAppearance
-        window.contentView = host
-        window.orderFrontRegardless()
-        defer { window.orderOut(nil) }
-        let cases: [(name: String, showsQuota: Bool, cameraWidth: CGFloat)] = [
-            ("working-bots", false, EdgeNotchMetrics.fallbackWidth),
-            ("quota-toolbar", true, EdgeNotchMetrics.fallbackWidth),
-            ("wide-camera-toolbar", false, 280),
+        let control = ControlCenterModel()
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        defaults.set(EdgeQuotaLayout.list.rawValue, forKey: EdgeQuotaLayout.storageKey)
+        func window(_ label: String, _ percent: Double, _ hours: Double) -> ProviderQuotaWindow {
+            ProviderQuotaWindow(
+                id: label, label: label, remainingPercent: percent, remainingDisplay: nil, limitDisplay: nil,
+                resetsAt: .now.addingTimeInterval(hours * 3600), resetsDisplay: nil)
+        }
+        control.providerQuotas = [
+            ProviderQuotaSnapshot(
+                provider: "claude", displayName: "Claude Code", model: nil, updatedAt: .now,
+                windows: [window("Session", 82, 3), window("Weekly", 19, 42)], safeDetail: nil),
+            ProviderQuotaSnapshot(
+                provider: "codex", displayName: "Codex (Account 1)", model: nil, updatedAt: .now,
+                windows: [window("Session", 66, 4)], safeDetail: nil),
+            ProviderQuotaSnapshot(
+                provider: "gemini", displayName: "Gemini", model: nil, updatedAt: .now,
+                windows: [window("Daily", 8, 12)], safeDetail: nil),
         ]
-        for item in cases {
-            state.showsQuota = item.showsQuota
-            state.notchSize.width = item.cameraWidth
-            for _ in 0..<3 {
+        func render(_ name: String) async throws {
+            let size = state.panelSize
+            let content = EdgeNotchView(
+                state: state, controlCenter: control, quickMessageModel: model,
+                notchVoiceModel: model, openDock: {}
+            )
+            .frame(width: size.width, height: size.height)
+            .environment(\.colorScheme, .dark)
+            .defaultAppStorage(defaults)
+            let host = NSHostingView(rootView: content)
+            host.frame = NSRect(origin: .zero, size: size)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.appearance = EdgeNotchState.themeSurface(for: state.side).windowAppearance
+            window.contentView = host
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            for _ in 0..<8 {
                 host.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(100))
             }
             let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: rep)
             let data = try #require(rep.representation(using: .png, properties: [:]))
-            try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent(item.name + ".png"))
+            try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
         }
+
+        try await render("working-bots")
+        state.showsQuota = true
+        try await render("quota-toolbar")
+        state.showsQuota = false
+        state.notchSize.width = 280
+        try await render("wide-camera-toolbar")
+        state.side = .right
+        control.projectionRefreshStates["provider.quota"] = ProjectionRefreshState(isStale: true, isRefreshing: false)
+        try await render("side-working-bots")
+        state.showsQuota = true
+        try await render("side-quota")
+        state.showsQuota = false
+        control.providerQuotas = []
+        state.tasks = []
+        state.bots = []
+        state.botActivity = BotActivityBoard.resolve(roster: [], live: [:], signals: BotActivitySignals())
+        try await render("side-empty")
     }
 
     @Test func renderQuickReplyStates() async throws {
