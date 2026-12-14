@@ -2681,6 +2681,9 @@ Older Hermes runtimes must show support as unavailable, never local-only pins.
 ### Settings workspace
 
 The macOS Settings command opens the existing Settings workspace in the active Herm surface.
+General offers Quit Herm with a confirmation. Command-W closes the focused
+workspace or hides the floating workspace. The menu bar, notch, and
+notification delivery remain available until Herm quits.
 Performance capture records timing and publication counts by default. Enabling stack samples adds stalled-frame stacks and publication call sites.
 
 Gateway settings put Connections above the single editor. Rows separate the
@@ -6110,6 +6113,10 @@ combinations of supported components. Simple answers still use Markdown.
 Timeline uses compact 36pt bot faces and shows bot context only after selection. Summary metrics and Steps controls wrap at narrow widths, placing search above the actions when needed. Steps offers Follow and Fit time actions and Next error navigation that wraps through failed steps. Replay is labeled, and bot/subagent sections remain separate.
 
 ### Integrations workspace
+
+The Models & tools settings link directly from the installed Skills and MCP
+inventories to their respective Integrations categories. The workspace’s
+gateway and profile selectors identify the configuration being managed.
 
 **Integrations** replaces the separate Capabilities and Messaging destinations.
 Its categories are Messaging, Skills, Tools, Connectors, Plugins, and MCP servers.

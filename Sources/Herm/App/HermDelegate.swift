@@ -734,6 +734,8 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         return true
     }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     func applicationWillTerminate(_ notification: Notification) {
         edgeDock?.shutdown()
         GatewayWorkspaces.shared.stop()

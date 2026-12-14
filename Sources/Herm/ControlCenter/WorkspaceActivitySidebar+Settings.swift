@@ -723,6 +723,8 @@ extension WorkspaceActivitySidebar {
                         isExpanded: isShowingAllSkills,
                         onToggle: { isShowingAllSkills.toggle() }
                     )
+                    Button("Manage skills") { openIntegrationSettings(.skills) }
+                        .buttonStyle(.dockSecondary)
 
                 }
                 SettingsSection(
@@ -787,6 +789,8 @@ extension WorkspaceActivitySidebar {
                     } else {
                         configurationList(configuration.mcpServers, empty: "No MCP servers configured in Hermes.")
                     }
+                    Button("Manage MCP servers") { openIntegrationSettings(.mcp) }
+                        .buttonStyle(.dockSecondary)
                     if model.sessionID != nil {
                         Button {
                             isShowingMCPReloadConfirmation = true
@@ -847,9 +851,14 @@ extension WorkspaceActivitySidebar {
         }
     }
 
+    private func openIntegrationSettings(_ category: IntegrationsCategory) {
+        selectedIntegrationsWorkspace.selectCategory(category)
+        select(.integrations)
+    }
+
     var generalPreferencesSection: some View {
         VStack(alignment: .leading, spacing: 17) {
-            SettingsSection(title: "Restart", subtitle: "Herm app", tint: .dockAccent) {
+            SettingsSection(title: "Quit or restart", subtitle: "Herm app", tint: .dockAccent) {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 8) {
@@ -862,6 +871,16 @@ extension WorkspaceActivitySidebar {
                                 .buttonStyle(.dockSecondary)
                                 .dockFont(.body, weight: .medium)
                                 .disabled(agentUpdateService.isBusy)
+                            Button("Quit Herm") { isShowingDockQuitConfirmation = true }
+                                .buttonStyle(.dockSecondary)
+                                .confirmationDialog("Quit Herm?", isPresented: $isShowingDockQuitConfirmation) {
+                                    Button("Quit Herm", role: .destructive) { NSApp.terminate(nil) }
+                                    Button("Cancel", role: .cancel) {}
+                                } message: {
+                                    Text(
+                                        "Herm’s notch and notifications will stop. Closing the workspace with ⌘W keeps Herm running."
+                                    )
+                                }
                         }
                         Text("Relaunches the app and reloads the selected Codex account.")
                             .dockFont(.body)

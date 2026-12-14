@@ -502,6 +502,9 @@ Shared interface motion includes smoothly updating progress meters and section c
 
 ### Conversations
 
+Press **⌘W** to close the workspace and keep Herm running in the menu bar.
+Use **⌘Q** or **Settings → General → Quit Herm** to exit the app.
+
 The chat composer updates its height to fit the draft when you finish resizing
 the window or a pane.
 
@@ -1585,6 +1588,10 @@ loads independently of core status, and large diff gutters draw from the visible
 source rows. Deleting a session also releases its retained browser workspace.
 
 ### Integrations workspace
+
+Open **Manage skills** or **Manage MCP servers** from **Settings → Models &
+tools** to go directly to that category. Use the gateway and profile selectors
+in Integrations to choose which agent’s configuration to manage.
 
 **Integrations** replaces the separate Capabilities and Messaging destinations.
 Its categories are Messaging, Skills, Tools, Connectors, Plugins, and MCP servers.

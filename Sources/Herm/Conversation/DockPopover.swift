@@ -386,17 +386,7 @@ struct DockPopover: View {
                         goForward: goForward,
                         newChat: startNewChatInCurrentGateway,
                         stopGeneration: { commandPanes.commandConversation?.stop() },
-                        closeSession: {
-                            let gateway = gatewayChatWorkspace
-                            let panes = gateway?.panes ?? sessionPanes
-                            if let panel = panes.activePanel, let id = panel.selectedID {
-                                panes.closeTab(id, in: panel.id)
-                            } else if gateway != nil {
-                                fullscreenSurface = .conversation
-                            } else {
-                                startNewConversation()
-                            }
-                        },
+                        closeWorkspace: { leaveIntegrations { onClose() } },
                         toggleSidebar: { isChatListCollapsed.toggle() },
                         toggleInspector: toggleInspectorPanel,
                         toggleActivity: toggleStatusActivity,

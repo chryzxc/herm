@@ -199,6 +199,7 @@ struct WorkspaceActivitySidebar: View {
     @State var pendingProcess: ProcessStopConfirmation?
     @State var pendingAgentID: String?
     @State var isShowingDockRestartConfirmation = false
+    @State var isShowingDockQuitConfirmation = false
     /// Read on appear: `status` is a blocking XPC call, and a `@State` default re-runs on every init.
     @State var opensAtLogin = false
     @State var isShowingEmergencyStopConfirmation = false
