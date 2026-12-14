@@ -478,6 +478,8 @@ struct ConversationTranscriptView: View, Equatable {
                 onCheckDelivery: {
                     Task { await model.checkDeliveryStatus(owner: owner, generation: generation) }
                 },
+                onDeleteQueued: context.deletableQueuedMessages.contains(message.id)
+                    ? { source.perform(.deleteQueued, target: target) } : nil,
                 onCopy: { source.perform(.copy, target: target) },
                 onBranch: { source.perform(.branch, target: target) },
                 onReadAloud: { source.perform(.readAloud, target: target) },

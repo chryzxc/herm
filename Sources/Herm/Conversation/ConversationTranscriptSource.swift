@@ -68,6 +68,7 @@ struct ConversationTranscriptSnapshot: Equatable {
         let historyLoading: Bool
         let latestRequest: Int
         let deliveryStates: [UUID: MessageDeliveryStatus]
+        let deletableQueuedMessages: Set<UUID>
         let deliveryChecking: Bool
         let deliveryCheckNote: String?
         let deliveryCheckAvailable: Bool
@@ -555,6 +556,8 @@ final class ConversationTranscriptSource: ObservableObject {
         navigator: MessageNavigatorSnapshot, mountedRows: MountedRows
     ) -> ConversationTranscriptSnapshot {
         let preview = model.sessionTranscriptPreview
+        let owner = model.composerDraftKey
+        let pendingSends = model.pendingSessionSends.filter { $0.owner == owner }
         let clamped = ConversationMessageWindow.visibleRange(range, totalCount: messages.count)
         let range =
             clamped.isEmpty && !messages.isEmpty
@@ -637,13 +640,14 @@ final class ConversationTranscriptSource: ObservableObject {
                 pendingActions: actions.pendingActions, speakingID: voice.speakingMessageID,
                 historyLoading: model.isLoadingTranscriptHistory, latestRequest: model.scrollToLatestMessageRequest,
                 deliveryStates: Dictionary(
-                    model.pendingSessionSends.filter { $0.owner == model.composerDraftKey }
-                        .compactMap { pending -> (UUID, MessageDeliveryStatus)? in
-                            guard let label = pending.deliveryStatus else { return nil }
-                            return (pending.visibleMessageID ?? pending.message.id, label)
-                        }, uniquingKeysWith: { first, _ in first }),
-                deliveryChecking: model.deliveryChecksInFlight.contains(model.composerDraftKey),
-                deliveryCheckNote: model.deliveryCheckNotes[model.composerDraftKey],
+                    pendingSends.compactMap { pending -> (UUID, MessageDeliveryStatus)? in
+                        guard let label = pending.deliveryStatus else { return nil }
+                        return (pending.visibleMessageID ?? pending.message.id, label)
+                    }, uniquingKeysWith: { first, _ in first }),
+                deletableQueuedMessages: Set(
+                    pendingSends.compactMap { $0.cancellableAdmissionID == nil ? nil : $0.message.id }),
+                deliveryChecking: model.deliveryChecksInFlight.contains(owner),
+                deliveryCheckNote: model.deliveryCheckNotes[owner],
                 deliveryCheckAvailable: model.sessionStorageID != nil
             ), prepend: model.lastTranscriptPrepend,
             navigator: navigator,
@@ -696,6 +700,12 @@ extension ConversationTranscriptSource {
                     let current = model.messages.first(where: { $0.id == target.messageID })
                 else { return }
                 await model.toggleMessagePinned(current)
+            }
+        case .deleteQueued:
+            let owner = model.composerDraftKey
+            let generation = model.sessionResumeGeneration
+            actions.run(message.id, action: kind) { [model] in
+                await model.deleteQueuedMessage(message.id, owner: owner, generation: generation)
             }
         }
     }

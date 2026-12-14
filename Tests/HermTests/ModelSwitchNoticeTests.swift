@@ -15,7 +15,10 @@ private final class ModelSwitchNoticeRPC: HermesRPCClientProtocol {
     var liveID = "owner"
     var liveProfile = "profile"
     var resume: [String: Any]?
-    var mutation: [String: Any]?
+    var mutations: [[String: Any]] = []
+    var mutation: [String: Any]? { mutations.last }
+    var confirmationWarnings: [String] = []
+    var acceptsConfirmation = true
     var rows: [[String: Any]] = []
 
     func connect() async throws {}
@@ -29,9 +32,20 @@ private final class ModelSwitchNoticeRPC: HermesRPCClientProtocol {
             ]
         }
         if method == "session.mutate" {
-            mutation = params
+            mutations.append(params)
             if rejectsSwitch { throw NSError(domain: "fixture", code: 1) }
+            let confirmation = (params["payload"] as? [String: String])?["confirm"]
+            if !confirmationWarnings.isEmpty, confirmation != "fixture-confirmation" || !acceptsConfirmation {
+                return [
+                    "operation": "model", "session_id": "owner", "status": "confirmation_required",
+                    "confirm": "fixture-confirmation", "confirm_message": "Large context model switch",
+                    "warnings": confirmationWarnings.map { ["kind": $0] },
+                ]
+            }
             return ["operation": "model", "model": "chosen", "session_id": "owner"]
+        }
+        if method == "config.get" {
+            return ["value": params["key"] as? String == "reasoning" ? "medium" : "normal"]
         }
         return [:]
     }
@@ -72,7 +86,8 @@ struct ModelSwitchNoticeTests {
             HermesModelOption(provider: "example", model: "chosen"), sessionID: "owner", profileID: "profile",
             client: rpc)
 
-        #expect(model == "chosen")
+        #expect(model.model == "chosen")
+        #expect(model.contextWarning == nil)
         #expect(rpc.resume?["session_id"] as? String == "owner")
         #expect(rpc.resume?["profile"] as? String == "profile")
         #expect(rpc.resume?["omit_messages"] as? Bool == true)
@@ -139,14 +154,17 @@ struct ModelSwitchNoticeTests {
         #expect(SystemEvent.modelSwitchProvider("Future marker format") == nil)
     }
 
-    @Test func confirmedSwitchLoadsDurableNoticeAndDeduplicatesPaging() async throws {
+    @Test(arguments: [false, true])
+    func confirmedSwitchLoadsDurableNoticeAndDeduplicatesPaging(largeContext: Bool) async throws {
         let rpc = ModelSwitchNoticeRPC()
+        if largeContext { rpc.confirmationWarnings = ["context_cache"] }
         rpc.rows = [row()]
         let model = makeModel(rpc)
+        model.actionErrors = DockActionErrorCenter()
         model.sessionStorageID = "stored-owner"
         model.sessionProfileID = "profile"
         model.transcriptHistoryCursor = TranscriptHistoryCursor(storageSessionID: "stored-owner", profileID: "profile")
-        model.updateSessionModel(HermesModelOption(provider: "example", model: "chosen"))
+        model.updateSessionModel(HermesModelOption(provider: "example", model: "chosen")) { _ in true }
         for _ in 0..<500 {
             if !model.isUpdatingSessionModel { break }
             try await Task.sleep(for: .milliseconds(10))
@@ -156,7 +174,25 @@ struct ModelSwitchNoticeTests {
         #expect(mutation["expected_revision"] as? Int == 12)
         #expect(mutation["expected_generation"] as? Int == 3)
         #expect(mutation["profile"] as? String == "profile")
-        #expect(mutation["payload"] as? [String: String] == ["provider": "example", "model": "chosen"])
+        let initial = try #require(rpc.mutations.first)
+        let initialPayload = ["provider": "example", "model": "chosen"]
+        #expect(initial["payload"] as? [String: String] == initialPayload)
+        #expect(rpc.mutations.count == (largeContext ? 2 : 1))
+        if largeContext {
+            var confirmedPayload = initialPayload
+            confirmedPayload["confirm"] = "fixture-confirmation"
+            #expect(mutation["payload"] as? [String: String] == confirmedPayload)
+            #expect(mutation["request_id"] as? String != initial["request_id"] as? String)
+            #expect(mutation["session_id"] as? String == initial["session_id"] as? String)
+            #expect(mutation["expected_revision"] as? Int == initial["expected_revision"] as? Int)
+            #expect(mutation["expected_generation"] as? Int == initial["expected_generation"] as? Int)
+            #expect(mutation["profile"] as? String == initial["profile"] as? String)
+            #expect(model.actionErrors.current?.isWarning == true)
+            #expect(model.actionErrors.current?.message.contains("full-price input charge") == true)
+        } else {
+            #expect(model.actionErrors.current == nil)
+        }
+        #expect(model.runtimeConfigurationError == nil)
         #expect(model.lastComposerSelection(for: "profile").model?.id == "example|chosen")
         let message = try #require(model.messages.first)
         #expect(message.systemEvent?.isModelSwitch == true)
@@ -169,6 +205,30 @@ struct ModelSwitchNoticeTests {
         var cursor = try #require(model.transcriptHistoryCursor)
         let page = try #require(TranscriptHistoryPaging.page(from: ["messages": rpc.rows]))
         #expect(TranscriptHistoryPaging.advance(&cursor, with: page, limit: 120).isEmpty)
+    }
+
+    @Test func decliningTheContextWarningDoesNotSwitchModels() async {
+        let rpc = ModelSwitchNoticeRPC()
+        rpc.confirmationWarnings = ["context_cache"]
+        await #expect(throws: CancellationError.self) {
+            try await HermesSessionModelMutation.apply(
+                HermesModelOption(provider: "example", model: "chosen"), sessionID: "owner", profileID: "profile",
+                client: rpc, confirmContextSwitch: { _ in false })
+        }
+        #expect(rpc.mutations.count == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func repeatedOrMixedConfirmationDoesNotCountAsASwitch(repeated: Bool) async {
+        let rpc = ModelSwitchNoticeRPC()
+        rpc.confirmationWarnings = repeated ? ["context_cache"] : ["context_cache", "data_policy"]
+        rpc.acceptsConfirmation = false
+        await #expect(throws: QuickDraftError.self) {
+            try await HermesSessionModelMutation.apply(
+                HermesModelOption(provider: "example", model: "chosen"), sessionID: "owner", profileID: "profile",
+                client: rpc, confirmContextSwitch: { _ in true })
+        }
+        #expect(rpc.mutations.count == (repeated ? 2 : 1))
     }
 
     @Test func sessionSwitchDuringReadCannotInsertIntoAnotherChat() async {

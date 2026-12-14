@@ -21,8 +21,8 @@ extension DockModel {
                 if isNotchVoiceConversation, !voiceState.isNativeConversationActive, sessionID == nil { return }
                 let event = HermesEventRouter.Event(type: type, params: params)
                 if let owner = event.sessionID,
-                    !sessionEventOwners(requestedSessionID: requestedSessionID, includeRecovery: false).contains(owner),
-                    backgroundTurnOwners.values.contains(where: { $0.runtimeID == owner })
+                    backgroundTurnOwners.values.contains(where: { $0.runtimeID == owner }),
+                    !sessionEventOwners(requestedSessionID: requestedSessionID, includeRecovery: false).contains(owner)
                 {
                     if type == "message.complete" || type == "error" {
                         handleGatewayEvent(event, recoveryOnly: true)
@@ -54,6 +54,14 @@ extension DockModel {
     func receiveGatewayEvent(_ type: String, params: [String: Any]) {
         var params = params
         switch type {
+        case "agent.terminal.output":
+            guard params["seq"] is NSNumber, (params["session_id"] as? String)?.isEmpty == false,
+                acceptGatewayEvent(type: type, params: params)
+            else { return }
+            // Replay can also deliver these frames with their original payload.
+            params.removeValue(forKey: "payload")
+            eventRouter.route(.init(type: type, params: params), includingGlobal: false)
+            return
         case "approval.request", "clarify.request", "approval.settled", "clarify.settled":
             if var payload = params["payload"] as? [String: Any], let id = payload["prompt_id"] as? String {
                 guard !id.isEmpty, payload["request_id"] == nil || payload["request_id"] as? String == id else {
@@ -86,6 +94,22 @@ extension DockModel {
         let noticePayload = event.payload
         let eventSessionID = event.sessionID
         if Self.isConversationPromptEvent(type), promptOwner(of: event) == nil { return }
+        // The authority emits a completion for a cancelled queue admission with no execution.
+        // It must not settle the active turn or release the local composer queue.
+        if type == "message.complete", noticePayload["outcome"] as? String == "cancelled",
+            params["execution_generation"] == nil, noticePayload["execution_generation"] == nil,
+            let admissionID = params["admission_id"] as? String, !admissionID.isEmpty,
+            noticePayload["admission_id"] as? String == admissionID
+        {
+            guard acceptGatewayEvent(type: type, params: params) else { return }
+            eventRouter.route(event, includingGlobal: false)
+            guard let sessionID, eventSessionID == sessionID,
+                [params["profile"], noticePayload["profile"]].compactMap({ $0 as? String })
+                    .allSatisfy({ Self.normalizedProfileID($0) == (sessionProfileID ?? profileScopeID) })
+            else { return }
+            removeCancelledSend(admissionID: admissionID, owner: composerDraftKey)
+            return
+        }
         let storedTip = transcriptHistoryCursor?.readOnlyResolvedSessionID
         let matchesSelection = eventSessionID.map { owner in
             currentSessionIDs.contains(owner) || owner == storedTip || rowSessionID(owner) == sessionStorageID
@@ -663,6 +687,11 @@ extension DockModel {
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.gatewayReplayInFlight.remove(sessionID) }
+            @MainActor func ownsSelectedTranscript() -> Bool {
+                self.sessionResumeGeneration == generation && self.botSelectionConnectionEpoch == connectionEpoch
+                    && self.sessionID == sessionID && (self.sessionProfileID ?? self.profileScopeID) == profile
+                    && !self.hasShutDown
+            }
             do {
                 var scope: [String: Any] = ["session_id": sessionID]
                 if native, profile == nil { return }
@@ -700,6 +729,7 @@ extension DockModel {
                                 self.sessionStorageID == nil || self.sessionStorageID == storageID
                             else { return }
                             self.restoreOpenConversationPrompts(from: snapshot, for: sessionID)
+                            self.conversationReplayNeedsRefresh = true
                             return
                         }
                         let key = self.workspaceIdentity(profileID: profile, sessionID: storageID)
@@ -753,6 +783,7 @@ extension DockModel {
                             self.gatewayReplayHistory = GatewayReplayHistory()
                         }
                         _ = self.gatewayReplayHistory.accept(lastSequence, for: sessionID)
+                        self.conversationReplayNeedsRefresh = false
                         return
                     }
                     result["open_requests"] = snapshot["open_requests"]
@@ -770,6 +801,7 @@ extension DockModel {
                         self.attentionProfile(sessionID: sessionID, params: [:]) == profile
                     else { return }
                     self.restoreOpenConversationPrompts(from: snapshot, for: sessionID)
+                    if ownsSelectedTranscript() { self.conversationReplayNeedsRefresh = true }
                     return
                 }
                 if native || result["replay_epoch"] == nil,
@@ -811,9 +843,13 @@ extension DockModel {
                     self.receiveGatewayEvent(event.type, params: event.params)
                 }
                 if (result["truncated"] as? Bool) == true {
+                    if ownsSelectedTranscript() { self.conversationReplayNeedsRefresh = true }
                     self.refreshDelegationStatus()
                 }
             } catch {
+                if sequence > 0, ownsSelectedTranscript(), !(error is CancellationError) {
+                    self.conversationReplayNeedsRefresh = true
+                }
                 DebugLog.write(
                     "activity: gateway replay unavailable: \(Self.safeUserDiagnostic(error.localizedDescription))")
             }
@@ -1313,6 +1349,8 @@ extension DockModel {
             if status == .idle { status = .working }
         }
         switch type {
+        case "session.replay_gap":
+            if targetsInspectorOwner() { conversationReplayNeedsRefresh = true }
         case "session.control.update":
             applySessionControlEvent(payload, sessionID: currentSessionID)
         case "session.info":

@@ -9,6 +9,7 @@ enum ConversationMessageActionKind: String, CaseIterable, Identifiable {
     case refresh
     case reply
     case pin
+    case deleteQueued
 
     var id: String { rawValue }
 
@@ -20,6 +21,7 @@ enum ConversationMessageActionKind: String, CaseIterable, Identifiable {
         case .refresh: .arrowClockwise
         case .reply: .arrowBendUpLeft
         case .pin: .pushPin
+        case .deleteQueued: .trash
         }
     }
 
@@ -31,6 +33,7 @@ enum ConversationMessageActionKind: String, CaseIterable, Identifiable {
         case .refresh: "Refresh this response"
         case .reply: "Reply to this message"
         case .pin: "Pin message"
+        case .deleteQueued: "Delete queued message"
         }
     }
 }
@@ -62,6 +65,8 @@ struct ConversationMessageRow: View, Equatable {
     let deliveryCheckNote: String?
     let deliveryCheckAvailable: Bool
     let onCheckDelivery: () -> Void
+    let onDeleteQueued: (() -> Void)?
+    let showsDeleteQueuedAction: Bool
     let onCopy: () -> Void
     let onBranch: () -> Void
     let onReadAloud: () -> Void
@@ -79,6 +84,7 @@ struct ConversationMessageRow: View, Equatable {
     let forwardContent: ((BotSummary, @escaping () -> Void) -> AnyView)?
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
     @State private var sendTarget: BotSummary?
+    @State private var confirmsQueuedDeletion = false
     /// Flips once, when the in-flight reply gets its first visible text. Until
     /// then the reply block is not drawn, so a working turn does not leave an
     /// empty padded band between the activity row and the composer (#236).
@@ -111,6 +117,7 @@ struct ConversationMessageRow: View, Equatable {
         deliveryCheckNote: String? = nil,
         deliveryCheckAvailable: Bool = false,
         onCheckDelivery: @escaping () -> Void = {},
+        onDeleteQueued: (() -> Void)? = nil,
         onCopy: @escaping () -> Void = {},
         onBranch: @escaping () -> Void = {},
         onReadAloud: @escaping () -> Void = {},
@@ -147,6 +154,8 @@ struct ConversationMessageRow: View, Equatable {
         self.deliveryCheckNote = deliveryCheckNote
         self.deliveryCheckAvailable = deliveryCheckAvailable
         self.onCheckDelivery = onCheckDelivery
+        self.onDeleteQueued = onDeleteQueued
+        self.showsDeleteQueuedAction = onDeleteQueued != nil
         self.onCopy = onCopy
         self.onBranch = onBranch
         self.onReadAloud = onReadAloud
@@ -206,6 +215,7 @@ struct ConversationMessageRow: View, Equatable {
             && lhs.delivery == rhs.delivery && lhs.deliveryChecking == rhs.deliveryChecking
             && lhs.deliveryCheckNote == rhs.deliveryCheckNote
             && lhs.deliveryCheckAvailable == rhs.deliveryCheckAvailable
+            && lhs.showsDeleteQueuedAction == rhs.showsDeleteQueuedAction
     }
 
     var body: some View {
@@ -289,6 +299,23 @@ struct ConversationMessageRow: View, Equatable {
                         actionButton(.copy, action: onCopy)
                             .dockPadding(.leading, ConversationMessageFooterMetrics.itemSpacing)
                         if showsPinAction { actionButton(.pin, action: onPin, isAvailable: isPinAvailable) }
+                        if let onDeleteQueued {
+                            actionButton(
+                                .deleteQueued, action: { confirmsQueuedDeletion = true },
+                                isAvailable: areSessionActionsAvailable
+                            )
+                            .confirmationDialog(
+                                "Delete queued message?", isPresented: $confirmsQueuedDeletion,
+                                titleVisibility: .visible
+                            ) {
+                                Button("Delete queued message", role: .destructive, action: onDeleteQueued)
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text(
+                                    "Hermes will remove this message from its queue. If it starts while being deleted, Hermes may stop that reply."
+                                )
+                            }
+                        }
                     }
                     // Reserve space for the taller unconfirmed status and its action.
                     .frame(minHeight: 30)

@@ -13,6 +13,9 @@ struct WorkspaceFoundationRenderTests {
         let name = "ComposerQuota.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
+        let savedTheme = DockThemeRuntime.current
+        DockThemeRuntime.current = .clean
+        defer { DockThemeRuntime.current = savedTheme }
         let model = DockModel(defaults: defaults, initialSessionID: "quota-fixture", rpcClient: FoundationFixtureRPC())
         defer { model.shutdown() }
         model.sessionModelOptionID = HermesModelOption(provider: "openai-codex", model: "fixture-model").id
@@ -36,6 +39,7 @@ struct WorkspaceFoundationRenderTests {
             )
             .frame(width: width, height: 220)
             .defaultAppStorage(defaults)
+            .transaction { $0.disablesAnimations = true }
             .dockThemedRoot()
         }
         let host = NSHostingView(rootView: content(width: 550))
@@ -45,13 +49,13 @@ struct WorkspaceFoundationRenderTests {
         window.contentView = host
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
-        #expect(try await showsPercentage())
+        #expect(try await showsQuotaRing())
         model.sessionModelOptionID = HermesModelOption(provider: "custom", model: "fixture-model").id
-        #expect(try await !showsPercentage())
+        #expect(try await !showsQuotaRing())
         model.sessionModelOptionID = HermesModelOption(provider: "openai-codex", model: "fixture-model").id
-        #expect(try await showsPercentage())
+        #expect(try await showsQuotaRing())
         defaults.set(false, forKey: ChatQuotaSettingsKey.chip)
-        #expect(try await !showsPercentage())
+        #expect(try await !showsQuotaRing())
 
         defaults.set(true, forKey: ChatQuotaSettingsKey.chip)
         model.sessionContextUsage = ("quota-fixture", 21, 100)
@@ -59,16 +63,36 @@ struct WorkspaceFoundationRenderTests {
         model.draft = "Continue the current turn"
         window.setContentSize(CGSize(width: 280, height: 220))
         host.rootView = content(width: 280)
-        let narrow = try await visibleText(snapshotName: "composer-narrow-controls.png")
-        for label in ["fixture-model", "36%", "21%"] {
-            #expect(narrow.contains { $0.contains(label) }, "Missing \(label) from the narrow composer: \(narrow)")
+        let narrow = try await capture(snapshotName: "composer-narrow-controls.png")
+        let image = try #require(narrow.cgImage)
+        // The compact percentage is smaller than Vision's default minimum text height.
+        let scaled = try #require(
+            CGContext(
+                data: nil, width: image.width * 4, height: image.height * 4, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        scaled.draw(image, in: CGRect(x: 0, y: 0, width: scaled.width, height: scaled.height))
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.minimumTextHeight = 0.01
+        try VNImageRequestHandler(cgImage: #require(scaled.makeImage())).perform([request])
+        let labels = request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
+        for label in ["fixture-model", "21%"] {
+            #expect(labels.contains { $0.contains(label) }, "Missing \(label) from the narrow composer: \(labels)")
+        }
+        #expect(!labels.contains { $0.contains("36%") || $0.contains("Weekly") })
+
+        func showsQuotaRing() async throws -> Bool {
+            let bitmap = try await capture()
+            // In this fixture only the healthy quota arc uses green ink.
+            return (0..<bitmap.pixelsHigh).contains { y in
+                (0..<bitmap.pixelsWide).contains { x in
+                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+                    return color.greenComponent - max(color.redComponent, color.blueComponent) > 0.12
+                }
+            }
         }
 
-        func showsPercentage() async throws -> Bool {
-            try await visibleText().contains { $0.contains("36%") }
-        }
-
-        func visibleText(snapshotName: String? = nil) async throws -> [String] {
+        func capture(snapshotName: String? = nil) async throws -> NSBitmapImageRep {
             try await Task.sleep(for: .milliseconds(200))
             host.layoutSubtreeIfNeeded()
             let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
@@ -79,11 +103,7 @@ struct WorkspaceFoundationRenderTests {
                 try #require(bitmap.representation(using: .png, properties: [:])).write(
                     to: directory.appendingPathComponent(snapshotName))
             }
-            let image = try #require(bitmap.cgImage)
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            try VNImageRequestHandler(cgImage: image).perform([request])
-            return request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
+            return bitmap
         }
     }
 

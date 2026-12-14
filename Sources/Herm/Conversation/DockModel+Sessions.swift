@@ -1661,7 +1661,13 @@ extension DockModel {
         guard sessionTranscriptLoadState == .ready, sessionTranscriptPreview == nil,
             let id = sessionStorageID, id != BotService.canonicalBotChatTitle
         else { return }
-        let tail = Array(messages.suffix(SessionTranscriptCache.messageLimit))
+        // These rows can still be withdrawn when the send returns to the composer.
+        let owner = composerDraftKey
+        let recoverableIDs = Set(
+            pendingSessionSends.lazy.filter {
+                $0.owner == owner && ($0.phase == .preparing || $0.phase == .submitting)
+            }.map(\.message.id))
+        let tail = messages.suffix(SessionTranscriptCache.messageLimit).filter { !recoverableIDs.contains($0.id) }
         let key = workspaceIdentity(profileID: sessionProfileID, sessionID: id)
         sessionTranscriptCache.refresh(
             RestoredTranscript(messages: tail, rowIDs: transcriptRowIDs(for: tail)),

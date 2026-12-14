@@ -948,7 +948,10 @@ at the top of the sidebar, outside the scroll view. Reserve the
 label width and clear action slot across selections so the controls and list
 below stay aligned. The clear action is shown only when filtered. The Chats
 bot picker comes next, then full-width
-search and compose. The picker lists only bots on the chosen gateway and offers
+search and compose. Brief activity pills overlay the search row without moving
+it. Each pill pairs the bot's avatar and name with the shared activity icon and
+status text. Approval and clarification requests take precedence over a generic
+waiting notice. The picker lists only bots on the chosen gateway and offers
 All bots within that gateway. The All bots label stacks up to three actual
 avatars from the current scope, with one per gateway before repeating a gateway.
 Each foreground avatar cuts out the layer behind it so faces never bleed through one another.
@@ -1015,8 +1018,9 @@ New Git revisions and terminal verification events recheck test evidence without
   preview shows that peak in a padded, regular-weight compact status badge in the header
   and lists each gateway, active first. Each gateway name
   uses regular-weight metadata type and a primary-ink server glyph in a compact, high-contrast header band.
-  The neutral fill and visible outline distinguish it from the black popover surface without
-  borrowing warning colors. Resource labels and capacity sit on the left, with compact meters
+  The neutral fill and visible outline distinguish it from the black popover surface.
+  A compact status pill uses success ink for Connected, warning ink for Not current or
+  Stats unavailable, and destructive ink for Disconnected. Resource labels and capacity sit on the left, with compact meters
   and percentages aligned on the right. RAM and storage show used and total capacity for RAM and the volume that
   holds Hermes data. Shared warning ink marks 80% and above, destructive
   ink marks 95% and above. Compact, tinted badges distinguish High, Near limit, and At limit. The pill
@@ -1335,6 +1339,9 @@ and input while the preview catches up.
 
 The model chip shows the current thinking effort beside the model name and a lightning icon when Fast is enabled. The speed switch moves immediately and indicates a pending change; the chip reflects the confirmed setting, and a failed change restores the switch. The picker stays open for model selection and catalog refresh, with vertical insets around its contents. The model picker keeps provider marks beside a search field and compact model list. Matching leading circles mark model choices, with a check identifying the active model; available thinking effort choices wrap into a compact grid below the choices, with a check and contour identifying the selected effort, with fast and catalog actions separated by a divider.
 
+Ask for confirmation when Hermes warns that switching models would drop a large
+cached context. Explain the possible one-time uncached input charge before switching.
+
 Within each provider, the picker and model editor show model names in descending natural order; search preserves that order. This does not imply verified release dates.
 Model picks for open chats use the revision confirmed by Hermes, including for live sessions that do not yet appear in stored history.
 
@@ -1471,6 +1478,8 @@ as those reads finish. The normal notch preview becomes available at that point.
 Visible notch Bot status animations continue during workspace scrolling and when Herm is not the active app.
 The native notch window fits the opening or closing shell in a single resize.
 The shell animates inside that frame, and task rows update as their sources change.
+The quick preview uses the session title for chat rows. A Bot's main chat
+uses the Bot name and avatar. When no title is available, show “Untitled chat”.
 Every connected gateway contributes live work and decisions. In a multi-gateway
 workspace, show the owning gateway in a small, single-line pill beside task titles
 in the notch and Activity previews. Give the text 6pt horizontal and 2pt vertical
@@ -2588,6 +2597,9 @@ in its chat header. Reading a remote gateway never delays the main sidebar.
 The remote transcript, composer, and split panes use the standard conversation
 components. Switching gateways preserves each gateway's split layout. Pop-out
 windows carry a gateway pill and can remain open across gateway changes.
+Each live reply prepares Markdown chunk boundaries off the UI thread when its
+editable tail fills. Completed replies use the full text, even if the live
+preview is still catching up.
 The gateway chat toolbar uses borderless Pop out and Return icons, followed
 by the workspace toggle at the trailing edge.
 
@@ -3071,6 +3083,7 @@ its own shell, and closing the tab ends that shell. Timeline and Artifacts use s
 visibility for every gateway and does not depend on local server discovery. If a selected
 tab becomes unavailable, show Timeline without bringing in data from another
 gateway.
+The Subagents tab leads with the selected worker’s identity and status. Assignment and Result preview up to three lines and expand in place. Current work precedes the five newest history entries, with the complete history available inline.
 The Subagents journal keeps the selected worker's last prepared ledger visible
 while activity refreshes. Resizing reuses that ledger without rebuilding history.
 
@@ -4053,7 +4066,10 @@ thread projections and image previews. Bot rows show “No message yet” in the
 usual preview line when the main chat has no message preview.
 The sidebar's “No Bots” empty state uses a 12pt horizontal inset so longer
 gateway diagnostics wrap inside the sidebar gutter.
-Main-chat running and group running or finished marks remain visible beside unread reply counts, including on hover. Group counts reflect member replies rather than bookkeeping events; unavailable room reads do not invent a count or a finished state.
+Bot rows use the background fill for selection and keyboard focus. Chat rows show unread
+reply counts, loading, and any approval or clarification reported for that chat.
+Group unread counts reflect member replies. A room read that cannot confirm the count
+shows its unavailable state.
 Opening a bot with no canonical conversation creates its hidden Bot Chat on its
 own gateway so the user can send the first message from the ordinary composer.
 The empty transcript shows “No messages yet”. No greeting is sent on open.
@@ -4445,8 +4461,10 @@ and puts the error in the composer’s request feedback. Stop parks local follow
 across automatic refreshes and when reopening the chat. A new send or Send Now
 can explicitly resume the queue.
 When Hermes reports a running turn, the composer exposes Stop even before reply
-text arrives. Active or queued chats can refresh their own conversation without
-restarting Hermes. A reported lost turn shows **Chat paused** and the waiting
+text arrives. The composer offers Refresh when a transcript load fails or
+automatic replay leaves missed conversation updates. Show progress in the
+same button while reloading and hide the action when the transcript recovers.
+A reported lost turn shows **Chat paused** and the waiting
 message count in the composer tray. **Resume chat…** opens an anchored
 confirmation that distinguishes the previous reply, which won’t retry, from
 waiting messages that may start. The entry point shows progress in place.
@@ -4481,19 +4499,36 @@ output as a collapsed preview when available. Expanded rows keep state, command,
 output and confirmed Stop actions distinct; narrow rows move the action below the
 text. The bounded list retains the existing session-scoped process projection.
 
-The composer quota indicator labels the selected provider’s window. It prefers a reported
-short window, then another specific window, then the overall quota. It uses,
-for Hermes-pooled accounts, the account marked Active on the Quota page. When
-enabled, the control stays in the toolbar while routing or a reading is
-unavailable. It opens the provider quota list with a dash in place of a
-percentage. Group composers use the same control to open the provider list,
-since a room can use several providers.
+The composer quota indicator centers the selected provider’s mark inside the
+remaining allowance ring. The ring has a 22pt outer diameter and shares the
+compact composer action buttons’ hit area. The arc uses the shared quota colors: green above
+20% remaining, amber above 10% through 20%, and red at 10% or less. At zero,
+the ring shows an empty track. The tooltip and VoiceOver label include the
+provider, window, and percentage.
+It prefers a reported short window, then another specific window, then the overall
+quota. For Hermes-pooled accounts it uses the account marked Active on the Quota page.
+A gauge icon opens the provider list when a reading is unavailable or in a group chat,
+where a room can use several providers.
+
+The context usage ring shares the quota ring’s diameter and hit area. It shows
+the percentage inside the ring, with a loading indicator during compaction.
+
+Session and group composer toolbars add the tight spacing token at both sides and
+the micro token at the bottom inside the input card. Refresh uses the same compact
+icon button face as Attach.
 
 Unresolved user sends show status in their own metadata, not assistant content. Sending is in flight;
 Accepted is not proof of storage; Queued is an explicit acknowledgment. A matching turn start, proven row
 receipt, or conservative history match clears status without a permanent stored badge or read receipt.
+A queued user message with a Hermes admission ID offers a trash action beside Copy.
+Confirming deletion checks that admission, then asks Hermes to withdraw it. The button
+shows progress in place. Remove the bubble only after Hermes confirms cancellation.
+If the message already started, keep it in the transcript. Hermes may interrupt that
+specific reply if the queue advances during deletion.
 Delivery unconfirmed offers a bounded, read-only Check status action, never automatic resend; a missing
 row in that window is inconclusive.
+If a send fails before reaching Hermes, withdraw its temporary user row and return the full draft to
+the owning composer when it is empty. Keep uncertain submissions in the transcript for confirmation.
 Every message footer is a `ConversationMessageFooter`, anchored to the side its bubble hugs: always-shown
 actions sit on that side, status (Sending, Delivery unconfirmed, Steering, duration/tokens/model) beside them,
 and the hover-only timestamp at the outer edge, so its hidden slot never opens a gap between visible items.
@@ -6718,8 +6753,9 @@ Settings groups use shared skin-aware cards and wrapping detail text. Integratio
 icons use the skin's control geometry. PR and Issues inspectors share the canvas
 and 16pt toolbar/error gutters. Dense content retains its own row insets.
 Composer queues retain edit, steer/send-now, remove and reorder actions in a
-144pt-bounded scrolling region with a readable queue count. Running background
-task rows use a 96pt-bounded region. Long lists cannot grow without bound above
+144pt-bounded scrolling region with a readable queue count. If Hermes no longer
+accepts steering for the targeted turn, the follow-up remains visible in the queue.
+Running background task rows use a 96pt-bounded region. Long lists cannot grow without bound above
 the input; submission and process ownership remain unchanged.
 
 A successful process listing for the current chat also establishes availability for

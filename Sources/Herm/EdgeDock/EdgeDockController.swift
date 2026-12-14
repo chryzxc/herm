@@ -812,12 +812,22 @@ final class EdgeDockController: NSObject {
         }
         let activity = state.activity
         var current: EdgeNotchTask?
-        let request = model.currentSessionIDs.compactMap { latestAttention[$0] }.first
+        let currentSessionIDs = model.currentSessionIDs
+        let request = currentSessionIDs.compactMap { latestAttention[$0] }.first
         let phase: EdgeNotchTask.Phase? =
             (request != nil || activity.attention)
             ? .attention
             : activity.working ? .working : activity.hasUpdate ? .finished : nil
         if let phase {
+            let sessionID = model.navigationSessionID ?? "current"
+            let indexed = latestSessions.first {
+                currentSessionIDs.contains($0.id)
+                    && ($0.profileID ?? "default") == (model.sessionProfileID ?? "default")
+            }
+            let title =
+                model.currentSessionTitle.flatMap { EdgeNotchTask.sessionTitle($0, sessionID: sessionID) }
+                ?? indexed.flatMap { EdgeNotchTask.sessionTitle($0.title, sessionID: $0.id) } ?? "Untitled chat"
+            let mainBot = model.workspaceChatBot(in: model.botMode.botsByID)
             let label: String =
                 switch phase {
                 case .attention: request?.status.title ?? activity.status.title
@@ -825,18 +835,21 @@ final class EdgeDockController: NSObject {
                 case .pending, .finished: activity.title
                 }
             current = EdgeNotchTask(
-                id: model.navigationSessionID ?? "current", title: state.sessionTitle, phase: phase,
+                id: sessionID, title: title, phase: phase,
                 statusLabel: label, detail: request?.summary ?? state.detail, updatedAt: nil, isCurrent: true,
                 isStatusCurrent: activity.status != .offline, session: nil, choices: request?.choices ?? [],
                 attentionRequest: request?.responseTarget,
-                profileID: model.activeBotProfileID ?? model.sessionProfileID,
-                attentionState: request.map { $0.status == .needsClarification ? .clarification : .approval })
+                profileID: mainBot?.id ?? model.activeBotProfileID ?? model.sessionProfileID,
+                attentionState: request.map { $0.status == .needsClarification ? .clarification : .approval },
+                isBotMainChat: indexed?.hasBotChatRoot == true
+                    || indexed?.title == BotService.canonicalBotChatTitle
+                    || title == BotService.canonicalBotChatTitle || mainBot != nil)
         }
         var tasks = EdgeNotchTask.merged(
             EdgeNotchTask.build(
                 current: current, sessions: latestSessions,
                 activity: latestActivityLabels,
-                currentSessionIDs: model.currentSessionIDs,
+                currentSessionIDs: currentSessionIDs,
                 isOnline: activity.status != .offline, attention: latestAttention)
                 + EdgeNotchTask.botRows(
                     records: model.botActivityBySessionID[model.sessionStorageID ?? model.sessionID ?? "", default: []],
@@ -867,9 +880,11 @@ final class EdgeDockController: NSObject {
             guard let target = request.responseTarget,
                 !tasks.contains(where: { $0.attentionRequest == target })
             else { continue }
-            let session = HermesSession(
-                id: target.sessionID, profileID: target.profileID, title: target.sessionID,
-                preview: "", startedAt: nil, messageCount: 0, source: HermesFeatureIDs.sessionSource)
+            let session =
+                latestSessions.first { $0.id == target.sessionID && $0.profileID == target.profileID }
+                ?? HermesSession(
+                    id: target.sessionID, profileID: target.profileID, title: "",
+                    preview: "", startedAt: nil, messageCount: 0, source: HermesFeatureIDs.sessionSource)
             var row = EdgeNotchTask(
                 id: session.id, title: session.displayTitle, phase: .attention,
                 statusLabel: request.status.title, detail: request.summary, updatedAt: nil, isCurrent: false,
@@ -889,7 +904,7 @@ final class EdgeDockController: NSObject {
             let session =
                 latestSessions.first { $0.id == failure.sourceID && $0.profileID == failure.profileID }
                 ?? HermesSession(
-                    id: failure.sourceID, profileID: failure.profileID, title: failure.sourceID,
+                    id: failure.sourceID, profileID: failure.profileID, title: "",
                     preview: "", startedAt: nil, messageCount: 0, source: HermesFeatureIDs.sessionSource)
             tasks.removeAll {
                 $0.id == session.id

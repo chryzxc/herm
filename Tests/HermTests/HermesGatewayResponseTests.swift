@@ -220,19 +220,28 @@ struct HermesGatewayResponseTests {
         #expect(deadline.isCancelled)
     }
 
-    @Test func receiveRoutingPreservesEventsAndServerRequestsAndSuppressesTerminalOutput() throws {
+    @Test func receiveRoutingPreservesEventsServerRequestsAndTerminalOffsets() throws {
         let gateway = HermesGateway()
         var types: [String] = []
-        gateway.onEvent = { type, _ in types.append(type) }
+        gateway.onEvent = { type, params in
+            types.append(type)
+            if type == "agent.terminal.output" {
+                #expect(params["seq"] as? Int == 2)
+                #expect(params["session_id"] as? String == "session")
+                #expect(params["replay_epoch"] as? String == "epoch")
+                #expect(params["payload"] == nil)
+            }
+        }
         for text in [
             #"{"method":"event","params":{"type":"message.complete"}}"#,
             #"{"method":"event","params":{"type":"agent.terminal.output"}}"#,
+            #"{"method":"event","params":{"type":"agent.terminal.output","seq":2,"session_id":"session","replay_epoch":"epoch","payload":{"chunk":"build output"}}}"#,
             #"{"id":"srq-1","method":"clarify","params":{"question":"Which?"}}"#,
             #"{"id":"srq-2","method":"approval","params":{}}"#,
         ] {
             gateway.handle(try frame(text))
         }
-        #expect(types == ["message.complete", "clarify.request", "approval.request"])
+        #expect(types == ["message.complete", "agent.terminal.output", "clarify.request", "approval.request"])
     }
 
     @Test func largeTranscriptDeliveryDecodesOnceWithoutResultSerialization() async throws {

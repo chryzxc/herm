@@ -259,14 +259,17 @@ final class GatewayNotchActivity {
         var rows = EdgeNotchTask.build(
             current: nil, sessions: sessions, currentSessionIDs: [],
             isOnline: online, attention: requests)
+        func sessionRow(id: String, profileID: String?) -> HermesSession {
+            if let row = sessions.first(where: { $0.id == id && $0.profileID == profileID }) { return row }
+            let reference = HermesSession(
+                id: id, profileID: profileID, title: "", preview: "",
+                startedAt: nil, messageCount: 0, source: HermesFeatureIDs.sessionSource)
+            return workspace.indexedChatSession(reference) ?? reference
+        }
         var represented = Set(rows.compactMap(\.attentionRequest))
         for (owner, decision) in requests.sorted(by: { $0.key < $1.key }) {
             guard let target = decision.responseTarget, represented.insert(target).inserted else { continue }
-            let session =
-                sessions.first { $0.id == model.rowSessionID(owner) && $0.profileID == target.profileID }
-                ?? HermesSession(
-                    id: model.rowSessionID(owner), profileID: target.profileID, title: owner, preview: "",
-                    startedAt: nil, messageCount: 0, source: HermesFeatureIDs.sessionSource)
+            let session = sessionRow(id: model.rowSessionID(owner), profileID: target.profileID)
             rows.append(
                 EdgeNotchTask(
                     id: session.id, title: session.displayTitle, phase: .attention, statusLabel: decision.status.title,
@@ -275,11 +278,7 @@ final class GatewayNotchActivity {
                     attentionState: decision.status == .needsClarification ? .clarification : .approval))
         }
         for failure in failures where failure.gatewayID == workspace.id {
-            let session =
-                sessions.first { $0.id == failure.sourceID && $0.profileID == failure.profileID }
-                ?? HermesSession(
-                    id: failure.sourceID, profileID: failure.profileID, title: failure.sourceID, preview: "",
-                    startedAt: nil, messageCount: 0, source: HermesFeatureIDs.sessionSource)
+            let session = sessionRow(id: failure.sourceID, profileID: failure.profileID)
             if rows.contains(where: { $0.session?.scopedID == session.scopedID && $0.phase == .attention }) {
                 continue
             }

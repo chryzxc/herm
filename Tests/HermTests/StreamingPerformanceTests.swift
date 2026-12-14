@@ -414,7 +414,7 @@ struct StreamingPerformanceTests {
         #expect(model.conversationActivityPhase == .idle)
     }
 
-    @Test func visibleReplySurvivesCompletionWhileItsMarkdownUpdateIsQueued() throws {
+    @Test func visibleReplySurvivesCompletionWhileItsMarkdownUpdateIsQueued() async throws {
         let sessionID = "completion-handoff"
         let model = DockModel(
             initialSessionID: sessionID, loadArchives: false, rpcClient: StreamingAttachmentRPCClient())
@@ -431,6 +431,10 @@ struct StreamingPerformanceTests {
         let replyID = try #require(model.streamingMessageID)
         send("message.delta", payload: ["delta": prefix])
         model.flushStreamingMessage()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while model.streamingText.text != prefix, .now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
         let visibleChunks = model.streamingText.chunks
         try #require(!visibleChunks.isEmpty)
         var visibility: [Bool] = []
@@ -1033,6 +1037,36 @@ struct StreamingPerformanceTests {
         #expect(streaming.text == expected)
         #expect(streaming.chunks.map(\.text).joined() == expected)
         #expect(streaming.chunks.last?.text.utf8.count ?? .max <= StreamingChunkPolicy.maxMutableTailBytes)
+    }
+
+    @Test func ordinaryDeltasPromoteLongMarkdownOffMainAcrossThreeReplies() async throws {
+        let streams = (0..<3).map { _ in StreamingText() }
+        let fixture = ScrollPerformanceFixture(
+            projectCount: 0, sessionCount: 3, messageCount: 0, streamingBytes: 70_000,
+            streamingCadenceMilliseconds: 0)
+        let source = fixture.idleLongMarkdown
+        // The existing prefix is long, but each incoming flush is well below the old burst threshold.
+        for stream in streams { stream.appendPresentation(source) }
+        let deltas = streams.map { stream in
+            let remaining = StreamingChunkPolicy.maxMutableTailBytes - (stream.chunks.last?.text.utf8.count ?? 0)
+            return String(repeating: "x", count: remaining)
+                + "\n\n| **Update** | Result |\n| --- | --- |\n| cafè | ✅ |\n"
+        }
+        for (stream, delta) in zip(streams, deltas) {
+            stream.enqueuePresentation(delta)
+            #expect(stream.text == source, "Chunk promotion must not happen in the caller's main-actor turn")
+            stream.enqueuePresentation("\n\n- Final `result`.\n")
+        }
+        let finals = deltas.map { source + $0 + "\n\n- Final `result`.\n" }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while zip(streams, finals).contains(where: { $0.0.text != $0.1 }), .now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        for (stream, final) in zip(streams, finals) {
+            #expect(stream.text == final)
+            #expect(stream.chunks.map(\.text).joined() == final)
+            #expect(stream.chunks.last?.text.utf8.count ?? .max <= StreamingChunkPolicy.maxMutableTailBytes)
+        }
     }
 
     @Test func completionAndReplacementDoNotWaitForAnObsoleteLargeBurst() async throws {

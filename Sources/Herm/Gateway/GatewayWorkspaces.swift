@@ -448,6 +448,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
         let previous = liveSessions[key] ?? existing
         let working = type == "message.start"
         guard working || previous?.isWorking == true else { return }
+        if working, previous == nil { scheduleRefresh(.recents) }
         let unread = type == "message.complete" && DockModel.messageCompletionError(from: event.payload) == nil
         let row = HermesSession(
             id: id, profileID: key.profileID, title: previous?.title ?? id, preview: previous?.preview ?? "",

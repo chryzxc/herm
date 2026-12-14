@@ -1288,10 +1288,14 @@ final class HermesGateway: NSObject {
             type = ValuePrompt.methods.contains(method) ? "prompt.expire" : "\(method).expire"
             params["payload"] = ["request_id": payload["id"] ?? "", "reason": payload["reason"] ?? ""]
         }
-        // Background-process output (e.g. a dev server's webpack progress)
-        // arrives per chunk and Herm renders none of it; routing each chunk
-        // through the models re-rendered SwiftUI every frame and froze the app.
-        if type == "agent.terminal.output" { return }
+        if type == "agent.terminal.output" {
+            // Herm renders none of this output, but dropped sequence numbers look like network loss.
+            guard params["seq"] is NSNumber, let sessionID = params["session_id"] as? String, !sessionID.isEmpty
+            else { return }
+            params.removeValue(forKey: "payload")
+            onEvent?(type, params)
+            return
+        }
         // Delta frames arrive at stream rate; logging each one would put
         // console and file I/O on the main actor for every chunk of text.
         if !HermesHighFrequencyEvent.includes(type) {

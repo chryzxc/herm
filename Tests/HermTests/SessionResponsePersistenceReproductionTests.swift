@@ -18,11 +18,14 @@ private final class ResponsePersistenceRPCClient: HermesRPCClientProtocol {
     var resumeRunning = false
     var defersHistory = false
     var resumePending: [[String: Any]]?
+    var queuedPromptReceipt: [String: Any] = [:]
+    var queuedPromptCancellation: [String: Any] = [:]
     var holdNextConnect = false
     private(set) var connectIsHeld = false
     private var connectContinuation: CheckedContinuation<Void, Never>?
     var effortContinuation: CheckedContinuation<Void, Never>?
     var effortReturned = false
+    var timeoutMethod: String?
     private(set) var requests: [(method: String, params: [String: Any])] = []
 
     func connect() async throws {
@@ -42,7 +45,17 @@ private final class ResponsePersistenceRPCClient: HermesRPCClientProtocol {
 
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
         requests.append((method, params))
+        if method == timeoutMethod {
+            throw NSError(
+                domain: "Hermes", code: 408, userInfo: [NSLocalizedDescriptionKey: "Hermes did not respond in time."])
+        }
         switch method {
+        case "gateway.capabilities":
+            return ["per_session_exclusive_submit": true]
+        case "file.attach":
+            return ["attached": true, "ref_text": "@file:attachment"]
+        case "image.attach_bytes":
+            return ["attached": true]
         case "config.set":
             await withCheckedContinuation { effortContinuation = $0 }
             effortReturned = true
@@ -57,6 +70,10 @@ private final class ResponsePersistenceRPCClient: HermesRPCClientProtocol {
         case "prompt.resolve_unknown":
             resumePending = []
             return ["admission_id": params["admission_id"] as Any, "status": "terminal"]
+        case "prompt.receipt":
+            return queuedPromptReceipt
+        case "prompt.cancel":
+            return queuedPromptCancellation
         case "session.interrupt":
             if holdInterrupt {
                 interruptIsHeld = true
@@ -258,7 +275,45 @@ struct SessionResponsePersistenceReproductionTests {
         expect(!model.messages.contains { $0.text.localizedCaseInsensitiveContains("could not confirm") })
     }
 
-    @Test func olderIdenticalStoredMessageDoesNotHideUnconfirmedSend() {
+    @Test(arguments: [false, true])
+    func timedOutAttachmentSendKeepsOneCopyOfTheMessage(submissionAttempted: Bool) async throws {
+        let rpc = ResponsePersistenceRPCClient()
+        let model = DockModel(rpcClient: rpc)
+        defer { model.delegationMonitoringTask?.cancel() }
+        #expect(await model.resumeSession(session("origin"), reportFailure: true))
+        rpc.timeoutMethod = submissionAttempted ? "prompt.submit" : "image.attach_bytes"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).png")
+        try Data([1, 2, 3]).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let image = ImageAttachment(image: NSImage(size: NSSize(width: 2, height: 2)), fileURL: url)
+        var file = ChatContext(id: "file", title: "Attachment", body: "A file")
+        file.attachmentURL = url
+        model.draft = "Send both attachments"
+        model.pendingImages = [image]
+        model.attachedContexts = [file]
+
+        var submissionError: String?
+        model.send { submissionError = $0 }
+        expect(model.draft.isEmpty && model.pendingImages.isEmpty && model.attachedContexts.isEmpty)
+        let message = try #require(model.messages.last { $0.role == .user })
+        try await waitFor { submissionError != nil }
+        #expect(submissionError?.contains("did not respond in time") == true)
+
+        if submissionAttempted {
+            expect(model.messages.filter { $0.role == .user }.map(\.id) == [message.id])
+            expect(model.composerIsEmptyForRecovery)
+            expect(model.pendingSessionSends.first?.deliveryStatus == .unconfirmed)
+        } else {
+            expect(model.messages.allSatisfy { $0.role != .user })
+            expect(model.draft == "Send both attachments")
+            expect(model.pendingImages.map(\.id) == [image.id])
+            expect(model.attachedContexts == [file])
+            expect(!rpc.requests.contains { $0.method == "prompt.submit" })
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func identicalStoredMessageCannotClaimAnOlderRowOrAnUnsubmittedDraft(preparing: Bool) {
         let model = DockModel(rpcClient: ResponsePersistenceRPCClient())
         defer { model.delegationMonitoringTask?.cancel() }
         let old = ChatMessage(role: .user, text: "Repeated prompt")
@@ -268,8 +323,10 @@ struct SessionResponsePersistenceReproductionTests {
                 id: UUID(), owner: model.composerDraftKey,
                 snapshot: SessionComposerDraft(
                     text: "Repeated prompt", images: [], pdfURLs: [], contexts: [], replyQuote: nil,
-                    attachmentError: nil, pdfError: nil), message: pending, baselineRowID: 7))
-        let visible = model.reconcilePendingSends(for: model.composerDraftKey, restored: [old], rowIDs: [7: old.id])
+                    attachmentError: nil, pdfError: nil), message: pending, baselineRowID: 7,
+                phase: preparing ? .preparing : .uncertain))
+        let rowID = preparing ? 8 : 7
+        let visible = model.reconcilePendingSends(for: model.composerDraftKey, restored: [old], rowIDs: [rowID: old.id])
         expect(visible.unmatchedSends.contains { $0.message.id == pending.id })
         expect(model.pendingSessionSends.count == 1)
     }
@@ -376,7 +433,7 @@ struct SessionResponsePersistenceReproductionTests {
                 id: UUID(), owner: model.composerDraftKey,
                 snapshot: SessionComposerDraft(
                     text: pending.text, images: [], pdfURLs: [], contexts: [], replyQuote: nil,
-                    attachmentError: nil, pdfError: nil), message: pending, baselineRowID: 7))
+                    attachmentError: nil, pdfError: nil), message: pending, baselineRowID: 7, phase: .uncertain))
         let stored = DockModel.parseMessages([
             [
                 "role": "user", "row_id": 8,
@@ -424,6 +481,106 @@ struct SessionResponsePersistenceReproductionTests {
         expect(model.storedMessageReferences[first.message.id] == nil)
         _ = model.reconcilePendingSends(for: model.composerDraftKey, restored: [], rowIDs: [:])
         expect(model.pendingSessionSends.allSatisfy { $0.phase == .acknowledged })
+    }
+
+    @Test func deletingQueuedMessageUsesTheOwningAdmissionAndLeavesTheActiveTurnAlone() async throws {
+        let rpc = ResponsePersistenceRPCClient()
+        let model = DockModel(rpcClient: rpc)
+        defer { model.shutdown() }
+        #expect(await model.resumeSession(session("origin"), reportFailure: true))
+        model.receiveGatewayEvent("message.start", params: ["session_id": "origin", "payload": [:]])
+        let active = try #require(model.streamingMessageID)
+        let owner = model.composerDraftKey
+        let first = queuedSend(owner: owner, text: "Same message", admissionID: "first")
+        let next = queuedSend(owner: owner, text: "Same message", admissionID: "next")
+        model.pendingSessionSends = [first, next]
+        model.messages.append(contentsOf: [first.message, next.message])
+        rpc.queuedPromptReceipt = admissionReceipt("first", status: "queued")
+        rpc.queuedPromptCancellation = admissionReceipt("first", status: "terminal", outcome: "cancelled")
+
+        await model.deleteQueuedMessage(first.message.id, owner: owner, generation: model.sessionResumeGeneration)
+
+        let request = try #require(rpc.requests.first { $0.method == "prompt.cancel" })
+        #expect(request.params["session_id"] as? String == "origin")
+        #expect(request.params["admission_id"] as? String == "first")
+        #expect(model.pendingSessionSends.map(\.id) == [next.id])
+        #expect(!model.messages.contains { $0.id == first.message.id })
+        #expect(model.messages.contains { $0.id == next.message.id })
+        #expect(model.streamingMessageID == active)
+    }
+
+    @Test(arguments: [
+        "started before delete", "started during delete", "cancelled after starting", "wrong receipt",
+        "wrong admission", "timeout",
+    ])
+    func deletingQueuedMessagePreservesRowsWithoutConfirmedCancellation(scenario: String) async throws {
+        let rpc = ResponsePersistenceRPCClient()
+        let model = DockModel(rpcClient: rpc)
+        model.actionErrors = DockActionErrorCenter()
+        defer { model.shutdown() }
+        #expect(await model.resumeSession(session("origin"), reportFailure: true))
+        let owner = model.composerDraftKey
+        let queued = queuedSend(owner: owner, text: "Keep this message", admissionID: "first")
+        model.pendingSessionSends = [queued]
+        model.messages.append(queued.message)
+        let alreadyStarted = scenario == "started before delete"
+        let wrongAdmission = scenario == "wrong admission"
+        rpc.queuedPromptReceipt = admissionReceipt(
+            wrongAdmission ? "other" : "first", status: alreadyStarted ? "started" : "queued")
+        if scenario == "started during delete" {
+            rpc.queuedPromptCancellation = admissionReceipt("first", status: "terminal", outcome: "interrupted")
+        } else if scenario == "cancelled after starting" {
+            var receipt = admissionReceipt("first", status: "terminal", outcome: "cancelled")
+            receipt["execution_generation"] = 7
+            rpc.queuedPromptCancellation = receipt
+        } else {
+            rpc.queuedPromptCancellation = admissionReceipt("other", status: "terminal", outcome: "cancelled")
+        }
+        if scenario == "timeout" { rpc.timeoutMethod = "prompt.cancel" }
+
+        await model.deleteQueuedMessage(queued.message.id, owner: owner, generation: model.sessionResumeGeneration)
+
+        #expect(model.messages.contains { $0.id == queued.message.id })
+        #expect(model.pendingSessionSends.map(\.id) == [queued.id])
+        #expect(rpc.requests.contains { $0.method == "prompt.cancel" } == (!alreadyStarted && !wrongAdmission))
+        #expect(model.actionErrors.current?.title == "Could not delete queued message")
+    }
+
+    @Test func queuedCancellationEventDoesNotCompleteTheActiveReply() async throws {
+        let rpc = ResponsePersistenceRPCClient()
+        let model = DockModel(rpcClient: rpc)
+        let workspace = DockModel(rpcClient: ResponsePersistenceRPCClient())
+        defer {
+            model.shutdown()
+            workspace.shutdown()
+        }
+        #expect(await model.resumeSession(session("origin"), reportFailure: true))
+        let subscription = model.subscribeSessionEvents(from: workspace.eventRouter, requestedSessionID: nil)
+        defer { workspace.eventRouter.unsubscribe(subscription) }
+        model.receiveGatewayEvent("message.start", params: ["session_id": "origin", "payload": [:]])
+        let active = try #require(model.streamingMessageID)
+        let queued = queuedSend(owner: model.composerDraftKey, text: "Withdrawn", admissionID: "queued")
+        model.pendingSessionSends = [queued]
+        model.messages.append(queued.message)
+        workspace.receiveGatewayEvent(
+            "message.complete",
+            params: [
+                "session_id": "origin", "admission_id": "queued",
+                "payload": ["text": "", "admission_id": "queued", "outcome": "cancelled"],
+            ])
+        #expect(model.pendingSessionSends.isEmpty)
+        #expect(!model.messages.contains { $0.id == queued.message.id })
+        #expect(model.streamingMessageID == active)
+        #expect(model.isSending)
+    }
+
+    private func admissionReceipt(_ admissionID: String, status: String, outcome: String? = nil) -> [String: Any] {
+        var receipt: [String: Any] = [
+            "ref": ["session_id": "origin", "profile_id": "/fixture"],
+            "admission_id": admissionID, "status": status,
+        ]
+        receipt["outcome"] = outcome
+        return receipt
     }
 
     @Test func legacyStartChecksStoredTailWithoutClearingLaterQueuedRow() async throws {
@@ -498,7 +655,8 @@ struct SessionResponsePersistenceReproductionTests {
         model.messages = [message, tail]
         model.pendingSessionSends.append(
             SessionPendingSend(
-                id: UUID(), owner: model.composerDraftKey, snapshot: snapshot, message: message, baselineRowID: 10))
+                id: UUID(), owner: model.composerDraftKey, snapshot: snapshot, message: message, baselineRowID: 10,
+                phase: .uncertain))
         model.prependEarlierTranscript(
             [["row_id": 11, "role": "user", "content": message.text]],
             cursor: TranscriptHistoryCursor(storageSessionID: "stored", profileID: nil))
@@ -521,7 +679,7 @@ struct SessionResponsePersistenceReproductionTests {
             model.pendingSessionSends.append(
                 SessionPendingSend(
                     id: id, owner: owner, snapshot: snapshot,
-                    message: ChatMessage(role: .user, text: "same"), baselineRowID: 10))
+                    message: ChatMessage(role: .user, text: "same"), baselineRowID: 10, phase: .uncertain))
         }
         model.confirmPendingSend(first, owner: owner, receipt: ["user_row_id": 11])
         let cursor = TranscriptHistoryCursor(storageSessionID: "stored", profileID: nil)
@@ -543,7 +701,7 @@ struct SessionResponsePersistenceReproductionTests {
             model.pendingSessionSends.append(
                 SessionPendingSend(
                     id: UUID(), owner: owner, snapshot: snapshot,
-                    message: ChatMessage(role: .user, text: "same"), baselineRowID: 10))
+                    message: ChatMessage(role: .user, text: "same"), baselineRowID: 10, phase: .uncertain))
         }
         let stored = ChatMessage(role: .user, text: "same")
         _ = model.reconcilePendingSends(for: owner, restored: [stored], rowIDs: [11: stored.id])
@@ -567,7 +725,7 @@ struct SessionResponsePersistenceReproductionTests {
             model.pendingSessionSends.append(
                 SessionPendingSend(
                     id: id, owner: key, snapshot: snapshot,
-                    message: ChatMessage(role: .user, text: "same"), baselineRowID: 10))
+                    message: ChatMessage(role: .user, text: "same"), baselineRowID: 10, phase: .uncertain))
         }
         let row11 = ChatMessage(role: .user, text: "same")
         let row12 = ChatMessage(role: .user, text: "same")
@@ -1003,5 +1161,6 @@ struct SessionResponsePersistenceReproductionTests {
         #expect(await model.resumeSession(session("origin"), reportFailure: true))
 
         expect(model.draft == "Recover my unsent message")
+        expect(!model.messages.contains { $0.text == "Recover my unsent message" })
     }
 }

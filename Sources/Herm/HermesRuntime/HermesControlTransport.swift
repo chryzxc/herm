@@ -151,7 +151,7 @@ final class HermesEventRouter {
         route(Event(type: type, params: params))
     }
 
-    func route(_ event: Event) {
+    func route(_ event: Event, includingGlobal: Bool = true) {
         var recipients = event.sessionID.flatMap { sessions[$0] } ?? []
         if event.type == "gateway.ready" || event.sessionID?.isEmpty != false {
             recipients.formUnion(workerObservers)
@@ -161,8 +161,10 @@ final class HermesEventRouter {
             }
         }
         let matching = recipients.compactMap { scoped[$0]?.handler }
-        let broadcast = global.values
-        for handler in broadcast { handler(event.type, event.params) }
+        if includingGlobal {
+            let broadcast = global.values
+            for handler in broadcast { handler(event.type, event.params) }
+        }
         for handler in matching { handler(event.type, event.params) }
     }
 }
@@ -235,6 +237,41 @@ final class HermesControlRPC {
             !model.isEmpty
         else { return nil }
         return HermesModelOption(provider: provider, model: model)
+    }
+
+    enum QueuedPromptCancellation {
+        case cancelled, alreadyStarted
+    }
+
+    func cancelQueuedPrompt(
+        sessionID: String, admissionID: String, profileID: String?, isCurrent: () -> Bool
+    ) async throws -> QueuedPromptCancellation {
+        let params = Self.profileParams(["session_id": sessionID, "admission_id": admissionID], profileID: profileID)
+        // Probe the canonical admission receipt before using an RPC that can also interrupt a started turn.
+        let receipt = try await client.request(HermesFeatureIDs.ID.promptReceipt.rawValue, params: params)
+        guard isCurrent() else { throw CancellationError() }
+        guard let ref = receipt["ref"] as? [String: String], ref["session_id"] == sessionID,
+            let profile = ref["profile_id"], !profile.isEmpty, receipt["admission_id"] as? String == admissionID
+        else { throw HermesNativeChatAdapter.Invalid.response }
+        if let outcome = Self.queuedPromptCancellation(receipt) { return outcome }
+        guard receipt["status"] as? String == "queued" else { throw HermesNativeChatAdapter.Invalid.response }
+
+        let result = try await client.request(HermesFeatureIDs.ID.promptCancel.rawValue, params: params)
+        guard result["ref"] as? [String: String] == ref, result["admission_id"] as? String == admissionID,
+            let outcome = Self.queuedPromptCancellation(result)
+        else { throw HermesNativeChatAdapter.Invalid.response }
+        return outcome
+    }
+
+    private static func queuedPromptCancellation(_ receipt: [String: Any]) -> QueuedPromptCancellation? {
+        let status = receipt["status"] as? String
+        if status == "started" { return .alreadyStarted }
+        guard status == "terminal" else { return nil }
+        switch receipt["outcome"] as? String {
+        case "cancelled": return receipt["execution_generation"] is Int ? .alreadyStarted : .cancelled
+        case "completed", "interrupted", "failed": return .alreadyStarted
+        default: return nil
+        }
     }
 
     /// Runs one allowlisted `session.control` action (for example `goal.pause`).

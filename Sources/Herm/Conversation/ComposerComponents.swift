@@ -1,17 +1,27 @@
 import SwiftUI
 
 struct ComposerControlLabel: View {
+    static let hitSize = DockControlMetrics.compactHeight + 4
+    static let progressRingDiameter: CGFloat = 22
+
     let icon: Ph
+    var isBusy = false
 
     var body: some View {
-        DockIcon(icon, size: 14, color: Color.dockSecondaryText)
-            .frame(width: 28, height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
-                    .dockControlFace(DockSkinPresentation.current.composerControlFill)
-            )
-            .frame(width: 32, height: 32)
-            .contentShape(Rectangle())
+        Group {
+            if isBusy {
+                DockLoadingIndicator(size: 12)
+            } else {
+                DockIcon(icon, size: 14, color: Color.dockSecondaryText)
+            }
+        }
+        .frame(width: DockControlMetrics.compactHeight, height: DockControlMetrics.compactHeight)
+        .background(
+            RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
+                .dockControlFace(DockSkinPresentation.current.composerControlFill)
+        )
+        .frame(width: Self.hitSize, height: Self.hitSize)
+        .contentShape(Rectangle())
     }
 }
 
@@ -170,6 +180,11 @@ enum ComposerRecordingPulse {
 /// Composer chrome shared by the main chat and group chats so both inputs sit
 /// in the same spot with the same card, tray and column insets.
 extension View {
+    func composerToolbarInsets() -> some View {
+        dockPadding(.horizontal, DockSpacing.tight)
+            .dockPadding(.bottom, DockSpacing.micro)
+    }
+
     /// The input card: its insets and themed surface.
     func composerCard(isFocused: Bool, isRecording: Bool = false) -> some View {
         dockPadding(.leading, 6)

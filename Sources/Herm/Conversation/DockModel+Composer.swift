@@ -357,12 +357,6 @@ extension DockModel {
                 }
                 DebugLog.write("model: send failed: \(Self.safeUserDiagnostic(error.localizedDescription))")
 
-                for context in contexts
-                where context.attachmentURL != nil && !attachedContexts.contains(where: { $0.id == context.id }) {
-                    var retained = context
-                    retained.inlineToken = nil
-                    attachedContexts.append(retained)
-                }
                 let transportFailure: Bool
                 if let gatewayError = error as? HermesGateway.GatewayError {
                     switch gatewayError {
@@ -434,7 +428,7 @@ extension DockModel {
         let mentionProfiles = composerMentionProfiles
         // The shared gateway refuses steer/redirect without the running turn's generation.
         var correctionParams: [String: Any] = ["session_id": sessionID, "text": submittedText]
-        if sessionRPCClient.nativeVerified { correctionParams["profile"] = queueProfile }
+        correctionParams["profile"] = queueProfile
         // Not native-gated: a legacy-attached local gateway serves the same fenced handler
         // (missing generation = `invalid_params`), and the classic gateway ignores the key.
         if currentTurnRuntimeID == sessionID, let generation = currentTurnExecutionGeneration {
@@ -546,8 +540,12 @@ extension DockModel {
                 }
                 requeueRedirect(
                     text, sessionID: queueSessionID, profileID: queueProfile, mentionProfiles: mentionProfiles)
-                // A refusal used to re-queue silently; say why, so the Steer click isn't a no-op.
-                if !hermesHasNoLiveTurn {
+                // An expired target leaves the follow-up visible in the queue until the live turn settles.
+                let rpcFailure = failure.map { $0 as NSError }
+                let reason = rpcFailure?.userInfo["HermesReason"] as? String
+                let targetNoLongerAcceptsSteering =
+                    rpcFailure?.domain == "Hermes" && (reason == "not_found" || reason == "stale_generation")
+                if !hermesHasNoLiveTurn, !targetNoLongerAcceptsSteering {
                     steeringError =
                         "Couldn't steer the running turn; kept in the queue."
                         + (failure.map { " " + HermesDiagnosticsService.safeSummary($0.localizedDescription) } ?? "")

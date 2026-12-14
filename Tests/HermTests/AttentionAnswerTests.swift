@@ -382,6 +382,8 @@ struct AttentionAnswerTests {
         model.replayGatewayEvents(for: "current", after: 12)
         try await waitUntil { model.gatewayReplayInFlight.isEmpty }
         #expect(model.clarificationRequestID == "gateway-question")
+        let offersRefresh = model.shouldOfferConversationRefresh
+        #expect(offersRefresh)
         let resume = try #require(rpc.requests.first { $0.0 == "session.resume" })
         #expect(resume.1["profile"] as? String == "builder")
         #expect(resume.1["omit_messages"] as? Bool == true)
@@ -418,6 +420,8 @@ struct AttentionAnswerTests {
         #expect(replay.1["replay_epoch"] as? String == "selected-epoch")
         #expect(replay.1["last_seen"] as? Int == 12)
         #expect(model.gatewayReplayHistory.highest(for: "other") == 14)
+        let offersRefresh = model.shouldOfferConversationRefresh
+        #expect(!offersRefresh)
     }
 
     private func canonicalSnapshot(kind: String, id: String) -> [String: Any] {
@@ -485,6 +489,8 @@ struct AttentionAnswerTests {
         #expect(model.sessionID == "current")
         #expect(model.sessionProfileID == "builder")
         #expect(model.draft == "Keep this draft")
+        let offersRefresh = model.shouldOfferConversationRefresh
+        #expect(!offersRefresh)
         #expect(!rpc.requests.contains { ["prompt.submit", "session.interrupt"].contains($0.0) })
     }
 
@@ -497,6 +503,68 @@ struct AttentionAnswerTests {
         let call = try #require(rpc.requests.first { $0.0 == "session.events.since" })
         #expect(call.1["last_sequence"] as? Int == 12)
         #expect(call.1["last_seen"] == nil)
+    }
+
+    @Test func concurrentTerminalTrafficDoesNotTriggerReplayForDeliveredSequences() async throws {
+        let workspaceRPC = AttentionAnswerRPC()
+        let workspace = makeModel(workspaceRPC)
+        let gateway = HermesGateway()
+        gateway.onEvent = { workspace.receiveGatewayEvent($0, params: $1) }
+        let chats = (0..<3).map { index in
+            let rpc = AttentionAnswerRPC()
+            rpc.nativeVerified = true
+            let chat = DockModel(initialSessionID: "pane-\(index)", loadArchives: false, rpcClient: rpc)
+            chat.sessionProfileID = "fixture-profile"
+            let subscription = chat.subscribeSessionEvents(from: workspace.eventRouter, requestedSessionID: nil)
+            return (chat, rpc, subscription)
+        }
+        var terminalEventsInWorkspace = 0
+        let observer = workspace.eventRouter.subscribe { type, _ in
+            if type == "agent.terminal.output" { terminalEventsInWorkspace += 1 }
+        }
+        defer {
+            gateway.onEvent = nil
+            workspace.eventRouter.unsubscribe(observer)
+            for (chat, _, subscription) in chats {
+                workspace.eventRouter.unsubscribe(subscription)
+                chat.shutdown()
+            }
+            workspace.shutdown()
+        }
+        func deliver(_ type: String, seq: Int, pane: Int, payload: [String: String] = [:]) throws {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "method": "event",
+                "params": [
+                    "type": type, "seq": seq, "session_id": "pane-\(pane)", "profile": "fixture-profile",
+                    "payload": payload,
+                ],
+            ])
+            let frame = try #require(HermesGatewayResponse.decode(.string(String(decoding: data, as: UTF8.self))))
+            gateway.handle(frame)
+        }
+
+        for pane in chats.indices { try deliver("message.start", seq: 1, pane: pane) }
+        for batch in 0..<40 {
+            for pane in chats.indices {
+                try deliver("agent.terminal.output", seq: 2 + batch * 2, pane: pane, payload: ["chunk": "test output"])
+                try deliver("message.delta", seq: 3 + batch * 2, pane: pane, payload: ["delta": "\(pane) "])
+            }
+        }
+        #expect(terminalEventsInWorkspace == 0)
+        #expect(workspace.gatewayReplayInFlight.isEmpty)
+        for (pane, (chat, _, _)) in chats.enumerated() {
+            #expect(chat.streamingMessageBuffer == String(repeating: "\(pane) ", count: 40))
+            #expect(chat.gatewayReplayHistory.highest(for: "pane-\(pane)") == 81)
+            #expect(chat.gatewayReplayInFlight.isEmpty)
+            #expect(chat.recentEvents.allSatisfy { $0.type != "agent.terminal.output" })
+        }
+
+        // A genuinely missing frame still enters the established recovery path for its owner.
+        try deliver("message.delta", seq: 83, pane: 1, payload: ["delta": "gap"])
+        try await waitUntil { workspace.gatewayReplayInFlight.isEmpty && chats[1].0.gatewayReplayInFlight.isEmpty }
+        #expect(chats[1].1.requests.contains { $0.0 == "session.events.since" && $0.1["last_sequence"] as? Int == 81 })
+        #expect(chats[0].1.requests.allSatisfy { $0.0 != "session.events.since" })
+        #expect(chats[2].1.requests.allSatisfy { $0.0 != "session.events.since" })
     }
 
     @Test func nativeReplayGapRestoresThePromptForAnActiveTurn() async throws {

@@ -322,7 +322,7 @@ private struct QuotaRailIndicator: View {
 
 /// One ring: a faint track and the remaining arc, which sweeps in from empty when first shown and
 /// eases to each new reading (and its health color) afterward. Reduce Motion shows it in place.
-private struct QuotaRingArc: View {
+struct QuotaRingArc: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let arc: QuotaRailRing.Arc
     let lineWidth: CGFloat

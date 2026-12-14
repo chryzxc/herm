@@ -596,15 +596,16 @@ struct WorkflowRoadmapTests {
             client.replies["model.options"] = options()
             client.replies["session.mutate"] = acknowledgment
             await refusing {
-                try await HermesWorkflowRPC(client: client, profileID: "research").setSessionModel(
+                _ = try await HermesWorkflowRPC(client: client, profileID: "research").setSessionModel(
                     owner, option: choice)
             }
         }
         let client = WorkflowFixture()
         client.replies["model.options"] = options()
         client.replies["session.mutate"] = ["operation": "model", "session_id": "runtime", "model": "configured"]
-        try await HermesWorkflowRPC(client: client, profileID: "research").setSessionModel(
+        let contextWarning = try await HermesWorkflowRPC(client: client, profileID: "research").setSessionModel(
             owner, option: choice)
+        #expect(contextWarning == nil)
         let mutation = try #require(client.calls.last)
         #expect(mutation.1["session_id"] as? String == "runtime")
         #expect(mutation.1["profile"] as? String == "research")
@@ -616,11 +617,13 @@ struct WorkflowRoadmapTests {
         let result = try await HermesSessionModelMutation.apply(
             HermesModelOption(provider: "codex", model: "configured"),
             sessionID: "runtime", profileID: "research", client: client)
-        #expect(result == "configured")
+        #expect(result.model == "configured")
+        #expect(result.contextWarning == nil)
         #expect(
             client.calls.map { $0.0 } == ["GET /api/sessions/runtime/mutation-snapshot?profile=research", "config.set"])
         #expect(client.calls.last?.1["session_id"] as? String == "runtime")
         #expect(client.calls.last?.1["profile"] as? String == "research")
+        #expect(client.calls.last?.1["confirm_expensive_model"] as? Bool == true)
     }
     @Test func busySessionAndUnconfiguredModelNeverReachModelMutation() async {
         let client = WorkflowFixture()
@@ -628,14 +631,14 @@ struct WorkflowRoadmapTests {
             "session_id": "runtime", "stored_session_id": "owner", "profile": "research", "running": true,
         ]
         await refusing {
-            try await HermesWorkflowRPC(client: client, profileID: "research").setSessionModel(
+            _ = try await HermesWorkflowRPC(client: client, profileID: "research").setSessionModel(
                 owner, option: HermesModelOption(provider: "x", model: "y"))
         }
         #expect(!client.calls.contains { $0.0 == "session.mutate" })
         client.replies["session.resume"] = nil
         client.replies["model.options"] = options()
         await refusing {
-            try await HermesWorkflowRPC(client: client, profileID: "research").setSessionModel(
+            _ = try await HermesWorkflowRPC(client: client, profileID: "research").setSessionModel(
                 owner, option: HermesModelOption(provider: "x", model: "y"))
         }
         #expect(!client.calls.contains { $0.0 == "session.mutate" })

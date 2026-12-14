@@ -265,7 +265,9 @@ final class StreamingText: ObservableObject {
     /// Stream deltas arriving during work stay ordered in one queue for this turn only.
     func enqueuePresentation(_ delta: String) {
         guard !delta.isEmpty else { return }
-        if promotionTask == nil, queuedDelta.isEmpty, delta.utf8.count <= Self.backgroundThreshold {
+        if promotionTask == nil, queuedDelta.isEmpty,
+            mutableTail.utf8.count + delta.utf8.count <= StreamingChunkPolicy.maxMutableTailBytes
+        {
             appendPresentation(delta)
         } else {
             queuedDelta.append(delta)

@@ -500,13 +500,15 @@ struct SessionNavQueue: View, Equatable {
             .dockPadding(.top, 12)
             .dockPadding(.bottom, 2)
             .overlay(alignment: .bottomLeading) {
-                if selectedGatewayIsReady, !botMode.activityBanner.isEmpty {
-                    BotActivityBanner(events: botMode.activityBanner)
-                        .dockPadding(.horizontal, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                VStack(alignment: .leading, spacing: 4) {
+                    if includesPrimaryGateway, selectedGatewayIsReady { BotActivityBanner(roster: botMode) }
+                    ForEach(readySidebarGateways) { gateway in
+                        BotActivityBanner(roster: gateway.bots)
+                    }
                 }
+                .dockPadding(.horizontal, 8)
+                .allowsHitTesting(false)
             }
-            .animation(.easeInOut(duration: 0.25), value: botMode.activityBanner)
             .zIndex(1)
 
             HoverPausingScrollView(

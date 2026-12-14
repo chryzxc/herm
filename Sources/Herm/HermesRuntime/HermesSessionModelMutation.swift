@@ -3,10 +3,16 @@ import Foundation
 /// The gateway owns the session revision and rejects picks against an older execution.
 @MainActor
 enum HermesSessionModelMutation {
+    private static let uncachedContextWarning =
+        "Your next reply will reread this chat’s context without the previous model’s cache and may incur a one-time full-price input charge."
+
     static func apply(
         _ option: HermesModelOption, sessionID: String, profileID: String?,
-        reasoning: HermesReasoningVariant? = nil, client: HermesRPCClientProtocol
-    ) async throws -> String {
+        reasoning: HermesReasoningVariant? = nil, client: HermesRPCClientProtocol,
+        confirmContextSwitch: (String) async -> Bool = { _ in false }
+    ) async throws -> (model: String, contextWarning: String?) {
+        let acknowledgmentError = QuickDraftError.message(
+            "Hermes has not acknowledged the model change. Refresh before retrying.")
         let pathCharacters = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
         guard !sessionID.isEmpty, sessionID != ".", sessionID != "..",
             let encoded = sessionID.addingPercentEncoding(withAllowedCharacters: pathCharacters),
@@ -32,9 +38,9 @@ enum HermesSessionModelMutation {
                 result["confirm_required"] as? Bool != true, result["deferred"] as? Bool != true,
                 let model = result["value"] as? String, !model.isEmpty
             else {
-                throw QuickDraftError.message("Hermes has not acknowledged the model change. Refresh before retrying.")
+                throw acknowledgmentError
             }
-            return model
+            return (model, nil)
         }
         let verificationError = QuickDraftError.message(
             "Hermes could not verify this session. Refresh it before switching models.")
@@ -71,16 +77,36 @@ enum HermesSessionModelMutation {
             "operation": "model", "payload": payload,
         ]
         params["profile"] = profileID
-        let result = try await client.request(HermesFeatureIDs.ID.sessionMutate.rawValue, params: params)
-        if result["status"] as? String == "confirmation_required" || result["confirm_required"] as? Bool == true {
-            throw QuickDraftError.message(
-                result["confirm_message"] as? String ?? "Hermes requires confirmation for this model change.")
+        let method = HermesFeatureIDs.ID.sessionMutate.rawValue
+        var result = try await client.request(method, params: params)
+        var contextWarning: String?
+        if requiresConfirmation(result) {
+            guard result["session_id"] as? String == sessionID, result["operation"] as? String == "model",
+                let confirmation = result["confirm"] as? String, !confirmation.isEmpty,
+                let warnings = result["warnings"] as? [[String: Any]], !warnings.isEmpty,
+                warnings.allSatisfy({ $0["kind"] as? String == "context_cache" })
+            else {
+                throw QuickDraftError.message(
+                    result["confirm_message"] as? String ?? "Hermes requires confirmation for this model change.")
+            }
+            guard await confirmContextSwitch(uncachedContextWarning) else { throw CancellationError() }
+            try Task.checkCancellation()
+            payload["confirm"] = confirmation
+            params["payload"] = payload
+            params["request_id"] = UUID().uuidString
+            result = try await client.request(method, params: params)
+            contextWarning = uncachedContextWarning
         }
         guard result["session_id"] as? String == sessionID, result["operation"] as? String == "model",
-            result["status"] as? String != "deferred", result["deferred"] as? Bool != true
-        else { throw QuickDraftError.message("Hermes has not acknowledged the model change. Refresh before retrying.") }
+            !requiresConfirmation(result), result["status"] as? String != "deferred",
+            result["deferred"] as? Bool != true
+        else { throw acknowledgmentError }
         // SessionMutateResult does not guarantee `model`; a committed mutate applied the requested one.
-        if let model = result["model"] as? String, !model.isEmpty { return model }
-        return option.model
+        if let model = result["model"] as? String, !model.isEmpty { return (model, contextWarning) }
+        return (option.model, contextWarning)
+    }
+
+    private static func requiresConfirmation(_ result: [String: Any]) -> Bool {
+        result["status"] as? String == "confirmation_required" || result["confirm_required"] as? Bool == true
     }
 }

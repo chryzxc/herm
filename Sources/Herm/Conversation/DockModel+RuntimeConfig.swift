@@ -278,7 +278,9 @@ extension DockModel {
         }
     }
 
-    func updateSessionModel(_ option: HermesModelOption) {
+    func updateSessionModel(
+        _ option: HermesModelOption, confirmContextSwitch: ((String) async -> Bool)? = nil
+    ) {
         guard sessionActionsReady else { return }
         guard let sessionID, !sessionID.isEmpty else {
             // No session yet: hold the pick until createAuthorizedSession.
@@ -307,18 +309,30 @@ extension DockModel {
                 }
             }
             do {
-                let appliedModel = try await HermesSessionModelMutation.apply(
-                    option, sessionID: sessionID, profileID: profile, reasoning: reasoning, client: sessionRPCClient)
+                let (appliedModel, contextWarning) = try await HermesSessionModelMutation.apply(
+                    option, sessionID: sessionID, profileID: profile, reasoning: reasoning, client: sessionRPCClient
+                ) { warning in
+                    let confirm = confirmContextSwitch ?? DockActionErrorCenter.confirmModelSwitch
+                    guard await confirm(warning) else { return false }
+                    return self.sessionResumeGeneration == generation && self.sessionID == sessionID
+                        && (self.sessionProfileID ?? self.profileScopeID) == profile
+                        && self.sessionModelMutationToken == token
+                }
                 guard self.sessionResumeGeneration == generation, self.sessionID == sessionID,
                     (self.sessionProfileID ?? self.profileScopeID) == profile, self.sessionModelMutationToken == token
                 else { return }
                 sessionModelOptionID = appliedModel == option.model ? option.id : nil
                 sessionModelValue = appliedModel == option.model ? option.displayName : appliedModel
                 rememberComposerSelection(modelID: option.id, reasoning: reasoning, profileID: profile)
+                if let contextWarning {
+                    actionErrors.report("Model switched with a large context", message: contextWarning, isWarning: true)
+                }
                 refreshSessionModelOptions(keepingCatalog: true)
                 refreshSessionReasoningVariant()
                 refreshSessionFast()
                 await refreshModelSwitchNotice(sessionID: sessionID, generation: generation, profile: profile)
+            } catch is CancellationError {
+                return
             } catch {
                 guard self.sessionResumeGeneration == generation, self.sessionID == sessionID,
                     (self.sessionProfileID ?? self.profileScopeID) == profile, self.sessionModelMutationToken == token

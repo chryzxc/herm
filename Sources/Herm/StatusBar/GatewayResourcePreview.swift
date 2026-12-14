@@ -53,11 +53,13 @@ struct GatewayResourcePreview: View {
                     .help(reading.name)
                 Spacer(minLength: DockSpacing.control)
                 if !reading.isConnected {
-                    status("Disconnected")
+                    connectionStatus("Disconnected", tint: .dockDestructive)
                 } else if reading.isStale {
-                    status("Not current")
+                    connectionStatus("Not current", tint: .dockWarning)
                 } else if reading.resources == nil {
-                    status("Stats unavailable")
+                    connectionStatus("Stats unavailable", tint: .dockWarning)
+                } else {
+                    connectionStatus("Connected", tint: .dockSuccess)
                 }
             }
             .dockPadding(.horizontal, DockSpacing.control)
@@ -69,6 +71,13 @@ struct GatewayResourcePreview: View {
                 metric("CPU", resources.cpu, stale: reading.isStale)
             }
         }
+    }
+
+    private func connectionStatus(_ title: String, tint: Color) -> some View {
+        Text(title)
+            .foregroundStyle(tint)
+            .dockPill(tint: tint, compact: true)
+            .fixedSize()
     }
 
     private func status(_ title: String) -> some View {
