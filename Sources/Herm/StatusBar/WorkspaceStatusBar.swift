@@ -71,7 +71,7 @@ struct WorkspaceStatusBar: View {
                     .frame(height: Self.height)
                     .frame(maxWidth: .infinity)
                     .dockShellChrome()
-                    .overlay(alignment: .top) { Color.dockBorder.frame(height: DockLayout.hairline) }
+                    .overlay(alignment: .top) { Color.dockBorder.frame(height: DockLayout.paneDivider) }
                     .contentShape(Rectangle())
                     .contextMenu { menu }
                     .onChange(of: status.isTrayPresented) { _, presented in

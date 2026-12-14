@@ -253,7 +253,7 @@ struct FullscreenPanelSplitView<Leading: View, Trailing: View>: NSViewRepresenta
                     // The collapsed leading pane leaves the rail's rule adjacent; don't double it.
                     if !isLeadingCollapsed {
                         // Starts below the shell's title row so the rule never cuts the frame.
-                        Color.dockBorder.frame(width: DockLayout.hairline)
+                        Color.dockBorder.frame(width: DockLayout.paneDivider)
                             .padding(.top, context.environment.dockShellToolbarHeight)
                     }
                 }

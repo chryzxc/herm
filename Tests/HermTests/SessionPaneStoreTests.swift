@@ -41,6 +41,20 @@ struct SessionPaneStoreTests {
         #expect(SessionPaneStore.dropTarget(x: 890, width: 900, columnCount: 2, fractions: shares) == .newPanel(2))
     }
 
+    @Test func inspectorFitsOnlyWhenEveryResizedColumnKeepsItsMinimumWidth() {
+        #expect(SessionPaneStore.canDockInspector(availableColumnWidth: 840, fractions: [1 / 3, 1 / 3, 1 / 3]))
+        #expect(!SessionPaneStore.canDockInspector(availableColumnWidth: 839.5, fractions: [1 / 3, 1 / 3, 1 / 3]))
+        #expect(!SessionPaneStore.canDockInspector(availableColumnWidth: 900, fractions: [0.4, 0.3, 0.3]))
+        #expect(SessionPaneStore.canDockInspector(availableColumnWidth: 1000, fractions: [0.4, 0.3, 0.3]))
+    }
+
+    @Test func dropTargetStartsTheNextColumnAfterItsDivider() {
+        #expect(SessionPaneStore.dropTarget(x: 450.25, width: 901, columnCount: 2, dividerWidth: 1) == .tab(0))
+        #expect(SessionPaneStore.dropTarget(x: 451, width: 901, columnCount: 2, dividerWidth: 1) == .tab(1))
+        #expect(SessionPaneStore.dropTarget(x: 788.25, width: 901, columnCount: 2, dividerWidth: 1) == .tab(1))
+        #expect(SessionPaneStore.dropTarget(x: 788.5, width: 901, columnCount: 2, dividerWidth: 1) == .newPanel(2))
+    }
+
     @Test func resolveRejectsTheUnsplitPrimaryAndSelectsAnOpenTab() {
         #expect(SessionPaneStore.resolve(sessionID: "a", primaryID: "a", panelTabs: [], target: .newPanel(1)) == nil)
         #expect(

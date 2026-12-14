@@ -204,7 +204,7 @@ struct AutomationWorkspaceView: View {
                                     )
                                     .background(Color.dockCanvas)
                                     .overlay(alignment: .leading) {
-                                        Color.dockBorder.frame(width: DockLayout.hairline)
+                                        Color.dockBorder.frame(width: DockLayout.paneDivider)
                                     }
                                     .transition(.move(edge: .trailing).combined(with: .opacity))
                             }
@@ -392,7 +392,7 @@ struct AutomationWorkspaceView: View {
                             jobList(showsSelection: true)
                                 .frame(width: 300)
                                 .background(Color.dockSurface2)
-                            Color.dockBorderLight.frame(width: DockLayout.hairline)
+                            Color.dockBorder.frame(width: DockLayout.paneDivider)
                             jobPanel(selectedJob, showsBack: false)
                         }
                     } else if showingOverview {

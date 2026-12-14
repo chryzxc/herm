@@ -51,7 +51,7 @@ struct ConversationPopoutView: View {
         HStack(spacing: 0) {
             conversation
             if isPreviewPanelVisible, let model = chat.conversation, let workspace {
-                Color.dockBorderLight.frame(width: DockLayout.hairline)
+                Color.dockBorder.frame(width: DockLayout.paneDivider)
                 ConversationPopoutPreviewPanel(
                     model: model, bots: bots, workspace: workspace, tabs: previewTabs,
                     selection: previews.workspace(workspace).selection

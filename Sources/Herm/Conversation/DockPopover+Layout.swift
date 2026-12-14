@@ -476,10 +476,9 @@ extension DockPopover {
                         minimumLeadingWidth: 300,
                         minimumTrailingWidth: desktopTrailingMinimumWidth,
                         liveMinimumTrailingWidth: adaptiveConversationMinimum.map { minimum in
-                            { minimum() + 1 + 360 }
+                            { minimum() + DockLayout.paneDivider + 360 }
                         },
                         leadingResizePace: .sidebar,
-                        dividerWidth: fullscreenSurface == .bots ? DockLayout.hairline : 1,
                         isLeadingCollapsed: isNarrowLayout || !showsChatsPanel || hidesChatList
                     )
                     workspaceStatusFooter
@@ -604,7 +603,7 @@ extension DockPopover {
             return 360
         }
         let conversation = DesktopWorkspaceFractions.minimumConversationWidth(isFullscreen: isFullscreen)
-        return isInspectorVisibleForDesktopWorkspace ? conversation + 1 + 360 : conversation
+        return isInspectorVisibleForDesktopWorkspace ? conversation + DockLayout.paneDivider + 360 : conversation
     }
 
     // Read the live minimum in each split, not while constructing the workspace root.

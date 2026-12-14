@@ -313,7 +313,8 @@ command-like values, and section labels. Roles live in `DockTypography`.
 | `DockControlMetrics.paneRadius` | 10pt | Signage cards and inspector groups |
 | HUD radius | 12pt | Floating HUD panels only |
 | Capsule | — | Status pills, chips, tab indicators |
-| `DockLayout.hairline` | 0.5pt | Dividers and panel borders. Signage cards use 1pt (1.5pt emphasized) |
+| `DockLayout.hairline` | 0.5pt | Fine rules and outlines. Signage cards use 1pt (1.5pt emphasized) |
+| `DockLayout.paneDivider` | 1pt | Boundaries between workspace panes and along inspector edges |
 
 Shared controls and surfaces resolve their silhouette through
 `DockThemeShape`. The default silhouette is the continuous rounded rectangle
@@ -4612,7 +4613,7 @@ container and do not insert a status row above it.
 
 #### Split session panes
 
-Chat can split into up to three equal, flat columns separated by hairlines.
+Chat can split into up to three equal, flat columns separated by 1pt themed dividers.
 Every column is a tab group of sessions, and exactly one column is active. The
 active column renders the main conversation with the full header (title and
 menu); once it holds more than one tab, or whenever chat is split, its tab strip
@@ -4626,8 +4627,9 @@ only that column; clicking a column's inspector toggle (or a sidebar session
 already in it) makes it the active column, so the header moves there. While
 split, the inspector (one at a time, 360pt) sits directly beside the active
 column instead of at the window's trailing edge, and follows the active column
-when it changes. Focusing an already-loaded column keeps each native transcript
-in place, including its reading position, live turn and draft. Unsent drafts
+when it changes. The docked inspector has a 1pt leading divider. The floating
+inspector has a 1pt divider on each side. Focusing an already-loaded column keeps each
+native transcript in place, including its reading position, live turn and draft. Unsent drafts
 and attachments also stay with open tabs when switching tabs or moving between
 Chats and Bots. During a divider drag, rich columns reflow on separate ticks
 and settle at the exact divider position on release. Search and session

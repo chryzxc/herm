@@ -967,7 +967,7 @@ struct SessionInspector: View {
         .frame(height: headerHeight)
         // In the unified window title row, match the conversation header's toolbar color.
         .dockShellChrome(usesWindowChrome)
-        .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
+        .overlay(alignment: .bottom) { Color.dockBorder.frame(height: DockLayout.paneDivider) }
     }
 
     private func sectionTitle(_ section: Section) -> String {
@@ -1106,7 +1106,7 @@ struct SessionInspector: View {
         }
         .dockPadding(.horizontal, 16)
         .frame(height: sessionProjectName == nil ? 50 : 58)
-        .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
+        .overlay(alignment: .bottom) { Color.dockBorder.frame(height: DockLayout.paneDivider) }
     }
 
     private var sessionProjectName: String? {

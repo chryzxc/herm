@@ -361,7 +361,7 @@ struct ArtifactsInspectorView: View {
                     HStack(spacing: 0) {
                         artifactBrowser
                             .frame(width: 320)
-                        Color.dockBorderLight.frame(width: DockLayout.hairline)
+                        Color.dockBorder.frame(width: DockLayout.paneDivider)
                         artifactDetail()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }

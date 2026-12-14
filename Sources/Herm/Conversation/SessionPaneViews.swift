@@ -56,17 +56,22 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
                 slots.count > 1 && store.activePanel?.selected?.groupRoomID == nil ? inspector : nil
             // Beside the active column while every column keeps its minimum width; when that
             // would crowd them, it floats over the neighbor instead of squeezing every column.
-            let fitsBeside =
-                (geometry.size.width - Self.inspectorWidth) / CGFloat(slots.count) >= SessionPaneStore.minColumnWidth
-            let docked = fitsBeside && inspector != nil
-            let inspectorWidth = docked ? Self.inspectorWidth + DockLayout.hairline : 0
+            let dividerWidth = DockLayout.paneDivider
+            let columnDividerWidth = CGFloat(slots.count - 1) * dividerWidth
+            let dockedInspectorWidth = Self.inspectorWidth + dividerWidth
+            let fractions = SessionPaneStore.fractions(columnFractions, count: slots.count)
+            let docked =
+                inspector != nil
+                && SessionPaneStore.canDockInspector(
+                    availableColumnWidth: geometry.size.width - columnDividerWidth - dockedInspectorWidth,
+                    fractions: resizeStart ?? fractions)
+            let inspectorWidth = docked ? dockedInspectorWidth : 0
             // Explicit widths from the column shares: columns never overflow the window or clip a composer.
             let available = max(
-                0, geometry.size.width - inspectorWidth - CGFloat(slots.count - 1) * DockLayout.hairline)
-            let fractions = SessionPaneStore.fractions(columnFractions, count: slots.count)
+                0, geometry.size.width - inspectorWidth - columnDividerWidth)
             let widths = fractions.map { $0 * available }
             let activeSlot = slots.firstIndex(where: \.isActive) ?? 0
-            let inspectorStart = widths.prefix(activeSlot + 1).reduce(0, +) + CGFloat(activeSlot) * DockLayout.hairline
+            let inspectorStart = widths.prefix(activeSlot + 1).reduce(0, +) + CGFloat(activeSlot) * dividerWidth
             // Columns keep their widths while a drag hovers: only the hints change, so the
             // transcripts never re-lay out mid-drag. The new column appears on drop.
             let zone = isEnabled ? SessionPaneStore.newColumnZone(columnCount: store.panels.count) : 0
@@ -113,19 +118,20 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
                 ZStack(alignment: .topLeading) {
                     if let inspector {
                         // After the active column, or before it when that would run off the window.
-                        let end = inspectorStart
+                        let floatingInspectorWidth = Self.inspectorWidth + 2 * dividerWidth
+                        let opensAfter = docked || inspectorStart + floatingInspectorWidth <= geometry.size.width
                         let x =
-                            docked || end + Self.inspectorWidth <= geometry.size.width
-                            ? end : max(0, end - widths[activeSlot] - Self.inspectorWidth - DockLayout.hairline)
+                            opensAfter
+                            ? inspectorStart : max(0, inspectorStart - widths[activeSlot] - floatingInspectorWidth)
                         HStack(spacing: 0) {
-                            Color.dockBorderLight.frame(width: DockLayout.hairline)
+                            Color.dockBorder.frame(width: dividerWidth)
                             inspector.frame(width: Self.inspectorWidth)
-                            if !docked { Color.dockBorderLight.frame(width: DockLayout.hairline) }
+                            if !docked { Color.dockBorder.frame(width: dividerWidth) }
                         }
                         .frame(height: geometry.size.height)
                         .background { if !docked { Color.dockOpaqueCanvas } }
                         .transition(
-                            DockMotion.reveal(from: end == x ? .leading : .trailing, reduceMotion: reduceMotion)
+                            DockMotion.reveal(from: opensAfter ? .leading : .trailing, reduceMotion: reduceMotion)
                         )
                         .offset(x: x)
                     }
@@ -151,7 +157,8 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
                 of: [SessionPaneDrag.pasteboardType.rawValue],
                 delegate: SessionPaneDropDelegate(
                     store: store, width: geometry.size.width,
-                    fractions: fractions, inspectorStart: inspectorStart, inspectorWidth: inspectorWidth,
+                    fractions: fractions, dividerWidth: dividerWidth,
+                    inspectorStart: inspectorStart, inspectorWidth: inspectorWidth,
                     fixedTarget: isEnabled ? nil : .tab(store.activeIndex), reduceMotion: reduceMotion, target: $target)
             )
         }
@@ -159,11 +166,11 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
 
     static var inspectorWidth: CGFloat { 360 }
 
-    /// A hairline with a wider grab area: dragging trades width between its two
+    /// A pane divider with a wider grab area: dragging trades width between its two
     /// neighbors (each at least `minColumnWidth`); double-clicking evens the columns.
     private func divider(before index: Int, fractions: [CGFloat], available: CGFloat) -> some View {
-        Color.dockBorderLight
-            .frame(width: DockLayout.hairline)
+        Color.dockBorder
+            .frame(width: DockLayout.paneDivider)
             .overlay {
                 Color.clear
                     .frame(width: 9)

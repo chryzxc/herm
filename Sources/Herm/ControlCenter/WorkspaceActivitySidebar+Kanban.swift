@@ -899,7 +899,7 @@ extension WorkspaceActivitySidebar {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .disclosureGroupStyle(DockDisclosureGroupStyle())
         .background(Color.dockCanvas)
-        .overlay(alignment: .leading) { Color.dockBorderLight.frame(width: 0.5) }
+        .overlay(alignment: .leading) { Color.dockBorder.frame(width: DockLayout.paneDivider) }
         .onChange(of: task) { previous, current in
             let eventChanged =
                 previous.latestEventAt != current.latestEventAt

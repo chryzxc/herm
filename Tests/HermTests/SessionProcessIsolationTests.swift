@@ -185,6 +185,42 @@ struct SessionProcessIsolationTests {
         }
     }
 
+    @Test func splitChatAndInspectorDividersRenderAtFractionalWidths() throws {
+        let client = SessionProcessIsolationClient()
+        let store = SessionPaneStore()
+        let primary = DockModel(initialSessionID: "primary", loadArchives: false, rpcClient: client)
+        store.runtime = primary
+        defer { store.closeAll() }
+        for index in 1...2 {
+            store.open(
+                QuickDestination(profileID: nil, sessionID: "fixture-\(index)", title: "Conversation \(index)"),
+                target: .newPanel(index))
+        }
+        try #require(store.panels.count == 3)
+        let row = SessionPaneRow(
+            store: store, control: ControlCenterModel(rpc: HermesControlRPC(client: client)), bots: BotModeModel(),
+            isEnabled: true, headerHeight: 40, usesWindowChrome: false, leadingControls: nil,
+            inspector: AnyView(Color.dockOpaqueCanvas),
+            activeHeader: { _ in Color.clear },
+            conversation: { _, _, _ in Color.clear })
+        // The inspector sits after the first chat. At the narrower width it
+        // floats over the next chat, leaving both of its edges visible.
+        for (width, boundaries): (CGFloat, [Int]) in [
+            (1_300.5, [312, 673, 987]),
+            (1_100.5, [366, 727, 733]),
+        ] {
+            let renderer = ImageRenderer(
+                content: row.frame(width: width, height: 200).background(Color.dockOpaqueCanvas))
+            let image = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+            let y = image.pixelsHigh / 2
+            let canvas = try #require(image.colorAt(x: 100, y: y))
+            for boundary in boundaries {
+                let samples = (boundary - 1...boundary + 1).compactMap { image.colorAt(x: $0, y: y) }
+                #expect(samples.contains { $0 != canvas }, "Divider at \(boundary) in a \(width)pt workspace")
+            }
+        }
+    }
+
     @Test func focusingThreeColumnsKeepsNativeScrollViewsAndOffsets() async throws {
         let client = SessionProcessIsolationClient()
         let primary = DockModel(initialSessionID: "fixture-primary", rpcClient: client)

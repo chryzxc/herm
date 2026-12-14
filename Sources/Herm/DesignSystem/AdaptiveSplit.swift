@@ -37,7 +37,7 @@ struct AdaptiveSplit<Primary: View, Secondary: View>: View {
                     }
                     secondary.frame(maxWidth: .infinity, maxHeight: .infinity)
                 },
-                initialLeadingWidth: secondaryIdealWidth.map { geo.size.width - $0 }
+                initialLeadingWidth: secondaryIdealWidth.map { geo.size.width - $0 - DockLayout.paneDivider }
                     ?? primaryIdealWidth ?? max(primaryMinWidth, 390),
                 minimumLeadingWidth: primaryMinWidth,
                 maximumLeadingWidth: primaryMaxWidth,

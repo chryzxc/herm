@@ -15,7 +15,6 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
     var liveMinimumTrailingWidth: (@MainActor () -> CGFloat)?
     var leadingWidth: Binding<CGFloat>?
     var leadingResizePace: DockPaneResizePace = .richContent
-    var dividerWidth: CGFloat = DockLayout.hairline
     var isLeadingCollapsed = false
     var isTrailingCollapsed = false
 
@@ -28,6 +27,7 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
     @GestureState private var isDragging = false
 
     var body: some View {
+        let dividerWidth = DockLayout.paneDivider
         let leadingMinimum = liveMinimumLeadingWidth?() ?? minimumLeadingWidth
         let trailingMinimum = liveMinimumTrailingWidth?() ?? minimumTrailingWidth
         return GeometryReader { geometry in
@@ -83,7 +83,7 @@ struct DockWorkspaceSplit<Leading: View, Trailing: View>: View {
     private func divider(position: CGFloat, limits: ClosedRange<CGFloat>) -> some View {
         Color.dockBorder
             .padding(.top, toolbarHeight)
-            .frame(width: dividerWidth)
+            .frame(width: DockLayout.paneDivider)
             .overlay {
                 Color.clear
                     .frame(width: 9)

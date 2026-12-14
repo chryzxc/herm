@@ -559,8 +559,8 @@ status marks, timestamps, inline project pills, previews, and session actions.
 
 Workspace pages share Calendar’s top titlebar treatment, with sidebar toggles aligned
 beside the traffic lights. Chat uses three full-height panes: the session list,
-conversation, and inspector. A thin, draggable divider separates the session list
-from the conversation. Session rows stay visible while scrolling, and live replies
+conversation, and inspector. One-point dividers keep workspace pane boundaries
+visible as you resize them. Session rows stay visible while scrolling, and live replies
 keep their place above the composer. The session title uses the available header space,
 with actions inside the conversation pane; the inspector's tabs extend to the top of its own pane.
 Visible status and loading animations continue during scrolling.

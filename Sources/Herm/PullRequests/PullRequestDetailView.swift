@@ -304,7 +304,7 @@ struct PullRequestDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .trailing) {
                         if wide {
-                            Color.dockBorderLight.frame(width: DockLayout.hairline)
+                            Color.dockBorder.frame(width: DockLayout.paneDivider)
                                 .offset(x: 18)
                                 .accessibilityHidden(true)
                         }
@@ -1013,7 +1013,7 @@ struct PullRequestDetailView: View {
             }
         }
         .frame(width: 240, alignment: .leading)
-        .overlay(alignment: .trailing) { Color.dockBorderLight.frame(width: 0.5) }
+        .overlay(alignment: .trailing) { Color.dockBorder.frame(width: DockLayout.paneDivider) }
         .task(id: hostVisible ? input : nil) {
             guard hostVisible, fileTreeProjection?.input != input else { return }
             if !input.query.isEmpty {

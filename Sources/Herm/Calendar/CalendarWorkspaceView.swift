@@ -638,9 +638,9 @@ struct CalendarWorkspaceView: View, Equatable {
         .frame(maxHeight: .infinity, alignment: .top)
         .overlay(alignment: stacked ? .top : .leading) {
             if stacked {
-                Color.dockBorderLight.frame(height: DockLayout.hairline)
+                Color.dockBorder.frame(height: DockLayout.paneDivider)
             } else {
-                Color.dockBorderLight.frame(width: DockLayout.hairline)
+                Color.dockBorder.frame(width: DockLayout.paneDivider)
             }
         }
     }

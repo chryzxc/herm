@@ -122,7 +122,7 @@ struct SidebarSplitLayoutTests {
         #expect(sizes.trailing >= 359)
     }
 
-    @Test func sidebarDividerRendersAtFractionalWidths() throws {
+    @Test func workspaceDividerRendersAtFractionalWidths() throws {
         for scheme in [ColorScheme.light, .dark] {
             for width: CGFloat in [300, 337.25, 337.75] {
                 let renderer = ImageRenderer(
@@ -131,8 +131,7 @@ struct SidebarSplitLayoutTests {
                         trailing: Color.dockCanvas,
                         initialLeadingWidth: width,
                         minimumLeadingWidth: 300,
-                        minimumTrailingWidth: 360,
-                        dividerWidth: 1
+                        minimumTrailingWidth: 360
                     )
                     .frame(width: 900, height: 200)
                     .environment(\.dockShellToolbarHeight, 52)

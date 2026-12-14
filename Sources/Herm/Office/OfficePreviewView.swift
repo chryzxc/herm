@@ -222,7 +222,7 @@ struct OfficePreviewView: View {
     /// Drag to resize the desk (300pt to 70% of the window); double-click restores the default.
     private func deskResizeHandle(maxWidth: Double) -> some View {
         Color.dockBorder
-            .frame(width: DockLayout.hairline)
+            .frame(width: DockLayout.paneDivider)
             .overlay {
                 Color.clear
                     .frame(width: 9)

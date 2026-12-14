@@ -251,6 +251,10 @@ final class SessionPaneStore: ObservableObject {
         return fractions.count == count ? fractions : Array(repeating: 1 / CGFloat(count), count: count)
     }
 
+    nonisolated static func canDockInspector(availableColumnWidth: CGFloat, fractions: [CGFloat]) -> Bool {
+        fractions.allSatisfy { $0 * availableColumnWidth >= minColumnWidth }
+    }
+
     /// Drags the divider before column `divider + 1` by `delta` (a share of the row),
     /// trading width only between its two neighbors, each kept at least `minFraction`.
     nonisolated static func resized(
@@ -269,20 +273,22 @@ final class SessionPaneStore: ObservableObject {
     /// the last column opens a new column while there is room; anywhere else adds a tab
     /// to the column under the cursor, including the first.
     nonisolated static func dropTarget(
-        x: CGFloat, width: CGFloat, columnCount: Int, fractions: [CGFloat] = []
+        x: CGFloat, width: CGFloat, columnCount: Int, fractions: [CGFloat] = [], dividerWidth: CGFloat = 0
     ) -> SessionPaneTarget {
         let count = max(columnCount, 1)
-        guard width > 0 else { return .tab(0) }
+        let available = width - CGFloat(count - 1) * dividerWidth
+        guard available > 0 else { return .tab(0) }
         let shares = Self.fractions(fractions, count: count)
         var start: CGFloat = 0
         var column = 0
-        while column < count - 1, x >= (start + shares[column]) * width {
-            start += shares[column]
+        while column < count - 1 {
+            let nextStart = start + shares[column] * available + dividerWidth
+            if x < nextStart { return .tab(column) }
+            start = nextStart
             column += 1
         }
-        let position = min(max((x / width - start) / shares[column], 0), 1)
         let zone = newColumnZone(columnCount: count)
-        if zone > 0, column == count - 1, position >= 1 - zone { return .newPanel(count) }
+        if zone > 0, x >= start + shares[column] * available * (1 - zone) { return .newPanel(count) }
         return .tab(column)
     }
 
@@ -608,6 +614,7 @@ struct SessionPaneDropDelegate: DropDelegate {
     let store: SessionPaneStore
     let width: CGFloat
     let fractions: [CGFloat]
+    var dividerWidth: CGFloat = 0
     /// The inspector's span beside the active column; drops map past it onto the columns.
     var inspectorStart: CGFloat = 0
     var inspectorWidth: CGFloat = 0
@@ -642,7 +649,8 @@ struct SessionPaneDropDelegate: DropDelegate {
             fixedTarget
             ?? SessionPaneStore.dropTarget(
                 x: x > inspectorStart ? max(inspectorStart, x - inspectorWidth) : x,
-                width: width - inspectorWidth, columnCount: store.panels.count, fractions: fractions)
+                width: width - inspectorWidth, columnCount: store.panels.count, fractions: fractions,
+                dividerWidth: dividerWidth)
         if next != target {
             HermHaptics.perform(.alignment)
             withAnimation(animation) { target = next }

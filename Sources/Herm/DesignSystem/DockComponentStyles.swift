@@ -79,6 +79,8 @@ extension Color {
 /// drifting into almost-the-same gutters and control heights.
 enum DockLayout {
     static let hairline: CGFloat = 0.5
+    /// Structural dividers need a full point so fractional pane positions still render a visible line.
+    static let paneDivider: CGFloat = 1
     static let tight: CGFloat = 6
     static let controlGap: CGFloat = 8
     static let contentInset: CGFloat = 16
