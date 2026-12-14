@@ -190,15 +190,6 @@ extension DockPopover {
 
     func sessionViewMenu(includesInspector: Bool, style: DockThemePalette) -> some View {
         conversationActionsMenu(style: style, isPending: sessionActionPending) {
-            if case .failed = model.sessionTranscriptLoadState {
-                Button("Retry loading conversation", icon: .arrowClockwise) {
-                    if let panel = sessionPanes.activePanel, !panel.usesWorkspaceConversation {
-                        sessionPanes.retry(panel.id)
-                    } else {
-                        Task { await model.refreshCurrentSession() }
-                    }
-                }
-            }
             // A bot's main chat edits the bot instead: its profile editor opens as a workspace tab.
             if fullscreenSurface == .bots, openGroupRoom == nil,
                 let bot = botMode.botsByID[model.activeBotProfileID ?? ""]
@@ -233,8 +224,12 @@ extension DockPopover {
                         }
                     })
                 moveToProjectMenu(session)
-                // No trailing rule when nothing follows (voice mode, inspector shown).
-                if sessionWorkspaceMode == .chat || includesInspector { Divider() }
+                if sessionWorkspaceMode == .chat || includesInspector || model.shouldOfferConversationRefresh {
+                    Divider()
+                }
+            }
+            ScopedSessionMenuContent {
+                conversationRefreshMenuAction(model, panes: sessionPanes)
             }
             if sessionWorkspaceMode == .chat {
                 transcriptMenuActions(model)
@@ -328,6 +323,9 @@ extension DockPopover {
                     }
                     if conversation != nil || includesInspector { Divider() }
                 }
+                if let conversation {
+                    conversationRefreshMenuAction(conversation, panes: scope.panes)
+                }
             }
             if let conversation { transcriptMenuActions(conversation) }
             workspaceMenuAction(included: includesInspector)
@@ -404,6 +402,30 @@ extension DockPopover {
                 action: toggleVisibility
             )
             .disabled(!isReady)
+        }
+    }
+
+    @ViewBuilder
+    private func conversationRefreshMenuAction(_ conversation: DockModel, panes: SessionPaneStore) -> some View {
+        if conversation.shouldOfferConversationRefresh {
+            let owner = conversation.composerDraftKey
+            let generation = conversation.sessionResumeGeneration
+            Button("Refresh conversation", icon: .arrowClockwise) {
+                Task {
+                    guard conversation.composerDraftKey == owner, conversation.sessionResumeGeneration == generation,
+                        conversation.shouldOfferConversationRefresh
+                    else { return }
+                    if conversation.sessionTranscriptLoadState.failureMessage != nil,
+                        let panel = panes.panels.first(where: {
+                            !$0.usesWorkspaceConversation && $0.chat.conversation === conversation
+                        })
+                    {
+                        panes.retry(panel.id)
+                    } else {
+                        await conversation.refreshCurrentSession()
+                    }
+                }
+            }
         }
     }
 

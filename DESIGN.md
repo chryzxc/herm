@@ -4496,6 +4496,8 @@ When Hermes reports a running turn, the composer exposes Stop even before reply
 text arrives. The composer offers Refresh when a transcript load fails or
 automatic replay leaves missed conversation updates. Show progress in the
 same button while reloading and hide the action when the transcript recovers.
+The Conversation actions menu offers the same Refresh action for the chat
+shown in its pane.
 A reported lost turn shows **Chat paused** and the waiting
 message count in the composer tray. **Resume chat…** reveals a confirmation
 in the tray that distinguishes the previous reply, which won’t retry, from
