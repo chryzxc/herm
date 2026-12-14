@@ -5,6 +5,7 @@ struct ComposerInputEditor: NSViewRepresentable {
     @AppStorage(ComposerTypingSettings.autocorrectKey) private var autocorrectEnabled = true
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dockHostResizing) private var isHostResizing
     @Binding var text: String
     let isFocused: Bool
     let onSubmit: () -> Void
@@ -203,14 +204,14 @@ struct ComposerInputEditor: NSViewRepresentable {
         }
 
         func schedulePresentationUpdate(for textView: NSTextView) {
-            guard !presentationUpdatePending else { return }
+            guard !parent.isHostResizing, !presentationUpdatePending else { return }
             presentationUpdatePending = true
             // Do not publish height into SwiftUI state during a representable update.
             // Native wrapping settles after SwiftUI assigns the scroll view's width.
             DispatchQueue.main.async { [weak self, weak textView] in
                 guard let self else { return }
                 self.presentationUpdatePending = false
-                if let textView { self.reportContentHeight(for: textView) }
+                if let textView, !self.parent.isHostResizing { self.reportContentHeight(for: textView) }
             }
         }
     }

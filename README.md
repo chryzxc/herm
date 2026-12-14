@@ -502,6 +502,9 @@ Shared interface motion includes smoothly updating progress meters and section c
 
 ### Conversations
 
+The chat composer updates its height to fit the draft when you finish resizing
+the window or a pane.
+
 In macOS **System Settings → Focus**, add **Herm** under Focus Filters to allow
 all Herm notifications, only approvals and failures, or none. Routine notices
 have their own toggle. Herm resumes its usual notification settings when the

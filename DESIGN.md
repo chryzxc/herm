@@ -4339,6 +4339,10 @@ New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
 
+During a window or divider drag, the composer keeps its measured height. When
+the drag ends, it measures the draft at the settled width. Native typing still
+updates height immediately.
+
 The existing connection indicator shows network loss independently of gateway
 reachability. Offline remote chats keep the editor and draft available while
 Send is unavailable. On reconnect, paused queued messages require an explicit

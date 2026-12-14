@@ -97,13 +97,16 @@ struct ComposerInlineEditorTests {
         }
     }
 
-    @Test func nativeEditorRemeasuresWrappedDraftAfterResize() async throws {
+    @Test(arguments: [false, true])
+    func nativeEditorRemeasuresWrappedDraftAfterResize(live: Bool) async throws {
         var heights: [CGFloat] = []
-        func editor(_ draft: String) -> ComposerInputEditor {
+        func editor(_ draft: String, resizing: Bool = false) -> some View {
             ComposerInputEditor(
                 text: .constant(draft), isFocused: false, onSubmit: {}, onCompletionKey: { _ in false },
                 onFocusChanged: { _ in }, onCaretMoved: { _, _ in }, takePendingCaret: { nil },
-                onTextChanged: { _, _ in }, onContentHeightChanged: { heights.append($0) })
+                onTextChanged: { _, _ in }, onContentHeightChanged: { heights.append($0) }
+            )
+            .environment(\.dockHostResizing, resizing)
         }
         let draft = String(repeating: "Please review the test failures. ", count: 8) + "\nRestored line"
         let host = NSHostingView(rootView: editor(""))
@@ -136,7 +139,20 @@ struct ComposerInlineEditorTests {
         let wideHeight = try #require(heights.last)
         #expect(wideHeight > ComposerLayout.minHeight)
         let beforeNarrow = heights.count
+        if live {
+            host.rootView = editor(draft, resizing: true)
+            host.layoutSubtreeIfNeeded()
+        }
         window.setContentSize(NSSize(width: 220, height: 120))
+        if live {
+            try await waitFor { text.frame.width < wideWidth }
+            // Give any queued native width callback a main-queue turn.
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            #expect(heights.count == beforeNarrow)
+            host.rootView = editor(draft)
+        }
         try await waitFor { text.frame.width < wideWidth && heights.count > beforeNarrow }
         #expect(text.frame.width < wideWidth)
         #expect(heights.count > beforeNarrow)
