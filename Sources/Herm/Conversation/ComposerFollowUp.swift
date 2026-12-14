@@ -36,8 +36,11 @@ struct ComposerFollowUp {
         let background = recent.indices.dropLast().filter { index in
             let message = recent[index]
             return index != requestIndex && message.hasBodyText && !message.isError && !message.isBotHandoffReply
-        }.suffix(6)
-        let indices = (Array(background) + [requestIndex, replyIndex]).sorted()
+        }
+        // Keep examples of the user's wording even after a run of assistant progress messages.
+        let earlierRequests = background.filter { recent[$0].role == .user }.suffix(2)
+        let remaining = background.filter { !earlierRequests.contains($0) }.suffix(6 - earlierRequests.count)
+        let indices = (Array(earlierRequests) + remaining + [requestIndex, replyIndex]).sorted()
         return Context(
             messages: indices.map { index in
                 let message = recent[index]

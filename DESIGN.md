@@ -4915,18 +4915,16 @@ macOS spelling correction by default, controlled by Autocorrect in chat under
 Settings → Chat → Typing. Changes apply to open composers without replacing
 the draft or moving its selection. This setting does not require Apple Intelligence.
 
-Apple Intelligence can suggest one short follow-up in the empty composer from
-the latest visible exchange, including a saved transcript shown while a session
-reconnects. The suggestion can appear before the editor has keyboard focus. The model reads
-up to eight recent user and assistant messages in order, with more room for the
-latest reply’s conclusion. It matches the user’s recent phrasing, names the target,
-keeps their latest limits, and preserves the scope and order of the offered work.
-A completed task can have a separate next step. Parked work, open choices, and
-missing user input keep the normal placeholder when the model recognizes them.
-Herm checks the supporting quote and filters reworded requests that repeat an
-earlier action and target. When a change is complete but its effect is unknown,
-the suggestion should ask to verify the result. A standalone offer or an explicit
-statement of an unfinished check can supply the wording of the requested action.
+Apple Intelligence predicts one likely next user message in the empty composer,
+including from saved history while a session reconnects. It can appear before
+the editor has keyboard focus. Herm reads up to eight recent messages in order,
+reserving space for the latest exchange and up to two earlier user messages.
+The prediction follows the user’s language, phrasing and latest limits. It stays
+under 20 words and within 90 characters. A specific offer can invite “go ahead”
+and a temporary failure can invite “try again”, even if the user said it before.
+Herm checks the supporting quote against the latest reply and filters repeated
+requests. When the model recognizes completed or paused work, an open decision,
+or no clear continuation, the normal placeholder remains.
 The suggestion uses the placeholder’s baseline and secondary text. A compact
 neutral “Tab” pill stays visible beside it when the suggestion truncates, with
 no change to editor height. Tab in the editor inserts ordinary editable text without sending.

@@ -49,6 +49,19 @@ struct ComposerFollowUpTests {
         #expect(context.messages.last?.text == intermediate.last?.text)
     }
 
+    @Test func progressMessagesKeepRecentUserPhrasing() throws {
+        let conversation: [ChatMessage] = [
+            .init(role: .user, text: "keep it local"),
+            .init(role: .hermes, text: "I can prepare a patch."),
+            .init(role: .user, text: "go ahead"),
+        ]
+        let updates = (1...9).map { ChatMessage(role: .hermes, text: "Progress \($0)") }
+        let context = try #require(ComposerFollowUp.context(in: conversation + updates))
+        #expect(context.messages.count == 8)
+        #expect(context.messages.filter(\.isUser).map(\.text) == ["keep it local", "go ahead"])
+        #expect(context.messages.last?.text == "Progress 9")
+    }
+
     @Test func attachmentOnlyRequestDoesNotReuseAnOlderRequest() {
         let messages: [ChatMessage] = [
             .init(role: .user, text: "Check the layout."),
@@ -85,6 +98,29 @@ struct ComposerFollowUpTests {
         ] {
             #expect(OnDeviceAssist.cleanFollowUp(invalid, evidence: evidence, in: context) == nil)
         }
+    }
+
+    @Test func conversationalRepliesDependOnTheLatestExchange() throws {
+        let offer = "I can show the changes."
+        let failure = "The download timed out."
+        let history: [ChatMessage] = [
+            .init(role: .user, text: "go ahead"),
+            .init(role: .hermes, text: "The patch is ready."),
+            .init(role: .user, text: "try again"),
+        ]
+        let review = try #require(ComposerFollowUp.context(in: history + [.init(role: .hermes, text: offer)]))
+        let retry = try #require(ComposerFollowUp.context(in: history + [.init(role: .hermes, text: failure)]))
+        #expect(
+            OnDeviceAssist.cleanFollowUp("go ahead", evidence: offer, in: review, shortReply: .accept) == "go ahead")
+        #expect(
+            OnDeviceAssist.cleanFollowUp("try again", evidence: failure, in: retry, shortReply: .retry) == "try again")
+        #expect(OnDeviceAssist.cleanFollowUp("go ahead", evidence: failure, in: retry, shortReply: .retry) == nil)
+        #expect(OnDeviceAssist.cleanFollowUp("try again", evidence: offer, in: review) == nil)
+        #expect(OnDeviceAssist.cleanFollowUp("go ahead", evidence: offer, in: retry, shortReply: .accept) == nil)
+        #expect(
+            OnDeviceAssist.cleanFollowUp("show me the changes", evidence: offer, in: review) == "show me the changes")
+        let long = String(repeating: "one ", count: 20)
+        #expect(OnDeviceAssist.cleanFollowUp(long, evidence: offer, in: review) == nil)
     }
 
     @Test func completedChangeDoesNotBecomeTheNextRequest() throws {
