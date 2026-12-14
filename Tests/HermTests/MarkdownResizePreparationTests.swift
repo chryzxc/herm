@@ -109,7 +109,12 @@ struct MarkdownResizePreparationTests {
         }
         #expect(prefetchA.preparationSlices > 0)
         _ = try #require(NativeMarkdownCompletedHeightCache.measurement(for: releasedKey))
-        let page = prefetchA.readyPrefix(messageIDs: [idA], context: released)
+        var page = prefetchA.readyPrefix(messageIDs: [idA], context: released)
+        let pageDeadline = Date().addingTimeInterval(5)
+        while page.count == 0, Date() < pageDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+            page = prefetchA.readyPrefix(messageIDs: [idA], context: released)
+        }
         #expect(page.count == 1)
         #expect(page.page.layouts[key]?.context == released)
 

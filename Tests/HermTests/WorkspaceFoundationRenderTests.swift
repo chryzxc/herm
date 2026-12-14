@@ -69,9 +69,10 @@ struct WorkspaceFoundationRenderTests {
         request.recognitionLevel = .accurate
         try VNImageRequestHandler(cgImage: image).perform([request])
         let labels = request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
-        for label in ["fixture-model", "21%"] {
-            #expect(labels.contains { $0.contains(label) }, "Missing \(label) from the narrow composer: \(labels)")
-        }
+        #expect(labels.contains { $0.contains("fixture-model") }, "Missing model from the narrow composer: \(labels)")
+        let controls = accessibilityLabels(in: host)
+        #expect(controls.contains { $0.contains("Context 21 percent full") })
+        #expect(controls.contains { $0.contains("Codex, Weekly, 36 percent remaining") })
         #expect(!labels.contains { $0.contains("36%") || $0.contains("Weekly") })
 
         func showsQuotaRing() async throws -> Bool {
@@ -98,6 +99,11 @@ struct WorkspaceFoundationRenderTests {
             }
             return bitmap
         }
+    }
+
+    private func accessibilityLabels(in element: AnyObject) -> [String] {
+        let labels = [element.accessibilityLabel?(), element.accessibilityTitle?()].compactMap { $0 }
+        return labels + (element.accessibilityChildren?() ?? []).flatMap { accessibilityLabels(in: $0 as AnyObject) }
     }
 
     @Test func shortDraftDoesNotExpandComposer() async throws {

@@ -183,12 +183,12 @@ struct ModelPickerView: View {
                 Text(currentModelTitle)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .layoutPriority(1)
                 if let effortStatus {
                     Text("· \(effortStatus)")
                         .foregroundStyle(Color.dockSecondaryText)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .layoutPriority(1)
                 }
                 if effortModel?.sessionID != nil, effortModel?.sessionFastEnabled == true {
                     FastModeIcon()
