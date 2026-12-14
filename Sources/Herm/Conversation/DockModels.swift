@@ -185,6 +185,8 @@ struct HermesSubagent: Identifiable, Equatable, Codable {
     var goal: String
     var role: String?
     var sourceSkill: String?
+    var profileID: String?
+    var modelRoute: String?
     var status: String
     var model: String?
     var startedAt: Date?
@@ -202,7 +204,8 @@ struct HermesSubagent: Identifiable, Equatable, Codable {
 
     init(
         id: String, name: String? = nil, parentID: String? = nil, childSessionID: String? = nil, depth: Int = 0,
-        goal: String, role: String? = nil, sourceSkill: String? = nil, status: String,
+        goal: String, role: String? = nil, sourceSkill: String? = nil, profileID: String? = nil,
+        modelRoute: String? = nil, status: String,
         model: String? = nil, startedAt: Date? = nil, completedAt: Date? = nil,
         durationSeconds: Double? = nil, toolCount: Int = 0, latestActivity: String? = nil,
         summary: String? = nil, inputTokens: Int? = nil, outputTokens: Int? = nil,
@@ -216,6 +219,8 @@ struct HermesSubagent: Identifiable, Equatable, Codable {
         self.goal = goal
         self.role = role
         self.sourceSkill = sourceSkill
+        self.profileID = profileID
+        self.modelRoute = modelRoute
         self.status = status
         self.model = model
         self.startedAt = startedAt

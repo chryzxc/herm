@@ -7,6 +7,34 @@ import Testing
 struct SessionSubagentJournalTests {
     private let start = Date(timeIntervalSince1970: 1_000)
 
+    @Test func workerSpansShareAnAxisAndExcludeUncertainTimes() {
+        let workers = [
+            HermesSubagent(id: "live", goal: "", status: "running", startedAt: start + 3),
+            HermesSubagent(id: "done", goal: "", status: "completed", startedAt: start, durationSeconds: 8),
+            HermesSubagent(id: "old", goal: "", status: "stale", startedAt: start - 20),
+            HermesSubagent(id: "bad", goal: "", status: "failed", startedAt: start, completedAt: start - 1),
+        ]
+        let timeline = SessionWorkerTimeline(workers: workers, connected: true, now: start + 10)
+        #expect(timeline.domain == DateInterval(start: start, duration: 10))
+        #expect(timeline.intervals["live"]?.duration == 7)
+        #expect(timeline.intervals["done"]?.duration == 8)
+        #expect(timeline.intervals.count == 2)
+        let offline = SessionWorkerTimeline(workers: workers, connected: false, now: start + 10)
+        #expect(offline.intervals["live"] == nil)
+        #expect(offline.domain?.duration == 8)
+        #expect(SessionSubagentJournalProjection.Group(workers[0], connected: false) == .notCurrent)
+    }
+
+    @Test func searchIncludesToolDetailsAndResults() {
+        let row = SessionTraceRow(
+            id: "step", kind: .tool, title: "Read file", timing: .unavailable,
+            result: "Three matches", toolName: "read_file", context: "/workspace/report.md")
+        for term in ["READ_FILE", "report.md", "three", "Read file"] {
+            #expect(SessionSubagentJournalProjection.matches(row, search: term))
+        }
+        #expect(!SessionSubagentJournalProjection.matches(row, search: "unrelated"))
+    }
+
     @Test func actionLabelsKeepFileNamesWithoutLongDirectoryPrefixes() {
         #expect(
             SessionSubagentJournalProjection.actionLabel("Run python3 /workspace/scripts/check.py")

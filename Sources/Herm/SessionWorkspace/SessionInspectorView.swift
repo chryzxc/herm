@@ -271,7 +271,8 @@ struct SessionInspector: View {
                 if let selectedPreview {
                     Group {
                         if case .subagents(let request) = selectedPreview.content {
-                            SessionSubagentJournal(model: model, request: request) { workerID, rowID in
+                            SessionSubagentJournal(model: model, request: request, botMode: botMode) {
+                                workerID, rowID in
                                 timelineFocus = SessionTraceFocus(workerID: workerID, rowID: rowID)
                                 reopen(.timeline)
                             }

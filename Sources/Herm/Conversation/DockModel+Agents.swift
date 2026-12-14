@@ -91,9 +91,11 @@ extension DockModel {
                     return (row, agent)
                 }
                 let previous = (sessionAgents, activeSubagents, agentActivities, synthesizedSubagentIDs)
-                for projection in projections {
-                    self.reconcileSyntheticPlaceholder(for: projection.agent)
-                    self.recordTelemetryActivityIfChanged(row: projection.row, agent: projection.agent)
+                let rpcAgents = projections.map { projection in
+                    var agent = projection.agent
+                    self.reconcileSyntheticPlaceholder(for: &agent)
+                    self.recordTelemetryActivityIfChanged(row: projection.row, agent: agent)
+                    return agent
                 }
                 // `active` is Hermes' live-worker projection. Do not retain a
                 // native worker after it disappears from this response: doing
@@ -101,7 +103,6 @@ extension DockModel {
                 // Session history remains in sessionAgents; only locally
                 // synthesized placeholders survive until Hermes identifies
                 // their native worker ID.
-                let rpcAgents = projections.map(\.agent)
                 for agent in rpcAgents { upsertSessionAgent(agent) }
                 let reconciled = Self.reconciledLiveAgents(
                     authoritative: rpcAgents.filter { AgentActivityPresentation.isActiveStatus($0.status) },
@@ -468,6 +469,8 @@ extension DockModel {
                 goal: goal,
                 role: humanRole,
                 sourceSkill: value(["source_skill", "skill", "workflow"]),
+                profileID: value(["profile"]),
+                modelRoute: value(["option"]),
                 status: "running",
                 model: value(["model"]),
                 startedAt: startedAt,
@@ -616,6 +619,9 @@ extension DockModel {
             rawRole.flatMap { value in
                 ["leaf", "orchestrator"].contains(value.lowercased()) ? nil : value
             } ?? Self.inferRole(from: goal)
+        let route = row["route"] as? [String: Any]
+        let backend = route?["backend"] as? String
+        let routeLabel = route?["label"] as? String
         return HermesSubagent(
             id: id,
             name: (row["name"] as? String) ?? (row["agent_name"] as? String) ?? (row["display_name"] as? String)
@@ -630,6 +636,8 @@ extension DockModel {
             goal: goal,
             role: role,
             sourceSkill: row["source_skill"] as? String,
+            profileID: backend == "profile_routes" ? routeLabel : nil,
+            modelRoute: backend == "model_map" ? routeLabel : nil,
             status: Self.canonicalAgentStatus(row["status"] as? String) ?? fallbackStatus ?? "unknown",
             model: row["model"] as? String,
             startedAt: dateValue(row["started_at"]),
@@ -663,6 +671,10 @@ extension DockModel {
             if !hydrated.goal.isEmpty && hydrated.goal != "Hermes subagent" { agent.goal = hydrated.goal }
             agent.role = hydrated.role ?? agent.role
             agent.sourceSkill = hydrated.sourceSkill ?? agent.sourceSkill
+            if hydrated.profileID != nil || hydrated.modelRoute != nil {
+                agent.profileID = hydrated.profileID
+                agent.modelRoute = hydrated.modelRoute
+            }
             agent.model = hydrated.model ?? agent.model
             agent.toolCount = max(agent.toolCount, hydrated.toolCount)
             agent.startedAt = hydrated.startedAt ?? agent.startedAt
@@ -694,7 +706,7 @@ extension DockModel {
             let outcome = agent.status == "complete" ? "finished" : "stopped with status \(agent.status)"
             voiceCompletionAnnouncements.append("\(agent.name ?? "Background agent") \(outcome).")
         }
-        reconcileSyntheticPlaceholder(for: agent)
+        reconcileSyntheticPlaceholder(for: &agent)
         upsertSessionAgent(agent)
         upsertActiveAgent(agent)
     }
@@ -718,16 +730,29 @@ extension DockModel {
     /// Native subagent events have a stable Hermes ID; synthesized rows only
     /// bridge the short gap before that first event. Remove the matching
     /// placeholder so a batch never renders both identities for one worker.
-    func reconcileSyntheticPlaceholder(for nativeAgent: HermesSubagent) {
+    func reconcileSyntheticPlaceholder(for nativeAgent: inout HermesSubagent) {
+        if let existing = sessionAgents.first(where: { $0.id == nativeAgent.id }) {
+            nativeAgent.name = nativeAgent.name ?? existing.name
+            if nativeAgent.profileID == nil, nativeAgent.modelRoute == nil {
+                nativeAgent.profileID = existing.profileID
+                nativeAgent.modelRoute = existing.modelRoute
+            }
+        }
         guard !synthesizedSubagentIDs.isEmpty, !synthesizedSubagentIDs.contains(nativeAgent.id) else { return }
         let normalizedGoal = nativeAgent.goal.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !normalizedGoal.isEmpty, normalizedGoal != "hermes subagent" else { return }
-        guard
-            let placeholder = activeSubagents.first(where: {
-                synthesizedSubagentIDs.contains($0.id)
-                    && $0.goal.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedGoal
-            })
-        else { return }
+        let matches = activeSubagents.filter {
+            synthesizedSubagentIDs.contains($0.id)
+                && $0.goal.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedGoal
+        }
+        guard let placeholder = matches.first else { return }
+        if matches.count == 1 {
+            nativeAgent.name = nativeAgent.name ?? placeholder.name
+            if nativeAgent.profileID == nil, nativeAgent.modelRoute == nil {
+                nativeAgent.profileID = placeholder.profileID
+                nativeAgent.modelRoute = placeholder.modelRoute
+            }
+        }
 
         synthesizedSubagentIDs.remove(placeholder.id)
         activeSubagents.removeAll { $0.id == placeholder.id }

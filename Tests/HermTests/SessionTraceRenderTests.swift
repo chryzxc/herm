@@ -19,11 +19,15 @@ struct SessionTraceRenderTests {
             sessionAgentStateFileURL: root.appendingPathComponent("agents.json"),
             defaults: UserDefaults(suiteName: "journal-fixture-\(UUID())")!, initialSessionID: "fixture",
             botActivityFileURL: root.appendingPathComponent("bots.json"), rpcClient: MessagePinRPCClient())
+        let bots = BotModeModel(publishesGlobalMentions: false)
+        bots.bind(to: SubagentRosterFixtureRPC(), capabilityAvailable: true)
+        await bots.refreshNow(force: true)
+        try #require(bots.botsByID["fixture-reviewer"]?.name == "Fixture Reviewer")
         let start = Date().addingTimeInterval(-70)
         let live = HermesSubagent(
             id: "review", name: "Verify access review rules and fixture permissions",
             goal: "Review the permission fixtures and check the expected outcomes.",
-            status: "running", startedAt: start + 1, latestActivity: "Run access tests")
+            profileID: "fixture-reviewer", status: "running", startedAt: start + 1, latestActivity: "Run access tests")
         let inventory = HermesSubagent(
             id: "inventory", name: "Configuration inventory", goal: "List the configuration inputs.",
             status: "completed", startedAt: start + 2, completedAt: start + 25,
@@ -65,10 +69,13 @@ struct SessionTraceRenderTests {
                 context: "pytest tests/test_access.py",
                 startedAt: start + 40, isComplete: false, agentID: live.id, traceTiming: .runtime)
         ]
-        DockThemeRuntime.current = .clean
-        DockThemeRuntime.revision &+= 1
-        for (width, worker) in [(860.0, live), (440.0, live)] {
-            if width < 560 {
+        let layouts: [(Double, DockThemeID)] = [
+            (860, .clean), (516, .slate), (516, .glass), (516, .mono), (516, .cartoon), (440, .clean),
+        ]
+        for (width, skin) in layouts {
+            DockThemeRuntime.current = skin
+            DockThemeRuntime.revision &+= 1
+            if width == 440 {
                 model.messages = []
                 model.sessionAgents = []
                 model.activeToolCalls = []
@@ -86,12 +93,14 @@ struct SessionTraceRenderTests {
                         handoffTarget: nil, traceTiming: .runtime),
                 ]
             }
-            let view = SessionSubagentJournal(model: model, request: .init(workerID: worker.id)) { _, _ in }
-                .frame(width: width, height: 650).dockThemedRoot()
+            let view = SessionSubagentJournal(model: model, request: .init(workerID: live.id), botMode: bots) { _, _ in
+            }
+            .frame(width: width, height: 650).dockThemedRoot()
             let host = NSHostingView(rootView: view)
             host.frame = NSRect(x: 0, y: 0, width: width, height: 650)
             let window = NSWindow(
                 contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.appearance = DockThemeStore.nsAppearance(for: skin)
             window.contentView = host
             window.orderFrontRegardless()
             defer { window.orderOut(nil) }
@@ -102,7 +111,7 @@ struct SessionTraceRenderTests {
             let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
             try #require(bitmap.representation(using: .png, properties: [:]))
-                .write(to: root.appendingPathComponent("journal-clean-\(Int(width)).png"))
+                .write(to: root.appendingPathComponent("journal-\(skin.rawValue)-\(Int(width)).png"))
         }
     }
 
@@ -305,4 +314,18 @@ struct SessionTraceRenderTests {
         }
     }
 
+}
+
+@MainActor
+private final class SubagentRosterFixtureRPC: HermesRPCClientProtocol {
+    var onEvent: ((String, [String: Any]) -> Void)?
+    func connect() async throws {}
+    func close() {}
+    func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
+        if method == "profiles.list" {
+            return ["profiles": [["name": "fixture-reviewer", "display_name": "Fixture Reviewer"]]]
+        }
+        return [:]
+    }
+    func fetchHTTP(_ path: String) async throws -> [String: Any] { [:] }
 }

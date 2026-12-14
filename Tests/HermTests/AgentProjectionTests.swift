@@ -42,6 +42,31 @@ struct AgentProjectionTests {
         #expect(agents.allSatisfy { $0.startedAt == startedAt })
     }
 
+    @Test func delegationRoutesKeepProfileAndModelOptionSeparate() {
+        let workers = DockModel.projectedDelegationAgents(
+            toolCallID: "route-test",
+            args: [
+                "tasks": [
+                    ["goal": "Review a fixture", "profile": "fixture-reviewer"],
+                    ["goal": "Summarize the result", "option": "fast"],
+                    ["goal": "Check the output", "name": "Verifier"],
+                ]
+            ],
+            startedAt: .distantPast)
+
+        #expect(workers.map(\.profileID) == ["fixture-reviewer", nil, nil])
+        #expect(workers.map(\.modelRoute) == [nil, "fast", nil])
+        #expect(SessionSubagentJournalProjection.title(workers[0]) == "fixture-reviewer")
+        #expect(SessionSubagentJournalProjection.title(workers[2]) == "Verifier")
+        let old = try? JSONDecoder().decode(
+            HermesSubagent.self,
+            from: Data(
+                #"{"id":"old","goal":"Check","depth":0,"status":"complete","toolCount":0,"filesRead":[],"filesWritten":[]}"#
+                    .utf8))
+        #expect(old?.id == "old")
+        #expect(old?.profileID == nil)
+    }
+
     @Test func genericDelegatesRemainExplicitlyUnprofiledInActivity() {
         let agents = DockModel.projectedDelegationAgents(
             toolCallID: "delegate-security",

@@ -41,7 +41,8 @@ enum SessionSubagentJournalProjection {
     }
 
     static func title(_ worker: HermesSubagent) -> String {
-        worker.name ?? worker.role ?? SessionTraceProjection.taskTitle(worker.goal)
+        worker.name ?? worker.profileID ?? worker.role ?? worker.modelRoute
+            ?? SessionTraceProjection.taskTitle(worker.goal)
     }
 
     /// Keep the action legible without using a workstation’s directory prefix as its label.
@@ -51,6 +52,11 @@ enum SessionSubagentJournalProjection {
             guard token.hasPrefix("/"), let name = token.split(separator: "/").last else { return String(token) }
             return String(name)
         }.joined(separator: " ")
+    }
+
+    static func matches(_ row: SessionTraceRow, search: String) -> Bool {
+        [row.title, row.toolName, row.context, row.result, row.input, row.outcome]
+            .contains { $0?.localizedCaseInsensitiveContains(search) == true }
     }
 
     struct History: Sendable {
@@ -157,11 +163,13 @@ struct SessionSubagentJournal: View {
     @StateObject private var trace = SessionTraceModel()
     let model: DockModel
     let request: SessionSubagentJournalRequest
+    var botMode: BotModeModel?
     var allowsExpand = true
     let onViewTimeline: (String, String) -> Void
     @State private var selectedID: String?
     @State private var openEvent: String?
-    @State private var showsAllActivity = false
+    @State private var query = ""
+    @State private var showsActivity = false
     @State private var showsBrief = false
     @State private var showsResult = false
     @State private var archive: (key: SessionSubagentArchive.Key, result: Result<SessionSubagentArchive.Page, Error>)?
@@ -220,16 +228,9 @@ struct SessionSubagentJournal: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
+        Group {
             if let selected {
-                let wide = geometry.size.width >= 560
-                HStack(spacing: 0) {
-                    if wide {
-                        roster(selected).frame(width: min(220, geometry.size.width * 0.3))
-                        Divider()
-                    }
-                    journal(selected, showsPicker: !wide)
-                }
+                journal(selected)
             } else if trace.isLoading {
                 DockLoadingState(title: "Loading subagents…").dockPadding(DockSpacing.inspectorInset)
             } else {
@@ -296,7 +297,7 @@ struct SessionSubagentJournal: View {
     private func expanded(close: @escaping () -> Void) -> some View {
         DockExpandedPage(title: "Subagents", subtitle: "Work journal", close: close) {
             SessionSubagentJournal(
-                model: model, request: .init(workerID: selected?.id), allowsExpand: false,
+                model: model, request: .init(workerID: selected?.id), botMode: botMode, allowsExpand: false,
                 onViewTimeline: { workerID, rowID in
                     close()
                     onViewTimeline(workerID, rowID)
@@ -314,94 +315,23 @@ struct SessionSubagentJournal: View {
     }
 
     private func select(_ id: String?) {
+        query = ""
         selectedID = id
-        showsAllActivity = false
+        showsActivity = false
         showsBrief = false
         showsResult = false
         openEvent = nil
     }
 
-    private var picker: some View {
-        DockMenu {
-            ForEach(SessionSubagentJournalProjection.Group.allCases, id: \.self) { group in
-                let matches = workers.filter { SessionSubagentJournalProjection.Group($0) == group }
-                if !matches.isEmpty {
-                    Section(group.title) {
-                        ForEach(matches) { worker in
-                            Button(SessionSubagentJournalProjection.title(worker)) { select(worker.id) }
-                        }
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                DockIcon(.usersThree, size: 13, color: .dockSecondaryText)
-                Text("Switch subagent").dockFont(.metadata, weight: .medium)
-                DockIcon(.caretDown, size: 9, color: .dockSecondaryText)
-            }
-        }
-        .accessibilityLabel("Switch subagent")
-    }
-
-    private func roster(_ selected: HermesSubagent) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 8) {
-                Text("Subagents").dockFont(.body, weight: .semibold)
-                ForEach(SessionSubagentJournalProjection.Group.allCases, id: \.self) { group in
-                    let matches = workers.filter { SessionSubagentJournalProjection.Group($0) == group }
-                    if !matches.isEmpty {
-                        Text(group.title).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                            .dockPadding(.top, 6)
-                        ForEach(matches) { worker in
-                            Button {
-                                select(worker.id)
-                            } label: {
-                                HStack(alignment: .top, spacing: 8) {
-                                    workerIcon(worker)
-                                    Text(SessionSubagentJournalProjection.title(worker))
-                                        .dockFont(.body, weight: .semibold).lineLimit(2)
-                                    Spacer(minLength: 0)
-                                }
-                                .dockPadding(8)
-                                .background(worker.id == selected.id ? Color.dockSurface2 : Color.clear)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.dockHover)
-                            .accessibilityAddTraits(worker.id == selected.id ? .isSelected : [])
-                        }
-                    }
-                }
-            }
-            .dockPadding(DockSpacing.inspectorInset)
-        }
-    }
-
-    private func workerIcon(_ worker: HermesSubagent) -> some View {
-        DockIcon(.usersThree, size: 16, color: DockAccentColor.identity(for: worker.id).color)
-            .accessibilityHidden(true)
-    }
-
-    private func journal(_ worker: HermesSubagent, showsPicker: Bool) -> some View {
+    private func journal(_ worker: HermesSubagent) -> some View {
         let owner = HistoryOwner(
             session: WorkspaceIdentity.session(model), generation: model.sessionResumeGeneration, worker: worker.id)
         let prepared = history.flatMap { $0.key.owner == owner ? $0.value : nil }
         let group = SessionSubagentJournalProjection.Group(worker)
-        let status = !trace.connected && group == .running ? "Status not current" : group.title
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 8) {
-                workerIcon(worker)
-                    .frame(width: 32, height: 32)
-                    .dockWell()
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(worker.name ?? worker.role ?? "Subagent")
-                        .dockFont(size: 16, weight: .semibold).lineLimit(2)
-                    if let role = worker.role, worker.name != nil, role != worker.name {
-                        Text(role).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                    }
-                    Text(status).dockPill(tint: statusTint(group, connected: trace.connected))
-                }
-                .layoutPriority(1)
-                Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                Text("Subagents").dockFont(size: 16, weight: .semibold)
+                Spacer()
                 if let row = prepared?.workerRow {
                     journalIcon(.arrowUpRight, label: "View worker in Timeline") {
                         onViewTimeline(worker.id, row.id)
@@ -411,31 +341,120 @@ struct SessionSubagentJournal: View {
                     journalIcon(.arrowsOutSimple, label: "Expand work journal", action: expand)
                 }
             }
-            .dockPadding(DockSpacing.inspectorInset)
-            if showsPicker && workers.count > 1 {
-                picker.dockPadding(.horizontal, DockSpacing.inspectorInset).dockPadding(.bottom, 10)
-            }
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if !worker.goal.isEmpty {
-                        document("Assignment", worker.goal, expanded: $showsBrief)
+            .dockPadding(.horizontal, DockSpacing.inspectorInset)
+            .dockPadding(.vertical, 10)
+            GeometryReader { geometry in
+                let wide = geometry.size.width >= 720
+                let listHeight: CGFloat? = wide ? nil : max(64, geometry.size.height * 0.47 - 68)
+                let layout =
+                    wide
+                    ? AnyLayout(HStackLayout(alignment: .top, spacing: 0))
+                    : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                layout {
+                    Group {
+                        if let botMode {
+                            DockObservedPane(model: botMode) { roster in
+                                workerMap(
+                                    worker, listHeight: listHeight, bots: roster.botsByID, avatars: roster.avatarImages)
+                            }
+                        } else {
+                            workerMap(worker, listHeight: listHeight)
+                        }
                     }
-                    if let result = worker.summary, !result.isEmpty {
-                        document("Result", result, expanded: $showsResult)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .dockPadding(.horizontal, DockSpacing.inspectorInset)
-                .dockPadding(.top, DockSpacing.inspectorInset)
-                if let prepared {
-                    ledger(worker, history: prepared, group: group, archiveResult: storedArchive)
-                } else {
-                    DockLoadingState(title: "Reading activity…").dockPadding(DockSpacing.inspectorInset)
+                    .frame(width: wide ? min(390, geometry.size.width * 0.44) : nil)
+                    details(worker, prepared: prepared, group: group)
                 }
             }
         }
-        .id(worker.id)
+    }
+
+    private func details(
+        _ worker: HermesSubagent, prepared: SessionSubagentJournalProjection.History?,
+        group: SessionSubagentJournalProjection.Group
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(SessionSubagentJournalProjection.title(worker))
+                    .dockFont(.body, weight: .semibold).lineLimit(2).textSelection(.enabled)
+                DockSegmentedPicker(selection: $showsActivity, options: [(false, "Overview"), (true, "Activity")])
+                if showsActivity {
+                    DockSearchField(placeholder: "Search activity", text: $query)
+                }
+            }
+            .dockPadding(DockSpacing.inspectorInset)
+            ScrollView {
+                if showsActivity {
+                    if let prepared {
+                        ledger(worker, history: prepared, group: group, archiveResult: storedArchive)
+                    } else {
+                        DockLoadingState(title: "Reading activity…").dockPadding(DockSpacing.inspectorInset)
+                    }
+                } else {
+                    overview(worker, history: prepared)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .id(worker.id + (showsActivity ? ":events" : ":overview"))
+        }
+    }
+
+    private func workerMap(
+        _ worker: HermesSubagent, listHeight: CGFloat?, bots: [String: BotSummary] = [:], avatars: [String: Data] = [:]
+    ) -> some View {
+        SessionSubagentMap(
+            workers: workers, selection: worker.id, connected: trace.connected, bots: bots, avatars: avatars,
+            listHeight: listHeight, select: select)
+    }
+
+    private func overview(_ worker: HermesSubagent, history: SessionSubagentJournalProjection.History?) -> some View {
+        let current = history?.current(connected: trace.connected, worker: worker)
+        return VStack(alignment: .leading, spacing: 16) {
+            if let result = worker.summary, !result.isEmpty {
+                document("Result", result, expanded: $showsResult)
+            } else if let latest = current?.title ?? worker.latestActivity ?? history?.events.first?.title,
+                !latest.isEmpty
+            {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        DockIcon(.pulse, size: 14, color: .dockSecondaryText)
+                        Text(current == nil ? "Last reported" : "Current action").dockFont(.body, weight: .semibold)
+                        Spacer()
+                        Button("View activity") { showsActivity = true }.buttonStyle(.dockLink)
+                    }
+                    Text(latest).dockFont(.body).textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if !worker.goal.isEmpty {
+                document("Assignment", worker.goal, expanded: $showsBrief)
+            }
+            if let history {
+                let recent = history.earlierEvents.prefix(3)
+                if !recent.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ledgerHeader("Recent activity")
+                        ForEach(recent) { event in
+                            eventRow(event, workerID: worker.id, linked: history.linkedRows.contains(event.id))
+                        }
+                    }
+                }
+            }
+            if let profile = worker.profileID {
+                LabeledContent("Profile", value: profile).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+            }
+            if let route = worker.modelRoute {
+                LabeledContent("Model route", value: route).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+            }
+            if let role = worker.role, role != worker.name {
+                LabeledContent("Role", value: role).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+            }
+            if let model = worker.model, !model.isEmpty {
+                LabeledContent("Model", value: model).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dockPadding(.horizontal, DockSpacing.inspectorInset)
+        .dockPadding(.bottom, DockSpacing.inspectorInset)
     }
 
     private func journalIcon(_ icon: Ph, label: String, action: @escaping () -> Void) -> some View {
@@ -466,12 +485,16 @@ struct SessionSubagentJournal: View {
         archiveResult: Result<SessionSubagentArchive.Page, Error>?
     ) -> some View {
         let current = history.current(connected: trace.connected, worker: worker)
-        let earlier = current == nil ? history.events : history.earlierEvents
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let earlier =
+            search.isEmpty
+            ? (current == nil ? history.events : history.earlierEvents)
+            : history.events.filter { SessionSubagentJournalProjection.matches($0, search: search) }
         return LazyVStack(alignment: .leading, spacing: 0) {
-            if let current {
+            if search.isEmpty, let current {
                 ledgerHeader("Current action")
                 eventRow(current, workerID: worker.id, linked: history.linkedRows.contains(current.id))
-            } else if group == .running,
+            } else if search.isEmpty, group == .running,
                 !earlier.contains(where: { $0.result == worker.latestActivity && $0.result != nil })
             {
                 ledgerHeader("Last reported")
@@ -484,11 +507,11 @@ struct SessionSubagentJournal: View {
                         .dockPadding(.vertical, 8)
                 }
             }
-            ledgerHeader(
-                showsAllActivity ? "Activity history" : "Recent activity", count: earlier.isEmpty ? nil : earlier.count
-            )
-            .dockPadding(.top, current != nil || group == .running ? 12 : 0)
-            if earlier.isEmpty && (archiveRequest == nil || archiveResult != nil) {
+            ledgerHeader(search.isEmpty ? "Event history" : "Matches", count: earlier.count)
+                .dockPadding(.top, current != nil || group == .running ? 12 : 0)
+            if earlier.isEmpty && !search.isEmpty {
+                Text("No matching activity").dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+            } else if earlier.isEmpty && (archiveRequest == nil || archiveResult != nil) {
                 Text(
                     worker.childSessionID == nil
                         ? "No worker events have been received for this session."
@@ -496,16 +519,9 @@ struct SessionSubagentJournal: View {
                 )
                 .dockFont(.body).foregroundStyle(Color.dockSecondaryText).dockPadding(.vertical, 6)
             } else {
-                ForEach(earlier.prefix(showsAllActivity ? earlier.count : 5)) { event in
+                ForEach(earlier) { event in
                     eventRow(event, workerID: worker.id, linked: history.linkedRows.contains(event.id))
                 }
-            }
-            if earlier.count > 5 {
-                Button(showsAllActivity ? "Show recent activity" : "Show all \(earlier.count) events") {
-                    showsAllActivity.toggle()
-                }
-                .buttonStyle(.dockLink)
-                .dockPadding(.top, 8)
             }
             if case .failure(let error) = archiveResult {
                 Text(HermesDiagnosticsService.safeSummary(error.localizedDescription))
@@ -534,15 +550,6 @@ struct SessionSubagentJournal: View {
             }
         }
         .dockPadding(.bottom, 6)
-    }
-
-    private func statusTint(_ group: SessionSubagentJournalProjection.Group, connected: Bool) -> Color {
-        switch group {
-        case .failed: .dockDestructive
-        case .running where connected: .dockInfo
-        case .waiting: .dockWarning
-        default: .dockSecondaryText
-        }
     }
 
     private func traceLink(_ workerID: String, rowID: String, label: String) -> some View {
@@ -577,11 +584,12 @@ struct SessionSubagentJournal: View {
             } label: {
                 HStack(spacing: 8) {
                     eventIcon(row)
-                        .frame(width: 16, height: 16)
+                        .frame(width: 26, height: 26)
+                        .dockWell()
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title).dockFont(.body, weight: row.active || row.failed ? .semibold : .regular)
-                            .lineLimit(1).truncationMode(.middle)
+                            .lineLimit(2).truncationMode(.tail)
                         if row.kind == .marker, row.toolName == nil, let detail = row.result, !detail.isEmpty {
                             Text(detail).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(2)
                         }
@@ -631,7 +639,10 @@ struct SessionSubagentJournal: View {
                 }
                 .dockPadding(.leading, 24).dockPadding(.vertical, 8)
             }
-            Divider().accessibilityHidden(true)
+        }
+        .background(alignment: .leading) {
+            Rectangle().fill(Color.dockBorder).frame(width: 1).padding(.leading, 13)
+                .accessibilityHidden(true)
         }
     }
 
