@@ -6107,6 +6107,10 @@ Timeline uses compact 36pt bot faces and shows bot context only after selection.
 
 ### Integrations workspace
 
+The Models & tools settings link directly from the installed Skills and MCP
+inventories to their respective Integrations categories. The workspace’s
+gateway and profile selectors identify the configuration being managed.
+
 **Integrations** replaces the separate Capabilities and Messaging destinations.
 Its categories are Messaging, Skills, Tools, Connectors, Plugins, and MCP servers.
 The first visit opens Skills; later visits restore the last category. Search,
