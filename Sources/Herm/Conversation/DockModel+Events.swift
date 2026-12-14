@@ -101,7 +101,9 @@ extension DockModel {
             let admissionID = params["admission_id"] as? String, !admissionID.isEmpty,
             noticePayload["admission_id"] as? String == admissionID
         {
-            guard acceptGatewayEvent(type: type, params: params), let sessionID, eventSessionID == sessionID,
+            guard acceptGatewayEvent(type: type, params: params) else { return }
+            eventRouter.route(event, includingGlobal: false)
+            guard let sessionID, eventSessionID == sessionID,
                 [params["profile"], noticePayload["profile"]].compactMap({ $0 as? String })
                     .allSatisfy({ Self.normalizedProfileID($0) == (sessionProfileID ?? profileScopeID) })
             else { return }

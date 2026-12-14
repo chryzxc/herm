@@ -549,14 +549,20 @@ struct SessionResponsePersistenceReproductionTests {
     @Test func queuedCancellationEventDoesNotCompleteTheActiveReply() async throws {
         let rpc = ResponsePersistenceRPCClient()
         let model = DockModel(rpcClient: rpc)
-        defer { model.shutdown() }
+        let workspace = DockModel(rpcClient: ResponsePersistenceRPCClient())
+        defer {
+            model.shutdown()
+            workspace.shutdown()
+        }
         #expect(await model.resumeSession(session("origin"), reportFailure: true))
+        let subscription = model.subscribeSessionEvents(from: workspace.eventRouter, requestedSessionID: nil)
+        defer { workspace.eventRouter.unsubscribe(subscription) }
         model.receiveGatewayEvent("message.start", params: ["session_id": "origin", "payload": [:]])
         let active = try #require(model.streamingMessageID)
         let queued = queuedSend(owner: model.composerDraftKey, text: "Withdrawn", admissionID: "queued")
         model.pendingSessionSends = [queued]
         model.messages.append(queued.message)
-        model.receiveGatewayEvent(
+        workspace.receiveGatewayEvent(
             "message.complete",
             params: [
                 "session_id": "origin", "admission_id": "queued",
