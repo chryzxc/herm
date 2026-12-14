@@ -723,6 +723,8 @@ extension WorkspaceActivitySidebar {
                         isExpanded: isShowingAllSkills,
                         onToggle: { isShowingAllSkills.toggle() }
                     )
+                    Button("Manage skills") { openIntegrationSettings(.skills) }
+                        .buttonStyle(.dockSecondary)
 
                 }
                 SettingsSection(
@@ -787,6 +789,8 @@ extension WorkspaceActivitySidebar {
                     } else {
                         configurationList(configuration.mcpServers, empty: "No MCP servers configured in Hermes.")
                     }
+                    Button("Manage MCP servers") { openIntegrationSettings(.mcp) }
+                        .buttonStyle(.dockSecondary)
                     if model.sessionID != nil {
                         Button {
                             isShowingMCPReloadConfirmation = true
@@ -845,6 +849,11 @@ extension WorkspaceActivitySidebar {
             model.refreshRuntimeModelOptions()
             model.refreshDefaultReasoningVariant()
         }
+    }
+
+    private func openIntegrationSettings(_ category: IntegrationsCategory) {
+        selectedIntegrationsWorkspace.selectCategory(category)
+        select(.integrations)
     }
 
     var generalPreferencesSection: some View {

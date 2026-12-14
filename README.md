@@ -1583,6 +1583,10 @@ source rows. Deleting a session also releases its retained browser workspace.
 
 ### Integrations workspace
 
+Open **Manage skills** or **Manage MCP servers** from **Settings → Models &
+tools** to go directly to that category. Use the gateway and profile selectors
+in Integrations to choose which agent’s configuration to manage.
+
 **Integrations** replaces the separate Capabilities and Messaging destinations.
 Its categories are Messaging, Skills, Tools, Connectors, Plugins, and MCP servers.
 The first visit opens Skills; later visits restore the last category. Search,
