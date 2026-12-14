@@ -348,6 +348,90 @@ struct AttentionAnswerTests {
         #expect(model.clarificationQuestion == nil)
     }
 
+    @Test(arguments: [
+        "delta", "delta-boundary", "interim", "complete", "continuation", "request-only", "request-before-activity",
+    ])
+    func clarificationStaysAboveItsAnswerWhenTheSameTurnRepeatsIt(echo: String) async throws {
+        let rpc = AttentionAnswerRPC()
+        let model = makeModel(rpc)
+        defer { model.shutdown() }
+        let question = "Which environment?"
+        let answer = "Staging"
+        let final = echo == "continuation" ? question + " I checked staging." : "I checked staging."
+        func send(_ type: String, _ payload: [String: Any] = [:]) {
+            model.receiveGatewayEvent(
+                type, params: ["session_id": "current", "profile": "builder", "payload": payload])
+        }
+
+        let requestFirst = echo == "request-before-activity"
+        let questionFromStream = echo != "request-only" && !requestFirst
+        if !requestFirst { send("message.start") }
+        let originalLiveID = model.streamingMessageID
+        if questionFromStream {
+            send("message.delta", ["text": question])
+            if echo != "delta" {
+                send("message.interim", ["text": question, "already_streamed": true])
+            }
+        }
+        if !requestFirst { send("tool.start", ["id": "clarify-tool", "name": "clarify"]) }
+        let request = ["request_id": "environment", "question": question]
+        send("clarify.request", request)
+        if requestFirst { send("tool.start", ["id": "clarify-tool", "name": "clarify"]) }
+        let questionRows = model.messages.filter(\.hasBodyText)
+        #expect(questionRows.map(\.text) == [question])
+        let questionID = try #require(questionRows.first?.id)
+        if questionFromStream { #expect(questionID == originalLiveID) }
+        #expect(model.respondToClarification(answer))
+        send("clarify.request", request)
+        #expect(model.messages.filter(\.hasBodyText).map(\.text) == [question, answer])
+
+        try await waitUntil { rpc.pending != nil }
+        rpc.pending?.resume(returning: ["status": "ok"])
+        rpc.pending = nil
+        try await waitUntil { !model.isRespondingToClarification }
+        send("tool.result", ["id": "clarify-tool", "result": answer])
+        send("message.start")
+        send("tool.start", ["id": "check", "name": "terminal"])
+        if echo == "delta" || echo == "delta-boundary" {
+            send("message.delta", ["text": "Which "])
+            model.flushStreamingMessage()
+            #expect(model.streamingText.text.isEmpty)
+            send("message.delta", ["text": "environment?"])
+            model.flushStreamingMessage()
+            #expect(model.streamingText.text.isEmpty)
+            if echo == "delta-boundary" {
+                send("message.delta", ["text": NSNull()])
+                send("message.delta", ["text": final])
+                model.flushStreamingMessage()
+                #expect(model.streamingText.text == final)
+            } else {
+                send("tool.start", ["id": "verify", "name": "terminal"])
+            }
+        } else if echo == "interim" || !questionFromStream {
+            send("message.interim", ["text": question, "already_streamed": false])
+        } else if echo == "continuation" {
+            send("message.delta", ["text": question])
+            model.flushStreamingMessage()
+            #expect(model.streamingText.text.isEmpty)
+            send("message.delta", ["text": " I checked staging."])
+            model.flushStreamingMessage()
+            #expect(model.streamingText.text == final)
+        }
+        #expect(model.messages.filter(\.hasBodyText).map(\.text) == [question, answer])
+        send("message.complete", ["text": echo == "complete" ? question : final])
+        let visible = model.messages.filter(\.hasBodyText)
+        #expect(visible.map(\.text) == (echo == "complete" ? [question, answer] : [question, answer, final]))
+        #expect(visible.map(\.timestamp) == visible.map(\.timestamp).sorted())
+        #expect(visible.first?.id == questionID)
+        #expect(model.messages.flatMap(\.activity).first { $0.id == "clarify-tool" }?.result == answer)
+        #expect(model.messages.flatMap(\.activity).contains { $0.id == "check" })
+
+        send("message.start")
+        send("message.complete", ["text": question])
+        #expect(model.messages.last?.text == question)
+        #expect(model.messages.last?.id != questionID)
+    }
+
     @Test func remoteCanonicalLiveApprovalUsesExactPromptAndGeneration() async throws {
         let rpc = AttentionAnswerRPC()
         let model = makeModel(rpc)
@@ -646,6 +730,8 @@ struct AttentionAnswerTests {
     @Test func currentQuickAnswerPreservesWorkspaceAndBlocksOtherAnswerSurfaces() async throws {
         let rpc = AttentionAnswerRPC()
         let model = makeModel(rpc)
+        defer { model.shutdown() }
+        model.receiveGatewayEvent("message.start", params: ["session_id": "current"])
         let request = try ask(model)
         model.draft = "Workspace draft"
         let image = ImageAttachment(
@@ -675,6 +761,14 @@ struct AttentionAnswerTests {
         #expect(model.pendingPDFURLs == [pdf])
         #expect(model.clarificationQuestion == nil)
         #expect(model.status == .working)
+        model.receiveGatewayEvent(
+            "message.delta", params: ["session_id": "current", "payload": ["text": "Which environment?"]])
+        model.receiveGatewayEvent(
+            "message.complete", params: ["session_id": "current", "payload": ["text": "Setup complete."]])
+        #expect(
+            model.messages.filter(\.hasBodyText).map(\.text) == [
+                "Which environment?", "Staging", "Setup complete.",
+            ])
     }
 
     @Test func lateApprovalAcknowledgmentCannotClearReplacementOrAnotherProfile() async throws {

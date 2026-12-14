@@ -1055,9 +1055,8 @@ extension DockModel {
         }
         showClarification(clarification)
         clarificationResponseError = nil
-        if messages.last?.role != .hermes || messages.last?.text != clarification.transcriptText {
-            messages.append(ChatMessage(role: .hermes, text: clarification.transcriptText, modelName: currentModelName))
-        }
+        presentClarificationQuestion(clarification.transcriptText, restoring: true)
+        if let id = clarification.requestID { presentedClarificationRequestIDs.insert(id) }
         status = .needsClarification
     }
 
@@ -1232,6 +1231,7 @@ extension DockModel {
             if let copies = savedBodies[body], copies > 0 {
                 savedBodies[body] = copies - 1
             } else {
+                if turnClarificationRows[body] == message.id { return true }
                 missing.append(message)
             }
             return false
@@ -1343,7 +1343,7 @@ extension DockModel {
         // activity follow it like any other turn.
         if streamingMessageID == nil, Self.isMidTurnEvent(type) {
             activeToolCalls = []
-            beginStreamingMessage()
+            beginStreamingMessage(continuingTurn: status == .needsClarification)
             conversationActivityPhase = .responding
             isSending = true
             if status == .idle { status = .working }
@@ -1439,6 +1439,10 @@ extension DockModel {
                 !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             {
                 let alreadyStreamed = payload["already_streamed"] as? Bool == true
+                if turnClarificationRows[text.trimmingCharacters(in: .whitespacesAndNewlines)] != nil {
+                    discardStreamedClarificationEcho()
+                    break
+                }
                 let buffered = streamingMessageBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let id = streamingMessageID, streamingMessageSessionID == sessionID,
                     alreadyStreamed || text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(buffered)
@@ -1566,8 +1570,13 @@ extension DockModel {
             isShowingReasoning = false
             activeToolCalls = []
         case "message.delta":
-            guard let delta = (payload["delta"] as? String) ?? (payload["text"] as? String), streamingMessageID != nil
-            else { return }
+            guard streamingMessageID != nil else { return }
+            guard let delta = (payload["delta"] as? String) ?? (payload["text"] as? String) else {
+                if payload["text"] is NSNull || payload["delta"] is NSNull {
+                    discardStreamedClarificationEcho()
+                }
+                return
+            }
             isAwaitingClarificationResume = false
             completeLiveReasoning()
             if streamingMessageIsVisionNotice { return }
@@ -1576,24 +1585,34 @@ extension DockModel {
             if voiceState.isNativeConversationActive, voiceTelemetry.firstResponseAt == nil {
                 voiceTelemetry.receivedResponse()
             }
+            let heldVoiceText =
+                voiceState.isNativeConversationActive && isHoldingClarificationEcho
+                ? streamingMessageBuffer : ""
             streamingMessageBuffer.append(delta)
             streamingMessagePendingPresentationDelta.append(delta)
+            guard !isHoldingClarificationEcho else { return }
             scheduleStreamingMessageFlush()
-            streamVoiceReply(delta)
+            streamVoiceReply(heldVoiceText + delta)
         case "message.complete":
             defer { voiceReplySilenced = false }
             isAwaitingClarificationResume = false
             let completionError = Self.messageCompletionError(from: payload)
             let completedText = Self.completedMessageText(from: payload)
-            let reusedInterimID = storedReplyID == nil ? reusedInterimReply(in: payload, text: completedText) : nil
+            discardStreamedClarificationEcho()
+            let clarificationReplyID =
+                payload["response_transformed"] as? Bool == true
+                ? nil : completedText.flatMap { turnClarificationRows[$0] }
+            let reusedReplyID =
+                storedReplyID == nil
+                ? clarificationReplyID ?? reusedInterimReply(in: payload, text: completedText) : nil
             if storedReplyID != nil {
                 discardStreamingMessage()
-            } else if let completedText, !completedText.isEmpty, reusedInterimID == nil, completionError == nil {
+            } else if let completedText, !completedText.isEmpty, reusedReplyID == nil, completionError == nil {
                 if streamingMessageID == nil {
                     beginStreamingMessage()
                 }
                 applyFinalReplyText(completedText, transformed: payload["response_transformed"] as? Bool == true)
-            } else if let completedText, reusedInterimID != nil,
+            } else if let completedText, reusedReplyID != nil,
                 streamingMessageBuffer.trimmingCharacters(in: .whitespacesAndNewlines) == completedText
             {
                 // Keep the activity but do not turn a repeated delta into a duplicate reply.
@@ -1632,8 +1651,8 @@ extension DockModel {
                     title: "Hermes could not complete the request", body: text,
                     identifier: "failure:\(sessionID ?? "hermes")")
             } else {
-                let completedReplyID = storedReplyID ?? reusedInterimID ?? streamingMessageID
-                if let reusedInterimID {
+                let completedReplyID = storedReplyID ?? reusedReplyID ?? streamingMessageID
+                if let reusedReplyID {
                     if streamingMessageBuffer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                         streamingTurnActivity.isEmpty
                     {
@@ -1641,7 +1660,7 @@ extension DockModel {
                     } else {
                         commitStreamingMessage()
                     }
-                    if let turnTokens, let index = messages.lastIndex(where: { $0.id == reusedInterimID }) {
+                    if let turnTokens, let index = messages.lastIndex(where: { $0.id == reusedReplyID }) {
                         editChatMessage(at: index) { $0.tokenCount = turnTokens }
                     }
                 } else {
@@ -1760,10 +1779,7 @@ extension DockModel {
                 // submitted. Its request ID already owns the transcript row.
                 break
             }
-            let messageText = clarification.transcriptText
-            if messages.last?.role != .hermes || messages.last?.text != messageText {
-                messages.append(ChatMessage(role: .hermes, text: messageText, modelName: currentModelName))
-            }
+            presentClarificationQuestion(clarification.transcriptText)
             showClarification(clarification)
             clarificationResponseError = nil
             setInFlightBotActivityWaiting(for: eventSessionID, requestID: requestID)
@@ -1794,9 +1810,7 @@ extension DockModel {
                 showClarification(nil)
                 clarificationResponseError = nil
                 if status == .needsClarification {
-                    status = .working
-                    isSending = true
-                    conversationActivityPhase = .thinking
+                    resumeClarifiedTurn()
                 }
             }
         case "clarify.expire", "clarification.expire":
@@ -1947,6 +1961,7 @@ extension DockModel {
             // row with the same identity: ForEach diffing and the expand toggle
             // key on this id, and duplicates crash the activity list.
             guard activeToolCallIndex(id) == nil else { break }
+            discardStreamedClarificationEcho()
             // Text streamed so far belongs above this call: close the row so
             // the call (and later text) renders below it, in timeline order.
             if streamingMessageID != nil, streamingMessageSessionID == sessionID,
@@ -2171,6 +2186,7 @@ extension DockModel {
         if !continuingTurn {
             turnCommittedText = ""
             turnInterimMessageIDs.removeAll()
+            turnClarificationRows.removeAll()
             streamingText.clearPresentation()
         }
         // A pending flush of the previous row would exit on the generation
@@ -2304,9 +2320,54 @@ extension DockModel {
         splitLiveTurn { messages.append(message) }
     }
 
+    func presentClarificationQuestion(_ text: String, restoring: Bool = false) {
+        let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let preceding = messages.reversed().prefix { $0.role != .user }.first {
+            $0.id != streamingMessageID && $0.hasBodyText
+        }
+        if let preceding, preceding.role == .hermes,
+            preceding.text.trimmingCharacters(in: .whitespacesAndNewlines) == question,
+            restoring || turnInterimMessageIDs.contains(preceding.id) || turnClarificationRows[question] == preceding.id
+                || turnCommittedText.hasSuffix(preceding.text)
+        {
+            turnClarificationRows[question] = preceding.id
+            discardStreamedClarificationEcho()
+        } else if let id = streamingMessageID, streamingMessageSessionID == sessionID,
+            streamingMessageBuffer.trimmingCharacters(in: .whitespacesAndNewlines) == question
+        {
+            splitLiveTurn()
+            turnClarificationRows[question] = id
+        } else {
+            let message = ChatMessage(role: .hermes, text: text, modelName: currentModelName)
+            appendBelowLiveTurn(message)
+            turnClarificationRows[question] = message.id
+        }
+    }
+
+    // Wait for the segment boundary when the stream could still be the question.
+    // A continuation that adds text is published in full.
+    private var isHoldingClarificationEcho: Bool {
+        guard !turnClarificationRows.isEmpty, streamingMessagePublishedSuffix.isEmpty,
+            !streamingMessageBuffer.isEmpty
+        else { return false }
+        let text = streamingMessageBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        return turnClarificationRows.keys.contains { $0.hasPrefix(text) }
+    }
+
+    private func discardStreamedClarificationEcho() {
+        guard !turnClarificationRows.isEmpty, !streamingMessageBuffer.isEmpty,
+            turnClarificationRows[streamingMessageBuffer.trimmingCharacters(in: .whitespacesAndNewlines)] != nil
+        else { return }
+        streamingMessageBuffer = ""
+        streamingMessagePendingPresentationDelta = ""
+        streamingMessagePublishedSuffix = ""
+        streamingText.clearLivePresentation()
+    }
+
     /// Commits the live row (text above, its activity), runs `between`, and
     /// opens a fresh live row so later text and tool calls land below.
     func splitLiveTurn(between: () -> Void = {}) {
+        discardStreamedClarificationEcho()
         let startedAt = streamingResponseStartedAt
         let running = streamingTurnActivity.filter { !$0.isComplete }
         streamingTurnActivity.removeAll { !$0.isComplete }
@@ -2607,6 +2668,7 @@ extension DockModel {
         streamingMessageID = nil
         streamingTurnActivity = []
         turnInterimMessageIDs.removeAll()
+        turnClarificationRows.removeAll()
         streamingResponseStartedAt = nil
         turnStartedAtBySession[eventSessionID ?? sessionID ?? ""] = nil
         syncStoredSystemRows()
@@ -2688,6 +2750,7 @@ extension DockModel {
         streamingMessageFlushTask?.cancel()
         streamingMessageFlushTask = nil
         guard streamingMessageID != nil, streamingMessageSessionID == sessionID else { return }
+        guard !isHoldingClarificationEcho else { return }
         // Only the delta is new; the published tail catches a phrase split
         // across flushes. Commit re-checks the whole buffer.
         applyVisionNoticeDetectionIfNeeded(

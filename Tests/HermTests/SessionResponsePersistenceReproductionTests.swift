@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Herm
@@ -18,6 +19,7 @@ private final class ResponsePersistenceRPCClient: HermesRPCClientProtocol {
     var resumeRunning = false
     var defersHistory = false
     var resumePending: [[String: Any]]?
+    var resumeGate: AsyncStream<Void>?
     var queuedPromptReceipt: [String: Any] = [:]
     var queuedPromptCancellation: [String: Any] = [:]
     var holdNextConnect = false
@@ -61,6 +63,9 @@ private final class ResponsePersistenceRPCClient: HermesRPCClientProtocol {
             effortReturned = true
             return ["key": "reasoning", "value": "high", "scope": "session"]
         case "session.resume":
+            if let resumeGate {
+                for await _ in resumeGate { break }
+            }
             var snapshot: [String: Any] = [
                 "session_id": params["session_id"] as? String ?? "", "messages": resumeRows, "running": resumeRunning,
             ]
@@ -152,6 +157,66 @@ struct SessionResponsePersistenceReproductionTests {
         expect(calls.first?.params["admission_id"] as? String == "lost")
         expect(calls.first?.params["execution_generation"] as? Int == 4)
         expect(model.sessionID == "origin" && model.conversationQueue?.lostTurn == nil)
+    }
+
+    @Test func resumeChatConfirmsInTheComposerAndShowsProgressDuringReload() async throws {
+        let app = NSApplication.shared
+        let accessibility = app.value(forKey: "accessibilityEnhancedUserInterface")
+        app.setValue(true, forKey: "accessibilityEnhancedUserInterface")
+        defer { app.setValue(accessibility, forKey: "accessibilityEnhancedUserInterface") }
+
+        let rpc = ResponsePersistenceRPCClient()
+        rpc.resumePending = [["status": "unknown", "admission_id": "lost", "execution_generation": 4]]
+        let model = DockModel(rpcClient: rpc)
+        defer { model.delegationMonitoringTask?.cancel() }
+        try #require(await model.resumeSession(session("origin"), reportFailure: true))
+
+        let host = NSHostingView(
+            rootView: ChatComposerView(
+                model: model, composer: model.composer, speechInput: SpeechInput(), botMode: BotModeModel(),
+                onStop: {}
+            )
+            .environment(\.dockHostVisible, false)
+            .frame(width: 420, height: 300)
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 300),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+
+        func findButton(_ title: String, in element: AnyObject) -> AnyObject? {
+            if element.accessibilityRole?() == .button, element.accessibilityLabel?() == title { return element }
+            for child in element.accessibilityChildren?() ?? [] {
+                if let button = findButton(title, in: child as AnyObject) { return button }
+            }
+            return nil
+        }
+        func button(_ title: String) -> AnyObject? {
+            host.layoutSubtreeIfNeeded()
+            return findButton(title, in: host)
+        }
+
+        try await waitFor { button("Resume chat…") != nil }
+        #expect(button("Resume chat…")?.accessibilityPerformPress?() == true)
+        try await waitFor { button("Cancel") != nil }
+        #expect(!rpc.requests.contains { $0.method == "prompt.resolve_unknown" })
+        #expect(button("Cancel")?.accessibilityPerformPress?() == true)
+        try await waitFor { button("Resume chat…") != nil }
+
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rpc.resumeGate = gate
+        defer { release.finish() }
+        #expect(button("Resume chat…")?.accessibilityPerformPress?() == true)
+        try await waitFor { button("Resume chat") != nil }
+        #expect(button("Resume chat")?.accessibilityPerformPress?() == true)
+        try await waitFor { model.conversationQueue == nil && button("Resuming…") != nil }
+        #expect(button("Resuming…")?.isAccessibilityEnabled?() == false)
+        #expect(rpc.requests.filter { $0.method == "prompt.resolve_unknown" }.count == 1)
+        release.finish()
+        try await waitFor { model.sessionActionsReady && !model.isResolvingLostTurn }
+        #expect(button("Resume chat…") == nil)
     }
 
     @Test func delayedEffortMutationCannotOverwriteRecoveredDestination() async throws {

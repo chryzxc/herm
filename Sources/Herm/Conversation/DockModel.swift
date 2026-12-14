@@ -1220,6 +1220,8 @@ final class DockModel: ObservableObject {
     var turnCommittedText = ""
     /// Explicit interim seals are distinct from the final reply unless Hermes says it reused one.
     var turnInterimMessageIDs: Set<UUID> = []
+    /// Displayed questions can also arrive as assistant text during the same turn.
+    var turnClarificationRows: [String: UUID] = [:]
 
     /// Tool call input/result strings are shown as short previews in the
     /// activity list and are persisted verbatim into a per-session cache

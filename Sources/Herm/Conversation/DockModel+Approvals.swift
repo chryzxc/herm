@@ -133,11 +133,8 @@ extension DockModel {
                     else { return false }
                     showClarification(nil)
                     if !expired {
-                        messages.append(ChatMessage(role: .user, text: choice))
-                        isAwaitingClarificationResume = true
-                        status = .working
-                        isSending = true
-                        conversationActivityPhase = .thinking
+                        appendClarificationAnswer(ChatMessage(role: .user, text: choice))
+                        resumeClarifiedTurn()
                         setInFlightBotActivityWorking(for: request.sessionID)
                     } else {
                         status = .idle
@@ -231,6 +228,21 @@ extension DockModel {
         }
     }
 
+    private func appendClarificationAnswer(_ answer: ChatMessage) {
+        if streamingMessageID != nil, streamingMessageBuffer.isEmpty, streamingTurnActivity.isEmpty {
+            discardStreamingMessage()
+        }
+        appendBelowLiveTurn(answer)
+    }
+
+    func resumeClarifiedTurn() {
+        if streamingMessageID == nil { beginStreamingMessage(continuingTurn: true) }
+        isAwaitingClarificationResume = true
+        status = .working
+        isSending = true
+        conversationActivityPhase = .thinking
+    }
+
     @discardableResult
     func respondToClarification(
         _ response: String, displayText: String? = nil, fromVoice: Bool = false
@@ -267,7 +279,7 @@ extension DockModel {
             pendingImages = []
         }
         let submittedAnswer = ChatMessage(role: .user, text: displayText ?? trimmed, images: images.map(\.image))
-        messages.append(submittedAnswer)
+        appendClarificationAnswer(submittedAnswer)
         let showVoiceFailure = { [self] in
             guard fromVoice else { return }
             messages.removeAll { $0.id == submittedAnswer.id }
@@ -333,7 +345,7 @@ extension DockModel {
                     }
                     guard answerIsCurrent() else { return }
                     showClarification(batch)
-                    messages.append(ChatMessage(role: .hermes, text: batch.transcriptText, modelName: currentModelName))
+                    presentClarificationQuestion(batch.transcriptText)
                 } catch {
                     guard answerIsCurrent() else { return }
                     pendingImages.insert(contentsOf: images, at: 0)
@@ -345,13 +357,9 @@ extension DockModel {
             }
             return true
         }
-        beginStreamingMessage()
-        isAwaitingClarificationResume = true
+        resumeClarifiedTurn()
         isRespondingToClarification = true
         clarificationResponseError = nil
-        status = .working
-        isSending = true
-        conversationActivityPhase = .thinking
         Task {
             defer {
                 if self.sessionResumeGeneration == responseGeneration,

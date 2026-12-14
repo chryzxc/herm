@@ -1039,6 +1039,7 @@ extension DockModel {
         newSessionCreationAuthorized = false
         showClarification(nil)
         presentedClarificationRequestIDs = []
+        turnClarificationRows.removeAll()
         valuePrompt = nil
         valuePromptError = nil
         isRespondingToValuePrompt = false
@@ -1727,6 +1728,7 @@ extension DockModel {
         restoreComposerDraft(for: composerDraftKey)
         showClarification(nil)
         presentedClarificationRequestIDs = []
+        turnClarificationRows.removeAll()
         valuePrompt = nil
         valuePromptError = nil
         isRespondingToValuePrompt = false
