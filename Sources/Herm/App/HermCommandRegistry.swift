@@ -9,7 +9,7 @@ struct HermCommand: Identifiable {
         case forward
         case newChat
         case stopGeneration
-        case closeSession
+        case closeWorkspace
         case toggleSidebar
         case toggleInspector
         case toggleActivity
@@ -50,8 +50,8 @@ struct HermCommand: Identifiable {
             id: .stopGeneration, title: "Stop generation", key: ".", modifiers: .command, scope: .workspace,
             menu: .session),
         HermCommand(
-            id: .closeSession, title: "Close current session", key: "w", modifiers: .command, scope: .workspace,
-            menu: .session),
+            id: .closeWorkspace, title: "Close workspace", key: "w", modifiers: .command, scope: .workspace,
+            menu: .file),
         HermCommand(
             id: .toggleSidebar, title: "Toggle sidebar", key: "s", modifiers: [.control, .command],
             scope: .workspace, menu: .view),
@@ -94,7 +94,7 @@ struct HermCommandHandlers {
     let goForward: () -> Void
     let newChat: () -> Void
     let stopGeneration: () -> Void
-    let closeSession: () -> Void
+    let closeWorkspace: () -> Void
     let toggleSidebar: () -> Void
     let toggleInspector: () -> Void
     let toggleActivity: () -> Void
@@ -108,7 +108,7 @@ struct HermCommandHandlers {
         case .forward: goForward()
         case .newChat: newChat()
         case .stopGeneration: stopGeneration()
-        case .closeSession: closeSession()
+        case .closeWorkspace: closeWorkspace()
         case .toggleSidebar: toggleSidebar()
         case .toggleInspector: toggleInspector()
         case .toggleActivity: toggleActivity()
@@ -138,7 +138,7 @@ final class HermCommandRouter {
     private var entries: [Entry] = []
     private let keyOwner: () -> AnyObject?
 
-    init(keyOwner: @escaping () -> AnyObject? = { NSApp.keyWindow ?? NSApp.mainWindow }) {
+    init(keyOwner: @escaping () -> AnyObject? = { NSApp.keyWindow }) {
         self.keyOwner = keyOwner
     }
 
@@ -157,7 +157,9 @@ final class HermCommandRouter {
     func perform(_ command: HermCommand.ID) -> Bool {
         entries.removeAll { $0.owner == nil }
         let key = keyOwner()
-        guard let entry = entries.last(where: { key != nil && $0.owner === key }) ?? entries.last else {
+        let focusedEntry = entries.last(where: { key != nil && $0.owner === key })
+        let entry = command == .closeWorkspace ? focusedEntry : focusedEntry ?? entries.last
+        guard let entry else {
             return false
         }
         entry.handlers.perform(command)
@@ -244,7 +246,11 @@ struct HermCommandMenus: Commands {
     private func commandButtons(in menu: HermCommand.Menu) -> some View {
         ForEach(HermCommandRegistry.commands(in: menu)) { command in
             commandButton(command) {
-                if command.id == .settings { openSettings() } else { HermCommandRouter.shared.perform(command.id) }
+                if command.id == .settings {
+                    openSettings()
+                } else if !HermCommandRouter.shared.perform(command.id), command.id == .closeWorkspace {
+                    NSApp.keyWindow?.performClose(nil)
+                }
             }
         }
     }

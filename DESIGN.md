@@ -2681,6 +2681,9 @@ Older Hermes runtimes must show support as unavailable, never local-only pins.
 ### Settings workspace
 
 The macOS Settings command opens the existing Settings workspace in the active Herm surface.
+General offers Quit Herm with a confirmation. Command-W closes the focused
+workspace or hides the floating workspace. The menu bar, notch, and
+notification delivery remain available until Herm quits.
 Performance capture records timing and publication counts by default. Enabling stack samples adds stalled-frame stacks and publication call sites.
 
 Gateway settings put Connections above the single editor. Rows separate the

@@ -73,7 +73,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .general: "Startup, keyboard shortcuts, power, and restart"
+        case .general: "Startup, keyboard shortcuts, power, quit, and restart"
         case .gateway: "Connections and the local messaging gateway"
         case .appearance: "Themes, sidebar, notch, and companion"
         case .statusBar: "Live work, decisions, and context along the window's bottom edge"

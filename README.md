@@ -502,6 +502,9 @@ Shared interface motion includes smoothly updating progress meters and section c
 
 ### Conversations
 
+Press **⌘W** to close the workspace and keep Herm running in the menu bar.
+Use **⌘Q** or **Settings → General → Quit Herm** to exit the app.
+
 In macOS **System Settings → Focus**, add **Herm** under Focus Filters to allow
 all Herm notifications, only approvals and failures, or none. Routine notices
 have their own toggle. Herm resumes its usual notification settings when the

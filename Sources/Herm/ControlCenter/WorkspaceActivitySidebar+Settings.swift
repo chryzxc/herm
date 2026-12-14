@@ -849,7 +849,7 @@ extension WorkspaceActivitySidebar {
 
     var generalPreferencesSection: some View {
         VStack(alignment: .leading, spacing: 17) {
-            SettingsSection(title: "Restart", subtitle: "Herm app", tint: .dockAccent) {
+            SettingsSection(title: "Quit or restart", subtitle: "Herm app", tint: .dockAccent) {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 8) {
@@ -862,6 +862,16 @@ extension WorkspaceActivitySidebar {
                                 .buttonStyle(.dockSecondary)
                                 .dockFont(.body, weight: .medium)
                                 .disabled(agentUpdateService.isBusy)
+                            Button("Quit Herm") { isShowingDockQuitConfirmation = true }
+                                .buttonStyle(.dockSecondary)
+                                .confirmationDialog("Quit Herm?", isPresented: $isShowingDockQuitConfirmation) {
+                                    Button("Quit Herm", role: .destructive) { NSApp.terminate(nil) }
+                                    Button("Cancel", role: .cancel) {}
+                                } message: {
+                                    Text(
+                                        "Herm’s notch and notifications will stop. Closing the workspace with ⌘W keeps Herm running."
+                                    )
+                                }
                         }
                         Text("Relaunches the app and reloads the selected Codex account.")
                             .dockFont(.body)
