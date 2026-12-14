@@ -87,6 +87,36 @@ struct ComposerFollowUpTests {
         }
     }
 
+    @Test func completedChangeDoesNotBecomeTheNextRequest() throws {
+        let result = "Set the account’s default Node old-generation heap limit to **6 GiB**"
+        let pending = "I haven’t rerun the failing tests"
+        let context = try #require(
+            ComposerFollowUp.context(in: [
+                .init(role: .user, text: "The tests run out of memory on the Linux server."),
+                .init(role: .hermes, text: "The default heap is too small."),
+                .init(role: .user, text: "Please increase the Node heap limit to 6 GiB."),
+                .init(
+                    role: .hermes,
+                    text: "\(result) without changing the project. \(pending), so the fix is unverified."),
+            ]))
+        for echo in [
+            "Set the Node heap limit to 6 GiB on the Linux server",
+            "Can you increase the Node heap limit to 6 GiB?",
+        ] {
+            for quote in [result, pending] {
+                #expect(OnDeviceAssist.cleanFollowUp(echo, evidence: quote, in: context) == nil)
+            }
+        }
+        for next in [
+            "Rerun the failing tests.",
+            "Can you rerun the failing tests?",
+            "Rerun the failing tests on the Linux server and see if they pass.",
+            "Can you verify the tests pass with the 6 GiB Node heap limit?",
+        ] {
+            #expect(OnDeviceAssist.cleanFollowUp(next, evidence: pending, in: context) == next)
+        }
+    }
+
     @Test func copiedReplyOrExcerptIsRejectedEvenWithMatchingEvidence() throws {
         let olderReply = "I can update bot and skill sync."
         let reply =

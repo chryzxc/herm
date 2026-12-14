@@ -52,11 +52,9 @@ struct ChatComposerView: View {
     @Environment(\.composerReservesFolderBar) private var reservesFolderBar
     @Environment(\.dockHostVisible) private var hostVisible
 
-    private struct LostTurnConfirmation: Identifiable {
+    private struct LostTurnConfirmation: Equatable {
         let owner: SessionComposerDraft.Key
         let turn: HermesLostTurn
-
-        var id: String { turn.admissionID }
     }
 
     var body: some View {
@@ -339,11 +337,7 @@ struct ChatComposerView: View {
                         .transition(DockMotion.composerTray(reduceMotion: reduceMotion))
                 }
 
-                if let queue = model.conversationQueue, let turn = queue.lostTurn {
-                    pausedChatRow(
-                        turn, queuedCount: queue.queuedCount, canRecover: canResumeLostTurn && model.sessionActionsReady
-                    )
-                }
+                pausedChatTray(canRecover: canResumeLostTurn && model.sessionActionsReady)
 
                 if let quote = model.replyQuote {
                     ReplyQuoteChip(quote: quote, showsAuthor: false) { model.replyQuote = nil }
@@ -807,33 +801,46 @@ struct ChatComposerView: View {
         .composerColumn(metrics)
     }
 
-    private func pausedChatRow(_ turn: HermesLostTurn, queuedCount: Int, canRecover: Bool) -> some View {
-        HStack(spacing: DockSpacing.control) {
-            DockIcon(.warningCircle, size: 14, color: .dockWarning)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: DockSpacing.micro) {
-                Text("Chat paused")
-                    .dockFont(.metadata, weight: .semibold)
-                    .foregroundStyle(Color.dockPrimaryText)
-                if queuedCount > 0 {
-                    Text("\(queuedCount) queued")
-                        .dockFont(.metadata)
-                        .foregroundStyle(Color.dockMetadataText)
+    @ViewBuilder
+    private func pausedChatTray(canRecover: Bool) -> some View {
+        let owner = model.composerDraftKey
+        let queue = model.conversationQueue
+        let target = queue?.lostTurn.map { LostTurnConfirmation(owner: owner, turn: $0) }
+        let isResuming = model.isResolvingLostTurn && lostTurnConfirmation?.owner == owner
+        if target != nil || isResuming {
+            let confirmation = target == lostTurnConfirmation ? target : nil
+            VStack(alignment: .leading, spacing: DockSpacing.control) {
+                HStack(spacing: DockSpacing.control) {
+                    DockIcon(.warningCircle, size: 14, color: .dockWarning)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: DockSpacing.micro) {
+                        Text("Chat paused")
+                            .dockFont(.metadata, weight: .semibold)
+                            .foregroundStyle(Color.dockPrimaryText)
+                        if let queuedCount = queue?.queuedCount, queuedCount > 0 {
+                            Text("\(queuedCount) queued")
+                                .dockFont(.metadata)
+                                .foregroundStyle(Color.dockMetadataText)
+                        }
+                    }
+                    Spacer(minLength: DockSpacing.control)
+                    if isResuming || confirmation == nil {
+                        Button {
+                            lostTurnConfirmation = target
+                        } label: {
+                            DockActionLabel(title: "Resume chat…", pendingTitle: "Resuming…", isPending: isResuming)
+                        }
+                        .buttonStyle(.dockSecondary)
+                        .disabled(!canRecover || isResuming)
+                    }
+                }
+                if let confirmation, !isResuming {
+                    resumeChatConfirmation(confirmation, canRecover: canRecover)
                 }
             }
-            Spacer(minLength: DockSpacing.control)
-            Button {
-                lostTurnConfirmation = LostTurnConfirmation(
-                    owner: model.composerDraftKey, turn: turn)
-            } label: {
-                DockActionLabel(title: "Resume chat…", pendingTitle: "Resuming…", isPending: model.isResolvingLostTurn)
-            }
-            .buttonStyle(.dockSecondary)
-            .disabled(!canRecover)
-            .dockPopover(item: $lostTurnConfirmation, arrowEdge: .bottom, content: resumeChatConfirmation)
+            .dockPadding(.horizontal, 12)
+            .dockPadding(.vertical, 8)
         }
-        .dockPadding(.horizontal, 12)
-        .dockPadding(.vertical, 8)
     }
 
     @ViewBuilder
@@ -858,7 +865,7 @@ struct ChatComposerView: View {
         }
     }
 
-    private func resumeChatConfirmation(_ confirmation: LostTurnConfirmation) -> some View {
+    private func resumeChatConfirmation(_ confirmation: LostTurnConfirmation, canRecover: Bool) -> some View {
         VStack(alignment: .leading, spacing: DockSpacing.control) {
             Text("Resume this chat?")
                 .dockFont(.navigation, weight: .semibold)
@@ -875,17 +882,16 @@ struct ChatComposerView: View {
                 Button("Cancel", role: .cancel) { lostTurnConfirmation = nil }
                     .buttonStyle(.dockSecondary)
                 Button("Resume chat") {
-                    lostTurnConfirmation = nil
-                    Task { await model.resolveLostTurn(confirmation.turn, owner: confirmation.owner) }
+                    Task {
+                        guard !model.isResolvingLostTurn else { return }
+                        await model.resolveLostTurn(confirmation.turn, owner: confirmation.owner)
+                        if lostTurnConfirmation == confirmation { lostTurnConfirmation = nil }
+                    }
                 }
                 .buttonStyle(.dockPrimary)
-                .disabled(
-                    model.composerDraftKey != confirmation.owner
-                        || model.conversationQueue?.lostTurn != confirmation.turn)
+                .disabled(!canRecover)
             }
         }
-        .dockPadding(16)
-        .frame(width: 288)
     }
 
     private var composerModelPicker: some View {
@@ -1169,7 +1175,7 @@ struct ChatComposerView: View {
 
 /// Context-window occupancy ring, matching Hermes desktop's context gauge.
 /// Occupancy uses the full context window, not the runtime's compaction budget.
-/// Compaction replaces the last percentage until Hermes reports completion.
+/// Compaction replaces the context icon until Hermes reports completion.
 private struct SessionContextRing: View {
     let model: DockModel
     @State private var presentationRevision = 0
@@ -1200,14 +1206,7 @@ private struct SessionContextRing: View {
                     if compacting {
                         DockLoadingIndicator(size: 12)
                     } else {
-                        Text("\(percent)%")
-                            .dockFont(size: 9, weight: .medium, design: .monospaced)
-                            .foregroundStyle(tint)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                            .frame(width: diameter - 2 * lineWidth)
-                            .contentTransition(.numericText(value: Double(percent)))
-                            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: percent)
+                        DockIcon(.stackSimple, size: 12, color: tint)
                     }
                 }
                 .frame(width: diameter, height: diameter)
@@ -1219,15 +1218,20 @@ private struct SessionContextRing: View {
                 .onTapGesture { showingDetails.toggle() }
                 .accessibilityAction(named: "Show context details") { showingDetails = true }
                 .dockPopover(isPresented: $showingDetails, arrowEdge: .bottom) {
-                    contextDetails
-                        .onHover { hovering in updateHover(hovering) }
-                        .task(id: model.compactingSessionID) {
-                            loadingDetails = true
-                            async let fetchedUsage = model.fetchSessionUsageDetails()
-                            details = await model.fetchSessionContextDetails()
-                            usage = await fetchedUsage
-                            loadingDetails = false
-                        }
+                    // Reserve the same popover size before and after the first details load.
+                    ScrollView {
+                        contextDetails(percent: percent)
+                    }
+                    .frame(width: 340, height: 320)
+                    .dockPaneTint(Color.dockSurface)
+                    .onHover { hovering in updateHover(hovering) }
+                    .task(id: model.compactingSessionID) {
+                        loadingDetails = true
+                        async let fetchedUsage = model.fetchSessionUsageDetails()
+                        details = await model.fetchSessionContextDetails()
+                        usage = await fetchedUsage
+                        loadingDetails = false
+                    }
                 }
             }
         }
@@ -1259,9 +1263,9 @@ private struct SessionContextRing: View {
         }
     }
 
-    private var contextDetails: some View {
+    private func contextDetails(percent: Int) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            contextHeader
+            contextHeader(percent: percent)
             if let details {
                 if details.contextMax > 0 { windowBar(details) }
                 if details.categories.contains(where: { $0.tokens > 0 }) {
@@ -1288,11 +1292,10 @@ private struct SessionContextRing: View {
         .dockFont(.body)
         .foregroundStyle(Color.dockPrimaryText)
         .dockPadding(16)
-        .frame(width: 340, alignment: .leading)
-        .dockPaneTint(Color.dockSurface)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var contextHeader: some View {
+    private func contextHeader(percent: Int) -> some View {
         let compacting = model.compactingSessionID == model.sessionID
         let modelName = [usage?.model, details?.model].compactMap { $0 }.first { !$0.isEmpty }
         return HStack(alignment: .firstTextBaseline) {
@@ -1306,14 +1309,17 @@ private struct SessionContextRing: View {
             Spacer(minLength: 12)
             if compacting {
                 Text("Compacting").foregroundStyle(Color.dockAccent)
-            } else if let details, details.contextMax > 0 {
+            } else {
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(
-                        "\(SessionTokenFormatting.formatCompact(details.contextUsed)) / \(SessionTokenFormatting.formatCompact(details.contextMax))"
-                    )
-                    .monospacedDigit()
-                    Text(details.contextEstimated ? "Estimated" : "Reported by provider")
-                        .dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                    Text("\(percent)% full").monospacedDigit()
+                    if let details, details.contextMax > 0 {
+                        Text(
+                            "\(SessionTokenFormatting.formatCompact(details.contextUsed)) / \(SessionTokenFormatting.formatCompact(details.contextMax))"
+                        )
+                        .monospacedDigit()
+                        Text(details.contextEstimated ? "Estimated" : "Reported by provider")
+                            .dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                    }
                 }
             }
         }
