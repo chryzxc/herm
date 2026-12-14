@@ -1618,8 +1618,8 @@ a fixed 368 × 360pt panel with stable inset content. The size never changes
 with content, so arriving tasks and refreshes do not resize it. The preview
 has three parts:
 
-- A 40pt tab row with a Tasks / Quota segmented pill (selected segment on
-  `surface`, track on `surface4`), and a trailing fixed slot led by a 28pt mic icon
+- A 40pt tab row with a Tasks / Quota segmented pill (shared selection
+  on a raised well), and a trailing fixed slot led by a 28pt mic icon
   button and an ear toggle. The top island places the tabs and mic left of the camera
   housing, and the ear and tab actions on the right. The toolbar follows the preview's
   side gutters and adds a 4pt top inset beside the housing. Both groups fit within equally
@@ -1641,7 +1641,8 @@ has three parts:
   end. On the side rail it gets an extra 16pt bottom inset with its separation from
   the faces preserved. The rail's accessibility value announces
   wake listening, and a reminder due within the hour counts down before the mic.
-- A scrolling body.
+- A scrolling body. Center empty Tasks and Quota messages between the toolbar
+  and footer with a small status icon, title and short explanation.
 - A fixed footer with a labelled Quick message entry and compact Search and
   Open Herm actions. The top island uses the same labelled entry so its primary
   action is discoverable without hovering.
@@ -1652,12 +1653,8 @@ button, upward arrow, or duplicate icon rail; pointer exit handles dismissal.
 An automatic decision preview stays for about six seconds, remains actionable
 while hovered, and collapses directly on exit without consuming the request.
 
-**Tasks tab.** Activity is selected by default. The header's trailing slot
-holds a quiet "Activity" / "Kanban" text filter: no container or pill, the
-selected word is just brighter and semibold so Tasks/Quota stays the only tab
-bar (list/grid glyphs would read as a layout switch), followed by refresh for the selected source. Tooltips and accessibility labels
-name both choices. The choice survives collapse and reopening. An automatic
-announcement temporarily shows its source without changing that choice.
+**Tasks tab.** Sessions and Kanban cards share one activity list. The trailing
+controls offer Quiet and refresh. List and grid controls belong to Quota.
 
 Activity lists every session that is working, waiting on the user, or finished
 with a result the user has not opened. The list has no cap; the body scrolls.
@@ -1666,7 +1663,9 @@ with a result the user has not opened. The list has no cap; the body scrolls.
   - **Needs your attention:** unresolved approvals and clarification questions.
   - **In progress:** working sessions and the working Bot count from
     `BotActivityBoard`. Show working Bots without current session rows as
-    read-only avatars and names above the session list.
+    read-only avatars and names beside the count when space allows. Wrap them
+    below the heading on narrow previews. A thin rule separates the section
+    title from its trailing metadata.
   - **Finished, not opened:** newest first.
 
   An empty section is omitted. Pending requests include other sessions, use a
@@ -1704,12 +1703,14 @@ with a result the user has not opened. The list has no cap; the body scrolls.
   The reveal takes 0.18s and snaps under Reduce Motion or motion-free themes.
   The title sits beside the status dot and trailing metadata. The next line is the 11pt
   status label, colored only for attention, then " · detail" in metadata text.
-  Current sessions carry a quiet "Current" chip.
+  Keep the gateway and Current pills together with a 6pt gap after the title.
+  Only elapsed time aligns to the trailing edge.
   The status label is "Needs your approval", "Needs your answer", "Working", or "Finished", or a more specific label such
   as "New response" or "2 background tasks running". The detail line is the
   running tool, the latest response excerpt, or the session preview. Trailing
-  metadata is the time since the last update. Working cards pulse and show the
-  shimmer. No percentage is ever implied.
+  metadata is the time since the last update. Center the avatar or status mark
+  against both lines. It carries the working animation on its own so the
+  task list has no progress tracks.
 - The open session appears only while it has live activity or an unseen
   completion. It leads its group and shows
   "Current" instead of a time.
@@ -1754,7 +1755,7 @@ with a result the user has not opened. The list has no cap; the body scrolls.
   before), with a restrained rim and a tint for readable captions. Reduce Transparency
   uses the same shape and solid theme canvas. The embedded top shape keeps the glossy
   body below the solid black housing band, which fades into the glass over 28pt.
-  The floating panel uses the same geometry with a camera housing, and otherwise has a 28pt rounded glass card just below the menu bar. It is hands-free, so it is one row, not the Talk stage: a 56pt
+  The floating panel uses the same geometry with a camera housing, and otherwise has a 28pt rounded glass card just below the menu bar. Its header starts with a 56pt
   orb that is the bot you're talking to (`BotModeModel.voiceBot`, which needs no bot
   plugin; before the roster loads it shows the last bot voice used, remembered under
   `DockModel.voiceBotFaceKey`; an uploaded avatar shows as a 44pt round picture), its `BotFaceMark` (38pt, `.glass` face so it
@@ -1762,13 +1763,16 @@ with a result the user has not opened. The list has no cap; the body scrolls.
   (6% idle, 10% live), scaling up to 8% with your voice. No ring or gradient. When the
   bot roster isn't ready (`orbHermFaceID` is nil) the orb is a sphere of the same light
   instead; tapping either is the orb action. Interrupting before submission discards the
-  unsent request and returns to listening. Then a 13pt semibold sentence-case status
-  in the status tint (`widgetStatus`: Listening, the current step, the agent's name while
-  speaking, Mic off), followed by up to four still 13pt faces of running helper bots
-  (`HermesSubagent.isRunning`, goal on hover, then "+N"), and a 20pt medium line (`widgetCaption`: your live words, then the
-  request, then the spoken caption; "Go ahead, I'm listening" in secondary text only
-  while listening). The paused wake prompt is the primary line. One inset capsule
-  groups the 30pt microphone, minimize, and end controls. When the stage is
+  unsent request and returns to listening. Use one sentence-case status beside the orb.
+  The 18pt status becomes 13pt when a caption takes priority. Show up to four
+  helper faces beside the status. Listening needs no invitation underneath.
+  A 16pt signal below the status responds to microphone level while listening,
+  sweeps while processing and ripples while speaking. Hide it when muted,
+  paused, starting capture, folded or reporting a failure. Reduce Motion
+  and motion-free skins keep the signal static. Group the microphone and
+  minimize controls together and give End voice a separate handset button.
+  Set live words, requests and replies in an 18pt medium caption across the
+  width below the header, up to three lines. When the stage is
   embedded in the notch, Minimize voice collapses it to the quick-preview rail.
   Approvals and open-ended clarifications use the existing status and caption. Caption-only
   prompts fit within the 160pt compact header at the side notch's default width and scale.
@@ -1793,23 +1797,17 @@ with a result the user has not opened. The list has no cap; the body scrolls.
   not collapse or replay the preview. The preview drops
   out of the widget (scale 0.4 from the top, lifted 36pt, fading in) on the liquid spring
   and draws back up the same way, then leaves
-  the screen. All light stays inside the body:
-  a thin accent band along the bottom edge that widens with your voice and flows while
-  thinking, never an outer glow. The caption trades lines with a 4pt upward settle
+  the screen. The caption trades lines with a 4pt upward settle
   and cross-fade confined to its own bounds. Live transcript revisions update in the
   same line without an animation, and the previous spoken line holds through a
   synthesis gap in the same playback. Reduce Motion keeps the caption fade-only.
   The glass body still uses `EdgeVoiceWidget.liquid` for shell transitions
   (response 0.5, damping 0.74). Each panel jumps once to room for the whole spring (160pt height
   headroom, `EdgeVoicePanelSizer`) so the body animates inside it, then trims once it settles. Opening is one moment: the body springs open from the
-  camera housing's width while the content fades and lifts 6pt just after (no blur:
-  animated blur over the content and a live-blurred band both dropped frames, so the
-  band's glow is a vertical gradient fade and the panel lays out once when it's made;
-  the panel height rounds up to 40pt steps, grows at once and shrinks only 0.45s after the
-  content settles, so a springing height never resizes the window per frame; the orb and
-  band timelines pause while folded, and the band flows only while thinking), and folds
-  back the same way; visuals unfold from the top. Reduce Motion fades and
-  holds the light still. Call state labels derive from `VoiceStagePresentation`.
+  camera housing's width while the content fades and lifts 6pt just after.
+  The floating panel rounds its height to 40pt steps, grows immediately and
+  waits 0.45s to shrink. The orb and signal pause when folded. Reduce Motion
+  uses a fade. Call state labels derive from `VoiceStagePresentation`.
   The same status slot shows microphone startup or speech preparation instead of
   advertising listening before capture is ready. During confirmed compaction it names
   the work and uses the caption to explain that earlier messages are being summarized.
@@ -2094,6 +2092,9 @@ failure marks retain their distinct meanings across indicator styles.
 Only bounded response excerpts and tool
 names appear; full results and decisions stay in the workspace.
 
+The regular preview shows one tab at a time. Keep provider meters and balances
+inside Quota so the full Tasks area stays available for activity and replies.
+
 **Quota tab.** While Quota is selected, the trailing slot holds a List/Grid
 segmented toggle and the refresh control (a small spinner while reading). The
 tab shares the ControlCenterModel provider inventory with the workspace. It
@@ -2106,7 +2107,9 @@ surfaces read the same way; missing values stay unavailable. Cached quota stays 
 after failed reads, with stale status shown instead of clearing the last
 successful values.
 
-- **List rows** show the provider mark and name, then one line per window: a
+- **List rows** align provider names in a leading column beside the meters
+  when space allows. Stack the name above the meters on narrow panels.
+  Place peak notices below the reading. Each window shows a
   short label, a 4pt meter with the daily-budget tick, the remaining
   percentage, and a reset countdown.
 - **Grid** uses two columns of surface tiles. Each tile has the provider mark,
@@ -2402,9 +2405,11 @@ its scroll position. Open chat columns reflow during the drag on separate ticks.
 Feature-local AppKit splits keep their own frame-sized pane hosts and transitions.
 
 The connection popover shows the main gateway and a compact list of enabled
-additional gateways, with a separate status for each.
-The main Local gateway shows its installed version; other gateways show their
-running version, or Version unavailable when it cannot be read or disconnected.
+additional gateways. Each row pairs the gateway name with a status pill and
+shows its transport and version underneath. Gateway settings opens the Gateway
+category directly. The main Local gateway shows its installed version. Other
+gateways show their running version while connected, with Version unavailable
+when Herm cannot read it. Disconnected rows omit the unavailable version label.
 Version availability does not change connection status. A gateway with an
 unavailable connection shows a Reconnect action in the popover and a compact,
 unboxed status row inside its Chats section. The row leaves an 8pt gap above it
@@ -2412,8 +2417,10 @@ and uses a 24pt icon-only Reconnect action beside the status. During
 a retry the status shows progress in place. The row exposes diagnostics on
 hover and to VoiceOver. Both actions retry only that gateway
 without replacing the workspace or dropping saved rows. The rail dot changes
-to warning when another gateway needs attention. Local messaging-service
-controls remain separate and appear only when a local gateway is enabled.
+to warning when another gateway needs attention. An inset for the local
+messaging gateway shows its default profile, current status, and process ID
+when Hermes reports one. Refresh and confirmed restart stay inside the inset.
+The inset appears only when a local gateway is enabled.
 The main gateway status reports a failed manual reconnect alongside the latest
 available diagnostic. Gateway diagnostics wrap at the popover width and can be
 selected and copied. If a local connection fails without a specific error, show
@@ -3083,7 +3090,6 @@ its own shell, and closing the tab ends that shell. Timeline and Artifacts use s
 visibility for every gateway and does not depend on local server discovery. If a selected
 tab becomes unavailable, show Timeline without bringing in data from another
 gateway.
-The Subagents tab leads with the selected worker’s identity and status. Assignment and Result preview up to three lines and expand in place. Current work precedes the five newest history entries, with the complete history available inline.
 The Subagents journal keeps the selected worker's last prepared ledger visible
 while activity refreshes. Resizing reuses that ledger without rebuilding history.
 
@@ -3396,13 +3402,7 @@ anchors, not the timeline canvas. The footer holds replay play/pause, restart,
 speed (0.5–4×), the coverage slot, and the legend. Unnamed delegates are titled by
 their goal's first line. Bots and temporary subagents get separate Activity lanes. Bots use `SessionBotParticipants` to include explicitly attributed replies and direct Bot calls across the selected requests; All activity shows unique profile identities from all loaded requests. Chat uses the same author lookup. Plain-text mentions do not establish participation. Transcript-only appearances carry unavailable timing; no inferred delegation links or execution intervals are drawn. Direct dispatches retain exact job/profile/session references.
 
-The on-demand Subagents journal uses a worker heading, a separate worker picker
-only when there are multiple choices in compact panes, and a roster on the left
-in wider panes. The picker aligns its caret with its own label, never with a
-wrapped assignment. Expand uses `DockExpandedPage` with a sheet fallback.
-Activity history is the primary content, with short action names and trailing
-timestamps. File actions reuse the chat's file-type icons in the leading icon slot.
-Assignment and Result disclose inline without a second tab strip.
+The on-demand Subagents tab places the filterable session roster on the shared workspace pane surface at every width. Worker rows use the shared list selection treatment, with each worker’s stable identity accent confined to its icon. A worker with a matching profile in the session gateway’s Bot roster uses that Bot’s display name and avatar. Overview shows the worker’s reported profile, model route, role, and model when present. Pair status glyphs with labels and a one-line result, activity or assignment preview. Run bars share a clock range across all workers, including filtered rows. Omit bars for missing or invalid intervals. Only connected running workers extend to the current time. At 720pt and above, show a scrolling roster beside the selected worker. Narrow layouts stack up to three rows above details. Overview leads with the result or latest action, followed by the assignment and up to three recent events. Activity search matches event titles, tools, context, inputs, results and outcomes. Activity shows the full event history along a vertical line with tool and file markers. Expand uses `DockExpandedPage` with a sheet fallback.
 The journal combines the parent trace with worker-owned lifecycle, progress
 and tool events, even when there is no parent Timeline placement. If Hermes
 supplies a linked child session, read its recent stored tools and worker updates for the selected
@@ -4390,6 +4390,9 @@ reachability. Offline remote chats keep the editor and draft available while
 Send is unavailable. On reconnect, paused queued messages require an explicit
 send. Local loopback connections keep their normal behavior.
 
+When the session list is open beside the conversation, a 1pt themed divider
+runs from below the title row to the bottom of the panes. Drag it to resize the list.
+
 An external project link creates the scoped session before placing its text in
 an isolated, editable draft. Outgoing and project scratch drafts remain intact;
 lookup and creation failures use the existing error surface. Opening a stored
@@ -4488,9 +4491,10 @@ text arrives. The composer offers Refresh when a transcript load fails or
 automatic replay leaves missed conversation updates. Show progress in the
 same button while reloading and hide the action when the transcript recovers.
 A reported lost turn shows **Chat paused** and the waiting
-message count in the composer tray. **Resume chat…** opens an anchored
-confirmation that distinguishes the previous reply, which won’t retry, from
-waiting messages that may start. The entry point shows progress in place.
+message count in the composer tray. **Resume chat…** reveals a confirmation
+in the tray that distinguishes the previous reply, which won’t retry, from
+waiting messages that may start. The row shows **Resuming…** through the
+following conversation reload.
 
 A user-message reaction sits at the top-leading corner of the bubble, or of the image group when present. It grows from the corner touching the message content, and later emoji changes briefly compress the pill around that point. The assistant footer uses its leading corner.
 
@@ -4515,6 +4519,9 @@ and stored IDs identify the same chat. A blank conversation never shows
 another session's request. Reopening a local or remote chat restores requests Hermes
 still reports as pending. Answers to gateway-owned prompts use the requesting session,
 profile, prompt ID, and execution generation.
+The clarification question keeps its transcript position above the answer. When
+the same turn streams the same question again, its existing row supplies the text
+while subsequent tool activity and new reply text continue below the answer.
 
 The composer background-process tray uses a shared disclosure with a terminal icon,
 separate running count or neutral Finished label, and the last running process's
@@ -4533,8 +4540,10 @@ quota. For Hermes-pooled accounts it uses the account marked Active on the Quota
 A gauge icon opens the provider list when a reading is unavailable or in a group chat,
 where a room can use several providers.
 
-The context usage ring shares the quota ring’s diameter and hit area. It shows
-the percentage inside the ring, with a loading indicator during compaction.
+The context usage ring shares the quota ring’s diameter and hit area. It centers
+a stack icon and shows a loading indicator during compaction. The percentage is
+available in the details popover and VoiceOver label. The popover uses a fixed
+scrollable frame so its placement stays stable as details load.
 
 Session and group composer toolbars add the tight spacing token at both sides and
 the micro token at the bottom inside the input card. Refresh uses the same compact
@@ -4897,8 +4906,10 @@ latest reply’s conclusion. It matches the user’s recent phrasing, names the 
 keeps their latest limits, and preserves the scope and order of the offered work.
 A completed task can have a separate next step. Parked work, open choices, and
 missing user input keep the normal placeholder when the model recognizes them.
-Herm checks the supporting quote. A standalone offer can supply the wording of
-the requested action, and copied replies are rejected.
+Herm checks the supporting quote and filters reworded requests that repeat an
+earlier action and target. When a change is complete but its effect is unknown,
+the suggestion should ask to verify the result. A standalone offer or an explicit
+statement of an unfinished check can supply the wording of the requested action.
 The suggestion uses the placeholder’s baseline and secondary text. A compact
 neutral “Tab” pill stays visible beside it when the suggestion truncates, with
 no change to editor height. Tab in the editor inserts ordinary editable text without sending.
