@@ -717,6 +717,7 @@ struct SessionPaneChatContent: View {
     /// Rebuilds the chat (scroll position, search) when the shown session changes.
     var contentID: String?
     var accessories = SessionPaneChatAccessories()
+    var trailingContentInset: CGFloat = 0
     let onRetry: () -> Void
 
     static func canShowConversation(_ chat: EdgeQuickConversationModel, conversation: DockModel) -> Bool {
@@ -730,11 +731,13 @@ struct SessionPaneChatContent: View {
         if let conversation = chat.conversation, Self.canShowConversation(chat, conversation: conversation) {
             VStack(spacing: 0) {
                 SessionPaneChat(
-                    model: conversation, control: control, bots: bots, metrics: metrics, accessories: accessories
+                    model: conversation, control: control, bots: bots, metrics: metrics, accessories: accessories,
+                    trailingContentInset: trailingContentInset
                 )
                 .id(contentID)
                 if chat.paneLoadFailed || conversation.isShowingReadOnlyStoredTranscript {
                     Self.retryButton(isLoading: chat.isLoading, onRetry: onRetry)
+                        .padding(.trailing, trailingContentInset)
                 }
             }
         } else if chat.paneLoadFailed {
@@ -750,8 +753,10 @@ struct SessionPaneChatContent: View {
                 Self.retryButton(isLoading: chat.isLoading, onRetry: onRetry)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.trailing, trailingContentInset)
         } else {
             ConversationLoadingState()
+                .padding(.trailing, trailingContentInset)
         }
     }
 
@@ -793,16 +798,18 @@ struct SessionPaneChat: View {
     @Environment(\.markdownOpenURL) private var markdownOpenURL
     let metrics: ConversationWorkspaceMetrics
     let accessories: SessionPaneChatAccessories
+    let trailingContentInset: CGFloat
 
     init(
         model: DockModel, control: ControlCenterModel, bots: BotModeModel, metrics: ConversationWorkspaceMetrics,
-        accessories: SessionPaneChatAccessories = SessionPaneChatAccessories()
+        accessories: SessionPaneChatAccessories = SessionPaneChatAccessories(), trailingContentInset: CGFloat = 0
     ) {
         self.model = model
         self.control = control
         self.bots = bots
         self.metrics = metrics
         self.accessories = accessories
+        self.trailingContentInset = trailingContentInset
     }
 
     var body: some View {
@@ -811,12 +818,15 @@ struct SessionPaneChat: View {
             accessories.centersWelcome && model.displayedTranscriptMessages.isEmpty
             && model.currentConversationApproval?.resolved != false
             && !model.isRestoringSession && (model.sessionTranscriptPreview != nil || model.status != .working)
-        return ConversationComposerLayout(showsWelcome: showsWelcome, hermFaceID: nil) {
+        return ConversationComposerLayout(
+            showsWelcome: showsWelcome, hermFaceID: nil, trailingContentInset: trailingContentInset
+        ) {
             ConversationTranscriptView(
                 model: model, controlCenter: control, botMode: bots, messageActionState: actions,
                 voiceOutput: voice, conversationMetrics: metrics, conversationHermFaceID: nil,
                 isShowingMessageSearch: accessories.messageSearch ?? $searching,
                 pinnedMessageJumpID: accessories.pinnedJump ?? $jumpID, selectedChatImage: $image,
+                trailingContentInset: trailingContentInset,
                 latestJumpRequest: accessories.latestJumpRequest,
                 handlesLatestJumpRequest: accessories.handlesLatestJumpRequest,
                 animatesEmptyState: !accessories.centersWelcome
@@ -845,11 +855,14 @@ struct SessionPaneChat: View {
                 model: model, composer: model.composer, speechInput: speech, botMode: bots,
                 onStop: { model.stop() }, metrics: metrics, controlCenter: control,
                 openQuota: accessories.openQuota ?? ConversationWindowStore.shared.showQuota,
-                worktreeBar: accessories.worktreeBar(model), returnApprovalID: visibleApprovalID)
+                worktreeBar: accessories.worktreeBar(model), returnApprovalID: visibleApprovalID
+            )
+            .padding(.trailing, trailingContentInset)
         }
         .overlay(alignment: .top) {
             if accessories.isStandalone || accessories.supportsKeyboardSearch {
                 ChatQuotaBanner(control: control, metrics: metrics)
+                    .padding(.trailing, trailingContentInset)
             }
         }
         .background {

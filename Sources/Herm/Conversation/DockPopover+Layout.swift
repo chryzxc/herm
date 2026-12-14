@@ -994,12 +994,14 @@ extension DockPopover {
                         SessionPaneChatContent(
                             chat: panel.chat, control: owner?.control ?? controlCenter,
                             bots: owner?.bots ?? botMode,
-                            metrics: conversationMetrics, contentID: panel.selectedID, accessories: accessories
+                            metrics: conversationMetrics, contentID: panel.selectedID, accessories: accessories,
+                            trailingContentInset: railWidth
                         ) { panes.retry(panel.id) }
                     } else if let conversation {
                         SessionPaneChat(
                             model: conversation, control: owner?.control ?? controlCenter,
-                            bots: owner?.bots ?? botMode, metrics: conversationMetrics, accessories: accessories)
+                            bots: owner?.bots ?? botMode, metrics: conversationMetrics, accessories: accessories,
+                            trailingContentInset: railWidth)
                     }
                 }
                 .environment(\.chatContextRouter, conversation.map(scopedChatRouter(for:)))
@@ -1026,7 +1028,6 @@ extension DockPopover {
                             }
                         })
                 )
-                .padding(.trailing, railWidth)
             }
         }
         .environment(\.showsBotMainChatEmptyState, showsBotMainChatEmptyState)

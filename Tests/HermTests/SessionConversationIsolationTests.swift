@@ -649,6 +649,52 @@ struct SessionConversationIsolationTests {
         #expect(model.status == .idle)
     }
 
+    @Test(arguments: ["running", "finished", "awaiting-history"])
+    func switchingSessionsKeepsTheClarificationAnswer(state: String) async throws {
+        let rpc = SessionIsolationRPCClient()
+        let model = DockModel(rpcClient: rpc)
+        defer { model.shutdown() }
+        let sessionA = HermesSession(
+            id: Fixtures.sessionA, title: "A", preview: "", startedAt: nil, messageCount: 0, source: "test")
+        let sessionB = HermesSession(
+            id: Fixtures.sessionB, title: "B", preview: "", startedAt: nil, messageCount: 0, source: "test")
+        let question = "Which environment?"
+        let result = """
+            {"responses":[{"question":"Which environment?","status":"answered","user_response":"Staging"}],
+             "outcome":"submitted"}
+            """
+        let initial: [[String: Any]] = [["role": "user", "content": "Check the deployment"]]
+        let running = state != "finished"
+        var resumed = initial + [["role": "assistant", "content": question]]
+        if state != "awaiting-history" {
+            resumed.append(["role": "tool", "name": "clarify", "tool_call_id": "clarification", "content": result])
+        }
+        if !running { resumed.append(["role": "assistant", "content": "Checking staging now."]) }
+        rpc.resumeResponses = [
+            ["session_id": sessionA.id, "messages": initial],
+            ["session_id": sessionB.id, "messages": []],
+            ["session_id": sessionA.id, "messages": resumed, "running": running],
+        ]
+        try #require(await model.resumeSession(sessionA, reportFailure: true))
+        model.receiveGatewayEvent(
+            "clarification.request",
+            params: ["session_id": sessionA.id, "payload": ["request_id": "environment", "question": question]])
+        try #require(model.respondToClarification("Staging (Recommended)"))
+        try await waitUntil { !model.isRespondingToClarification }
+
+        try #require(await model.resumeSession(sessionB, reportFailure: true))
+        #expect(model.messages.isEmpty)
+        if !running {
+            model.receiveGatewayEvent(
+                "message.complete", params: ["session_id": sessionA.id, "payload": ["text": "Checking staging now."]])
+        }
+        try #require(await model.resumeSession(sessionA, reportFailure: true))
+        let visible = model.messages.filter(\.hasBodyText)
+        let expected = ["Check the deployment", question, "Staging"] + (running ? [] : ["Checking staging now."])
+        #expect(visible.map(\.text) == expected)
+        #expect(visible.map(\.role) == (running ? [.user, .hermes, .user] : [.user, .hermes, .user, .hermes]))
+    }
+
     @Test func reopeningTheActiveSessionRetainsItsUnsentDraft() async throws {
         let rpc = SessionIsolationRPCClient()
         rpc.resumeResponses = [Fixtures.sessionAResponse, Fixtures.sessionAResponse]
