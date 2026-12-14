@@ -7,33 +7,6 @@ import Testing
 @testable import Herm
 
 @MainActor
-private final class SSHBridgeFixture: GatewaySSHConnecting {
-    private let port: Int
-    private let report: (String) -> Void
-    private(set) var isRunning = false
-    private(set) var presentedReuseToken: String?
-
-    init(port: Int, report: @escaping (String) -> Void) {
-        self.port = port
-        self.report = report
-    }
-
-    func connect(_: GatewayConnectionSettings, reuseToken: String) async throws -> (URL, String) {
-        presentedReuseToken = reuseToken
-        isRunning = true
-        report("open \(port)")
-        return (URL(string: "http://127.0.0.1:\(port)")!, "fixture")
-    }
-
-    func close(stopRemoteBackend: Bool) {
-        isRunning = false
-        report(stopRemoteBackend ? "close \(port)" : "detach \(port)")
-    }
-
-    func closeAndWait() async throws { close(stopRemoteBackend: false) }
-}
-
-@MainActor
 struct GatewayConnectionTests {
     private enum LegacyLaunchIntercepted: Error { case attempted }
 
@@ -800,7 +773,7 @@ struct GatewayConnectionTests {
         #expect(pasted.sshOptions.last == "alternate@fd00::2")
     }
 
-    @Test func validatesSSHSettingsBeforeSpawningAndUsesSeparateOwnership() throws {
+    @Test func validatesSSHDestinationAndProfile() throws {
         var ssh = GatewayConnectionSettings()
         ssh.mode = .ssh
         ssh.sshHost = "user@my-host"
@@ -812,62 +785,6 @@ struct GatewayConnectionTests {
         ssh.sshHost = "host"
         ssh.sshPort = 70000
         #expect(throws: (any Error).self) { try ssh.validated() }
-        #expect(GatewaySSHBridge.ownershipID("saved") != GatewaySSHBridge.ownershipID("probe"))
-        #expect(GatewaySSHBridge.ownershipID("saved").count == 32)
-        #expect(Bundle.module.url(forResource: "HermesSSHBridge", withExtension: "mjs") != nil)
-    }
-
-    @Test func reusingAnSSHEndpointAfterRebootProbesAndRebuildsOnlyTheDeadTunnel() async throws {
-        var settings = GatewayConnectionSettings()
-        settings.mode = .ssh
-        settings.sshHost = "gateway.example"
-        let gateway = HermesGateway(connectionSettings: settings)
-        defer { gateway.shutdown() }
-        var lifecycle = [String]()
-        let first = SSHBridgeFixture(port: 41001) { lifecycle.append($0) }
-        let second = SSHBridgeFixture(port: 41002) { lifecycle.append($0) }
-        var attempts = 0
-        let make = {
-            attempts += 1
-            return attempts == 1 ? first : second
-        }
-        try await gateway.prepareEndpoint(makeSSHBridge: make) { _, _ in
-            Issue.record("There is no tunnel to probe on first connect.")
-            return false
-        }
-        #expect(first.presentedReuseToken == "")
-        try await gateway.prepareEndpoint(makeSSHBridge: make) { url, _ in
-            #expect(url.port == 41001)
-            return true
-        }
-        #expect(lifecycle == ["open 41001"])
-
-        try await gateway.prepareEndpoint(makeSSHBridge: make) { url, _ in
-            #expect(url.port == 41001)
-            throw URLError(.cannotConnectToHost)
-        }
-        #expect(lifecycle == ["open 41001", "detach 41001", "open 41002"])
-        #expect(second.presentedReuseToken == "fixture")
-        try await gateway.prepareEndpoint(makeSSHBridge: make) { url, _ in
-            #expect(url.port == 41002)
-            return true
-        }
-        #expect(attempts == 2)
-    }
-
-    @Test func shuttingDownDetachesTheSSHTunnelWithoutStoppingTheRemoteBackend() async throws {
-        var settings = GatewayConnectionSettings()
-        settings.mode = .ssh
-        settings.sshHost = "gateway.example"
-        let workspace = SecondaryGatewayWorkspace(settings: settings)
-        let gateway = try #require(workspace.model.gateway)
-        var lifecycle = [String]()
-        let bridge = SSHBridgeFixture(port: 41001) { lifecycle.append($0) }
-        try await gateway.prepareEndpoint(makeSSHBridge: { bridge })
-
-        workspace.stop(stopRemoteBackend: false)
-
-        #expect(lifecycle == ["open 41001", "detach 41001"])
     }
 
     @Test func scopesBrowserCookiesToHostPathAndTransport() throws {

@@ -270,7 +270,7 @@ struct GatewayConnectionSettingsView: View {
     private var sshFields: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(
-                "Herm launches Hermes on the remote host over SSH. Use a Tailscale hostname, a host alias from ~/.ssh/config, or user@host with key-based authentication."
+                "Hermes Agent opens the SSH connection. Use a Tailscale hostname, an SSH config alias, or user@host with key-based authentication."
             )
             .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
             field("Host", text: $model.draft.sshHost, prompt: "user@host or SSH alias")
@@ -284,7 +284,7 @@ struct GatewayConnectionSettingsView: View {
             field("Remote Hermes path", text: $model.draft.remoteHermesPath, prompt: "Discover automatically")
             field("Remote profile", text: $model.draft.remoteProfile, prompt: "Default")
             Text(
-                "Supports Linux, macOS, and Windows hosts with a current Hermes installation. Uses Hermes' bundled Node runtime or Node.js 20 or newer on this Mac."
+                "Requires the local Hermes Agent Webapp and a current Hermes installation on a Linux or macOS host. Save the gateway before testing it."
             )
             .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
         }
@@ -402,12 +402,16 @@ struct GatewayConnectionSettingsView: View {
                         .buttonStyle(.dockPrimary)
                 }
                 DockMenu(outlined: true) {
+                    if savedDraft?.mode == .ssh {
+                        Button("Register with Hermes Agent") { Task { await model.registerSavedSSHGateway() } }
+                            .disabled(hasEdits)
+                    }
                     Button("Save for next restart") { Task { await model.save() } }.disabled(!hasEdits)
                     Button(hasEdits ? "Save and restart…" : "Restart Herm…") { confirmsRestart = true }
                 } label: {
                     optionsLabel("Main gateway options")
                 }
-                .disabled(!hasEdits && !hasPendingMain)
+                .disabled(!hasEdits && !hasPendingMain && savedDraft?.mode != .ssh)
             }
         }
     }

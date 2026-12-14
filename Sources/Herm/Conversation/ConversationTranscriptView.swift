@@ -82,6 +82,24 @@ struct ConversationTranscriptView: View, Equatable {
             && lhs.themeRevision == rhs.themeRevision
     }
 
+    @ViewBuilder
+    private func desktopCards(context: ConversationTranscriptSnapshot.Context) -> some View {
+        if let request = context.desktopCardRequest {
+            ConversationDesktopRequestCard(model: model, request: request)
+                .id(request.id)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .dockPadding(.horizontal, conversationMetrics.contentInset + 4)
+                .dockPadding(.vertical, 8)
+        }
+        if let operation = context.connectionOperation {
+            ConversationConnectionCard(model: model, operation: operation)
+                .id(operation.id)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .dockPadding(.horizontal, conversationMetrics.contentInset + 4)
+                .dockPadding(.vertical, 8)
+        }
+    }
+
     var body: some View {
         let snapshot = source.snapshot
         let hasEmptyPreview = snapshot.isPreview && model.sessionTranscriptPreview?.messages.isEmpty == true
@@ -100,7 +118,11 @@ struct ConversationTranscriptView: View, Equatable {
                     ScrollView {
                         VStack(spacing: 0) {
                             ConversationTranscriptStack {
-                                if snapshot.messageCount == 0 && snapshot.context.conversationApproval == nil
+                                let emptyWithoutCards =
+                                    snapshot.messageCount == 0 && snapshot.context.conversationApproval == nil
+                                    && snapshot.context.desktopCardRequest == nil
+                                    && snapshot.context.connectionOperation == nil
+                                if emptyWithoutCards
                                     && (hasEmptyPreview
                                         || (model.sessionTranscriptLoadState != .loading
                                             && model.sessionTranscriptLoadState != .refreshing
@@ -111,7 +133,7 @@ struct ConversationTranscriptView: View, Equatable {
                                     )
                                     .frame(maxWidth: .infinity)
                                     .frame(minHeight: max(300, viewport.size.height - 16))
-                                } else if snapshot.messageCount == 0 && snapshot.context.conversationApproval == nil {
+                                } else if emptyWithoutCards {
                                     ConversationLoadingState(
                                         minHeight: max(300, viewport.size.height - 16))
                                 }
@@ -141,6 +163,7 @@ struct ConversationTranscriptView: View, Equatable {
                                         approvalAnswer: snapshot.context.approvalAnswer, transcriptMode: true)
                                 }
                                 if model.sessionActionsReady {
+                                    desktopCards(context: snapshot.context)
                                     botHandoffRow(context: snapshot.context)
                                         .animation(
                                             reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8),

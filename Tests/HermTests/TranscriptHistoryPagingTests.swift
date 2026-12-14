@@ -199,6 +199,29 @@ struct TranscriptHistoryPagingTests {
         #expect(messages[2].text == "also add tests")
     }
 
+    @Test func savedClarificationBatchRestoresAnsweredQuestionsInOrder() {
+        let result = """
+            {"responses":[
+              {"question":"Which checks?","status":"answered","user_response":["Lint","Build"]},
+              {"question":"Which branch?","status":"skipped","user_response":null},
+              {"question":"Which environment?","status":"answered","user_response":"Staging"}
+            ],"outcome":"submitted"}
+            """
+        let rows = TranscriptHistoryPaging.displayRows(fromStoredRows: [
+            ["id": 1, "role": "user", "content": "Check the deployment"],
+            ["id": 2, "role": "tool", "tool_name": "clarify", "tool_call_id": "clarification", "content": result],
+            ["id": 3, "role": "assistant", "content": "Checking staging now."],
+        ])
+        let transcript = DockModel.parseMessages(rows)
+        #expect(
+            transcript.messages.map(\.text) == [
+                "Check the deployment", "Which checks?", "Lint, Build", "Which environment?", "Staging",
+                "Checking staging now.",
+            ])
+        #expect(transcript.messages.map(\.role) == [.user, .hermes, .user, .hermes, .user, .hermes])
+        #expect(transcript.messages.last?.activity.map(\.name) == ["clarify"])
+    }
+
     @Test(arguments: [false, true])
     func interruptedTurnKeepsItsStepsBeforeTheNextPrompt(includesCompactionNote: Bool) throws {
         let call = #"[{"id":"old-call","type":"function","function":{"name":"terminal","arguments":"{}"}}]"#
@@ -642,8 +665,8 @@ struct TranscriptHistoryPagingTests {
         defer { model.shutdown() }
         let records = (0..<24).map { index in
             BotActivityRecord(
-                id: "bot-dispatch:fixture-\(index)", originSessionID: "live", botID: "fixture-bot",
-                botName: "Fixture Bot", summary: "Review", state: .completed,
+                originSessionID: "live", botID: "fixture-bot",
+                botName: "Fixture Bot", summary: "Bot response", state: .completed,
                 createdAt: Date(timeIntervalSince1970: Double(index)),
                 updatedAt: Date(timeIntervalSince1970: Double(index) + 0.5), result: "Archived reply \(index)")
         }

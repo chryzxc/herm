@@ -47,6 +47,8 @@ struct ConversationTranscriptSnapshot: Equatable {
         let clarificationProgress: String?
         let clarificationRequestID: String?
         let respondingToClarification: Bool
+        let desktopCardRequest: HermesDesktopCardRequest?
+        let connectionOperation: HermesConnectionOperation?
         let valuePrompt: ValuePrompt?
         let valuePromptError: String?
         let respondingToValuePrompt: Bool
@@ -343,6 +345,8 @@ final class ConversationTranscriptSource: ObservableObject {
         observe(model.$clarificationProgress)
         observe(model.$clarificationRequestID)
         observe(model.$isRespondingToClarification)
+        observe(model.desktopInteractions.$card)
+        observe(model.desktopInteractions.$connection)
         observe(model.$valuePrompt)
         observe(model.$valuePromptError)
         observe(model.$isRespondingToValuePrompt)
@@ -605,6 +609,11 @@ final class ConversationTranscriptSource: ObservableObject {
                 let id = messages[index].id
                 return storedReferences[id].map { (id, $0) }
             }, uniquingKeysWith: { first, _ in first })
+        let deliveryPairs = pendingSends.compactMap { pending -> (UUID, MessageDeliveryStatus)? in
+            guard let label = pending.deliveryStatus else { return nil }
+            return (pending.visibleMessageID ?? pending.message.id, label)
+        }
+        let deliveryStates = Dictionary(deliveryPairs, uniquingKeysWith: { first, _ in first })
         return ConversationTranscriptSnapshot(
             sessionID: model.sessionID, layoutSessionID: model.transcriptPresentationID, isPreview: preview != nil,
             unreadDividerMessageID: preview == nil && model.sessionActionsReady ? model.unreadDividerMessageID : nil,
@@ -628,6 +637,8 @@ final class ConversationTranscriptSource: ObservableObject {
                 multiSelect: model.clarificationMultiSelect, clarificationProgress: model.clarificationProgress,
                 clarificationRequestID: model.clarificationRequestID,
                 respondingToClarification: model.isRespondingToClarification,
+                desktopCardRequest: preview == nil ? model.desktopInteractions.card : nil,
+                connectionOperation: preview == nil ? model.desktopInteractions.connection : nil,
                 valuePrompt: model.valuePrompt, valuePromptError: model.valuePromptError,
                 respondingToValuePrompt: model.isRespondingToValuePrompt, restoring: model.isRestoringSession,
                 actionsReady: model.sessionActionsReady,
@@ -639,11 +650,7 @@ final class ConversationTranscriptSource: ObservableObject {
                 updatingPin: model.updatingMessagePinRowID,
                 pendingActions: actions.pendingActions, speakingID: voice.speakingMessageID,
                 historyLoading: model.isLoadingTranscriptHistory, latestRequest: model.scrollToLatestMessageRequest,
-                deliveryStates: Dictionary(
-                    pendingSends.compactMap { pending -> (UUID, MessageDeliveryStatus)? in
-                        guard let label = pending.deliveryStatus else { return nil }
-                        return (pending.visibleMessageID ?? pending.message.id, label)
-                    }, uniquingKeysWith: { first, _ in first }),
+                deliveryStates: deliveryStates,
                 deletableQueuedMessages: Set(
                     pendingSends.compactMap { $0.cancellableAdmissionID == nil ? nil : $0.message.id }),
                 deliveryChecking: model.deliveryChecksInFlight.contains(owner),

@@ -11,6 +11,7 @@ protocol HermesRPCClientProtocol: AnyObject {
     var nativeVerified: Bool { get }
     var onEvent: ((String, [String: Any]) -> Void)? { get set }
     func connect() async throws
+    func answerServerRequest(id: String, result: [String: Any]) async throws
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any]
     func request(_ method: String, params: [String: Any], sharedBrowserTabs: [ChatContext.SharedBrowserTab])
         async throws -> [String: Any]
@@ -36,6 +37,19 @@ enum PromptAdmissionError: LocalizedError {
 
 extension HermesRPCClientProtocol {
     var nativeVerified: Bool { false }
+
+    func answerServerRequest(id: String, result: [String: Any]) async throws {
+        let reply = try await request(
+            HermesFeatureIDs.ID.clarifyRespond.rawValue, params: ["id": id, "result": result])
+        guard reply["status"] as? String == "ok" || reply["status"] as? String == "expired" else {
+            throw HermesGateway.GatewayError.malformedResponse
+        }
+        if reply["status"] as? String == "expired" {
+            throw NSError(
+                domain: "Herm.ServerRequest", code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Hermes has already closed this request."])
+        }
+    }
 
     func request(_ method: String, params: [String: Any], sharedBrowserTabs: [ChatContext.SharedBrowserTab])
         async throws -> [String: Any]
@@ -212,6 +226,42 @@ final class HermesControlRPC {
             ?? (result["messages"] as? [String])?.last
             ?? "Hermes could not connect to the browser."
         throw NSError(domain: "Herm.AgentBrowser", code: 1, userInfo: [NSLocalizedDescriptionKey: detail])
+    }
+
+    func retryConnectionAuthorization(
+        _ operation: HermesConnectionOperation, target: HermesConnectionOperation.Target, profileID: String?,
+        isCurrent: @MainActor () -> Bool
+    ) async throws -> HermesConnectionOperation? {
+        let owner = ["type": "session", "session_id": operation.sessionID]
+        let status = try await client.request(
+            HermesFeatureIDs.ID.connectorsOperationStatus.rawValue,
+            params: Self.profileParams(["owner": owner, "op_id": operation.id], profileID: profileID))
+        guard isCurrent(), status["op_id"] as? String == operation.id,
+            status["seq"] as? Int == operation.sequence, status["settled"] as? Bool == false
+        else { throw HermesGateway.GatewayError.malformedResponse }
+        var params: [String: Any] = ["owner": owner, "connectors": [target.id], "reconnect": true]
+        params["alias"] = target.alias
+        let result = try await client.request(
+            HermesFeatureIDs.ID.connectorsConnect.rawValue, params: Self.profileParams(params, profileID: profileID))
+        guard result["op_id"] as? String == operation.id else { throw HermesGateway.GatewayError.malformedResponse }
+        return HermesConnectionOperation.parse(
+            result, sessionID: operation.sessionID, previous: operation, isUpdate: true)
+    }
+
+    func respondToConnection(
+        _ operation: HermesConnectionOperation, answer: HermesConnectionOperation.Answer, profileID: String?
+    ) async throws -> Bool {
+        let result = try await client.request(
+            HermesFeatureIDs.ID.connectionRespond.rawValue,
+            params: Self.profileParams(
+                [
+                    "owner": ["type": "session", "session_id": operation.sessionID],
+                    "op_id": operation.id, "result": answer.wireValue,
+                ], profileID: profileID))
+        guard result["status"] as? String == "ok", let settled = result["settled"] as? Bool else {
+            throw HermesGateway.GatewayError.malformedResponse
+        }
+        return settled
     }
 
     func sessionControl(sessionID: String, profileID: String?) async throws -> [String: Any] {

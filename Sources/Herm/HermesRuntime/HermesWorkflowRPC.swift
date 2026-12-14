@@ -676,7 +676,7 @@ final class HermesWorkflowRPC {
                 logoURL: Self.connectorLogoURL(entry?["logo_url"] as? String))
         }
     }
-    static func connectorLogoURL(_ raw: String?) -> URL? {
+    nonisolated static func connectorLogoURL(_ raw: String?) -> URL? {
         guard let raw, let components = URLComponents(string: raw),
             components.scheme?.lowercased() == "https", let host = components.host, !host.isEmpty,
             components.user == nil, components.password == nil
@@ -697,8 +697,7 @@ final class HermesWorkflowRPC {
         guard let id = result["op_id"] as? String, !id.isEmpty,
             let targets = result["targets"] as? [[String: Any]]
         else { throw HermesGateway.GatewayError.malformedResponse }
-        let url = targets.lazy.compactMap { ($0["connect_url"] as? String).flatMap(URL.init(string:)) }
-            .first { $0.scheme == "https" && $0.host != nil }
+        let url = targets.lazy.compactMap { connectorLogoURL($0["connect_url"] as? String) }.first
         let states = targets.compactMap { $0["state"] as? String }
         return WorkflowConnectorOperation(
             id: id, url: url, settled: result["settled"] as? Bool == true,

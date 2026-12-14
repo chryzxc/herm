@@ -57,7 +57,11 @@ final class DockModel: ObservableObject {
             if oldValue != isHermesConnected {
                 botSelectionConnectionEpoch &+= 1
                 if !isHermesConnected, isBotModeLoaded { botMode.canonicalChatActivity.reset() }
-                if !isHermesConnected { allBotPendingActivity.removeAll() }
+                if !isHermesConnected {
+                    allBotPendingActivity.removeAll()
+                    desktopInteractions.card = nil
+                    desktopInteractions.connection = nil
+                }
             }
         }
     }
@@ -182,6 +186,7 @@ final class DockModel: ObservableObject {
     @Published var clarificationMultiSelect = false
     /// "Question 2 of 3" while answering a batch.
     @Published var clarificationProgress: String?
+    let desktopInteractions = ConversationDesktopInteractions()
     /// A sudo / secret / vault prompt Hermes is blocked on.
     @Published var valuePrompt: ValuePrompt?
     @Published var valuePromptError: String?

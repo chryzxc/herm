@@ -338,9 +338,28 @@ extension DockModel {
             if role == "tool" {
                 let id = (row["tool_call_id"] as? String) ?? (row["tool_use_id"] as? String) ?? UUID().uuidString
                 let result = messageText(row["content"])
+                let callIndex = pendingActivity.firstIndex { $0.id == id }
+                let name =
+                    callIndex.map { pendingActivity[$0].name }
+                    ?? (row["tool_name"] ?? row["name"]) as? String
+                if name == "clarify" {
+                    let timestamp = rowTimestamp ?? Date()
+                    for (question, answer) in ClarifyQuestion.answeredQuestions(in: result) {
+                        if messages.last?.role != .hermes
+                            || messages.last?.text.trimmingCharacters(in: .whitespacesAndNewlines) != question
+                        {
+                            append(
+                                ChatMessage(
+                                    role: .hermes, text: question, timestamp: timestamp,
+                                    botProfileID: defaultBotProfileID, botDisplayName: defaultBotDisplayName),
+                                storedAt: rowTimestamp)
+                        }
+                        append(ChatMessage(role: .user, text: answer, timestamp: timestamp), storedAt: rowTimestamp)
+                    }
+                }
                 let metadata = row["display_metadata"] as? [String: Any]
                 let diff = (metadata?["tool_result_metadata"] as? [String: Any])?["inline_diff"] as? String
-                if let index = pendingActivity.firstIndex(where: { $0.id == id }) {
+                if let index = callIndex {
                     if !result.isEmpty { pendingActivity[index].result = truncatedForPersistence(result) }
                     pendingActivity[index].diffPreview = normalizedDiff(diff, requireMarkers: false)
                     pendingActivity[index].app = MCPApp.receiptID(tool: pendingActivity[index].name, result: result)
@@ -351,7 +370,7 @@ extension DockModel {
                     } else {
                         pendingActivity[index].traceTiming = .unavailable
                     }
-                } else if let name = row["name"] as? String, !name.isEmpty {
+                } else if let name, !name.isEmpty {
                     pendingActivity.append(
                         ActiveToolCall(
                             id: id, name: name, input: "", context: row["context"] as? String ?? "",

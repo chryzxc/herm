@@ -63,6 +63,122 @@ struct HermesGatewayRegistryTests {
         await #expect(throws: GatewayConnectionError.self) { try await registry.register(settings) }
     }
 
+    @Test(arguments: [false, true])
+    func registrationKeepsTheExistingAgentEntry(sameDestination: Bool) async throws {
+        let credential = String(repeating: "a", count: 43)
+        let registry = HermesGatewayRegistry(
+            control: { verb in
+                switch verb {
+                case .status: ["state": "serving", "url": "http://127.0.0.1:4183"]
+                case .launch: ["url": "http://127.0.0.1:4183/webapp/launch#ticket=" + credential]
+                }
+            },
+            request: { request in
+                switch (request.httpMethod, request.url?.path) {
+                case ("POST", "/webapp/window-session"):
+                    return (200, ["token": credential])
+                case ("GET", "/api/gateway-connections"):
+                    return (
+                        200,
+                        [
+                            "connections": [
+                                [
+                                    "id": "agent-id", "kind": "ssh", "label": settings.name.lowercased(),
+                                    "host": sameDestination ? "host.invalid" : "other.invalid", "user": "fixture",
+                                    "port": 2222, "remoteHermesPath": "/opt/hermes/bin/hermes",
+                                ]
+                            ]
+                        ]
+                    )
+                default:
+                    Issue.record("Registration must preserve the existing Agent gateway.")
+                    return (500, [:])
+                }
+            })
+        if sameDestination {
+            try await registry.register(settings)
+        } else {
+            do {
+                try await registry.register(settings)
+                Issue.record("Expected the SSH destination conflict.")
+            } catch {
+                #expect(error.localizedDescription.contains("different SSH destination in Hermes Agent"))
+            }
+            do {
+                _ = try await registry.sshRelay(for: settings)
+                Issue.record("Expected the same SSH destination conflict on reconnect.")
+            } catch {
+                #expect(error.localizedDescription.contains("different SSH destination in Hermes Agent"))
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func sshRelayUsesTheAgentsRegisteredTransport(registered: Bool) async throws {
+        let origin = "http://127.0.0.1:4183"
+        let credential = String(repeating: "a", count: 43)
+        let ticket = String(repeating: "b", count: 43)
+        var paths: [String] = []
+        let registry = HermesGatewayRegistry(
+            control: { verb in
+                switch verb {
+                case .status: ["state": "serving", "url": origin]
+                case .launch: ["url": origin + "/webapp/launch#ticket=" + ticket]
+                }
+            },
+            request: { request in
+                let url = try #require(request.url)
+                #expect(url.host == "127.0.0.1")
+                #expect(url.port == 4183)
+                paths.append(url.path)
+                switch url.path {
+                case "/webapp/window-session":
+                    return (200, ["token": credential])
+                case "/api/gateway-connections":
+                    let rows: [[String: Any]] =
+                        registered
+                        ? [
+                            [
+                                "id": "agent-id", "kind": "ssh", "label": "Renamed", "host": "host.invalid",
+                                "port": 2222, "user": "fixture",
+                            ]
+                        ] : []
+                    return (200, ["connections": rows])
+                case "/api/gateway-connections/agent-id/ssh", "/api/webapp/socket-ticket":
+                    #expect(request.httpMethod == "POST")
+                    #expect(request.value(forHTTPHeaderField: "Origin") == origin)
+                    #expect(request.value(forHTTPHeaderField: "X-Hermes-Session-Token") == credential)
+                    if url.path.hasSuffix("/ssh") {
+                        return (200, ["ok": true, "connected": true, "baseUrl": "http://127.0.0.1:12345"])
+                    }
+                    #expect(url.query == "socket=relay")
+                    return (200, ["ticket": ticket])
+                default:
+                    Issue.record("Unexpected Agent request.")
+                    return (500, [:])
+                }
+            })
+        if !registered {
+            await #expect(throws: GatewayConnectionError.self) { try await registry.sshRelay(for: settings) }
+            #expect(paths == ["/webapp/window-session", "/api/gateway-connections"])
+            return
+        }
+        let relay = try await registry.sshRelay(for: settings)
+        #expect(relay.base.absoluteString == origin + "/api/relay/agent-id")
+        let socket = try await relay.socketRequest()
+        #expect(socket.url?.scheme == "ws")
+        #expect(socket.url?.port == 4183)
+        #expect(socket.url?.path == "/api/relay/agent-id/api/ws")
+        #expect(socket.url?.query == "relay_ticket=" + ticket)
+        #expect(socket.value(forHTTPHeaderField: "Origin") == origin)
+        #expect(socket.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(
+            paths == [
+                "/webapp/window-session", "/api/gateway-connections", "/api/gateway-connections/agent-id/ssh",
+                "/api/webapp/socket-ticket",
+            ])
+    }
+
     @Test func rejectsLaunchCredentialForDifferentOrigin() async {
         let registry = HermesGatewayRegistry(
             control: { verb in

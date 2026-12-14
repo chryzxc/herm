@@ -810,11 +810,15 @@ struct GatewayWorkspaceTests {
         linux.model.isHermesConnected = false
         offlineClient.sessionReadsFail = true
         #expect(linux.reachability == .unavailable)
-        linux.reconnect()
-        linux.reconnect()
-        #expect(linux.reachability == .reconnecting)
-        #expect(linux.sessions == saved)
-        try await waitUntil { linux.reachability == .unavailable }
+        do {
+            linux.model.sessionTranscriptCache.beginForegroundRead()
+            defer { linux.model.sessionTranscriptCache.endForegroundRead() }
+            linux.reconnect()
+            linux.reconnect()
+            #expect(linux.reachability == .reconnecting)
+            #expect(linux.sessions == saved)
+            try await waitUntil { linux.reachability == .unavailable }
+        }
         offlineClient.sessionReadsFail = false
         linux.reconnect()
         try await waitUntil { linux.reachability == .connected }

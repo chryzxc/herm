@@ -58,7 +58,7 @@ final class HermesGateway: NSObject {
     private let connectionSettings: GatewayConnectionSettings
     private let connectionSettingsError: String?
     private var baseURL: URL?
-    private var sshBridge: (any GatewaySSHConnecting)?
+    private var sshRelay: HermesGatewayRegistry.Relay?
     private var backend: Process?
     private var urlSession: URLSession?
     private var socket: URLSessionWebSocketTask? {
@@ -169,9 +169,9 @@ final class HermesGateway: NSObject {
                 guard self.socket == nil else { return }
                 try await self.establishConnection()
             }
-            if isLocal && lifecycle != nativeLifecycle { throw GatewayError.disconnected }
+            guard lifecycle == nativeLifecycle else { throw GatewayError.disconnected }
         } catch {
-            if !(error is CancellationError), !isLocal || lifecycle == nativeLifecycle {
+            if !(error is CancellationError), lifecycle == nativeLifecycle {
                 lastFailure = HermesDiagnosticsService.safeSummary(error.localizedDescription)
                 onConnectionChange?(false)
                 // A remote gateway that is unreachable at launch (network not up yet,
@@ -203,6 +203,7 @@ final class HermesGateway: NSObject {
     }
 
     private func establishConnection() async throws {
+        let lifecycle = nativeLifecycle
         if let connectionSettingsError { throw GatewayConnectionError.unavailable(connectionSettingsError) }
         try requireNetworkPath()
         var discoveryDiagnostic: String?
@@ -282,7 +283,9 @@ final class HermesGateway: NSObject {
         }
         guard let baseURL else { throw GatewayError.backendUnavailable }
         let request: URLRequest
-        if usesBrowserSignIn {
+        if let sshRelay {
+            request = try await sshRelay.socketRequest()
+        } else if usesBrowserSignIn {
             let (status, json) = try await GatewayHTTP.request(
                 GatewayConnectionSettings.endpoint(baseURL, "/api/auth/ws-ticket"), method: "POST", signIn: true,
                 authBase: baseURL)
@@ -293,7 +296,7 @@ final class HermesGateway: NSObject {
             request = try Self.webSocketRequest(baseURL: baseURL, credential: token)
         }
         try Task.checkCancellation()
-        guard !hasShutDown else { throw GatewayError.disconnected }
+        guard !hasShutDown, lifecycle == nativeLifecycle else { throw GatewayError.disconnected }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         let session = URLSession(configuration: configuration, delegate: GatewaySessionDelegate(), delegateQueue: nil)
@@ -444,6 +447,11 @@ final class HermesGateway: NSObject {
                 payload["multi_select"] = first["multi_select"]
             }
             payload["request_id"] = id
+        case _ where HermesDesktopCardRequest.methods.contains(method):
+            payload["request_id"] = id
+            payload["method"] = method
+            guard !sessionID.isEmpty, HermesDesktopCardRequest.parse(payload) != nil else { return nil }
+            return ("desktop.card.request", ["session_id": sessionID, "payload": payload])
         case _ where ValuePrompt.methods.contains(method):
             payload["request_id"] = id
             payload["method"] = method
@@ -478,6 +486,16 @@ final class HermesGateway: NSObject {
         var request = URLRequest(url: url, timeoutInterval: 15)
         if !ticket { request.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization") }
         return request
+    }
+
+    /// The session authority resolves renderer replies on the WebSocket that received the request.
+    func answerServerRequest(id: String, result: [String: Any]) async throws {
+        guard let socket, hasEstablishedSocket else { throw GatewayError.disconnected }
+        try requireNetworkPath()
+        let frame: [String: Any] = ["jsonrpc": "2.0", "id": id, "result": result]
+        let data = try JSONSerialization.data(withJSONObject: frame)
+        try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+        guard self.socket === socket else { throw GatewayError.disconnected }
     }
 
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
@@ -781,9 +799,7 @@ final class HermesGateway: NSObject {
         }
     }
 
-    func close() { close(stopRemoteBackend: true) }
-
-    private func close(stopRemoteBackend: Bool) {
+    func close() {
         nativeLifecycle = UUID()
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -800,8 +816,10 @@ final class HermesGateway: NSObject {
         backend = nil
         port = nil
         baseURL = nil
-        sshBridge?.close(stopRemoteBackend: stopRemoteBackend)
-        sshBridge = nil
+        if sshRelay != nil {
+            sshRelay = nil
+            token = ""
+        }
         for waiter in backendStartWaiters { waiter.resume(throwing: GatewayError.disconnected) }
         backendStartWaiters.removeAll()
         for continuation in pending.values { continuation.resume(throwing: GatewayError.disconnected) }
@@ -813,9 +831,9 @@ final class HermesGateway: NSObject {
 
     func clearStoredSessionToken() { token = "" }
 
-    func shutdown(stopRemoteBackend: Bool = false) {
+    func shutdown() {
         hasShutDown = true
-        close(stopRemoteBackend: stopRemoteBackend)
+        close()
     }
 
     func fetchHTTP(_ path: String) async throws -> [String: Any] {
@@ -966,20 +984,10 @@ final class HermesGateway: NSObject {
         return socket
     }
 
-    func prepareEndpoint(
-        makeSSHBridge: () -> any GatewaySSHConnecting = { GatewaySSHBridge() },
-        probeSSH: (URL, String) async throws -> Bool = HermesGateway.probeSSHEndpoint
-    ) async throws {
+    private func prepareEndpoint() async throws {
         guard !hasShutDown else { throw GatewayError.disconnected }
         if let connectionSettingsError { throw GatewayConnectionError.unavailable(connectionSettingsError) }
-        if let baseURL {
-            if connectionSettings.mode != .ssh { return }
-            // A saved loopback port is not a live tunnel. Probe it before
-            // reopening the socket so a remote reboot can rebuild SSH.
-            let reusable = sshBridge?.isRunning == true ? (try? await probeSSH(baseURL, token)) == true : false
-            try Task.checkCancellation()
-            if reusable { return }
-        }
+        if baseURL != nil, connectionSettings.mode != .ssh { return }
         switch connectionSettings.mode {
         case .local:
             try await startBackendIfNeeded()
@@ -994,22 +1002,14 @@ final class HermesGateway: NSObject {
             }
             baseURL = url
         case .ssh:
-            try await sshBridge?.closeAndWait()
+            let lifecycle = nativeLifecycle
+            let relay = try await HermesGatewayRegistry().sshRelay(for: connectionSettings)
             try Task.checkCancellation()
-            baseURL = nil
-            let bridge = makeSSHBridge()
-            sshBridge = bridge
-            let endpoint = try await bridge.connect(connectionSettings, reuseToken: token)
-            try Task.checkCancellation()
-            baseURL = endpoint.0
-            token = endpoint.1
+            guard lifecycle == nativeLifecycle else { throw GatewayError.disconnected }
+            sshRelay = relay
+            baseURL = relay.base
+            token = relay.token
         }
-    }
-
-    private static func probeSSHEndpoint(_ url: URL, token: String) async throws -> Bool {
-        let (status, _) = try await GatewayHTTP.request(
-            GatewayConnectionSettings.endpoint(url, "/api/status"), token: token, timeout: 3)
-        return (200..<300).contains(status)
     }
 
     func testConnection() async throws {
@@ -1287,8 +1287,13 @@ final class HermesGateway: NSObject {
         if type == "request.cancel", let payload = params["payload"] as? [String: Any],
             let method = payload["method"] as? String,
             method == "clarify" || method == "approval" || ValuePrompt.methods.contains(method)
+                || HermesDesktopCardRequest.methods.contains(method)
         {
-            type = ValuePrompt.methods.contains(method) ? "prompt.expire" : "\(method).expire"
+            if HermesDesktopCardRequest.methods.contains(method) {
+                type = "desktop.card.expire"
+            } else {
+                type = ValuePrompt.methods.contains(method) ? "prompt.expire" : "\(method).expire"
+            }
             params["payload"] = ["request_id": payload["id"] ?? "", "reason": payload["reason"] ?? ""]
         }
         if type == "agent.terminal.output" {

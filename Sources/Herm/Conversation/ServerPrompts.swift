@@ -29,6 +29,26 @@ struct ClarifyQuestion: Equatable {
         let data = (try? JSONSerialization.data(withJSONObject: selection)) ?? Data("[]".utf8)
         return String(decoding: data, as: UTF8.self)
     }
+
+    nonisolated static func undecoratedAnswer(_ text: String) -> String {
+        let label = "(Recommended)"
+        guard text.lowercased().hasSuffix(label.lowercased()) else { return text }
+        return text.dropLast(label.count).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Completed clarify calls store answers in the tool result.
+    nonisolated static func answeredQuestions(in result: String) -> [(question: String, answer: String)] {
+        guard let responses = DockModel.parseArgsDict(result)?["responses"] as? [[String: Any]] else { return [] }
+        return responses.compactMap { response in
+            guard response["status"] as? String == "answered",
+                let question = response["question"] as? String, !question.isEmpty
+            else { return nil }
+            let value = response["user_response"]
+            let answer = (value as? String) ?? (value as? [String])?.joined(separator: ", ") ?? ""
+            guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return (question, answer)
+        }
+    }
 }
 
 /// A one-string server request (sudo, secret, vault prompts). Hermes waits for

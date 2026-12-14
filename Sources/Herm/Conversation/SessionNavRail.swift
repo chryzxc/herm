@@ -740,6 +740,7 @@ struct GatewayConnectionPopover<Reconnect: View>: View {
                 .dockWell()
             }
         }
+        .dockButtonSize(.inline)
         .foregroundStyle(Color.dockPrimaryText)
         .dockPadding(DockSpacing.inspectorInset)
         .background(Color.dockCanvas)
@@ -842,7 +843,6 @@ private struct GatewayConnectionInfo<Action: View>: View {
                     .textSelection(.enabled)
             }
         }
-        .dockButtonSize(.compact)
         .accessibilityElement(children: .contain)
     }
 }

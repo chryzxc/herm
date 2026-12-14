@@ -837,7 +837,7 @@ extension DockModel {
                 // Server requests are returned separately from the sequenced event history.
                 for request in result["open_requests"] as? [[String: Any]] ?? [] {
                     guard let event = HermesGateway.event(forServerRequest: request),
-                        event.type == "clarify.request" || event.type == "approval.request",
+                        Self.isConversationPromptEvent(event.type),
                         let owner = event.params["session_id"] as? String, owner == sessionID
                     else { continue }
                     self.receiveGatewayEvent(event.type, params: event.params)
@@ -859,7 +859,8 @@ extension DockModel {
     private static func isConversationPromptEvent(_ type: String) -> Bool {
         switch type {
         case "approval.request", "approval.expire", "approval.settled", "clarify.request", "clarification.request",
-            "clarify.expire", "clarification.expire", "clarify.settled", "prompt.request", "prompt.expire":
+            "clarify.expire", "clarification.expire", "clarify.settled", "prompt.request", "prompt.expire",
+            "connection.request", "connection.update", "desktop.card.request", "desktop.card.expire":
             true
         default: false
         }
@@ -880,6 +881,11 @@ extension DockModel {
                 event.params["profile_id"] as? String, event.payload["profile_id"] as? String,
             ].compactMap(Self.normalizedProfileID))
         guard reported.count <= 1 else { return nil }
+        if reported.isEmpty, event.type.hasPrefix("connection.") || event.type.hasPrefix("desktop.card."),
+            sessionProfileIsAmbiguous(owner)
+        {
+            return nil
+        }
         if promptSessionIDs.contains(owner), let profile = reported.first,
             profile != (sessionProfileID ?? profileScopeID ?? "default")
         {
@@ -896,6 +902,11 @@ extension DockModel {
     func restoreOpenConversationPrompts(from resume: [String: Any], for runtimeID: String) {
         guard sessionID == runtimeID else { return }
         let profile = sessionProfileID ?? profileScopeID
+        if let pending = resume["pending_connection"] as? [String: Any] {
+            receiveGatewayEvent(
+                "connection.request",
+                params: ["session_id": runtimeID, "profile": profile ?? "default", "payload": pending])
+        }
         let frames =
             (try? HermesNativePromptRecovery.frames(resume, session: runtimeID, profile: profile))
             ?? (resume["open_requests"] as? [[String: Any]] ?? [])
@@ -1335,7 +1346,10 @@ extension DockModel {
             recentEvents.removeAll()
         }
         if !Self.isHighFrequencyEvent(type) {
-            recordEvent(type, params: params)
+            // Connection cards can carry one-time browser links and credential field defaults.
+            var diagnostic = params
+            if type.hasPrefix("connection.") { diagnostic.removeValue(forKey: "payload") }
+            recordEvent(type, params: diagnostic)
         }
         // A turn that started before this session was attached (app relaunch,
         // reopening a busy session) never delivers its `message.start`. Its
@@ -1530,6 +1544,10 @@ extension DockModel {
             voiceState = .interrupted
             recoverNativeVoiceCaptureIfInterruptedTranscriptIsMissing(generation: interruptionGeneration)
         case "message.start":
+            if eventSessionID == currentSessionID, params["herm_trace_replayed"] as? Bool != true {
+                desktopInteractions.connection = nil
+                desktopInteractions.card = nil
+            }
             observeQueuedSendStart(
                 admissionID: (params["admission_id"] as? String) ?? (payload["admission_id"] as? String))
             // A replayed start cannot resume a turn waiting for the user to answer.
@@ -1784,6 +1802,26 @@ extension DockModel {
                 title: "Herm needs clarification", body: question,
                 identifier: "clarification:\(sessionID ?? "hermes")",
                 replyRequestID: clarification.batch.count > 1 || clarification.multiSelect ? nil : requestID)
+        case "connection.request", "connection.update":
+            guard let eventSessionID, eventSessionID == currentSessionID,
+                type == "connection.update" || !isDiscardingStoppedTurn
+            else { break }
+            if type == "connection.update" {
+                guard let owner = payload["owner"] as? [String: Any],
+                    owner["type"] as? String == "session", owner["session_id"] as? String == eventSessionID
+                else { break }
+            }
+            if let operation = HermesConnectionOperation.parse(
+                payload, sessionID: eventSessionID, previous: desktopInteractions.connection,
+                isUpdate: type == "connection.update")
+            {
+                desktopInteractions.connection = operation
+            }
+        case "desktop.card.request":
+            guard eventSessionID == currentSessionID, !isDiscardingStoppedTurn else { break }
+            if let request = HermesDesktopCardRequest.parse(payload) { desktopInteractions.card = request }
+        case "desktop.card.expire":
+            if payload["request_id"] as? String == desktopInteractions.card?.id { desktopInteractions.card = nil }
         case "prompt.request":
             guard let prompt = ValuePrompt.from(payload: payload) else { break }
             valuePrompt = prompt
@@ -2040,6 +2078,11 @@ extension DockModel {
                 var call = activeToolCalls[index]
                 call.result = result.isEmpty ? nil : Self.truncatedForPersistence(result)
                 call.app = MCPApp.receiptID(tool: call.name, result: result)
+                if eventSessionID == currentSessionID, desktopInteractions.connection?.toolCallID == call.id,
+                    HermesDesktopCardReceipt.from(tool: call.name, result: call.result) != nil
+                {
+                    desktopInteractions.connection = nil
+                }
                 call.isComplete = true
                 call.completedAt =
                     dateValue(params["timestamp"]) ?? dateValue(payload["timestamp"]) ?? Date()
@@ -2611,6 +2654,8 @@ extension DockModel {
             }
         }
         releaseStoppedTurnPrompts()
+        desktopInteractions.connection = nil
+        desktopInteractions.card = nil
         compactingSessionID = nil
         commitStreamingMessage()
         updateInFlightBotActivity(for: sessionID, state: .canceled)

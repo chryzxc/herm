@@ -304,6 +304,15 @@ struct SessionSwitchCacheTests {
         let rpc = SessionSwitchRPC()
         let model = makeModel(rpc)
         defer { model.shutdown() }
+        let savedTurn: [String: Any] = [
+            "session_id": "runtime-a", "session_key": "a",
+            "messages": [
+                ["role": "user", "text": "question a", "row_id": 1],
+                ["role": "tool", "name": "message_agent", "tool_call_id": "call-a"],
+                ["role": "assistant", "text": "answer a", "row_id": 2],
+            ],
+        ]
+        rpc.nextResponse = savedTurn
         model.resumeSession(session("a"))
         try await waitUntil { model.sessionActionsReady && model.sessionStorageID == "a" }
         model.resumeSession(session("b"))
@@ -313,22 +322,32 @@ struct SessionSwitchCacheTests {
             BotActivityRecord(
                 originSessionID: "a", botID: "zephyr", botName: "Zephyr", summary: "Bot response",
                 state: .completed, createdAt: .distantFuture, updatedAt: .distantFuture, result: "Report"))
+        model.insertBotActivity(
+            BotActivityRecord(
+                id: "bot-dispatch:call-a", originSessionID: "a", botID: "zephyr", botName: "Zephyr",
+                summary: "Check status", state: .completed, createdAt: .distantPast,
+                updatedAt: .distantFuture, result: "Dispatch result"))
         rpc.holdNextA = true
+        rpc.nextResponse = savedTurn
         model.resumeSession(session("a"))
-        try await waitUntil { rpc.held != nil && model.sessionTranscriptPreview?.messages.last?.text == "Report" }
+        try await waitUntil {
+            rpc.held != nil && model.sessionTranscriptPreview?.messages.contains(where: { $0.text == "Report" }) == true
+        }
         let preview = try #require(model.sessionTranscriptPreview)
         #expect(preview.messages.map(\.text) == ["question a", "answer a", "Report"])
         #expect(model.messages.isEmpty)
         rpc.release()
         try await waitUntil { model.sessionActionsReady && model.sessionStorageID == "a" }
         #expect(model.messages.map(\.id) == preview.messages.map(\.id))
+        #expect(model.messages.first(where: { $0.text == "answer a" })?.activity.map(\.id) == ["call-a"])
+        #expect(model.botDispatches(for: ["call-a"])["call-a"]?.result == "Dispatch result")
     }
 
     @Test func openingPreviewUsesBoundedBotRecordsAndKeepsLateRepliesEligible() throws {
         var records = (0..<1_200).map { index in
             BotActivityRecord(
-                id: "bot-dispatch:\(index)", originSessionID: "fixture", botID: "fixture-worker",
-                botName: "Fixture worker", summary: "Review", state: .completed,
+                originSessionID: "fixture", botID: "fixture-worker",
+                botName: "Fixture worker", summary: "Bot response", state: .completed,
                 createdAt: Date(timeIntervalSince1970: Double(index)),
                 updatedAt: Date(timeIntervalSince1970: Double(index)), result: "Done \(index)")
         }

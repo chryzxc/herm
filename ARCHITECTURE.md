@@ -357,6 +357,9 @@ the workspace. Navigation, inspector previews, and detached windows use the
 same ownership. Chat projections reuse the owning transport. Remote reads and the
 optional host terminal use authenticated gateway endpoints, while Mac-only
 workspace tools stay in the main workspace.
+For SSH gateway traffic, Herm opens a private local Webapp session, resolves the
+registered connection, and uses the Hermes Agent relay for HTTP and JSON-RPC.
+Hermes Agent owns the underlying SSH tunnel and remote credentials.
 Gateway-scoped pages receive the owning DockModel, Control Center and Bot
 roster, including that gateway's preferences for folders and quota ordering.
 Remote Activity and Quota do not fall back to local sources. SSH terminals

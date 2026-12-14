@@ -383,7 +383,7 @@ final class GatewayConnectionStore: ObservableObject {
             if settings.mode == .remote && settings.authentication == .token {
                 try await self.token(for: settings, draft: token)
             } else { nil as String? }
-        if target == .alongside, !connections.contains(where: { $0.id == draft.id }) {
+        if settings.mode == .ssh || (target == .alongside && !connections.contains(where: { $0.id == draft.id })) {
             try await registerNewGateway?(settings, resolvedToken)
         }
         if let resolvedToken { try await writeToken(settings.remoteURL, resolvedToken) }

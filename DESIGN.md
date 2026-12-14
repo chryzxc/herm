@@ -643,7 +643,8 @@ without changing the fixed GitHub selection. These actions never change the cent
 are scoped to session identity and consumed after tab restoration. Clean repositories
 omit the row; unavailable snapshots show an in-card retry note. The transcript's native
 scroll viewport spans the full session panel, with its scrollbar at the outer right
-edge. Message content and the composer reserve the rail's width; the cards stay beside the chat and clear of the scrollbar.
+edge. The conversation and session rail share one canvas. The message content and
+composer reserve the rail's width so the rail cards stay clear of the scrollbar.
 Visibility is presentation state and starts hidden. Other session modes retain
 their existing layout. The rail contains only PR overview links found in the active
 session's loaded messages and tool results, deduplicated by repository and number.
@@ -967,6 +968,9 @@ popover offer Reconnect when a gateway is unavailable. Connecting and reconnecti
 show progress in the same row. Replace an unavailable gateway's rows with this status
 until its first or recovery refresh finishes. In All gateways, keep
 other gateways' rows and counts visible.
+For saved SSH gateways, Settings tests and popover reconnects use the same
+Hermes Agent relay. Reconnect verifies access while a chat is loading. Session
+and project refreshes can wait for the foreground transcript.
 Keep Unread, Needs you, Running and Archived in the existing section order.
 They follow the selected gateway filter. Needs you shows open approvals and questions
 and sessions the gateway reports as waiting for input. A waiting session still belongs
@@ -2479,6 +2483,7 @@ The bottom connection indicator opens a quick-action popover in every connection
 state. Show Herm's backend connection separately from the local default-profile
 messaging gateway. Reuse General's gateway status, refresh, confirmed restart,
 pending, and unavailable states; offer Reconnect when the backend is offline.
+Use inline-sized text actions in this compact popover.
 Show the latest redacted diagnostic under its gateway status. Diagnostic text
 wraps across the popover and can be selected and copied.
 Keep the indicator's dot tied to backend connectivity.
@@ -2717,11 +2722,13 @@ in Herm. A failed registration leaves the editor open without a client-only
 connection. This preserves the current main gateway. Test connection and Save changes
 stay with the editor. Manage gateway holds Enable or Disable, Make main, and
 Remove separately from editing. Saving an inactive connection leaves it inactive.
-The SSH connection test uses a separate backend. Reconnect checks the saved
-backend and shows the failed verification check in the gateway status.
-For a saved SSH connection, Manage gateway offers Register with Hermes Agent.
-This saves the entry in the local Agent's Webapp registry without changing the
-primary gateway or starting, stopping, or replacing either SSH connection.
+The SSH connection test and reconnect both use the saved gateway's Hermes Agent
+relay. Reconnect shows failed verification in the gateway status.
+For a saved SSH connection, the gateway options offer Register with Hermes Agent.
+This saves the entry in the local Agent's Webapp registry. The primary gateway
+selection and the tunnel lifecycle belong to their existing controls.
+When a name points to a different SSH destination in Hermes Agent, registration
+and reconnect show the conflict in the existing diagnostic slot.
 Report the Agent's availability and registration result in the editor status slot.
 The Mac messaging-service panel runs only when a local gateway is enabled.
 Saved additional connections open on every launch, and Chats displays the
@@ -2838,14 +2845,11 @@ opens at the top when the category changes.
   uses PKCE and a loopback callback when advertised, with the gateway's browser
   sign-in for password providers and older runtimes. Cloud uses portal sign-in,
   organization selection, agent discovery, and a separate per-agent session.
-  SSH reuses Desktop's ownership-checked lifecycle for Linux, macOS, and Windows.
-  On quit, stop only the Local backend owned by Herm. Disconnect client
-  transports, including SSH tunnels, without stopping remote backends.
-  Reattach over SSH using the token served by the running Hermes Agent.
-  Match the token fingerprint and confirm the authenticated ownership proof
-  before adopting it. Keep the token in memory, never in Keychain. A failed
-  proof leaves the running backend untouched and shows the connection issue.
-  Test both HTTP and WebSocket access without changing the active backend.
+  SSH uses the local Hermes Agent Webapp's relay for registered Linux and macOS
+  gateways. The Agent manages the SSH tunnel and remote credential. Herm uses
+  an in-memory Webapp session and a one-use relay socket ticket. Test checks
+  HTTP and WebSocket access through that relay. On quit, Herm closes its
+  connections and stops its own Local backend; the Agent controls its tunnel.
   Save applies after restart; Save and restart Herm requires confirmation
   because draft text and the current session view are cleared. Startup remote
   environment overrides are read-only. The launch mode is the single gate
@@ -3413,7 +3417,7 @@ anchors, not the timeline canvas. The footer holds replay play/pause, restart,
 speed (0.5–4×), the coverage slot, and the legend. Unnamed delegates are titled by
 their goal's first line. Bots and temporary subagents get separate Activity lanes. Bots use `SessionBotParticipants` to include explicitly attributed replies and direct Bot calls across the selected requests; All activity shows unique profile identities from all loaded requests. Chat uses the same author lookup. Plain-text mentions do not establish participation. Transcript-only appearances carry unavailable timing; no inferred delegation links or execution intervals are drawn. Direct dispatches retain exact job/profile/session references.
 
-The on-demand Subagents tab places the filterable session roster on the shared workspace pane surface at every width. Worker rows use the shared list selection treatment, with each worker’s stable identity accent confined to its icon. A worker with a matching profile in the session gateway’s Bot roster uses that Bot’s display name and avatar. Overview shows the worker’s reported profile, model route, role, and model when present. Pair status glyphs with labels and a one-line result, activity or assignment preview. Run bars share a clock range across all workers, including filtered rows. Omit bars for missing or invalid intervals. Only connected running workers extend to the current time. At 720pt and above, show a scrolling roster beside the selected worker. Narrow layouts stack up to three rows above details. Overview leads with the result or latest action, followed by the assignment and up to three recent events. Activity search matches event titles, tools, context, inputs, results and outcomes. Activity shows the full event history along a vertical line with tool and file markers. Expand uses `DockExpandedPage` with a sheet fallback.
+The on-demand Subagents tab uses one continuous canvas across skins. Separate roster and details with a single hairline. The tab supplies the title. Place the status filter and clock above workers, and Timeline and Expand beside Overview and Activity. Worker rows use the shared list selection treatment, with each worker’s stable identity accent confined to its icon. A worker with a matching profile in the session gateway’s Bot roster uses that Bot’s display name and avatar. Overview shows the worker’s reported profile, model route, role, and model when present. Pair status glyphs with labels and a one-line result, activity or assignment preview. Run bars share a clock range across all workers, including filtered rows. Omit bars for missing or invalid intervals. Only connected running workers extend to the current time. At 720pt and above, show a scrolling roster beside the selected worker. Narrow layouts stack up to three rows above details. Overview leads with the assignment, followed by the result or latest action and up to three recent events. Align disclosure titles and body text on the same edge. Omit repeated assignment titles and keep worker metadata together. Activity search matches event titles, tools, context, inputs, results and outcomes. Activity shows the full event history along a vertical line with tool and file markers. Expand uses `DockExpandedPage` with a sheet fallback.
 The journal combines the parent trace with worker-owned lifecycle, progress
 and tool events, even when there is no parent Timeline placement. If Hermes
 supplies a linked child session, read its recent stored tools and worker updates for the selected
@@ -4392,6 +4396,8 @@ New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
 
+Hermes connection, MCP setup, and catalog install cards appear at the transcript tail while their operation is open. Restore pending operations from the owning session and accept newer snapshots for the same operation. Browser authorization opens only from a card action. Use the same callout, status capsule, and action footer as approval and clarification cards. Name the app in the title for a single sign-in. Show the proposed action and target under the setup header for MCP and catalog requests. Setup choices use the same outlined rows as clarification choices, and decision buttons stack when the pane is narrow. Keep the command or server host visible for review, place supporting diagnostics under Technical details, and keep labels visible above secure fields as the user types. Saved tool results use a compact read-only summary alongside the turn’s activity. Guided setup uses the same callout treatment, including a skip action when a Hermes Desktop preset or tour needs a different host.
+
 During a window or divider drag, the composer keeps its measured height. When
 the drag ends, it measures the draft at the settled width. Native typing still
 updates height immediately.
@@ -4535,6 +4541,8 @@ profile, prompt ID, and execution generation.
 The clarification question keeps its transcript position above the answer. When
 the same turn streams the same question again, its existing row supplies the text
 while subsequent tool activity and new reply text continue below the answer.
+When a chat reopens, the saved clarification result supplies its question and
+answer rows in order. A question already present in the transcript keeps its row.
 
 The composer background-process tray uses a shared disclosure with a terminal icon,
 separate running count or neutral Finished label, and the last running process's
@@ -4856,6 +4864,7 @@ do not rebuild completed activity. Centered bot dispatch rows keep 8pt of outer
 vertical padding in both collapsed and expanded states, separating their pills
 from adjacent activity data. Live bot steps stay in the bottom activity area;
 the centered dispatch row shows only its pill until a completed reply is expanded.
+Reopening a session keeps the dispatch reply accessible from its pill.
 
 While the reader manually scrolls, a long live reply keeps its current Markdown
 layout. Incoming chunks continue accumulating in the existing streaming state;

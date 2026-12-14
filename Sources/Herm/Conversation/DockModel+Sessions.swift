@@ -1040,6 +1040,8 @@ extension DockModel {
         showClarification(nil)
         presentedClarificationRequestIDs = []
         turnClarificationRows.removeAll()
+        desktopInteractions.card = nil
+        desktopInteractions.connection = nil
         valuePrompt = nil
         valuePromptError = nil
         isRespondingToValuePrompt = false
@@ -1731,6 +1733,8 @@ extension DockModel {
         showClarification(nil)
         presentedClarificationRequestIDs = []
         turnClarificationRows.removeAll()
+        desktopInteractions.card = nil
+        desktopInteractions.connection = nil
         valuePrompt = nil
         valuePromptError = nil
         isRespondingToValuePrompt = false

@@ -131,9 +131,11 @@ extension DockModel {
                     guard sessionResumeGeneration == responseGeneration,
                         currentSessionIDs.contains(request.sessionID), clarificationRequestID == request.requestID
                     else { return false }
+                    let shownChoice =
+                        clarificationChoices.contains(choice) ? ClarifyQuestion.undecoratedAnswer(choice) : choice
                     showClarification(nil)
                     if !expired {
-                        appendClarificationAnswer(ChatMessage(role: .user, text: choice))
+                        appendClarificationAnswer(ChatMessage(role: .user, text: shownChoice))
                         resumeClarifiedTurn()
                         setInFlightBotActivityWorking(for: request.sessionID)
                     } else {
@@ -278,7 +280,17 @@ extension DockModel {
             draft = ""
             pendingImages = []
         }
-        let submittedAnswer = ChatMessage(role: .user, text: displayText ?? trimmed, images: images.map(\.image))
+        let shownAnswer: String
+        if clarificationMultiSelect, displayText != nil,
+            let choices = (try? JSONSerialization.jsonObject(with: Data(trimmed.utf8))) as? [String]
+        {
+            shownAnswer = choices.map(ClarifyQuestion.undecoratedAnswer).joined(separator: ", ")
+        } else if clarificationChoices.contains(trimmed) {
+            shownAnswer = ClarifyQuestion.undecoratedAnswer(displayText ?? trimmed)
+        } else {
+            shownAnswer = displayText ?? trimmed
+        }
+        let submittedAnswer = ChatMessage(role: .user, text: shownAnswer, images: images.map(\.image))
         appendClarificationAnswer(submittedAnswer)
         let showVoiceFailure = { [self] in
             guard fromVoice else { return }
@@ -467,16 +479,9 @@ extension DockModel {
             defer { if ownsResponse() { isRespondingToValuePrompt = false } }
             guard valuePrompt?.requestID == prompt.requestID else { return }
             do {
-                let result = try await sessionRPCClient.request(
-                    HermesFeatureIDs.ID.clarifyRespond.rawValue,
-                    params: [
-                        "id": prompt.requestID, "result": ["value": value],
-                    ])
+                try await sessionRPCClient.answerServerRequest(id: prompt.requestID, result: ["value": value])
                 guard ownsResponse(), valuePrompt?.requestID == prompt.requestID else { return }
                 valuePrompt = nil
-                if result["status"] as? String == "expired" {
-                    DebugLog.write("model: value prompt expired before the answer arrived")
-                }
             } catch {
                 guard ownsResponse(), valuePrompt?.requestID == prompt.requestID else { return }
                 let diagnostic = Self.safeUserDiagnostic(error.localizedDescription)

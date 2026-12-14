@@ -198,8 +198,11 @@ Activity rows in the side notch and top island have no background fill at rest, 
 
 The top island’s black workspace band keeps its status headline, counts, and provider quota readable with every skin.
 
+Chat also shows Hermes Agent’s connector authorization and directory, MCP setup, and catalog install cards. Pending connection cards return when you reopen the chat. Connection and setup cards use the same callout styling as approval and clarification, with visible decision buttons and expandable technical details. Hermes reports the outcome back to the card, and saved tool results show a read-only summary. Guided setup can collect your name and first-task choice in chat, and points you to Herm’s settings for Desktop-specific appearance and setup steps.
+
 Conversation approvals, clarification choices, and secret/login requests share a compact neutral card with explicit status, labeled inputs, and grouped actions that stack in narrow panes. Reopening a local or remote gateway chat restores its pending approval or clarification and answer choices. Multi-select answers show their selected state; submitting keeps an in-place progress indicator and disables duplicate responses.
 Clarification questions appear once above their answers, even when the running turn repeats the question in its reply stream.
+When you return to a chat, Herm restores submitted clarification answers from the saved conversation.
 
 Chat approvals keep **Deny** and **Allow once** visible in narrow panes and move longer-lasting permissions into the ellipsis menu. The wide footer shows all available choices. Press Return or Enter with the approval card focused, or from an empty composer while **Allow once** is in view.
 
@@ -673,6 +676,7 @@ stacked-cards **Hide session rail** button beside Conversation actions to hide i
 when the conversation column is narrower than 800pt, including when opening or resizing
 the third panel leaves too little space. Widening the column restores the chosen visibility.
 Both density settings reserve the rail's full width so it does not cover chat content.
+The session rail shares the chat canvas, with the transcript scrollbar at the outer edge.
 The card is titled **Session overview** when no repository is selected.
 Its sections summarize pending questions and approvals, the session task plan,
 delegated subagents, workspace checkpoints (with diff and a confirmed restore),
@@ -682,7 +686,7 @@ history without live evidence is shown as status not current. Click a worker or
 **Open work journal** to open the on-demand **Subagents** tab. It does not appear in
 the inspector’s new-tab picker. The journal shows reported progress and tools even
 before the parent Timeline can place them. It also reads recent stored activity from
-the linked child session when available. Filter workers by status and compare their run bars on a shared clock to see which ran together. Workers without reliable timing stay visible without a bar. Select a worker for its latest action or result, assignment and recent events in Overview. Search Activity for a tool, file or result across the available history. Wider windows show the roster and details side by side.
+the linked child session when available. Filter workers by status and compare their run bars on a shared clock to see which ran together. Workers without reliable timing stay visible without a bar. Select a worker to see its assignment, latest action or result and recent events in Overview. Use **View all** to open the full activity list. Search Activity for a tool, file or result across the available history. Wider windows show the roster and details side by side.
 Profile-routed workers use their matching Bot’s name and avatar when available.
 Other workers show their reported name, role, or model route with a worker icon.
 File actions show the same file-type icons as chat.
@@ -1380,6 +1384,7 @@ When multiple gateways are registered, bot rail hover cards identify the owning 
 - Choosing a bot in the navigation header limits conversations, projects, and new chats to that bot.
 
 Centered bot dispatch pills have vertical spacing above and below to separate them from conversation activity rows. Live bot steps appear only in the bottom activity area.
+Click a **Messaged** pill to read its reply, including after reopening the conversation.
 
 Bot availability follows the Hermes roster API and honors an explicit `hermes-bots` disabled status from `plugins.manage`. Missing bot APIs fall back to the ordinary chat activity indicator. Custom avatars remain uploaded images and are never replaced by Populate avatars. Hermes Desktop currently stores its own Bots toggle in local storage; that desktop-only preference is not exposed to Herm by the gateway.
 
@@ -1565,9 +1570,9 @@ Agent updates share one service across the panel and window. Installation progre
 
 **Settings → Gateway → Messaging gateway** shows whether the default-profile messaging gateway is running. Status refreshes every 15 seconds while visible, with a manual refresh button. **Restart gateway** runs Hermes' restart command after confirmation and checks status again. This requires a Hermes launchd service; manually launched gateways remain managed in Terminal. Restarting may briefly interrupt messaging channels and scheduled work.
 
-Click the connection indicator at the bottom of the navigation rail for these same gateway controls. Its popover leads with the Hermes Agent backend: whether Herm is connected, which backend it uses (local port or the saved remote, SSH, or cloud connection name), the installed Hermes version for a local backend or the running version for other gateways, and, when offline, the reason from the last failed attempt with **Reconnect**. The popover shows **Reconnect failed** when a manual attempt fails. Gateway diagnostics wrap and can be copied, including any Hermes CLI startup diagnostic available from that attempt. The local default-profile messaging gateway is shown below it as a separate service.
+Click the connection indicator at the bottom of the navigation rail for these same gateway controls. Its popover leads with the Hermes Agent backend: whether Herm is connected, which backend it uses (local port or the saved remote, SSH, or cloud connection name), the installed Hermes version for a local backend or the running version for other gateways, and, when offline, the reason from the last failed attempt with a compact **Reconnect** action. The popover shows **Reconnect failed** when a manual attempt fails. Gateway diagnostics wrap and can be copied, including any Hermes CLI startup diagnostic available from that attempt. The local default-profile messaging gateway is shown below it as a separate service.
 
-**Settings → Gateway** offers Local, Remote URL/token or sign-in, SSH, and Hermes Cloud connections. Remote URLs support path prefixes and require HTTPS, except for localhost, 127.0.0.1, and [::1]. Scheme-less remote addresses default to HTTPS; loopback addresses default to HTTP. Use SSH for remote gateways without HTTPS. Native OAuth uses your browser with PKCE when supported, and password or legacy sign-in uses the gateway's page. Cloud sign-in discovers your organizations and agents. SSH launches and tunnels an owned Hermes backend on Linux, macOS, or Windows; it requires working key-based SSH, a current remote Hermes install, and Node.js 20+ on this Mac (Hermes' bundled Node is detected automatically). **Test connection** checks HTTP and WebSocket access. Save for the next restart, or confirm **Save and restart Herm**. Remote, SSH, and Cloud connections keep retrying (backing off to every 30 seconds) when the gateway is unreachable, and signing in to the active gateway reconnects without a restart. Saved connections can be selected, renamed, or removed. Manually entered Remote URL tokens and native OAuth credentials stay in Keychain; browser sessions use Herm's separate WebKit store. `HERMES_DESKTOP_REMOTE_URL` and `HERMES_DESKTOP_REMOTE_TOKEN` override saved settings at launch.
+**Settings → Gateway** offers Local, Remote URL/token or sign-in, SSH, and Hermes Cloud connections. Remote URLs support path prefixes and require HTTPS, except for localhost, 127.0.0.1, and [::1]. Scheme-less remote addresses default to HTTPS; loopback addresses default to HTTP. Use SSH for remote gateways without HTTPS. Native OAuth uses your browser with PKCE when supported, and password or legacy sign-in uses the gateway's page. Cloud sign-in discovers your organizations and agents. SSH gateway connections require the local Hermes Agent Webapp, working key-based SSH, and a current Hermes installation on the Linux or macOS host. Save the SSH connection with Hermes Agent before testing it. **Test connection** checks HTTP and WebSocket access through the same Hermes Agent relay used by the popover. Save for the next restart, or confirm **Save and restart Herm**. Remote, SSH, and Cloud connections keep retrying (backing off to every 30 seconds) when the gateway is unreachable, and signing in to the active gateway reconnects without a restart. Saved connections can be selected, renamed, or removed. Manually entered Remote URL tokens and native OAuth credentials stay in Keychain; browser sessions use Herm's separate WebKit store. `HERMES_DESKTOP_REMOTE_URL` and `HERMES_DESKTOP_REMOTE_TOKEN` override saved settings at launch.
 
 The notch, workspace status bar, and Dock icon include working sessions and pending requests from connected gateways. A disconnected gateway does not hide work on other connections. A compact, padded gateway pill identifies the source of work in the notch and Activity previews when multiple gateways are enabled. The Bots rail icon shows working, needs-attention, and unread badges across gateways. Task rows and notification actions keep their gateway and profile, so opening a result, replying, or answering a request goes back to the original gateway. Quiet mode and notification delivery settings apply across connections. If enabled, Spotlight includes recently loaded sessions from all enabled gateways.
 
@@ -1579,17 +1584,19 @@ Recents, pins, and archives come from profiles the connected gateway can serve. 
 
 To use your Mac and a remote Hermes instance together, open **Settings → Gateway → Add gateway**. Choose **Remote gateway** for a Tailscale HTTPS URL, **Connect via SSH** for key-based SSH to the Tailscale host, or **Hermes Cloud** for a hosted agent. Choose **Save and connect** to keep the main gateway connected. Herm restores enabled gateways at launch and retries each independently after a disconnect.
 
-Click the connection icon in the sidebar rail to see each enabled gateway’s status, connection type, and Hermes version. The popover also shows the local messaging gateway’s process ID when available, offers a status refresh and confirmed restart, and links directly to **Settings → Gateway**. An unavailable gateway shows a recovery view in the chat with its name and a **Reconnect** button. The sidebar shows a compact status row and hides session results for that gateway until it recovers. Reconnect retries only that gateway. Other gateways stay visible, and open tabs and drafts are preserved. The rail popover shows the full diagnostic. After an SSH host reboot, Herm checks the previous tunnel and opens a new one if it no longer works.
+Click the connection icon in the sidebar rail to see each enabled gateway’s status, connection type, and Hermes version. The popover also shows the local messaging gateway’s process ID when available, offers a status refresh and confirmed restart, and links directly to **Settings → Gateway**. An unavailable gateway shows a recovery view in the chat with its name and a **Reconnect** button. The sidebar shows a compact status row and hides session results for that gateway until it recovers. Reconnect retries only that gateway. Other gateways stay visible, and open tabs and drafts are preserved. The rail popover shows the full diagnostic. After an SSH host reboot, reconnect asks Hermes Agent to reopen the tunnel. The connection check can start while a chat is loading.
 
 The connection indicator shows when macOS has no network path or is in Low Data
 Mode. Local Hermes remains usable. A remote chat keeps its draft and pauses
 queued messages while offline. Use Send when the gateway is available again.
 
-Quitting Herm stops only the local backend it launched. Remote, SSH, and Cloud gateways stay running, so work on them can continue. Herm closes its local SSH tunnel and reconnects when reopened.
+Quitting Herm stops only the local backend it launched. Remote, SSH, and Cloud gateways stay running, so work on them can continue. Herm closes its relay socket and reconnects when reopened.
 
-SSH reconnects reuse a matching session token from memory or fetch it from the running Hermes Agent over the SSH tunnel. Herm verifies ownership before reattaching. If verification fails, Herm reports the failed check and leaves the backend running. The Timeline tab shows activity from the open chat’s gateway, including remote gateways.
+Hermes Agent owns the SSH tunnel and remote session authentication. Herm uses a private local Webapp session for HTTP and a fresh relay ticket for each WebSocket. When the Agent cannot connect, Herm shows its diagnostic. The Timeline tab shows activity from the open chat’s gateway, including remote gateways.
 
-**Add gateway → Save and connect** registers new gateways with the local Hermes Agent before Herm saves or connects them. This requires the local Agent’s private Webapp. If Agent registration fails, no client-only entry is created. For an existing SSH gateway, use **Manage gateway → Register with Hermes Agent**. Registration does not start an Agent relay or register a bot peer.
+**Add gateway → Save and connect** registers new gateways with the local Hermes Agent before Herm saves or connects them. This requires the local Agent’s private Webapp. If Agent registration fails, no client-only entry is created. For an existing SSH gateway, use **Manage gateway → Register with Hermes Agent**. Registration saves the connection with Hermes Agent. Testing it or reconnecting opens its relay.
+
+When Hermes Agent already has the same SSH destination, Herm uses that entry and its Agent-managed SSH options. If the name is in use for a different SSH destination, edit the existing entry in the Agent Webapp to match the intended host, user, port and profile.
 
 If your current main gateway is already remote, choose **Use Local and keep this gateway** on its settings. After one restart, Herm opens with Local and the saved remote connection together. You do not need to enter the remote settings again or switch the main mode to open remote chats.
 
@@ -1630,8 +1637,6 @@ Herm adapts to the saved Gateway mode at launch, so choosing Remote, SSH, or Clo
 | Terminals | This Mac | SSH: a shell on the remote host over `ssh`, opened in the project folder (or the remote home). Remote URL and Cloud: this Mac |
 | `@` file mentions | Backend (`complete.path`) | Backend (`complete.path`), so they list the remote host's files |
 | Projects, Source Control, local previews | This Mac | This Mac only; remote project paths show as unavailable |
-
-The SSH helper is bundled from Hermes Desktop's MIT-licensed, Electron-free lifecycle. To update it from an installed Hermes checkout, run `node Scripts/build-hermes-ssh-bridge.mjs /path/to/hermes-agent` with that checkout's existing build dependencies installed. Herm ships the generated helper and its license in its SwiftPM resource bundle.
 
 Artifact browsing reuses its filtered index and revision groups, and local image
 thumbnails decode at bounded sizes. Completed turns refresh only their session's

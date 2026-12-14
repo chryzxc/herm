@@ -225,13 +225,10 @@ final class GatewayConnectionModel: ObservableObject {
                 ? (store.environmentOverride
                     ? store.launchToken : try await store.token(for: settings, draft: tokenDraft))
                 : nil
-            var probeSettings = settings
-            // A test owns a separate SSH backend, so it cannot stop the active one.
-            if probeSettings.mode == .ssh { probeSettings.id = UUID().uuidString }
-            let gateway = HermesGateway(connectionSettings: probeSettings, sessionToken: token)
+            let gateway = HermesGateway(connectionSettings: settings, sessionToken: token)
             defer { gateway.close() }
             try await gateway.testConnection()
-            if settings.mode == .ssh { return "The SSH test backend passed HTTP and WebSocket checks." }
+            if settings.mode == .ssh { return "The Hermes Agent relay passed HTTP and WebSocket checks." }
             return "Gateway HTTP and WebSocket connections succeeded."
         }
     }
@@ -268,7 +265,9 @@ final class GatewayConnectionModel: ObservableObject {
     }
 
     func registerSavedSSHGateway() async {
-        guard let saved = store.connections.first(where: { $0.id == draft.id }), saved.mode == .ssh else { return }
+        let savedConnections = store.connections + [store.selected, store.launchSettings]
+        let saved = draft
+        guard saved.mode == .ssh, savedConnections.contains(saved) else { return }
         await run {
             try await HermesGatewayRegistry().register(saved)
             return "Registered with Hermes Agent. Herm’s connection was not changed."

@@ -465,6 +465,7 @@
     "config.get",
     "config.set",
     "config.show",
+    "connection.respond",
     "connectors.accounts",
     "connectors.accounts.remove",
     "connectors.accounts.rename",

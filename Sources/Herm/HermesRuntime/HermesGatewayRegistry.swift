@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// Registers metadata with the local Hermes Agent, not with Herm's private chat backend.
+/// Accesses the saved gateway registry and relay on the local Hermes Agent.
 @MainActor
 struct HermesGatewayRegistry {
     enum ControlVerb: String {
@@ -16,6 +16,41 @@ struct HermesGatewayRegistry {
     private static let session = URLSession(
         configuration: .ephemeral, delegate: GatewaySessionDelegate(), delegateQueue: nil)
 
+    @MainActor
+    struct Relay {
+        let base: URL
+        let token: String
+        private let origin: URL
+        private let request: HTTP
+
+        init(base: URL, token: String, origin: URL, request: @escaping HTTP) {
+            self.base = base
+            self.token = token
+            self.origin = origin
+            self.request = request
+        }
+
+        func socketRequest() async throws -> URLRequest {
+            let ticketURL = origin.appendingPathComponent("api/webapp/socket-ticket")
+                .appending(queryItems: [URLQueryItem(name: "socket", value: "relay")])
+            var mint = URLRequest(url: ticketURL, timeoutInterval: 10)
+            mint.httpMethod = "POST"
+            mint.setValue(token, forHTTPHeaderField: "X-Hermes-Session-Token")
+            mint.setValue(origin.absoluteString, forHTTPHeaderField: "Origin")
+            let (status, answer) = try await request(mint)
+            guard status == 200, let ticket = answer["ticket"] as? String, HermesGatewayRegistry.isCredential(ticket),
+                var parts = URLComponents(
+                    url: try GatewayConnectionSettings.endpoint(base, "/api/ws"), resolvingAgainstBaseURL: false)
+            else { throw HermesGatewayRegistry.unavailable("Hermes Agent could not open a gateway relay socket.") }
+            parts.scheme = "ws"
+            parts.queryItems = [URLQueryItem(name: "relay_ticket", value: ticket)]
+            guard let url = parts.url else { throw HermesGateway.GatewayError.malformedResponse }
+            var socket = URLRequest(url: url, timeoutInterval: 15)
+            socket.setValue(origin.absoluteString, forHTTPHeaderField: "Origin")
+            return socket
+        }
+    }
+
     init(control: @escaping Control = Self.query, request: @escaping HTTP = Self.send) {
         self.control = control
         self.request = request
@@ -24,12 +59,62 @@ struct HermesGatewayRegistry {
     func register(_ settings: GatewayConnectionSettings, sessionToken: String? = nil) async throws {
         let settings = try settings.validated()
         let payload = try Self.payload(settings, sessionToken: sessionToken)
+        let (base, token) = try await authorize()
+        let (read, rows) = try await registry(base: base, token: token)
+        if settings.mode == .ssh {
+            if rows.contains(where: { Self.matchesSSHTarget($0, settings: settings) }) { return }
+            if let conflict = Self.sshNameConflict(rows, settings: settings) { throw conflict }
+        }
+        if rows.contains(where: { Self.matches($0, settings: settings) }) { return }
+
+        // Registration doesn't change the Agent's primary or start a tunnel.
+        var save = read
+        save.httpMethod = "POST"
+        save.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        save.setValue(base.absoluteString, forHTTPHeaderField: "Origin")
+        save.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let (saveStatus, receipt) = try await request(save)
+        guard saveStatus == 200, receipt["ok"] as? Bool == true,
+            let connection = receipt["connection"] as? [String: Any], Self.matches(connection, settings: settings)
+        else {
+            throw Self.unavailable(
+                Self.diagnostic(receipt)
+                    ?? "Hermes Agent did not confirm the gateway registration (HTTP \(saveStatus)).")
+        }
+    }
+
+    func sshRelay(for settings: GatewayConnectionSettings) async throws -> Relay {
+        let settings = try settings.validated()
+        let (origin, token) = try await authorize()
+        let (_, rows) = try await registry(base: origin, token: token)
+        let matches = rows.filter { Self.matchesSSHTarget($0, settings: settings) }
+        if matches.isEmpty, let conflict = Self.sshNameConflict(rows, settings: settings) { throw conflict }
+        guard settings.mode == .ssh, matches.count == 1, let id = matches.first?["id"] as? String,
+            id.range(of: #"^[a-zA-Z0-9_-]{1,128}$"#, options: .regularExpression) != nil, id != "local"
+        else { throw Self.unavailable("Save or register this SSH connection with Hermes Agent before connecting.") }
+        let ssh = origin.appendingPathComponent("api/gateway-connections").appendingPathComponent(id)
+            .appendingPathComponent("ssh")
+        var connect = URLRequest(url: ssh, timeoutInterval: 180)
+        connect.httpMethod = "POST"
+        connect.setValue(token, forHTTPHeaderField: "X-Hermes-Session-Token")
+        connect.setValue(origin.absoluteString, forHTTPHeaderField: "Origin")
+        let (status, result) = try await request(connect)
+        guard status == 200, result["ok"] as? Bool == true, result["connected"] as? Bool == true else {
+            throw Self.unavailable(
+                Self.diagnostic(result)
+                    ?? "Hermes Agent could not connect to the saved SSH gateway (HTTP \(status)).")
+        }
+        let base = origin.appendingPathComponent("api/relay").appendingPathComponent(id)
+        return Relay(base: base, token: token, origin: origin, request: request)
+    }
+
+    private func authorize() async throws -> (URL, String) {
         let status = try await control(.status)
         guard status["state"] as? String == "serving",
             let base = Self.loopbackOrigin(status["url"] as? String)
         else {
             throw Self.unavailable(
-                "The local Hermes Agent Webapp is off or unavailable. Start it to register this gateway.")
+                "The local Hermes Agent Webapp is off or unavailable. Start it to use saved gateways.")
         }
 
         let handoff = try await control(.launch)
@@ -52,6 +137,10 @@ struct HermesGatewayRegistry {
         guard redeemStatus == 200, let token = access["token"] as? String, Self.isCredential(token) else {
             throw Self.unavailable("Hermes Agent did not authorize the registry request.")
         }
+        return (base, token)
+    }
+
+    private func registry(base: URL, token: String) async throws -> (URLRequest, [[String: Any]]) {
         let registry = base.appendingPathComponent("api/gateway-connections")
         var read = URLRequest(url: registry, timeoutInterval: 10)
         read.setValue(token, forHTTPHeaderField: "X-Hermes-Session-Token")
@@ -59,21 +148,7 @@ struct HermesGatewayRegistry {
         guard readStatus == 200, let rows = existing["connections"] as? [[String: Any]] else {
             throw Self.unavailable("The local Hermes Agent did not provide its saved gateway registry.")
         }
-        if rows.contains(where: { Self.matches($0, settings: settings) }) { return }
-
-        // Don't set a primary, start a tunnel, or modify an existing registry entry.
-        var save = read
-        save.httpMethod = "POST"
-        save.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        save.setValue(base.absoluteString, forHTTPHeaderField: "Origin")
-        save.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        let (saveStatus, receipt) = try await request(save)
-        guard saveStatus == 200, receipt["ok"] as? Bool == true,
-            let connection = receipt["connection"] as? [String: Any], Self.matches(connection, settings: settings)
-        else {
-            throw Self.unavailable(
-                "Hermes Agent did not confirm the registration. Check its registry for a conflicting entry.")
-        }
+        return (read, rows)
     }
 
     private static func payload(_ settings: GatewayConnectionSettings, sessionToken: String?) throws -> [String: Any] {
@@ -92,8 +167,8 @@ struct HermesGatewayRegistry {
             payload["host"] = target.host
             payload["user"] = target.user
             payload["port"] = target.port
-            payload["keyPath"] = settings.sshKeyPath
-            payload["remoteHermesPath"] = settings.remoteHermesPath
+            payload["keyPath"] = settings.sshKeyPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            payload["remoteHermesPath"] = settings.remoteHermesPath.trimmingCharacters(in: .whitespacesAndNewlines)
             payload["remoteProfile"] = profile
         case .remote, .cloud:
             payload["url"] = registryURL(settings.remoteURL)
@@ -110,21 +185,47 @@ struct HermesGatewayRegistry {
     }
 
     private static func matches(_ row: [String: Any], settings: GatewayConnectionSettings) -> Bool {
-        guard row["kind"] as? String == settings.mode.rawValue, row["label"] as? String == settings.name else {
-            return false
-        }
+        guard row["kind"] as? String == settings.mode.rawValue else { return false }
         if settings.mode != .ssh {
             let tokenAuth = settings.mode == .remote && settings.authentication == .token
-            return row["url"] as? String == registryURL(settings.remoteURL)
+            return row["label"] as? String == settings.name && row["url"] as? String == registryURL(settings.remoteURL)
                 && row["authMode"] as? String == (tokenAuth ? "token" : "oauth")
                 && (!tokenAuth || row["tokenSet"] as? Bool == true)
                 && (settings.mode != .cloud || (row["org"] as? String ?? "") == settings.cloudOrganization)
         }
+        return matchesSSHTarget(row, settings: settings)
+            && (row["keyPath"] as? String ?? "") == settings.sshKeyPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            && (row["remoteHermesPath"] as? String ?? "")
+                == settings.remoteHermesPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func matchesSSHTarget(_ row: [String: Any], settings: GatewayConnectionSettings) -> Bool {
         let target = settings.sshDestination
-        return row["host"] as? String == target.host && (row["user"] as? String ?? "") == target.user
-            && (row["port"] as? Int ?? 22) == target.port && (row["keyPath"] as? String ?? "") == settings.sshKeyPath
+        return row["kind"] as? String == "ssh" && row["host"] as? String == target.host
+            && (row["user"] as? String ?? "") == target.user && (row["port"] as? Int ?? 22) == target.port
             && (row["remoteProfile"] as? String ?? "") == settings.remoteProfile
-            && (row["remoteHermesPath"] as? String ?? "") == settings.remoteHermesPath
+    }
+
+    private static func sshNameConflict(
+        _ rows: [[String: Any]], settings: GatewayConnectionSettings
+    ) -> GatewayConnectionError? {
+        guard settings.mode == .ssh,
+            let row = rows.first(where: {
+                ($0["label"] as? String)?.caseInsensitiveCompare(settings.name) == .orderedSame
+            })
+        else { return nil }
+        if row["kind"] as? String == "ssh" {
+            return unavailable(
+                "A gateway with this name has a different SSH destination in Hermes Agent. "
+                    + "Edit that gateway in the Hermes Agent Webapp to use the same host, user, port and profile.")
+        }
+        return unavailable(
+            "Hermes Agent already uses this name for another gateway. Choose a different connection name.")
+    }
+
+    private static func diagnostic(_ result: [String: Any]) -> String? {
+        let detail = (result["detail"] as? [String: Any])?["message"] as? String ?? result["detail"] as? String
+        return detail.map(HermesDiagnosticsService.safeSummary)
     }
 
     private static func registryURL(_ value: String) -> String {

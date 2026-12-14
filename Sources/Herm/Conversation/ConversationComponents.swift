@@ -1143,17 +1143,32 @@ struct TurnActivityView: View, Equatable {
                         ForEach(segments.filter { !$0.records.isEmpty }) { card($0) }
                     }
                 }
-                // MCP App views stay in the same place whether the activity is expanded or not.
-                ForEach(activity.filter { $0.app != nil }) { call in
-                    if let app = call.app { MCPAppCard(callID: call.id, appID: app) }
-                }
             }
+            toolCards
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .transaction(value: runningSince != nil) { transaction in
             // Commit the finished height without springing the viewport through intermediate sizes.
             transaction.animation = nil
             transaction.disablesAnimations = true
+        }
+    }
+
+    private var toolCards: some View {
+        // Keep tool cards visible whether activity is expanded or collapsed.
+        ForEach(
+            activity.filter {
+                (runningSince == nil && $0.app != nil) || HermesDesktopCardReceipt.tools.contains($0.name)
+            }
+        ) {
+            call in
+            if runningSince == nil, let app = call.app { MCPAppCard(callID: call.id, appID: app) }
+            if call.isComplete, let receipt = HermesDesktopCardReceipt.from(tool: call.name, result: call.result) {
+                DockCallout(tone: .info, icon: .listChecks, title: receipt.title) {
+                    DockExpandableText(
+                        DockModel.safeUserDiagnostic(receipt.lines.joined(separator: "\n")), lineLimit: 3)
+                }
+            }
         }
     }
 

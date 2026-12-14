@@ -52,7 +52,7 @@ struct HermesFeatureContractTests {
             "profiles.set_asset", "profiles.get_asset", "image.generate", "insights.get", "rollback.list",
             "rollback.diff", "rollback.restore", "gateway.capabilities",
             "skills.manage", "plugins.manage", "connectors.list", "connectors.catalog", "connectors.connect",
-            "connectors.operation.status", "connectors.accounts", "connectors.accounts.remove",
+            "connection.respond", "connectors.operation.status", "connectors.accounts", "connectors.accounts.remove",
             "connectors.accounts.rename", "connectors.policy.get", "connectors.policy.set", "mcp.catalog",
             "mcp.servers.list", "mcp.servers.add", "mcp.servers.set_api_key", "mcp.servers.test", "mcp.servers.remove",
             "mcp.servers.oauth.start", "mcp.servers.oauth.poll", "mcp.servers.oauth.cancel", "subagent.list",

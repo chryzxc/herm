@@ -163,21 +163,8 @@ enum BotTranscriptProjection {
                 }
                 continue
             }
-            // A card's outcome already arrives as a Kanban notice.
-            if record.linkedCardID != nil { continue }
-            // Another Bot asked, not the user: no request bubble.
-            if record.id.hasPrefix("bot-dispatch:") {
-                let reply = DockModel.botReply(from: result).reply
-                guard !reply.isEmpty,
-                    !rows.texts.contains(.init(bot: record.botID, text: reply))
-                else { continue }
-                rows.append(
-                    ChatMessage(
-                        id: record.transcriptRowID("reply"), role: .hermes, text: reply,
-                        timestamp: record.updatedAt, botProfileID: record.botID,
-                        botDisplayName: record.botName, isBotHandoffReply: true), from: record)
-                continue
-            }
+            // Card outcomes arrive as Kanban notices. Dispatch replies belong to their activity pills.
+            guard record.linkedCardID == nil, !record.id.hasPrefix("bot-dispatch:") else { continue }
             // "Bot response" marks a bot message nobody asked for (a
             // delivery); show the message without inventing a user bubble.
             if record.summary != "Bot response",

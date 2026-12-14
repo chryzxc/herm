@@ -57,7 +57,7 @@ final class GatewayWorkspaces: ObservableObject {
     func stop() {
         primaryModel = nil
         observation = nil
-        for workspace in workspaces { workspace.stop(stopRemoteBackend: false) }
+        for workspace in workspaces { workspace.stop() }
         workspaces = []
     }
 
@@ -478,7 +478,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
         updateSessionPresentation()
     }
 
-    func stop(stopRemoteBackend: Bool = true) {
+    func stop() {
         stopped = true
         cancelReads()
         isConnected = false
@@ -488,7 +488,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
         let closingTerminals = TerminalWorkspaceStore.shared.closeGateway(id)
         ConversationWindowStore.shared.closeGatewayWindows(gatewayID: id)
         if let eventSubscription { model.eventRouter.unsubscribe(eventSubscription) }
-        model.shutdown(closingTerminals: closingTerminals, stopRemoteBackend: stopRemoteBackend)
+        model.shutdown(closingTerminals: closingTerminals)
     }
 
     private func cancelReads() {
@@ -610,7 +610,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
     }
 
     private func performRefresh(_ work: Refresh, generation: UInt64) async {
-        guard await waitForConversationOpen(generation) else { return }
+        guard acceptsRead(generation) else { return }
         do {
             if work.contains(.authenticate) || !authenticated {
                 // A public status response and socket pong alone do not verify

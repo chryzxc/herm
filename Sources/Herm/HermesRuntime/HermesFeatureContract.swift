@@ -183,6 +183,7 @@ enum HermesFeatureIDs {
         case connectorsList = "connectors.list"
         case connectorsCatalog = "connectors.catalog"
         case connectorsConnect = "connectors.connect"
+        case connectionRespond = "connection.respond"
         case connectorsOperationStatus = "connectors.operation.status"
         case connectorsAccounts = "connectors.accounts"
         case connectorsAccountsRemove = "connectors.accounts.remove"
@@ -245,7 +246,7 @@ enum HermesFeatureIDs {
         "file.attach", "gateway.capabilities",
         "projects.create", "projects.archive", "projects.delete", "projects.set_active", "projects.add_folder",
         "skills.manage", "plugins.manage", "connectors.list", "connectors.catalog", "connectors.connect",
-        "connectors.operation.status", "connectors.accounts", "connectors.accounts.remove",
+        "connection.respond", "connectors.operation.status", "connectors.accounts", "connectors.accounts.remove",
         "connectors.accounts.rename", "connectors.policy.get", "connectors.policy.set", "mcp.catalog",
         "mcp.servers.list", "mcp.servers.add", "mcp.servers.set_api_key", "mcp.servers.test", "mcp.servers.remove",
         "mcp.servers.oauth.start", "mcp.servers.oauth.poll", "mcp.servers.oauth.cancel", "subagent.list",
