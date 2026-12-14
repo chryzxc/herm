@@ -131,7 +131,8 @@ struct FilePreviewPane: View {
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
     @Environment(\.dockHostVisible) private var hostVisible
 
-    private var kind: FilePreviewKind? { FilePreviewKind(url: url) }
+    @State private var detectedImageURL: URL?
+    private var kind: FilePreviewKind? { detectedImageURL == url ? .image : FilePreviewKind(url: url) }
     private var path: String { url.path }
     private var text: String? {
         if case .text(let text, _) = content { return text }
@@ -460,6 +461,12 @@ struct FilePreviewPane: View {
             specMap = nil
             mapSelection = nil
             updatedTitles = []
+        }
+        if url.isFileURL, url.pathExtension.isEmpty {
+            let image = await AttachmentThumbnailLoader.shared.extensionlessImage(at: url)
+            guard !Task.isCancelled else { return }
+            detectedImageURL = image == nil ? nil : url
+            if image != nil { return }
         }
         guard kind != .image else { return }
         let url = url

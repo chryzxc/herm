@@ -231,6 +231,7 @@ struct ChatMediaAttachmentCard: View {
     var grouped = false
     @State private var status: String?
     @State private var changes: RepositoryAttachmentChanges?
+    @State private var detectedImageURL: URL?
     @Environment(\.chatSharesMacFiles) private var sharesMacFiles
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
 
@@ -239,7 +240,17 @@ struct ChatMediaAttachmentCard: View {
     private var isLocal: Bool { url?.isFileURL == true }
     private var exists: Bool { !isLocal || url.map { FileManager.default.fileExists(atPath: $0.path) } == true }
 
-    private var isImage: Bool { ArtifactService.kind(for: path) == .image }
+    private var isImage: Bool {
+        ArtifactService.kind(for: path) == .image || (detectedImageURL != nil && detectedImageURL == url)
+    }
+
+    private func openDelivery() {
+        if let detectedImageURL, detectedImageURL == url, let previewWorkspace {
+            SessionMessageTabs.shared.open(.file(detectedImageURL), in: previewWorkspace)
+        } else {
+            Self.openAttachment(path, workspace: previewWorkspace)
+        }
+    }
 
     static func openAttachment(_ path: String, workspace: String?, tabs: SessionMessageTabs = .shared) {
         if let url = ArtifactOpener.url(path), let workspace, FilePreviewKind(url: url) != nil {
@@ -274,7 +285,15 @@ struct ChatMediaAttachmentCard: View {
         }
         .task(id: path) {
             changes = nil
-            guard !isImage, let url else { return }
+            detectedImageURL = nil
+            guard ArtifactService.kind(for: path) != .image, let url else { return }
+            if url.isFileURL, url.pathExtension.isEmpty,
+                await AttachmentThumbnailLoader.shared.extensionlessImage(at: url) != nil
+            {
+                guard !Task.isCancelled else { return }
+                detectedImageURL = url
+                return
+            }
             let resolved = await RepositoryService.attachmentChanges(url: url)
             guard !Task.isCancelled else { return }
             changes = resolved
@@ -285,7 +304,7 @@ struct ChatMediaAttachmentCard: View {
     private func imagePreview(_ url: URL) -> some View {
         let shape = RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
         if url.isFileURL || url.scheme == "data" {
-            Button(action: { Self.openAttachment(path, workspace: previewWorkspace) }) {
+            Button(action: openDelivery) {
                 AttachmentThumbnailView(url: url)
                     .frame(maxWidth: 420, maxHeight: 420, alignment: .topLeading)
                     .clipShape(shape)
@@ -336,7 +355,7 @@ struct ChatMediaAttachmentCard: View {
                     }
                     .disabled(!exists)
                 }
-                cardButton("Open", icon: nil) { Self.openAttachment(path, workspace: previewWorkspace) }
+                cardButton("Open", icon: nil, action: openDelivery)
                     .disabled(!exists)
                 if let changes {
                     cardButton("Open diff", icon: .gitBranch) {

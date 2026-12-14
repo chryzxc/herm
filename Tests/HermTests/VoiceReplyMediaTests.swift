@@ -1,10 +1,47 @@
+import AppKit
 import Foundation
+import ImageIO
+import SwiftUI
 import Testing
 
 @testable import Herm
 
 @MainActor
 struct VoiceReplyMediaTests {
+    @Test func extensionlessImageRendersInBothChatAndVoice() async throws {
+        _ = NSApplication.shared
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("picture-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let context = try #require(
+            CGContext(
+                data: nil, width: 480, height: 480, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+        let image = try #require(context.makeImage())
+        let destination = try #require(
+            CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        try #require(CGImageDestinationFinalize(destination))
+        let reply = ChatMessage(role: .hermes, text: "MEDIA:\(file.path)")
+        let item = try #require(VoiceReplyMedia.items(in: reply).first)
+        for preview in [
+            AnyView(ChatMediaAttachmentCard(path: file.path).environment(\.chatSharesMacFiles, true)),
+            AnyView(VoiceReplyMediaView(item: item, sharesMacFiles: true)),
+        ] {
+            let host = NSHostingView(rootView: preview.frame(width: 320).fixedSize(horizontal: false, vertical: true))
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 320, height: 420), styleMask: [.borderless],
+                backing: .buffered, defer: false)
+            window.contentView = host
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            for _ in 0..<50 where host.fittingSize.height < 200 {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(host.fittingSize.height >= 200)
+        }
+    }
+
     @Test func showsExplicitImagesAndVideosInOrderAndOnlyOnce() {
         let activity = ActiveToolCall(
             id: "image", name: "image_generate", input: "", context: "", startedAt: .now,

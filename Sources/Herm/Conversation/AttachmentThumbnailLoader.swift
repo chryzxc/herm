@@ -7,6 +7,7 @@ import SwiftUI
 actor AttachmentThumbnailLoader {
     static let shared = AttachmentThumbnailLoader()
     static let maximumPixelSize = 840
+    private static let decodableImageTypes = Set(CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
 
     private final class Entry {
         let image: CGImage
@@ -19,6 +20,19 @@ actor AttachmentThumbnailLoader {
         cache.totalCostLimit = 32 * 1024 * 1024
         return cache
     }()
+
+    /// Some explicit media deliveries have a name but no suffix. Only promote
+    /// regular local files that ImageIO recognizes and can actually decode.
+    func extensionlessImage(at url: URL) -> CGImage? {
+        guard url.isFileURL, url.pathExtension.isEmpty, !url.hasDirectoryPath,
+            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+            attributes[.type] as? FileAttributeType == .typeRegular,
+            let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            let type = CGImageSourceGetType(source),
+            Self.decodableImageTypes.contains(type as String)
+        else { return nil }
+        return image(at: url)
+    }
 
     func image(at url: URL, maximumPixelSize: Int = AttachmentThumbnailLoader.maximumPixelSize) -> CGImage? {
         guard url.isFileURL || url.scheme == "data" else { return nil }

@@ -69,34 +69,61 @@ enum VoiceReplyMedia {
 /// Media is visual content, not a file action. A remote movie only connects when played.
 struct VoiceReplyMediaView: View {
     let item: VoiceReplyMedia.Item
+    let sharesMacFiles: Bool
     @State private var playsRemoteVideo = false
     @State private var localImage: CGImage?
     @State private var imageUnavailable = false
+    @State private var detectedImage: (url: URL, image: CGImage)?
 
     var body: some View {
         Group {
-            switch item.kind {
-            case .image:
-                Color.dockCanvas
-                    .aspectRatio(4 / 3, contentMode: .fit)
-                    .overlay { image.accessibilityLabel(item.label) }
-            case .video: video
-            case .file:
-                HStack(spacing: DockSpacing.tight) {
-                    FileTypeIcon(fileName: item.label)
-                    Text(item.label)
-                        .dockFont(.body, weight: .medium)
-                        .foregroundStyle(Color.dockPrimaryText)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
+            if item.url.isFileURL, !sharesMacFiles {
+                fileLabel
+            } else {
+                switch item.kind {
+                case .image:
+                    Color.dockCanvas
+                        .aspectRatio(4 / 3, contentMode: .fit)
+                        .overlay { image.accessibilityLabel(item.label) }
+                case .video: video
+                case .file: extensionlessPreview
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .dockPadding(10)
-                .dockWell()
             }
         }
         .frame(maxWidth: 420)
         .clipShape(RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous))
+    }
+
+    private var extensionlessPreview: some View {
+        Group {
+            if let detectedImage, detectedImage.url == item.url {
+                Image(decorative: detectedImage.image, scale: 2)
+                    .resizable().scaledToFit()
+                    .frame(maxHeight: 315)
+                    .accessibilityLabel(item.label)
+            } else {
+                fileLabel
+            }
+        }
+        .task(id: item.url) {
+            let image = await AttachmentThumbnailLoader.shared.extensionlessImage(at: item.url)
+            guard !Task.isCancelled else { return }
+            detectedImage = image.map { (item.url, $0) }
+        }
+    }
+
+    private var fileLabel: some View {
+        HStack(spacing: DockSpacing.tight) {
+            FileTypeIcon(fileName: item.label)
+            Text(item.url.lastPathComponent)
+                .dockFont(.body, weight: .medium)
+                .foregroundStyle(Color.dockPrimaryText)
+                .lineLimit(2)
+                .truncationMode(.middle)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dockPadding(10)
+        .dockWell()
     }
 
     @ViewBuilder private var image: some View {

@@ -141,7 +141,7 @@ struct VoiceGenerativeCard: View {
         let media = streaming ? [] : VoiceReplyMedia.items(in: message)
         let content = VStack(alignment: .leading, spacing: DockSpacing.group) {
             ForEach(media) { item in
-                VoiceReplyMediaView(item: item)
+                VoiceReplyMediaView(item: item, sharesMacFiles: model.sharesMacWorkspace)
             }
             if let preview, preview.isVisual {
                 // Layout uses the same parsed visuals as navigation, including on the first final frame.

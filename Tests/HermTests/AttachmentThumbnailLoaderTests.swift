@@ -42,6 +42,25 @@ struct AttachmentThumbnailLoaderTests {
         #expect(await loader.image(at: url) == nil)
     }
 
+    @Test func extensionlessDeliveriesRequireDecodableLocalImages() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("picture")
+        let gif = try #require(Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"))
+        try gif.write(to: file)
+        let loader = AttachmentThumbnailLoader()
+        let image = try #require(await loader.extensionlessImage(at: file))
+        #expect(image.width == 1 && image.height == 1)
+        #expect(await loader.image(at: file) === image)
+        try Data("ordinary document".utf8).write(to: file)
+        #expect(await loader.extensionlessImage(at: file) == nil)
+        #expect(await loader.extensionlessImage(at: directory) == nil)
+        #expect(await loader.extensionlessImage(at: URL(string: "https://example.invalid/picture")!) == nil)
+        try FileManager.default.removeItem(at: file)
+        #expect(await loader.extensionlessImage(at: file) == nil)
+    }
+
     @Test func invalidAndRemoteInputsDoNotDecode() async throws {
         let loader = AttachmentThumbnailLoader()
         #expect(await loader.image(at: URL(string: "https://example.invalid/image.png")!) == nil)
