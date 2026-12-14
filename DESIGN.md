@@ -1015,14 +1015,15 @@ New Git revisions and terminal verification events recheck test evidence without
   Queued Bot work does not count as running.
 - Gateway resources is on by default with the bar and has its own switch. One pill shows the
   highest current CPU, RAM, or storage usage across the connected gateways. Its hover or pinned
-  preview shows that peak in a padded, regular-weight compact status badge in the header
-  and lists each gateway, active first. Each gateway name
-  uses regular-weight metadata type and a primary-ink server glyph in a compact, high-contrast header band.
-  The neutral fill and visible outline distinguish it from the black popover surface.
+  preview names the peak resource and percentage in the header badge. List the active
+  gateway first. Separate gateways with inset hairlines. Pair each semibold gateway name
+  with a server glyph and align its connection badge to the trailing edge.
   A compact status pill uses success ink for Connected, warning ink for Not current or
-  Stats unavailable, and destructive ink for Disconnected. Resource labels and capacity sit on the left, with compact meters
-  and percentages aligned on the right. RAM and storage show used and total capacity for RAM and the volume that
-  holds Hermes data. Shared warning ink marks 80% and above, destructive
+  Stats unavailable, and destructive ink for Disconnected.
+  Show CPU, RAM, and storage in that order. Each row pairs a resource glyph and label
+  with a trailing percentage above a full-width meter. Show used / total capacity beside
+  RAM and storage labels. Storage measures the volume that holds Hermes data.
+  Shared warning ink marks 80% and above, destructive
   ink marks 95% and above. Compact, tinted badges distinguish High, Near limit, and At limit. The pill
   folds before other context when space is tight. Missing data never reads as zero or falls
   back to the Mac, and last readings are labeled not current after a failed refresh or disconnect.
@@ -1763,16 +1764,16 @@ with a result the user has not opened. The list has no cap; the body scrolls.
   (6% idle, 10% live), scaling up to 8% with your voice. No ring or gradient. When the
   bot roster isn't ready (`orbHermFaceID` is nil) the orb is a sphere of the same light
   instead; tapping either is the orb action. Interrupting before submission discards the
-  unsent request and returns to listening. Use one sentence-case status beside the orb.
-  The 18pt status becomes 13pt when a caption takes priority. Show up to four
-  helper faces beside the status. Listening needs no invitation underneath.
+  unsent request and returns to listening. Center the status and signal between equal side columns.
+  Use 18pt for short standalone states and 13pt for longer labels or when
+  a caption takes priority. Show up to four helper faces below the status. Listening needs no invitation underneath.
   A 16pt signal below the status responds to microphone level while listening,
   sweeps while processing and ripples while speaking. Hide it when muted,
   paused, starting capture, folded or reporting a failure. Reduce Motion
-  and motion-free skins keep the signal static. Group the microphone and
-  minimize controls together and give End voice a separate handset button.
-  Set live words, requests and replies in an 18pt medium caption across the
-  width below the header, up to three lines. When the stage is
+  and motion-free skins keep the signal static. Mute, minimize and end use 16pt
+  glyphs in matching 32pt circular controls separated by 4pt. The handset
+  uses the destructive color. Center live words, requests and replies across
+  the full width below the header in 18pt medium type, up to three lines. When the stage is
   embedded in the notch, Minimize voice collapses it to the quick-preview rail.
   Approvals and open-ended clarifications use the existing status and caption. Caption-only
   prompts fit within the 160pt compact header at the side notch's default width and scale.
@@ -5002,7 +5003,10 @@ recorder transcripts cannot reopen capture. The workspace and notch share one ca
 Ending voice discards a request still gathering context. A screenshot file reference
 belongs only to the request that asked for it, never the session's next turn.
 Voice and chat image attachments use the same bounded bitmap loader as gallery
-images. Unknown remote hosts require Load image before a preview connects.
+images. For extensionless local deliveries, check the regular file type and
+decode a bounded thumbnail off the UI actor. Show the image only after a
+successful decode. Other files retain their filename row. Unknown remote
+hosts require Load image before a preview connects.
 A conversation turn leaves about two seconds for a pause before closing the recognizer,
 even when smart turn detection suggests the speaker is done. A trailing thought gets longer.
 A failed request pauses voice
