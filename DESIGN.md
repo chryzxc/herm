@@ -3110,6 +3110,29 @@ The active tab is revealed on selection, workspace change, reorder, and resize;
 if even the icons cannot all fit, horizontal scrolling remains available. The
 content below the title row does not move.
 
+**Design** is an on-demand native tab for a local chat. Open it from the picker or
+on the first successful live design change in a turn. Replay and background chats
+must not steal focus. The inspector and its expanded page share selection, camera
+and text draft. Use the window's expanded page stack, with a sheet in narrow layouts.
+Keep controls in the toolbar and put the selected layer's actions below the canvas.
+Fit follows the full composition until the user pans or zooms. Artwork colors and
+type sizes come from the artwork. Chrome and selection use Herm roles.
+
+Keep Add, Undo, Redo and Fit visible at inspector width. Place export, refresh
+and layer deletion in the overflow menu. Add targets the selected board or the
+only board. Show only applicable fields in the properties popover. Preview
+properties on the canvas until Apply or Cancel. A newer revision invalidates
+the preview and disables Apply. Canvas undo and redo (⌘Z and ⇧⌘Z) apply only
+to recent manual edits since the last agent change.
+
+Drop plain text onto a board to add a layer. Drag a layer or board to move it.
+Double-click text or press Return to edit. Preserve unsaved text across revisions
+and require review before saving against newer content. Ask Herm appends the
+selection as a removable context chip to the originating draft. The paperclip includes the rendered artboard.
+Use **Copy** to put a board image on the clipboard or drag the icon into another app.
+**Export artboards as PDF** saves one page per board in creation order, preserving its dimensions.
+Neither action sends. A stale or disconnected canvas cannot accept changes.
+
 Compatible Hermes Desktop plugin panes appear by plugin name in the local
 inspector’s + menu and empty tab picker. Both pickers and the resulting tab use
 the plugin’s declared Desktop icon, or the puzzle piece if Herm can’t render it.

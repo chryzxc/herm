@@ -858,6 +858,36 @@ extension Color {
         })
 }
 
+/// Source artwork keeps its own sRGB values across skins. Never use for app chrome.
+struct DockArtworkFill: Codable, Equatable, Sendable {
+    let hex: String
+
+    init(_ color: NSColor) {
+        let rgb = color.usingColorSpace(.sRGB) ?? .black
+        hex =
+            "#"
+            + [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map {
+                String(format: "%02X", Int((min(1, max(0, $0)) * 255).rounded()))
+            }.joined()
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(hex)
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let value = try container.decode(String.self)
+        guard value.wholeMatch(of: /#[0-9A-Fa-f]{6}/) != nil else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid artwork fill")
+        }
+        hex = value
+    }
+
+    var color: NSColor { NSColor(hex: hex) }
+}
+
 extension NSColor {
     convenience init(hex: String) {
         var value: UInt64 = 0

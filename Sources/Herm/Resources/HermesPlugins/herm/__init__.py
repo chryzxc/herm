@@ -13,7 +13,7 @@ APP_SCHEMA = 'herm.mcp-app.v1'
 APP_HTML_LIMIT = 4 * 1_048_576
 APP_CACHE_LIMIT = 200
 RULE_BUDGET = 4000
-TABS = ('timeline', 'artifacts', 'files', 'changes', 'diff', 'terminal', 'browser', 'github')
+TABS = ('timeline', 'design', 'artifacts', 'files', 'changes', 'diff', 'terminal', 'browser', 'github')
 _cache = {}
 # ponytail: in-memory; after a Hermes restart each session gets the current rules once more.
 _sent = {}  # session ID -> rules the session last received (system prompt or turn context)
@@ -198,13 +198,16 @@ INSPECTOR_SCHEMA = {
     'name': 'herm_inspector',
     'description': ('Request a tab in the Herm inspector beside this chat when the user asks to see it or when pointing them at '
                     'your work helps: files (explorer), changes (source control), diff, terminal, browser, timeline, '
-                    'artifacts, github. A terminal tab does not attach an existing agent process; never ask for passwords in chat.'),
+                    'artifacts, design, github. A terminal tab does not attach an existing agent process; never ask for passwords in chat.'),
     'parameters': {'type': 'object', 'properties': {'tab': {'type': 'string', 'enum': list(TABS)}},
                    'required': ['tab'], 'additionalProperties': False},
 }
 
 
 def register(ctx):
+    if callable(getattr(ctx, 'register_rpc', None)):
+        from . import design
+        design.register(ctx)
     ctx.register_system_prompt_section('herm', rules)
     ctx.register_hook('pre_tool_call', guard)
     ctx.register_hook('pre_llm_call', turn_context)
