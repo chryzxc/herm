@@ -6,6 +6,7 @@ extension SessionInspector {
         case terminal = "Terminal"
         case files = "Files"
         case artifacts = "Artifacts"
+        case design = "Design"
         case changes = "Source Control"
         case browser = "Browser"
         case iosSimulator = "iOS Simulator"
@@ -17,7 +18,7 @@ extension SessionInspector {
         case github = "GitHub"
 
         /// Opened on demand from the tab picker or a tab request.
-        var isOnDemand: Bool { self == .iosSimulator || self == .androidEmulator || isWorkspace }
+        var isOnDemand: Bool { self == .design || self == .iosSimulator || self == .androidEmulator || isWorkspace }
         /// Session surfaces the host renders (Talk, PRs, Issues).
         var isWorkspace: Bool { self == .talk || self == .pullRequests || self == .issues }
 
@@ -69,6 +70,7 @@ extension SessionInspector {
             switch agentTab {
             case "timeline": self = .timeline
             case "artifacts": self = .artifacts
+            case "design": self = .design
             case "files": self = .files
             case "changes", "review": self = .changes
             case "diff": self = .diff
@@ -103,6 +105,7 @@ extension SessionInspector {
             switch self {
             case .timeline: .chartBarHorizontal
             case .artifacts: .files
+            case .design: .palette
             case .files: .folder
             case .changes: .gitBranch
             case .diff: .gitDiff
@@ -170,6 +173,7 @@ enum SessionInspectorNewTab: Hashable, Identifiable {
         (.section(.issues), "Browse this repository’s issues"),
         (.section(.diff), "Review the attached diff"),
         (.section(.github), "Follow the linked pull request or issue"),
+        (.section(.design), "Create and edit artboards with this chat"),
         (.section(.artifacts), "Explore this session’s outputs"),
         (.section(.timeline), "Inspect session activity"),
         (.section(.iosSimulator), "Run the app in an iOS Simulator"),

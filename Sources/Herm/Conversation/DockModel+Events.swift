@@ -1414,6 +1414,12 @@ extension DockModel {
                 })
             else { break }
             presentAgentPreview(payload["url"] as? String, inHerm: AgentBrowser.opensInHerm())
+        case "plugin.herm.design.changed":
+            guard targetsInspectorOwner(), envelopeSessionID == currentSessionID,
+                payloadSessionID == nil || payloadSessionID == currentSessionID,
+                params["herm_trace_replayed"] as? Bool != true, DesignOwner(self) != nil
+            else { break }
+            NotificationCenter.default.post(name: .hermDesignChanged, object: self)
         case "pane.reveal":
             // Hermes' focus_pane tool. Chat and sessions are already in view.
             guard params["herm_trace_replayed"] as? Bool != true, targetsInspectorOwner(),
@@ -1995,6 +2001,19 @@ extension DockModel {
                 {
                     SessionSimulatorLaunchStore.shared.present(
                         receipt, session: WorkspaceIdentity.session(self), callID: id)
+                }
+                if activeToolCalls[index].name == "herm_design_apply", !activeToolCalls[index].isComplete,
+                    targetsInspectorOwner(), envelopeSessionID == currentSessionID,
+                    payloadSessionID == nil || payloadSessionID == currentSessionID,
+                    params["herm_trace_replayed"] as? Bool != true, payload["is_error"] as? Bool != true,
+                    DesignOwner(self) != nil, HermesDesignRPC.committed(result)
+                {
+                    if !activeToolCalls.contains(where: {
+                        $0.name == "herm_design_apply" && $0.isComplete && HermesDesignRPC.committed($0.result ?? "")
+                    }) {
+                        revealInspector(.design, agentRequest: true)
+                    }
+                    NotificationCenter.default.post(name: .hermDesignChanged, object: self)
                 }
                 if activeToolCalls[index].name == "herm_inspector",
                     !activeToolCalls[index].isComplete,

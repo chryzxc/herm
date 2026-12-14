@@ -303,6 +303,17 @@ and skip global activity subscribers.
 - `Voice/` — native voice gateway preference + labelled local fallback.
 - `Operations/`, `Automation/`, `Profiles/`, `Knowledge/`, `Appearance/`, `Extensions/`, `Agents/`, `Configuration/`, `Plans/` — supporting subsystems for their named concerns.
 
+## Design inspector
+
+`Features/Design` holds the native AppKit canvas and transient SwiftUI workspace.
+The inspector and expanded layer share a workspace bound to a specific DockModel,
+gateway workspace, profile and runtime session. `HermesDesignRPC` uses the session
+client to read and edit revisioned scenes. The bundled `herm` agent integration owns
+the sole document in its profile-scoped plugin data directory. A live tool receipt
+reveals the inspector. Session events invalidate the projection. Writes check the
+prior revision and reread the authoritative scene. Selected layer references and
+optional image attachments go through the owning chat’s unsent composer.
+
 ## Generative UI and artifacts
 
 `Features/GenerativeUI/` owns versioned typed rendering, `RichFeatureRegistry`,

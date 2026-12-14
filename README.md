@@ -1508,6 +1508,30 @@ Integrations loads each category on first use and keeps its inventory in memory 
 
 Plugins and hub-installed skills show **New version available** when Hermes reports one. Plugins read `update_available` from `plugins.manage`, and **Check for update** asks Hermes directly. Skills are checked once per profile with `hermes skills check`, and Installed Skills has a **Check for updates** button. Updating shows an indeterminate progress card because Hermes reports no step progress. Plugin updates that request new capabilities ask for consent first, and updates blocked by Hermes' security scan say so. Locally edited skills are never overwritten. Hermes has no update path for toolsets, connectors or MCP servers. Detail panes close with an icon-only X in the top-right corner.
 
+**Design.** In a connected local chat, open **+ → Design** or ask Herm to
+“use herm_design_read and herm_design_apply to build three editable poster ideas,
+one artboard at a time.” Enable the bundled **herm** integration in Hermes Agent
+if its tools are disabled. No Desktop extension is required. The first successful
+agent edit in a turn opens the tab. Each saved batch updates the canvas.
+
+Expand Design for more space. Use **Add** to create an artboard, text, a rectangle
+or an ellipse. Select a layer and open the sliders to preview changes to its
+fill, size, corners or typography. **Apply** saves the preview. The **…** menu
+includes PDF export, refresh and deletion of the selected layer.
+With the canvas focused, ⌘Z and ⇧⌘Z undo and redo up to 20 manual edits
+in this chat. Each successful agent update starts a fresh history.
+
+Drag boards and layers, drop plain text onto a
+board, or double-click text to edit. Pan by scrolling, pinch to zoom and use
+**Fit** to follow new boards. With the canvas focused, ⌘0 fits, ⌘− and ⌘=
+zoom, arrow keys move a selection (Shift for ten pixels), and Return edits text.
+**Ask Herm** or ⌘Return adds a removable layer reference to the original draft without changing the typed text. The
+paperclip also attaches an image of its board for review before sending.
+Use **Copy** to put a board image on the clipboard or drag the icon into another app.
+**Export artboards as PDF** saves one page per board in creation order, preserving its dimensions.
+This version supports text, rectangles and ellipses. The canvas belongs to the
+local Hermes profile and session ID. A new session ID starts a separate canvas.
+
 **Hermes Desktop plugin pages and panes.** Compatible full-page plugins such as [hermes-whiteboard](https://github.com/Adolanium/hermes-whiteboard) appear in the **…** destinations menu and can be pinned to the side rail. Pane plugins such as **Memory** open from the **+** menu or the empty tab picker in a local chat’s inspector. Pane tabs are scoped to the chat, can be reordered and closed like other inspector tabs, and don’t create side-rail destinations on their own. Integrations → Plugins shows which surfaces Herm can open. The host uses Hermes Desktop’s SDK and components in an isolated web view with Herm’s skin. Plugins reach Hermes through Herm’s connection and their own `/api/plugins/<id>` routes, with no direct network access. Themes and composer slots aren’t hosted. A surface that fails to load offers Reload. Release builds bundle the host from a Hermes checkout using `Scripts/build-desktop-plugin-host.sh` (requires `bun`). See [the ADR](docs/adr/0001-desktop-plugin-pages.md).
 
 Plugin pages and panes follow Herm’s skin live wherever they use Desktop’s theme variables. Hard-coded plugin styles keep their original look. Plugins can open a linked local chat in Herm without leaving the plugin. Whiteboard’s linked-chat handoff adds text to that chat’s draft for review. A fresh-chat action such as OSINT Map’s **Brief me** opens a draft that you can review and send in Herm.

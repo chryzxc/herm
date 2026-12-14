@@ -1138,6 +1138,13 @@ struct SessionInspector: View {
                     IssueDetailView(center: item.issues, onOpenChat: onOpenIssueChat, isInspector: true)
                 }
             }
+        case .design:
+            if let owner = DesignOwner(model) {
+                DesignInspector(model: model, owner: owner, visible: hostVisible && showsBaseContent)
+                    .id(owner)
+            } else {
+                Text("Connect this chat to use Design.").dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+            }
         case .artifacts:
             ArtifactsInspectorView(
                 model: model, presentation: .page,
