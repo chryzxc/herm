@@ -1201,7 +1201,7 @@ final class DockModel: ObservableObject {
     /// `/name` -> Hermes' `desktop` disposition (terminal, messaging, hidden…)
     /// from `commands.catalog`; a non-nil value means no desktop surface.
     var slashCommandDispositions: [String: String] = [:]
-    var hasLoadedSlashCatalog = false
+    var slashCatalogOwner: SessionComposerDraft.Key?
     /// `/btw` and `/bg` task IDs whose answer lands in this transcript.
     var slashSideTaskIDs: Set<String> = []
 

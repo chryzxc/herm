@@ -1315,7 +1315,8 @@ Setup: run `Scripts/setup-simulator-bridge.sh` (plus `brew install facebook/fb/i
 
 ### Projects and session continuity
 
-- Skill and command highlights include the full namespaced token, such as `/cpipe:run`, in the composer and sent message bubbles.
+- Namespaced skills such as `/cpipe:run` can be sent as slash commands. The composer and sent message bubbles highlight the full token.
+- Slash command completions and execution use the selected chat’s gateway and profile, including the first command in a new chat. Plugins and skills are available where Hermes Agent has loaded them for that profile.
 - Browse project previews in the selected bot's scope. Opening a project loads its full conversation list.
 - Rename open and saved conversations in their bot's scope.
 - Create a project with just a name; the source folder is optional and can be added later. Folder-backed projects open their first chat automatically.

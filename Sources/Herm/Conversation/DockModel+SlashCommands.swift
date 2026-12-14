@@ -6,22 +6,30 @@ import UniformTypeIdentifiers
 import UserNotifications
 
 extension DockModel {
+    private var slashCatalogScope: SessionComposerDraft.Key {
+        .init(profileID: sessionProfileID ?? profileScopeID, sessionID: sessionID)
+    }
+
     func loadSlashCatalogIfNeeded() async {
-        guard !hasLoadedSlashCatalog else { return }
-        var params: [String: Any] = [:]
-        if let sessionID { params["session_id"] = sessionID }
+        let owner = slashCatalogScope
+        let generation = sessionResumeGeneration
+        guard slashCatalogOwner != owner else { return }
+        var params = scopedSessionParams([:])
+        if let sessionID = owner.sessionID { params["session_id"] = sessionID }
         guard
             let catalog = try? await sessionRPCClient.request(
-                HermesFeatureIDs.ID.commandsCatalog.rawValue, params: params)
+                HermesFeatureIDs.ID.commandsCatalog.rawValue, params: params),
+            !Task.isCancelled, sessionResumeGeneration == generation, slashCatalogScope == owner
         else { return }
         let commands = catalog["commands"] as? [String: [String: Any]] ?? [:]
         slashCommandDispositions = commands.compactMapValues { $0["desktop"] as? String }
             .reduce(into: [:]) { $0[$1.key.lowercased()] = $1.value }
-        hasLoadedSlashCatalog = true
+        slashCatalogOwner = owner
     }
 
     func isSlashCommandHidden(_ command: String) -> Bool {
-        slashCommandDispositions[command] != nil || ComposerCompletion.terminalOnlyCommands.contains(command)
+        (slashCatalogOwner == slashCatalogScope && slashCommandDispositions[command] != nil)
+            || ComposerCompletion.terminalOnlyCommands.contains(command)
     }
 
     func slashDispositions(forProfile profile: String) async -> [String: String] {
@@ -42,15 +50,21 @@ extension DockModel {
     func composerCompletions(
         for trigger: ComposerCompletionTrigger, bots: [ComposerCompletionItem], profile: String? = nil
     ) async -> ComposerCompletion.Result {
+        let owner = slashCatalogScope
+        let generation = sessionResumeGeneration
+        let project = profile == nil && owner.sessionID == nil ? newSessionProjectPath : nil
+        func isCurrent() -> Bool {
+            !Task.isCancelled
+                && (profile != nil
+                    || (sessionResumeGeneration == generation
+                        && slashCatalogScope == owner && (owner.sessionID != nil || newSessionProjectPath == project)))
+        }
         do {
             try await sessionRPCClient.connect()
-            var params: [String: Any] = [:]
-            if let profile {
-                params["profile"] = profile
-            } else if let sessionID {
+            guard isCurrent() else { return .init() }
+            var params = scopedSessionParams([:], profileID: profile)
+            if profile == nil, let sessionID {
                 params["session_id"] = sessionID
-            } else if let newSessionProjectPath, !newSessionProjectPath.isEmpty {
-                params["cwd"] = newSessionProjectPath
             }
             switch trigger {
             case .slash(let text):
@@ -59,32 +73,53 @@ extension DockModel {
                     let dispositions = await slashDispositions(forProfile: profile)
                     let payload = try await sessionRPCClient.request(
                         HermesFeatureIDs.ID.completeSlash.rawValue, params: params)
+                    guard isCurrent() else { return .init() }
                     return ComposerCompletion.slashResult(
                         from: payload,
                         hidden: { dispositions[$0] != nil || ComposerCompletion.terminalOnlyCommands.contains($0) })
                 }
                 // The catalog only filters rows, so fetch it alongside the completion.
                 async let catalog: Void = loadSlashCatalogIfNeeded()
-                let payload = try await sessionRPCClient.request(
-                    HermesFeatureIDs.ID.completeSlash.rawValue, params: params)
+                let payload = try await completeComposerSlash(params, project: project)
                 await catalog
+                guard isCurrent() else { return .init() }
                 return ComposerCompletion.slashResult(from: payload, hidden: isSlashCommandHidden)
             case .skill(let token):
                 params["text"] = token
-                let payload = try await sessionRPCClient.request(
-                    HermesFeatureIDs.ID.completeSlash.rawValue, params: params)
+                let payload = try await completeComposerSlash(params, project: project)
+                guard isCurrent() else { return .init() }
                 var result = ComposerCompletion.slashResult(from: payload) { _ in false }
                 result.items.removeAll { $0.group != "Skills" }
                 return result
             case .mention(let word):
                 params["word"] = word
+                if let project, !project.isEmpty { params["cwd"] = project }
                 let payload = try await sessionRPCClient.request(
                     HermesFeatureIDs.ID.completePath.rawValue, params: params)
+                guard isCurrent() else { return .init() }
                 return ComposerCompletion.mentionResult(from: payload, bots: bots)
             }
         } catch {
             return ComposerCompletion.Result(items: bots)
         }
+    }
+
+    private func completeComposerSlash(_ params: [String: Any], project: String?) async throws -> [String: Any] {
+        let method = HermesFeatureIDs.ID.completeSlash.rawValue
+        if let project, !project.isEmpty {
+            var projectParams = params
+            projectParams["cwd"] = project
+            do {
+                return try await sessionRPCClient.request(method, params: projectParams)
+            } catch let error as NSError
+                where error.userInfo["HermesReason"] as? String == "invalid_params"
+                || error.userInfo["HermesRPCCode"] as? Int == -32602
+            {
+                // The shared gateway accepts a workspace only through a session ID.
+                try Task.checkCancellation()
+            }
+        }
+        return try await sessionRPCClient.request(method, params: params)
     }
 
     /// Mirrors Hermes desktop's slash dispatcher: a few client-owned actions,
@@ -161,22 +196,16 @@ extension DockModel {
         }
 
         let generation = sessionResumeGeneration
+        let isFreshChat = sessionID == nil
         isSending = true
         Task {
             defer { if self.sessionResumeGeneration == generation, self.status != .working { self.isSending = false } }
             do {
                 try await sessionRPCClient.connect()
+                guard self.sessionResumeGeneration == generation else { return }
                 let sessionID = try await createAuthorizedSession(source: HermesFeatureIDs.sessionSource)
                 guard self.sessionResumeGeneration == generation else { return }
-                let isCompaction = command.name == "compress" || command.name == "compact"
-                let compactionParams = scopedSessionParams(["session_id": sessionID])
-                // The agent builds lazily and slash.exec doesn't start it, so a plugin
-                // command that submits a turn on a fresh session is refused ("could not
-                // start the assistant"). Any waiting session RPC blocks on the build.
-                _ = try await sessionRPCClient.request(
-                    HermesFeatureIDs.ID.approvalPending.rawValue,
-                    params: isCompaction ? compactionParams : ["session_id": sessionID])
-                guard self.sessionResumeGeneration == generation else { return }
+                let sessionParams = scopedSessionParams(["session_id": sessionID])
                 switch command.name {
                 case "compress", "compact":
                     // A lost response does not prove the backend stopped; clear only the
@@ -194,7 +223,7 @@ extension DockModel {
                     do {
                         let result = try await interruptRPC.compress(
                             sessionID: sessionID, focusTopic: command.arg,
-                            profileID: compactionParams["profile"] as? String)
+                            profileID: sessionParams["profile"] as? String)
                         switch result["status"] as? String {
                         case "compressed":
                             appendCompactionOutput("Context compressed.")
@@ -243,7 +272,7 @@ extension DockModel {
                     let isBtw = command.name == "btw"
                     let result = try await sessionRPCClient.request(
                         (isBtw ? HermesFeatureIDs.ID.promptBtw : .promptBackground).rawValue,
-                        params: ["session_id": sessionID, "text": command.arg]
+                        params: sessionParams.merging(["text": command.arg]) { _, text in text }
                     )
                     guard let taskID = result["task_id"] as? String, !taskID.isEmpty else {
                         appendSlashOutput("Hermes did not return a task ID.", generation: generation, isError: true)
@@ -254,6 +283,11 @@ extension DockModel {
                     appendSlashOutput(
                         isBtw ? "Asking on the side…" : "Started in the background.", generation: generation)
                 default:
+                    if isFreshChat {
+                        try await waitForSlashSession(sessionParams)
+                        try Task.checkCancellation()
+                        guard self.sessionResumeGeneration == generation else { return }
+                    }
                     try await execSlashCommand(command, sessionID: sessionID, generation: generation)
                 }
             } catch {
@@ -264,20 +298,45 @@ extension DockModel {
         }
     }
 
-    func execSlashCommand(_ command: ComposerSlashCommand, sessionID: String, generation: Int) async throws {
-        let payload: [String: Any]
+    func waitForSlashSession(_ params: [String: Any]) async throws {
+        // TUI process.list waits for the agent build. Older gateways may expose only approval.pending.
+        do {
+            _ = try await sessionRPCClient.request(HermesFeatureIDs.ID.processList.rawValue, params: params)
+        } catch let error as NSError where error.userInfo["HermesRPCCode"] as? Int == -32601 {
+            try Task.checkCancellation()
+            _ = try await sessionRPCClient.request(HermesFeatureIDs.ID.approvalPending.rawValue, params: params)
+        }
+    }
+
+    func slashCommandResult(
+        _ command: ComposerSlashCommand, sessionParams: [String: Any], isCurrent: () -> Bool = { true }
+    ) async throws -> [String: Any] {
         do {
             let line = command.arg.isEmpty ? command.name : "\(command.name) \(command.arg)"
-            payload = try await sessionRPCClient.request(
+            return try await sessionRPCClient.request(
                 HermesFeatureIDs.ID.slashExec.rawValue,
-                params: ["session_id": sessionID, "command": line]
+                params: sessionParams.merging(["command": line]) { _, command in command }
             )
-        } catch {
-            // Skills, bundles and pending-input builtins refuse slash.exec.
-            payload = try await sessionRPCClient.request(
+        } catch let error as NSError
+            where error.userInfo["HermesRPCCode"] as? Int == -32601
+            || (error.userInfo["HermesRPCCode"] as? Int == 4018
+                && (error.localizedDescription.hasPrefix("skill command: use command.dispatch for /")
+                    || error.localizedDescription.contains("use command.dispatch for /backup snapshot restore")))
+        {
+            try Task.checkCancellation()
+            guard isCurrent() else { throw CancellationError() }
+            // A command may already have run when a request fails. Fall back only on an explicit handoff.
+            return try await sessionRPCClient.request(
                 HermesFeatureIDs.ID.commandDispatch.rawValue,
-                params: ["session_id": sessionID, "name": command.name, "arg": command.arg]
+                params: sessionParams.merging(["name": command.name, "arg": command.arg]) { _, arg in arg }
             )
+        }
+    }
+
+    func execSlashCommand(_ command: ComposerSlashCommand, sessionID: String, generation: Int) async throws {
+        let sessionParams = scopedSessionParams(["session_id": sessionID])
+        let payload = try await slashCommandResult(command, sessionParams: sessionParams) {
+            self.sessionResumeGeneration == generation
         }
         guard self.sessionResumeGeneration == generation else { return }
 
@@ -304,7 +363,7 @@ extension DockModel {
             isSending = true
             _ = try await sessionRPCClient.request(
                 HermesFeatureIDs.ID.promptSubmit.rawValue,
-                params: scopedSessionParams(["session_id": sessionID, "text": message])
+                params: sessionParams.merging(["text": message]) { _, text in text }
             )
         default:
             let output = (payload["output"] as? String) ?? "(no output)"

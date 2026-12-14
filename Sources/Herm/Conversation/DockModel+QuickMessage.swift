@@ -252,13 +252,10 @@ extension DockModel {
                     preview: clean, startedAt: .now, messageCount: 0, source: HermesFeatureIDs.sessionSource)
                 if !sessions.contains(where: { $0.scopedID == session.scopedID }) { sessions.insert(session, at: 0) }
                 let runtimeID = createdID
-                // The agent builds lazily; a turn submitted mid-build is refused
-                // ("no agent attached") without an RPC error. Any session-scoped RPC
-                // waits for the build, so block on a cheap one first.
-                _ = try await sessionRPCClient.request(
-                    HermesFeatureIDs.ID.approvalPending.rawValue, params: ["session_id": runtimeID])
                 var scope: [String: Any] = ["session_id": runtimeID, "profile": profileID]
                 guard let command else {
+                    _ = try await sessionRPCClient.request(
+                        HermesFeatureIDs.ID.approvalPending.rawValue, params: ["session_id": runtimeID])
                     scope["text"] = clean
                     _ = try await sessionRPCClient.request(HermesFeatureIDs.ID.promptSubmit.rawValue, params: scope)
                     updateSessionActivity(sessionID: session.id, isWorking: true, profileID: profileID)
@@ -267,20 +264,8 @@ extension DockModel {
                     loadSessions()
                     return
                 }
-                let payload: [String: Any]
-                do {
-                    let line = command.arg.isEmpty ? command.name : "\(command.name) \(command.arg)"
-                    payload = try await sessionRPCClient.request(
-                        HermesFeatureIDs.ID.slashExec.rawValue,
-                        params: ["session_id": runtimeID, "command": line, "profile": profileID])
-                } catch {
-                    // Skills, bundles and pending-input builtins refuse slash.exec.
-                    payload = try await sessionRPCClient.request(
-                        HermesFeatureIDs.ID.commandDispatch.rawValue,
-                        params: [
-                            "session_id": runtimeID, "name": command.name, "arg": command.arg, "profile": profileID,
-                        ])
-                }
+                try await waitForSlashSession(scope)
+                let payload = try await slashCommandResult(command, sessionParams: scope)
                 switch payload["type"] as? String {
                 case "send", "skill":
                     let message = (payload["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

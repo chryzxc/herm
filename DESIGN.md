@@ -4896,6 +4896,9 @@ The shared editor stays compact for short drafts, grows for wrapped or explicit
 lines, and shrinks when lines are removed, including after restoring or sending a draft.
 Typing a leading `/` immediately opens the command menu with a loading status until
 Hermes returns the available commands; the forward composer behaves the same way.
+Local and remote chats use the same slash dispatcher and command menu. The list
+and the submitted command use the selected gateway and profile. Once Hermes opens
+the session, it resolves project skills in that session’s workspace.
 When automatic session naming is enabled, Apple Intelligence reads excerpts from
 the opening request and reply after the first turn. For a slash command, it names
 the work rather than the workflow. Herm only replaces an existing title if it

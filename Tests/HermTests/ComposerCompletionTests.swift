@@ -118,6 +118,11 @@ struct ComposerCompletionTests {
     @Test func parsesSubmittedSlashCommands() {
         #expect(ComposerSlashCommand("/Goal ship it ") == ComposerSlashCommand("/goal ship it"))
         #expect(ComposerSlashCommand("/goal ship it")?.arg == "ship it")
+        #expect(ComposerSlashCommand("/Plugin:group:RUN check the layout")?.name == "plugin:group:run")
+        #expect(ComposerSlashCommand("/Plugin:group:RUN check the layout")?.arg == "check the layout")
+        #expect(ComposerSlashCommand("/plugin:run/file.txt") == nil)
+        #expect(ComposerSlashCommand("/plugin: check") == nil)
+        #expect(ComposerSlashCommand("/plugin::run check") == nil)
         #expect(ComposerSlashCommand("/usr/local/bin is weird") == nil)
         #expect(ComposerSlashCommand("/ nothing") == nil)
         #expect(ComposerSlashCommand("hello /help") == nil)

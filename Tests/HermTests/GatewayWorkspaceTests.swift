@@ -823,6 +823,100 @@ struct GatewayWorkspaceTests {
         #expect(other.reachability == .connected)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func firstSlashCommandUsesTheSameProfileForDiscoveryAndSubmission(remote: Bool, skillFallback: Bool) async throws {
+        let client = GatewayWorkspaceClient(label: "Fixture")
+        if skillFallback {
+            client.slashExecError = NSError(
+                domain: "Hermes", code: 1,
+                userInfo: [
+                    NSLocalizedDescriptionKey: "skill command: use command.dispatch for /fixture:run",
+                    "HermesRPCCode": 4018,
+                ])
+        }
+        let backend = remote ? settings("Remote", host: "remote.example") : nil
+        let model = DockModel(
+            defaults: UserDefaults(suiteName: UUID().uuidString)!, loadArchives: false,
+            rpcClient: client, secondaryGatewaySettings: backend)
+        defer { model.shutdown() }
+        model.isHermesConnected = true
+        model.newChat(projectPath: "/workspace/project", profileID: "research")
+
+        let completion = await model.composerCompletions(for: .slash("/fixture"), bots: [])
+        #expect(completion.items.map(\.display) == ["/fixture:run"])
+        let discovery = client.requests.filter { ["complete.slash", "commands.catalog"].contains($0.method) }
+        #expect(discovery.count == 3)
+        #expect(
+            discovery.allSatisfy { $0.params["profile"] as? String == "research" && $0.params["session_id"] == nil })
+        #expect(
+            discovery.filter { $0.method == "complete.slash" }.first?.params["cwd"] as? String == "/workspace/project")
+        #expect(discovery.filter { $0.method == "complete.slash" }.last?.params["cwd"] == nil)
+
+        model.draft = "/fixture:run Check the layout"
+        model.send()
+        try await waitUntil {
+            if skillFallback { return client.requests.contains { $0.method == "prompt.submit" } }
+            return model.messages.last?.text == "Command output"
+        }
+        let methods = ["session.create", "process.list", "slash.exec", "command.dispatch", "prompt.submit"]
+        let submission = client.requests.filter { methods.contains($0.method) }
+        #expect(submission.map(\.method) == (skillFallback ? methods : Array(methods.prefix(3))))
+        #expect(submission.allSatisfy { $0.params["profile"] as? String == "research" })
+        #expect(submission.dropFirst().allSatisfy { $0.params["session_id"] as? String == "created" })
+        if skillFallback {
+            #expect(submission.first { $0.method == "command.dispatch" }?.params["name"] as? String == "fixture:run")
+            #expect(submission.last?.params["text"] as? String == "Expanded skill input")
+        }
+        #expect(model.messages.first?.text == "/fixture:run Check the layout")
+    }
+
+    @Test func slashWorkerFailureDoesNotDispatchTheCommandAgain() async throws {
+        let client = GatewayWorkspaceClient(label: "Fixture")
+        client.slashExecError = NSError(
+            domain: "Hermes", code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "Slash worker timed out", "HermesRPCCode": 5030])
+        let model = DockModel(
+            defaults: UserDefaults(suiteName: UUID().uuidString)!, loadArchives: false, rpcClient: client)
+        defer { model.shutdown() }
+        model.newChat(profileID: "research")
+        model.draft = "/fixture:run Check the layout"
+        model.send()
+        try await waitUntil { model.messages.last?.isError == true }
+        #expect(model.messages.last?.text.contains("Slash worker timed out") == true)
+        #expect(!client.requests.contains { $0.method == "command.dispatch" || $0.method == "prompt.submit" })
+    }
+
+    @Test func forwardedSlashWorkerFailureDoesNotDispatchTheCommandAgain() async throws {
+        let client = GatewayWorkspaceClient(label: "Fixture")
+        client.slashExecError = NSError(
+            domain: "Hermes", code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "Slash worker timed out", "HermesRPCCode": 5030])
+        let model = DockModel(
+            defaults: UserDefaults(suiteName: UUID().uuidString)!, loadArchives: false, rpcClient: client)
+        defer { model.shutdown() }
+        let error = await withCheckedContinuation { continuation in
+            model.forwardMessage("/fixture:run Check the layout", toProfile: "research") { error, _ in
+                continuation.resume(returning: error)
+            }
+        }
+        #expect(error?.contains("Slash worker timed out") == true)
+        #expect(client.requests.contains { $0.method == "slash.exec" && $0.params["profile"] as? String == "research" })
+        #expect(!client.requests.contains { $0.method == "command.dispatch" || $0.method == "prompt.submit" })
+    }
+
+    @Test func slashCompletionDropsResultsFromThePreviousChat() async {
+        let client = GatewayWorkspaceClient(label: "Fixture")
+        let model = DockModel(
+            defaults: UserDefaults(suiteName: UUID().uuidString)!, loadArchives: false, rpcClient: client)
+        defer { model.shutdown() }
+        model.newChat(profileID: "research")
+        client.onCompleteSlash = { model.newChat(profileID: "review") }
+
+        let result = await model.composerCompletions(for: .slash("/fixture"), bots: [])
+        #expect(result.items.isEmpty)
+        #expect(client.requests.first { $0.method == "complete.slash" }?.params["profile"] as? String == "research")
+    }
+
     enum ImageReceipt: CaseIterable { case legacy, explicit, incomplete }
 
     @Test(arguments: ImageReceipt.allCases)
@@ -1148,6 +1242,8 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
     var savedChatRootTitle = ""
     var onBotResume: (() -> Void)?
     var onPromptSubmit: (() -> Void)?
+    var slashExecError: NSError?
+    var onCompleteSlash: (() -> Void)?
     var imageUploadReceipt: [String: Any] = ["attached": true, "path": "/legacy-cache/image.png"]
     var botResumeProfile = "default"
     private(set) var inspectorReads = [String]()
@@ -1199,6 +1295,17 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
             return ["session_id": "identical", "session_key": "identical", "profile": "default", "messages": []]
         case "session.create":
             return ["session_id": "created", "profile": params["profile"] ?? "default", "cwd": params["cwd"] ?? "/"]
+        case "complete.slash":
+            if params["cwd"] != nil {
+                throw NSError(domain: "Hermes", code: 1, userInfo: ["HermesReason": "invalid_params"])
+            }
+            onCompleteSlash?()
+            return ["items": [["text": "fixture:run", "kind": "skill"]]]
+        case "slash.exec":
+            if let slashExecError { throw slashExecError }
+            return ["output": "Command output"]
+        case "command.dispatch":
+            return ["type": "skill", "message": "Expanded skill input"]
         case "prompt.submit":
             onPromptSubmit?()
             return ["status": "streaming"]

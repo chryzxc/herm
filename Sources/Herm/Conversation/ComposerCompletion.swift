@@ -42,8 +42,7 @@ enum ComposerCompletionTrigger: Hashable {
     }
 }
 
-/// A submitted `/name arg` line. `/usr/local` is a path, not a `/usr` command,
-/// matching Hermes desktop's `SLASH_COMMAND_RE`.
+/// A submitted slash command or namespaced skill. Path-like text stays in the prompt.
 struct ComposerSlashCommand: Equatable {
     let name: String
     let arg: String
@@ -53,8 +52,11 @@ struct ComposerSlashCommand: Equatable {
         guard trimmed.hasPrefix("/") else { return nil }
         let body = trimmed.dropFirst()
         let token = body.prefix { !$0.isWhitespace }
+        let segments = token.split(separator: ":", omittingEmptySubsequences: false)
         guard let first = token.first, first.isLetter,
-            token.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" })
+            segments.allSatisfy({ segment in
+                !segment.isEmpty && segment.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
+            })
         else { return nil }
         name = token.lowercased()
         arg = body.dropFirst(token.count).trimmingCharacters(in: .whitespacesAndNewlines)

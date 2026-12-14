@@ -24,6 +24,15 @@ final class ComposerCompletionController: ObservableObject {
     /// Last answer per trigger, shown instantly on reopen. ponytail: unbounded but
     /// one entry per distinct typed token; clear on `configure` if it ever grows.
     private var cache: [ComposerCompletionTrigger: ComposerCompletion.Result] = [:]
+    private struct CacheOwner: Equatable {
+        let modelID: ObjectIdentifier
+        let generation: Int
+        let sessionID: String?
+        let profileID: String?
+        let project: String?
+    }
+
+    private var cacheOwner: CacheOwner?
     private var model: DockModel?
     private var botMode: BotModeModel?
     private var text: () -> String = { "" }
@@ -42,6 +51,10 @@ final class ComposerCompletionController: ObservableObject {
         peerBotSources: @escaping () -> [GatewayBotListSource] = { [] },
         onBotSelected: @escaping (ComposerBotMention) -> Void = { _ in }
     ) {
+        if self.model !== model || self.profileID != profileID {
+            close()
+            cache.removeAll()
+        }
         self.model = model
         self.botMode = botMode
         self.profileID = profileID
@@ -93,8 +106,23 @@ final class ComposerCompletionController: ObservableObject {
             }
     }
 
+    private func completionOwner(for model: DockModel) -> CacheOwner {
+        let usesOpenChat = profileID == nil
+        return CacheOwner(
+            modelID: ObjectIdentifier(model), generation: usesOpenChat ? model.sessionResumeGeneration : 0,
+            sessionID: usesOpenChat ? model.sessionID : nil,
+            profileID: profileID ?? model.sessionProfileID ?? model.profileScopeID,
+            project: usesOpenChat && model.sessionID == nil ? model.newSessionProjectPath : nil)
+    }
+
     func update(for text: String, caret: Int) {
         guard let model else { return }
+        let owner = completionOwner(for: model)
+        if owner != cacheOwner {
+            close()
+            cache.removeAll()
+            cacheOwner = owner
+        }
         let wasMention: Bool = {
             if case .mention = trigger { return true }
             return false
@@ -141,6 +169,10 @@ final class ComposerCompletionController: ObservableObject {
             let found = await model.composerCompletions(
                 for: detected, bots: botItems(for: detected), profile: profileID)
             guard !Task.isCancelled, trigger == detected else { return }
+            guard owner == completionOwner(for: model) else {
+                close()
+                return
+            }
             switch detected {
             case .mention: break
             case .slash, .skill: cache[detected] = found
