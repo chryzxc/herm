@@ -208,6 +208,11 @@ extension DockModel {
                 let sessionParams = scopedSessionParams(["session_id": sessionID])
                 switch command.name {
                 case "compress", "compact":
+                    // Hydrate the selected profile's session before issuing the mutation.
+                    _ = try await sessionRPCClient.request(
+                        HermesFeatureIDs.ID.approvalPending.rawValue, params: sessionParams)
+                    try Task.checkCancellation()
+                    guard self.sessionResumeGeneration == generation, self.sessionID == sessionID else { return }
                     // A lost response does not prove the backend stopped; clear only the
                     // progress owned by this session and explain uncertainty on failure.
                     var pending = false
