@@ -45,6 +45,7 @@ struct ComposerSubmitLabel<Content: View>: View {
 /// Keeps the model, readings and actions mounted while the toolbar reflows.
 struct ComposerToolbarLayout: Layout {
     private let spacing = DockSpacing.control
+    static let readingSpacing: CGFloat = 5
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         arrangement(width: proposal.width, subviews: subviews).size
@@ -62,7 +63,7 @@ struct ComposerToolbarLayout: Layout {
     private func arrangement(width proposedWidth: CGFloat?, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
         guard subviews.count == 3 else { return (.zero, []) }
         let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
-        let readingsGap: CGFloat = ideal[1].width > 0 ? spacing : 0
+        let readingsGap: CGFloat = ideal[1].width > 0 ? Self.readingSpacing : 0
         let trailingWidth = ideal[1].width + readingsGap + ideal[2].width
         let inlineWidth = ideal[0].width + spacing + trailingWidth
         let width = proposedWidth.flatMap { $0.isFinite ? $0 : nil } ?? inlineWidth
