@@ -505,6 +505,9 @@ Shared interface motion includes smoothly updating progress meters and section c
 Press **⌘W** to close the workspace and keep Herm running in the menu bar.
 Use **⌘Q** or **Settings → General → Quit Herm** to exit the app.
 
+The chat composer updates its height to fit the draft when you finish resizing
+the window or a pane.
+
 In macOS **System Settings → Focus**, add **Herm** under Focus Filters to allow
 all Herm notifications, only approvals and failures, or none. Routine notices
 have their own toggle. Herm resumes its usual notification settings when the
