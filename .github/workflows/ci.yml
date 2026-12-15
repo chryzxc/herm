@@ -96,12 +96,13 @@ jobs:
           path: .build
           key: ${{ steps.debug-cache.outputs.cache-primary-key }}
 
-  # The ~25 min optimized build runs only on main pushes, so PRs are not gated on it. A
+  # The optimized build runs only on main pushes, so PRs are not gated on it. A
   # release-only compile failure surfaces on main and holds back the nightly and releases.
   release-build:
     if: github.event_name == 'push'
     runs-on: macos-26
-    timeout-minutes: 45
+    # Cold macOS runners can take most of 45 minutes just to reach linking.
+    timeout-minutes: 60
     steps:
       - name: Check out source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
