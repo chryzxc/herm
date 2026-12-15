@@ -67,7 +67,11 @@ final class DesignWorkspace: ObservableObject {
     var board: DesignNode? { scene?.node(selected?.board ?? selection) }
     var editable: Bool { scene != nil && stale == nil && !saving && editor == nil }
     var current: Bool { model.flatMap(DesignOwner.init) == owner }
-    func refresh() async {
+    private(set) var reveal: DesignReveal?
+    private var livePending = false
+
+    func refresh(live: Bool = false) async {
+        livePending = livePending || live
         if reading {
             pending = true
             return
@@ -76,6 +80,8 @@ final class DesignWorkspace: ObservableObject {
         defer { reading = false }
         repeat {
             pending = false
+            let requestedLive = livePending
+            livePending = false
             guard current else {
                 stale = "The original chat is no longer connected."
                 return
@@ -95,6 +101,16 @@ final class DesignWorkspace: ObservableObject {
                 }.value
                 guard current else { return }
                 if next.revision != scene?.revision {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    let publication = model?.designDrafts.livePublication
+                    let openingLive =
+                        scene == nil && next.revision == 1 && publication?.key == file.key
+                        && now - (publication?.time ?? 0) < 3
+                    let animate =
+                        (requestedLive || livePending || openingLive) && !saving
+                        && next.canUndo == false && next.canRedo == false
+                        && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                    reveal = animate ? DesignReveal(from: scene, to: next, continuing: reveal, now: now) : nil
                     scene = next
                     if selected == nil { selection = nil }
                 }

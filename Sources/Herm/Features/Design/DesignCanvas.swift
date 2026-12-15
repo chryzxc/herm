@@ -11,7 +11,8 @@ struct DesignCanvas: NSViewRepresentable {
         view.registerForDraggedTypes([.string])
         view.setAccessibilityElement(true)
         view.setAccessibilityLabel(
-            "Design canvas. Drop text on an artboard or select a layer and press Return to edit.")
+            "Design canvas. Drag the dotted background to pan. Drop text on an artboard or select a layer and press Return to edit."
+        )
         return view
     }
 
@@ -19,6 +20,8 @@ struct DesignCanvas: NSViewRepresentable {
         view.workspace = workspace
         view.preview = preview
         view.ask = ask
+        view.present(preview == nil && workspace.editor == nil ? workspace.reveal : nil)
+        view.window?.invalidateCursorRects(for: view)
         view.needsDisplay = true
     }
 }
@@ -29,7 +32,32 @@ final class DesignCanvasView: NSView {
     var preview: DesignNode?
     var ask: (() -> Void)?
     override var isFlipped: Bool { true }
+    override var preservesContentDuringLiveResize: Bool { false }
     override var acceptsFirstResponder: Bool { true }
+    private var animation: Task<Void, Never>?
+    private var reveal: DesignReveal?
+    private var presentedRevision: Int?
+
+    func present(_ next: DesignReveal?) {
+        guard next?.revision != presentedRevision || next == nil else { return }
+        animation?.cancel()
+        reveal = nil
+        guard let next, next.end > ProcessInfo.processInfo.systemUptime, !next.steps.isEmpty else { return }
+        presentedRevision = next.revision
+        reveal = next
+        animation = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                self.needsDisplay = true
+                if ProcessInfo.processInfo.systemUptime >= next.end {
+                    self.reveal = nil
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+        }
+    }
+
     private struct Drag {
         let start: CGPoint
         let camera: DesignCamera
@@ -40,6 +68,34 @@ final class DesignCanvasView: NSView {
     private var offset: CGSize = .zero
     private var camera: DesignCamera {
         workspace?.camera ?? .fit(workspace?.scene?.bounds ?? .null, in: bounds.size)
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(visibleRect, cursor: .openHand)
+        guard let scene = workspace?.scene else { return }
+        let view = camera
+        for board in scene.boards {
+            let rect = CGRect(
+                x: view.origin.x + board.x * view.scale, y: view.origin.y + board.y * view.scale,
+                width: board.frame.width * view.scale, height: board.frame.height * view.scale)
+            let clipped = visibleRect.intersection(rect)
+            if !clipped.isEmpty { addCursorRect(clipped, cursor: .arrow) }
+        }
+    }
+
+    private func drawGrid(_ area: CGRect, view: DesignCamera, context: CGContext) {
+        let step = view.gridSpacing
+        let x = view.origin.x + floor((area.minX - view.origin.x) / step) * step
+        let y = view.origin.y + floor((area.minY - view.origin.y) / step) * step
+        context.saveGState()
+        NSColor(Color.dockSecondaryText).withAlphaComponent(0.33).setFill()
+        for row in stride(from: y, through: area.maxY, by: step) {
+            for column in stride(from: x, through: area.maxX, by: step) {
+                context.fillEllipse(in: CGRect(x: column - 0.85, y: row - 0.85, width: 1.7, height: 1.7))
+            }
+        }
+        context.restoreGState()
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -55,9 +111,14 @@ final class DesignCanvasView: NSView {
         }
         let selected = preview?.id ?? workspace.selection
         let view = camera
+        drawGrid(dirtyRect.insetBy(dx: -1, dy: -1), view: view, context: context)
         let layers = Dictionary(grouping: scene.nodes, by: \.board)
         let translation = drag?.revision == scene.revision ? offset : .zero
+        let now = ProcessInfo.processInfo.systemUptime
         for board in scene.boards {
+            let step = reveal?.steps[board.id]
+            let progress = step?.progress(at: now) ?? 1
+            if progress == 0 && step?.previous == nil { continue }
             let moving = drag?.node?.id == board.id
             let x = board.x + (moving ? translation.width : 0)
             let y = board.y + (moving ? translation.height : 0)
@@ -65,6 +126,8 @@ final class DesignCanvasView: NSView {
                 x: view.origin.x + x * view.scale, y: view.origin.y + y * view.scale,
                 width: board.frame.width * view.scale, height: board.frame.height * view.scale)
             guard rect.insetBy(dx: -4, dy: -24).intersects(dirtyRect) else { continue }
+            context.saveGState()
+            if step?.previous == nil { context.setAlpha(progress) }
             let label = (board.text ?? "") as NSString
             label.draw(
                 in: CGRect(x: rect.minX, y: rect.minY - 20, width: rect.width, height: 18),
@@ -77,17 +140,20 @@ final class DesignCanvasView: NSView {
             context.scaleBy(x: view.scale, y: view.scale)
             DesignArtwork.draw(
                 board, layers: layers[board.id] ?? [], selection: selected,
-                offset: translation, scale: view.scale)
+                offset: translation, scale: view.scale, reveal: reveal, now: now)
             context.restoreGState()
             if selected == board.id {
                 NSColor(Color.dockAccent).setStroke()
                 rect.insetBy(dx: -2, dy: -2).frame(withWidth: 2)
             }
+            context.restoreGState()
         }
     }
 
     override func mouseDown(with event: NSEvent) {
         guard let workspace, let scene = workspace.scene else { return }
+        present(nil)
+        needsDisplay = true
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
         let node = DesignArtwork.hit(camera.world(point), in: scene)
@@ -97,6 +163,7 @@ final class DesignCanvasView: NSView {
             return
         }
         guard node == nil || workspace.editable else { return }
+        if node == nil { NSCursor.closedHand.set() }
         drag = Drag(start: point, camera: camera, node: node, revision: scene.revision)
     }
 
@@ -106,6 +173,8 @@ final class DesignCanvasView: NSView {
         let dx = point.x - drag.start.x
         let dy = point.y - drag.start.y
         if drag.node == nil {
+            guard dx != 0 || dy != 0 else { return }
+            NSCursor.closedHand.set()
             workspace.camera = DesignCamera(
                 origin: CGPoint(x: drag.camera.origin.x + dx, y: drag.camera.origin.y + dy),
                 scale: drag.camera.scale)
@@ -117,6 +186,10 @@ final class DesignCanvasView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         defer {
+            if let drag, drag.node == nil {
+                NSCursor.openHand.set()
+                window?.invalidateCursorRects(for: self)
+            }
             drag = nil
             offset = .zero
             needsDisplay = true
@@ -127,6 +200,7 @@ final class DesignCanvasView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        guard event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 else { return }
         var next = camera
         next.origin.x += event.scrollingDeltaX
         next.origin.y += event.scrollingDeltaY
@@ -134,6 +208,7 @@ final class DesignCanvasView: NSView {
     }
 
     override func magnify(with event: NSEvent) {
+        guard event.magnification != 0 else { return }
         workspace?.camera = camera.zoom(1 + event.magnification, around: convert(event.locationInWindow, from: nil))
     }
 

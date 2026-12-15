@@ -26,23 +26,24 @@ struct DesignSurface: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            toolbar
+            toolbar.dockPadding(.horizontal, DockSpacing.inspectorInset)
             if let scene = workspace.scene, !scene.nodes.isEmpty {
                 DesignCanvas(workspace: workspace, preview: draft?.preview(in: scene), ask: { ask(false) })
                     .background(Color.dockSurface2)
                     .clipped()
                     .disabled(workspace.editor != nil)
             } else {
-                empty
+                empty.dockPadding(.horizontal, DockSpacing.inspectorInset)
             }
             if let editor = workspace.editor {
-                textEditor(editor)
+                textEditor(editor).dockPadding(.horizontal, DockSpacing.inspectorInset)
             } else if let scene = workspace.scene, !scene.nodes.isEmpty {
-                selectionBar(scene)
+                selectionBar(scene).dockPadding(.horizontal, DockSpacing.inspectorInset)
             }
             if workspace.owner.draft != nil, workspace.scene?.nodes.isEmpty == false {
                 Text("Send a message to save this design with the chat.")
                     .dockFont(.body).foregroundStyle(Color.dockSecondaryText).multilineTextAlignment(.center)
+                    .dockPadding(.horizontal, DockSpacing.inspectorInset)
             }
             if let error = workspace.stale ?? workspace.notice {
                 HStack {
@@ -55,6 +56,7 @@ struct DesignSurface: View {
                     }
                 }
                 .foregroundStyle(Color.dockSecondaryText)
+                .dockPadding(.horizontal, DockSpacing.inspectorInset)
             }
         }
         .dockButtonSize(.compact)
@@ -67,9 +69,15 @@ struct DesignSurface: View {
             guard visible else { return }
             await workspace.refresh()
         }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: DesignCommand.published)) { note in
+            guard visible, workspace.owner.draft == nil, note.object as? String == workspace.owner.file.key else {
+                return
+            }
+            Task { await workspace.refresh(live: true) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .hermDesignChanged)) { note in
             guard visible, let source = note.object as? DockModel, source === workspace.model else { return }
-            Task { await workspace.refresh() }
+            Task { await workspace.refresh(live: !workspace.saving) }
         }
         .sheet(isPresented: $sheet) {
             fullPage.frame(minWidth: 640, minHeight: 460).modifier(ReviewSheetContext())
@@ -142,7 +150,13 @@ struct DesignSurface: View {
                 workspace.history(.redo)
             }.disabled(!workspace.editable || workspace.scene?.canRedo != true)
             Spacer(minLength: 0)
-            DockIconButton(icon: .frameCorners, label: "Fit artboards (⌘0)", hasBackground: false, style: style) {
+            DockIconButton(
+                icon: .frameCorners, label: "Fit artboards (⌘0)",
+                help: workspace.camera == nil
+                    ? "Fitting all artboards automatically. Pan or zoom to pause."
+                    : "Fit all artboards and follow new ones (⌘0)",
+                isOn: workspace.camera == nil, hasBackground: false, style: style
+            ) {
                 workspace.camera = nil
             }.disabled(workspace.scene?.nodes.isEmpty != false)
             DockMenu {

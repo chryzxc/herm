@@ -1529,7 +1529,11 @@ No plugin setup is needed.
 To watch the agent work, ask “Design three editable posters in Herm Design,
 one artboard at a time.” Agent editing uses the local terminal tool to call
 Herm’s built-in Design command. Approve it if your terminal policy prompts.
-The first successful edit opens the tab and each saved batch updates the canvas.
+The first successful edit opens the tab. As the agent saves, artboards and
+layers appear in sequence. Click the canvas to skip ahead. With macOS Reduce
+Motion enabled, each save appears immediately. **Fit Artboards** starts on
+and keeps new boards in view. Drag the dotted background to pan or pinch
+to zoom. Click **Fit** (⌘0) to resume automatic fitting.
 Manual editing works even when the terminal tool is unavailable.
 
 Herm keeps artwork in `~/Library/Application Support/Herm/Design` by local

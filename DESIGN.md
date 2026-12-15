@@ -3136,7 +3136,15 @@ on the first successful live design change in a turn. Replay and background chat
 must not steal focus. The inspector and its expanded page share selection, camera
 and text draft. Use the window's expanded page stack, with a sheet in narrow layouts.
 Keep controls in the toolbar and put the selected layer's actions below the canvas.
-Fit follows the full composition until the user pans or zooms. Artwork colors and
+The grid and canvas span the full inspector width. Keep the toolbar, layer
+controls and messages inset. Drag the dotted background to pan. Dots follow the artwork through pan and zoom.
+Show an open hand over that background and a closed hand while panning.
+Reveal agent saves board by board, fading in shapes and revealing new text
+from left to right. Keep manual edits immediate. Clicking the canvas skips
+to the latest committed revision. Respect Reduce Motion. Exports and copies
+always use the complete artwork without the grid.
+Fit Artboards starts on, with a visible indicator, and follows the full
+composition until the user pans or zooms. Click Fit or press ⌘0 to resume. Artwork colors and
 type sizes come from the artwork. Chrome and selection use Herm roles.
 
 Keep Add, Undo, Redo and Fit visible at inspector width. Place export, refresh

@@ -2,6 +2,8 @@ import Foundation
 
 /// The app executable handles Design requests before any SwiftUI scene or gateway starts.
 enum DesignCommand {
+    static let published = Notification.Name("io.github.chryzxc.Herm.designPublished")
+
     static func run(_ arguments: [String]) -> Int32 {
         guard arguments.count == 4, let file = DesignFile(key: arguments[2]) else { return 2 }
         do {
@@ -12,6 +14,8 @@ enum DesignCommand {
             case "apply":
                 let input = FileHandle.standardInput.readData(ofLength: 500_001)
                 let scene = try file.publish(input)
+                DistributedNotificationCenter.default().postNotificationName(
+                    published, object: file.key, userInfo: nil, deliverImmediately: true)
                 print("herm-design-saved \(file.key) \(scene.revision)")
             default: return 2
             }
@@ -49,7 +53,9 @@ enum DesignCommand {
         return text + "\n\n<herm-design>\n" + """
             For visual artwork in this chat's Herm Design canvas only, use the local terminal. For ordinary code, questions and unrelated tasks ignore this note.
             Read first: \(command) read
-            Publish each small batch separately: \(command) apply <<'HERM_JSON'
+            Build visibly in stages. Publish the first artboard right away, then add backgrounds, shapes,
+            headlines and details in separate small saves as you work. Finish one board before starting the next.
+            Do not wait until the entire design is complete. Publish each small batch separately: \(command) apply <<'HERM_JSON'
             {"revision":0,"changes":[{"id":"cover","kind":"board","text":"Cover","width":1200,"height":800}]}
             HERM_JSON
             Replace the example with actual JSON using the last revision. Run each apply by itself. The last number printed is the new revision. On conflict read again and preserve user edits.

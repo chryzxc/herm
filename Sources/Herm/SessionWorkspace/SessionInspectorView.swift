@@ -544,6 +544,7 @@ struct SessionInspector: View {
                     displayedSection == .github || displayedSection == .browser || displayedSection == .timeline
                         || displayedSection == .pullRequests || displayedSection == .issues
                         || displayedSection == .iosSimulator || displayedSection == .androidEmulator
+                        || displayedSection == .design
                         ? 0 : DockSpacing.inspectorInset
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

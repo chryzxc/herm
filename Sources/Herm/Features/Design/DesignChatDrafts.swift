@@ -5,6 +5,7 @@ import Foundation
 /// with the composer, never under a shared "new" filename.
 @MainActor
 final class DesignChatDrafts {
+    var livePublication: (key: String, time: TimeInterval)?
     let projectChanged = PassthroughSubject<Void, Never>()
     private var drafts: [SessionComposerDraft.Key: DesignDocument] = [:]
     private var pending: [String: DesignDocument] = [:]

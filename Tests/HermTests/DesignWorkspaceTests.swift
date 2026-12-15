@@ -294,6 +294,66 @@ struct DesignWorkspaceTests {
         #expect(try file.read().revision == 2)
     }
 
+    @Test func liveRefreshFollowsBoardsAndPreservesManualCamera() async throws {
+        let client = DesignFixtureClient()
+        let model = DockModel(initialSessionID: "design-live", loadArchives: false, rpcClient: client)
+        let workspace = DesignWorkspace(model: model, owner: try #require(DesignOwner(model)), file: client.file)
+        await workspace.refresh()
+        #expect(workspace.camera == nil && workspace.reveal == nil)
+        try client.seed()
+        await workspace.refresh(live: true)
+        #expect(workspace.scene?.boards.count == 1 && workspace.camera == nil)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            #expect(workspace.reveal?.steps.count == 3)
+        }
+        let manual = DesignCamera(origin: CGPoint(x: 60, y: -120), scale: 1.5)
+        workspace.camera = manual
+        let update = Data(
+            #"{"revision":1,"changes":[{"id":"next","kind":"board","text":"Next","width":900,"height":500,"x":900}]}"#
+                .utf8)
+        _ = try client.file.publish(update)
+        await workspace.refresh(live: true)
+        #expect(workspace.camera == manual && workspace.scene?.boards.count == 2)
+        let scene = try #require(workspace.scene)
+        let size = CGSize(width: 400, height: 500)
+        let fit = DesignCamera.fit(scene.bounds, in: size)
+        for board in scene.boards {
+            #expect(fit.origin.x + board.frame.minX * fit.scale >= 0)
+            #expect(fit.origin.x + board.frame.maxX * fit.scale <= size.width)
+        }
+        _ = try client.file.apply(.move("sun", CGPoint(x: 220, y: 205)), revision: 2)
+        await workspace.refresh()
+        #expect(workspace.reveal == nil && workspace.scene?.revision == 3)
+    }
+
+    @Test func liveLayersAppearInBoardOrderAndContinueAcrossSaves() throws {
+        let client = DesignFixtureClient()
+        try client.seed()
+        let first = try client.file.read()
+        let reveal = DesignReveal(from: nil, to: first, continuing: nil, now: 10)
+        let board = try #require(reveal.steps["cover"])
+        let shape = try #require(reveal.steps["sun"])
+        let title = try #require(reveal.steps["title"])
+        #expect(board.start < shape.start && shape.start < title.start)
+        #expect(board.progress(at: 10.2) > 0 && title.progress(at: 10.2) == 0)
+        let next = try client.file.publish(Data(#"{"revision":1,"changes":[{"id":"sun","x":40}]}"#.utf8))
+        let overlap = DesignReveal(from: first, to: next, continuing: reveal, now: 10.4)
+        #expect(overlap.steps["cover"] == nil)
+        #expect(overlap.steps["title"]?.start == title.start)
+        #expect(overlap.steps["sun"]?.previous?.x == 460)
+        #expect(overlap.steps.values.allSatisfy { $0.progress(at: overlap.end + 0.01) == 1 })
+        #expect(next.node("sun")?.x == 40)
+        let settled = DesignReveal(from: next, to: next, continuing: overlap, now: 20)
+        #expect(settled.steps.isEmpty)
+    }
+
+    @Test func gridKeepsReadableSpacingThroughZoom() {
+        for scale: CGFloat in [0.001, 0.25, 0.8, 1, 2, 8] {
+            let camera = DesignCamera(origin: CGPoint(x: -340, y: 930), scale: scale)
+            #expect((16...32).contains(camera.gridSpacing))
+        }
+    }
+
     @Test func zoomKeepsTheSameArtworkUnderThePointer() {
         let camera = DesignCamera.fit(
             CGRect(x: -800, y: 240, width: 3200, height: 900), in: CGSize(width: 400, height: 600))

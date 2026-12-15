@@ -2056,6 +2056,7 @@ extension DockModel {
                     let owner = DesignOwner(self), DesignCommand.committed(result, key: owner.file.key)
                 {
                     let key = owner.file.key
+                    designDrafts.livePublication = (key, ProcessInfo.processInfo.systemUptime)
                     if !activeToolCalls.contains(where: {
                         $0.name == "terminal" && $0.isComplete && DesignCommand.committed($0.result ?? "", key: key)
                     }) {

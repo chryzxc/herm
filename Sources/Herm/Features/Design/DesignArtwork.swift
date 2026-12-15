@@ -12,6 +12,12 @@ struct DesignCamera: Equatable {
         return Self(origin: origin, scale: scale)
     }
 
+    /// Keep dots aligned to the world origin and legible at every zoom level.
+    var gridSpacing: CGFloat {
+        let step = 24 * scale
+        return step * pow(2, ceil(log2(16 / step)))
+    }
+
     func world(_ point: CGPoint) -> CGPoint {
         CGPoint(x: (point.x - origin.x) / scale, y: (point.y - origin.y) / scale)
     }
@@ -56,7 +62,7 @@ enum DesignArtwork {
 
     static func draw(
         _ board: DesignNode, layers: [DesignNode], selection: String? = nil,
-        offset: CGSize = .zero, scale: CGFloat = 1
+        offset: CGSize = .zero, scale: CGFloat = 1, reveal: DesignReveal? = nil, now: TimeInterval = 0
     ) {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
@@ -66,25 +72,58 @@ enum DesignArtwork {
         area.fill()
         var outline: CGRect?
         for node in layers {
+            let step = reveal?.steps[node.id]
+            let progress = step?.progress(at: now) ?? 1
+            if progress == 0 && step?.previous == nil { continue }
             var rect = frame(node)
             if selection == node.id {
                 rect = rect.offsetBy(dx: offset.width, dy: offset.height)
                 outline = rect
             }
-            guard area.intersects(rect) else { continue }
-            node.fill.color.setFill()
-            switch node.kind {
-            case .text: attributed(node).draw(at: rect.origin)
-            case .ellipse: NSBezierPath(ovalIn: rect).fill()
-            case .rect:
-                let radius = node.radius ?? 0
-                NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-            case .board: break
+            if progress < 1, let previous = step?.previous {
+                let old = frame(previous)
+                rect.origin.x = old.minX + (rect.minX - old.minX) * progress
+                rect.origin.y = old.minY + (rect.minY - old.minY) * progress
+                if node.kind != .text {
+                    rect.size.width = old.width + (rect.width - old.width) * progress
+                    rect.size.height = old.height + (rect.height - old.height) * progress
+                }
             }
+            guard area.intersects(rect) else { continue }
+            if progress < 1 {
+                NSGraphicsContext.saveGraphicsState()
+                if let previous = step?.previous {
+                    if previous.kind == .text {
+                        NSGraphicsContext.current?.cgContext.setAlpha(1 - progress)
+                    }
+                    drawLayer(
+                        previous,
+                        in: CGRect(origin: rect.origin, size: previous.kind == .text ? frame(previous).size : rect.size)
+                    )
+                }
+                NSGraphicsContext.current?.cgContext.setAlpha(progress)
+                if node.kind == .text && step?.previous == nil {
+                    CGRect(x: rect.minX, y: rect.minY, width: rect.width * progress, height: rect.height).clip()
+                }
+            }
+            drawLayer(node, in: rect)
+            if progress < 1 { NSGraphicsContext.restoreGraphicsState() }
         }
         if let outline {
             NSColor(Color.dockAccent).setStroke()
             outline.insetBy(dx: -2 / scale, dy: -2 / scale).frame(withWidth: 2 / scale)
+        }
+    }
+
+    private static func drawLayer(_ node: DesignNode, in rect: CGRect) {
+        node.fill.color.setFill()
+        switch node.kind {
+        case .text: attributed(node).draw(at: rect.origin)
+        case .ellipse: NSBezierPath(ovalIn: rect).fill()
+        case .rect:
+            let radius = node.radius ?? 0
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+        case .board: break
         }
     }
 
