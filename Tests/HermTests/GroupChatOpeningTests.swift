@@ -181,7 +181,9 @@ struct GroupChatOpeningTests {
 
     @Test
     func largeRoomFollowsTailAndKeepsReadingPositionDuringNewReplies() async throws {
-        let client = OpeningRoomClient(messageCount: 400)
+        let messageCount = 400
+        let windowSize = GroupChatStore.historyWindow
+        let client = OpeningRoomClient(messageCount: messageCount)
         let store = GroupChatStore()
         store.replyNotifier = { _, _ in }
         store.bind(to: client)
@@ -193,6 +195,7 @@ struct GroupChatOpeningTests {
             )
             .dockThemedRoot()
             .environment(\.dockHostVisible, true)
+            .environment(\.accessibilityReduceMotion, true)
             .transaction { $0.disablesAnimations = true })
         host.frame = NSRect(x: 0, y: 0, width: 700, height: 650)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -201,19 +204,32 @@ struct GroupChatOpeningTests {
         defer { window.orderOut(nil) }
         for _ in 0..<100 {
             host.layoutSubtreeIfNeeded()
-            if store.events["existing"]?.count == 400, scrollableTranscript(in: host) != nil { break }
+            if store.events["existing"]?.count == windowSize, scrollableTranscript(in: host) != nil { break }
             try await Task.sleep(for: .milliseconds(20))
         }
         let transcript = try #require(scrollableTranscript(in: host))
         let controller = ConversationScrollController()
         controller.clipView = transcript.contentView
-        try await Task.sleep(for: .milliseconds(200))
+        for _ in 0..<100 {
+            host.layoutSubtreeIfNeeded()
+            if let geometry = controller.geometry,
+                geometry.distanceToBottom < ConversationScrollMetrics.pastEndTolerance
+            {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
         let tail = try #require(controller.geometry)
         #expect(tail.distanceToBottom < ConversationScrollMetrics.pastEndTolerance, "\(tail)")
 
-        store.requestFocus("stored-200", in: "existing")
-        try await Task.sleep(for: .milliseconds(260))
-        host.layoutSubtreeIfNeeded()
+        store.requestFocus("stored-\(messageCount - windowSize / 2)", in: "existing")
+        for _ in 0..<100 {
+            host.layoutSubtreeIfNeeded()
+            if let geometry = controller.geometry, tail.visibleTop - geometry.visibleTop > tail.visibleHeight {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
         let reading = try #require(controller.geometry)
         #expect(store.focusRequests["existing"] == nil)
         #expect(tail.visibleTop - reading.visibleTop > tail.visibleHeight, "\(tail) → \(reading)")
@@ -222,7 +238,7 @@ struct GroupChatOpeningTests {
         try await Task.sleep(for: .milliseconds(200))
         host.layoutSubtreeIfNeeded()
         #expect(abs((try #require(controller.geometry)).visibleTop - reading.visibleTop) < 2)
-        #expect(store.events["existing"]?.count == 401)
+        #expect(store.events["existing"]?.count == windowSize + 1)
     }
 
     private func scrollableTranscript(in view: NSView) -> NSScrollView? {

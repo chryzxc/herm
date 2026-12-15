@@ -971,8 +971,6 @@ struct ConversationTranscriptIntegrationTests {
         let anchor = try #require(fixture.coordinator.rowViewports.first { $0.index == 250 })
         try fixture.move(to: anchor.minY + 20)
         try await fixture.settle()
-        let top = try #require(fixture.controller.geometry).visibleTop
-        let bodies = fixture.evaluations.messageBodies
         let timeline = try #require(fixture.timeline)
         // This fixture's window stays offscreen; subscribe explicitly so this
         // test exercises simultaneous updates independently of occlusion.
@@ -982,6 +980,15 @@ struct ConversationTranscriptIntegrationTests {
             try await Task.sleep(for: .milliseconds(20))
         }
         try #require(!timeline.turns.isEmpty)
+        var stable = 0
+        for _ in 0..<20 where stable < 2 {
+            let count = fixture.evaluations.messageBodies
+            try await fixture.settle()
+            stable = fixture.evaluations.messageBodies == count ? stable + 1 : 0
+        }
+        try #require(stable == 2)
+        let top = try #require(fixture.controller.geometry).visibleTop
+        let bodies = fixture.evaluations.messageBodies
         let scans = timeline.historyScanCount
         for batch in 0..<5 {
             for index in 0..<200 {

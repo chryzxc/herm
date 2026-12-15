@@ -314,13 +314,17 @@ final class SessionTranscriptCache {
         for (original, current) in zip(restored.messages, stable.messages) {
             remapped[current.id] = references[original.id]
         }
-        // The compact refresh omits inline image bytes. Reuse only images from the same stored row.
+        // Reuse cached image references only for a matching stored row.
         let previousImages = Dictionary(
-            previous.messages.filter { !$0.images.isEmpty }.map { ($0.id, $0.images) },
+            previous.messages.filter { !$0.restoredImageURLs.isEmpty }.map { ($0.id, $0.restoredImageURLs) },
             uniquingKeysWith: { first, _ in first })
+        let storedIDs = Set(stable.rowIDs.values)
         let messages = stable.messages.map { message in
-            guard message.images.isEmpty, let images = previousImages[message.id] else { return message }
-            return message.attachingImages(images)
+            guard storedIDs.contains(message.id), !message.hasImages, let urls = previousImages[message.id]
+            else { return message }
+            var message = message
+            message.restoredImageURLs = urls
+            return message
         }
         return makeEntry(
             RestoredTranscript(messages: messages, rowIDs: stable.rowIDs), references: remapped,

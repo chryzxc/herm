@@ -1387,6 +1387,8 @@ Latest activity enrichment has an independent cancellable owner so archive reads
 do not delay core status. Only explicit recency and message-count metadata can
 validate reused activity steps; storage is bounded to 512 sessions/10,000 steps.
 Diff gutters use cached UTF-16 row offsets to start at the visible range.
+Wrapped diffs keep their measured width and aligned rows while the next width is
+measured. Apply the new widths and row spacing together.
 Local Review matches prepared patches off the UI actor and applies only the
 current query and comparison revision. Keep the existing search controls and
 selection in place while results update. Confirmed

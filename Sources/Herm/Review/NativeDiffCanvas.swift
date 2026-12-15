@@ -255,6 +255,8 @@ final class DiffCanvasContainer: NSView {
                 storage.endEditing()
             }
             let width = widths[index]
+            text.textContainer?.containerSize = NSSize(
+                width: max(1, width - 2 * text.textContainerInset.width), height: .greatestFiniteMagnitude)
             text.setFrameSize(NSSize(width: width, height: max(text.minSize.height, column.height)))
         }
         restoreScroll(in: stack.arrangedSubviews.compactMap { $0 as? NSScrollView })
@@ -367,10 +369,10 @@ final class DiffCanvasContainer: NSView {
                 text.font = codeFont
                 text.backgroundColor = NSColor(Color.dockCanvas)
                 text.textContainerInset = NSSize(width: 8, height: 8)
-                text.isVerticallyResizable = true
+                text.isVerticallyResizable = !wraps
                 text.isHorizontallyResizable = !wraps
                 text.autoresizingMask = []
-                text.textContainer?.widthTracksTextView = wraps
+                text.textContainer?.widthTracksTextView = false
                 text.textContainer?.containerSize = NSSize(
                     width: wraps
                         ? max(1, text.frame.width - 2 * text.textContainerInset.width) : .greatestFiniteMagnitude,

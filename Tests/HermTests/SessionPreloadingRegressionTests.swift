@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import Testing
 
@@ -128,8 +127,8 @@ struct SessionPreloadingRegressionTests {
         let row = HermesSession(
             id: "chat", profileID: "one", title: "Chat", preview: "", startedAt: nil,
             messageCount: 2, source: "test", isWorking: true)
-        let image = NSImage(size: NSSize(width: 8, height: 8))
-        let prompt = ChatMessage(role: .user, text: "Request", image: image)
+        let image = URL(fileURLWithPath: "/tmp/fixture.png")
+        let prompt = ChatMessage(role: .user, text: "Request", restoredImageURLs: [image])
         let partial = ChatMessage(role: .hermes, text: "In progress")
         cache.store(
             RestoredTranscript(messages: [prompt, partial], rowIDs: [1: prompt.id]),
@@ -147,7 +146,7 @@ struct SessionPreloadingRegressionTests {
         receive("In progress now")
         let refreshed = try #require(cache.value(for: "chat"))
         #expect(refreshed.messages.first?.id == prompt.id)
-        #expect(refreshed.messages.first?.image === image)
+        #expect(refreshed.messages.first?.restoredImageURLs == [image])
         #expect(refreshed.messages.last?.text == "In progress now")
         #expect(!refreshed.isPreloaded)
         receive("In progress but obsolete")

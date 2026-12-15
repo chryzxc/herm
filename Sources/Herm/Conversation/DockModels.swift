@@ -563,7 +563,7 @@ struct ChatMessage: Identifiable, Equatable {
     let role: Role
     let text: String
     let images: [NSImage]
-    let restoredImageURLs: [URL]
+    var restoredImageURLs: [URL]
     let attachmentURLs: [URL]
     let timestamp: Date
     let modelName: String?

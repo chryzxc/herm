@@ -774,6 +774,7 @@ struct GroupChatTests {
         let (pause, release) = AsyncStream<Void>.makeStream()
         client.sendPause = pause
         client.failSendAfterPause = !success
+        client.receiptVariant = "exact"
         defer { release.finish() }
         let store = GroupChatStore(defaults: freshDefaults())
         store.bind(to: client)

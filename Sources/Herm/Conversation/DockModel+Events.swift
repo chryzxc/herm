@@ -955,10 +955,9 @@ extension DockModel {
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && $0 != BotService.canonicalBotChatTitle }
         addResolvedApprovalAliases(Set(identities))
-        let profile = sessionProfileID ?? profileScopeID
         guard
             let approval = identities.compactMap({ pendingApprovalsBySessionID[$0] }).first(where: {
-                $0.profileID == profile
+                isCurrentApprovalProfile($0.profileID)
             })
         else {
             approvalTitle = nil

@@ -1226,7 +1226,8 @@ Source control alongside a real Herm conversation:
   incomplete coverage and changed sources remain visible.
 - Shared native diffs support syntax colors, split/unified layouts, wrapping, Find,
   expanded review, private line-range revision notes, and validated local context expansion.
-  Large wrapped diffs update during panel resizing in either layout.
+  Large wrapped diffs preserve selection during panel resizing and keep matching
+  rows aligned in split view.
 - The repository editor updates line numbers and the status bar from the same
   line index as you edit.
 - Revision notes stage context in the source conversation. Use **+** beside a PR

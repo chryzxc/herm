@@ -839,7 +839,11 @@ struct VoiceQueueLifecycleTests {
         #expect(oldAnswers.count == 1)
         #expect(oldAnswers.first?.params["choice"] as? String == ApprovalChoice.deny)
 
+        // Completion puts an unscoped chat in the index under the default profile.
+        try #require(model.sessionProfiles("voice-queue") == ["default"])
         event(model, "approval.request", ["request_id": "second", "command": "Spotify playback"])
+        let freshApproval = try #require(model.currentConversationApproval)
+        #expect(freshApproval.approval.requestID == "second")
         func secondApprovalIsReady() -> Bool {
             guard let approval = model.currentConversationApproval, approval.approval.requestID == "second" else {
                 return false

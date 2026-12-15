@@ -24,20 +24,23 @@ extension DockModel {
     func voiceApproval(
         records: [ConversationApproval], answers: [AttentionRequest: AttentionAnswerState]
     ) -> VoiceApproval? {
-        let profile = sessionProfileID ?? profileScopeID
         guard
             let record = records.last(where: {
-                $0.profileID == profile && !$0.aliases.isDisjoint(with: promptSessionIDs)
+                isCurrentApprovalProfile($0.profileID) && !$0.aliases.isDisjoint(with: promptSessionIDs)
             }), !record.resolved
         else { return nil }
         return VoiceApproval(record: record, answer: record.target.flatMap { answers[$0] } ?? record.legacyAnswer)
     }
 
     var currentConversationApproval: ConversationApproval? {
-        let profile = sessionProfileID ?? profileScopeID
         return conversationApprovals.last {
-            $0.profileID == profile && !$0.aliases.isDisjoint(with: promptSessionIDs)
+            isCurrentApprovalProfile($0.profileID) && !$0.aliases.isDisjoint(with: promptSessionIDs)
         }
+    }
+
+    // The session index can start reporting the default profile after a legacy chat's first turn.
+    func isCurrentApprovalProfile(_ profileID: String?) -> Bool {
+        (profileID ?? "default") == (sessionProfileID ?? profileScopeID ?? "default")
     }
 
     func captureConversationApproval(
@@ -45,7 +48,7 @@ extension DockModel {
         profileID: String?, aliases: Set<String>
     ) -> ConversationApproval? {
         let index = conversationApprovals.firstIndex {
-            $0.profileID == profileID && !$0.aliases.isDisjoint(with: aliases)
+            ($0.profileID ?? "default") == (profileID ?? "default") && !$0.aliases.isDisjoint(with: aliases)
         }
         if let index {
             let old = conversationApprovals[index]
@@ -95,10 +98,9 @@ extension DockModel {
     }
 
     func addResolvedApprovalAliases(_ aliases: Set<String>) {
-        let profile = sessionProfileID ?? profileScopeID
         guard
             let index = conversationApprovals.lastIndex(where: {
-                $0.resolved && $0.profileID == profile && !$0.aliases.isDisjoint(with: aliases)
+                $0.resolved && isCurrentApprovalProfile($0.profileID) && !$0.aliases.isDisjoint(with: aliases)
             })
         else { return }
         conversationApprovals[index].aliases.formUnion(aliases)
@@ -131,7 +133,7 @@ extension DockModel {
                     return
                 }
                 guard sessionResumeGeneration == generation, self.sessionID == sessionID,
-                    (sessionProfileID ?? profileScopeID) == record.profileID,
+                    isCurrentApprovalProfile(record.profileID),
                     currentConversationApproval?.id == record.id, currentConversationApproval?.resolved == false,
                     pendingApprovalsBySessionID[sessionID] == pending
                 else {
@@ -147,7 +149,7 @@ extension DockModel {
                     throw HermesGateway.GatewayError.malformedResponse
                 }
                 guard sessionResumeGeneration == generation, self.sessionID == sessionID,
-                    (sessionProfileID ?? profileScopeID) == record.profileID,
+                    isCurrentApprovalProfile(record.profileID),
                     currentConversationApproval?.id == record.id, currentConversationApproval?.resolved == false,
                     pendingApprovalsBySessionID[sessionID] == pending
                 else {
@@ -178,7 +180,7 @@ extension DockModel {
                 let result = try await sessionRPCClient.request(
                     HermesFeatureIDs.ID.approvalPending.rawValue, params: params)
                 guard sessionResumeGeneration == generation, self.sessionID == sessionID,
-                    (sessionProfileID ?? profileScopeID) == record.profileID,
+                    isCurrentApprovalProfile(record.profileID),
                     currentConversationApproval?.id == id, currentConversationApproval?.resolved == false,
                     pendingApprovalsBySessionID[sessionID] == active,
                     let pending = result["approvals"] as? [[String: Any]]
