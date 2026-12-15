@@ -192,6 +192,12 @@ final class DiffCanvasContainer: NSView {
         }
 
         if texts.allSatisfy({ $0.lines.count <= 128 }), columns.allSatisfy({ $0.source.utf8.count <= 4096 }) {
+            // Legacy scrollbars can retile the document as its height changes.
+            // Synchronous measurements can keep AppKit's normal sizing behavior.
+            for text in texts {
+                text.isVerticallyResizable = true
+                text.textContainer?.widthTracksTextView = true
+            }
             let layout = DiffWrappedColumn.align(columns, fontSize: fontSize, lineSpacing: lineSpacing)
             applyWrappedLayout(layout, texts: texts, widths: widths, base: base)
             return
@@ -255,8 +261,10 @@ final class DiffCanvasContainer: NSView {
                 storage.endEditing()
             }
             let width = widths[index]
-            text.textContainer?.containerSize = NSSize(
-                width: max(1, width - 2 * text.textContainerInset.width), height: .greatestFiniteMagnitude)
+            if let container = text.textContainer, !container.widthTracksTextView {
+                container.containerSize = NSSize(
+                    width: max(1, width - 2 * text.textContainerInset.width), height: .greatestFiniteMagnitude)
+            }
             text.setFrameSize(NSSize(width: width, height: max(text.minSize.height, column.height)))
         }
         restoreScroll(in: stack.arrangedSubviews.compactMap { $0 as? NSScrollView })
