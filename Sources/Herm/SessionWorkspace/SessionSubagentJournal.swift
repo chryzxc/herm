@@ -375,9 +375,15 @@ struct SessionSubagentJournal: View {
                         journalIcon(.arrowsOutSimple, label: "Expand work journal", action: expand)
                     }
                 }
-                let title = SessionSubagentJournalProjection.title(worker)
-                if showsActivity || (title != SessionTraceProjection.taskTitle(worker.goal) && title != worker.goal) {
-                    Text(title).dockFont(.body, weight: .semibold).lineLimit(2).textSelection(.enabled)
+                if let botMode, let profile = worker.profileID {
+                    DockObservedPane(model: botMode) { roster in
+                        let bot = roster.botsByID[profile]
+                        SessionSubagentIdentity(
+                            worker: worker, showsActivity: showsActivity, bot: bot,
+                            avatar: bot.flatMap { roster.avatarImages[$0.id] })
+                    }
+                } else {
+                    SessionSubagentIdentity(worker: worker, showsActivity: showsActivity)
                 }
                 if showsActivity {
                     DockSearchField(placeholder: "Search activity", text: $query)
@@ -438,22 +444,6 @@ struct SessionSubagentJournal: View {
                             eventRow(event, workerID: worker.id, linked: history.linkedRows.contains(event.id))
                         }
                     }
-                }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                if let profile = worker.profileID {
-                    LabeledContent("Profile", value: profile).dockFont(.metadata).foregroundStyle(
-                        Color.dockSecondaryText)
-                }
-                if let route = worker.modelRoute {
-                    LabeledContent("Model route", value: route).dockFont(.metadata).foregroundStyle(
-                        Color.dockSecondaryText)
-                }
-                if let role = worker.role, role != worker.name {
-                    LabeledContent("Role", value: role).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                }
-                if let model = worker.model, !model.isEmpty {
-                    LabeledContent("Model", value: model).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                 }
             }
         }

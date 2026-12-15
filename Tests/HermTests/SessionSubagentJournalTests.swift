@@ -7,6 +7,13 @@ import Testing
 struct SessionSubagentJournalTests {
     private let start = Date(timeIntervalSince1970: 1_000)
 
+    @Test func modelMarksRecognizeFamiliesAndLeaveUnknownModelsUnbranded() {
+        #expect(SessionSubagentIdentity.mark(for: "GPT-4.1-mini") == .openAI)
+        #expect(SessionSubagentIdentity.mark(for: "anthropic/claude-sonnet") == .claude)
+        #expect(SessionSubagentIdentity.mark(for: "openrouter/vendor/model") == .openRouter)
+        #expect(SessionSubagentIdentity.mark(for: "local-model") == nil)
+    }
+
     @Test func longAssignmentDoesNotRepeatUnderItsGeneratedTitle() {
         var worker = HermesSubagent(
             id: "review", goal: String(repeating: "Review configuration examples. ", count: 5), status: "stale")

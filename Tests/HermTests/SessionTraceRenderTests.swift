@@ -27,7 +27,8 @@ struct SessionTraceRenderTests {
         let live = HermesSubagent(
             id: "review", name: "Verify access review rules and fixture permissions",
             goal: "Review the permission fixtures and check the expected outcomes.",
-            profileID: "fixture-reviewer", status: "running", startedAt: start + 1, latestActivity: "Run access tests")
+            profileID: "fixture-reviewer", status: "running", model: "gpt-4.1-mini", startedAt: start + 1,
+            latestActivity: "Run access tests")
         let inventory = HermesSubagent(
             id: "inventory", name: "Configuration inventory", goal: "List the configuration inputs.",
             status: "completed", startedAt: start + 2, completedAt: start + 25,
