@@ -4655,10 +4655,13 @@ Confirming deletion checks that admission, then asks Hermes to withdraw it. The 
 shows progress in place. Remove the bubble only after Hermes confirms cancellation.
 If the message already started, keep it in the transcript. Hermes may interrupt that
 specific reply if the queue advances during deletion.
-Delivery unconfirmed offers a bounded, read-only Check status action, never automatic resend; a missing
-row in that window is inconclusive.
-If a send fails before reaching Hermes, withdraw its temporary user row and return the full draft to
-the owning composer when it is empty. Keep uncertain submissions in the transcript for confirmation.
+Delivery unconfirmed keeps a private local copy of the outgoing draft and its attachments, scoped to
+the gateway, profile, and saved conversation. Restore it with the transcript after refresh or restart.
+The footer offers Check status and Resend. In narrow rows the links move below the status.
+Resend confirms the destination and duplicate risk, checks recent Hermes history, and reuses the
+same bubble and attachments if delivery remains inconclusive and the conversation is idle.
+Keep the existing composer draft intact. When initial preparation fails before submission, return
+the outgoing draft to the owning composer when it is empty.
 Every message footer is a `ConversationMessageFooter`, anchored to the side its bubble hugs: always-shown
 actions sit on that side, status (Sending, Delivery unconfirmed, Steering, duration/tokens/model) beside them,
 and the hover-only timestamp at the outer edge, so its hidden slot never opens a gap between visible items.

@@ -121,6 +121,27 @@ struct ConversationTranscriptSourceTests {
         #expect(source.snapshot.navigatorItems.last?.searchText == "Latest prompt")
     }
 
+    @Test func backgroundDeliveryChecksDoNotRebuildTheSelectedTranscript() async throws {
+        let model = DockModel(initialSessionID: "open", loadArchives: false)
+        let source = ConversationTranscriptSource(
+            model: model, bots: BotModeModel(), actions: ConversationMessageActionState(),
+            voice: VoiceOutput(), coordinator: ConversationTranscriptCoordinator(), needsNavigator: false)
+        defer { source.suspend() }
+        let start = source.evaluationCount
+        for index in 0..<20 {
+            let key = SessionComposerDraft.Key(profileID: nil, sessionID: "background-\(index)")
+            model.deliveryChecksInFlight.insert(key)
+            model.deliveryCheckNotes[key] = "Pending"
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(source.evaluationCount == start)
+        model.deliveryChecksInFlight.insert(model.composerDraftKey)
+        model.deliveryCheckNotes[model.composerDraftKey] = "Checking"
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(source.snapshot.context.deliveryChecking)
+        #expect(source.snapshot.context.deliveryCheckNote == "Checking")
+    }
+
     @Test func deliveryStatusProjectionUpdatesAndIsScopedToOwner() {
         let model = DockModel(initialSessionID: "owner")
         defer { model.delegationMonitoringTask?.cancel() }

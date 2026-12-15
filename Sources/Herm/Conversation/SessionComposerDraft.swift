@@ -2,7 +2,7 @@ import Foundation
 
 /// Unsent input belongs to its conversation, independently of the mounted editor.
 struct SessionComposerDraft {
-    struct Key: Hashable {
+    struct Key: Hashable, Sendable {
         let profileID: String?
         let sessionID: String?
         var projectPath: String? = nil

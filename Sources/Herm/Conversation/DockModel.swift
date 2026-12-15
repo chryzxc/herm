@@ -94,6 +94,7 @@ final class DockModel: ObservableObject {
         return draft
     }
 
+    let sendRecovery: SessionSendRecovery?
     @Published var pendingSessionSends: [SessionPendingSend] = []
     var conversationQueue: HermesConversationQueue? {
         didSet { if oldValue != conversationQueue { conversationQueueChanges.send() } }
@@ -1055,7 +1056,8 @@ final class DockModel: ObservableObject {
         secondaryGatewaySettings: GatewayConnectionSettings? = nil,
         sidebarSessionSeenStore: SidebarSessionSeenStore? = nil,
         messagePinStore: MessagePinStore? = nil,
-        networkPath: HermNetworkPath? = nil
+        networkPath: HermNetworkPath? = nil,
+        sendRecovery: SessionSendRecovery? = nil
     ) {
         let agentStateStore = SessionAgentStateStore(fileURL: sessionAgentStateFileURL)
         self.messagePinStore =
@@ -1074,6 +1076,7 @@ final class DockModel: ObservableObject {
         self.voiceCapture = voiceCapture ?? VoiceCaptureCoordinator()
         self.secondaryGatewaySettings = secondaryGatewaySettings
         self.networkPath = networkPath ?? .shared
+        self.sendRecovery = sendRecovery
         self.sidebarSessionSeenStore =
             sidebarSessionSeenStore
             ?? (secondaryGatewaySettings == nil ? .shared : SidebarSessionSeenStore(defaults: defaults))

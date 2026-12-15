@@ -3,7 +3,7 @@ import SwiftUI
 /// Client-side reply: Hermes has no reply-to field, so the quote travels as a
 /// leading `> ↩ Author: snippet` line of the message text. It is persisted with
 /// the text, so history rehydrates it with no extra state.
-struct ReplyQuote: Equatable {
+struct ReplyQuote: Equatable, Codable, Sendable {
     let author: String
     let snippet: String
 

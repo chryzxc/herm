@@ -28,6 +28,7 @@ private final class ResponsePersistenceRPCClient: HermesRPCClientProtocol {
     var effortContinuation: CheckedContinuation<Void, Never>?
     var effortReturned = false
     var timeoutMethod: String?
+    var submissionReceipt: [String: Any] = ["status": "streaming"]
     private(set) var requests: [(method: String, params: [String: Any])] = []
 
     func connect() async throws {
@@ -86,7 +87,7 @@ private final class ResponsePersistenceRPCClient: HermesRPCClientProtocol {
             }
             return interruptResponse
         case "prompt.submit":
-            return ["status": "streaming"]
+            return submissionReceipt
         default:
             return [:]
         }
@@ -981,6 +982,84 @@ struct SessionResponsePersistenceReproductionTests {
         #expect(model.storedMessageReferences[second.id]?.rowID == 12)
         #expect(model.transcriptMessageIDsByRowID[12] == second.id)
         #expect(model.deliveryRowClaims[owner]?[11] != model.deliveryRowClaims[owner]?[12])
+    }
+
+    @Test func recoveryNamespaceSurvivesFreshLocalGatewaySettings() {
+        let first = DockModel(rpcClient: ResponsePersistenceRPCClient(), secondaryGatewaySettings: .init())
+        let next = DockModel(rpcClient: ResponsePersistenceRPCClient(), secondaryGatewaySettings: .init())
+        defer {
+            first.shutdown()
+            next.shutdown()
+        }
+        #expect(first.gatewaySettings.id != next.gatewaySettings.id)
+        #expect(first.sendRecoveryGatewayID == next.sendRecoveryGatewayID)
+    }
+
+    @Test(arguments: [false, true])
+    func unconfirmedSendSurvivesRestartAndResendChecksHistory(storedBeforeRetry: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = SessionSendRecovery(root: folder.appendingPathComponent("pending"))
+        let imageURL = folder.appendingPathComponent("example.png")
+        let imageBytes = Data([1, 2, 3])
+        try imageBytes.write(to: imageURL)
+        let firstRPC = ResponsePersistenceRPCClient()
+        firstRPC.timeoutMethod = "prompt.submit"
+        let first = DockModel(rpcClient: firstRPC, sendRecovery: store)
+        #expect(await first.resumeSession(session("origin"), reportFailure: true))
+        first.isVoiceMicMuted = true
+        first.voiceSessionID = first.sessionID
+        first.voiceState = .listening
+        first.draft = "Review this image"
+        first.pendingImages = [
+            ImageAttachment(image: NSImage(size: NSSize(width: 2, height: 2)), fileURL: imageURL)
+        ]
+        first.send()
+        try await waitFor { first.pendingSessionSends.first?.phase == .uncertain && !first.isSending }
+        let pending = try #require(first.pendingSessionSends.first)
+        let sentText = try #require(pending.submittedText)
+        expect(firstRPC.requests.first { $0.method == "prompt.submit" }?.params["voice_turn"] as? Bool == true)
+        first.shutdown()
+        try FileManager.default.removeItem(at: imageURL)
+
+        let rpc = ResponsePersistenceRPCClient()
+        rpc.submissionReceipt = ["status": "streaming", "user_row_id": 5]
+        let restarted = DockModel(rpcClient: rpc, sendRecovery: store)
+        defer { restarted.shutdown() }
+        #expect(await restarted.resumeSession(session("other"), reportFailure: true))
+        expect(restarted.pendingSessionSends.isEmpty)
+        #expect(await restarted.resumeSession(session("origin"), reportFailure: true))
+        let owner = restarted.composerDraftKey
+        expect(restarted.pendingSessionSends.first?.deliveryStatus == .unconfirmed)
+        expect(restarted.messages.first?.id == pending.message.id)
+        expect(restarted.messages.first?.hasImages == true)
+        await restarted.refreshCurrentSession()
+        expect(restarted.messages.filter { $0.id == pending.message.id }.count == 1)
+        expect(rpc.requests.allSatisfy { $0.method != "prompt.submit" })
+
+        if storedBeforeRetry {
+            rpc.historyRows = [["id": 5, "role": "user", "content": sentText]]
+        }
+        restarted.draft = "Keep this newer draft"
+        await restarted.resendPendingMessage(
+            pending.message.id, owner: owner, generation: restarted.sessionResumeGeneration)
+        try await waitFor { restarted.pendingSessionSends.isEmpty }
+        expect(restarted.draft == "Keep this newer draft")
+        expect(restarted.messages.filter { $0.id == pending.message.id }.count == 1)
+        expect(rpc.historyPaths.count == 1)
+        let submissions = rpc.requests.filter { $0.method == "prompt.submit" }
+        if storedBeforeRetry {
+            expect(submissions.isEmpty)
+        } else {
+            expect(submissions.count == 1)
+            expect(submissions.first?.params["session_id"] as? String == "origin")
+            expect(submissions.first?.params["voice_turn"] as? Bool == true)
+            let attachment = rpc.requests.first { $0.method == "image.attach_bytes" }
+            expect(attachment?.params["content_base64"] as? String == imageBytes.base64EncodedString())
+        }
+        let recovered = try store.load(gatewayID: restarted.sendRecoveryGatewayID, owner: owner)
+        expect(recovered.isEmpty)
     }
 
     @Test func checkingDeliveryReadsHistoryWithoutSubmittingAgain() async throws {

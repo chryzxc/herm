@@ -74,6 +74,7 @@ struct ConversationTranscriptSnapshot: Equatable {
         let deliveryChecking: Bool
         let deliveryCheckNote: String?
         let deliveryCheckAvailable: Bool
+        let deliveryResendAvailable: Bool
 
         func streamingCrew(botsByID: [String: BotSummary]) -> [BotSummary] {
             var seen = Set<String>()
@@ -303,8 +304,14 @@ final class ConversationTranscriptSource: ObservableObject {
         }
         observe(model.$messages)
         observe(model.$pendingSessionSends)
-        observe(model.$deliveryChecksInFlight)
-        observe(model.$deliveryCheckNotes)
+        model.$deliveryChecksInFlight.dropFirst().sink { [weak self] checks in
+            guard let self, checks.contains(model.composerDraftKey) != snapshot.context.deliveryChecking else { return }
+            scheduleRefresh()
+        }.store(in: &subscriptions)
+        model.$deliveryCheckNotes.dropFirst().sink { [weak self] notes in
+            guard let self, notes[model.composerDraftKey] != snapshot.context.deliveryCheckNote else { return }
+            scheduleRefresh()
+        }.store(in: &subscriptions)
         observe(model.$sessionTranscriptPreview)
         observe(model.$sessionTranscriptLoadState)
         observe(model.$unreadDividerMessageID)
@@ -351,6 +358,12 @@ final class ConversationTranscriptSource: ObservableObject {
         observe(model.$valuePromptError)
         observe(model.$isRespondingToValuePrompt)
         observe(model.$isRestoringSession)
+        observe(model.$isSending)
+        observe(model.$isUpdatingSessionModel)
+        observe(model.$isUpdatingSessionFast)
+        observe(model.conversationQueueChanges.prepend(()))
+        observe(model.$queuedPrompts)
+        observe(model.$isHermesConnected)
         observe(model.$messagePinsSupported)
         observe(model.$pinnedMessages)
         observe(model.$storedMessageReferences)
@@ -652,10 +665,13 @@ final class ConversationTranscriptSource: ObservableObject {
                 historyLoading: model.isLoadingTranscriptHistory, latestRequest: model.scrollToLatestMessageRequest,
                 deliveryStates: deliveryStates,
                 deletableQueuedMessages: Set(
-                    pendingSends.compactMap { $0.cancellableAdmissionID == nil ? nil : $0.message.id }),
+                    pendingSends.compactMap {
+                        $0.cancellableAdmissionID == nil ? nil : ($0.visibleMessageID ?? $0.message.id)
+                    }),
                 deliveryChecking: model.deliveryChecksInFlight.contains(owner),
                 deliveryCheckNote: model.deliveryCheckNotes[owner],
-                deliveryCheckAvailable: model.sessionStorageID != nil
+                deliveryCheckAvailable: model.sessionStorageID != nil,
+                deliveryResendAvailable: model.canResendPendingMessage
             ), prepend: model.lastTranscriptPrepend,
             navigator: navigator,
             navigatorCount: loadedCount + olderCount + (preview == nil ? model.deferredBotArchiveRows.count : 0),

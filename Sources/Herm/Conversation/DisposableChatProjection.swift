@@ -41,7 +41,8 @@ final class DisposableChatProjection {
             sessionTranscriptCache: runtime.sessionTranscriptCache, voiceTimers: voiceTimers,
             voiceCapture: surface == .quick ? runtime.voiceCapture : nil,
             secondaryGatewaySettings: runtime.secondaryGatewaySettings,
-            sidebarSessionSeenStore: runtime.sidebarSessionSeenStore, messagePinStore: runtime.messagePinStore)
+            sidebarSessionSeenStore: runtime.sidebarSessionSeenStore, messagePinStore: runtime.messagePinStore,
+            sendRecovery: runtime.sendRecovery)
         connectionLink = runtime.$isHermesConnected.sink { [weak model] in model?.isHermesConnected = $0 }
         if surface.followsReasoning {
             reasoningLink = runtime.$defaultReasoningVariant.sink { [weak model] in

@@ -9,22 +9,26 @@ extension DockModel {
     /// Sends the composer draft, or a queued prompt without touching the draft.
     /// The optional callback reports RPC submission, not completion of the turn.
     func send(
-        _ queued: QueuedPrompt? = nil, queueRuntimeID: String? = nil, onSubmission: ((String?) -> Void)? = nil
+        _ queued: QueuedPrompt? = nil, queueRuntimeID: String? = nil,
+        retry: SessionPendingSend? = nil, recovery: SessionSendRecovery.Record? = nil,
+        onSubmission: ((String?) -> Void)? = nil
     ) {
-        if queued == nil, composer.peerBotMention != nil {
+        let fromComposer = queued == nil && retry == nil
+        if fromComposer, composer.peerBotMention != nil {
             submitPeerBotMessage()
             return
         }
         guard !isGatewayNetworkOffline, secondaryGatewaySettings == nil || isHermesConnected else { return }
         let queueOwner = queueRuntimeID.flatMap { _ in queued?.sessionID }
         let isForeground = queueRuntimeID == nil || queueRuntimeID == sessionID
-        let originalText = queued?.text ?? draft
+        let originalText = retry?.snapshot.text ?? queued?.text ?? draft
         let prompt = originalText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let attachedImages = queued?.images ?? pendingImages
-        let attachedPDFs = queued == nil ? pendingPDFURLs : queued?.pdfURLs ?? []
-        let contexts = queued == nil ? attachedContexts : queued?.contexts ?? []
+        let attachedImages = retry?.snapshot.images ?? queued?.images ?? pendingImages
+        let attachedPDFs = retry?.snapshot.pdfURLs ?? (queued == nil ? pendingPDFURLs : queued?.pdfURLs ?? [])
+        let contexts = retry?.snapshot.contexts ?? (queued == nil ? attachedContexts : queued?.contexts ?? [])
+        let quote = retry == nil ? (queued == nil ? replyQuote : queued?.replyQuote) : retry?.snapshot.replyQuote
         let botMentions = ComposerBotMention.rebasing(
-            queued?.botMentions ?? composer.botMentions, from: originalText, to: prompt)
+            retry?.snapshot.botMentions ?? queued?.botMentions ?? composer.botMentions, from: originalText, to: prompt)
         guard !prompt.isEmpty || !attachedImages.isEmpty || !attachedPDFs.isEmpty || !contexts.isEmpty,
             !isForeground
                 || (conversationQueue?.lostTurn == nil && !isSending && sessionActionsReady
@@ -33,7 +37,7 @@ extension DockModel {
                     && (sessionID != nil || (newSessionCreationAuthorized && !isCreatingSession)))
         else { return }
 
-        if queued == nil, hasQueuedOrRedirectingPrompt {
+        if fromComposer, hasQueuedOrRedirectingPrompt {
             queueDraft(resumePausedQueue: true)
             return
         }
@@ -48,7 +52,9 @@ extension DockModel {
             return
         }
 
-        if attachedImages.isEmpty, attachedPDFs.isEmpty, contexts.isEmpty, let command = ComposerSlashCommand(prompt) {
+        if retry == nil, attachedImages.isEmpty, attachedPDFs.isEmpty, contexts.isEmpty,
+            let command = ComposerSlashCommand(prompt)
+        {
             if queued == nil {
                 draft = ""
                 replyQuote = nil
@@ -61,7 +67,6 @@ extension DockModel {
         let text: String
         let isAttachmentOnly = prompt.isEmpty && contexts.isEmpty
         if !isAttachmentOnly {
-            let quote = queued == nil ? replyQuote : queued?.replyQuote
             let quoted = quote?.composing(prompt)
             text = ChatContext.prompt(ComposerCompletion.pathifyingBareRefs(quoted ?? prompt), contexts: contexts)
         } else if !attachedPDFs.isEmpty {
@@ -69,13 +74,16 @@ extension DockModel {
         } else {
             text = "[image]"
         }
-        let isVoiceTurn = isForeground && voiceState.isNativeConversationActive && voiceSessionID == sessionID
+        let isVoiceTurn =
+            recovery?.voiceTurn
+            ?? (isForeground && voiceState.isNativeConversationActive && voiceSessionID == sessionID)
         let capturedDestination = queueOwner.map {
             QuickDestination(
                 profileID: queued?.profileID, sessionID: $0,
                 title: (isForeground ? currentSessionTitle : nil) ?? "Session")
         }
-        let mentionProfiles = queueOwner == nil ? composerMentionProfiles : queued?.mentionProfiles ?? []
+        let mentionProfiles =
+            recovery?.mentionProfiles ?? (queueOwner == nil ? composerMentionProfiles : queued?.mentionProfiles ?? [])
         let sessionBeforeSend = queueRuntimeID ?? sessionID
         let sendOwner =
             isForeground
@@ -94,7 +102,7 @@ extension DockModel {
             inFlightBotActivities.values.first { $0.botChatSessionID == eventSessionID }?.activityID
         }
         let sendGeneration = sessionResumeGeneration
-        guard pendingSessionSends.count < 256 else {
+        guard retry != nil || pendingSessionSends.count < 256 else {
             if let queued { queuedPrompts.insert(queued, at: 0) }
             let message = "Too many messages await confirmation. Check your conversations before sending."
             if isForeground {
@@ -105,14 +113,15 @@ extension DockModel {
             onSubmission?(message)
             return
         }
+        let retryDirectory = retry.flatMap { sendRecoveryDirectory(for: $0.owner, id: $0.id) }
+        if let retryDirectory, !SessionSendRecovery.active.insert(retryDirectory.path).inserted { return }
         sessionStopAttempts[sendOwner] = nil
         if isForeground, interruptState.isFailed { interruptState = .idle }
         let snapshot = SessionComposerDraft(
             text: originalText, images: attachedImages, pdfURLs: attachedPDFs, contexts: contexts,
-            replyQuote: queued == nil ? replyQuote : queued?.replyQuote,
-            attachmentError: queued == nil ? pendingAttachmentError : nil,
-            pdfError: queued == nil ? pendingPDFError : nil, botMentions: botMentions)
-        if queued == nil {
+            replyQuote: quote, attachmentError: fromComposer ? pendingAttachmentError : nil,
+            pdfError: fromComposer ? pendingPDFError : nil, botMentions: botMentions)
+        if fromComposer {
             draft = ""
             pendingImages = []
             pendingPDFURLs = []
@@ -121,28 +130,33 @@ extension DockModel {
             clearAttachmentErrors()
             restorePendingSendIfPossible(for: sendOwner)
         }
-        let visibleContexts = contexts.filter { $0.attachmentURL == nil }
-        let visibleText =
-            isAttachmentOnly
-            ? ""
-            : ChatContext.prompt(
-                ComposerCompletion.pathifyingBareRefs(snapshot.replyQuote?.composing(prompt) ?? prompt),
-                contexts: visibleContexts)
-        let attachmentLabels =
-            contexts.compactMap { context in context.attachmentURL.map { "[File: \($0.lastPathComponent)]" } }
-            + attachedPDFs.map { "[PDF: \($0.lastPathComponent)]" }
-        let transcriptText = (attachmentLabels + [visibleText]).filter { !$0.isEmpty }.joined(separator: "\n")
-        let sentMessage = ChatMessage(
-            role: .user, text: transcriptText, images: attachedImages.map(\.image),
-            botMentions: ComposerBotMention.rebasing(botMentions, from: prompt, to: transcriptText),
-            attachmentURLs: contexts.compactMap(\.attachmentURL) + attachedPDFs)
-        if isForeground { appendChatMessage(sentMessage) }
-        let sendID = UUID()
+        let sendID = retry?.id ?? UUID()
+        let attemptID = UUID()
+        if retry != nil, let index = pendingSessionSends.firstIndex(where: { $0.id == sendID }) {
+            pendingSessionSends[index].phase = .preparing
+        } else {
+            let visibleContexts = contexts.filter { $0.attachmentURL == nil }
+            let visibleText =
+                isAttachmentOnly
+                ? ""
+                : ChatContext.prompt(
+                    ComposerCompletion.pathifyingBareRefs(quote?.composing(prompt) ?? prompt), contexts: visibleContexts
+                )
+            let attachmentLabels =
+                contexts.compactMap { context in context.attachmentURL.map { "[File: \($0.lastPathComponent)]" } }
+                + attachedPDFs.map { "[PDF: \($0.lastPathComponent)]" }
+            let transcriptText = (attachmentLabels + [visibleText]).filter { !$0.isEmpty }.joined(separator: "\n")
+            let message = ChatMessage(
+                role: .user, text: transcriptText, images: attachedImages.map(\.image),
+                botMentions: ComposerBotMention.rebasing(botMentions, from: prompt, to: transcriptText),
+                attachmentURLs: contexts.compactMap(\.attachmentURL) + attachedPDFs)
+            if isForeground { appendChatMessage(message) }
+            pendingSessionSends.append(
+                SessionPendingSend(
+                    id: sendID, owner: sendOwner, snapshot: snapshot, message: message,
+                    baselineRowID: isForeground ? transcriptMessageIDsByRowID.keys.max() ?? 0 : nil))
+        }
         if let queueOwner { queuedSubmissions[queueOwner] = sendID }
-        pendingSessionSends.append(
-            SessionPendingSend(
-                id: sendID, owner: sendOwner, snapshot: snapshot, message: sentMessage,
-                baselineRowID: isForeground ? transcriptMessageIDsByRowID.keys.max() ?? 0 : nil))
 
         if isForeground {
             status = .working
@@ -166,14 +180,44 @@ extension DockModel {
                 return ownsForeground(runtimeID)
             }
             var submissionReported = false
+            var recoveryDirectory = retryDirectory
+            var record = recovery
+            var retainRecovery = retry != nil
+            @MainActor func recoverUnsubmittedPrompt() {
+                if let retry {
+                    guard let index = pendingSessionSends.firstIndex(where: { $0.id == sendID }) else { return }
+                    if let recovery, let recoveryDirectory, record?.attemptID != recovery.attemptID {
+                        do { try SessionSendRecovery.save(recovery, in: recoveryDirectory) } catch {
+                            actionErrors.report("Could not save pending message recovery", error: error)
+                            pendingSessionSends[index].phase = .uncertain
+                            return
+                        }
+                    }
+                    pendingSessionSends[index] = retry
+                } else {
+                    retainRecovery = false
+                    recoverPendingSend(sendID)
+                }
+            }
             defer {
                 if let queueOwner, queuedSubmissions[queueOwner] == sendID { queuedSubmissions[queueOwner] = nil }
                 if !submissionReported {
-                    if let pending = pendingSessionSends.first(where: { $0.id == sendID }), pending.phase == .preparing
-                    {
-                        recoverPendingSend(sendID)
+                    if pendingSessionSends.contains(where: { $0.id == sendID && $0.phase == .preparing }) {
+                        recoverUnsubmittedPrompt()
+                        if ownsForeground(sessionID) {
+                            isSending = false
+                            if status == .working && streamingMessageID == nil { status = .idle }
+                        }
                     }
                     onSubmission?("The selected conversation changed. Check Activity before retrying.")
+                }
+                if let recoveryDirectory {
+                    SessionSendRecovery.active.remove(recoveryDirectory.path)
+                    if !retainRecovery {
+                        do { try SessionSendRecovery.remove(recoveryDirectory) } catch {
+                            actionErrors.report("Could not clear pending message recovery", error: error)
+                        }
+                    }
                 }
             }
             do {
@@ -191,6 +235,23 @@ extension DockModel {
                     pendingSessionSends[index].owner = composerDraftKey
                 }
                 touchSession(sessionID: promptSessionID, at: Date(), preview: text)
+                if record == nil,
+                    let pending = pendingSessionSends.first(where: { $0.id == sendID }),
+                    let directory = sendRecoveryDirectory(for: pending.owner, id: sendID)
+                {
+                    recoveryDirectory = directory
+                    SessionSendRecovery.active.insert(directory.path)
+                    record = try await SessionSendRecovery.stage(
+                        .init(
+                            id: sendID, messageID: pending.message.id, timestamp: pending.message.timestamp,
+                            text: snapshot.text, displayText: pending.message.text, quote: snapshot.replyQuote,
+                            imageURLs: attachedImages.map(\.fileURL), pdfURLs: attachedPDFs, contexts: contexts,
+                            mentionProfiles: mentionProfiles, baselineRowID: pending.baselineRowID,
+                            voiceTurn: isVoiceTurn, attemptID: attemptID
+                        ),
+                        in: directory)
+                    guard canSubmit(to: promptSessionID) else { return }
+                }
 
                 var fileReferences: [String] = []
                 if !attachedPDFs.isEmpty || contexts.contains(where: { $0.attachmentURL != nil }) {
@@ -202,7 +263,7 @@ extension DockModel {
                         )
                     }
                 }
-                for context in contexts {
+                for context in record?.contexts ?? contexts {
                     guard let url = context.attachmentURL else { continue }
                     let encoded = try await AttachmentPayload.encoded(at: url, maximumBytes: 8 * 1024 * 1024)
                     guard canSubmit(to: promptSessionID) else { return }
@@ -222,7 +283,7 @@ extension DockModel {
                     }
                     fileReferences.append(reference)
                 }
-                for attachedPDF in attachedPDFs {
+                for attachedPDF in record?.pdfURLs ?? attachedPDFs {
                     let encoded = try await AttachmentPayload.encoded(at: attachedPDF, maximumBytes: 25 * 1024 * 1024)
                     guard canSubmit(to: promptSessionID) else { return }
                     let result = try await sessionRPCClient.request(
@@ -244,22 +305,22 @@ extension DockModel {
                 let material = fileReferences.isEmpty ? text : text + "\n\n" + fileReferences.joined(separator: "\n")
                 let annotated = ComposerMentionPresentation.annotatedPrompt(material, profileIDs: mentionProfiles)
                 var promptImages: [HermesPromptImage] = []
-                for attachedImage in attachedImages {
-                    let base64 = try await AttachmentPayload.encoded(at: attachedImage.fileURL)
+                for url in record?.imageURLs ?? attachedImages.map(\.fileURL) {
+                    let base64 = try await AttachmentPayload.encoded(at: url)
                     guard canSubmit(to: promptSessionID) else { return }
                     let attachResult = try await sessionRPCClient.request(
                         HermesFeatureIDs.ID.imageAttachBytes.rawValue,
                         params: scoped([
                             "session_id": promptSessionID,
                             "content_base64": base64,
-                            "filename": attachedImage.fileName,
+                            "filename": url.lastPathComponent,
                         ])
                     )
                     promptImages.append(
                         try HermesPromptImage(receipt: attachResult, requiresReference: sessionRPCClient.nativeVerified)
                     )
                 }
-                let imageFields = try HermesPromptImage.submissionFields(promptImages, sendID: sendID)
+                let imageFields = try HermesPromptImage.submissionFields(promptImages, sendID: attemptID)
 
                 guard canSubmit(to: promptSessionID) else { return }
                 let baselineAttempt = UUID()
@@ -315,10 +376,17 @@ extension DockModel {
                 guard !contexts.contains(where: BrowserPageContext.needsReattachment),
                     sharedBrowserTabs.allSatisfy({ $0.owner == browserOwner })
                 else { throw PromptAdmissionError.sharedBrowserUnavailable }
-                if let index = pendingSessionSends.firstIndex(where: { $0.id == sendID }) {
-                    pendingSessionSends[index].phase = .submitting
-                    pendingSessionSends[index].submittedText = outgoingText
+                guard let index = pendingSessionSends.firstIndex(where: { $0.id == sendID }) else { return }
+                if var saved = record, let recoveryDirectory {
+                    saved.attemptID = attemptID
+                    saved.submittedText = outgoingText
+                    try SessionSendRecovery.save(saved, in: recoveryDirectory)
+                    record = saved
+                    pendingSessionSends[index].recoveryAttemptID = attemptID
+                    retainRecovery = true
                 }
+                pendingSessionSends[index].phase = .submitting
+                pendingSessionSends[index].submittedText = outgoingText
                 let acknowledgment = try await sessionRPCClient.request(
                     HermesFeatureIDs.ID.promptSubmit.rawValue,
                     params: scoped(
@@ -347,6 +415,13 @@ extension DockModel {
                         pendingSessionSends[index].admissionID == admissionID
                     {
                         pendingSessionSends[index].markQueuedTurnStarted(at: streamingResponseStartedAt ?? .now)
+                        markSendRecoveryStarted(pendingSessionSends[index])
+                    } else if pendingSessionSends[index].isQueuedAtGateway, var saved = record, let recoveryDirectory {
+                        saved.queued = true
+                        saved.queuedAdmissionID = pendingSessionSends[index].admissionID
+                        do { try SessionSendRecovery.save(saved, in: recoveryDirectory) } catch {
+                            actionErrors.report("Could not save queued message status", error: error)
+                        }
                     }
                     confirmPendingSend(sendID, owner: owner, receipt: acknowledgment)
                 }
@@ -357,6 +432,10 @@ extension DockModel {
                 guard ownsForeground(promptSessionID) else { return }
 
                 if acknowledgment["voice_stopped"] as? Bool == true { finishVoiceStopSubmission() }
+                if !accepted, streamingMessageID == nil {
+                    isSending = false
+                    if status == .working { status = .idle }
+                }
                 DebugLog.write("model: prompt submitted")
             } catch {
                 if sessionBeforeSend == nil, self.sessionResumeGeneration == sendGeneration, self.sessionID != nil,
@@ -369,8 +448,8 @@ extension DockModel {
                     pendingSessionSends[index].phase == .submitting
                 {
                     pendingSessionSends[index].phase = .uncertain
-                } else {
-                    recoverPendingSend(sendID)
+                } else if pendingSessionSends.contains(where: { $0.id == sendID }) {
+                    recoverUnsubmittedPrompt()
                 }
                 // A request from a previous session must not publish its error
                 // into whichever conversation the user opened meanwhile.
@@ -399,7 +478,9 @@ extension DockModel {
                     ?? (transportFailure
                         ? "I couldn’t connect to Hermes: \(Self.safeUserDiagnostic(error.localizedDescription))"
                         : "Hermes couldn’t process this request: \(Self.safeUserDiagnostic(error.localizedDescription))")
-                if !pendingSessionSends.contains(where: { $0.id == sendID && $0.phase == .uncertain }) {
+                if retry != nil {
+                    actionErrors.report("Could not resend message", message: message)
+                } else if !pendingSessionSends.contains(where: { $0.id == sendID && $0.phase == .uncertain }) {
                     messages.append(ChatMessage(role: .hermes, text: message, modelName: currentModelName))
                 }
                 if let botActivityID {

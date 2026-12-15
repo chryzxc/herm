@@ -544,12 +544,12 @@ Refreshing a conversation keeps locally retained prompts near their original pla
 so a reply does not jump above its prompt just because Hermes has not confirmed the prompt as a saved message.
 Sending means submission is in flight. Accepted means Hermes accepted the input, not that storage is confirmed;
 Queued reflects an explicit queued acknowledgment. A matching turn start, proven row receipt, or
-conservative history match clears the status. Delivery unconfirmed offers a read-only, bounded Check
-status action, never automatic resend. A row missing from that window is inconclusive. Status appears
-in user-message metadata, not assistant content, and there is no permanent stored badge or read receipt.
-If preparation fails before submission, Herm removes the temporary message and restores the draft and
-attachments when the composer is free. A submission timeout leaves the message in the conversation
-with **Delivery unconfirmed**.
+conservative history match clears the status. Herm keeps unconfirmed messages and attachment copies
+on this Mac, scoped to their gateway, profile, and conversation, so they survive refresh and restart.
+**Check status** reads recent Hermes history. **Resend…** checks that history before sending the same
+message and attachments to the idle conversation. A missing row leaves delivery uncertain, so Herm
+asks you to confirm the chance of a duplicate before it resends. If initial preparation fails before
+submission, Herm restores the draft and attachments when the composer is free.
 
 Recently viewed conversations can show their last loaded messages immediately while
 Herm refreshes them from Hermes. Herm also preloads a bounded set of recent and pinned

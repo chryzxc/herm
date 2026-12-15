@@ -393,7 +393,10 @@ gateways. Project scope and connection generations reject superseded results.
 
 ## Persistence
 
-No databases. `WorkspaceStore` persists preferences/display state; transcripts and projections render from Hermes-owned sessions. Kanban/GitHub/Reminders data never duplicated locally.
+No databases. `WorkspaceStore` persists preferences and display state. Session transcripts and
+projections come from Hermes. Herm keeps outgoing drafts and attachment copies in a private recovery
+folder scoped to the destination. It clears those copies when Hermes confirms delivery or cancellation.
+Kanban, GitHub, and Reminders data stay with their providers.
 
 ## Test map
 

@@ -65,6 +65,8 @@ struct ConversationMessageRow: View, Equatable {
     let deliveryCheckNote: String?
     let deliveryCheckAvailable: Bool
     let onCheckDelivery: () -> Void
+    let deliveryResendAvailable: Bool
+    let onResend: () -> Void
     let onDeleteQueued: (() -> Void)?
     let showsDeleteQueuedAction: Bool
     let onCopy: () -> Void
@@ -85,6 +87,7 @@ struct ConversationMessageRow: View, Equatable {
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
     @State private var sendTarget: BotSummary?
     @State private var confirmsQueuedDeletion = false
+    @State private var confirmsResend = false
     /// Flips once, when the in-flight reply gets its first visible text. Until
     /// then the reply block is not drawn, so a working turn does not leave an
     /// empty padded band between the activity row and the composer (#236).
@@ -117,6 +120,8 @@ struct ConversationMessageRow: View, Equatable {
         deliveryCheckNote: String? = nil,
         deliveryCheckAvailable: Bool = false,
         onCheckDelivery: @escaping () -> Void = {},
+        deliveryResendAvailable: Bool = false,
+        onResend: @escaping () -> Void = {},
         onDeleteQueued: (() -> Void)? = nil,
         onCopy: @escaping () -> Void = {},
         onBranch: @escaping () -> Void = {},
@@ -154,6 +159,8 @@ struct ConversationMessageRow: View, Equatable {
         self.deliveryCheckNote = deliveryCheckNote
         self.deliveryCheckAvailable = deliveryCheckAvailable
         self.onCheckDelivery = onCheckDelivery
+        self.deliveryResendAvailable = deliveryResendAvailable
+        self.onResend = onResend
         self.onDeleteQueued = onDeleteQueued
         self.showsDeleteQueuedAction = onDeleteQueued != nil
         self.onCopy = onCopy
@@ -215,6 +222,7 @@ struct ConversationMessageRow: View, Equatable {
             && lhs.delivery == rhs.delivery && lhs.deliveryChecking == rhs.deliveryChecking
             && lhs.deliveryCheckNote == rhs.deliveryCheckNote
             && lhs.deliveryCheckAvailable == rhs.deliveryCheckAvailable
+            && lhs.deliveryResendAvailable == rhs.deliveryResendAvailable
             && lhs.showsDeleteQueuedAction == rhs.showsDeleteQueuedAction
     }
 
@@ -605,26 +613,56 @@ struct ConversationMessageRow: View, Equatable {
                 .foregroundStyle(Color.dockAccent)
         }
         if let delivery {
-            HStack(spacing: 4) {
-                if delivery == .sending || deliveryChecking {
-                    DockLoadingIndicator().controlSize(.small)
-                } else if delivery == .unconfirmed {
-                    Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: ConversationMessageFooterMetrics.itemSpacing) {
+                    deliveryLabel(delivery)
+                    if delivery == .unconfirmed { deliveryActions }
                 }
-                Text(delivery.label)
                 if delivery == .unconfirmed {
-                    Button(
-                        deliveryChecking ? "Checking…" : "Check status", action: onCheckDelivery
-                    )
-                    .buttonStyle(.dockLink)
-                    .disabled(deliveryChecking || !deliveryCheckAvailable)
-                    .help(deliveryCheckNote ?? "Check the conversation before sending again.")
+                    VStack(alignment: .trailing, spacing: 4) {
+                        deliveryLabel(delivery)
+                        deliveryActions
+                    }
                 }
             }
-            .fixedSize(horizontal: true, vertical: false)
             .dockFont(.metadata)
             .foregroundStyle(Color.dockSecondaryText)
             .help(delivery == .accepted ? "Storage unconfirmed" : delivery.label)
+            .confirmationDialog("Resend this message?", isPresented: $confirmsResend, titleVisibility: .visible) {
+                Button("Resend", action: onResend)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(
+                    "Herm checks Hermes history first. If delivery is still unconfirmed, resending to this conversation may create a duplicate."
+                )
+            }
+        }
+    }
+
+    private func deliveryLabel(_ delivery: MessageDeliveryStatus) -> some View {
+        HStack(spacing: 4) {
+            if delivery == .sending || deliveryChecking {
+                DockLoadingIndicator().controlSize(.small)
+            } else if delivery == .unconfirmed {
+                Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+            }
+            Text(delivery.label)
+        }
+    }
+
+    private var deliveryActions: some View {
+        HStack(spacing: ConversationMessageFooterMetrics.itemSpacing) {
+            Button(deliveryChecking ? "Checking…" : "Check status", action: onCheckDelivery)
+                .buttonStyle(.dockLink)
+                .disabled(deliveryChecking || !deliveryCheckAvailable)
+                .help(deliveryCheckNote ?? "Look for this message in Hermes history.")
+            Button("Resend…") { confirmsResend = true }
+                .buttonStyle(.dockLink)
+                .disabled(deliveryChecking || !deliveryResendAvailable)
+                .help(
+                    deliveryResendAvailable
+                        ? "Resend this message to the current conversation."
+                        : "Resend is available when the conversation is ready and idle.")
         }
     }
 

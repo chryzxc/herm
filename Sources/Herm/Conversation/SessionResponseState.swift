@@ -24,6 +24,13 @@ struct SessionPendingSend {
     var admissionID: String? = nil
     var visibleMessageID: UUID? = nil
     var queuedTurnStartedAt: Date? = nil
+    var recoveryAttemptID: UUID? = nil
+
+    var historyText: String {
+        submittedText.flatMap {
+            DockModel.parseMessages([["role": "user", "content": $0]]).messages.first?.text
+        } ?? message.text
+    }
 
     var isQueuedAtGateway: Bool { phase == .acknowledged && acceptedStatus == "queued" }
     var cancellableAdmissionID: String? {
@@ -69,7 +76,7 @@ struct SessionPendingSendReconciliation {
     var resolved: [Resolution] = []
 
     var queuedMessages: [ChatMessage] {
-        unmatchedSends.filter(\.isQueuedAtGateway).map(\.message)
+        unmatchedSends.filter { $0.isQueuedAtGateway && $0.visibleMessageID == nil }.map(\.message)
     }
 
     func mergingUnmatchedSends(into restored: RestoredTranscript) -> [ChatMessage] {
@@ -101,7 +108,9 @@ extension DockModel {
     func deleteQueuedMessage(_ messageID: UUID, owner: SessionComposerDraft.Key, generation: Int) async {
         guard composerDraftKey == owner, sessionResumeGeneration == generation, sessionActionsReady,
             !isRestoringSession, let sessionID,
-            let pending = pendingSessionSends.first(where: { $0.owner == owner && $0.message.id == messageID }),
+            let pending = pendingSessionSends.first(where: {
+                $0.owner == owner && ($0.visibleMessageID ?? $0.message.id) == messageID
+            }),
             let admissionID = pending.cancellableAdmissionID
         else { return }
         do {
@@ -119,6 +128,7 @@ extension DockModel {
             case .alreadyStarted:
                 if let index = pendingSessionSends.firstIndex(where: { $0.id == pending.id && $0.isQueuedAtGateway }) {
                     pendingSessionSends[index].markQueuedTurnStarted(at: .now)
+                    markSendRecoveryStarted(pendingSessionSends[index])
                 }
                 actionErrors.report("Could not delete queued message", message: "Hermes already started this message.")
             }
@@ -134,7 +144,8 @@ extension DockModel {
             })
         else { return }
         let pending = pendingSessionSends.remove(at: index)
-        let messageID = pending.message.id
+        clearSendRecovery(pending)
+        let messageID = pending.visibleMessageID ?? pending.message.id
         if composerDraftKey == owner, messages.contains(where: { $0.id == messageID }) {
             messages.removeAll { $0.id == messageID }
         }
@@ -172,6 +183,7 @@ extension DockModel {
                 })
             else { return }
             pendingSessionSends[index].markQueuedTurnStarted(at: .now)
+            markSendRecoveryStarted(pendingSessionSends[index])
             return
         }
         // Older gateways don't identify the prompt on message.start. Re-read the
@@ -182,20 +194,63 @@ extension DockModel {
         Task { await checkDeliveryStatus(owner: owner, generation: generation, startedCandidates: candidates) }
     }
 
+    var canResendPendingMessage: Bool {
+        !isGatewayNetworkOffline && (secondaryGatewaySettings == nil || isHermesConnected)
+            && sessionID != nil && sessionStorageID != nil && sessionActionsReady
+            && !isRestoringSession && !isSending && !isUpdatingSessionModel && !isUpdatingSessionFast
+            && !hasQueuedOrRedirectingPrompt && conversationQueue?.lostTurn == nil
+            && (conversationQueue?.queuedCount ?? 0) == 0
+            && interruptState != .requesting && pendingWorktreeDirectory == nil
+            && (status == .idle || status == .offline)
+    }
+
+    func resendPendingMessage(_ messageID: UUID, owner: SessionComposerDraft.Key, generation: Int) async {
+        guard owner == composerDraftKey, generation == sessionResumeGeneration, canResendPendingMessage,
+            let original = pendingSessionSends.first(where: {
+                $0.owner == owner && ($0.visibleMessageID ?? $0.message.id) == messageID && $0.phase == .uncertain
+            })
+        else { return }
+        guard await checkDeliveryStatus(owner: owner, generation: generation, resendID: original.id) else { return }
+        guard owner == composerDraftKey, generation == sessionResumeGeneration, canResendPendingMessage,
+            let pending = pendingSessionSends.first(where: { $0.id == original.id && $0.phase == .uncertain })
+        else { return }
+        guard let directory = sendRecoveryDirectory(for: owner, id: pending.id),
+            let attemptID = pending.recoveryAttemptID
+        else {
+            send(retry: pending)
+            return
+        }
+        guard !SessionSendRecovery.active.contains(directory.path) else { return }
+        do {
+            let saved = try SessionSendRecovery.load(from: directory)
+            guard saved.attemptID == attemptID, !saved.isQueued, saved.started != true else {
+                actionErrors.report("Could not resend message", message: "Delivery changed. Refresh this conversation.")
+                return
+            }
+            var retry = saved.pending(for: owner)
+            retry.visibleMessageID = pending.visibleMessageID
+            send(retry: retry, recovery: saved)
+        } catch {
+            actionErrors.report(
+                "Could not resend message", message: "The recovery copy is unavailable. Refresh this conversation.")
+        }
+    }
+
+    @discardableResult
     func checkDeliveryStatus(
         owner: SessionComposerDraft.Key? = nil, generation expectedGeneration: Int? = nil,
-        startedCandidates: Set<UUID>? = nil
-    ) async {
+        startedCandidates: Set<UUID>? = nil, resendID: UUID? = nil
+    ) async -> Bool {
         let owner = owner ?? composerDraftKey
         guard owner == composerDraftKey,
             expectedGeneration == nil || expectedGeneration == sessionResumeGeneration
-        else { return }
-        guard let storageID = sessionStorageID, !deliveryChecksInFlight.contains(owner) else { return }
+        else { return false }
+        guard let storageID = sessionStorageID, !deliveryChecksInFlight.contains(owner) else { return false }
         let generation = sessionResumeGeneration
         let outstanding = pendingSessionSends.filter { pending in
             pending.owner == owner && pending.phase != .notSent && (startedCandidates?.contains(pending.id) ?? true)
         }
-        guard !outstanding.isEmpty else { return }
+        guard !outstanding.isEmpty else { return false }
         deliveryChecksInFlight.insert(owner)
         if startedCandidates == nil { deliveryCheckNotes[owner] = nil }
         defer { deliveryChecksInFlight.remove(owner) }
@@ -211,22 +266,50 @@ extension DockModel {
             let (parsed, _) = await Self.parseMessagesOffMain(
                 rows, defaultBotProfileID: sessionProfileID, defaultBotDisplayName: nil)
             guard generation == sessionResumeGeneration, owner == composerDraftKey, storageID == sessionStorageID
-            else { return }
+            else { return false }
             let result = reconcilePendingSends(
                 for: owner, restored: parsed.messages, rowIDs: parsed.rowIDs, restrictedTo: Set(outstanding.map(\.id)))
             for match in result.resolved {
+                if let current = messages.firstIndex(where: { $0.id == match.messageID }),
+                    !messages[current].restoredImageURLs.isEmpty || !messages[current].attachmentURLs.isEmpty,
+                    let restoredID = parsed.rowIDs[match.rowID],
+                    let row = parsed.messages.first(where: { $0.id == restoredID })
+                {
+                    var stored = row
+                    stored.id = match.messageID
+                    messages[current] = stored
+                }
                 storedMessageReferences[match.messageID] = StoredMessageReference(rowID: match.rowID, uid: nil)
                 setTranscriptRowID(match.rowID, message: match.messageID)
+            }
+            if let resendID, let send = outstanding.first(where: { $0.id == resendID }),
+                page.rows.contains(where: { row in
+                    guard row["_queued_prompt"] as? Bool == true,
+                        let baseline = send.baselineRowID, let rowID = TranscriptHistoryPaging.rowID(row),
+                        rowID > baseline
+                    else { return false }
+                    return Self.parseMessages([row]).messages.first?.text == send.historyText
+                })
+            {
+                deliveryCheckNotes[owner] = "A matching message is queued in Hermes"
+                actionErrors.report(
+                    "Could not resend message", message: "A matching message is already queued in Hermes.")
+                return false
             }
             if startedCandidates == nil,
                 pendingSessionSends.contains(where: { $0.owner == owner && $0.phase == .uncertain })
             {
                 deliveryCheckNotes[owner] = "Still unconfirmed"
             }
+            return true
         } catch {
             if startedCandidates == nil, generation == sessionResumeGeneration, owner == composerDraftKey {
                 deliveryCheckNotes[owner] = "Status check unavailable"
+                if resendID != nil {
+                    actionErrors.report("Could not check message delivery", error: error)
+                }
             }
+            return false
         }
     }
 
@@ -240,6 +323,7 @@ extension DockModel {
         guard deliveryRowClaims[owner]?[rowID] == nil || deliveryRowClaims[owner]?[rowID] == id else { return }
         deliveryRowClaims[owner, default: [:]][rowID] = id
         let pending = pendingSessionSends.remove(at: index)
+        clearSendRecovery(pending)
         let messageID = pending.visibleMessageID ?? pending.message.id
         if owner == composerDraftKey {
             storedMessageReferences[messageID] = StoredMessageReference(rowID: rowID, uid: nil)
@@ -283,10 +367,12 @@ extension DockModel {
 
     func reconcilePendingSends(
         for owner: SessionComposerDraft.Key, restored: [ChatMessage], rowIDs: [Int: UUID],
-        restrictedTo: Set<UUID>? = nil, replacingTranscript: Bool = false, visibleHistory: Bool = false
+        restrictedTo: Set<UUID>? = nil, replacingTranscript: Bool = false, visibleHistory: Bool = false,
+        queuedRowIDs: Set<Int> = []
     ) -> SessionPendingSendReconciliation {
         var claims = deliveryRowClaims[owner] ?? [:]
         var result = SessionPendingSendReconciliation()
+        var confirmed: [SessionPendingSend] = []
         pendingSessionSends.removeAll { pending in
             guard pending.owner == owner, pending.phase != .notSent,
                 restrictedTo?.contains(pending.id) ?? true
@@ -296,18 +382,17 @@ extension DockModel {
                 result.unmatchedSends.append(pending)
                 return false
             }
-            let parsedText =
-                pending.submittedText.flatMap { text in
-                    Self.parseMessages([["role": "user", "content": text]]).messages.first?.text
-                } ?? pending.message.text
+            let parsedText = pending.historyText
             let match = rowIDs.keys.sorted().first { rowID in
-                guard claims[rowID] == nil, let baseline = pending.baselineRowID, rowID > baseline,
+                guard !queuedRowIDs.contains(rowID),
+                    claims[rowID] == nil, let baseline = pending.baselineRowID, rowID > baseline,
                     let messageID = rowIDs[rowID], let row = restored.first(where: { $0.id == messageID })
                 else { return false }
                 return row.role == .user && row.text == parsedText
             }
             if let match {
                 claims[match] = pending.id
+                confirmed.append(pending)
                 result.resolved.append(
                     .init(sendID: pending.id, messageID: pending.visibleMessageID ?? pending.message.id, rowID: match))
                 return true
@@ -327,13 +412,25 @@ extension DockModel {
             && (restrictedTo?.contains(pendingSessionSends[index].id) ?? true)
         {
             let pending = pendingSessionSends[index]
-            let parsedText =
-                pending.submittedText.flatMap {
-                    Self.parseMessages([["role": "user", "content": $0]]).messages.first?.text
-                } ?? pending.message.text
-            let alias = restored.first {
+            let parsedText = pending.historyText
+            var alias = restored.first {
                 $0.role == .user && $0.text == parsedText && !rowIDs.values.contains($0.id)
             }?.id
+            if replacingTranscript, pending.isQueuedAtGateway, let baseline = pending.baselineRowID,
+                !queuedRowIDs.isEmpty
+            {
+                alias =
+                    queuedRowIDs.sorted().compactMap { rowID -> UUID? in
+                        guard rowID > baseline, let id = rowIDs[rowID],
+                            !pendingSessionSends.contains(where: { $0.id != pending.id && $0.visibleMessageID == id }),
+                            restored.contains(where: { $0.id == id && $0.text == parsedText })
+                        else { return nil }
+                        return id
+                    }.first ?? alias
+                if let index = result.unmatchedSends.firstIndex(where: { $0.id == pending.id }) {
+                    result.unmatchedSends[index].visibleMessageID = alias
+                }
+            }
             if replacingTranscript || (visibleHistory && pending.visibleMessageID == nil && alias != nil) {
                 pendingSessionSends[index].visibleMessageID = alias
             }
@@ -341,6 +438,7 @@ extension DockModel {
                 pendingSessionSends[index].phase = .uncertain
             }
         }
+        for pending in confirmed { clearSendRecovery(pending) }
         deliveryRowClaims[owner] = claims
         return result
     }

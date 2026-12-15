@@ -330,6 +330,11 @@ extension DockModel {
                 cleanupImageAttachments(pending.snapshot.images)
             }
             pendingSessionSends.removeAll { $0.owner == owner }
+            if let directory = sendRecovery?.directory(gatewayID: sendRecoveryGatewayID, owner: owner) {
+                do { try SessionSendRecovery.remove(directory) } catch {
+                    actionErrors.report("Could not clear pending message recovery", error: error)
+                }
+            }
             sessionStopAttempts[owner] = nil
             if secondaryGatewaySettings == nil, sharesMacWorkspace {
                 SessionBrowserStore.shared.delete(SessionBrowserKey(profileID: profile, sessionID: session.id))
@@ -1362,8 +1367,14 @@ extension DockModel {
                         forKey: ProfileScopedID(profileID: owningProfileID, resourceID: $0))
                 }
                 .map { Self.missingUserMessages($0, from: restored.messages) } ?? []
+            restoreSendRecovery(for: composerDraftKey)
+            let queuedRowIDs = Set(
+                (transcriptRows as? [[String: Any]] ?? []).compactMap {
+                    $0["_queued_prompt"] as? Bool == true ? TranscriptHistoryPaging.rowID($0) : nil
+                })
             let pendingSends = reconcilePendingSends(
-                for: composerDraftKey, restored: restored.messages, rowIDs: restored.rowIDs, replacingTranscript: true)
+                for: composerDraftKey, restored: restored.messages, rowIDs: restored.rowIDs, replacingTranscript: true,
+                queuedRowIDs: queuedRowIDs)
             messages = pendingSends.mergingUnmatchedSends(into: restored) + [liveRow].compactMap { $0 }
             if let stop = sessionStopAttempts[composerDraftKey] {
                 if stop.outcome == .accepted, stop.tailPending {

@@ -240,7 +240,8 @@ final class SecondaryGatewayWorkspace: Identifiable {
             sessionAgentStateFileURL: cache.appendingPathComponent("agents.json"), defaults: defaults,
             botActivityFileURL: cache.appendingPathComponent("bots.json"), loadArchives: false, rpcClient: client,
             refreshesSessionIndexFromEvents: false, secondaryGatewaySettings: settings,
-            messagePinStore: MessagePinStore(fileURL: settings.scopedFile(MessagePinStore().fileURL)))
+            messagePinStore: MessagePinStore(fileURL: settings.scopedFile(MessagePinStore().fileURL)),
+            sendRecovery: .application)
         rpc = HermesControlRPC(client: model.controlRPCClient)
         control.bind(to: model)
         panes.runtime = model

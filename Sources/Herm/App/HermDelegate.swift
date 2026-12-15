@@ -322,7 +322,7 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         model = DockModel(
             sessionAgentStateFileURL: backend.scopedFile(SessionAgentStateStore().fileURL),
             defaults: backend.presentationDefaults, botActivityFileURL: backend.scopedFile(BotActivityStore().fileURL),
-            loadArchives: false)
+            loadArchives: false, sendRecovery: .application)
         controlCenter = ControlCenterModel(presentationDefaults: backend.presentationDefaults)
         super.init()
         model.interruptionCoordinator = interruptions

@@ -507,6 +507,10 @@ struct ConversationTranscriptView: View, Equatable {
                 onCheckDelivery: {
                     Task { await model.checkDeliveryStatus(owner: owner, generation: generation) }
                 },
+                deliveryResendAvailable: context.deliveryResendAvailable,
+                onResend: {
+                    Task { await model.resendPendingMessage(message.id, owner: owner, generation: generation) }
+                },
                 onDeleteQueued: context.deletableQueuedMessages.contains(message.id)
                     ? { source.perform(.deleteQueued, target: target) } : nil,
                 onCopy: { source.perform(.copy, target: target) },
