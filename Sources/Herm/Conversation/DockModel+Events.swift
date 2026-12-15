@@ -969,7 +969,9 @@ extension DockModel {
         // conversation. Preserve that alias group so a response from another
         // surface clears the whole request even while this session is hidden.
         var aliases = Set(identities)
-        for identity in identities where pendingApprovalsBySessionID[identity]?.profileID == profile {
+        for identity in identities {
+            guard let pending = pendingApprovalsBySessionID[identity], isCurrentApprovalProfile(pending.profileID)
+            else { continue }
             aliases.formUnion(pendingApprovalAliasesBySessionID[identity] ?? [])
         }
         addConversationApprovalAliases(aliases, pending: approval)
