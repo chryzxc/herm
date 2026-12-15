@@ -191,13 +191,7 @@ final class DiffCanvasContainer: NSView {
                 verticalInset: text.textContainerInset.height)
         }
 
-        if texts.allSatisfy({ $0.lines.count <= 128 }), columns.allSatisfy({ $0.source.utf8.count <= 4096 }) {
-            // Legacy scrollbars can retile the document as its height changes.
-            // Synchronous measurements can keep AppKit's normal sizing behavior.
-            for text in texts {
-                text.isVerticallyResizable = true
-                text.textContainer?.widthTracksTextView = true
-            }
+        if texts.first?.textContainer?.widthTracksTextView == true {
             let layout = DiffWrappedColumn.align(columns, fontSize: fontSize, lineSpacing: lineSpacing)
             applyWrappedLayout(layout, texts: texts, widths: widths, base: base)
             return
@@ -353,6 +347,15 @@ final class DiffCanvasContainer: NSView {
             pendingScroll = columns.indices.map {
                 pendingScroll.indices.contains($0) ? pendingScroll[$0] : NSPoint(x: -gutterWidths[$0], y: 0)
             }
+            let sources = columns.map { column in
+                let source = column.map { $0.map(DiffDocument.source) ?? "" }.joined(separator: "\n")
+                return split ? source + "\n" : source
+            }
+            // Synchronous layout keeps native sizing from the moment the text is mounted.
+            // Larger diffs hold the measured width until both columns can update together.
+            let wrapsSynchronously =
+                wraps && columns.allSatisfy { $0.count <= 128 }
+                && sources.allSatisfy { $0.utf8.count <= 4096 }
             for (columnIndex, column) in columns.enumerated() {
                 let gutterWidth = gutterWidths[columnIndex]
                 let scroll = NSScrollView()
@@ -377,10 +380,10 @@ final class DiffCanvasContainer: NSView {
                 text.font = codeFont
                 text.backgroundColor = NSColor(Color.dockCanvas)
                 text.textContainerInset = NSSize(width: 8, height: 8)
-                text.isVerticallyResizable = !wraps
+                text.isVerticallyResizable = !wraps || wrapsSynchronously
                 text.isHorizontallyResizable = !wraps
                 text.autoresizingMask = []
-                text.textContainer?.widthTracksTextView = false
+                text.textContainer?.widthTracksTextView = wrapsSynchronously
                 text.textContainer?.containerSize = NSSize(
                     width: wraps
                         ? max(1, text.frame.width - 2 * text.textContainerInset.width) : .greatestFiniteMagnitude,
@@ -390,8 +393,7 @@ final class DiffCanvasContainer: NSView {
                 scroll.contentView = clip
                 scroll.documentView = text
                 // Populate the text after mounting it in the flipped clip view so growth starts at the top.
-                let sourceText = column.map { $0.map(DiffDocument.source) ?? "" }.joined(separator: "\n")
-                text.string = split ? sourceText + "\n" : sourceText
+                text.string = sources[columnIndex]
                 text.textStorage?.addAttributes(
                     codeAttributes,
                     range: NSRange(location: 0, length: (text.string as NSString).length))
