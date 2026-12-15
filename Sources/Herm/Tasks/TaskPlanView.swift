@@ -85,7 +85,7 @@ struct TaskPlanView: View {
                 // The new scope (or a just-expanded chain) must mount before scrolling.
                 await Task.yield()
                 guard !Task.isCancelled else { return }
-                withAnimation(reduceMotion ? nil : .dockEase(duration: 0.32)) {
+                withAnimation(DockMotion.scroll(reduceMotion: reduceMotion)) {
                     scroll.scrollTo(target.row, anchor: .center)
                     highlight = target.row
                 }

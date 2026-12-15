@@ -114,6 +114,21 @@ user-visible changes. Do not commit or push unless asked.
   and inline pills, including new features. The shared component supplies small,
   regular-weight text and density-aware insets. Do not give pill labels local
   font sizes, font weights, or padding. Keep semantic colors and accessible names.
+- Keep pages content-first. Use one aligned heading, a compact action group,
+  divider-led rows and a single search field with inline clearing. Reach for
+  `DockPageHeader`, `DockSearchField`, `DockTabBar`, `.dockListRow` and
+  `DockEmptyState` before making local versions. Use `DockIconButton` with
+  a descriptive label for familiar toolbar actions. Keep primary, destructive
+  and ambiguous actions labeled. Preserve hit targets and keyboard access.
+- Group inline toolbar icons with `DockToolGroup`. Use `.dockWorkspaceTab`
+  and `DockTabCloseButton` for closable document and chat tabs. Retain native
+  drag handling and stable close targets. For overlays use `.dockHUDPanel()`,
+  and use `.dockMenuSurface()` inside native popovers. Keep message actions
+  on `MessageActionButtonStyle` and composer controls on `ComposerControlLabel`.
+- Over a canvas, document or map, use `DockFloatingToolbar` per related group.
+  Put flexible gaps outside each group, keep content clear of tools at fit,
+  and provide compact alternatives for narrow widths. Keep ordinary lists
+  and forms in flow. See the Components section of DESIGN.md.
 - Match the closest existing component before introducing a new visual
   treatment. Reuse shared `Dock*` components and color tokens.
 - Text actions use `.dockPrimary` for local priority and `.dockSecondary` for

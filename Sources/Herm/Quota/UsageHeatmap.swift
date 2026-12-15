@@ -64,10 +64,7 @@ struct UsageHeatmap: View, Equatable {
                 .overlay(alignment: .bottomTrailing) {
                     if let selected {
                         stats(selected, values[selected])
-                            .dockFloatingSurface(
-                                RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous),
-                                stroke: .dockBorderLight, lineWidth: 1
-                            )
+                            .dockHUDPanel()
                             .allowsHitTesting(false)
                     }
                 }

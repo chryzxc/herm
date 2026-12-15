@@ -126,11 +126,13 @@ struct AttachmentPopover: View {
     var fileActionTitle: String = AttachmentPopoverAction.files.title
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("ATTACH OR INSERT")
-                .dockFont(.metadata, weight: .semibold, design: .monospaced)
-                .tracking(0.7)
-                .foregroundStyle(Color.dockAccent)
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Attach or insert")
+                .dockFont(.compactStatus, weight: .semibold)
+                .foregroundStyle(Color.dockMetadataText)
+                .accessibilityAddTraits(.isHeader)
+                .dockPadding(.horizontal, DockSpacing.control)
+                .dockPadding(.vertical, DockSpacing.tight)
 
             ForEach(actions) { action in
                 if action == .promptSnippets {
@@ -140,17 +142,9 @@ struct AttachmentPopover: View {
                 }
             }
         }
-        .dockPadding(12)
+        .dockPadding(DockSpacing.tight)
         .frame(width: 250)
-        .background(
-            RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous).dockSurfaceFill(
-                Color.dockSurface2)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
-                .stroke(Color.dockBorderLight, lineWidth: DockLayout.hairline)
-        }
+        .dockMenuSurface()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Attachment actions")
     }
@@ -161,18 +155,13 @@ struct AttachmentPopover: View {
         return Button {
             onSelect(action)
         } label: {
-            HStack(spacing: 9) {
-                DockIcon(action.icon)
-                    .frame(width: 16)
+            HStack(spacing: DockSpacing.control) {
+                DockIcon(action.icon, size: 14, color: .dockSecondaryText).frame(width: 16)
                 Text(title)
-                Spacer()
+                Spacer(minLength: 0)
             }
-            .dockFont(.body, weight: .medium)
-            .foregroundStyle(unavailable ? Color.dockMetadataText : Color.dockPrimaryText)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.dockHover)
+        .buttonStyle(DockMenuRowStyle())
         .disabled(unavailable)
         .help(action == .folder ? "Insert a folder path into the message" : title)
         .accessibilityLabel(unavailable ? "\(title), unavailable" : title)
@@ -184,20 +173,18 @@ struct AttachmentPopover: View {
                 Button(snippet.label) { onSelectSnippet(snippet.text) }
             }
         } label: {
-            HStack(spacing: 9) {
-                DockIcon(AttachmentPopoverAction.promptSnippets.icon)
+            HStack(spacing: DockSpacing.control) {
+                DockIcon(AttachmentPopoverAction.promptSnippets.icon, size: 14, color: .dockSecondaryText)
                     .frame(width: 16)
                 Text(AttachmentPopoverAction.promptSnippets.title)
-                Spacer()
-                DockIcon(.caretRight)
-                    .dockFont(.metadata, weight: .semibold)
+                Spacer(minLength: 0)
+                DockIcon(.caretRight, size: 11, color: .dockSecondaryText)
             }
-            .dockFont(.body, weight: .medium)
-            .foregroundStyle(Color.dockPrimaryText)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .dockFont(.body)
+            .dockPadding(.horizontal, DockSpacing.control)
+            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.dockHover)
         .accessibilityLabel("Prompt snippets")
     }
 }

@@ -58,17 +58,19 @@ struct BotNotchFaceMotion: NSViewRepresentable {
     let size: CGFloat
     let mood: BotMood
     let cue: Int
+    let leadsWithHermFace: Bool
 
     func makeNSView(context: Context) -> Host { Host(size: size) }
 
     func updateNSView(_ view: Host, context: Context) {
         let environment = context.environment
-        view.face.rootView = AnyView(face.environment(\.self, environment))
         let motion = BotStatusMotion(mood: mood)
         let enabled =
             environment.dockHostVisible && !environment.dockHostResizing
             && !environment.accessibilityReduceMotion
-        view.apply(enabled ? motion : .resting, cue: cue)
+        let featured = leadsWithHermFace && DockMotion.isEnabled(reduceMotion: environment.accessibilityReduceMotion)
+        view.apply(enabled ? motion : .resting, cue: cue, featured: featured)
+        view.face.rootView = AnyView(face.environment(\.botTurn, view.turn).environment(\.self, environment))
     }
 
     static func dismantleNSView(_ view: Host, coordinator: ()) { view.apply(.resting, cue: 0) }
@@ -78,6 +80,7 @@ struct BotNotchFaceMotion: NSViewRepresentable {
         private let size: CGFloat
         private var motion = BotStatusMotion.resting
         private var cue = 0
+        private(set) var turn: BotTurn?
         private var activitySignature: [String]?
         private var activityVariation = 0
         private static let animationKey = "bot.statusMotion"
@@ -101,14 +104,18 @@ struct BotNotchFaceMotion: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-        func apply(_ motion: BotStatusMotion, cue: Int) {
+        func apply(_ motion: BotStatusMotion, cue: Int, featured: Bool = false) {
+            let featured = featured && motion == .working
             let newResult = motion == .finished && cue > self.cue
             self.cue = cue
-            guard motion != self.motion || newResult, let layer = face.layer else { return }
+            guard motion != self.motion || newResult || featured != (turn != nil), let layer = face.layer else {
+                return
+            }
+            turn = featured ? BotTurn(start: Date.now.addingTimeInterval(BotTurn.delay), repeats: true) : nil
             self.motion = motion
             layer.removeAnimation(forKey: Self.animationKey)
             layer.removeAnimation(forKey: Self.reactionKey)
-            if let animation = Self.loop(motion, size: size, cue: cue, layer: layer) {
+            if let animation = Self.loop(motion, size: size, cue: cue, layer: layer, featured: featured) {
                 layer.add(animation, forKey: Self.animationKey)
             }
         }
@@ -122,7 +129,7 @@ struct BotNotchFaceMotion: NSViewRepresentable {
                 let stride = Self.loop(.working, size: size, cue: 0, layer: layer)
             else { return }
 
-            activityVariation = (activityVariation + 1) % 3
+            activityVariation = (activityVariation + 1) % BotWorkingPose.reactionCount
             let reaction = CAKeyframeAnimation(keyPath: "transform")
             let duration = BotWorkingPose.reactionDuration
             let steps = Int((duration * 30).rounded())
@@ -140,7 +147,9 @@ struct BotNotchFaceMotion: NSViewRepresentable {
             layer.add(reaction, forKey: Self.reactionKey)
         }
 
-        static func loop(_ motion: BotStatusMotion, size: CGFloat, cue: Int, layer: CALayer) -> CAKeyframeAnimation? {
+        static func loop(
+            _ motion: BotStatusMotion, size: CGFloat, cue: Int, layer: CALayer, featured: Bool = false
+        ) -> CAKeyframeAnimation? {
             let (period, movingDuration): (TimeInterval, TimeInterval)
             switch motion {
             case .working: (period, movingDuration) = (BotWorkingPose.stridePeriod, BotWorkingPose.strideDuration)
@@ -151,14 +160,25 @@ struct BotNotchFaceMotion: NSViewRepresentable {
             case .resting: return nil
             }
             let steps = Int((movingDuration * 30).rounded())
-            let times = (0...steps).map { movingDuration * Double($0) / Double(steps) } + [period]
+            let beats = featured && motion == .working ? BotTurn.beats : 1
             let animation = CAKeyframeAnimation(keyPath: "transform")
-            animation.keyTimes = times.map { NSNumber(value: $0 / period) }
-            animation.values = times.map { time in
-                let pose = time < movingDuration ? motion.pose(at: time, variation: cue, live: true) : .rest
-                return transform(pose, size: size, layer: layer)
+            animation.duration = Double(beats) * period
+            var times: [NSNumber] = []
+            var frames: [NSValue] = []
+            for beat in 0..<beats where beat != BotTurn.turnBeat {
+                // The shared face renderer owns the turn. Keep the host planted for that beat.
+                for step in 0...steps {
+                    let time = movingDuration * Double(step) / Double(steps)
+                    let pose =
+                        beat == 2
+                        ? BotWorkingPose.reaction(at: time, variation: 3)
+                        : motion.pose(at: time, variation: cue, live: true)
+                    times.append(NSNumber(value: (Double(beat) * period + time) / animation.duration))
+                    frames.append(transform(step == steps ? .rest : pose, size: size, layer: layer))
+                }
             }
-            animation.duration = period
+            animation.values = frames + [transform(.rest, size: size, layer: layer)]
+            animation.keyTimes = times + [1]
             animation.repeatCount = .infinity
             // Keep the loop installed across layer commits. Status changes remove it explicitly.
             animation.isRemovedOnCompletion = false

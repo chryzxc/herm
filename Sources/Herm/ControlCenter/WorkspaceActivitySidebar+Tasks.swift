@@ -114,7 +114,7 @@ extension WorkspaceActivitySidebar {
                         presentation: KanbanBoardPresentation.makeSnapshot(
                             tasks: [], bots: botMode.bots, visibleBots: botMode.visibleBots)
                     )
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .transition(DockMotion.reveal(from: .trailing, reduceMotion: reduceMotion))
                 }
             }
         }

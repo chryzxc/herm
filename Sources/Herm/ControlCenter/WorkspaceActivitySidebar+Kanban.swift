@@ -100,17 +100,13 @@ extension WorkspaceActivitySidebar {
                                         }
                                     }
                                     .dockFont(.compactStatus, weight: .regular)
-                                    Button {
+                                    DockIconButton(
+                                        icon: .arrowsClockwise, label: "Refresh board diagnostics", hasBackground: false
+                                    ) {
                                         control.refreshKanbanDiagnostics(
                                             severity: kanbanDiagnosticSeverity == "ALL"
                                                 ? nil : kanbanDiagnosticSeverity.lowercased())
-                                    } label: {
-                                        DockIcon(.arrowsClockwise)
                                     }
-                                    .buttonStyle(.dockHover)
-                                    .accessibilityLabel("Refresh board diagnostics")
-                                    .help("Refresh board diagnostics")
-                                    .foregroundStyle(Color.dockAccent)
                                 }
                             }
                             .disclosureGroupStyle(DockDisclosureGroupStyle())
@@ -305,22 +301,13 @@ extension WorkspaceActivitySidebar {
             kanbanFilterControls
 
             if kanbanFiltersAreActive {
-                Button {
+                DockIconButton(icon: .xCircle, label: "Clear Kanban filters", hasBackground: false) {
                     kanbanStatusFilter = "All"
                     kanbanAssigneeFilter = "All"
                     kanbanMineOnly = false
                     kanbanSort = "updated"
                     applyKanbanFilters()
-                } label: {
-                    HStack(spacing: 4) {
-                        DockIcon(.xCircle, weight: .fill)
-                        Text("Clear")
-                    }
-                    .dockFont(.metadata, weight: .semibold)
-                    .foregroundStyle(Color.dockAccent)
                 }
-                .buttonStyle(.dockSecondary)
-                .help("Clear Kanban filters")
             }
 
             Spacer(minLength: 8)

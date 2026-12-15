@@ -64,10 +64,7 @@ struct GitHubInspectorOpeningNotice: View {
                         .lineLimit(2)
                 }
                 .dockPadding(10)
-                .dockFloatingSurface(
-                    RoundedRectangle(cornerRadius: DockLayout.controlRadius), tint: .dockSurface2,
-                    stroke: .dockBorderLight
-                )
+                .dockHUDPanel()
                 .dockPadding(12)
                 .accessibilityElement(children: .combine)
                 .allowsHitTesting(false)

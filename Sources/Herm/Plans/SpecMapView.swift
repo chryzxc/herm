@@ -329,7 +329,7 @@ struct SpecMapView: View, Equatable {
     // MARK: Toolbar
 
     private var toolbar: some View {
-        HStack(spacing: 4) {
+        DockFloatingToolbar {
             let updated = orderedNodes.filter { overlay.updated.contains($0.title) }
             if let first = updated.first {
                 Button {
@@ -359,10 +359,9 @@ struct SpecMapView: View, Equatable {
                 showsSearch ? closeSearch() : openSearch()
             }
             .keyboardShortcut("f", modifiers: .command)
-            DockMenu(outlined: true, content: { moreMenu }) {
-                DockIcon(.dotsThree, size: 14)
+            DockMenu(content: { moreMenu }) {
+                DockIconButtonLabel(icon: .dotsThree, hasBackground: false)
             }
-            .dockIconOnlyAction()
             .help(
                 "Plan actions: expand or collapse every step, show only phases or steps, or copy the plan as a Markdown outline with its statuses."
             )
@@ -393,7 +392,6 @@ struct SpecMapView: View, Equatable {
                 }
             }
         }
-        .dockButtonSize(.compact)
         .dockPadding(10)
     }
 

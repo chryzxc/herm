@@ -331,42 +331,17 @@ struct SessionFilesView: View {
     }
 
     private var filterField: some View {
-        HStack(spacing: 7) {
-            DockIcon(.magnifyingGlass)
-                .dockFont(.body, weight: .medium)
-                .foregroundStyle(Color.dockMetadataText)
-            DockTextField("Search files by name", text: $filterText)
-                .textFieldStyle(.plain)
-                .dockFont(.body)
-                .foregroundStyle(Color.dockPrimaryText)
-                .onSubmit {
-                    if let search = largeTreeSearch, searchResult?.0 != search {
-                        submittedSearch = search
-                    } else if let first = visibleTreeResult.firstFile {
-                        open(first)
-                    }
-                }
-            if !filterText.isEmpty {
-                Text(isSearchingLargeTree ? "…" : "\(visibleTreeResult.fileCount)")
-                    .dockFont(.metadata, weight: .regular, design: .monospaced)
-                    .foregroundStyle(Color.dockMetadataText)
-                Button {
-                    filterText = ""
-                } label: {
-                    DockIcon(.xCircle, weight: .fill).dockFont(.body)
-                }
-                .buttonStyle(.dockHover)
-                .foregroundStyle(Color.dockMetadataText)
-                .accessibilityLabel("Clear file filter")
+        DockSearchField(
+            placeholder: "Search files by name", text: $filterText,
+            resultLabel: filterText.isEmpty ? nil : (isSearchingLargeTree ? "…" : "\(visibleTreeResult.fileCount)")
+        )
+        .onSubmit {
+            if let search = largeTreeSearch, searchResult?.0 != search {
+                submittedSearch = search
+            } else if let first = visibleTreeResult.firstFile {
+                open(first)
             }
         }
-        .dockPadding(.horizontal, 9)
-        .frame(height: 30)
-        .background(
-            RoundedRectangle(cornerRadius: DockLayout.controlRadius - 1, style: .continuous).dockSurfaceFill(
-                Color.dockSurface2.opacity(0.72))
-        )
-        .clipShape(RoundedRectangle(cornerRadius: DockLayout.controlRadius - 1, style: .continuous))
         .dockPadding(.bottom, 8)
     }
 

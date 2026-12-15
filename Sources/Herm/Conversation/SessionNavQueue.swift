@@ -57,7 +57,27 @@ struct SessionNavQueue: View, Equatable {
     @State private var archiveMutationRevision: UInt64 = 0
     @State private var sidebarLiveResults: [String: SidebarLiveResult] = [:]
     @State private var sessionSearchQuery = ""
-    @State private var sessionSearchResults: SessionSidebarSearch.Results?
+    private struct Search: Equatable, Sendable {
+        let query: String
+        let primary: SessionSidebarSearch.Request?
+        let peers: [GatewaySessionSearch]
+
+        func resolve() -> SearchResult {
+            let local = primary?.matches() ?? []
+            let remote = peers.map { peer in
+                (peer.gatewayID, SidebarAgentGrouping.sortedNewestFirst(peer.matches(query), tieBreakByID: true))
+            }
+            return SearchResult(request: self, local: local, remote: remote)
+        }
+    }
+
+    private struct SearchResult: Sendable {
+        let request: Search
+        let local: [HermesSession]
+        let remote: [(gatewayID: String, sessions: [HermesSession])]
+    }
+
+    @State private var sessionSearchResults: SearchResult?
     @State private var isProfileSelectorPresented = false
     @State private var isProfileHovering = false
     @State private var botRailViewport: CGRect = .zero
@@ -1129,7 +1149,7 @@ struct SessionNavQueue: View, Equatable {
         let pinned = pinnedSessionPresentation
         let pinnedCount = scopedGateways.reduce(includesPrimaryGateway ? pinned.count : 0) { count, gateway in
             let scope = profileScope(for: gateway)
-            return count + gateway.sidebarSessions.count { $0.isPinned && scope.includes($0.profileID) }
+            return count + gateway.sidebarPins.count { scope.includes($0.profileID) }
         }
         let statuses = sidebarSnapshot.sessionStatuses
         let bookmarks = visibleBookmarks()
@@ -1157,8 +1177,10 @@ struct SessionNavQueue: View, Equatable {
             } else {
                 let recents = showsAllProfiles ? sidebarSnapshot.allBotRecents : sidebarSnapshot.scopedRecents
                 let scope = sessionSearchScope
-                let conversations = recents.conversations.filter(scope.includes)
-                let automations = recents.automations.filter(scope.includes)
+                let conversations = includesPrimaryGateway ? recents.conversations.filter(scope.includes) : []
+                let automations =
+                    includesPrimaryGateway && SessionRailSection.automations.isVisible(in: hiddenSidebarOptions)
+                    ? recents.automations.filter(scope.includes) : []
                 let sections = navigationState.sectionOrder.filter { $0.isVisible(in: hiddenSidebarOptions) }
                 ForEach(sections, id: \.self) { section in
                     let expanded = disclosure.binding(for: section, rendered: expandedSections.contains(section))
@@ -1488,10 +1510,10 @@ struct SessionNavQueue: View, Equatable {
         if sections.contains(.needsYou) {
             for gateway in readySidebarGateways {
                 let roster = gateway.bots.bots.filter { !$0.isHidden }.map(\.id)
-                let knownOwners = Set(gateway.sessions.compactMap(\.profileID)).union(["default"])
                 let profiles =
                     profileScope(for: gateway).profileID.map { [$0] }
-                    ?? (roster.isEmpty ? knownOwners.sorted() : roster.sorted())
+                    ?? (roster.isEmpty
+                        ? Set(gateway.sessions.compactMap(\.profileID)).union(["default"]).sorted() : roster.sorted())
                 sources[gateway.id] = SidebarLiveSource(
                     transport: ObjectIdentifier(gateway.model), profiles: profiles,
                     connectionEpoch: gateway.model.botSelectionConnectionEpoch,
@@ -1685,7 +1707,14 @@ struct SessionNavQueue: View, Equatable {
             profileScopeID: sidebarSnapshot.inputs.profileScopeID, botChats: SessionSidebarBotChats(botMode.bots))
     }
 
-    private var sessionSearchRequest: SessionSidebarSearch.Request? {
+    private var sessionSearchRequest: Search? {
+        guard isSearchingSessions else { return nil }
+        return Search(
+            query: sessionSearchQuery, primary: primarySearchRequest,
+            peers: readySidebarGateways.compactMap { $0.searchInput(profileID: profileScope(for: $0).profileID) })
+    }
+
+    private var primarySearchRequest: SessionSidebarSearch.Request? {
         guard isSearchingSessions, includesPrimaryGateway else { return nil }
         return SessionSidebarSearch.Request(
             query: sessionSearchQuery,
@@ -1704,17 +1733,9 @@ struct SessionNavQueue: View, Equatable {
     private func searchResultRows(
         pinned: PinnedSessionPresentation, statuses: [String: SidebarSessionStatus], style: DockThemePalette
     ) -> some View {
-        let result = includesPrimaryGateway ? sessionSearchResults?.sessions(for: sessionSearchRequest) : []
-        let matches = result ?? []
-        let additional = readySidebarGateways.map { gateway in
-            let scope = profileScope(for: gateway)
-            return (
-                gatewayID: gateway.id,
-                sessions: SidebarAgentGrouping.sortedNewestFirst(
-                    gateway.matchingSessions(sessionSearchQuery).filter { scope.includes($0.profileID) },
-                    tieBreakByID: true)
-            )
-        }
+        let result = sessionSearchResults?.request == sessionSearchRequest ? sessionSearchResults : nil
+        let matches = result?.local ?? []
+        let additional = result?.remote ?? []
         let count = matches.count + additional.reduce(0) { $0 + $1.sessions.count }
         HStack(spacing: 6) {
             Text(
@@ -2184,7 +2205,7 @@ struct SessionNavQueue: View, Equatable {
             let scope = profileScope(for: gateway)
             return (
                 gatewayID: gateway.id,
-                sessions: type.matching(gateway.sidebarSessions.filter { scope.includes($0.profileID) })
+                sessions: gateway.sidebarRecents(type, profileID: scope.profileID)
             )
         }
         let count = primary.count + additional.reduce(0) { $0 + $1.sessions.count }

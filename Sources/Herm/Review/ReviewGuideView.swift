@@ -26,7 +26,7 @@ struct ReviewGuideView: View {
                 onRefresh: coordinator.session == nil ? nil : { refreshID += 1 },
                 isRefreshing: coordinator.requesting || content.loading
             ) {
-                Button("Close") { dismiss() }.buttonStyle(.dockCompact)
+                DockIconButton(icon: .x, label: "Close review guide", hasBackground: false) { dismiss() }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {

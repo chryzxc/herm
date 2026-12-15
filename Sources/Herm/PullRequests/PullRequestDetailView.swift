@@ -444,8 +444,9 @@ struct PullRequestDetailView: View {
                 }
                 Spacer(minLength: 0)
                 if pr.state == "open" {
-                    Button("Edit") { reviewerRecord = pr }.buttonStyle(.dockCompact)
-                        .accessibilityLabel("Edit requested reviewers")
+                    DockIconButton(icon: .pencilSimple, label: "Edit requested reviewers", hasBackground: false) {
+                        reviewerRecord = pr
+                    }
                 }
             }.dockFont(.body)
             Color.dockBorderLight.frame(height: DockLayout.hairline)
@@ -675,7 +676,8 @@ struct PullRequestDetailView: View {
             }
             DockIconButton(
                 icon: .arrowsClockwise, label: "Refresh pull request details",
-                isBusy: center.isLoadingDetail(for: pr.id), style: DockThemePalette(theme: DockThemeRuntime.current)
+                isBusy: center.isLoadingDetail(for: pr.id), hasBackground: false,
+                style: DockThemePalette(theme: DockThemeRuntime.current)
             ) {
                 center.invalidateSelectedDetail()
                 detailRefreshID += 1
@@ -784,7 +786,7 @@ struct PullRequestDetailView: View {
                         if reviewPreferences.showsFileTree {
                             fileTree(files)
                                 .padding(.trailing, 14)
-                                .transition(.move(edge: .leading).combined(with: .opacity))
+                                .transition(DockMotion.reveal(from: .leading, reduceMotion: reduceMotion))
                         }
                     }
                     .clipped()
@@ -800,8 +802,11 @@ struct PullRequestDetailView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .onChange(of: selectedFileID, initial: true) { _, id in
-                            if let id { withAnimation(.dockEase(duration: 0.2)) { proxy.scrollTo(id, anchor: .top) } }
+                        .onChange(of: selectedFileID, initial: true) { old, id in
+                            guard let id else { return }
+                            withAnimation(DockMotion.scroll(reduceMotion: reduceMotion, mounted: old != id)) {
+                                proxy.scrollTo(id, anchor: .top)
+                            }
                         }
                         .onChange(of: inlineTarget?.id, initial: true) { _, id in
                             guard let id, let target = inlineTarget,
@@ -811,7 +816,7 @@ struct PullRequestDetailView: View {
                             Task { @MainActor in
                                 await Task.yield()
                                 guard inlineTarget?.id == id else { return }
-                                withAnimation(.dockEase(duration: 0.2)) {
+                                withAnimation(DockMotion.scroll(reduceMotion: reduceMotion)) {
                                     proxy.scrollTo("inline-review:" + target.path, anchor: .center)
                                 }
                             }

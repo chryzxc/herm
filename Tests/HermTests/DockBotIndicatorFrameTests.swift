@@ -86,6 +86,75 @@ struct DockBotIndicatorFrameTests {
         #expect(!crew.contains("dockBotIndicatorLive"))
     }
 
+    @Test func greetingAndNotchUseTheSameUprightTurn() {
+        let start = Date(timeIntervalSinceReferenceDate: 100)
+        let greeting = BotTurn(start: start, repeats: false)
+        let lead = BotTurn(start: start, repeats: true)
+        for tick in 0...60 {
+            let date = start.addingTimeInterval(BotTurn.duration * Double(tick) / 60)
+            #expect(greeting.angle(at: date) == lead.angle(at: date))
+        }
+        let middle = start.addingTimeInterval(BotTurn.duration / 2)
+        let back = BotTurnProjection(angle: lead.angle(at: middle))
+        #expect(back.visibility == 0 && back.width == 1)
+        let right = BotTurnProjection(angle: .pi / 2)
+        let left = BotTurnProjection(angle: .pi * 1.5)
+        #expect(right.offset > 0 && left.offset < 0 && right.width == left.width)
+        #expect(right.width >= 0.8 && right.compression > 0)
+        let next = middle.addingTimeInterval(BotTurn.interval)
+        #expect(greeting.angle(at: next) == 0)
+        #expect(abs(lead.angle(at: next) - .pi) < 0.0001)
+    }
+
+    @MainActor @Test func stillFacesSkipQuietFramesBetweenTurns() throws {
+        let start = Date.now.addingTimeInterval(1)
+        for repeats in [true, false] {
+            let turn = BotTurn(start: start, repeats: repeats)
+            let dates = BotTurnSchedule(turn: turn).entries(from: start, mode: .normal)
+            let samples = Array(dates.prefix(75))
+            let last = try #require(samples.last)
+            #expect(samples.contains { turn.angle(at: $0) > .pi })
+            if repeats {
+                #expect(last.timeIntervalSince(start) >= BotTurn.interval)
+            } else {
+                #expect(last.timeIntervalSince(start) < BotTurn.duration + 0.05)
+                #expect(turn.angle(at: last) == 0)
+                #expect(dates.next() == nil)
+            }
+        }
+    }
+
+    @MainActor @Test func notchLeadTurnsInsideOneSlotAndYieldsToStatus() throws {
+        let host = BotNotchFaceMotion.Host(size: 22)
+        let layer = try #require(host.face.layer)
+        let key = "bot.statusMotion"
+        host.apply(.working, cue: 0, featured: true)
+        let loop = try #require(layer.animation(forKey: key) as? CAKeyframeAnimation)
+        let frames = try #require(loop.values as? [NSValue])
+        let times = try #require(loop.keyTimes?.map(\.doubleValue))
+        #expect(loop.duration == 6 * BotWorkingPose.stridePeriod)
+        #expect(times.count == frames.count && times.first == 0 && times.last == 1)
+        #expect(zip(times, times.dropFirst()).allSatisfy { $0 < $1 })
+        #expect(frames.first == frames.last)
+        #expect(frames.allSatisfy { $0.caTransform3DValue.m11 > 0 && $0.caTransform3DValue.m22 > 0 })
+        let turn = try #require(host.turn)
+        host.apply(.working, cue: 1, featured: true)
+        #expect(host.turn == turn)
+        for frame in frames {
+            let transform = frame.caTransform3DValue
+            #expect(22 * (abs(transform.m11) + abs(transform.m21)) <= 27)
+        }
+        host.apply(.working, cue: 0, featured: false)
+        #expect(host.turn == nil)
+        #expect(layer.animation(forKey: key)?.duration == BotWorkingPose.stridePeriod)
+        host.apply(.working, cue: 0, featured: true)
+        host.apply(.blocked, cue: 0, featured: true)
+        #expect(host.turn == nil)
+        #expect(layer.animation(forKey: key)?.duration == BotStatusMotion.blockedShakePeriod)
+        host.apply(.resting, cue: 0)
+        #expect(layer.animation(forKey: key) == nil)
+    }
+
     @MainActor @Test func nativeWorkingPoseLoopsAndReactsOnlyToNewActivity() throws {
         let host = BotNotchFaceMotion.Host(size: 40)
         let layer = try #require(host.face.layer)

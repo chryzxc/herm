@@ -554,24 +554,16 @@ extension WorkspaceActivitySidebar {
                         .dockFont(.body, weight: .semibold)
                         .foregroundStyle(Color.dockPrimaryText)
                     Spacer()
-                    Button(action: { model.refreshRuntimeConfiguration(force: true) }) {
-                        if model.isLoadingRuntimeConfiguration {
-                            DockLoadingIndicator().controlSize(.small)
-                        } else {
-                            DockIcon(.arrowsClockwise)
-                                .dockFont(.body, weight: .medium)
-                                .foregroundStyle(Color.dockAccent)
-                        }
-                    }
-                    .buttonStyle(.dockHover)
-                    .disabled(model.isLoadingRuntimeConfiguration)
-                    .accessibilityLabel("Refresh runtime configuration")
+                    DockIconButton(
+                        icon: .arrowsClockwise, label: "Refresh runtime configuration",
+                        isBusy: model.isLoadingRuntimeConfiguration, hasBackground: false
+                    ) { model.refreshRuntimeConfiguration(force: true) }
                 }
 
                 if model.isLoadingRuntimeConfiguration && model.runtimeConfiguration == nil {
                     HStack(spacing: 7) {
                         DockLoadingIndicator().controlSize(.small)
-                        Text("READING HERMES RUNTIME…").dockFont(.body).tracking(0.6).foregroundStyle(
+                        Text("Reading Hermes runtime…").dockFont(.body).foregroundStyle(
                             Color.dockSecondaryText)
                     }
                 } else if let configuration = model.runtimeConfiguration {
@@ -1303,16 +1295,10 @@ extension WorkspaceActivitySidebar {
             .labelsHidden()
             .toggleStyle(.dockSwitch)
             .tint(Color.dockAccent)
-            Button {
+            DockIconButton(icon: .arrowsClockwise, label: "Refresh Settings", hasBackground: false) {
                 control.refresh()
                 Task { await control.configEditor.load() }
-            } label: {
-                DockIcon(.arrowsClockwise)
-                    .dockFont(.metadata, weight: .semibold)
             }
-            .buttonStyle(.dockHover)
-            .foregroundStyle(Color.dockAccent)
-            .accessibilityLabel("Refresh Settings")
         }
         .dockPadding(.vertical, 2)
     }

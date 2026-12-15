@@ -19,6 +19,10 @@ enum BotAvatarPresentation {
         }
     }
 
+    static func face(for status: BotMood, hovered: Bool, animated: Bool, hidden: Bool) -> BotMood {
+        hovered && animated && !hidden && status == .idle ? .happy : status
+    }
+
     static func hue(for profileID: String) -> Double {
         profileID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? 0.68 : Double(seed(for: profileID) % 360) / 360
@@ -27,6 +31,90 @@ enum BotAvatarPresentation {
     static func palette(for profileID: String) -> [Color] {
         let color = DockAccentColor.identity(for: profileID).fill
         return [color, color.opacity(0.75)]
+    }
+}
+
+/// One upright turn for hover greetings and the working lead in either notch.
+struct BotTurn: Equatable {
+    static let duration = 2.2
+    static let beats = 6
+    static let turnBeat = 4
+    static let interval = Double(beats) * BotWorkingPose.stridePeriod
+    static let delay = Double(turnBeat) * BotWorkingPose.stridePeriod
+    let start: Date
+    let repeats: Bool
+
+    func elapsed(at date: Date) -> Double {
+        let elapsed = date.timeIntervalSince(start)
+        return repeats && elapsed >= 0 ? elapsed.truncatingRemainder(dividingBy: Self.interval) : elapsed
+    }
+
+    func angle(at date: Date) -> Double {
+        let time = elapsed(at: date)
+        guard time > 0, time < Self.duration else { return 0 }
+        let phase = time / Self.duration
+        return phase * phase * (3 - 2 * phase) * 2 * .pi
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var botTurn: BotTurn?
+}
+
+/// Still faces only need frames during the turn. Busy faces reuse their expression clock.
+struct BotTurnSchedule: TimelineSchedule {
+    let turn: BotTurn
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        let clock = DockMotionSchedule(rate: 30)
+        var ticks = clock.entries(from: startDate, mode: mode)
+        var finished = false
+        return AnyIterator {
+            guard !finished, let date = ticks.next() else { return nil }
+            let elapsed = turn.elapsed(at: date)
+            if elapsed < 0 || elapsed >= BotTurn.duration {
+                if elapsed >= 0 && !turn.repeats {
+                    finished = true
+                } else {
+                    let next = elapsed < 0 ? turn.start : date.addingTimeInterval(BotTurn.interval - elapsed)
+                    ticks = clock.entries(from: next.addingTimeInterval(1.0 / 30), mode: mode)
+                }
+            }
+            return date
+        }
+    }
+}
+
+/// Only a deliberate hover starts a turn. A pointer passing across rows creates
+/// no animation, and leaving early cancels the pending greeting.
+private struct BotGreeting: ViewModifier {
+    let eligible: Bool
+    let hovered: Bool
+    let id: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dockHostVisible) private var visible
+    @Environment(\.dockHostResizing) private var resizing
+    @State private var greeting: BotTurn?
+
+    func body(content: Content) -> some View {
+        let enabled = eligible && isEnabled && visible && !resizing && DockMotion.isEnabled(reduceMotion: reduceMotion)
+        content
+            .transformEnvironment(\.botTurn) { turn in
+                if enabled, let greeting { turn = greeting }
+            }
+            .overlay {
+                if hovered && enabled {
+                    Color.clear.allowsHitTesting(false).task(id: id) {
+                        try? await Task.sleep(for: .milliseconds(550))
+                        guard !Task.isCancelled else { return }
+                        greeting = BotTurn(start: .now, repeats: false)
+                    }
+                }
+            }
+            .onChange(of: enabled) { _, enabled in
+                if !enabled { greeting = nil }
+            }
     }
 }
 
@@ -58,15 +146,13 @@ struct BotAvatarView: View {
 
     var body: some View {
         let herm = Self.showsHermFace(imageData, id: bot.id)
-        let greets = animated && hovering
-        let face =
+        let status =
             mood
-            ?? (greets
-                ? .happy
-                : bot.isHidden
-                    ? .sleepy
-                    : orbits.map { $0 ? .tool : .idle } ?? (activityPresentation?.board ?? activity)?.mood(for: bot.id)
-                        ?? (bot.isWorkingNow ? .tool : .idle))
+            ?? (bot.isHidden
+                ? .sleepy
+                : orbits.map { $0 ? .tool : .idle } ?? (activityPresentation?.board ?? activity)?.mood(for: bot.id)
+                    ?? (bot.isWorkingNow ? .tool : .idle))
+        let face = BotAvatarPresentation.face(for: status, hovered: hovering, animated: animated, hidden: bot.isHidden)
         let nativeRing = animatesToolRing && herm && face == .tool
         Group {
             if let indicatorFrame {
@@ -87,7 +173,14 @@ struct BotAvatarView: View {
                     .accessibilityHidden(true)
             }
         }
-        .onHover { hovering = $0 }
+        .modifier(
+            BotGreeting(
+                eligible: animated && herm && statusMotion && status == .idle && !bot.isHidden && size >= 28
+                    && indicatorFrame == nil && !indicatorLive,
+                hovered: hovering, id: bot.id)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering = animated && $0 }
         .opacity(bot.isHidden ? 0.45 : 1)
     }
 
@@ -190,6 +283,7 @@ struct BotWorkingPose {
     static let rest = BotWorkingPose()
     static let stridePeriod: TimeInterval = 2.8
     static let strideDuration: TimeInterval = 1.2
+    static let reactionCount = 4
     static let reactionDuration: TimeInterval = 1.2
 
     static func stridePhase(at elapsed: TimeInterval) -> Double {
@@ -216,7 +310,7 @@ struct BotWorkingPose {
         let squash = anticipation * 0.1 + landing * 0.08
         let sway = sin(flight * .pi * 2) * arc
         var pose: BotWorkingPose
-        switch variation % 3 {
+        switch variation % reactionCount {
         case 0:
             pose = BotWorkingPose(
                 lift: arc, reach: -arc * 0.14, rotation: -14 * arc,
@@ -225,10 +319,14 @@ struct BotWorkingPose {
             pose = BotWorkingPose(
                 lift: arc * 0.7, reach: sway * 0.15, rotation: sway * 18,
                 scaleX: 1 + arc * 0.06, scaleY: 1 - arc * 0.06)
-        default:
+        case 2:
             pose = BotWorkingPose(
                 lift: arc * 0.9, reach: arc * 0.14, rotation: 16 * arc,
                 scaleX: 1 - sway * 0.08, scaleY: 1 + sway * 0.08)
+        default:
+            // A quiet double nod between the larger reaches.
+            let nod = arc * pow(sin(flight * .pi * 2), 2)
+            pose = BotWorkingPose(lift: arc * 0.22, rotation: nod * 6, scaleX: 1 + nod * 0.04, scaleY: 1 - nod * 0.05)
         }
         pose.scaleX += squash
         pose.scaleY -= squash
@@ -342,7 +440,8 @@ private struct BotMotion<Content: View>: View {
     let id: String
     let animated: Bool
     let busy: Bool
-    @ViewBuilder let content: (BotFacePose) -> Content
+    @ViewBuilder let content: (BotFacePose, Double) -> Content
+    @Environment(\.botTurn) private var turn
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Environment(\.dockHostVisible) private var hostVisible
@@ -352,10 +451,17 @@ private struct BotMotion<Content: View>: View {
         if animated && busy && hostVisible && !hostResizing && !reduceMotion {
             let phase = Double(BotAvatarPresentation.seed(for: id) % 1000) / 100
             TimelineView(.dockMotion(rate: 15)) { context in
-                content(.at(context.date.timeIntervalSinceReferenceDate + phase, busy: true))
+                content(
+                    .at(context.date.timeIntervalSinceReferenceDate + phase, busy: true),
+                    turn?.angle(at: context.date) ?? 0)
             }
+        } else if let turn, hostVisible && !hostResizing && !reduceMotion {
+            TimelineView(BotTurnSchedule(turn: turn)) { context in
+                content(.rest, turn.angle(at: context.date))
+            }
+            .id(turn.start)
         } else {
-            content(.rest)
+            content(.rest, 0)
         }
     }
 }
@@ -370,7 +476,7 @@ private struct BotLiveImage: View {
     let animated: Bool
 
     var body: some View {
-        BotMotion(id: id, animated: animated, busy: busy) { pose in
+        BotMotion(id: id, animated: animated, busy: busy) { pose, _ in
             Image(nsImage: image)
                 .resizable()
                 .scaledToFill()
@@ -623,12 +729,12 @@ struct BotFaceMark: View {
         let ink = theme ?? chrome
         let theme = theme ?? themeStore.selectedThemeID
         let mood = self.mood ?? (busy ? .tool : .idle)
-        BotMotion(id: id, animated: animated, busy: mood.moves) { pose in
+        BotMotion(id: id, animated: animated, busy: mood.moves) { pose, angle in
             Canvas { ctx, _ in
                 ctx.translateBy(x: size * 0.2, y: size * 0.2)
                 Self.draw(
                     in: &ctx, id: id, size: size, mood: mood, pose: pose, theme: theme, ink: ink,
-                    showsToolRing: showsToolRing, accessory: accessory)
+                    showsToolRing: showsToolRing, accessory: accessory, turnAngle: angle)
             }
             .frame(width: size * 1.4, height: size * 1.4)
         }

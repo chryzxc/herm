@@ -4,8 +4,26 @@ import Testing
 @testable import Herm
 
 struct BotWorkingAnimationTests {
+    @Test func greetingPreservesLiveStates() {
+        for mood in BotMood.allCases {
+            let face = BotAvatarPresentation.face(for: mood, hovered: true, animated: true, hidden: false)
+            #expect(face == (mood == .idle ? .happy : mood))
+        }
+        #expect(BotAvatarPresentation.face(for: .idle, hovered: true, animated: false, hidden: false) == .idle)
+        #expect(BotAvatarPresentation.face(for: .idle, hovered: true, animated: true, hidden: true) == .idle)
+        #expect(BotAvatarPresentation.face(for: .idle, hovered: false, animated: true, hidden: false) == .idle)
+    }
+
+    @Test func doubleNodStaysCentered() {
+        for time in [0.33, 0.67] {
+            let pose = BotWorkingPose.reaction(at: time, variation: 3)
+            #expect(pose.reach == 0 && pose.rotation > 2 && pose.scaleY < 1)
+        }
+        #expect(abs(BotWorkingPose.reaction(at: 0.5, variation: 3).rotation) < 0.0001)
+    }
+
     @Test func reactionsStartAndFinishAtRest() {
-        for variation in 0..<3 {
+        for variation in 0..<BotWorkingPose.reactionCount {
             for time in [-1.0, 0, 1.2, 10] {
                 let pose = BotWorkingPose.reaction(at: time, variation: variation)
                 #expect(abs(pose.lift) < 0.0001)
@@ -18,11 +36,11 @@ struct BotWorkingAnimationTests {
     }
 
     @Test func adjacentUpdatesHaveDistinctBoundedGestures() {
-        let poses = (0..<3).map { BotWorkingPose.reaction(at: 0.5, variation: $0) }
+        let poses = (0..<BotWorkingPose.reactionCount).map { BotWorkingPose.reaction(at: 0.5, variation: $0) }
         #expect(poses[0].reach < 0)
         #expect(abs(poses[1].reach) < 0.0001)
         #expect(poses[2].reach > 0)
-        for variation in 0..<3 {
+        for variation in 0..<BotWorkingPose.reactionCount {
             for tick in 0...120 {
                 let pose = BotWorkingPose.reaction(at: Double(tick) / 100, variation: variation)
                 #expect(pose.lift >= 0 && pose.lift <= 1)
@@ -47,15 +65,16 @@ struct BotWorkingAnimationTests {
     @Test func rapidUpdatesContinueFromTheVisiblePose() {
         var current = BotWorkingPose.at(0.5)
         for update in 0..<20 {
-            let start = BotWorkingPose.reaction(at: 0, variation: update % 3, from: current)
+            let start = BotWorkingPose.reaction(at: 0, variation: update % BotWorkingPose.reactionCount, from: current)
             #expect(start.lift == current.lift)
             #expect(start.reach == current.reach)
             #expect(start.rotation == current.rotation)
             #expect(start.scaleX == current.scaleX && start.scaleY == current.scaleY)
-            let nextFrame = BotWorkingPose.reaction(at: 0.001, variation: update % 3, from: current)
+            let nextFrame = BotWorkingPose.reaction(
+                at: 0.001, variation: update % BotWorkingPose.reactionCount, from: current)
             #expect(abs(nextFrame.lift - current.lift) < 0.001)
             #expect(abs(nextFrame.rotation - current.rotation) < 0.01)
-            current = BotWorkingPose.reaction(at: 0.3, variation: update % 3, from: current)
+            current = BotWorkingPose.reaction(at: 0.3, variation: update % BotWorkingPose.reactionCount, from: current)
         }
         let settled = BotWorkingPose.reaction(at: BotWorkingPose.reactionDuration, variation: 0, from: current)
         #expect(settled.lift == 0 && settled.reach == 0 && settled.rotation == 0)

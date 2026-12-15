@@ -557,9 +557,7 @@ private struct DailyUsageChart: View, Equatable {
             .foregroundStyle(Color.dockSecondaryText)
         }
         .dockPadding(8)
-        .dockFloatingSurface(
-            RoundedRectangle(cornerRadius: DockLayout.controlRadius - 2, style: .continuous), stroke: .dockBorderLight,
-            lineWidth: 1)
+        .dockHUDPanel()
     }
 }
 
@@ -592,7 +590,7 @@ struct UsageToolbar: View {
             DockIconButton(
                 icon: .arrowsClockwise,
                 label: isRefreshing ? "Refreshing usage" : "Refresh usage",
-                isBusy: isRefreshing,
+                isBusy: isRefreshing, hasBackground: false,
                 style: DockThemePalette(theme: DockThemeRuntime.current)
             ) {
                 refresh()

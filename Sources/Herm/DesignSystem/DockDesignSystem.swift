@@ -183,12 +183,14 @@ struct DockStatusDot: View {
             }
         }
         .frame(width: size, height: size)
+        .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.18), value: tone)
         .accessibilityHidden(true)
     }
 }
 
 /// Capsule status label: symbol or dot in the tone hue, text in primary ink.
 struct DockStatusPill: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let tone: DockStatusTone
     let text: String
     var symbol: Ph?
@@ -204,6 +206,8 @@ struct DockStatusPill: View {
             Text(text)
                 .foregroundStyle(Color.dockPrimaryText)
                 .lineLimit(1)
+                .contentTransition(.opacity)
+                .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.16), value: text)
         }
         .dockPill(tint: tone.color, outline: tone.color.opacity(0.45))
     }
@@ -264,22 +268,16 @@ extension View {
 }
 
 extension View {
-    /// The floating panel treatment for anything drawn over a scene or edge:
-    /// 92% canvas, hairline border, 12pt radius, and a soft drop shadow.
-    @ViewBuilder
+    /// One raised surface for menus, navigators, tool palettes and overlay panels.
     func dockHUDPanel() -> some View {
         let shape = DockThemeShape(cornerRadius: DockControlMetrics.paneRadius + 2, role: .pane)
-        if DockThemeStyle.current.material == .glass {
-            dockLiquidGlass(shape, elevated: true)
-        } else {
-            self
-                .background(Color.dockOpaqueCanvas)  // dockCanvas is translucent in native themes
-                .background(Color.dockCanvas.opacity(0.92))
-                .clipShape(shape)
-                .overlay(shape.stroke(Color.dockBorder, lineWidth: DockLayout.outline))
-                .dockFoldCrease()
-                .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
-        }
+        return clipShape(shape).dockRaisedPanel(shape).transition(.opacity)
+    }
+
+    func dockRaisedPanel<S: Shape>(_ shape: S) -> some View {
+        dockFloatingSurface(shape, tint: .dockSurface, stroke: .dockBorder)
+            .dockFoldCrease()
+            .shadow(color: .black.opacity(DockThemeStyle.current.material == .glass ? 0 : 0.18), radius: 10, y: 4)
     }
 
     /// Signage card: the SwiftUI counterpart of an office task bubble. A raised
@@ -328,7 +326,6 @@ struct DockNavRow: View {
                         ? style.background
                         : iconTint ?? (isSelected || isHovering ? style.primaryText : style.secondaryText)
                 )
-                .scaleEffect(isSelected ? 1.08 : 1)
                 .frame(width: 18)
                 Text(title)
                     .dockFont(
@@ -390,10 +387,9 @@ struct DockRailButton: View {
                     DockIcon(icon, size: 17, weight: isSelected ? .fill : .regular, color: color)
                 }
             }
-            .scaleEffect(isSelected ? 1.08 : 1)
             .frame(width: 38, height: 38)
             .dockSelectionBackground(shape, active: isSelected, fill: style.selectedFill, theme: style.theme)
-            .background(shape.fill(!isSelected && isHovering ? style.accent.opacity(0.14) : .clear))
+            .background(shape.fill(!isSelected && isHovering ? style.surface4.opacity(0.6) : .clear))
             .overlay(alignment: .topTrailing) {
                 if showsUpdateBadge {
                     Circle().fill(style.warning).frame(width: 7, height: 7).dockPadding(7)
@@ -424,18 +420,22 @@ struct DockIconButton: View {
     /// Toolbars draw bare icons; the background belongs to icon buttons inside content.
     var hasBackground = true
     var size: CGFloat = 28
-    let style: DockThemePalette
+    var style = DockThemePalette(theme: DockThemeRuntime.current)
+    @Environment(\.dockInToolGroup) private var grouped
     let action: () -> Void
 
     var body: some View {
+        let selectedTool = grouped && (isOn == true || isProminent)
         Button(action: action) {
             DockIconButtonLabel(
-                icon: icon, isProminent: isProminent, isBusy: isBusy,
-                hasBackground: hasBackground, size: size, style: style
+                icon: icon, isProminent: isProminent || selectedTool, isBusy: isBusy,
+                hasBackground: selectedTool || (!grouped && hasBackground), size: size, style: style
             )
         }
         .buttonStyle(.dockHover)
-        .dockToggleIndicator(isOn, ink: isProminent && hasBackground ? style.onAccent : style.primaryText)
+        .dockToggleIndicator(
+            grouped ? nil : isOn, ink: isProminent && hasBackground ? style.onAccent : style.primaryText
+        )
         .disabled(isBusy)
         .help(help ?? label)
         .accessibilityLabel(label)

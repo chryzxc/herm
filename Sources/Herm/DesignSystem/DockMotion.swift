@@ -10,6 +10,17 @@ enum DockMotion {
         isEnabled(reduceMotion: reduceMotion) ? .dockEase(duration: duration) : nil
     }
 
+    /// Only explicit, already mounted destinations should glide. History replacement,
+    /// live tail tracking and user-driven scrolling keep their native timing.
+    static func scroll(reduceMotion: Bool, mounted: Bool = true) -> Animation? {
+        guard mounted, isEnabled(reduceMotion: reduceMotion) else { return nil }
+        switch DockThemeStyle.current.motion {
+        case .mechanical, .snap: return .easeOut(duration: 0.15)
+        case .float: return .smooth(duration: 0.25)
+        case .glide, .bouncy: return .smooth(duration: 0.21)
+        }
+    }
+
     static func disclosure(reduceMotion: Bool) -> Animation? {
         guard isEnabled(reduceMotion: reduceMotion) else { return nil }
         switch DockThemeStyle.current.motion {
@@ -88,12 +99,26 @@ private struct DockSurfaceReveal: ViewModifier {
 }
 
 extension View {
+    /// Attach to the paint layer alone so simultaneous content changes never animate layout.
+    func dockHighlight(_ active: Bool) -> some View {
+        modifier(DockHighlight(active: active))
+    }
+
     func dockSurfaceReveal() -> some View {
         modifier(DockSurfaceReveal())
     }
 
     func dockToggleMotion(_ isOn: Bool) -> some View {
         modifier(DockToggleMotion(isOn: isOn))
+    }
+}
+
+private struct DockHighlight: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content.animation(reduceMotion ? nil : .dockFeedback(active, duration: active ? 0.10 : 0.15), value: active)
     }
 }
 

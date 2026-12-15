@@ -840,7 +840,7 @@ struct WorkflowIntegrationView: View {
                 }
                 DisclosureGroup("Install from the plugin catalog") {
                     VStack(alignment: .leading, spacing: 8) {
-                        DockTextField("Search plugins", text: $pluginQuery).textFieldStyle(.dockGlass)
+                        DockSearchField(placeholder: "Search plugins", text: $pluginQuery)
                         Text("Plugins that only extend Hermes Desktop, or don't run on macOS, are hidden.")
                             .dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
                         card {
@@ -856,7 +856,7 @@ struct WorkflowIntegrationView: View {
             }
             Group {
                 HStack {
-                    DockTextField("Search skill hub", text: $query).textFieldStyle(.dockGlass)
+                    DockSearchField(placeholder: "Search skill hub", text: $query)
                         .onSubmit { Task { await model.refresh(query: query.isEmpty ? nil : query) } }
                     DockAsyncButton("Search") { await model.refresh(query: query.isEmpty ? nil : query) }
                         .buttonStyle(.dockSecondary)
@@ -1089,10 +1089,11 @@ struct WorkflowIntegrationView: View {
             DockTabBar(options: [false, true], selection: binding(\.discover)) { $0 ? "Discover" : "Installed" }
                 .fixedSize().disabled(hasPendingEdits || model.busy)
         }
-        DockTextField(
-            discover && section == .skills ? "Search the Skills Hub" : "Search \(section.rawValue.lowercased())",
+        DockSearchField(
+            placeholder: discover && section == .skills
+                ? "Search the Skills Hub" : "Search \(section.rawValue.lowercased())",
             text: binding(\.search)
-        ).textFieldStyle(.dockGlass).frame(minWidth: 180, maxWidth: 320)
+        ).frame(minWidth: 180, maxWidth: 320)
             .disabled(hasPendingEdits || model.busy)
             .onSubmit { if discover && section == .skills { Task { await model.searchHub(filter) } } }
         if discover && section == .skills {
@@ -1110,9 +1111,6 @@ struct WorkflowIntegrationView: View {
                         : [.all, .enabled, .disabled, .updates]
             )
             .disabled(hasPendingEdits || model.busy)
-        }
-        if !filter.isEmpty {
-            Button("Clear filter") { filter = "" }.buttonStyle(.dockSecondary).fixedSize().disabled(hasPendingEdits)
         }
         if discover && section == .plugins && !model.catalog.isEmpty {
             DockMenuPicker(

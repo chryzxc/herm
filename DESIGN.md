@@ -112,7 +112,12 @@ inspector, or a compact footer. Do not add a card around each paragraph, row, or
 piece of metadata. Group related rows with spacing and a divider; reserve a card
 for a distinct object or interaction. Do not nest a card solely to add decoration.
 
-Search fields use `DockSearchField` for a consistent themed surface, placeholder, clear action, and Escape behavior.
+Search fields use `DockSearchField` for a consistent themed surface, placeholder,
+inline clear action and Escape behavior. Pass an optional result label for a file count.
+Use a separate reset only when it also clears other filters. Keep page controls
+in flow for lists and forms. A compact empty state pairs its icon with the
+heading and keeps the next step directly below. Use inset separators in lists.
+Keep navigation glyphs the same size when selected.
 
 Use `DockSpacing` for recurring relationships: 4pt within a label, 6pt for a
 compact icon and label, 8pt between related controls or rows, 12pt within a group,
@@ -396,6 +401,12 @@ material. Reserve leading selection markers for navigation, never decoration.
 
 ### Motion
 
+Menu rows, cards, tabs and list selections fade their fill or outline in place.
+Status text fades in its own slot. Overlay panels travel at most 7pt and dismiss
+in place. Voice search staggers arrivals by at most 75ms. Explicit chat, task,
+review, inspector and replay jumps use short glides without overshoot. Keep
+trackpad physics, history restoration and live follow under native control.
+
 Shared tab tracks carry their themed selection artwork
 between choices with matched geometry (0.22s). Only artwork moves; text, hit targets,
 and destination views retain identity. Navigation glyphs grow by 8% on selection;
@@ -438,7 +449,7 @@ controls do not compress. Existing skin-specific feedback curves remain in use.
   or task change may pop once.
 - Live loops are the status pulse and the shimmer sweep (1.6s). GitHub loading skeletons use one slow opacity breath (1.2s) instead of a sweep. The running
   chat indicator draws a borderless 40pt Bot in a fixed 56pt slot. Real activity starts
-  and completions trigger alternating reaches, tilts, and hops, with a short
+  and completions trigger alternating reaches, tilts, double nods, and hops, with a short
   crouch, soft landing, and an echo of the current activity glyph. Rapid updates
   blend from the current pose. New tool rows fade in within their own bounds.
   Changes in live activity do not animate the transcript's height.
@@ -478,6 +489,10 @@ and `DockComponentStyles.swift`.
 | Section label | `DockSectionLabel(title:count:)` | A static in-page label with no disclosure or actions |
 | Section header | `DockSectionHeader(title:count:isExpanded:style:actions:)` | Any group label that has a count pill, a disclosure, or trailing actions |
 | Navigation row | `DockNavRow(title:icon:isSelected:showsUpdateBadge:style:action:)` | One destination in a navigation list or page-local nav (tabs down a pane, settings categories) |
+| Inline tools | `DockToolGroup { … }` | Adjacent compact icons share a single interaction treatment. Reserve a filled face for active tools. |
+| Closable tabs | `.dockWorkspaceTab(selected:hovered:)`, `DockTabCloseButton` | Shared tab selection and close affordance across inspector and chat strips. Keep targets stable and preserve native drag surfaces. |
+| Floating panel | `.dockHUDPanel()`, `.dockRaisedPanel(shape)` | One themed surface and shadow for transient overlays. Use the shaped variant for a custom outline. Native popovers provide their own depth and use `.dockMenuSurface()`. |
+| Floating tools | `DockFloatingToolbar { … }`, `DockToolDivider()` | Group adjacent actions over a canvas, map or document. Keep spacers outside each group so the work stays interactive between them. |
 | Icon button | `DockIconButton(icon:label:isProminent:isBusy:size:style:action:)` | Icon-only actions in header bars (28pt) and section headers (24pt) |
 | Copy button | `DockCopyButton(_:label:accessibilityLabel:presentation:iconSize:color:confirmationColor:)` | Copy actions that confirm in place with a temporary check; use icon, text, or icon-and-text presentation to preserve the surrounding control treatment |
 | Status dot | `DockStatusDot(tone:size:pulses:)` | State beside a title; `pulses` only on live rows |
@@ -1075,7 +1090,9 @@ New Git revisions and terminal verification events recheck test evidence without
 ### Text-action sizing
 
 Priority is independent of size: primary, secondary, compact compatibility alias,
-and modal styles use `DockButtonMetrics`. Default actions are 28pt; form footers
+and modal styles use `DockButtonMetrics`. Default actions use a 28pt minimum height and 8pt horizontal insets.
+Use compact icon buttons for familiar secondary actions with descriptive tooltips
+and accessible names. Keep primary and destructive actions labeled. Modal form footers
 inherit 36pt from `DockModal`; approval decisions use 44pt. Set
 `.dockButtonSize(...)` on the common container, never on one button. Native
 `.controlSize` does not resize Herm text actions. Labels must not invent heights
@@ -1592,9 +1609,12 @@ as `\.botActivity`, so every `BotAvatarView` face, Bots roster row ("Working",
 re-derive it from roster flags. Session lists change on every streamed event,
 so the board only sees each session's id, profile, working and unread fields
 and resyncs at most once per main-actor turn. Each face plays the shared
-`BotStatusMotion`, exactly as in the chat, and keeps moving while Herm is in
+`BotStatusMotion` and keeps moving while Herm is in
 the background because the notch carries status. Working blinks, scans and
-loops the reach, tilt and hop with its tool ring turning. Blocked shakes every
+loops the reach, tilt and hop with its tool ring turning. In animated skins,
+a lead working Herm face adds a double nod and the shared upright turn once every six beats
+on the side rail and top island. Badges stay anchored and uploaded portraits
+skip the turn. Blocked shakes every
 2s and carries the compact activity mark. Finished hops once per new result
 and shows a success count badge of live finished tasks (9+ caps it), which pops
 when the count changes. Offline and idle show a dimmed sleeping face. Changing
@@ -3102,6 +3122,8 @@ gateway.
 The Subagents journal keeps the selected worker's last prepared ledger visible
 while activity refreshes. Resizing reuses that ledger without rebuilding history.
 
+Chat and inspector tabs use the same quiet hover fill and selection shape.
+Close stays in its own slot and highlights independently.
 Inspector tabs share a fixed-height 32pt row with separate selection and 28×32pt
 close targets. Use the full available strip width. Collapse only as many background
 tabs to icons as needed for the open tabs to fit, starting farthest from the active
@@ -4160,7 +4182,8 @@ preview and retries on the next room-list refresh. The group composer keeps Stop
 admission or the room is working; Hermes remains authoritative about the outcome.
 The group editor and its placeholder share the same top inset. The editor
 reserves its minimum height for an empty draft and grows for multiline text.
-Group transcripts keep in-view messages visible during updates and follow new
+Group transcripts mount each message with its receipts and discussion summary as it comes into view.
+They keep in-view messages visible during updates and follow new
 replies while the reader is at the bottom.
 Scrolling up keeps the reader's position and shows the shared floating
 Scroll to bottom control above the composer. Its count reflects new member
@@ -4192,6 +4215,14 @@ from Folder for keyboard users and bots without a main chat. Search flattens
 folders so no match hides in a collapsed one. Deleting a folder returns its
 items to the top level. In All Gateways, every gateway uses these folder
 headers, row menus, and within-gateway drag targets.
+
+A deliberate 550ms hover on an idle, animated Herm face of at least 28pt
+can trigger one slow turn in place. Hover greetings and both notch layouts
+share one 2.2s vertical-axis turn. The body narrows slightly in profile,
+front features disappear around the rim, and the shaded back comes into view.
+Keep headwear upright, the tool ring centered and the hit area fixed. Preserve live status expressions and keep
+uploaded images upright. Group rows reserve the actions slot while showing
+the time. Long thread names use a tooltip so hovering cannot move other tabs.
 
 Rows are compact. Each bot row shows a 38pt avatar whose face animates while the main chat
 works (no spinner), the name, a small pill in 10pt medium type with the bot's role (its Hermes
@@ -4422,7 +4453,7 @@ New Bot appears when creation is available. The layout choice persists locally.
 
 ### Conversation workspace
 
-Hermes connection, MCP setup, and catalog install cards appear at the transcript tail while their operation is open. Restore pending operations from the owning session and accept newer snapshots for the same operation. Browser authorization opens only from a card action. Use the same callout, status capsule, and action footer as approval and clarification cards. Name the app in the title for a single sign-in. Show the proposed action and target under the setup header for MCP and catalog requests. Setup choices use the same outlined rows as clarification choices, and decision buttons stack when the pane is narrow. Keep the command or server host visible for review, place supporting diagnostics under Technical details, and keep labels visible above secure fields as the user types. Saved tool results use a compact read-only summary alongside the turn’s activity. Guided setup uses the same callout treatment, including a skip action when a Hermes Desktop preset or tour needs a different host.
+Hermes connection, MCP setup, and catalog install cards appear at the transcript tail while their operation is open. Restore pending operations from the owning session and accept newer snapshots for the same operation. Browser authorization opens only from a card action. Use the same callout, status capsule, and action footer as approval and clarification cards. Name the app in the title for a single sign-in. Show the proposed action and target under the setup header for MCP and catalog requests. Setup choices use the same outlined rows as clarification choices, and decision buttons stack when the pane is narrow. Keep the command or server host visible for review, place supporting diagnostics under Technical details, and keep labels visible above secure fields as the user types. Saved tool results use compact read-only cards alongside the turn’s activity. Add the shared micro spacing above and below each saved tool result. Guided setup uses the same callout treatment, including a skip action when a Hermes Desktop preset or tour needs a different host.
 
 During a window or divider drag, the composer keeps its measured height. When
 the drag ends, it measures the draft at the settled width. Native typing still
@@ -4614,6 +4645,11 @@ and the hover-only timestamp at the outer edge, so its hidden slot never opens a
 Text items are `ConversationMessageFooterMetrics.itemSpacing` (6pt) apart. User
 message footers reserve the same 6pt gap before Copy. Adjacent icon buttons sit
 flush, with their 24pt boxes insetting each glyph by 6pt.
+Use `MessageActionButtonStyle` for direct and group chats so the full slot
+stays clickable with a quiet hover fill. Composer tools share a 32pt target
+and show a background on hover. Keep recording and stop states distinct.
+Image, context and PDF attachments share one inset treatment and removal action.
+Suggestions and the message navigator share the floating panel treatment.
 
 Completed replies group delivered files and edit diff previews into one compact,
 headerless file list. Exact matching paths share a row; uncertain matches remain
@@ -6023,7 +6059,7 @@ startup must not advance to another permission request.
 
 Week and Month share a search row with Agenda, a weekly list grouped by date.
 Search matches titles, source names, and locations within the displayed range;
-a type menu narrows the projection and Clear resets both filters. The month heading
+a type menu narrows the projection and the reset arrow clears both filters. The month heading
 opens a date picker. Agenda rows select the day and expand the item in the inspector.
 Calendar prepares the date index in the background. Search and type changes
 reuse it for the same range and sources. The current range stays visible while a

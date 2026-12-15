@@ -98,13 +98,9 @@ struct MessagingWorkspaceView: View {
     }
 
     @ViewBuilder private var searchControls: some View {
-        DockTextField("Search messaging", text: Binding(get: { search }, set: { search = $0 }))
-            .textFieldStyle(.dockGlass).frame(minWidth: 180, maxWidth: 320)
-            .disabled(workspace.navigationLocked)
-        if !search.isEmpty {
-            Button("Clear filter") { search = "" }.buttonStyle(.dockSecondary).fixedSize()
-                .disabled(hasPendingEdits)
-        }
+        DockSearchField(placeholder: "Search messaging", text: Binding(get: { search }, set: { search = $0 }))
+            .frame(minWidth: 180, maxWidth: 320)
+            .disabled(workspace.navigationLocked || hasPendingEdits)
         IntegrationStatusPicker(
             selection: Binding(
                 get: { workspace.currentBrowsing.statusFilter },

@@ -20,6 +20,17 @@ struct DockMotionTests {
         }
     }
 
+    @Test func onlyMountedJumpsGlideWithMotionEnabled() {
+        let saved = DockThemeRuntime.current
+        defer { DockThemeRuntime.current = saved }
+        for theme in DockThemeID.allCases {
+            DockThemeRuntime.current = theme
+            #expect(DockMotion.scroll(reduceMotion: true) == nil)
+            #expect(DockMotion.scroll(reduceMotion: false, mounted: false) == nil)
+            #expect((DockMotion.scroll(reduceMotion: false) != nil) == theme.style.animates)
+        }
+    }
+
     @Test func hoverDoesNotMoveControls() {
         let savedTheme = DockThemeRuntime.current
         defer { DockThemeRuntime.current = savedTheme }

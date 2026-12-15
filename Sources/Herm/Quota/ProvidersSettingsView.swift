@@ -78,28 +78,13 @@ struct ProvidersSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    DockIcon(.magnifyingGlass).foregroundStyle(Color.dockMetadataText)
-                    DockTextField("Search providers", text: $query)
-                        .textFieldStyle(.plain)
-                }
-                .dockPadding(.horizontal, 10)
-                .frame(height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
-                        .dockSurfaceFill(
-                            Color.dockControlSurface, stroke: Color.dockBorder, lineWidth: DockLayout.hairline)
-                )
+                DockSearchField(placeholder: "Search providers", text: $query)
                 DockSegmentedPicker(
                     selection: $filter, options: [(.all, "All"), (.connected, "Connected"), (.available, "Available")])
-                Button {
-                    load()
-                } label: {
-                    if isLoading { DockLoadingIndicator().controlSize(.small) } else { DockIcon(.arrowsClockwise) }
-                }
-                .buttonStyle(.dockHover)
-                .help("Reload providers from Hermes")
-                .disabled(isLoading)
+                DockIconButton(
+                    icon: .arrowsClockwise, label: "Reload providers from Hermes", isBusy: isLoading,
+                    hasBackground: false
+                ) { load() }
             }
 
             if let loadError {

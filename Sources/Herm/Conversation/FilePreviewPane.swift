@@ -195,12 +195,15 @@ struct FilePreviewPane: View {
                 }
             }
             if kind == .image {
-                Button("Zoom out") { zoom.decrease() }
-                    .buttonStyle(.dockSecondary)
-                    .disabled(zoom.scale <= FilePreviewZoom.minimum)
-                Button("Zoom in") { zoom.increase() }
-                    .buttonStyle(.dockSecondary)
-                    .disabled(zoom.scale >= FilePreviewZoom.maximum)
+                DockToolGroup {
+                    DockIconButton(icon: .minus, label: "Zoom out") { zoom.decrease() }
+                        .disabled(zoom.scale <= FilePreviewZoom.minimum)
+                    Text("\(Int(zoom.scale * 100))%").dockFont(.body).monospacedDigit()
+                        .fixedSize().accessibilityLabel("Zoom relative to fit")
+                        .accessibilityValue("\(Int(zoom.scale * 100)) percent")
+                    DockIconButton(icon: .plus, label: "Zoom in") { zoom.increase() }
+                        .disabled(zoom.scale >= FilePreviewZoom.maximum)
+                }
             }
             if url.isFileURL { openInMenu }
         }
@@ -249,7 +252,7 @@ struct FilePreviewPane: View {
     @ViewBuilder
     private var viewControls: some View {
         if usefulMap != nil {
-            HStack(spacing: 2) {
+            DockFloatingToolbar {
                 modeTab("Document", icon: .fileText, showsMap: false)
                 modeTab("Plan", icon: .treeStructure, showsMap: true)
                     .help(
@@ -257,37 +260,38 @@ struct FilePreviewPane: View {
                     )
             }
             .fixedSize()
-            .dockCard(padding: 3)
             .dockPadding(.bottom, 12)
         }
     }
 
     /// The document's own tools, top right like the map's: Annotate, then full screen.
-    private func documentControls(expanded: Bool) -> some View {
-        HStack(spacing: 4) {
-            if canAnnotate {
-                DockIconAction(
-                    icon: .highlighter, label: isAnnotating ? "Stop annotating" : "Annotate: select text to add notes",
-                    help: isAnnotating
-                        ? "Stop annotating and return to the rich view. Your unsent notes are kept."
-                        : "Annotate: select text to add notes on it. Notes collect as a review you can send to Hermes in one message.",
-                    isOn: isAnnotating
-                ) {
-                    isAnnotating.toggle()
+    @ViewBuilder private func documentControls(expanded: Bool) -> some View {
+        if canAnnotate || !expanded {
+            DockFloatingToolbar {
+                if canAnnotate {
+                    DockIconAction(
+                        icon: .highlighter,
+                        label: isAnnotating ? "Stop annotating" : "Annotate: select text to add notes",
+                        help: isAnnotating
+                            ? "Stop annotating and return to the rich view. Your unsent notes are kept."
+                            : "Annotate: select text to add notes on it. Notes collect as a review you can send to Hermes in one message.",
+                        isOn: isAnnotating
+                    ) {
+                        isAnnotating.toggle()
+                    }
+                }
+                if !expanded {
+                    DockIconAction(
+                        icon: .arrowsOut, label: "Open document full screen",
+                        help:
+                            "Open this document in a full-window view for easier reading and annotating. Close it to return here."
+                    ) {
+                        showsFullScreen = true
+                    }
                 }
             }
-            if !expanded {
-                DockIconAction(
-                    icon: .arrowsOut, label: "Open document full screen",
-                    help:
-                        "Open this document in a full-window view for easier reading and annotating. Close it to return here."
-                ) {
-                    showsFullScreen = true
-                }
-            }
+            .dockPadding(10)
         }
-        .dockButtonSize(.compact)
-        .dockPadding(10)
     }
 
     private func modeTab(_ title: String, icon: Ph, showsMap value: Bool) -> some View {
@@ -553,6 +557,7 @@ struct AnnotateToggle: View {
 /// stay highlighted in place and are sent to the tab's session chat as one
 /// revision request.
 struct TextAnnotator: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let source: AnnotationSource
     let text: String
     let isMarkdown: Bool
@@ -623,7 +628,7 @@ struct TextAnnotator: View {
                             onCancel: { cancelNote() },
                             onDelete: deleteComposing
                         )
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(DockMotion.reveal(from: .bottom, reduceMotion: reduceMotion))
                     } else {
                         reviewBar
                     }

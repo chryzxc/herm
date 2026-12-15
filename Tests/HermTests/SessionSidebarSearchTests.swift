@@ -10,6 +10,34 @@ struct SessionSidebarSearchTests {
             updatedAt: Date(timeIntervalSince1970: time), messageCount: 1, source: "conversation")
     }
 
+    @Test func gatewaySearchKeepsProfilesDistinctAndHidesExcludedProjectRows() {
+        let rows = (0..<500).map { session("row-\($0)", title: "Chat \($0)").withPinned(false, profileID: "one") }
+        let duplicate = rows[0].withPinned(false, profileID: "two")
+        let tool = HermesSession(
+            id: "tool-row", profileID: "one", title: "Internal", preview: "", startedAt: nil,
+            messageCount: 1, source: "tool")
+        let project = GatewayProject(
+            summary: ProjectSummary(
+                id: "project", name: "/work/example", repoCount: 1, sessionCount: rows.count,
+                sessionIDs: Set(rows.map(\.id)), preview: nil, isActive: false), profileID: "one")
+        let input = GatewaySessionSearch(
+            gatewayID: "gateway", name: "Remote", profileID: nil, botChats: SessionSidebarBotChats(),
+            sessions: [rows[0], duplicate], indexed: rows, projects: [project],
+            hydrated: [project.id: .ready([tool, rows[1]])])
+        #expect(input.matches("example").count == rows.count)
+        #expect(input.matches("remote").count == rows.count + 1)
+        #expect(input.matches("internal").isEmpty)
+    }
+
+    @Test func repeatedPreviewsKeepFormattingAndHandleChangingContent() {
+        for _ in 0..<3 {
+            #expect(SessionPreviewPresentation.summary("First   line\nnext") == "First line next")
+            #expect(SessionPreviewPresentation.summary("Second [Herm rendering context v1] hidden") == "Second")
+            #expect(SessionPreviewPresentation.summary(#"{"state":"in_progress"}"#) == "In Progress")
+            #expect(SessionPreviewPresentation.summary("   ") == nil)
+        }
+    }
+
     @Test func searchesTitlesPreviewsAndProjectsIgnoringCaseAndSurroundingWhitespace() {
         let sessions = [
             session("title", title: "Deploy Herm"),

@@ -154,26 +154,32 @@ struct SettingsSection<Content: View>: View {
         // Grouped-card pattern: the heading sits outside a single quiet card so
         // a page reads as a short list of groups, not a stack of hairlines.
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title)
-                    .dockFont(.navigation, weight: .semibold)
-                    .foregroundStyle(tint == .dockWarning ? Color.dockWarning : Color.dockPrimaryText)
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .dockFont(.metadata)
-                        .foregroundStyle(Color.dockMetadataText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let buildBadge {
-                    DockBuildBadge(build: buildBadge, includesCommit: true)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: DockSpacing.control) { heading }
+                VStack(alignment: .leading, spacing: 4) { heading }
             }
             .dockPadding(.horizontal, 2)
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: DockSpacing.group) {
                 content()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .dockCard(padding: DockSpacing.section)
+        }
+    }
+
+    @ViewBuilder private var heading: some View {
+        Text(title)
+            .dockFont(.navigation, weight: .semibold)
+            .accessibilityAddTraits(.isHeader)
+            .foregroundStyle(tint == .dockWarning ? Color.dockWarning : Color.dockPrimaryText)
+        if !subtitle.isEmpty {
+            Text(subtitle)
+                .dockFont(.metadata)
+                .foregroundStyle(Color.dockMetadataText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if let buildBadge {
+            DockBuildBadge(build: buildBadge, includesCommit: true)
         }
     }
 }

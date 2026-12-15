@@ -742,7 +742,7 @@ final class GroupChatStore: ObservableObject {
     func markSeen(_ roomID: String, through seq: Int) {
         guard seq > (seenSeq[roomID] ?? -1) else { return }
         seenSeq[roomID] = seq
-        unreadReplyCounts[roomID] = nil
+        if unreadReplyCounts[roomID] != nil { unreadReplyCounts[roomID] = nil }
     }
 
     func bind(to client: HermesRPCClientProtocol) {
@@ -883,7 +883,17 @@ final class GroupChatStore: ObservableObject {
             offset = value
         }
         // A room first seen here starts read; only later activity marks it unread.
-        for room in listed where seenSeq[room.id] == nil { markSeen(room.id, through: room.latestSeq) }
+        let newRooms = listed.filter { seenSeq[$0.id] == nil && $0.latestSeq >= 0 }
+        if !newRooms.isEmpty {
+            var seen = seenSeq
+            var unread = unreadReplyCounts
+            for room in newRooms {
+                seen[room.id] = room.latestSeq
+                unread[room.id] = nil
+            }
+            seenSeq = seen
+            if unread != unreadReplyCounts { unreadReplyCounts = unread }
+        }
         for room in listed {
             if let head = roomStateHead[room.id], head < room.latestSeq {
                 if roomRunStatus[room.id] != nil { roomRunStatus[room.id] = nil }

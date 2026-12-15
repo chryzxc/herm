@@ -176,7 +176,7 @@ struct MCPAppCard: View {
                 Spacer(minLength: 8)
                 if call != nil {
                     if coordinator.activeKey == key {
-                        Button("Close") { coordinator.close() }.buttonStyle(.dockSecondary)
+                        DockIconButton(icon: .x, label: "Close app view", hasBackground: false) { coordinator.close() }
                     } else {
                         Button("Open") { coordinator.open(key) }.buttonStyle(.dockSecondary)
                     }

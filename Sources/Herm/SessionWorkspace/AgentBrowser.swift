@@ -1968,7 +1968,7 @@ struct AgentBrowserPane: View {
                 if browser.userHasControl { controlPill } else if let step { activityPill(step) }
             }
             .dockPadding(12)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .transition(DockMotion.reveal(from: .bottom, reduceMotion: reduceMotion))
         }
         .overlay {
             if let dialog = browser.dialog {

@@ -234,6 +234,18 @@ struct GroupChatOpeningTests {
         host.layoutSubtreeIfNeeded()
         #expect(abs((try #require(controller.geometry)).visibleTop - reading.visibleTop) < 2)
         #expect(store.events["existing"]?.count == windowSize + 1)
+
+        // Keep an outstanding jump until the earlier page containing its row loads.
+        store.requestFocus("stored-200", in: "existing")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(store.focusRequests["existing"] == "stored-200")
+        for _ in stride(from: windowSize, to: messageCount, by: windowSize) {
+            await store.loadEarlier("existing")
+        }
+        #expect(store.events["existing"]?.count == messageCount + 1)
+        let target = try await waitForVisibleText(["Stored message 200"], in: host)
+        #expect(store.focusRequests["existing"] == nil)
+        #expect(target.contains("Stored message 200"))
     }
 
     private func scrollableTranscript(in view: NSView) -> NSScrollView? {

@@ -120,7 +120,7 @@ struct OfficePreviewView: View {
                             desk.frame(width: min(max(deskWidth, 300), maxWidth))
                             deskResizeHandle(maxWidth: maxWidth)
                         }
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+                        .transition(DockMotion.reveal(from: .leading, reduceMotion: reduceMotion))
                     }
                     ZStack {
                         scene
@@ -210,7 +210,7 @@ struct OfficePreviewView: View {
             }
             .fixedSize()
             .dockPadding(.top, 12)
-            .transition(.move(edge: .top).combined(with: .opacity))
+            .transition(DockMotion.reveal(from: .top, reduceMotion: reduceMotion))
             .accessibilityElement(children: .contain)
             .task(id: id) {
                 try? await Task.sleep(for: .seconds(8))

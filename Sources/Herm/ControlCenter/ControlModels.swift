@@ -463,8 +463,28 @@ enum SessionLifecyclePresentation {
 /// command), which is useful in Activity but noisy and potentially sensitive in
 /// navigation.
 enum SessionPreviewPresentation {
+    // NSCache synchronizes access from sidebar search workers and visible rows.
+    private final class PreviewCache: @unchecked Sendable {
+        let entries = NSCache<NSString, NSString>()
+        init() {
+            entries.countLimit = 1024
+            entries.totalCostLimit = 1_048_576
+        }
+    }
+    private static let cache = PreviewCache()
+
     static func summary(_ value: String?) -> String? {
-        guard var value else { return nil }
+        guard let value, !value.isEmpty else { return nil }
+        guard value.utf8.count <= 4096 else { return format(value) }
+        let key = value as NSString
+        if let saved = cache.entries.object(forKey: key) { return saved as String }
+        guard let result = format(value) else { return nil }
+        cache.entries.setObject(result as NSString, forKey: key, cost: value.utf8.count + result.utf8.count)
+        return result
+    }
+
+    private static func format(_ input: String) -> String? {
+        var value = input
         // Older Herm builds appended instruction blocks to prompts; Hermes
         // previews are truncated, so the closing marker is often missing.
         for marker in ["[Herm rendering context v1]", "<herm-simulator-preference>", "<herm-design>"] {
@@ -473,7 +493,7 @@ enum SessionPreviewPresentation {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        if let data = trimmed.data(using: .utf8),
+        if trimmed.hasPrefix("{"), let data = trimmed.data(using: .utf8),
             let payload = try? JSONSerialization.jsonObject(with: data),
             let dictionary = payload as? [String: Any]
         {

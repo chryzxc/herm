@@ -689,8 +689,7 @@ struct VoiceAgentScreen: View {
         .environment(\.hudInScreen, true)
         .multilineTextAlignment(.leading)
         .clipShape(shape)
-        .dockFloatingSurface(shape, stroke: Color.dockBorderLight)
-        .shadow(color: .black.opacity(0.22), radius: 28, y: 12)
+        .dockRaisedPanel(shape)
         .animation(.spring(response: 0.45, dampingFraction: 0.86), value: viewID)
         .onChange(of: model.voiceTurnToolCalls, initial: true) { _, _ in show() }
         .onChange(of: model.status == .working) { _, _ in show() }
@@ -766,6 +765,7 @@ struct VoiceAgentScreen: View {
 
 /// The turn's most recent steps, oldest first, the running one highlighted.
 private struct VoiceStepLog: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let steps: [ActiveToolCall]
     let title: (ActiveToolCall) -> String
     static let limit = 5
@@ -791,7 +791,7 @@ private struct VoiceStepLog: View {
                         .layoutPriority(1)
                 }
                 .lineLimit(1)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(DockMotion.reveal(from: .bottom, reduceMotion: reduceMotion))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -872,6 +872,7 @@ extension BrowserCard {
 }
 
 private struct SearchCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let search: SearchFan
 
     var body: some View {
@@ -900,8 +901,11 @@ private struct SearchCard: View {
                 .buttonStyle(.dockHover)
                 .help(hit.url)
                 // Results fan in one after another.
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-                .animation(.spring(response: 0.4, dampingFraction: 0.8).delay(Double(index) * 0.08), value: search.hits)
+                .transition(
+                    DockMotion.reveal(from: .trailing, reduceMotion: reduceMotion)
+                        .animation(
+                            DockMotion.animation(reduceMotion: reduceMotion)?.delay(Double(min(index, 3)) * 0.025))
+                )
             }
         }
         .hudCard(scanning: search.isBusy)
@@ -1019,6 +1023,7 @@ private func hudLocalFile(_ path: String) -> Bool {
 }
 
 private struct FileSearchCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let search: FileSearchScan
     @Environment(\.hudInScreen) private var inScreen
 
@@ -1075,8 +1080,11 @@ private struct FileSearchCard: View {
                     }
                 }
                 // Hits land one after another, as if found in turn.
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-                .animation(.spring(response: 0.4, dampingFraction: 0.8).delay(Double(index) * 0.08), value: search.hits)
+                .transition(
+                    DockMotion.reveal(from: .trailing, reduceMotion: reduceMotion)
+                        .animation(
+                            DockMotion.animation(reduceMotion: reduceMotion)?.delay(Double(min(index, 3)) * 0.025))
+                )
             }
         }
         .hudCard(scanning: search.isBusy)

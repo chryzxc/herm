@@ -361,6 +361,23 @@ struct DockLayerMotionTests {
         #expect(band.animation(forKey: "position.x") != nil)
     }
 
+    @Test func threadTitleKeepsItsFootprintWhenPresenceChanges() {
+        let members = (0..<3).map {
+            GroupRoom.Member(memberID: "m-\($0)", profile: "p-\($0)", handle: "member-\($0)", displayName: nil)
+        }
+        for title in ["Main", String(repeating: "Long topic ", count: 10)] {
+            let sizes = (0...3).map { count in
+                NSHostingView(
+                    rootView: GroupThreadChip(
+                        title: title, isSelected: count == 1, faces: Array(members.prefix(count)),
+                        unread: count == 0, onClose: {}, onSelect: {}
+                    ).fixedSize()
+                ).fittingSize
+            }
+            #expect(sizes[0].width > 0 && sizes.allSatisfy { $0 == sizes[0] })
+        }
+    }
+
     @Test func pendingActionRetainsItsFootprint() {
         let sizes = [false, true].map { pending in
             NSHostingView(

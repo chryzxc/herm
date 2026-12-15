@@ -675,8 +675,7 @@ struct ConversationMessageRow: View, Equatable {
                 iconSize: 12,
                 action: action
             )
-            .buttonStyle(DockPressButtonStyle())
-            .frame(width: 24, height: 28)
+            .buttonStyle(MessageActionButtonStyle())
             .contentShape(Rectangle())
         } else {
             let icon =
@@ -701,8 +700,7 @@ struct ConversationMessageRow: View, Equatable {
                     DockIcon(icon, size: 12, weight: isActive ? .fill : .regular, color: iconColor)
                 }
             }
-            .buttonStyle(DockPressButtonStyle())
-            .frame(width: 24, height: 28)
+            .buttonStyle(MessageActionButtonStyle())
             .accessibilityAddTraits(isActive ? .isSelected : [])
             .dockToggleIndicator(kind == .pin || kind == .readAloud ? isActive : nil)
             .contentShape(Rectangle())

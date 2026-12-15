@@ -53,7 +53,6 @@ struct GatewayBotSection: View {
     @State private var isConnected = true
     @State private var roomRevision = 0
     @State private var renameRequest: String?
-    @State private var hoveredBotID: String?
     @FocusState private var focusedBotID: String?
     @Binding var isExpanded: Bool
 
@@ -166,11 +165,7 @@ struct GatewayBotSection: View {
                 .accessibilityHint("Open the main chat on \(source.name)")
                 menu
             }
-            .background(
-                RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
-                    .fill(hoveredBotID == bot.id || focusedBotID == bot.id ? style.selectedFill.opacity(0.4) : .clear)
-            )
-            .onHover { hoveredBotID = $0 ? bot.id : (hoveredBotID == bot.id ? nil : hoveredBotID) }
+            .modifier(BotSidebarHighlight(fill: style.selectedFill, selected: false, focused: focusedBotID == bot.id))
             .dockContextMenu { menu.actions }
             .environment(\.botActivityPresentation, bots.activityPresentation)
         }

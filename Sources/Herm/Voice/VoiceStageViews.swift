@@ -164,8 +164,7 @@ struct VoiceGenerativeCard: View {
             .dockPadding(18)
             .frame(maxWidth: maxWidth)
             .clipShape(shape)
-            .dockFloatingSurface(shape, stroke: Color.dockBorderLight)
-            .shadow(color: .black.opacity(0.22), radius: 28, y: 12)
+            .dockRaisedPanel(shape)
         } else {
             let available = max(1, maxHeight - (hint == nil ? 0 : 44))
             VStack(alignment: .leading, spacing: 0) {

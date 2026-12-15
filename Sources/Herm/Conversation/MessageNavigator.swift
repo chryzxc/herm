@@ -721,8 +721,7 @@ struct MessageNavigatorView: View {
                 }
             }
         }
-        .dockFloatingSurface(RoundedRectangle(cornerRadius: DockLayout.paneRadius, style: .continuous), lineWidth: 0.5)
-        .shadow(color: .black.opacity(DockThemeStyle.current.material == .glass ? 0 : 0.22), radius: 14, y: 6)
+        .dockHUDPanel()
         .onAppear { isSearchFocused = true }
     }
 
@@ -822,10 +821,7 @@ struct MessageNavigatorView: View {
                 .dockPadding(.horizontal, 9)
                 .dockPadding(.vertical, 7)
                 .frame(width: 160, alignment: .leading)
-                .dockFloatingSurface(
-                    RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous), lineWidth: 0.5
-                )
-                .shadow(color: .black.opacity(DockThemeStyle.current.material == .glass ? 0 : 0.18), radius: 8, y: 3)
+                .dockHUDPanel()
                 .position(x: 107, y: min(max(previewY, 52), max(52, size.height - 40)))
                 .transition(.opacity)
                 .allowsHitTesting(false)

@@ -190,7 +190,9 @@ Approval requests and clarification questions show their own status and a short 
 
 An automatic decision preview stays open for about six seconds and remains actionable while hovered. It collapses without dismissing the request, which remains available in Activity or its conversation.
 
-Working and waiting Bots keep animating in every skin while you scroll or switch to another app. Core Animation handles whole-face movement. Reduce Motion pauses these animations.
+Hover over an idle Herm face in the Bots list to see it turn around and face you again. Active Bots keep their status expression. Group chat thread titles show their full text in a tooltip without moving adjacent tabs. Panel reveals, selections, and jumps to messages use short transitions that respect Reduce Motion.
+
+In the side notch and top island, the lead working Herm face occasionally nods and makes the same upright turn. Uploaded portraits stay facing forward. Working and waiting Bots keep animating in every skin while you scroll or switch to another app. Core Animation handles whole-face movement. Reduce Motion pauses these animations.
 
 The expanded top island fits its toolbar beside the camera housing, with Tasks, Quota, and the mic on the left and the ear and tab actions on the right. The toolbar moves below the housing when it needs more room.
 
@@ -198,7 +200,7 @@ Activity rows in the side notch and top island have no background fill at rest, 
 
 The top island’s black workspace band keeps its status headline, counts, and provider quota readable with every skin.
 
-Chat also shows Hermes Agent’s connector authorization and directory, MCP setup, and catalog install cards. Pending connection cards return when you reopen the chat. Connection and setup cards use the same callout styling as approval and clarification, with visible decision buttons and expandable technical details. Hermes reports the outcome back to the card, and saved tool results show a read-only summary. Guided setup can collect your name and first-task choice in chat, and points you to Herm’s settings for Desktop-specific appearance and setup steps.
+Chat also shows Hermes Agent’s connector authorization and directory, MCP setup, and catalog install cards. Pending connection cards return when you reopen the chat. Connection and setup cards use the same callout styling as approval and clarification, with visible decision buttons and expandable technical details. Hermes reports the outcome back to the card, and saved tool results show read-only cards with spacing between consecutive results. Guided setup can collect your name and first-task choice in chat, and points you to Herm’s settings for Desktop-specific appearance and setup steps.
 
 Conversation approvals, clarification choices, and secret/login requests share a compact neutral card with explicit status, labeled inputs, and grouped actions that stack in narrow panes. Reopening a local or remote gateway chat restores its pending approval or clarification and answer choices. Multi-select answers show their selected state; submitting keeps an in-place progress indicator and disables duplicate responses.
 Clarification questions appear once above their answers, even when the running turn repeats the question in its reply stream.
@@ -632,7 +634,7 @@ memory. The opening preview includes bot replies received while you were away.
 Herm gives running sessions priority when it preloads bot main chats, pinned
 chats and recent sessions. It shows the latest available messages while Hermes
 confirms live state. Text still in transit appears when Hermes delivers it.
-Group chats reuse recent messages from the sidebar or the last visit. Opening
+Group chats render messages as you scroll and reuse recent messages from the sidebar or the last visit. Opening
 a long room starts with 100 log entries, with earlier history available on demand.
 A complete, already-read preload can show immediately on the first visit while
 Hermes confirms the session.
@@ -1713,6 +1715,14 @@ cannot replace a newer profile. Pairing and authorization work is cancelled when
 owning context closes. Existing profile-scoped bot/routine repair dialogs are retained.
 
 ### Compact workspace controls
+
+Chat and inspector tabs keep their close buttons in a fixed spot. Hover over
+a message action or composer tool to highlight it. Message search, suggestions,
+and floating tools use the same panel style across the workspace.
+
+Common toolbar actions show their names on hover. Use the clear icon in search
+fields to clear the query and keep typing. In Calendar, the reset arrow also
+clears the type filter. Document and plan tools float above the preview.
 
 Floating panels expose chat-list collapse/restore and Switch to window; the side navigation omits Expand panel.
 Side-attached workspaces use 24pt vertical and 12pt trailing clearance; the navigation

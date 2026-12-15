@@ -367,9 +367,11 @@ extension DockPopover {
                 edgeSide: panelPresentation.edgeSide
             )
             .stroke(
-                Color.dockBorderStrong,
+                DockThemeStyle.current.emphasizesOutlines ? Color.dockBorderStrong : Color.dockBorder,
                 lineWidth: panelPresentation.isEdgeAttached && !usesWindowChrome
-                    ? 1 : (DockThemeStyle.current.material == .glass ? 0 : DockLayout.hairline))
+                    ? 1 : (DockThemeStyle.current.material == .glass ? 0 : DockLayout.hairline)
+            )
+            .allowsHitTesting(false)
         }
         .modifier(
             EdgeSurfaceReveal(
@@ -1098,7 +1100,7 @@ extension DockPopover {
                             }
                             .frame(width: railWidth - DockSpacing.section)
                             .padding(.trailing, DockSpacing.section)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                            .transition(DockMotion.reveal(from: .trailing, reduceMotion: reduceMotion))
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)

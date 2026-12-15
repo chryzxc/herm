@@ -71,7 +71,7 @@ struct PullRequestInlineReview: View {
 
     private func editorActions(_ target: GitHubInlineCommentTarget) -> some View {
         HStack(spacing: 8) {
-            Button("Close") { self.target = nil }.buttonStyle(.dockCompact)
+            DockIconButton(icon: .x, label: "Close draft editor", hasBackground: false) { self.target = nil }
             Button("Save draft") {
                 if model.stageInline(target, record: record) { self.target = nil }
             }
@@ -106,8 +106,10 @@ struct PullRequestReviewDraftRow: View {
                 }
                 Spacer(minLength: 8)
                 HStack(spacing: 6) {
-                    Button("Edit", action: onEdit).buttonStyle(.dockCompact)
-                        .disabled(comment.target.revision != record.headRevision)
+                    DockIconButton(
+                        icon: .pencilSimple, label: "Edit draft comment", hasBackground: false, action: onEdit
+                    )
+                    .disabled(comment.target.revision != record.headRevision)
                     Button("Remove") { model.pendingComments.removeAll { $0.id == comment.id } }
                         .buttonStyle(.dockCompact)
                 }.disabled(model.busy || model.uncertainSubmission)

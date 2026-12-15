@@ -12,7 +12,7 @@ enum DockButtonSize: CaseIterable {
         case .accessible: DockControlMetrics.hitTarget
         }
     }
-    var horizontalPadding: CGFloat { self == .inline ? 7 : self == .compact ? 10 : 12 }
+    var horizontalPadding: CGFloat { self == .inline ? 7 : self == .compact ? DockSpacing.control : 12 }
     var verticalPadding: CGFloat { 4 }
 }
 

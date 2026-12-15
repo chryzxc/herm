@@ -83,31 +83,58 @@ final class SessionUnreadReplies {
     func botCounts(
         sessions: [HermesSession], scopeProfileID: String?, seenStore: SidebarSessionSeenStore, incomplete: Bool
     ) async throws -> BotCounts {
-        var result = BotCounts(incomplete: incomplete)
-        var visited: Set<ProfileScopedID> = []
-        var eligible: [(session: HermesSession, key: Key)] = []
-        for session in sessions where !session.isHidden && !session.isAutomationSession {
-            try Task.checkCancellation()
-            guard let profileID = session.profileID ?? scopeProfileID else {
-                result.incomplete = true
-                continue
-            }
-            let identity = ProfileScopedID(profileID: profileID, resourceID: session.id)
-            guard visited.insert(identity).inserted else { continue }
-            guard seenStore.isBaselined(profileID: profileID) else { continue }
-            let seenAt = seenStore.seenAt(profileID: profileID, sessionID: session.id) ?? .distantPast
-            guard let updatedAt = session.updatedAt else {
-                result.incomplete = true
-                continue
-            }
-            guard updatedAt > seenAt else { continue }
-            eligible.append((session, Key(identity: identity, seenAt: seenAt, cutoff: nil)))
-        }
-        // Keep one compact projection per eligible session, including inventories larger than the row cache.
         botCountGeneration &+= 1
         let generation = botCountGeneration
-        let keys = Set(eligible.map(\.key))
-        botCountEntries = botCountEntries.filter { keys.contains($0.key) }
+        // Snapshot value types only. The scan and all cache hits stay off the UI thread,
+        // leaving just changed or expired histories for the shared read queue.
+        let worker = Task.detached(priority: .utility) {
+            [
+                seen = seenStore.seenAtByKey, baselines = seenStore.baselinedProfiles,
+                previous = botCountEntries, recent = cached, time = now(), lifetime = Self.maximumReuse
+            ] in
+            var result = BotCounts(incomplete: incomplete)
+            var visited: Set<ProfileScopedID> = []
+            var retained: [Key: Entry] = [:]
+            var pending: [(HermesSession, Key)] = []
+            for session in sessions where !session.isHidden && !session.isAutomationSession {
+                try Task.checkCancellation()
+                guard let profileID = session.profileID ?? scopeProfileID else {
+                    result.incomplete = true
+                    continue
+                }
+                let identity = ProfileScopedID(profileID: profileID, resourceID: session.id)
+                guard visited.insert(identity).inserted, baselines.contains(profileID) else { continue }
+                let seenAt =
+                    seen[SidebarSessionSeenStore.key(profileID: profileID, sessionID: session.id)] ?? .distantPast
+                guard let updatedAt = session.updatedAt else {
+                    result.incomplete = true
+                    continue
+                }
+                guard updatedAt > seenAt else { continue }
+                let key = Key(identity: identity, seenAt: seenAt, cutoff: nil)
+                retained[key] = previous[key]
+                guard let entry = previous[key] ?? recent[key], entry.updatedAt == updatedAt,
+                    entry.messageCount == session.messageCount, time.timeIntervalSince(entry.readAt) < lifetime
+                else {
+                    pending.append((session, key))
+                    continue
+                }
+                retained[key] = entry
+                if entry.projection.count > 0 {
+                    result.counts[profileID, default: 0] += 1
+                    result.unreadSessions.insert(identity)
+                }
+            }
+            return (result, retained, pending)
+        }
+        let (initial, retained, eligible) = try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        try Task.checkCancellation()
+        if generation == botCountGeneration { botCountEntries = retained }
+        var result = initial
         for (session, key) in eligible {
             try Task.checkCancellation()
             do {

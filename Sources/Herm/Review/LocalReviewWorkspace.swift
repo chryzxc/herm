@@ -96,8 +96,10 @@ struct LocalReviewWorkspace: View {
                         "\(matches.isEmpty ? 0 : searchIndex + 1) / \(matches.count)"
                             + (matches.count >= 10_000 ? "+" : "")
                     ).dockFont(.metadata)
-                    Button("Previous") { moveMatch(-1) }.buttonStyle(.dockCompact).disabled(matches.isEmpty)
-                    Button("Next") { moveMatch(1) }.buttonStyle(.dockCompact).disabled(matches.isEmpty)
+                    DockToolGroup {
+                        DockIconButton(icon: .caretUp, label: "Previous match") { moveMatch(-1) }
+                        DockIconButton(icon: .caretDown, label: "Next match") { moveMatch(1) }
+                    }.disabled(matches.isEmpty)
                 }.dockPadding(.horizontal, 16).dockPadding(.bottom, 10)
                 Divider().overlay(Color.dockBorderLight)
                 DockWorkspaceSplit(
@@ -282,7 +284,7 @@ struct LocalReviewWorkspace: View {
                 }
             }
             Toggle("Ignore whitespace", isOn: $ignoreWhitespace).toggleStyle(.dockSwitch)
-            TextField("Filter files or loaded changes", text: $query).textFieldStyle(.dockGlass).frame(width: 200)
+            DockSearchField(placeholder: "Filter files or loaded changes", text: $query).frame(width: 200)
         }
     }
     private func openConversation(_ session: HermesSession) {

@@ -582,17 +582,10 @@ struct WorktreeChooserPanel: View {
             }
 
             if worktrees.count > 6 {
-                HStack(spacing: 6) {
-                    DockIcon(.magnifyingGlass, size: 12, color: .dockMetadataText)
-                    DockTextField("Search worktrees", text: $query)
-                        .textFieldStyle(.plain)
-                }
-                .dockPadding(.horizontal, 8)
-                .frame(height: 28)
-                .dockWell(.sunken)
-                .dockPadding(.horizontal, 12)
-                .dockPadding(.top, 6)
-                .dockPadding(.bottom, 8)
+                DockSearchField(placeholder: "Search worktrees", text: $query)
+                    .dockPadding(.horizontal, 12)
+                    .dockPadding(.top, 6)
+                    .dockPadding(.bottom, 8)
             }
 
             Color.dockBorderLight.frame(height: DockLayout.hairline)

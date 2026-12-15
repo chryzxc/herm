@@ -197,7 +197,7 @@ struct HermesPetSettingsView: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Select a pet").dockFont(.body, weight: .semibold)
-                DockTextField("Search pets", text: $query).textFieldStyle(.dockGlass)
+                DockSearchField(placeholder: "Search pets", text: $query)
                 ScrollView {
                     LazyVStack(spacing: 4) {
                         if let gallery = pet.gallery {

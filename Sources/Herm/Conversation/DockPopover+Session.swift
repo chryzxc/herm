@@ -824,7 +824,7 @@ extension DockPopover {
             .dockPadding(.top, 8)
 
             if !recent.isEmpty {
-                sessionSearchField(style: style)
+                DockSearchField(placeholder: "Search conversations", text: $sessionPickerQuery)
                     .dockPadding(.horizontal, 12)
                     .dockPadding(.bottom, 4)
             }
@@ -922,32 +922,6 @@ extension DockPopover {
             [session.displayTitle, session.displayPreview, conversationProjectName(for: session)]
                 .contains { $0?.localizedCaseInsensitiveContains(query) == true }
         }
-    }
-
-    func sessionSearchField(style: DockThemePalette) -> some View {
-        HStack(spacing: 6) {
-            DockIcon(.magnifyingGlass, size: 12, color: style.metadataText)
-            DockTextField("Search conversations", text: $sessionPickerQuery)
-                .textFieldStyle(.plain)
-                .dockFont(.body)
-                .foregroundStyle(style.primaryText)
-                .onExitCommand { sessionPickerQuery = "" }
-            if !sessionPickerQuery.isEmpty {
-                Button {
-                    sessionPickerQuery = ""
-                } label: {
-                    DockIcon(.xCircle, size: 12, color: style.metadataText)
-                        .frame(width: 18, height: 18)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.dockHover)
-                .help("Clear search")
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .dockPadding(.horizontal, 8)
-        .frame(height: 28)
-        .dockWell(.sunken)
     }
 
     func conversationProjectName(for session: HermesSession) -> String? {

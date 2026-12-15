@@ -360,6 +360,25 @@ enum HermFacePath {
     static let clockHand = parse("M0 -3 V0 L2.5 1.5")
 }
 
+/// Orthographic projection of a rounded body rotating about its vertical axis.
+struct BotTurnProjection {
+    let width: Double
+    let offset: Double
+    let compression: Double
+    let visibility: Double
+    let shade: Double
+
+    init(angle: Double) {
+        let side = sin(angle)
+        let front = cos(angle)
+        width = 1 - 0.15 * side * side
+        offset = 33 * side
+        compression = max(0.18, front)
+        visibility = min(1, max(0, (front + 0.12) * 3))
+        shade = 0.085 * (1 - front)
+    }
+}
+
 extension BotFaceMark {
     private static let ink = hex("#15121c")
 
@@ -389,7 +408,7 @@ extension BotFaceMark {
         in ctx: inout GraphicsContext, id: String, size: CGFloat, mood: BotMood,
         pose: BotFacePose, theme: DockThemeID?, ink inkTheme: DockThemeID? = nil, originalColors: Bool = false,
         legacyIdentityHue: Bool = false, showsToolRing: Bool = true,
-        accessory: HermFaceAccessory = .none, design: HermFaceGenes.Design = .current
+        accessory: HermFaceAccessory = .none, design: HermFaceGenes.Design = .current, turnAngle: Double = 0
     ) {
         let genes = HermFaceGenes(id: id, design: design)
         let colors = DockThemePalette(theme: theme ?? .glass)
@@ -503,10 +522,11 @@ extension BotFaceMark {
         let rx = 30 * (1 - lift * 0.4)
         shadow.fill(Path(ellipseIn: CGRect(x: 50 - rx, y: 93.4, width: rx * 2, height: 7.2)), with: .color(.black))
 
+        let turn = BotTurnProjection(angle: turnAngle)
         var body = ctx
         body.translateBy(x: 50 + dx, y: 92 + bob)
         body.rotate(by: .degrees(tilt))
-        body.scaleBy(x: sx * breath, y: sy * breath)
+        body.scaleBy(x: sx * breath * turn.width, y: sy * breath)
         body.translateBy(x: -50, y: -92)
         let shape = (design.usesRoundedOutlines ? HermFacePath.bodies : HermFacePath.legacyBodies)[genes.body]!
         let plush = design.usesExpandedBodies && HermFaceTone.plush(theme)
@@ -560,8 +580,29 @@ extension BotFaceMark {
             }
         }
 
+        // Headwear wraps around the silhouette. Eyes and glasses travel around
+        // the front and disappear behind the rim. Leave the status ring alone.
+        var features = body
+        if turnAngle != 0 {
+            features.clip(to: shape)
+            features.opacity *= turn.visibility
+            features.translateBy(x: 50 + turn.offset, y: 0)
+            features.scaleBy(x: turn.compression, y: 1)
+            features.translateBy(x: -50, y: 0)
+            body.fill(
+                shape,
+                with: .radialGradient(
+                    Gradient(colors: [.black.opacity(turn.shade * 0.25), .black.opacity(turn.shade * 1.35)]),
+                    center: CGPoint(x: 50 - turn.offset * 0.75, y: 36), startRadius: 4, endRadius: 63))
+        }
         if design.usesRoundedOutlines {
             var accessoryBody = body
+            if turnAngle != 0 {
+                switch accessory {
+                case .roundGlasses, .sunglasses, .bowTie: accessoryBody = features
+                default: accessoryBody.translateBy(x: turn.offset * 0.12, y: 0)
+                }
+            }
             if genes.body == .capsule, accessory == .beret || accessory == .beanie {
                 accessoryBody.translateBy(x: 0, y: 13)
             }
@@ -588,7 +629,7 @@ extension BotFaceMark {
         let squints = mood == .compressing
         let lid = mood == .queued ? 0.5 : pose.blink
         let wide: CGFloat = [BotMood.listening, .approval, .clarify].contains(mood) ? 1.12 : 1
-        var face = body
+        var face = features
         face.translateBy(x: 50 + gaze.width, y: 49 + gaze.height)
         let inkStroke = StrokeStyle(lineWidth: 4.4, lineCap: .round, lineJoin: .round)
         if genes.eyes == .visor && expression == nil && !squints {
@@ -631,12 +672,12 @@ extension BotFaceMark {
         switch mood {
         case .replying:
             let ry = moves ? 1.5 + abs(sin(t * 11) * sin(t * 3.3)) * 4.5 : 3
-            body.fill(Path(ellipseIn: CGRect(x: 45, y: 68 - ry, width: 10, height: ry * 2)), with: .color(ink))
-        case .done, .happy: body.stroke(HermFacePath.smile, with: .color(ink), style: mouthStroke)
+            features.fill(Path(ellipseIn: CGRect(x: 45, y: 68 - ry, width: 10, height: ry * 2)), with: .color(ink))
+        case .done, .happy: features.stroke(HermFacePath.smile, with: .color(ink), style: mouthStroke)
         case .listening, .clarify:
-            body.fill(Path(ellipseIn: CGRect(x: 47, y: 64.6, width: 6, height: 6.8)), with: .color(ink))
-        case .failed: body.stroke(HermFacePath.frown, with: .color(ink), style: mouthStroke)
-        case .stopped: body.stroke(HermFacePath.flatMouth, with: .color(ink), style: mouthStroke)
+            features.fill(Path(ellipseIn: CGRect(x: 47, y: 64.6, width: 6, height: 6.8)), with: .color(ink))
+        case .failed: features.stroke(HermFacePath.frown, with: .color(ink), style: mouthStroke)
+        case .stopped: features.stroke(HermFacePath.flatMouth, with: .color(ink), style: mouthStroke)
         default: break
         }
 

@@ -39,6 +39,7 @@ enum SessionInspectorTabLayout {
 }
 
 struct SessionInspectorTabStrip: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let tabs: [SessionInspectorTabItem]
     let workspace: String
     let reorder: @MainActor (SessionInspectorTabDrag, String) -> Bool
@@ -68,7 +69,9 @@ struct SessionInspectorTabStrip: View {
                     .frame(minWidth: max(0, geometry.size.width - 20), alignment: .leading)
                     .dockPadding(.horizontal, 10)
                 }
-                .onChange(of: selectedID, initial: true) { _, _ in revealSelection(proxy) }
+                .onChange(of: selectedID, initial: true) { old, new in
+                    revealSelection(proxy, animated: old != nil && old != new)
+                }
                 .onChange(of: workspace) { _, _ in revealSelection(proxy) }
                 .onChange(of: tabs.map(\.id)) { _, _ in revealSelection(proxy) }
                 .onChange(of: geometry.size.width) { _, _ in revealSelection(proxy) }
@@ -81,8 +84,12 @@ struct SessionInspectorTabStrip: View {
         _ = reorder(SessionInspectorTabDrag(workspace: workspace, id: id), target)
     }
 
-    private func revealSelection(_ proxy: ScrollViewProxy) {
+    private func revealSelection(_ proxy: ScrollViewProxy, animated: Bool = false) {
         guard let selectedID else { return }
-        DispatchQueue.main.async { proxy.scrollTo(selectedID, anchor: .center) }
+        DispatchQueue.main.async {
+            withAnimation(DockMotion.scroll(reduceMotion: reduceMotion, mounted: animated)) {
+                proxy.scrollTo(selectedID, anchor: .center)
+            }
+        }
     }
 }

@@ -115,6 +115,7 @@ struct AutomationWorkspaceRowPresentation: Equatable {
 }
 
 struct AutomationWorkspaceView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
     @ObservedObject var control: ControlCenterModel
     var bots: [BotSummary] = []
@@ -206,7 +207,7 @@ struct AutomationWorkspaceView: View {
                                     .overlay(alignment: .leading) {
                                         Color.dockBorder.frame(width: DockLayout.paneDivider)
                                     }
-                                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                                    .transition(DockMotion.reveal(from: .trailing, reduceMotion: reduceMotion))
                             }
                         }
                     } else if isRunPanelOpen, let job = selectedJob {
@@ -697,13 +698,14 @@ struct AutomationWorkspaceView: View {
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
-                    Button("Edit") { editingJob = job }
-                        .buttonStyle(.dockSecondary)
-                        .disabled(!control.cronControlAvailable)
-                        .help(
-                            control.cronControlAvailable
-                                ? "Edit this automation"
-                                : "Editing is unavailable through this Hermes gateway.")
+                    DockIconButton(icon: .pencilSimple, label: "Edit automation", hasBackground: false) {
+                        editingJob = job
+                    }
+                    .disabled(!control.cronControlAvailable)
+                    .help(
+                        control.cronControlAvailable
+                            ? "Edit this automation"
+                            : "Editing is unavailable through this Hermes gateway.")
                     Button {
                         runRequest = job
                         isShowingRunConfirmation = true

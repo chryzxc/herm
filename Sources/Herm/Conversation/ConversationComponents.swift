@@ -1168,6 +1168,7 @@ struct TurnActivityView: View, Equatable {
                     DockExpandableText(
                         DockModel.safeUserDiagnostic(receipt.lines.joined(separator: "\n")), lineLimit: 3)
                 }
+                .dockPadding(.vertical, DockSpacing.micro)
             }
         }
     }

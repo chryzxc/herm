@@ -123,6 +123,7 @@ struct IssueDetailView: View {
                 }
                 DockIconButton(
                     icon: .arrowsClockwise, label: "Refresh issue details", isBusy: center.loadingDetailID == issue.id,
+                    hasBackground: false,
                     style: DockThemePalette(theme: DockThemeRuntime.current)
                 ) { Task { await center.refreshSelectedDetail() } }
                 GitHubAuthoringMenu(

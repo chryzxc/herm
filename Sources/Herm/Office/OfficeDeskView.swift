@@ -8,6 +8,7 @@ enum OfficeDeskTab: String, CaseIterable {
 }
 
 struct OfficeDeskView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var tab: OfficeDeskTab
     @Binding var crewQuery: String
     @Binding var eventFilter: OfficeDeskEvent.Kind?
@@ -234,24 +235,26 @@ struct OfficeDeskView: View {
         let count = replayEvents.count
         let style = DockThemePalette(theme: DockThemeRuntime.current)
         return HStack(spacing: 4) {
-            DockIconButton(icon: .skipBack, label: "Previous event", style: style) {
-                isReplaying = false
-                replay(step: -1)
+            DockToolGroup {
+                DockIconButton(icon: .skipBack, label: "Previous event", style: style) {
+                    isReplaying = false
+                    replay(step: -1)
+                }
+                .disabled(count == 0 || (replayIndex ?? 0) == 0)
+                DockIconButton(
+                    icon: isReplaying ? .pause : .play, label: isReplaying ? "Pause replay" : "Replay recent activity",
+                    style: style
+                ) {
+                    if !isReplaying, replayIndex == count - 1 { replayIndex = nil }
+                    isReplaying.toggle()
+                }
+                .disabled(count == 0)
+                DockIconButton(icon: .skipForward, label: "Next event", style: style) {
+                    isReplaying = false
+                    replay(step: 1)
+                }
+                .disabled(count == 0 || replayIndex == count - 1)
             }
-            .disabled(count == 0 || (replayIndex ?? 0) == 0)
-            DockIconButton(
-                icon: isReplaying ? .pause : .play, label: isReplaying ? "Pause replay" : "Replay recent activity",
-                style: style
-            ) {
-                if !isReplaying, replayIndex == count - 1 { replayIndex = nil }
-                isReplaying.toggle()
-            }
-            .disabled(count == 0)
-            DockIconButton(icon: .skipForward, label: "Next event", style: style) {
-                isReplaying = false
-                replay(step: 1)
-            }
-            .disabled(count == 0 || replayIndex == count - 1)
             Text(replayIndex.map { "Event \($0 + 1) of \(count)" } ?? "Replay recorded events")
                 .dockFont(.metadata)
                 .foregroundStyle(Color.dockSecondaryText)
@@ -312,7 +315,11 @@ struct OfficeDeskView: View {
                     .dockPadding(.bottom, 14)
                 }
                 .onChange(of: replayedEventID) { _, id in
-                    if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                    if let id {
+                        withAnimation(DockMotion.scroll(reduceMotion: reduceMotion)) {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
+                    }
                 }
             }
         }

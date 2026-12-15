@@ -92,3 +92,30 @@ enum ConversationMessageFooterMetrics {
     /// boxes already inset a 12pt glyph by this much, so every visible gap reads the same.
     static let itemSpacing: CGFloat = 6
 }
+
+/// Keep the entire footer slot clickable while only highlighting the hovered glyph.
+struct MessageActionButtonStyle: ButtonStyle {
+    var width: CGFloat = 24
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.isFocused) private var focused
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = DockThemeShape(cornerRadius: DockLayout.controlRadius - 2)
+        configuration.label
+            .frame(width: width, height: DockControlMetrics.compactHeight)
+            .contentShape(Rectangle())
+            .background {
+                shape.fill(
+                    configuration.isPressed
+                        ? Color.dockSurface6
+                        : enabled && hovered ? Color.dockSurface4 : .clear
+                ).padding(.vertical, 3)
+            }
+            .overlay {
+                if focused { shape.stroke(Color.dockAccent, lineWidth: 1).allowsHitTesting(false) }
+            }
+            .opacity(enabled ? 1 : 0.42)
+            .onHover { hovered = $0 }
+    }
+}

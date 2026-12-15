@@ -626,6 +626,7 @@ struct ChatQuotaChip: View {
 /// The notch's drop announcement, shown over the chat while the workspace
 /// hides the notch: same 10% bands, same card, gone after a few seconds.
 struct ChatQuotaBanner: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var control: ControlCenterModel
     /// The chat's reading width and side inset, so the banner lines up with messages.
     let metrics: ConversationWorkspaceMetrics
@@ -642,16 +643,10 @@ struct ChatQuotaBanner: View {
                     .dockPadding(.horizontal, 12)
                     .dockPadding(.vertical, 8)
                     .frame(maxWidth: metrics.readingWidth)
-                    .dockFloatingSurface(
-                        RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous),
-                        tint: .dockSurface2, stroke: .dockBorderLight
-                    )
-                    .shadow(
-                        color: .black.opacity(DockThemeStyle.current.material == .glass ? 0 : 0.12), radius: 8, y: 2
-                    )
+                    .dockHUDPanel()
                     .dockPadding(.horizontal, metrics.contentInset)
                     .dockPadding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(DockMotion.reveal(from: .top, reduceMotion: reduceMotion))
                     .dockTapAction { self.change = nil }
             }
         }

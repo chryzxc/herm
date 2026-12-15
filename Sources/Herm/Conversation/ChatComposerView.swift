@@ -465,22 +465,11 @@ struct ChatComposerView: View {
                                                     "Reading image text")
                                             }
                                         }
-                                        Button(action: { model.removePendingImage(image) }) {
-                                            DockIcon(.x)
-                                                .dockFont(.compactStatus, weight: .bold)
-                                                .foregroundStyle(Color.dockSecondaryText)
-                                                .frame(width: 22, height: 22)
-                                                .contentShape(Rectangle())
+                                        ComposerAttachmentRemoveButton(label: "Remove image") {
+                                            model.removePendingImage(image)
                                         }
-                                        .buttonStyle(.dockHover)
-                                        .help("Remove image")
                                     }
-                                    .dockPadding(.horizontal, 6)
-                                    .dockPadding(.vertical, 4)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous).dockSurfaceFill(
-                                            Color.dockSurface)
-                                    )
+                                    .composerAttachment()
                                     .contextMenu {
                                         Button("Add Text from Image to Message") {
                                             Task { await model.stageText(from: image) }
@@ -508,24 +497,11 @@ struct ChatComposerView: View {
                                         }
                                         .buttonStyle(.dockCompact)
                                         .accessibilityLabel("Inspect context: " + context.title)
-                                        Button {
+                                        ComposerAttachmentRemoveButton(label: "Remove context: " + context.title) {
                                             model.removeAttachedContext(context)
-                                        } label: {
-                                            DockIcon(.x)
-                                                .dockFont(.compactStatus, weight: .bold)
-                                                .foregroundStyle(Color.dockSecondaryText)
-                                                .frame(width: 22, height: 22)
-                                                .contentShape(Rectangle())
                                         }
-                                        .buttonStyle(.dockHover)
-                                        .help("Remove context").accessibilityLabel("Remove context: " + context.title)
                                     }
-                                    .dockPadding(.horizontal, 8)
-                                    .dockPadding(.vertical, 5)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
-                                            .dockSurfaceFill(Color.dockSurface)
-                                    )
+                                    .composerAttachment()
                                     .help("Inspect context")
                                 }
                             }
@@ -542,25 +518,12 @@ struct ChatComposerView: View {
                                             .dockFont(.metadata, weight: .medium)
                                             .foregroundStyle(Color.dockPrimaryText)
                                             .lineLimit(1).frame(maxWidth: 240, alignment: .leading)
-                                        Button {
+                                        ComposerAttachmentRemoveButton(label: "Remove PDF: " + pdfURL.lastPathComponent)
+                                        {
                                             model.removePendingPDF(pdfURL)
-                                        } label: {
-                                            DockIcon(.x)
-                                                .dockFont(.compactStatus, weight: .bold)
-                                                .foregroundStyle(Color.dockSecondaryText)
-                                                .frame(width: 22, height: 22)
-                                                .contentShape(Rectangle())
                                         }
-                                        .buttonStyle(.dockHover)
-                                        .help("Remove PDF")
-                                        .accessibilityLabel("Remove PDF: " + pdfURL.lastPathComponent)
                                     }
-                                    .dockPadding(.horizontal, 8)
-                                    .dockPadding(.vertical, 5)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
-                                            .dockSurfaceFill(Color.dockSurface)
-                                    )
+                                    .composerAttachment()
                                 }
                             }
                         }
@@ -627,27 +590,9 @@ struct ChatComposerView: View {
                                     Button {
                                         if dictation.isRecording { dictation.stop() } else { beginDictation() }
                                     } label: {
-                                        DockIcon(
-                                            dictation.isRecording ? .stop : .microphone, size: 14,
-                                            color: dictation.isRecording
-                                                ? Color.dockDestructive : Color.dockSecondaryText
-                                        )
-                                        .frame(
-                                            width: DockControlMetrics.compactHeight,
-                                            height: DockControlMetrics.compactHeight
-                                        )
-                                        .background(
-                                            RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
-                                                .dockControlFace(
-                                                    dictation.isRecording
-                                                        ? Color.dockDestructiveFill.opacity(0.14)
-                                                        : DockSkinPresentation.current.composerControlFill,
-                                                    outlined: !dictation.isRecording)
-                                        )
-                                        .frame(
-                                            width: ComposerControlLabel.hitSize, height: ComposerControlLabel.hitSize
-                                        )
-                                        .contentShape(Rectangle())
+                                        ComposerControlLabel(
+                                            icon: dictation.isRecording ? .stop : .microphone,
+                                            isRecording: dictation.isRecording)
                                     }
                                     .buttonStyle(.dockHover)
                                     .dockToggleIndicator(dictation.isRecording, ink: .dockDestructive)
@@ -914,7 +859,7 @@ struct ChatComposerView: View {
         .dockPadding(.horizontal, 8)
         .frame(height: 28)
         .background(
-            RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
+            DockThemeShape(cornerRadius: DockLayout.controlRadius)
                 .dockControlFace(DockSkinPresentation.current.composerControlFill)
         )
         .frame(height: 32)

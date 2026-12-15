@@ -11,14 +11,8 @@ struct SessionInspectorEmptyView<ConversationCard: View>: View {
         let initialEntries = SessionInspectorNewTab.collapsedGrid(entries)
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Open a new tab")
-                        .dockFont(.body, weight: .semibold)
-                        .foregroundStyle(Color.dockPrimaryText)
-                    Text("Choose a tool to use alongside your conversation.")
-                        .dockFont(.body)
-                        .foregroundStyle(Color.dockSecondaryText)
-                }
+                DockEmptyState(
+                    title: "Open a new tab", detail: "Choose a tool to use alongside your conversation.")
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 8)], spacing: 8) {
                     ForEach(showsAll ? entries : initialEntries) { entry in
                         switch entry {

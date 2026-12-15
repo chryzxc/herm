@@ -46,6 +46,7 @@ struct ArtifactActionPresentation: Equatable {
 /// Desktop treats artifacts as an output archive with media previews, filters,
 /// provenance, and OS actions rather than as a document editor.
 struct ArtifactsInspectorView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: DockModel
     let presentation: ArtifactsPresentationMode
     let sessionScope: ProfileScopedID?
@@ -431,7 +432,7 @@ struct ArtifactsInspectorView: View {
             }
             .onChange(of: selectedArtifactID) { _, id in
                 guard let id else { return }
-                withAnimation(.dockEase(duration: 0.15)) { proxy.scrollTo(id) }
+                withAnimation(DockMotion.scroll(reduceMotion: reduceMotion)) { proxy.scrollTo(id) }
             }
         }
         .background(Color.dockCanvas)

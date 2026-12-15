@@ -57,25 +57,36 @@ struct GroupChatSidebarRow: View {
                         DockActivityIndicator(state: activity)
                             .accessibilityLabel(activity == .approval ? "Approval required" : "Running")
                     }
-                    if isHovered {
-                        DockMenu {
-                            actions
-                        } label: {
-                            Ph.dotsThree.image(size: 13, color: NSColor(Color.dockSecondaryText))
-                                .frame(width: 24, height: 24)
-                                .contentShape(Rectangle())
+                    Group {
+                        if activity == nil {
+                            Text(SidebarSessionTime.short(date))
+                                .dockFont(.metadata)
+                                .monospacedDigit()
+                                .foregroundStyle(style.metadataText)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .opacity(isHovered ? 0 : 1)
+                        } else {
+                            Color.clear.frame(width: 24)
                         }
-                        .fixedSize()
-                        .help("More group actions")
-                        .accessibilityLabel("More actions for \(room.name)")
-                    } else if activity == nil {
-                        Text(SidebarSessionTime.short(date))
-                            .dockFont(.metadata)
-                            .monospacedDigit()
-                            .foregroundStyle(style.metadataText)
-                            .lineLimit(1)
-                            .fixedSize()
                     }
+                    .frame(minWidth: 24, alignment: .trailing)
+                    .overlay(alignment: .trailing) {
+                        if isHovered {
+                            DockMenu {
+                                actions
+                            } label: {
+                                Ph.dotsThree.image(size: 13, color: NSColor(Color.dockSecondaryText))
+                                    .frame(width: 24, height: 24)
+                                    .contentShape(Rectangle())
+                            }
+                            .fixedSize()
+                            .help("More group actions")
+                            .accessibilityLabel("More actions for \(room.name)")
+                            .transition(.opacity)
+                        }
+                    }
+                    .dockHighlight(isHovered)
                 }
                 .frame(height: 24)
                 Text(
@@ -96,7 +107,9 @@ struct GroupChatSidebarRow: View {
             RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
                 .dockSelectionFill(
                     isSelected,
-                    fallback: isSelected ? style.selectedFill : isHovered ? style.selectedFill.opacity(0.4) : .clear)
+                    fallback: isSelected ? style.selectedFill : isHovered ? style.selectedFill.opacity(0.4) : .clear
+                )
+                .dockHighlight(isHovered)
         )
         .contentShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
         .dockHoverable().onTapGesture(perform: onOpen)
@@ -191,8 +204,8 @@ struct GroupChatSidebarRow: View {
     }
 }
 
-/// A thread tab: titles are clipped until hovered, then ease open to their full text.
-private struct GroupThreadChip: View {
+/// A long title must never move neighboring tabs or their close targets on hover.
+struct GroupThreadChip: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     let isSelected: Bool
@@ -202,32 +215,46 @@ private struct GroupThreadChip: View {
     var bot: (GroupRoom.Member) -> (BotSummary?, Data?) = { _ in (nil, nil) }
     let onClose: (() -> Void)?
     let onSelect: () -> Void
-    @State private var isHovered = false
 
     var body: some View {
         HStack(spacing: 2) {
             Button(action: onSelect) {
-                HStack(spacing: 5) {
-                    if !faces.isEmpty {
-                        HStack(spacing: -3) {
-                            ForEach(faces.prefix(3), id: \.memberID) { member in
-                                let (bot, image) = bot(member)
-                                GroupMemberFace(member: member, bot: bot, imageData: image, size: 14, mood: .thinking)
-                                    .transition(.scale(scale: 0.3).combined(with: .opacity))
+                // Measure the widest title style once per layout. Presence shares
+                // this slot, so replies cannot displace the close button.
+                Text(title)
+                    .dockFont(.body, weight: .semibold)
+                    .lineLimit(1)
+                    .frame(minWidth: 80, maxWidth: 110)
+                    .hidden()
+                    .overlay(alignment: .leading) {
+                        HStack(spacing: 5) {
+                            Text(title)
+                                .dockFont(.body, weight: isSelected || unread ? .semibold : .regular)
+                                .lineLimit(1)
+                            if !faces.isEmpty {
+                                HStack(spacing: -3) {
+                                    ForEach(faces.prefix(3), id: \.memberID) { member in
+                                        let (bot, image) = bot(member)
+                                        GroupMemberFace(
+                                            member: member, bot: bot, imageData: image, size: 14, mood: .thinking
+                                        )
+                                        .transition(.scale(scale: 0.88).combined(with: .opacity))
+                                    }
+                                }
+                                .fixedSize()
+                            } else if unread {
+                                Circle().fill(DockAccentColor.unreadBadgeFill).frame(width: 6, height: 6)
+                                    .accessibilityLabel("Unread")
+                                    .transition(.opacity)
                             }
                         }
-                    } else if unread {
-                        Circle().fill(DockAccentColor.unreadBadgeFill).frame(width: 6, height: 6)
-                            .accessibilityLabel("Unread")
-                            .transition(.scale.combined(with: .opacity))
+                        .animation(DockMotion.animation(reduceMotion: reduceMotion), value: faces.map(\.memberID))
+                        .animation(DockMotion.animation(reduceMotion: reduceMotion), value: unread)
                     }
-                    Text(title)
-                        .dockFont(.body, weight: isSelected || unread ? .semibold : .regular)
-                        .lineLimit(1)
-                        .frame(maxWidth: isHovered ? 480 : 110, alignment: .leading)
-                }
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.dockHover)
+            .help(title)
             if let onClose {
                 Button(action: onClose) {
                     DockIcon(.x, size: 10, color: Color.dockSecondaryText).frame(width: 16, height: 16)
@@ -239,12 +266,8 @@ private struct GroupThreadChip: View {
         }
         .dockPadding(.horizontal, 10)
         .frame(height: 24)
-        .background(Capsule().fill(isSelected ? Color.dockAccentMuted : Color.dockSurface2))
+        .background(Capsule().fill(isSelected ? Color.dockAccentMuted : Color.dockSurface2).dockHighlight(isSelected))
         .foregroundStyle(isSelected ? Color.dockPrimaryText : Color.dockSecondaryText)
-        .onHover { isHovered = $0 }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isHovered)
-        .animation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0.3), value: faces.map(\.memberID))
-        .animation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0.3), value: unread)
     }
 }
 
@@ -904,7 +927,7 @@ struct GroupChatView: View {
 
     /// A banner click asked for a row; honored once it has loaded.
     private func honorFocusRequest() {
-        guard let eventID = store.focusRequests[roomID], !allEvents.isEmpty else { return }
+        guard let eventID = store.focusRequests[roomID], allEvents.contains(where: { $0.id == eventID }) else { return }
         _ = store.consumeFocus(roomID)
         jump(to: eventID)
     }
@@ -984,6 +1007,7 @@ struct GroupChatView: View {
             noteNewRows()
             honorFocusRequest()
         }
+        .onChange(of: allEvents.first?.seq) { honorFocusRequest() }
         .onChange(of: thread) { threadSeen[thread] = latestReplySeq[thread] ?? threadSeen[thread] }
         .onChange(of: store.focusRequests[roomID], initial: true) { honorFocusRequest() }
         .onChange(of: store.events[roomID] == nil) { noteNewRows() }
@@ -1164,10 +1188,12 @@ struct GroupChatView: View {
 
     private var transcript: some View {
         let rows = displayRows
+        let requestedEvent = scrollTarget
         return ScrollViewReader { proxy in
             ScrollView {
-                // Native tail-following and reading-position adjustments need the measured row heights.
-                VStack(alignment: .leading, spacing: 14) {
+                // Keep each event and its receipts together as one lazy row. The stable
+                // tail anchor below remains reachable before older Markdown is measured.
+                LazyVStack(alignment: .leading, spacing: 14) {
                     if rows.isEmpty, store.events[roomID] != nil {
                         GroupWelcome(members: room?.members ?? [], bot: botInfo, onMention: insertMention)
                     }
@@ -1197,8 +1223,9 @@ struct GroupChatView: View {
                                 .fill(Color.dockAccentMuted)
                                 .dockPadding(-6)
                                 .opacity(highlightedEventID == event.id ? 1 : 0)
+                                .dockHighlight(highlightedEventID == event.id)
                         }
-                        .transition(.opacity.combined(with: .offset(y: 8)))
+                        .transition(DockMotion.reveal(from: .bottom, reduceMotion: reduceMotion))
                         .id(event.id)
                     }
                     replyStage
@@ -1221,8 +1248,10 @@ struct GroupChatView: View {
                         onScrollAwayFromBottom: { scrollPresentation.isAtBottom = false },
                         onContentResize: {
                             DispatchQueue.main.async {
-                                if scrollPresentation.isAtBottom, scrollTarget == nil {
-                                    proxy.scrollTo("bottom", anchor: .bottom)
+                                if scrollPresentation.isAtBottom, scrollTarget == nil,
+                                    let geometry = scrollController.geometry, geometry.distanceToBottom > 0.5
+                                {
+                                    scrollController.scrollToBottom()
                                 }
                             }
                         }
@@ -1235,7 +1264,6 @@ struct GroupChatView: View {
                 // scroll short of the bottom while rows are still moving.
                 value: rows.count == settledEventCount + 1 ? rows.last?.id : nil
             )
-            .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.4), value: highlightedEventID)
             .onChange(of: rows.count, initial: true) {
                 settledEventCount = rows.count
                 if scrollPresentation.isAtBottom, scrollTarget == nil { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -1248,20 +1276,19 @@ struct GroupChatView: View {
                     scrollPresentation.isAtBottom = false
                 }
             }
-            .onChange(of: scrollTarget) {
-                guard let target = scrollTarget else { return }
-                Task { @MainActor in
-                    // Let a thread switch lay out its rows first.
-                    try? await Task.sleep(for: .milliseconds(80))
-                    guard scrollTarget == target else { return }
-                    withAnimation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.3)) {
-                        proxy.scrollTo(target, anchor: .center)
-                    }
-                    scrollTarget = nil
-                    highlightedEventID = target
-                    try? await Task.sleep(for: .seconds(1.4))
-                    if highlightedEventID == target { highlightedEventID = nil }
-                }
+            .task(id: requestedEvent) {
+                guard let target = requestedEvent else { return }
+                // Let the new thread or prepended page commit before resolving its lazy row.
+                do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+                guard scrollTarget == target else { return }
+                proxy.scrollTo(target, anchor: .center)
+                highlightedEventID = target
+                scrollTarget = nil
+            }
+            .task(id: highlightedEventID) {
+                guard let highlightedEventID else { return }
+                do { try await Task.sleep(for: .seconds(1.4)) } catch { return }
+                if self.highlightedEventID == highlightedEventID { self.highlightedEventID = nil }
             }
             .overlay(alignment: .bottom) {
                 ConversationLatestMessageControl(
@@ -1269,7 +1296,7 @@ struct GroupChatView: View {
                 ) {
                     scrollTarget = nil
                     scrollPresentation.reset()
-                    withAnimation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.22)) {
+                    withAnimation(DockMotion.scroll(reduceMotion: reduceMotion)) {
                         proxy.scrollTo("bottom", anchor: .bottom)
                     }
                 }
@@ -1330,9 +1357,7 @@ struct GroupChatView: View {
                             GenerativeUIIntegration.displayUserText(event.text), accessibilityLabel: "Copy message",
                             presentation: .icon, iconSize: 12
                         )
-                        .buttonStyle(DockPressButtonStyle())
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
+                        .buttonStyle(MessageActionButtonStyle(width: 28))
                     }
                     .dockPadding(.horizontal, 4)
                 }
@@ -1411,9 +1436,7 @@ struct GroupChatView: View {
                 GenerativeUIIntegration.plainText(event.text), accessibilityLabel: "Copy message", presentation: .icon,
                 iconSize: 12
             )
-            .buttonStyle(DockPressButtonStyle())
-            .frame(width: 28, height: 28)
-            .contentShape(Rectangle())
+            .buttonStyle(MessageActionButtonStyle(width: 28))
             Button {
                 if isSpeaking {
                     voiceOutput.stop()
@@ -1425,10 +1448,9 @@ struct GroupChatView: View {
                 DockIcon(
                     isSpeaking ? .stop : .speakerHigh, size: 12, color: isSpeaking ? .dockAccent : .dockSecondaryText)
             }
-            .buttonStyle(DockPressButtonStyle())
-            .frame(width: 28, height: 28)
-            .contentShape(Rectangle())
+            .buttonStyle(MessageActionButtonStyle(width: 28))
             .help(isSpeaking ? "Stop reading aloud" : "Read message aloud")
+            .accessibilityLabel(isSpeaking ? "Stop reading aloud" : "Read message aloud")
             .dockToggleIndicator(isSpeaking)
             Button {
                 replyQuote = ReplyQuote(author: author, text: event.text)
@@ -1436,10 +1458,8 @@ struct GroupChatView: View {
             } label: {
                 DockIcon(.arrowBendUpLeft, size: 12, color: .dockSecondaryText)
             }
-            .buttonStyle(DockPressButtonStyle())
-            .frame(width: 28, height: 28)
-            .contentShape(Rectangle())
-            .help("Reply to this message")
+            .buttonStyle(MessageActionButtonStyle(width: 28))
+            .help("Reply to this message").accessibilityLabel("Reply to this message")
             Rectangle().fill(Color.dockBorderLight).frame(width: 1, height: 12).dockPadding(.horizontal, 6)
             Text(event.createdAt.formatted(date: .abbreviated, time: .shortened))
                 .dockFont(.machineMetadata)

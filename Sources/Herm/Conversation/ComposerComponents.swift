@@ -6,22 +6,31 @@ struct ComposerControlLabel: View {
 
     let icon: Ph
     var isBusy = false
+    var isRecording = false
+    @State private var hovered = false
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Group {
             if isBusy {
                 DockLoadingIndicator(size: 12)
             } else {
-                DockIcon(icon, size: 14, color: Color.dockSecondaryText)
+                DockIcon(
+                    icon, size: 14,
+                    color: isRecording ? .dockDestructive : hovered && enabled ? .dockPrimaryText : .dockSecondaryText)
             }
         }
         .frame(width: DockControlMetrics.compactHeight, height: DockControlMetrics.compactHeight)
         .background(
-            RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
-                .dockControlFace(DockSkinPresentation.current.composerControlFill)
+            DockThemeShape(cornerRadius: DockLayout.controlRadius)
+                .dockControlFace(
+                    isRecording
+                        ? Color.dockDestructiveFill.opacity(0.14)
+                        : hovered && enabled ? .dockSurface4 : .clear, outlined: !isRecording)
         )
         .frame(width: Self.hitSize, height: Self.hitSize)
         .contentShape(Rectangle())
+        .onHover { hovered = $0 }
     }
 }
 
@@ -256,5 +265,23 @@ struct ComposerFollowUpPlaceholder: View {
         .foregroundStyle(Color.dockSecondaryText)
         .dockPadding(.trailing, suggestion == nil ? 0 : 16)
         .accessibilityHidden(suggestion != nil)
+    }
+}
+
+struct ComposerAttachmentRemoveButton: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        DockIconButton(icon: .x, label: label, hasBackground: false, size: 22, action: action)
+    }
+}
+
+extension View {
+    func composerAttachment() -> some View {
+        dockPadding(.leading, DockSpacing.control)
+            .dockPadding(.trailing, DockSpacing.micro)
+            .dockPadding(.vertical, DockSpacing.micro)
+            .dockWell()
     }
 }

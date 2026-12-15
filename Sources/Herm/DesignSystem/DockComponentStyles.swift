@@ -556,14 +556,14 @@ extension View {
         namespace: Namespace.ID? = nil
     ) -> some View {
         background {
-            if active {
-                let surface = DockSelectionSurface(
-                    shape: shape, fill: fill, allowsInvert: allowsInvert, explicit: theme)
-                if let namespace {
-                    surface.matchedGeometryEffect(id: "dock-selection", in: namespace)
-                } else {
-                    surface
+            let surface = DockSelectionSurface(shape: shape, fill: fill, allowsInvert: allowsInvert, explicit: theme)
+            if let namespace {
+                if active { surface.matchedGeometryEffect(id: "dock-selection", in: namespace) }
+            } else {
+                ZStack {
+                    if active { surface.transition(.opacity) }
                 }
+                .dockHighlight(active)
             }
         }
     }
@@ -1416,17 +1416,21 @@ struct DockPageHeader<Trailing: View>: View {
     }
 
     private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: DockSpacing.tight) {
                 Text(title)
                     .dockFont(.pageTitle)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
                     .foregroundStyle(Color.dockPrimaryText)
                 titleAccessory
             }
-            Text(subtitle)
-                .dockFont(.compactStatus, weight: .regular)
-                .foregroundStyle(Color.dockMetadataText)
-                .lineLimit(1)
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .dockFont(.compactStatus, weight: .regular)
+                    .foregroundStyle(Color.dockMetadataText)
+                    .lineLimit(1)
+            }
         }
     }
 
@@ -1463,12 +1467,15 @@ struct DockPageHeader<Trailing: View>: View {
                 .foregroundStyle(Color.dockPrimaryText)
                 .lineLimit(1)
                 .layoutPriority(1)
+                .accessibilityAddTraits(.isHeader)
             titleAccessory?.fixedSize()
-            Text(subtitle)
-                .dockFont(.body)
-                .foregroundStyle(Color.dockMetadataText)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .dockFont(.body)
+                    .foregroundStyle(Color.dockMetadataText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
             Spacer(minLength: 12)
                 .frame(maxHeight: .infinity)
                 .background { TitlebarDoubleClickArea() }
@@ -1963,13 +1970,16 @@ struct DockEmptyState<Actions: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DockSpacing.tight) {
-            if let icon {
-                DockIcon(icon).foregroundStyle(Color.dockMetadataText).accessibilityHidden(true)
+            HStack(alignment: .firstTextBaseline, spacing: DockSpacing.tight) {
+                if let icon {
+                    DockIcon(icon, size: 14, color: .dockSecondaryText).accessibilityHidden(true)
+                }
+                Text(title)
+                    .dockFont(.body, weight: .semibold)
+                    .foregroundStyle(Color.dockPrimaryText)
+                    .accessibilityAddTraits(.isHeader)
             }
-            Text(title)
-                .dockFont(.body, weight: .semibold)
-                .foregroundStyle(Color.dockPrimaryText)
-            if let detail {
+            if let detail, !detail.isEmpty {
                 Text(detail)
                     .dockFont(.body)
                     .foregroundStyle(Color.dockSecondaryText)
@@ -1980,6 +1990,7 @@ struct DockEmptyState<Actions: View>: View {
             }
         }
         .multilineTextAlignment(.leading)
+        .dockSurfaceReveal()
     }
 }
 
@@ -2033,8 +2044,17 @@ struct DockIconAction: View {
     var isOn: Bool? = nil
     var iconSize: CGFloat = 14
     let action: () -> Void
+    @Environment(\.dockInToolGroup) private var grouped
 
     var body: some View {
+        if grouped {
+            DockIconButton(icon: icon, label: label, help: help, isOn: isOn, action: action)
+        } else {
+            standalone
+        }
+    }
+
+    private var standalone: some View {
         Button(action: action) {
             DockIcon(icon, size: iconSize)
         }
@@ -2249,7 +2269,9 @@ extension View {
             .overlay(alignment: .bottom) {
                 Color.dockBorderLight
                     .opacity(isHighlighted ? 0 : 1)
+                    .dockHighlight(isHighlighted)
                     .frame(height: DockLayout.hairline)
+                    .dockPadding(.horizontal, DockSpacing.group)
             }
             .contentShape(Rectangle())
     }
@@ -2287,7 +2309,9 @@ extension View {
                 .overlay(
                     shape.stroke(
                         tint ?? (isActive ? Color.dockBorderStrong : Color.dockBorder),
-                        lineWidth: tint == nil ? 1 : 1.5))
+                        lineWidth: tint == nil ? 1 : 1.5
+                    )
+                    .dockHighlight(isActive))
         } else if style.material == .glass {
             self
                 .dockPadding(padding)
@@ -2299,6 +2323,7 @@ extension View {
                 .background(
                     shape.fill(isActive ? Color.dockSurface2 : Color.dockSurface.opacity(style.cardFill))
                         .overlay(shape.fill(tint?.opacity(0.12) ?? .clear))
+                        .dockHighlight(isActive)
                 )
                 // A 0-width stroke still draws a hairline, so outline-free skins skip it.
                 .overlay(
@@ -2306,9 +2331,10 @@ extension View {
                         tint
                             ?? (isActive || style.outlineWidth > 1
                                 ? Color.dockBorderStrong
-                                : style.emphasizesOutlines ? Color.dockBorder : Color.dockBorderLight.opacity(0.72)),
+                                : style.emphasizesOutlines ? Color.dockBorder : Color.dockBorderLight.opacity(0.55)),
                         lineWidth: tint == nil ? style.outlineWidth : max(style.outlineWidth, 1)
                     ).opacity(style.outlineWidth > 0 || tint != nil ? 1 : 0)
+                        .dockHighlight(isActive)
                 )
                 .dockStickerShadow(shape, theme: theme)
                 .dockFoldCrease(theme: theme)
@@ -2437,7 +2463,8 @@ struct DockTabButton: View {
     var body: some View {
         DockTabSegment(
             isSelected: isSelected, showsSelectionMark: showsSelectionMark, selectionNamespace: selectionNamespace,
-            fillsWidth: fillsWidth, height: height, inset: showsSelectionMark ? 6 : 10, font: font,
+            fillsWidth: fillsWidth, height: height, inset: showsSelectionMark ? DockSpacing.tight : DockSpacing.control,
+            font: font,
             isToggle: isToggle, action: action
         ) {
             HStack(spacing: 4) {
@@ -2644,8 +2671,8 @@ struct DockSearchField: View {
     @Binding var text: String
     var accessibilityDescription: String? = nil
     var accessibilityID: String = ""
+    var resultLabel: String? = nil
     @FocusState private var focused: Bool
-    @DockChromeTheme private var theme
 
     var body: some View {
         HStack(spacing: DockSpacing.tight) {
@@ -2659,15 +2686,23 @@ struct DockSearchField: View {
                 .accessibilityIdentifier(accessibilityID)
                 .onExitCommand { text = "" }
             if !text.isEmpty {
+                if let resultLabel {
+                    Text(verbatim: resultLabel)
+                        .dockFont(.metadata).monospacedDigit().foregroundStyle(Color.dockMetadataText)
+                        .fixedSize()
+                }
                 DockIconButton(
-                    icon: .x, label: "Clear search", size: 24,
+                    icon: .xCircle, label: "Clear search", hasBackground: false, size: 24,
                     style: DockThemePalette(theme: DockThemeRuntime.current)
-                ) { text = "" }
+                ) {
+                    text = ""
+                    focused = true
+                }
             }
         }
         .dockPadding(.horizontal, DockSpacing.control)
         .frame(minHeight: 32)
-        .dockWell(.sunken, stroke: focused && theme.style.emphasizesOutlines ? .dockAccent : nil)
+        .dockWell(.sunken, stroke: focused ? .dockAccent : nil)
     }
 }
 

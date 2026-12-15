@@ -259,7 +259,7 @@ struct ConversationTranscriptView: View, Equatable {
                 .onAppear {
                     coordinator.onScrollToBottom = { [weak coordinator = coordinator] animated in
                         if animated, coordinator?.controller.clipView?.window?.isVisible == true {
-                            withAnimation(.dockEase(duration: 0.22)) {
+                            withAnimation(DockMotion.scroll(reduceMotion: reduceMotion)) {
                                 proxy.scrollTo("conversation-bottom", anchor: .bottom)
                             }
                         } else {
@@ -326,8 +326,14 @@ struct ConversationTranscriptView: View, Equatable {
     }
 
     private func jumpToMessage(_ item: MessageNavigatorItem, proxy: ScrollViewProxy) {
+        let mounted = coordinator.mountedRange
         coordinator.select(item, model: model) { messageID in
-            proxy.scrollTo(messageID, anchor: .center)
+            withAnimation(
+                DockMotion.scroll(
+                    reduceMotion: reduceMotion || hostResizing, mounted: mounted == coordinator.mountedRange)
+            ) {
+                proxy.scrollTo(messageID, anchor: .center)
+            }
             spotlight(messageID)
         }
     }

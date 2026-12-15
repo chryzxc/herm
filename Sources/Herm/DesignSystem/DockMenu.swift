@@ -406,10 +406,8 @@ private struct DockMenuRowChrome<Content: View>: View {
     let tint: Color?
     @ViewBuilder let content: () -> Content
 
-    /// Clean hovers in neutral gray like its selection; its violet accent is reserved for the primary action.
     private var hoverFill: Color {
-        DockThemeRuntime.current == .clean
-            ? DockThemePalette(theme: .clean).selectedFill : Color.dockAccent.opacity(0.18)
+        DockThemePalette(theme: DockThemeRuntime.current).selectedFill
     }
 
     var body: some View {
@@ -421,14 +419,15 @@ private struct DockMenuRowChrome<Content: View>: View {
             .frame(minHeight: 26)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: DockLayout.controlRadius - 2, style: .continuous)
+                DockThemeShape(cornerRadius: DockLayout.controlRadius - 2)
                     .fill(isHovered ? hoverFill : Color.clear)
+                    .dockHighlight(isHovered)
             )
             .contentShape(Rectangle())
     }
 }
 
-private struct DockMenuRowStyle: ButtonStyle {
+struct DockMenuRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { DockMenuRowButton(configuration: configuration) }
 }
 

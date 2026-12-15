@@ -85,7 +85,6 @@ struct BotChatsPage: View, Equatable {
     @State private var isGeneratingFaces = false
     @State private var faceGenerationResult: String?
     @State private var isGatewayConnected = true
-    @State private var hoveredBotID: String?
     @FocusState private var focusedBotID: String?
     @State private var renameRequest: String?
     @State private var roomInventoryRevision = 0
@@ -289,7 +288,7 @@ struct BotChatsPage: View, Equatable {
             }
             Button("New Folder", icon: .folderSimplePlus) { newFolder() }
         } label: {
-            DockIconButtonLabel(icon: .plus, size: 28, style: style)
+            DockIconButtonLabel(icon: .plus, hasBackground: false, size: 28, style: style)
         }
         .fixedSize()
         .help("New bot, group chat or folder")
@@ -317,7 +316,8 @@ struct BotChatsPage: View, Equatable {
             }
             .disabled(activeGateway?.profileClient == nil || bots.bots.isEmpty)
         } label: {
-            DockIconButtonLabel(icon: .dotsThreeVertical, isBusy: isGeneratingFaces, size: 28, style: style)
+            DockIconButtonLabel(
+                icon: .dotsThreeVertical, isBusy: isGeneratingFaces, hasBackground: false, size: 28, style: style)
         }
         .fixedSize()
         .disabled(isGeneratingFaces)
@@ -402,8 +402,7 @@ struct BotChatsPage: View, Equatable {
         } else {
             let sections = BotChatsOrdering.sections(
                 items, folders: folders.folders, botSections: folders.botSections, isSearching: isSearching)
-            // Rows sliding under a still pointer otherwise flip every row's hover (and the
-            // page-level hoveredBotID, which rebuilds the whole list) on each scroll frame.
+            // Scrolling rows should not greet a stationary pointer.
             HoverPausingScrollView {
                 // Sections sit apart so a folder's last row never reads as part of the next group.
                 LazyVStack(spacing: 12) {
@@ -542,14 +541,7 @@ struct BotChatsPage: View, Equatable {
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             menu
         }
-        .background(
-            RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
-                .fill(
-                    isSelected
-                        ? style.selectedFill
-                        : hoveredBotID == bot.id || focusedBotID == bot.id ? style.selectedFill.opacity(0.4) : .clear)
-        )
-        .onHover { hoveredBotID = $0 ? bot.id : (hoveredBotID == bot.id ? nil : hoveredBotID) }
+        .modifier(BotSidebarHighlight(fill: style.selectedFill, selected: isSelected, focused: focusedBotID == bot.id))
         .dockContextMenu { menu.actions }
     }
 
@@ -627,6 +619,25 @@ struct BotChatRowMenu<ChatActions: View>: View {
         .dockPadding(.trailing, 6)
         .help(actionLabel)
         .accessibilityLabel(actionLabel)
+    }
+}
+
+struct BotSidebarHighlight: ViewModifier {
+    let fill: Color
+    let selected: Bool
+    let focused: Bool
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        let highlighted = focused || hovered
+        content
+            .background(
+                RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
+                    .fill(selected ? fill : highlighted ? fill.opacity(0.4) : .clear)
+                    .dockHighlight(highlighted)
+                    .dockHighlight(selected)
+            )
+            .onHover { hovered = $0 }
     }
 }
 

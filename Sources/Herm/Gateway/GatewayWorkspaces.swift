@@ -7,7 +7,7 @@ struct GatewaySessionReference: Hashable, Sendable {
     let session: ProfileScopedID
 }
 
-struct GatewayProject: Identifiable, Equatable {
+struct GatewayProject: Identifiable, Equatable, Sendable {
     let summary: ProjectSummary
     let profileID: String
 
@@ -188,7 +188,9 @@ final class SecondaryGatewayWorkspace: Identifiable {
     @ObservationIgnored lazy var integrationsWorkspace = IntegrationsWorkspaceState(
         client: model.controlRPCClient, store: workspaceStore)
     var bots: BotModeModel { model.botMode }
-    private(set) var sidebarBotChats = SessionSidebarBotChats()
+    private(set) var sidebarBotChats = SessionSidebarBotChats() {
+        didSet { cachedSidebar = nil }
+    }
     let panes = SessionPaneStore()
     var activeConversation: DockModel { panes.focusedProjection ?? model }
     private let rpc: HermesControlRPC
@@ -253,7 +255,9 @@ final class SecondaryGatewayWorkspace: Identifiable {
             .store(in: &paneObservations)
     }
 
-    private(set) var sessions: [HermesSession] = []
+    private(set) var sessions: [HermesSession] = [] {
+        didSet { cachedSidebar = nil }
+    }
     @ObservationIgnored private(set) var fullSessionProjectionCount = 0
     private(set) var sidebarPrompts: [ProfileScopedID: SidebarSessionStatus] = [:]
     var activitySessions: [HermesSession] {
@@ -321,9 +325,35 @@ final class SecondaryGatewayWorkspace: Identifiable {
         sessions = next
     }
 
-    var sidebarSessions: [HermesSession] {
+    private struct SidebarRows {
+        let sessions: [HermesSession]
+        let pins: [HermesSession]
+        let recents: SessionRecentsPresentation
+    }
+
+    @ObservationIgnored private var cachedSidebar: SidebarRows?
+
+    private var sidebarRows: SidebarRows {
+        // Register both dependencies even when another view populated the cache.
+        let rows = sessions
+        let chats = sidebarBotChats
+        if let cachedSidebar { return cachedSidebar }
+        let visible = rows.filter { chats.includes($0) }
+        let result = SidebarRows(
+            sessions: visible, pins: visible.filter(\.isPinned), recents: SessionRecentsPresentation(visible))
+        cachedSidebar = result
+        return result
+    }
+
+    var sidebarSessions: [HermesSession] { reachability == .connected ? sidebarRows.sessions : [] }
+    var sidebarPins: [HermesSession] { reachability == .connected ? sidebarRows.pins : [] }
+
+    func sidebarRecents(_ type: SessionRecentsType, profileID: String?) -> [HermesSession] {
         guard reachability == .connected else { return [] }
-        return sessions.filter { sidebarBotChats.includes($0) }
+        let recents = sidebarRows.recents
+        let rows = type == .automation ? recents.automations : recents.conversations
+        guard let profileID else { return rows }
+        return rows.filter { ($0.profileID ?? "default") == profileID }
     }
 
     var sidebarProjects: [GatewayProject] {
@@ -755,17 +785,15 @@ final class SecondaryGatewayWorkspace: Identifiable {
         project(for: session).map { SessionNavSidebarSnapshot.projectDisplayName($0.name) }
     }
 
+    func searchInput(profileID: String?) -> GatewaySessionSearch? {
+        guard reachability == .connected else { return nil }
+        return GatewaySessionSearch(
+            gatewayID: id, name: settings.name, profileID: profileID, botChats: sidebarBotChats,
+            sessions: sessions, indexed: indexedSessions, projects: sidebarProjects, hydrated: projectSessions)
+    }
+
     func matchingSessions(_ query: String) -> [HermesSession] {
-        guard reachability == .connected else { return [] }
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        var seen = Set<ProfileScopedID>()
-        return (sessions + sidebarProjects.flatMap { sessions(in: $0) }).filter { session in
-            guard sidebarBotChats.includes(session), seen.insert(session.scopedID).inserted else { return false }
-            return session.displayTitle.localizedCaseInsensitiveContains(query)
-                || session.displayPreview?.localizedCaseInsensitiveContains(query) == true
-                || projectName(for: session)?.localizedCaseInsensitiveContains(query) == true
-                || settings.name.localizedCaseInsensitiveContains(query)
-        }
+        searchInput(profileID: nil)?.matches(query) ?? []
     }
 
     private func session(_ summary: SessionSummary, in project: GatewayProject) -> HermesSession {
@@ -775,7 +803,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
     func projectConversation(_ summary: SessionSummary, profileID: String?) -> HermesSession {
         let fallback = profileID ?? model.profileScopeID ?? "default"
         let row = summary.projectConversation(profileID: fallback)
-        return indexedSessions.first { $0.scopedID == row.scopedID } ?? row
+        return indexedSessionsByID[row.id]?.first { $0.scopedID == row.scopedID } ?? row
     }
 
     func open(_ session: HermesSession) {

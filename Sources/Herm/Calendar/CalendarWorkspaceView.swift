@@ -180,11 +180,14 @@ struct CalendarWorkspaceView: View, Equatable {
                 )
                 .dockPadding(16)
             }
-            DockIconButton(icon: .caretLeft, label: "Previous \(scope == .month ? "month" : "week")", style: style) {
-                shift(-1)
-            }
-            DockIconButton(icon: .caretRight, label: "Next \(scope == .month ? "month" : "week")", style: style) {
-                shift(1)
+            DockToolGroup {
+                DockIconButton(icon: .caretLeft, label: "Previous \(scope == .month ? "month" : "week")", style: style)
+                {
+                    shift(-1)
+                }
+                DockIconButton(icon: .caretRight, label: "Next \(scope == .month ? "month" : "week")", style: style) {
+                    shift(1)
+                }
             }
             Button("Today") { selected = today }
                 .buttonStyle(.dockCompact)
@@ -197,7 +200,7 @@ struct CalendarWorkspaceView: View, Equatable {
         return HStack(spacing: 10) {
             DockTabBar(options: CalendarViewScope.allCases, selection: scopeBinding, title: \.rawValue)
             if control.usesMacSources {
-                DockMenu {
+                DockMenu(outlined: true) {
                     DockMenuSection("Mac") {
                         Toggle("Show Calendar & Reminders", isOn: useSystemBinding)
                     }
@@ -208,24 +211,11 @@ struct CalendarWorkspaceView: View, Equatable {
                         DockMenuSection("Reminders") { ForEach(reminderSources) { sourceToggle($0) } }
                     }
                 } label: {
-                    // Same pill as `AttachToChatMenu`, so the menu reads as clickable at rest.
-                    HStack(spacing: 5) {
-                        DockIcon(.funnel, size: 12, color: Color.dockSecondaryText)
-                        Text("Calendars")
-                        DockIcon(.caretDown, size: 10, color: Color.dockMetadataText)
-                    }
-                    .dockFont(.body, weight: .medium)
-                    .foregroundStyle(Color.dockSecondaryText)
-                    .dockPadding(.horizontal, 10)
-                    .frame(height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: DockLayout.controlRadius - 1, style: .continuous)
-                            .dockSurfaceFill(Color.dockControlSurface.opacity(0.6))
-                    )
+                    DockIconLabel("Calendars", icon: .funnel)
                 }
                 .fixedSize()
             }
-            DockIconButton(icon: .arrowsClockwise, label: "Refresh calendar", style: style) {
+            DockIconButton(icon: .arrowsClockwise, label: "Refresh calendar", hasBackground: false, style: style) {
                 if control.usesMacSources { system.refresh() }
                 control.refresh()
                 control.refreshGlobalKanban()
@@ -236,9 +226,9 @@ struct CalendarWorkspaceView: View, Equatable {
 
     private var searchControls: some View {
         HStack(spacing: 10) {
-            DockTextField("Search this \(scope == .month ? "month" : "week")", text: $query)
-                .textFieldStyle(.dockGlass)
-                .accessibilityLabel("Search calendar titles, sources, and locations")
+            DockSearchField(
+                placeholder: "Search this \(scope == .month ? "month" : "week")", text: $query,
+                accessibilityDescription: "Search calendar titles, sources, and locations")
             DockMenu {
                 ForEach(CalendarAgenda.Filter.allCases, id: \.self) { filter in
                     Button(filter.rawValue) { itemFilter = filter }
@@ -250,11 +240,10 @@ struct CalendarWorkspaceView: View, Equatable {
                 }
             }
             .buttonStyle(.dockCompact)
-            Button("Clear") {
+            DockIconButton(icon: .arrowCounterClockwise, label: "Reset search and type filter", hasBackground: false) {
                 query = ""
                 itemFilter = .all
             }
-            .buttonStyle(.dockCompact)
             .disabled(!isFiltering)
         }
     }

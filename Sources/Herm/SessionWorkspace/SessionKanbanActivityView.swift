@@ -203,14 +203,9 @@ struct SessionKanbanActivityView: View {
                     .dockFont(.compactStatus, weight: .semibold)
                     .foregroundStyle(Color.dockMetadataText)
             }
-            Button {
+            DockIconButton(icon: .arrowsClockwise, label: "Refresh session Kanban", hasBackground: false) {
                 if let sessionID { control.refreshSessionKanban(for: sessionID) }
-            } label: {
-                DockIcon(.arrowsClockwise)
-            }
-            .buttonStyle(.dockHover)
-            .foregroundStyle(Color.dockAccent)
-            .accessibilityLabel("Refresh session Kanban")
+            }.disabled(sessionID == nil)
         }
     }
 

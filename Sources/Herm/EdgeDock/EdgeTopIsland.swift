@@ -194,6 +194,7 @@ struct EdgeIslandStatusStrip: View {
     private func crewStack(_ crew: [CrewMember]) -> some View {
         HStack(spacing: -6) {
             ForEach(crew.prefix(Self.crewLimit)) { member in
+                let image = member.task.avatar(in: state.bots, images: state.avatarImages)?.imageData
                 Button {
                     openTask(member.task)
                 } label: {
@@ -201,10 +202,12 @@ struct EdgeIslandStatusStrip: View {
                         face: AnyView(
                             BotAvatarView(
                                 bot: member.bot,
-                                imageData: member.task.avatar(in: state.bots, images: state.avatarImages)?.imageData,
+                                imageData: image,
                                 size: Self.avatarSize, animated: false, animatesToolRing: true, orbits: true,
                                 statusMotion: false)),
-                        size: Self.avatarSize, mood: .tool, cue: 0
+                        size: Self.avatarSize, mood: .tool, cue: 0,
+                        leadsWithHermFace: member.id == crew.first?.id
+                            && BotAvatarView.showsHermFace(image, id: member.bot.id)
                     )
                     .frame(width: Self.avatarSize, height: Self.avatarSize)
                 }

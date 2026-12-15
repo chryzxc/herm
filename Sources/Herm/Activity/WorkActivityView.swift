@@ -283,8 +283,10 @@ struct WorkActivityView: View, Equatable {
     private var toolbar: some View {
         let style = DockThemePalette(theme: DockThemeRuntime.current)
         return HStack(spacing: 10) {
-            DockIconButton(icon: .caretLeft, label: "Previous \(scope.rawValue)", style: style) { shift(-1) }
-            DockIconButton(icon: .caretRight, label: "Next \(scope.rawValue)", style: style) { shift(1) }
+            DockToolGroup {
+                DockIconButton(icon: .caretLeft, label: "Previous \(scope.rawValue)", style: style) { shift(-1) }
+                DockIconButton(icon: .caretRight, label: "Next \(scope.rawValue)", style: style) { shift(1) }
+            }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(month.formatted(.dateTime.month(.wide)))
                     .dockFont(.metric, weight: .semibold)
@@ -317,7 +319,7 @@ struct WorkActivityView: View, Equatable {
             DockIconButton(
                 icon: .arrowsClockwise,
                 label: refreshState?.isRefreshing == true ? "Refreshing calendar" : "Refresh calendar",
-                isBusy: refreshState?.isRefreshing == true,
+                isBusy: refreshState?.isRefreshing == true, hasBackground: false,
                 style: style
             ) {
                 control.refreshGlobalKanban()

@@ -117,6 +117,24 @@ struct HermesDesktopCardsTests {
                     .dockThemedRoot()
                     .environment(\.colorScheme, .dark)
                     try writeCardSnapshot(comparison, width: width, directory: directory, file: "comparison.png")
+                    let results = (1...2).map { index in
+                        ActiveToolCall(
+                            id: "connection-\(index)", name: "manage_connections", input: "", context: "",
+                            startedAt: .now,
+                            result: """
+                                {"settled_at": 1800000000, "targets": [
+                                  {"name": "example-mcp", "kind": "mcp", "state": "connected"}
+                                ]}
+                                """,
+                            isComplete: true)
+                    }
+                    let receipts = TurnActivityView(activity: results, runningSince: nil, duration: nil)
+                        .dockPadding(DockSpacing.group)
+                        .frame(width: width, alignment: .leading)
+                        .background(DockWindowBackground())
+                        .dockThemedRoot()
+                        .environment(\.colorScheme, .dark)
+                    try writeCardSnapshot(receipts, width: width, directory: directory, file: "stacked-results.png")
                 }
             }
         }

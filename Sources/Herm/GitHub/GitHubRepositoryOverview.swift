@@ -67,15 +67,17 @@ struct GitHubRepositoryOverview: View {
             HStack(spacing: 8) {
                 DockTabBar(options: ["Overview", "Activity"], selection: $tab, title: { $0 })
                 Spacer(minLength: 8)
-                DockIconButton(
-                    icon: .arrowsClockwise, label: "Refresh repository activity and details",
-                    isBusy: tab == "Activity" ? activity.loading : details.loading,
-                    style: palette
-                ) {
-                    if tab == "Activity" { activity.reload() } else { refreshID += 1 }
-                }.disabled(tab == "Activity" ? activity.loading : details.loading)
-                DockIconButton(icon: .x, label: "Close repository details", style: palette, action: close)
-                    .keyboardShortcut(.cancelAction)
+                DockToolGroup {
+                    DockIconButton(
+                        icon: .arrowsClockwise, label: "Refresh repository activity and details",
+                        isBusy: tab == "Activity" ? activity.loading : details.loading,
+                        style: palette
+                    ) {
+                        if tab == "Activity" { activity.reload() } else { refreshID += 1 }
+                    }.disabled(tab == "Activity" ? activity.loading : details.loading)
+                    DockIconButton(icon: .x, label: "Close repository details", style: palette, action: close)
+                        .keyboardShortcut(.cancelAction)
+                }
             }
             .dockPadding(.horizontal, 16).frame(height: 52)
             .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: DockLayout.hairline) }

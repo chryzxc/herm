@@ -143,3 +143,60 @@ enum SessionSidebarSearch {
         }.sorted { ($0.lastUpdatedAt ?? .distantPast) > ($1.lastUpdatedAt ?? .distantPast) }
     }
 }
+
+/// Capture only immutable gateway data on the UI thread. Index project names once per
+/// search, including sessions outside the recents window.
+struct GatewaySessionSearch: Equatable, Sendable {
+    let gatewayID: String
+    let name: String
+    let profileID: String?
+    let botChats: SessionSidebarBotChats
+    let sessions: [HermesSession]
+    let indexed: [HermesSession]
+    let projects: [GatewayProject]
+    let hydrated: [ProfileScopedID: HermesProjectionState<[HermesSession]>]
+
+    func matches(_ rawQuery: String) -> [HermesSession] {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matchesGateway = name.localizedCaseInsensitiveContains(query)
+        var names: [ProfileScopedID: String] = [:]
+        var rows = sessions
+        if !projects.isEmpty {
+            let index = Dictionary(indexed.map { ($0.scopedID, $0) }, uniquingKeysWith: { first, _ in first })
+            let hidden = Set(indexed.lazy.filter { $0.isHidden || !$0.appearsInSessionList }.map(\.scopedID))
+            for project in projects {
+                if Task.isCancelled { return [] }
+                let title = SessionNavSidebarSnapshot.projectDisplayName(project.name)
+                for id in project.summary.sessionIDs {
+                    let key = ProfileScopedID(profileID: project.profileID, resourceID: id)
+                    if names[key] == nil { names[key] = title }
+                    if let row = index[key], !hidden.contains(key) { rows.append(row) }
+                    if project.profileID == "default" {
+                        let legacy = ProfileScopedID(profileID: nil, resourceID: id)
+                        if names[legacy] == nil { names[legacy] = title }
+                        if let row = index[legacy], !hidden.contains(legacy) { rows.append(row) }
+                    }
+                }
+                switch hydrated[project.id] {
+                case .ready(let entries), .stale(let entries, _):
+                    rows += entries.filter { !hidden.contains($0.scopedID) }
+                default: break
+                }
+                for preview in project.summary.previewSessions ?? [] {
+                    let row = preview.projectConversation(profileID: project.profileID)
+                    if !hidden.contains(row.scopedID) { rows.append(index[row.scopedID] ?? row) }
+                }
+            }
+        }
+        var seen = Set<ProfileScopedID>()
+        return rows.filter { session in
+            guard !Task.isCancelled, !session.isHidden, session.appearsInSessionList,
+                profileID == nil || profileID == (session.profileID ?? "default"),
+                botChats.includes(session), seen.insert(session.scopedID).inserted
+            else { return false }
+            return matchesGateway || session.displayTitle.localizedCaseInsensitiveContains(query)
+                || names[session.scopedID]?.localizedCaseInsensitiveContains(query) == true
+                || session.displayPreview?.localizedCaseInsensitiveContains(query) == true
+        }
+    }
+}

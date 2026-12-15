@@ -78,26 +78,13 @@ struct SessionInspectorTab: View {
         HStack(spacing: 0) {
             selectionButton
             if showsTitle, let close = tab.close {
-                Button(action: close) {
-                    DockIcon(.x, size: 12, color: tab.isSelected ? .dockPrimaryText : .dockSecondaryText)
-                        .frame(width: 28, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.dockHover)
-                .accessibilityLabel("Close \(tab.title)")
+                DockTabCloseButton(title: tab.title, compact: false, action: close)
             }
         }
-        .dockFont(.body, weight: .semibold)
-        .foregroundStyle(tab.isSelected ? Color.dockPrimaryText : Color.dockSecondaryText)
-        .dockSelectionBackground(
-            DockThemeShape(cornerRadius: DockLayout.controlRadius - 1), active: tab.isSelected,
-            fill: DockThemePalette(theme: DockThemeRuntime.current).selectedFill, allowsInvert: false
-        )
-        .background(!tab.isSelected && hovered ? Color.dockSurface2 : Color.clear)
-        .clipShape(DockThemeShape(cornerRadius: DockLayout.controlRadius - 1))
+        .dockWorkspaceTab(selected: tab.isSelected, hovered: hovered)
         .overlay {
             if isDropTarget {
-                DockThemeShape(cornerRadius: DockLayout.controlRadius - 1)
+                DockThemeShape(cornerRadius: DockLayout.controlRadius)
                     .stroke(Color.dockAccent, lineWidth: 1)
                     .allowsHitTesting(false)
             }
@@ -148,7 +135,7 @@ struct SessionInspectorTab: View {
                 Text(tab.title).lineLimit(1).frame(maxWidth: 240)
             }
         }
-        .dockFont(.control)
+        .dockFont(.control, weight: tab.isSelected ? .medium : .regular)
         .dockPadding(.leading, 10)
         .dockPadding(.trailing, 6)
         .frame(height: 32)

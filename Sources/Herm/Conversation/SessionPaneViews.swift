@@ -486,24 +486,12 @@ private struct SessionPaneTab: View {
                 .accessibilityLabel(gatewayName.map { "\(title) on \($0)" } ?? title)
                 .accessibilityAddTraits(tab.isSelected ? .isSelected : [])
                 if let close = tab.close {
-                    Button(action: close) {
-                        DockIcon(.x, size: 10, color: tab.isSelected ? .dockPrimaryText : .dockSecondaryText)
-                            .frame(width: 22, height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.dockHover)
-                    .accessibilityLabel("Close \(title)")
+                    DockTabCloseButton(title: title, compact: true, action: close)
                 }
             }
         }
-        .dockFont(.control, weight: .medium)
-        .foregroundStyle(tab.isSelected ? Color.dockPrimaryText : Color.dockSecondaryText)
-        .dockSelectionBackground(
-            DockThemeShape(cornerRadius: DockLayout.controlRadius - 1), active: tab.isSelected,
-            fill: DockThemePalette(theme: DockThemeRuntime.current).selectedFill, allowsInvert: false
-        )
-        .background(!tab.isSelected && hovered ? Color.dockSurface2 : Color.clear)
-        .clipShape(DockThemeShape(cornerRadius: DockLayout.controlRadius - 1))
+        .dockFont(.control, weight: tab.isSelected ? .medium : .regular)
+        .dockWorkspaceTab(selected: tab.isSelected, hovered: hovered)
         .onHover { hovered = $0 }
         .contextMenu {
             if let close = tab.close { Button("Close tab", action: close) }

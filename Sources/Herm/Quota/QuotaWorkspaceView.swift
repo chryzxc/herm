@@ -362,7 +362,7 @@ struct QuotaWorkspaceView: View {
             DockIconButton(
                 icon: .arrowsClockwise,
                 label: isRefreshing ? "Refreshing provider quota" : "Refresh provider quota",
-                isBusy: isRefreshing,
+                isBusy: isRefreshing, hasBackground: false,
                 style: DockThemePalette(theme: DockThemeRuntime.current)
             ) { refreshQuotas() }
 
@@ -435,7 +435,7 @@ struct QuotaWorkspaceView: View {
                     .help("Choose a rotation strategy for each Hermes credential pool.")
             }
         } label: {
-            DockIconButtonLabel(icon: .slidersHorizontal)
+            DockIconButtonLabel(icon: .slidersHorizontal, hasBackground: false)
         }
         .fixedSize()
         .help("Quota options")

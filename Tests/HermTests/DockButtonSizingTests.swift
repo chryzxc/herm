@@ -97,6 +97,41 @@ struct DockButtonSizingTests {
         }
     }
 
+    @Test func floatingToolsHaveStableCompactTargets() {
+        for scale: CGFloat in [1, 1.1, 1.25] {
+            let sizes = [false, true].map { active in
+                fittingSize(
+                    DockFloatingToolbar {
+                        DockIconButton(icon: .cursor, label: "Select", isOn: active) {}
+                        DockToolDivider()
+                        DockIconAction(icon: .hand, label: "Pan", isOn: !active) {}
+                    }, scale: scale)
+            }
+            #expect(sizes.first == sizes.last)
+            let target = DockWorkspaceScale.points(DockControlMetrics.compactHeight, scale: scale)
+            #expect(abs(sizes[0].height - (target + 8)) <= 1)
+            #expect(sizes[0].width >= target * 2)
+        }
+    }
+
+    @Test func tabAndMessageTargetsStayInTheirSlots() {
+        for scale: CGFloat in [1, 1.1] {
+            for compact in [false, true] {
+                let close = DockTabCloseButton(title: "Document", compact: compact) {}
+                let size = fittingSize(close, scale: scale)
+                #expect(size == (compact ? CGSize(width: 22, height: 26) : CGSize(width: 28, height: 32)))
+            }
+            for width: CGFloat in [24, 28] {
+                let action = Button {
+                } label: {
+                    DockIcon(.copy, size: 12)
+                }
+                .buttonStyle(MessageActionButtonStyle(width: width))
+                #expect(fittingSize(action, scale: scale) == CGSize(width: width, height: 28))
+            }
+        }
+    }
+
     @Test func voiceToggleReservesSpaceForBothLabels() {
         let muted = VoiceControlLabel(title: "Unmute mic", icon: .microphoneSlash, alternateTitle: "Mute mic")
         let live = VoiceControlLabel(title: "Mute mic", icon: .microphone, alternateTitle: "Unmute mic")

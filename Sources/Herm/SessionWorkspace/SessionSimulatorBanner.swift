@@ -36,10 +36,7 @@ struct SessionSimulatorBanner: View {
             .dockPadding(.horizontal, 12)
             .dockPadding(.vertical, 8)
             .frame(maxWidth: metrics.readingWidth)
-            .dockFloatingSurface(
-                RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous),
-                tint: .dockSurface2, stroke: .dockBorderLight
-            )
+            .dockHUDPanel()
             .dockPadding(.horizontal, metrics.contentInset)
             .dockPadding(.top, 8)
         }

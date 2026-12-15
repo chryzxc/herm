@@ -171,7 +171,7 @@ struct GatewaySidebarRows: View {
                 .accessibilityAddTraits(.isHeader)
             }
         case .pinned:
-            sessionRows(gateway.sidebarSessions.filter { $0.isPinned && profileScope.includes($0.profileID) })
+            sessionRows(gateway.sidebarPins.filter { profileScope.includes($0.profileID) })
         case .projects:
             if gateway.reachability == .connected { projectRows }
         case .session(let session, let status):

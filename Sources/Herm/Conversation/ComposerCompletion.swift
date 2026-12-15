@@ -225,15 +225,7 @@ struct ComposerCompletionPopover: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous))
-        .dockFloatingSurface(
-            RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous), stroke: .clear
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
-                .stroke(Color.dockBorderLight, lineWidth: DockLayout.hairline)
-        }
-        .shadow(color: .black.opacity(DockThemeStyle.current.material == .glass ? 0 : 0.18), radius: 12, y: 5)
+        .dockHUDPanel()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
             {

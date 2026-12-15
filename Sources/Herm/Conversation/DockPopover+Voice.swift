@@ -235,8 +235,7 @@ extension DockPopover {
         }
         .frame(maxWidth: 720, maxHeight: .infinity)
         .clipShape(shape)
-        .dockFloatingSurface(shape, stroke: Color.dockBorderLight)
-        .shadow(color: .black.opacity(0.22), radius: 28, y: 12)
+        .dockRaisedPanel(shape)
         .dockPadding(.vertical, 56)
         .dockPadding(.trailing, 40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

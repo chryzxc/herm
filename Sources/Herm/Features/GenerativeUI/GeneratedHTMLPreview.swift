@@ -154,11 +154,16 @@ struct GeneratedHTMLPreview: View {
             HStack(spacing: 8) {
                 Text("Interactive view").dockFont(.body, weight: .medium)
                 Spacer()
-                Button("Reload") {
+                DockIconButton(
+                    icon: .arrowsClockwise, label: "Reload interactive view",
+                    help: "Reload restarts the original document and resets its inputs.", hasBackground: false
+                ) {
                     state.error = nil
                     state.revision += 1
-                }.buttonStyle(.dockCompact).help("Reload restarts the original document and resets its inputs.")
-                Button("Close") { GeneratedHTMLCoordinator.shared.close() }.buttonStyle(.dockCompact)
+                }
+                DockIconButton(icon: .x, label: "Close interactive view", hasBackground: false) {
+                    GeneratedHTMLCoordinator.shared.close()
+                }
             }
             if let error = state.error {
                 Text(error).dockFont(.body).foregroundStyle(Color.dockWarning)

@@ -353,8 +353,11 @@ struct EdgeNotchStatusIndicator: View {
             case .offline: .offline
             case .idle: .sleepy
             }
+        let lead = m == .working && (botID == nil || botID == activity.workingBotIDs.first)
         let face = BotNotchFaceMotion(
-            face: AnyView(avatar(for: id, size: size, mood: mood)), size: size, mood: mood, cue: activity.finishedCount
+            face: AnyView(avatar(for: id, size: size, mood: mood)), size: size, mood: mood, cue: activity.finishedCount,
+            leadsWithHermFace: lead
+                && BotAvatarView.showsHermFace(botAvatars?[id]?.imageData, id: botAvatars?[id]?.bot.id ?? id)
         )
         .frame(width: size * 1.4, height: size * 1.4)
         .frame(width: size, height: size)
