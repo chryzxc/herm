@@ -414,7 +414,7 @@ struct ConversationMessageRow: View, Equatable {
                             } else if message.isBotHandoffReply {
                                 // A teammate's answer, quoted: it informs this
                                 // chat but is not the assistant speaking.
-                                assistantBody(segments: segments)
+                                ConversationReplyBody(segments: segments, changes: changes)
                                     .dockPadding(.leading, 12)
                                     .overlay(alignment: .leading) {
                                         Capsule()
@@ -422,7 +422,7 @@ struct ConversationMessageRow: View, Equatable {
                                             .frame(width: 2.5)
                                     }
                             } else {
-                                assistantBody(segments: segments)
+                                ConversationReplyBody(segments: segments, changes: changes)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -503,42 +503,6 @@ struct ConversationMessageRow: View, Equatable {
     private var steeringLabel: String {
         let status = (message.steeringStatus ?? "queued").lowercased()
         return "Steering · \(status)"
-    }
-
-    private static func inlineAttachment(_ path: String) -> Bool {
-        ArtifactService.kind(for: path) == .image
-            || (ArtifactOpener.url(path).map { ChatVideoPreview.supports($0) } ?? false)
-    }
-
-    @ViewBuilder
-    private func assistantBody(segments: [ChatMediaSegment]) -> some View {
-        let delivered = segments.compactMap { segment -> String? in
-            guard case .media(let path) = segment, !Self.inlineAttachment(path) else { return nil }
-            return path
-        }
-        let files = ConversationChangeSummary.merge(files: changes, delivered: delivered)
-        if segments == [.markdown(message.text)] && files.isEmpty {
-            messageMarkdownView(message.text)
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
-                    switch segment {
-                    case .markdown(let text):
-                        messageMarkdownView(text)
-                    case .media(let path) where Self.inlineAttachment(path):
-                        ChatMediaAttachmentCard(path: path)
-                    case .media:
-                        EmptyView()
-                    }
-                }
-                if !files.isEmpty { ConversationChangesCard(files: files) }
-            }
-        }
-    }
-
-    private func messageMarkdownView(_ markdown: String) -> some View {
-        let text = markdown.trimmingCharacters(in: .newlines)
-        return GenerativeUIIntegration.renderReply(text).fixedSize(horizontal: false, vertical: true)
     }
 
     private var userMessageReaction: some View {

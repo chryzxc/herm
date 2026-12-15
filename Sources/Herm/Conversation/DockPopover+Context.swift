@@ -1727,6 +1727,7 @@ extension DockPopover {
         panes: SessionPaneStore? = nil, usesWorkspaceFeatures: Bool = true
     ) -> some View {
         let conversation = conversation ?? model
+        let conversationPanes = panes ?? sessionPanes
         let onToggle: (() -> Void)? = talkPanel ? nil : { toggleInspectorPanel() }
         let sections: [SessionInspector.Section] =
             talkPanel || !usesWorkspaceFeatures
@@ -1748,7 +1749,17 @@ extension DockPopover {
             headerHeight: usesWindowChrome ? DockWindowChrome.titleRowHeight : conversationMetrics.headerHeight,
             usesWindowChrome: usesWindowChrome,
             tabRequest: $sessionInspectorTabRequest,
-            conversationPanes: panes ?? sessionPanes,
+            conversationPanes: conversationPanes,
+            onOpenConversation: { drag in
+                if fullscreenSurface == .bots, selectedGatewayWorkspace == nil, let room = openGroupRoom {
+                    if conversationPanes.open(drag, beside: room, inSplitView: !isNarrowLayout) {
+                        selectSessionMode(.chat)
+                        openGroupRoomID = ""
+                    }
+                } else {
+                    conversationPanes.open(drag)
+                }
+            },
             desktopPluginHost: gateway == nil && conversation.sharesMacWorkspace
                 ? desktopPluginHost(for: conversation, inPane: true) : nil,
             workspaceSections: sections,

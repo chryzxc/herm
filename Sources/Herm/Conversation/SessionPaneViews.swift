@@ -666,6 +666,7 @@ private struct SessionPanelView<Header: View, Conversation: View>: View {
             GroupChatView(
                 store: bots.groupChats, botMode: bots, roomID: roomID, metrics: metrics,
                 quotaControl: control,
+                gatewaySharesMacFiles: router?.workspaceModel?.sharesMacWorkspace == true,
                 toolbar: { _, actions in
                     AnyView(
                         header(
@@ -678,12 +679,6 @@ private struct SessionPanelView<Header: View, Conversation: View>: View {
                 }
             ) {
                 store.closeTab(panel.selectedID ?? "", in: panel.id)
-            } onOpenRoom: { id in
-                // A group edited into a new one opens as a tab beside this room.
-                guard let room = bots.groupChats.rooms.first(where: { $0.id == id }),
-                    let index = store.panels.firstIndex(where: { $0.id == panel.id })
-                else { return }
-                store.open(SessionPaneDrag(room: room).destination, target: .tab(index))
             } onPopOut: {
                 // Detaching closes this tab; the room then lives in its window.
                 if let tab = panel.selected { ConversationWindowStore.shared.open(tab) }

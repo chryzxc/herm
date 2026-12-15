@@ -86,8 +86,7 @@ struct SessionInspectorConversationMenu<MenuLabel: View>: View {
     let sessionBots: [BotSummary]
     let sessionsByBot: [String: [HermesSession]]
     let gatewayID: String?
-    let panes: SessionPaneStore
-    let onOpen: () -> Void
+    let onOpen: (SessionPaneDrag) -> Void
     @ViewBuilder let label: () -> MenuLabel
     @Environment(\.chatContextRouter) private var router
 
@@ -103,8 +102,7 @@ struct SessionInspectorConversationMenu<MenuLabel: View>: View {
                     DockMenu("Group chat", icon: .usersThree) {
                         ForEach(rooms) { room in
                             Button {
-                                panes.open(SessionPaneDrag(room: room))
-                                onOpen()
+                                onOpen(SessionPaneDrag(room: room))
                             } label: {
                                 groupRoomRow(room)
                             }
@@ -132,8 +130,7 @@ struct SessionInspectorConversationMenu<MenuLabel: View>: View {
             ? bots.map { BotChatChoice(bot: $0, avatar: botAvatars[$0.id], gatewayID: gatewayID) } : available
         return BotChatPickerRows(choices: choices) { choice in
             if let item = SessionPaneDrag(bot: choice.bot, gatewayID: choice.gatewayID) {
-                panes.open(item)
-                onOpen()
+                onOpen(item)
             }
         }
     }
@@ -193,8 +190,7 @@ struct SessionInspectorConversationMenu<MenuLabel: View>: View {
     }
 
     private func open(_ session: HermesSession) {
-        panes.open(SessionPaneDrag(session: session, gatewayID: gatewayID))
-        onOpen()
+        onOpen(SessionPaneDrag(session: session, gatewayID: gatewayID))
     }
 }
 

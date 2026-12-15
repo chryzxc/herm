@@ -77,7 +77,8 @@ struct ChatComposerView: View {
                 guard let request, followUp?.request != request else { return }
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled, followUpRequest == request,
-                    let text = await generateFollowUp(request.context), !Task.isCancelled, followUpRequest == request
+                    let text = await generateFollowUp(request.context), !Task.isCancelled, followUpRequest == request,
+                    model.followUpHistory.shouldOffer(text, for: request)
                 else { return }
                 followUp = ComposerFollowUp(request: request, text: text)
             }
@@ -249,7 +250,7 @@ struct ChatComposerView: View {
     private var followUpRequest: ComposerFollowUp.Request? {
         guard canSuggestFollowUp, let context = ComposerFollowUp.context(in: model.displayedTranscriptMessages)
         else { return nil }
-        return .init(owner: model.composerDraftKey, context: context)
+        return .init(owner: .session(model.composerDraftKey), context: context)
     }
 
     private func composerContent(suggestion: ComposerFollowUp?) -> some View {
@@ -422,7 +423,7 @@ struct ChatComposerView: View {
 
                             // Placeholder text shares the editor's single visual gutter.
                             if composer.text.isEmpty {
-                                composerPlaceholder(suggestion: suggestion?.text)
+                                ComposerFollowUpPlaceholder(placeholder: placeholderText, suggestion: suggestion?.text)
                                     .dockPadding(.leading, textContentInset)
                                     .allowsHitTesting(false)
                             }
@@ -1092,24 +1093,6 @@ struct ChatComposerView: View {
         if model.isRestoringSession { return DockSkinPresentation.current.restoringPlaceholder }
         if model.status == .needsClarification { return DockSkinPresentation.current.answerPlaceholder }
         return DockSkinPresentation.current.composerPlaceholder
-    }
-
-    private func composerPlaceholder(suggestion: String?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: DockSpacing.tight) {
-            Text(suggestion ?? placeholderText)
-                .dockFont(.conversation, weight: .regular, design: DockThemeStyle.current.fontDesign)
-                .lineLimit(suggestion == nil ? nil : 1)
-            if suggestion != nil {
-                Text("Tab")
-                    .dockFont(.metadata, weight: .semibold)
-                    .foregroundStyle(Color.dockPrimaryText)
-                    .dockPill(compact: true)
-                    .fixedSize()
-            }
-        }
-        .foregroundStyle(Color.dockSecondaryText)
-        .dockPadding(.trailing, suggestion == nil ? 0 : 16)
-        .accessibilityHidden(suggestion != nil)
     }
 
     private var sessionModelDisplayName: String {

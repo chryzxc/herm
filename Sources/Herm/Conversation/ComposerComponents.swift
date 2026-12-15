@@ -235,3 +235,26 @@ extension EnvironmentValues {
         set { self[ComposerReservesFolderBarKey.self] = newValue }
     }
 }
+
+struct ComposerFollowUpPlaceholder: View {
+    let placeholder: String
+    let suggestion: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: DockSpacing.tight) {
+            Text(suggestion ?? placeholder)
+                .dockFont(.conversation, weight: .regular, design: DockThemeStyle.current.fontDesign)
+                .lineLimit(suggestion == nil ? nil : 1)
+            if suggestion != nil {
+                Text("Tab")
+                    .dockFont(.metadata, weight: .semibold)
+                    .foregroundStyle(Color.dockPrimaryText)
+                    .dockPill(compact: true)
+                    .fixedSize()
+            }
+        }
+        .foregroundStyle(Color.dockSecondaryText)
+        .dockPadding(.trailing, suggestion == nil ? 0 : 16)
+        .accessibilityHidden(suggestion != nil)
+    }
+}

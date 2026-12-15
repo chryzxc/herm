@@ -10,6 +10,86 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct GroupChatTests {
+    @Test(arguments: [false, true])
+    func editsSupportedRoomMembershipInPlace(supported: Bool) async throws {
+        let client = RoomClient()
+        client.supportsMemberEditing = supported
+        let original = [
+            ["member_id": "seat-one", "profile": "writer", "handle": "lead", "display_name": "Writer"],
+            ["member_id": "seat-two", "profile": "planner", "handle": "plan"],
+        ]
+        client.listedRoom = [
+            "room_id": "r", "name": "Team", "revision": 4, "latest_seq": 2, "members": original,
+        ]
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        await store.refreshRooms()
+        let room = try #require(store.rooms.first)
+        let bot = BotSummary(
+            id: "reviewer", name: "Reviewer", title: nil, description: nil, model: nil, isActive: false, chat: nil,
+            avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
+
+        let edited = await store.updateMembers(of: room, selected: ["writer", "planner", "reviewer"], bots: [bot])
+        #expect(client.groupCreateCount == 0)
+        if supported {
+            let params = try #require(client.memberEdit)
+            #expect(params["room_id"] as? String == room.id)
+            #expect(params["expected_revision"] as? Int == 4)
+            #expect((params["event_id"] as? String).flatMap(UUID.init(uuidString:)) != nil)
+            let members = try #require(params["members"] as? [[String: String]])
+            #expect(Array(members.prefix(2)) == original)
+            #expect(members.last?["profile"] == "reviewer")
+            #expect(edited?.revision == 5)
+            #expect(store.rooms.map(\.id) == [room.id])
+            #expect(store.rooms.first?.members.map(\.profile) == ["writer", "planner", "reviewer"])
+        } else {
+            #expect(edited == nil)
+            #expect(client.memberEdit == nil)
+            #expect(store.rooms == [room])
+        }
+    }
+
+    @Test func acceptedAttachmentSendClearsDraftWhileRoomRefreshIsPending() async throws {
+        let client = RoomClient()
+        client.receiptVariant = "exact"
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        await store.refreshRooms()
+        let (pause, release) = AsyncStream<Void>.makeStream()
+        client.statePause = pause
+        defer { release.finish() }
+        let file = GroupRoomAttachment(id: "a", kind: "file", name: "file.txt", mime: "text/plain", size: 5)
+        store.setDraftText("First message", in: "r")
+        store.composerDrafts["r"]?.attachments = [file]
+        let send = try #require(store.submitDraft(in: "r", thread: GroupChatStore.mainThreadID))
+        for _ in 0..<200 where client.sent == nil { try await Task.sleep(for: .milliseconds(5)) }
+
+        #expect(client.sent != nil)
+        #expect(store.pendingRooms.contains("r"))
+        #expect(store.composerDrafts["r"]?.text == "")
+        #expect(store.composerDrafts["r"]?.attachments.isEmpty == true)
+        release.finish()
+        await send.value
+        #expect(!store.pendingRooms.contains("r"))
+    }
+
+    @Test func unconfirmedAttachmentSendKeepsTheDraft() async throws {
+        let client = RoomClient()
+        client.receiptVariant = "thread"
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        await store.refreshRooms()
+        let file = GroupRoomAttachment(id: "a", kind: "file", name: "file.txt", mime: "text/plain", size: 5)
+        store.setDraftText("First message", in: "r")
+        store.composerDrafts["r"]?.attachments = [file]
+        let send = try #require(store.submitDraft(in: "r", thread: GroupChatStore.mainThreadID))
+        await send.value
+
+        #expect(store.composerDrafts["r"]?.text == "First message")
+        #expect(store.composerDrafts["r"]?.attachments == [file])
+        #expect(store.composerDrafts["r"]?.submitting == false)
+    }
+
     @Test(arguments: ["groups.stop", "groups.rename", "groups.approve"])
     func failedRoomActionsKeepTheirErrorAndReleasePendingState(method: String) async throws {
         let client = RoomClient()
@@ -273,7 +353,17 @@ struct GroupChatTests {
         #expect(turns.count == 2)
         #expect(turns[0].tools.map(\.name) == ["terminal"])
         #expect(turns[0].matches("Found a.txt\n"))
+        #expect(turns[0].matchesDelivery("Found a.txt\n"))
         #expect(turns[1].reply == nil)
+    }
+
+    @Test func aPrefixMatchDoesNotAssociateToolDeliveriesWithAnotherRoomReply() {
+        let opening = String(repeating: "The report is ready for review. ", count: 4)
+        let turn = GroupMemberTurn(reply: opening + "The PDF covers the staging environment.")
+        let otherReply = opening + "The PDF covers the production environment."
+
+        #expect(turn.matches(otherReply))
+        #expect(!turn.matchesDelivery(otherReply))
     }
 
     @Test func memberHistoryReusesIdenticalTailAndKeepsTheOpenTurn() throws {
@@ -292,6 +382,36 @@ struct GroupChatTests {
         #expect(merged.turns.first?.reply == "Notes reviewed.")
         #expect(stored.replacingTail(with: GroupMemberHistory(stored: [["id": 4, "role": "user"]])) == nil)
         #expect(!GroupMemberHistory(stored: [["role": "user"]]).canRefreshTail)
+    }
+
+    @Test func replyIndexMatchesTheLatestTurnWithTheSameOpening() {
+        let opening = String(repeating: "The workspace report is ready. ", count: 4)
+        var rows: [[String: Any]] = (0..<160).flatMap { index in
+            [
+                ["role": "user", "content": "Review \(index)"],
+                ["role": "assistant", "content": "Result \(index)"],
+            ]
+        }
+        for version in ["first", "second"] {
+            rows += [
+                ["role": "user", "content": "Review again"],
+                [
+                    "role": "assistant",
+                    "tool_calls": [["id": version, "function": ["name": "read_file", "arguments": "{}"]]],
+                ],
+                ["role": "assistant", "content": opening + version],
+            ]
+        }
+        rows.append(["role": "user", "content": "Pending"])
+        let history = GroupMemberHistory(stored: rows)
+        let indexed = history.turnsByReplyPrefix
+        #expect(indexed.count == 161)
+        for text in (0..<160).map({ " Result \($0)\n" }) + [opening, "Pending", "Unknown"] {
+            #expect(indexed[GroupMemberTurn.replyPrefix(text)]?.last == history.turns.last { $0.matches(text) })
+        }
+        let matches = indexed[GroupMemberTurn.replyPrefix(opening)]
+        #expect(matches?.last?.tools.map(\.id) == ["second"])
+        #expect(matches?.last { $0.matchesDelivery(opening + "first") }?.tools.map(\.id) == ["first"])
     }
 
     @Test func eventsCarryTheirThreadAndSendTargetsIt() async {
@@ -758,6 +878,7 @@ struct GroupChatTests {
         #expect(history != nil)
         store.setViewing("r", false)
         #expect(history == nil)
+        #expect(store.transcriptRows(in: "r", thread: "main").last?.text == "m2")
         #expect(store.events["r"] == nil)
         #expect(store.attachmentImages["r"] == nil)
         #expect(store.attachmentImages["other"]?["img"] != nil)
@@ -767,6 +888,41 @@ struct GroupChatTests {
         #expect(store.events["r"]?.isEmpty == false)
         #expect(store.attachmentImages["r"]?["img"] != nil)
         #expect(client.downloads == 3)
+    }
+
+    @Test func visiblePanesShareOneRoomPollUntilTheLastReaderLeaves() async throws {
+        let client = RoomClient()
+        client.listPages = [0: ["rooms": []]]
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        await store.refreshRooms()
+        let (pause, release) = AsyncStream<Void>.makeStream()
+        client.statePause = pause
+        let before = client.stateRequests
+        let first = Task { await store.watchRoom("r") }
+        let second = Task { await store.watchRoom("r") }
+        defer {
+            first.cancel()
+            second.cancel()
+            release.finish()
+        }
+        for _ in 0..<200 where client.stateRequests == before {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(client.stateRequests == before + 1)
+        first.cancel()
+        await first.value
+        #expect(store.events["r"]?.count == 2)
+
+        client.statePause = nil
+        release.finish()
+        for _ in 0..<400 where client.stateRequests == before + 1 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(client.stateRequests == before + 2)
+        second.cancel()
+        await second.value
+        #expect(store.events["r"] == nil)
     }
 
     @Test func sendFinishingAfterLastReaderLeavesRefreshesStatusWithoutRestoringHistory() async {
@@ -1258,13 +1414,30 @@ struct GroupChatTests {
 
     @Test func roomListCarriesTheNewestMessageAsAPreview() async {
         let client = RoomClient()
+        client.latest = 1
+        client.listedSeq = 1
         let store = GroupChatStore(defaults: freshDefaults())
         store.bind(to: client)
         await store.refreshRooms()
         #expect(store.lastMessages["r"]?.text == "You: m1")
+        #expect(store.events["r"] == nil)
+        #expect(store.transcriptRows(in: "r", thread: "main").first?.text == "m1")
         let calls = client.sinceSeqs.count
         await store.refreshRooms()
         #expect(client.sinceSeqs.count == calls, "unchanged rooms are not re-read")
+        store.bind(to: RoomClient())
+        #expect(store.transcriptRows(in: "r", thread: "main").isEmpty)
+    }
+
+    @Test func roomPreviewsBoundRowsRoomsAndText() {
+        var cache = GroupRoomPreviews()
+        let events = (1...40).map { GroupRoomEvent(id: String($0), seq: $0, kind: .user, text: "row") }
+        for index in 0...8 { cache.remember(events, in: String(index)) }
+        #expect(cache.rows(in: "0", thread: "main").isEmpty)
+        #expect(cache.rows(in: "8", thread: "main").map(\.seq) == Array(17...40))
+        let huge = GroupRoomEvent(id: "large", seq: 41, kind: .user, text: String(repeating: "x", count: 131073))
+        cache.remember([huge], in: "8")
+        #expect(cache.rows(in: "8", thread: "main").isEmpty)
     }
 
     @Test func unchangedRoomPollingDoesNotWakeOtherOpenRooms() async {
@@ -1304,6 +1477,38 @@ struct GroupChatTests {
         #expect(publications == 0)
     }
 
+    @Test func sidebarRowUpdatesOnlyWhenItsReplyingMembersChange() async {
+        let client = RoomClient()
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        await store.refreshRooms()
+        func status(member: String, at: Double) -> [String: Any] {
+            [
+                "room": ["latest_seq": 2],
+                "driver_status": [
+                    "working": true,
+                    "member_activity": [
+                        ["member_id": member, "status": "running", "thread_id": "main", "progress_at": at]
+                    ],
+                ],
+            ]
+        }
+        client.stateOverride = status(member: "a", at: 10)
+        await store.poll("r")
+        var updates = 0
+        let observer = store.sidebarRowChanges("r").sink { updates += 1 }
+        defer { observer.cancel() }
+        let activity = store.memberActivity["r"]
+        client.stateOverride = status(member: "a", at: 20)
+        await store.poll("r")
+        #expect(store.memberActivity["r"] != activity)
+        #expect(updates == 0)
+        client.stateOverride = status(member: "b", at: 30)
+        await store.poll("r")
+        #expect(store.replyingMemberIDs(in: "r") == ["b"])
+        #expect(updates == 1)
+    }
+
     @Test func memberRepliesPostABannerOnlyAfterTheFirstSighting() async {
         let client = RoomClient()
         let store = GroupChatStore(defaults: freshDefaults())
@@ -1328,17 +1533,45 @@ struct GroupChatTests {
         #expect(posted == ["e3"])
     }
 
-    @Test func staysHiddenWithoutARoomDriver() async {
+    @Test func listsExistingRoomsWhileTheAdvertisedDriverIsUnavailable() async {
         let client = RoomClient()
         client.driver = false
         let store = GroupChatStore(defaults: freshDefaults())
         store.bind(to: client)
         await store.refreshRooms()
         #expect(!store.isAvailable)
+        #expect(!store.supportsAttachments)
+        #expect(store.rooms.map(\.id) == ["r"])
         client.driver = true
         await store.refreshRooms()
         #expect(store.isAvailable)
         #expect(store.rooms.map(\.id) == ["r"])
+        store.invalidateConnection()
+        #expect(!store.isAvailable)
+        #expect(store.rooms.map(\.id) == ["r"])
+        await store.refreshRooms()
+        #expect(store.isAvailable)
+    }
+
+    @Test func openRoomRestoresFileAttachmentsWithoutTheSidebarAfterReconnect() async throws {
+        let client = RoomClient()
+        let store = GroupChatStore(defaults: freshDefaults())
+        store.bind(to: client)
+        await store.refreshRooms()
+        try #require(store.supportsAttachments)
+
+        store.invalidateConnection()
+        #expect(!store.supportsAttachments)
+        let viewer = Task { await store.watchRoom("r") }
+        defer { viewer.cancel() }
+        for _ in 0..<200 where !store.supportsAttachments {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        #expect(store.supportsAttachments)
+        #expect(store.isAvailable)
+        viewer.cancel()
+        await viewer.value
     }
 }
 
@@ -1346,6 +1579,10 @@ struct GroupChatTests {
 private final class RoomClient: HermesRPCClientProtocol {
     var onEvent: ((String, [String: Any]) -> Void)?
     var supportsAttachments = true
+    var supportsMemberEditing = false
+    var listedRoom: [String: Any]?
+    private(set) var memberEdit: [String: Any]?
+    private(set) var groupCreateCount = 0
     var failSendAfterPause = false
     var receiptVariant: String?
     var sendPause: AsyncStream<Void>?
@@ -1367,6 +1604,7 @@ private final class RoomClient: HermesRPCClientProtocol {
     var listStarted: AsyncStream<Void>.Continuation?
     var statePause: AsyncStream<Void>?
     var stateStarted: AsyncStream<Void>.Continuation?
+    private(set) var stateRequests = 0
     var stateOverride: [String: Any]?
     var disbandResult: [String: Any] = [:]
     var logOverrides: [Int: [String: Any]] = [:]
@@ -1391,7 +1629,9 @@ private final class RoomClient: HermesRPCClientProtocol {
             sessionListCount += 1
             return [:]
         case "groups.capabilities":
-            let methods = supportsAttachments ? ["groups.send", "groups.attachment.upload"] : ["groups.send"]
+            var methods = ["groups.list", "groups.send"]
+            if supportsAttachments { methods.append("groups.attachment.upload") }
+            if supportsMemberEditing { methods.append("groups.members.update") }
             return ["driver": driver, "methods": methods]
         case "groups.attachment.download":
             downloads += 1
@@ -1415,7 +1655,8 @@ private final class RoomClient: HermesRPCClientProtocol {
             if let listPages {
                 result = listPages[params["offset"] as? Int ?? 0] ?? [:]
             } else {
-                result = ["rooms": [["room_id": "r", "name": "Audit", "members": [], "latest_seq": listedSeq]]]
+                let room = listedRoom ?? ["room_id": "r", "name": "Audit", "members": [], "latest_seq": listedSeq]
+                result = ["rooms": [room]]
             }
             listStarted?.yield(())
             if let listPause {
@@ -1432,6 +1673,12 @@ private final class RoomClient: HermesRPCClientProtocol {
                 for await _ in renamePause { break }
             }
             return [:]
+        case "groups.members.update":
+            memberEdit = params
+            listedRoom?["members"] = params["members"]
+            listedRoom?["revision"] = 5
+            listedRoom?["latest_seq"] = 3
+            return ["room": listedRoom ?? [:]]
         case "groups.retry":
             retryParams = params
             return [:]
@@ -1459,6 +1706,7 @@ private final class RoomClient: HermesRPCClientProtocol {
             }
             return [:]
         case "groups.create":
+            groupCreateCount += 1
             return ["room": params]
         case "groups.peer.invite":
             invited = params
@@ -1490,6 +1738,7 @@ private final class RoomClient: HermesRPCClientProtocol {
                 "cursor": seq, "latest_seq": latest, "has_more": seq < latest,
             ]
         case "groups.state":
+            stateRequests += 1
             if let statePause {
                 stateStarted?.yield(())
                 for await _ in statePause { break }

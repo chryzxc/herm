@@ -353,6 +353,29 @@ final class HermesControlRPC {
             HermesFeatureIDs.ID.groupsCapabilities.rawValue, params: Self.profileParams([:], profileID: profileID))
     }
 
+    func updateGroupMembers(roomID: String, revision: Int, members: [GroupRoom.Member]) async throws -> GroupRoom {
+        let rows = members.map { member in
+            var row = ["member_id": member.memberID, "profile": member.profile, "handle": member.handle]
+            row["display_name"] = member.rosterDisplayName
+            return row
+        }
+        let result = try await client.request(
+            HermesFeatureIDs.ID.groupsMembersUpdate.rawValue,
+            params: [
+                "room_id": roomID, "event_id": UUID().uuidString.lowercased(),
+                "expected_revision": revision, "members": rows,
+            ])
+        guard let room = (result["room"] as? [String: Any]).flatMap(GroupRoom.init),
+            room.id == roomID, let confirmedRevision = room.revision, confirmedRevision > revision,
+            room.members.count == members.count,
+            zip(room.members, members).allSatisfy({ actual, expected in
+                actual.memberID == expected.memberID && actual.profile == expected.profile
+                    && actual.handle == expected.handle && !actual.isRemote
+            })
+        else { throw HermesGateway.GatewayError.malformedResponse }
+        return room
+    }
+
     func groupPeerInvite(_ slot: RemoteMemberRequest, profileID: String, supportsRenewal: Bool) async throws
         -> [String: Any]
     {

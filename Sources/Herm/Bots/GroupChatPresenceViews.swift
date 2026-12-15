@@ -175,8 +175,9 @@ struct GroupReplyStage: View {
                 .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
             if let onStop {
-                DockAsyncButton("Stop") { await onStop() }
+                DockAsyncButton("Stop", showsProgressInPlace: true) { await onStop() }
                     .buttonStyle(.dockSecondary)
+                    .accessibilityLabel("Stop")
                     .transition(.opacity)
             }
         }

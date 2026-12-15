@@ -11,8 +11,6 @@ struct GroupChatSidebarRow: View {
     let date: Date
     let onOpen: () -> Void
     var isConnected = true
-    /// Opens another room, e.g. the new group an edit with changed members creates.
-    var onOpenRoom: (String) -> Void = { _ in }
     /// Opens the room in a split column, or in its own floating window; nil hides the action.
     var onSplit: (() -> Void)?
     var onPopOut: (() -> Void)?
@@ -118,7 +116,7 @@ struct GroupChatSidebarRow: View {
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .dockContextMenu { actions }
         .sheet(isPresented: $isEditing) {
-            EditGroupChatSheet(store: store, botMode: botMode, room: room, onCreated: onOpenRoom)
+            EditGroupChatSheet(store: store, botMode: botMode, room: room)
         }
         .confirmationDialog("Disband \(room.name)?", isPresented: $isConfirmingDisband) {
             Button("Disband", role: .destructive) { Task { await store.disband(room.id) } }
@@ -161,9 +159,7 @@ struct GroupChatSidebarRow: View {
         let extra = room.members.count - shown.count
         // The open room knows who is replying; others fall back to the room's working flag.
         // Activity freezes when the room closes, so it only narrows a room that is still working.
-        let replying = store.memberActivity[room.id]
-            .map { Set($0.filter(\.isReplying).map(\.memberID)) }
-            .flatMap { $0.isEmpty ? nil : $0 }
+        let replying = store.replyingMemberIDs(in: room.id)
         let tile = RoundedRectangle(cornerRadius: 16 * 0.28, style: .continuous)
         return LazyVGrid(columns: Array(repeating: GridItem(.fixed(16), spacing: 2), count: 2), spacing: 2) {
             ForEach(shown, id: \.memberID) { member in
@@ -171,7 +167,7 @@ struct GroupChatSidebarRow: View {
                     if !member.isRemote, let bot = botMode.botsByID[member.profile] {
                         BotAvatarView(
                             bot: bot, imageData: botMode.avatarImages[bot.id], size: 16,
-                            orbits: isWorking && (replying?.contains(member.memberID) ?? true))
+                            orbits: isWorking && (replying.isEmpty || replying.contains(member.memberID)))
                     } else {
                         Text(member.displayName.prefix(1).uppercased())
                             .dockFont(.metadata, weight: .semibold)
@@ -338,82 +334,86 @@ private struct GroupPeerMemberRows: View {
     }
 }
 
-/// Renames a group and changes its members. Hermes fixes a room's members when it is
-/// created, so a changed roster starts a new group; this one and its history stay.
+/// Edits the existing room using the roster revision shown when the sheet opened.
 struct EditGroupChatSheet: View {
     @ObservedObject var store: GroupChatStore
     @ObservedObject var botMode: BotModeModel
-    let room: GroupRoom
-    let onCreated: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var originalRoom: GroupRoom
     @State private var name: String
     @State private var selected: Set<String>
     @State private var isSaving = false
 
-    init(store: GroupChatStore, botMode: BotModeModel, room: GroupRoom, onCreated: @escaping (String) -> Void) {
+    init(store: GroupChatStore, botMode: BotModeModel, room: GroupRoom) {
         self.store = store
         self.botMode = botMode
-        self.room = room
-        self.onCreated = onCreated
+        _originalRoom = State(initialValue: room)
         _name = State(initialValue: room.name)
-        _selected = State(initialValue: Self.localMembers(room))
-    }
-
-    private static func localMembers(_ room: GroupRoom) -> Set<String> {
-        Set(room.members.filter { !$0.isRemote }.map(\.profile))
+        _selected = State(initialValue: Set(room.members.filter { !$0.isRemote }.map(\.profile)))
     }
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var hasRemoteMembers: Bool { room.members.contains(where: \.isRemote) }
-    private var membersChanged: Bool { selected != Self.localMembers(room) }
-    /// Current members stay listed even if hidden from the Bots page.
-    private var bots: [BotSummary] {
-        botMode.inventory.bots.filter { !$0.isHidden || Self.localMembers(room).contains($0.id) }
+    private var localMembers: Set<String> { Set(originalRoom.members.filter { !$0.isRemote }.map(\.profile)) }
+    private var membersChanged: Bool { selected != localMembers }
+    private var rosterRestriction: String? {
+        if originalRoom.members.contains(where: \.isRemote) {
+            return "Members of groups linked to another gateway are read-only."
+        }
+        if !store.supportsMemberEditing || originalRoom.revision == nil {
+            return "This gateway doesn’t support editing group members."
+        }
+        if store.workingRooms.contains(originalRoom.id) {
+            return "Wait for the group to finish working before editing its members."
+        }
+        return nil
     }
+
+    private var bots: [BotSummary] {
+        botMode.inventory.bots.filter {
+            localMembers.contains($0.id) || (!$0.isHidden && (store.seatableProfiles?.contains($0.id) ?? true))
+        }
+    }
+
     private var canSave: Bool {
-        guard !trimmedName.isEmpty, !isSaving else { return false }
-        return membersChanged ? GroupChatStore.memberLimits.contains(selected.count) : trimmedName != room.name
+        guard !trimmedName.isEmpty, !isSaving, !store.pendingRooms.contains(originalRoom.id) else { return false }
+        if membersChanged {
+            return rosterRestriction == nil && GroupChatStore.memberLimits.contains(selected.count)
+        }
+        return trimmedName != originalRoom.name
     }
 
     var body: some View {
-        DockModal(title: "Edit Group", subtitle: room.name, width: 440) {
+        DockModal(title: "Edit Group", subtitle: originalRoom.name, width: 440) {
             VStack(alignment: .leading, spacing: 14) {
                 labeledField("Name") { DockTextField("Group name", text: $name).textFieldStyle(.dockGlass) }
                 GroupMemberPicker(bots: bots, avatarImages: botMode.avatarImages, selected: $selected)
-                    .disabled(hasRemoteMembers)
-                if hasRemoteMembers {
-                    ModalNote(
-                        text: "This group has bots from another gateway. Its members are fixed.",
-                        icon: .info)
-                } else if membersChanged {
-                    ModalNote(
-                        text:
-                            "Hermes can't change an existing group's members. Saving starts a new group with these members; this group and its history stay.",
-                        icon: .info)
-                }
+                    .disabled(rosterRestriction != nil)
+                if let rosterRestriction { ModalNote(text: rosterRestriction, icon: .info) }
             }
+            .disabled(isSaving)
             if let message = store.errorMessage { ModalNote(text: message, icon: .warning, tone: .dockDestructive) }
         } footer: {
             modalActions(
-                primaryTitle: membersChanged ? "Create New Group" : "Save",
-                pendingTitle: "Saving…", isDisabled: !canSave, isPending: isSaving,
+                primaryTitle: "Save", pendingTitle: "Saving…", isDisabled: !canSave, isPending: isSaving,
                 onCancel: { dismiss() }, onPrimary: save)
         }
     }
 
     private func save() {
+        guard canSave else { return }
+        let newName = trimmedName
+        let shouldRename = newName != originalRoom.name
         isSaving = true
         Task {
             defer { isSaving = false }
             if membersChanged {
-                guard
-                    case .complete(let created) = await store.create(
-                        name: trimmedName, bots: bots.filter { selected.contains($0.id) })
-                else { return }
-                onCreated(created)
-            } else {
-                await store.rename(room.id, to: trimmedName)
-                guard store.errorMessage == nil else { return }
+                guard let edited = await store.updateMembers(of: originalRoom, selected: selected, bots: bots) else {
+                    return
+                }
+                originalRoom = edited
+            }
+            if shouldRename {
+                guard await store.rename(originalRoom.id, to: newName) else { return }
             }
             dismiss()
         }
@@ -747,6 +747,11 @@ private struct ShareBotForm: View {
 }
 
 struct GroupChatView: View {
+    private struct PollScope: Equatable {
+        let store: ObjectIdentifier
+        let roomID: String
+    }
+
     @Environment(\.dockHostVisible) private var hostVisible
     @ObservedObject var store: GroupChatStore
     @ObservedObject var botMode: BotModeModel
@@ -755,10 +760,9 @@ struct GroupChatView: View {
     /// The same reading and composer widths as the normal conversation.
     var metrics = ConversationWorkspaceMetrics.resolve(isFullscreen: true)
     var quotaControl: ControlCenterModel?
+    var gatewaySharesMacFiles = false
     let toolbar: (AnyView, AnyView) -> AnyView
     let onDisbanded: () -> Void
-    /// Opens another room, e.g. the new group an edit with changed members creates.
-    var onOpenRoom: (String) -> Void = { _ in }
     /// Opens a member bot's own chat from its hover card.
     var onOpenBot: ((BotSummary) -> Void)? = nil
     /// Detaches the room into its own floating window; nil (inside that window) hides it.
@@ -767,6 +771,8 @@ struct GroupChatView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var voiceOutput = VoiceOutput()
     @State private var speakingEventID: String?
+    @AppStorage(ComposerTypingSettings.followUpSuggestionsKey) private var followUpSuggestionsEnabled = true
+    @State private var followUp: ComposerFollowUp?
     private var draft: String {
         get { store.composerDrafts[roomID]?.text ?? "" }
         nonmutating set { store.setDraftText(newValue, in: roomID) }
@@ -982,19 +988,13 @@ struct GroupChatView: View {
         .onChange(of: store.focusRequests[roomID], initial: true) { honorFocusRequest() }
         .onChange(of: store.events[roomID] == nil) { noteNewRows() }
         .onChange(of: room == nil) { _, gone in if gone, store.isAvailable { onDisbanded() } }
-        .task(id: "\(roomID):\(hostVisible)") {
+        .task(id: hostVisible ? PollScope(store: ObjectIdentifier(store), roomID: roomID) : nil) {
             guard hostVisible else { return }
-            store.setViewing(roomID, true)
-            defer { store.setViewing(roomID, false) }
-            while !Task.isCancelled {
-                await store.poll(roomID, markRead: true)
-                // ponytail: fixed-interval polling; Hermes has no room push events.
-                try? await Task.sleep(for: store.pollDelay(roomID))
-            }
+            await store.watchRoom(roomID)
         }
         .dockSheet(item: $previewImage) { ChatImagePreviewModal(image: $0.image) }
         .sheet(isPresented: $isEditing) {
-            if let room { EditGroupChatSheet(store: store, botMode: botMode, room: room, onCreated: onOpenRoom) }
+            if let room { EditGroupChatSheet(store: store, botMode: botMode, room: room) }
         }
         .confirmationDialog("Disband \(room?.name ?? "this group")?", isPresented: $isConfirmingDisband) {
             Button("Disband", role: .destructive) {
@@ -1068,6 +1068,7 @@ struct GroupChatView: View {
 
     private var headerSubtitle: String {
         guard let room else { return "" }
+        guard store.isAvailable else { return "Group driver unavailable" }
         let thinking = thinkingMembers.map(\.displayName)
         if !thinking.isEmpty {
             return
@@ -1162,11 +1163,12 @@ struct GroupChatView: View {
     }
 
     private var transcript: some View {
-        ScrollViewReader { proxy in
+        let rows = displayRows
+        return ScrollViewReader { proxy in
             ScrollView {
                 // Native tail-following and reading-position adjustments need the measured row heights.
                 VStack(alignment: .leading, spacing: 14) {
-                    if displayRows.isEmpty, store.events[roomID] != nil {
+                    if rows.isEmpty, store.events[roomID] != nil {
                         GroupWelcome(members: room?.members ?? [], bot: botInfo, onMention: insertMention)
                     }
                     if (store.earliestLoadedSeq[roomID] ?? 0) > 0 {
@@ -1178,7 +1180,7 @@ struct GroupChatView: View {
                     }
                     let history = selectedHistory
                     let replying = Set(thinkingMembers.map(\.memberID))
-                    ForEach(displayRows) { event in
+                    ForEach(rows) { event in
                         VStack(alignment: .leading, spacing: 8) {
                             row(event)
                             if let seen = history.receipts[event.id]?.compactMap({
@@ -1231,11 +1233,11 @@ struct GroupChatView: View {
                 DockMotion.animation(reduceMotion: reduceMotion, duration: 0.25),
                 // A room's history loads in bulk; animating it would leave the
                 // scroll short of the bottom while rows are still moving.
-                value: displayRows.count == settledEventCount + 1 ? displayRows.last?.id : nil
+                value: rows.count == settledEventCount + 1 ? rows.last?.id : nil
             )
             .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.4), value: highlightedEventID)
-            .onChange(of: displayRows.count, initial: true) {
-                settledEventCount = displayRows.count
+            .onChange(of: rows.count, initial: true) {
+                settledEventCount = rows.count
                 if scrollPresentation.isAtBottom, scrollTarget == nil { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .onChange(of: [roomID, thread]) {
@@ -1336,11 +1338,13 @@ struct GroupChatView: View {
                 }
                 .frame(maxWidth: metrics.userMessageWidthFraction * metrics.readingWidth, alignment: .trailing)
                 .task(
-                    id: hostVisible
+                    id: hostVisible && store.events[roomID] != nil && !event.attachments.isEmpty
                         ? "\(generation):\(roomID):\(event.id):\(store.outgoingDelivery(for: event.id, in: roomID) != nil)"
                         : nil
                 ) {
-                    guard hostVisible, store.outgoingDelivery(for: event.id, in: roomID) == nil else { return }
+                    guard hostVisible, store.events[roomID] != nil, !event.attachments.isEmpty,
+                        store.outgoingDelivery(for: event.id, in: roomID) == nil
+                    else { return }
                     await store.loadImages(event.attachments, event: event.id, in: roomID, generation: generation)
                 }
             }
@@ -1356,13 +1360,24 @@ struct GroupChatView: View {
                     Text(member?.displayName ?? memberID)
                         .dockFont(.body, weight: .semibold)
                         .foregroundStyle(Color.dockSecondaryText)
-                    let tools = store.tools(for: event, in: roomID)
+                    let turn = store.turn(for: event, in: roomID)
+                    let tools = turn?.tools ?? []
                     if !tools.isEmpty {
                         TurnActivityView(
                             activity: tools, runningSince: nil, duration: selectedHistory.durations[event.id])
                     }
-                    GenerativeUIIntegration.renderReply(event.text)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    let deliveryTools = turn?.matchesDelivery(event.text) == true ? tools : []
+                    ConversationReplyBody(
+                        segments: ChatMediaSegment.prepared(
+                            cacheKey: "room:\(roomID):\(event.seq):\(event.id)", text: event.text,
+                            activity: deliveryTools
+                        ),
+                        changes: ConversationChangeSummary.files(in: deliveryTools),
+                        onImagePreview: { previewImage = ChatImagePreview(image: $0) }
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .environment(\.chatSharesMacFiles, gatewaySharesMacFiles && member?.isRemote == false)
+                    .environment(\.sessionPreviewWorkspace, nil)
                     replyActions(for: event, author: member?.displayName ?? memberID)
                 }
             }
@@ -1603,11 +1618,28 @@ struct GroupChatView: View {
     }
 
     private var canSend: Bool {
-        uploadingCount == 0 && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+        store.isAvailable && uploadingCount == 0
+            && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+    }
+
+    private var followUpRequest: ComposerFollowUp.Request? {
+        guard followUpSuggestionsEnabled, hostVisible, store.isAvailable, draft.isEmpty,
+            replyQuote == nil, attachments.isEmpty, uploadingCount == 0, !isWorking,
+            !store.pendingRooms.contains(roomID), !store.sendingRooms.contains(roomID),
+            store.composerDrafts[roomID]?.submitting != true, store.roomRunStatus[roomID] != true,
+            store.approvals[roomID]?.isEmpty != false,
+            let context = ComposerFollowUp.groupContext(in: events, thread: thread)
+        else { return nil }
+        return .init(
+            owner: .group(
+                store: ObjectIdentifier(store), generation: store.bindingGeneration, room: roomID, thread: thread),
+            context: context)
     }
 
     private var composer: some View {
-        VStack(spacing: 6) {
+        let request = followUpRequest
+        let suggestion = followUp?.request == request ? followUp : nil
+        return VStack(spacing: 6) {
             if let token = mentionToken, !mentionItems.isEmpty {
                 ComposerCompletionPopover(
                     trigger: .mention(token),
@@ -1631,6 +1663,10 @@ struct GroupChatView: View {
                             isFocused: isEditorFocused,
                             onSubmit: send,
                             onCompletionKey: handleMentionKey,
+                            onFollowUpSuggestion: {
+                                guard let suggestion, suggestion.request == followUpRequest else { return nil }
+                                return suggestion.text
+                            },
                             // Dropped or pasted file URLs upload like the picker's.
                             onDropFiles: { urls in
                                 if store.supportsAttachments {
@@ -1659,11 +1695,11 @@ struct GroupChatView: View {
                         .frame(height: draft.isEmpty ? ComposerLayout.minHeight : editorHeight)
                         .frame(maxWidth: .infinity)
                         if draft.isEmpty {
-                            Text("Message the group — @ to mention a member")
-                                .dockFont(.conversation, weight: .regular, design: DockThemeStyle.current.fontDesign)
-                                .foregroundStyle(Color.dockSecondaryText)
-                                .dockPadding(.leading, 16)
-                                .allowsHitTesting(false)
+                            ComposerFollowUpPlaceholder(
+                                placeholder: "Message the group — @ to mention a member", suggestion: suggestion?.text
+                            )
+                            .dockPadding(.leading, 16)
+                            .allowsHitTesting(false)
                         }
                     }
                     .dockPadding(.top, 4)
@@ -1681,6 +1717,16 @@ struct GroupChatView: View {
             ComposerFolderBarSlot()
         }
         .composerColumn(metrics)
+        .task(id: request) {
+            guard let request, followUp?.request != request else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, followUpRequest == request,
+                let text = await OnDeviceAssist.suggestFollowUp(request.context),
+                !Task.isCancelled, followUpRequest == request,
+                store.followUpHistory.shouldOffer(text, for: request)
+            else { return }
+            followUp = .init(request: request, text: text)
+        }
         .fileImporter(
             isPresented: $showingFilePicker,
             allowedContentTypes: attachmentPicker.allowedContentTypes,
@@ -1813,7 +1859,7 @@ struct GroupChatView: View {
     }
 
     private var sendButton: some View {
-        let canStop = isWorking || store.sendingRooms.contains(roomID)
+        let canStop = store.isAvailable && (isWorking || store.sendingRooms.contains(roomID))
         return Button(action: canStop ? { Task { await store.stop(roomID) } } : send) {
             ComposerSubmitLabel(isEnabled: !canStop && canSend, isFullscreen: metrics == .resolve(isFullscreen: true)) {
                 if store.pendingRooms.contains(roomID) && !canStop {
@@ -1839,41 +1885,7 @@ struct GroupChatView: View {
     }
 
     private func send() {
-        let text = draft
-        guard store.composerDrafts[roomID]?.submitting != true, !store.pendingRooms.contains(roomID), canSend else {
-            return
-        }
-        let files = attachments
-        let quote = replyQuote
-        let outgoing = quote?.composing(text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? text
-        let binding = store.bindingGeneration
-        let targetRoom = roomID
-        let targetThread = thread
-        store.composerDrafts[roomID, default: GroupComposerDraft()].submitting = true
-        if files.isEmpty {
-            draft = ""
-            replyQuote = nil
-            Task {
-                guard store.bindingGeneration == binding else { return }
-                await store.send(outgoing, to: targetRoom, thread: targetThread)
-                guard store.bindingGeneration == binding, var current = store.composerDrafts[targetRoom] else { return }
-                current.submitting = false
-                store.composerDrafts[targetRoom] = current
-            }
-        } else {
-            let revision = store.composerDrafts[roomID]?.textRevision
-            Task {
-                guard store.bindingGeneration == binding else { return }
-                let sent = await store.send(outgoing, attachments: files, to: targetRoom, thread: targetThread)
-                guard store.bindingGeneration == binding, var current = store.composerDrafts[targetRoom] else { return }
-                current.submitting = false
-                if sent {
-                    if current.textRevision == revision { current.text = "" }
-                    if current.quote == quote { current.quote = nil }
-                    current.attachments.removeAll { files.contains($0) }
-                }
-                store.composerDrafts[targetRoom] = current
-            }
-        }
+        guard canSend else { return }
+        store.submitDraft(in: roomID, thread: thread)
     }
 }

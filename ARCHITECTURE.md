@@ -35,6 +35,13 @@ Bot DM progress reads yield to scrolling and foreground transcript loads.
 Panes sharing a gateway coalesce identical reads and briefly reuse their results.
 Open group rooms prepare member tool history off the main actor. A verified
 row overlap allows a small tail read, and periodic full reads reconcile older changes.
+Each visible room shares one foreground poll across its panes and windows.
+Group previews reuse sidebar reads and retain up to 24 events per room across
+eight rooms, with 128 KiB of string payload per room. They own no cursors,
+images or member histories. Opening reads 100 log entries at a time.
+The member history projection indexes the latest turn by reply prefix off the
+main actor. Rows use the index for tool activity and require a full reply match
+for attached files and edits. Sidebar avatars observe replying member IDs.
 Split-tab badges reuse the sidebar's indexed session and status records. Each
 tab strip receives only changes to the tabs it displays.
 Rail badges index Bot ownership and prepare large counts off the main actor.
@@ -78,8 +85,13 @@ scrollback pages older than the stored transcript read directly from the Bot arc
 The coordinator requests a refill before its mounted window reaches the oldest loaded rows.
 For large disjoint prepends, the combined array is built off the main actor and
 adopted only if the transcript revision, owner and cursor are still current.
-The first recent-session publication starts a bounded warm-up for two pinned or
-recent chats. The all-profile scan can fill the remaining preview cache. A foreground
+The first recent-session publication starts a bounded warm-up for two chats.
+Working sessions take priority over pins, known main chats and recents.
+Sidebar refreshes can replace a cached tail when activity changes. Background
+turn boundaries coalesce by owner for up to eight cached chats. Repeat reads
+request 120 rows without inline images and reuse matching message IDs. Ongoing turns
+are sampled at most once every five seconds while reported as running.
+A replacement must still match the original cache entry when its read finishes. The all-profile scan can fill the remaining preview cache. A foreground
 open can join the matching first-page read while it is in flight. New speculative
 reads wait for foreground history reads. An exact, complete stored preload with a
 current read boundary can paint before unread review.

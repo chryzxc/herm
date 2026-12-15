@@ -83,6 +83,7 @@ final class DockModel: ObservableObject {
     var navigatorChangedRows: Set<Int>?
 
     let composer = ComposerText()
+    var followUpHistory = ComposerFollowUp.History()
     var composerDrafts: [SessionComposerDraft.Key: SessionComposerDraft] = [:]
     private var forwardDrafts: [ForwardToBotDraft.Key: ForwardToBotDraft] = [:]
 

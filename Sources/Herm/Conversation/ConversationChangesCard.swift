@@ -101,6 +101,14 @@ struct ConversationChangesCard: View {
                     {
                         Text("File not found").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                     }
+                    if !sharesMacFiles, previewWorkspace == nil,
+                        let path = file.delivery, ArtifactOpener.url(path)?.isFileURL == true
+                    {
+                        Text("File unavailable on this Mac")
+                            .dockFont(.metadata)
+                            .foregroundStyle(Color.dockSecondaryText)
+                            .help(path)
+                    }
                     if isOpen {
                         ScrollView(.vertical) {
                             VStack(alignment: .leading, spacing: 0) {

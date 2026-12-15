@@ -776,11 +776,11 @@ extension DockPopover {
                     store: scopedBotMode.groupChats, botMode: scopedBotMode, roomID: room.id,
                     metrics: conversationMetrics,
                     quotaControl: remote?.control ?? controlCenter,
+                    gatewaySharesMacFiles: (remote?.model ?? workspaceModel).sharesMacWorkspace,
                     toolbar: { identity, actions in
                         AnyView(conversationToolbar(identity: identity, groupActions: actions))
                     },
                     onDisbanded: { openGroupRoomID = "" },
-                    onOpenRoom: { openGroupRoomID = $0 },
                     onOpenBot: { openBotsPage(with: $0) },
                     onPopOut: remote == nil
                         ? {

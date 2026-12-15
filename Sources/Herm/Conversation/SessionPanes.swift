@@ -235,6 +235,11 @@ final class SessionPaneStore: ObservableObject {
     /// Sessions on screen in any column or detached window; the sidebar highlights all of them.
     var shownSessionIDs: Set<String> { Set(panels.compactMap(\.selectedID)).union(detachedSessionIDs) }
 
+    /// Single-row lookups avoid allocating the whole selection set while scrolling.
+    func isShowingSession(_ id: String) -> Bool {
+        detachedSessionIDs.contains(id) || panels.contains { $0.selectedID == id }
+    }
+
     /// Share of the last column, at its trailing edge, that opens a new column; 0 when full.
     nonisolated static func newColumnZone(columnCount: Int) -> CGFloat {
         let count = max(columnCount, 1)
@@ -323,6 +328,31 @@ final class SessionPaneStore: ObservableObject {
         ) {
             open(drag.destination, target: .newPanel(activeIndex + 1))
         }
+    }
+
+    /// Seat a standalone room in the layout before opening a conversation beside it.
+    func open(_ drag: SessionPaneDrag, beside room: GroupRoom, inSplitView: Bool = true) -> Bool {
+        let roomDestination = SessionPaneDrag(room: room).destination
+        let destination = drag.destination
+        guard runtime != nil, owner(of: destination) != nil,
+            let roomID = roomDestination.paneID, roomID != destination.paneID,
+            !ConversationWindowStore.shared.focus(destination)
+        else { return false }
+
+        open(roomDestination, target: .tab(activeIndex))
+        guard let index = panels.firstIndex(where: { $0.selectedID == roomID }) else { return false }
+        activate(roomID, at: index)
+        if !inSplitView || panels.count == Self.maxColumns {
+            open(destination, target: .tab(activeIndex))
+            if !inSplitView, let id = destination.paneID,
+                let index = panels.firstIndex(where: { $0.selectedID == id })
+            {
+                activate(id, at: index)
+            }
+        } else {
+            open(drag)
+        }
+        return true
     }
 
     func open(_ destination: QuickDestination, target: SessionPaneTarget) {

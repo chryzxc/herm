@@ -11,9 +11,18 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
         let memberID: String
         let profile: String
         let handle: String
-        let displayName: String
+        let rosterDisplayName: String?
+        var displayName: String { rosterDisplayName ?? handle }
         /// A RoomLink member running on another machine's gateway.
-        var isRemote = false
+        let isRemote: Bool
+
+        init(memberID: String, profile: String, handle: String, displayName: String?, isRemote: Bool = false) {
+            self.memberID = memberID
+            self.profile = profile
+            self.handle = handle
+            rosterDisplayName = displayName.flatMap { $0.isEmpty ? nil : $0 }
+            self.isRemote = isRemote
+        }
     }
 
     let id: String
@@ -21,6 +30,7 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
     let members: [Member]
     let updatedAt: Date
     var latestSeq = 0
+    var revision: Int? = nil
 
     init(id: String, name: String, members: [Member], updatedAt: Date) {
         self.id = id
@@ -36,14 +46,14 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
         members = (raw["members"] as? [[String: Any]] ?? []).compactMap { row in
             guard let profile = row["profile"] as? String else { return nil }
             let handle = (row["handle"] as? String) ?? profile
-            let display = (row["display_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? handle
             let isRemote = (row["target"] as? [String: Any])?["kind"] as? String == "peer"
             return Member(
                 memberID: (row["member_id"] as? String) ?? profile, profile: profile, handle: handle,
-                displayName: display, isRemote: isRemote)
+                displayName: row["display_name"] as? String, isRemote: isRemote)
         }
         updatedAt = Date(timeIntervalSince1970: (raw["updated_at"] as? Double) ?? 0)
         latestSeq = raw["latest_seq"] as? Int ?? 0
+        revision = raw["revision"] as? Int
     }
 
     func member(_ id: String?) -> Member? { members.first { $0.memberID == id } }
@@ -306,8 +316,17 @@ struct GroupMemberTurn: Equatable, Sendable {
     /// The room may carry a trimmed copy of the reply, so match on the opening.
     func matches(_ roomText: String) -> Bool {
         guard let reply else { return false }
-        let key = { (s: String) in String(s.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80)) }
-        return key(reply) == key(roomText)
+        return Self.replyPrefix(reply) == Self.replyPrefix(roomText)
+    }
+
+    static func replyPrefix(_ text: String) -> String {
+        String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+    }
+
+    /// A prefix can place activity near a trimmed reply, but files and edits need the whole reply to match.
+    func matchesDelivery(_ roomText: String) -> Bool {
+        reply?.trimmingCharacters(in: .whitespacesAndNewlines)
+            == roomText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -371,6 +390,14 @@ struct GroupMemberHistory: Equatable, Sendable {
             }
         }
         return turns
+    }
+
+    var turnsByReplyPrefix: [String: [GroupMemberTurn]] {
+        var indexed: [String: [GroupMemberTurn]] = [:]
+        for turn in turns {
+            if let reply = turn.reply { indexed[GroupMemberTurn.replyPrefix(reply), default: []].append(turn) }
+        }
+        return indexed
     }
 }
 
@@ -454,6 +481,7 @@ final class GroupChatStore: ObservableObject {
     @Published private(set) var rooms: [GroupRoom] = []
     @Published private(set) var events: [String: [GroupRoomEvent]] = [:]
     @Published private(set) var pendingRooms: Set<String> = []
+    var followUpHistory = ComposerFollowUp.History()
     @Published var composerDrafts: [String: GroupComposerDraft] = [:]
     @Published private(set) var sendingRooms: Set<String> = []
     @Published private(set) var workingRooms: Set<String> = []
@@ -479,11 +507,17 @@ final class GroupChatStore: ObservableObject {
     private var canonicalMessageIDs: [String: String] = [:]
     private var canonicalMessageSeqs: [String: Int] = [:]
 
+    private var roomPreviews = GroupRoomPreviews()
+
     func transcriptRows(in roomID: String, thread: String) -> [GroupRoomEvent] {
-        (transcript(in: roomID).selection(thread).rows
-            + (outgoingMessages[roomID] ?? [])
-            .filter { ($0.event.threadID ?? Self.mainThreadID) == thread }.map(\.event))
-            .sorted { $0.seq < $1.seq }
+        let rows =
+            cursors[roomID] == nil && transcripts[roomID] == nil
+            ? roomPreviews.rows(in: roomID, thread: thread)
+            : transcript(in: roomID).selection(thread).rows
+        let outgoing = (outgoingMessages[roomID] ?? [])
+            .filter { ($0.event.threadID ?? Self.mainThreadID) == thread }.map(\.event)
+        guard !outgoing.isEmpty else { return rows }
+        return (rows + outgoing).sorted { $0.seq < $1.seq }
     }
 
     func outgoingDelivery(for eventID: String, in roomID: String) -> GroupOutgoingDelivery? {
@@ -569,6 +603,39 @@ final class GroupChatStore: ObservableObject {
         draft.textRevision = UUID()
         composerDrafts[roomID] = draft
     }
+
+    @discardableResult
+    func submitDraft(in roomID: String, thread: String) -> Task<Void, Never>? {
+        guard var draft = composerDrafts[roomID], !draft.submitting, draft.uploadingCount == 0,
+            !pendingRooms.contains(roomID)
+        else { return nil }
+        let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let files = draft.attachments
+        guard !trimmed.isEmpty || !files.isEmpty else { return nil }
+        let quote = draft.quote
+        let text = quote?.composing(trimmed) ?? draft.text
+        let revision = draft.textRevision
+        let generation = bindingGeneration
+        draft.submitting = true
+        if files.isEmpty {
+            draft.text = ""
+            draft.quote = nil
+        }
+        composerDrafts[roomID] = draft
+        return Task {
+            guard generation == bindingGeneration else { return }
+            await send(text, attachments: files, to: roomID, thread: thread) {
+                guard !files.isEmpty, var current = self.composerDrafts[roomID] else { return }
+                if current.textRevision == revision { current.text = "" }
+                if current.quote == quote { current.quote = nil }
+                current.attachments.removeAll { files.contains($0) }
+                self.composerDrafts[roomID] = current
+            }
+            guard generation == bindingGeneration, var current = composerDrafts[roomID] else { return }
+            current.submitting = false
+            composerDrafts[roomID] = current
+        }
+    }
     @Published private(set) var driverInfo: [String: GroupRoomDriverInfo] = [:]
     /// The gateway advertises `groups.continue`.
     @Published private(set) var supportsContinue = false
@@ -576,12 +643,13 @@ final class GroupChatStore: ObservableObject {
     @Published private(set) var focusRequests: [String: String] = [:]
     /// Room views on screen, counted; replies there don't notify while Herm is active.
     private var viewers: [String: Int] = [:]
+    private var viewerPolls: [String: Task<Void, Never>] = [:]
     /// Highest seq per room already shown or announced, so a reply notifies once.
     private var announcedSeq: [String: Int] = [:]
     /// Posts a reply banner; replaced in tests.
     var replyNotifier: (GroupRoom, GroupRoomEvent) -> Void = { GroupReplyNotifier.post(room: $0, event: $1) }
     /// room → member → turns read from the member's hidden session.
-    @Published private(set) var memberTurns: [String: [String: [GroupMemberTurn]]] = [:]
+    @Published private var memberTurns: [String: [String: [String: [GroupMemberTurn]]]] = [:]
     /// First seq loaded per room; above zero means older history is unloaded.
     @Published private(set) var earliestLoadedSeq: [String: Int] = [:]
     /// Last log seq seen within the current, not yet verified binding.
@@ -599,6 +667,8 @@ final class GroupChatStore: ObservableObject {
     @Published private(set) var canHostRoomLink = false
     /// The gateway advertises `groups.attachment.upload`.
     @Published private(set) var supportsAttachments = false
+    @Published private(set) var supportsMemberEditing = false
+    private(set) var seatableProfiles: Set<String>?
     /// Image previews are owned by the room's visible readers.
     @Published private(set) var attachmentImages: [String: [String: NSImage]] = [:]
     @Published private(set) var localAttachmentURLs: [String: URL] = [:]
@@ -611,7 +681,7 @@ final class GroupChatStore: ObservableObject {
     }
 
     /// Opening a room loads this many log rows; older ones load on demand.
-    static let historyWindow = 400
+    static let historyWindow = 100
     private var cursors: [String: Int] = [:]
     private var memberSessionIDs: [String: String] = [:]
     private struct MemberHistoryRead {
@@ -622,6 +692,7 @@ final class GroupChatStore: ObservableObject {
     private var client: HermesRPCClientProtocol?
     private(set) var bindingGeneration = 0
     private var roomRefreshGeneration = 0
+    private var roomCapabilityProbe: Task<Bool, Never>?
     private var pollGenerations: [String: Int] = [:]
     private var stoppingRooms: Set<String> = []
 
@@ -636,7 +707,9 @@ final class GroupChatStore: ObservableObject {
             Self.sidebarChanges($rooms),
             Self.sidebarChanges($lastMessages),
             Self.sidebarChanges($isAvailable),
-        ]).eraseToAnyPublisher()
+        ])
+        .receive(on: RunLoop.main)
+        .eraseToAnyPublisher()
     }
 
     func sidebarRowChanges(_ roomID: String) -> AnyPublisher<Void, Never> {
@@ -648,8 +721,16 @@ final class GroupChatStore: ObservableObject {
             Self.sidebarChanges($pendingRooms.map { $0.contains(roomID) }),
             Self.sidebarChanges($seenSeq.map { $0[roomID] }),
             Self.sidebarChanges($approvals.map { $0[roomID]?.isEmpty != false }),
-            Self.sidebarChanges($memberActivity.map { $0[roomID] }),
+            Self.sidebarChanges($memberActivity.map { Self.replyingMemberIDs($0[roomID]) }),
         ]).eraseToAnyPublisher()
+    }
+
+    func replyingMemberIDs(in roomID: String) -> Set<String> {
+        Self.replyingMemberIDs(memberActivity[roomID])
+    }
+
+    private static func replyingMemberIDs(_ activity: [GroupMemberActivity]?) -> Set<String> {
+        Set((activity ?? []).lazy.filter(\.isReplying).map(\.memberID))
     }
 
     private static func sidebarChanges<Value: Equatable>(_ publisher: some Publisher<Value, Never>)
@@ -666,6 +747,8 @@ final class GroupChatStore: ObservableObject {
 
     func bind(to client: HermesRPCClientProtocol) {
         bindingGeneration += 1
+        roomCapabilityProbe?.cancel()
+        roomCapabilityProbe = nil
         self.client = client
         seenSeq = [:]
         isAvailable = false
@@ -676,7 +759,9 @@ final class GroupChatStore: ObservableObject {
         rooms = []
         events = [:]
         transcripts.removeAll()
+        roomPreviews = GroupRoomPreviews()
         composerDrafts = [:]
+        followUpHistory = .init()
         attachmentImages = [:]
         localAttachmentURLs = [:]
         requestedAttachments = [:]
@@ -717,11 +802,45 @@ final class GroupChatStore: ObservableObject {
         isRoomLinkEnabled = false
         canHostRoomLink = false
         supportsAttachments = false
-        Task { await refreshRooms() }
+        supportsMemberEditing = false
+        seatableProfiles = nil
+        let generation = bindingGeneration
+        let refresh = roomRefreshGeneration
+        Task { [weak self] in
+            guard let self, generation == bindingGeneration, refresh == roomRefreshGeneration else { return }
+            await refreshRooms()
+        }
     }
 
-    /// `groups.capabilities` is the feature gate: a gateway without a room
-    /// driver cannot run member turns, so the surface stays hidden.
+    /// The sidebar and open rooms share one probe. Room controls can recover even while the sidebar is hidden.
+    private func refreshRoomCapabilities() async -> Bool {
+        if isAvailable { return true }
+        guard let client, !Task.isCancelled else { return false }
+        if let roomCapabilityProbe { return await roomCapabilityProbe.value }
+
+        let probe = Task { [weak self] in
+            let capabilities = try? await HermesControlRPC(client: client).groupCapabilities()
+            guard let self, !Task.isCancelled else { return false }
+            roomCapabilityProbe = nil
+            guard let capabilities else { return false }
+
+            let driverReady = capabilities["driver"] as? Bool == true
+            let methods = capabilities["methods"] as? [String] ?? []
+            installID = capabilities["authority_gateway_id"] as? String
+            isRoomLinkEnabled = (capabilities["room_link"] as? [String: Any])?["enabled"] as? Bool == true
+            canHostRoomLink = driverReady && GroupPeerHosting.canHost(capabilities)
+            supportsAttachments = driverReady && methods.contains(HermesFeatureIDs.ID.groupsAttachmentUpload.rawValue)
+            seatableProfiles = (capabilities["seatable_profiles"] as? [String]).map { Set($0) }
+            supportsMemberEditing = driverReady && methods.contains(HermesFeatureIDs.ID.groupsMembersUpdate.rawValue)
+            supportsContinue = driverReady && methods.contains(HermesFeatureIDs.ID.groupsContinue.rawValue)
+            isAvailable = driverReady
+            return driverReady || methods.contains(HermesFeatureIDs.ID.groupsList.rawValue)
+        }
+        roomCapabilityProbe = probe
+        return await probe.value
+    }
+
+    /// A driver can be unavailable while Hermes can still list its existing rooms.
     @discardableResult
     func refreshRooms() async -> Bool {
         guard let client else { return false }
@@ -729,18 +848,9 @@ final class GroupChatStore: ObservableObject {
         roomRefreshGeneration += 1
         let refresh = roomRefreshGeneration
         let foregroundAtStart = roomStateRevision
-        if !isAvailable {
-            guard let caps = try? await HermesControlRPC(client: client).groupCapabilities(),
-                caps["driver"] as? Bool == true, generation == bindingGeneration, refresh == roomRefreshGeneration
-            else { return false }
-            isAvailable = true
-            installID = caps["authority_gateway_id"] as? String
-            isRoomLinkEnabled = (caps["room_link"] as? [String: Any])?["enabled"] as? Bool == true
-            let methods = caps["methods"] as? [String] ?? []
-            canHostRoomLink = GroupPeerHosting.canHost(caps)
-            supportsAttachments = methods.contains(HermesFeatureIDs.ID.groupsAttachmentUpload.rawValue)
-            supportsContinue = methods.contains(HermesFeatureIDs.ID.groupsContinue.rawValue)
-        }
+        guard await refreshRoomCapabilities(),
+            generation == bindingGeneration, refresh == roomRefreshGeneration, !Task.isCancelled
+        else { return false }
         func invalidInventory() -> Bool {
             if generation == bindingGeneration, refresh == roomRefreshGeneration {
                 for roomID in Set(roomRunStatus.keys).union(unreadReplyCounts.keys)
@@ -784,6 +894,7 @@ final class GroupChatStore: ObservableObject {
                 unreadCountRevision[room.id] = nil
             }
         }
+        roomPreviews.retain(ids)
         if listed != rooms { rooms = listed }
         for room in listed where room.latestSeq != previewSeq[room.id] {
             guard foregroundAtStart[room.id] == roomStateRevision[room.id] else { continue }
@@ -805,6 +916,11 @@ final class GroupChatStore: ObservableObject {
             }
             previewSeq[room.id] = room.latestSeq
             let recent = (page["events"] as? [[String: Any]] ?? []).compactMap(GroupRoomEvent.init)
+            if viewers[room.id] == nil, page["has_more"] as? Bool == false,
+                page["cursor"] as? Int == room.latestSeq
+            {
+                roomPreviews.remember(recent, in: room.id, fromSidebar: true)
+            }
             updateLastMessage(room.id, from: recent)
             reconcile(recent, in: room.id, retire: viewers[room.id] == nil)
             // Rooms on screen announce from their own poll.
@@ -929,6 +1045,13 @@ final class GroupChatStore: ObservableObject {
 
     func invalidateConnection() {
         roomRefreshGeneration += 1
+        roomCapabilityProbe?.cancel()
+        roomCapabilityProbe = nil
+        isAvailable = false
+        supportsAttachments = false
+        supportsMemberEditing = false
+        supportsContinue = false
+        canHostRoomLink = false
         for roomID in Array(pollGenerations.keys) { pollGenerations[roomID, default: 0] += 1 }
         roomRunStatus = [:]
         completedRooms = []
@@ -1087,7 +1210,8 @@ final class GroupChatStore: ObservableObject {
 
     @discardableResult
     func send(
-        _ text: String, attachments: [GroupRoomAttachment] = [], to roomID: String, thread: String = mainThreadID
+        _ text: String, attachments: [GroupRoomAttachment] = [], to roomID: String, thread: String = mainThreadID,
+        onAccepted: () -> Void = {}
     ) async -> Bool {
         guard pendingRooms.insert(roomID).inserted else { return false }
         let generation = bindingGeneration
@@ -1129,16 +1253,18 @@ final class GroupChatStore: ObservableObject {
                 HermesFeatureIDs.ID.groupsSend.rawValue,
                 params: ["room_id": roomID, "event_id": id, "payload": payload])
             guard generation == bindingGeneration else { return false }
-            if let index = outgoingMessages[roomID]?.firstIndex(where: { $0.event.id == id }),
-                outgoing.accepts(result)
-            {
+            let confirmed = outgoing.accepts(result) || confirmedInFlight.contains(id)
+            if confirmed, let index = outgoingMessages[roomID]?.firstIndex(where: { $0.event.id == id }) {
                 outgoingMessages[roomID]?[index].delivery = .confirmed
                 publishPreview(roomID)
             }
             workingRooms.insert(roomID)
             lastBusyAt[roomID] = .now
             errorMessage = nil
+            if confirmed { onAccepted() }
             await refreshAfterAction(roomID)
+            guard generation == bindingGeneration else { return false }
+            if !confirmed, confirmedInFlight.contains(id) { onAccepted() }
             return true
         } catch {
             guard generation == bindingGeneration else { return false }
@@ -1149,7 +1275,10 @@ final class GroupChatStore: ObservableObject {
                 outgoingMessages[roomID]?[index].delivery = .failed
                 publishPreview(roomID)
             }
-            if confirmed { return true }
+            if confirmed {
+                onAccepted()
+                return true
+            }
             errorMessage = "Couldn't send: \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
             return false
         }
@@ -1176,7 +1305,7 @@ final class GroupChatStore: ObservableObject {
     /// Hermes has no room push events. Open rooms replay the log while actions
     /// that finish in a closed room only refresh its sidebar preview and status.
     func poll(_ roomID: String, markRead: Bool = false, retainsHistory: Bool = true) async {
-        guard let client else { return }
+        guard !Task.isCancelled, let client else { return }
         let generation = bindingGeneration
         let pollGeneration = (pollGenerations[roomID] ?? 0) + 1
         pollGenerations[roomID] = pollGeneration
@@ -1233,7 +1362,10 @@ final class GroupChatStore: ObservableObject {
                 roomID, events: appended, signals: appendedSignals,
                 isCurrent: { self.bindingGeneration == generation && self.pollGenerations[roomID] == pollGeneration },
                 commitCursor: {
-                    if initialLoad { self.earliestLoadedSeq[roomID] = start }
+                    if initialLoad {
+                        self.roomPreviews.remove(roomID)
+                        self.earliestLoadedSeq[roomID] = start
+                    }
                     self.cursors[roomID] = cursor
                 })
             guard committed, generation == bindingGeneration, pollGenerations[roomID] == pollGeneration else { return }
@@ -1334,8 +1466,8 @@ final class GroupChatStore: ObservableObject {
         func isCurrent() -> Bool {
             !Task.isCancelled && generation == bindingGeneration && pollGenerations[roomID] == pollGeneration
         }
-        func prepare(limit: Int, merging: GroupMemberHistory?) async throws -> (GroupMemberHistory, [GroupMemberTurn]?)?
-        {
+        typealias PreparedHistory = (history: GroupMemberHistory, turns: [String: [GroupMemberTurn]]?)
+        func prepare(limit: Int, merging: GroupMemberHistory?) async throws -> PreparedHistory? {
             guard isCurrent() else { throw CancellationError() }
             let page = try await rpc.sessionMessages(
                 sessionID: sessionID, profileID: member.profile, latest: true, limit: limit, inlineImages: false)
@@ -1348,11 +1480,11 @@ final class GroupChatStore: ObservableObject {
                 let read = GroupMemberHistory(stored: raw.value)
                 let history = merging?.replacingTail(with: read) ?? (merging == nil ? read : nil)
                 guard let history else { return nil }
-                return (history, history == previous ? nil : history.turns)
+                return (history, history == previous ? nil : history.turnsByReplyPrefix)
             }.value
         }
         do {
-            var next: (GroupMemberHistory, [GroupMemberTurn]?)?
+            var next: PreparedHistory?
             var fullReadAt = previousRead?.fullReadAt ?? .now
             if let previous, previous.canRefreshTail, fullReadAt.duration(to: .now) < .seconds(60) {
                 next = try await prepare(limit: GroupMemberHistory.tailLimit, merging: previous)
@@ -1372,10 +1504,34 @@ final class GroupChatStore: ObservableObject {
         }
     }
 
-    /// Tool activity behind a member's posted reply, if its session recorded any.
-    func tools(for event: GroupRoomEvent, in roomID: String) -> [ActiveToolCall] {
-        guard case .member(let memberID) = event.kind else { return [] }
-        return memberTurns[roomID]?[memberID]?.last { $0.matches(event.text) }?.tools ?? []
+    /// The stored turn behind a member's posted reply, if its session recorded one.
+    func turn(for event: GroupRoomEvent, in roomID: String) -> GroupMemberTurn? {
+        guard case .member(let memberID) = event.kind, let turns = memberTurns[roomID]?[memberID] else { return nil }
+        guard let matches = turns[GroupMemberTurn.replyPrefix(event.text)] else { return nil }
+        return matches.last { $0.matchesDelivery(event.text) } ?? matches.last
+    }
+
+    /// The main pane, split panes and pop-outs share one polling lifetime per visible room.
+    func watchRoom(_ roomID: String) async {
+        guard !Task.isCancelled else { return }
+        setViewing(roomID, true)
+        let (lifetime, continuation) = AsyncStream<Void>.makeStream()
+        defer {
+            continuation.finish()
+            setViewing(roomID, false)
+        }
+        if viewerPolls[roomID] == nil {
+            viewerPolls[roomID] = Task { [weak self] in
+                while !Task.isCancelled {
+                    _ = await self?.refreshRoomCapabilities()
+                    guard !Task.isCancelled else { return }
+                    await self?.poll(roomID, markRead: true)
+                    guard let delay = self?.pollDelay(roomID) else { return }
+                    try? await Task.sleep(for: delay)
+                }
+            }
+        }
+        for await _ in lifetime {}
     }
 
     /// A room view came on screen or left it.
@@ -1387,12 +1543,14 @@ final class GroupChatStore: ObservableObject {
             viewers[roomID] = count - 1
         } else if count == 1 {
             viewers[roomID] = nil
+            if let log = events[roomID] { roomPreviews.remember(log, in: roomID) }
             releaseRoomPresentation(roomID)
         }
     }
 
     private func releaseRoomPresentation(_ roomID: String) {
         // Invalidate polls that were still preparing this room's history or activity.
+        viewerPolls.removeValue(forKey: roomID)?.cancel()
         pollGenerations[roomID, default: 0] += 1
         if events[roomID] != nil { events[roomID] = nil }
         if signals[roomID] != nil { signals[roomID] = nil }
@@ -1574,24 +1732,72 @@ final class GroupChatStore: ObservableObject {
         await refreshAfterAction(roomID)
     }
 
-    func rename(_ roomID: String, to name: String) async {
-        guard let client, pendingRooms.insert(roomID).inserted else { return }
+    func updateMembers(
+        of room: GroupRoom, selected: Set<String>, bots: [BotSummary]
+    ) async -> GroupRoom? {
+        guard let client, supportsMemberEditing, let revision = room.revision,
+            !room.members.contains(where: \.isRemote), Self.memberLimits.contains(selected.count),
+            !workingRooms.contains(room.id), !pendingRooms.contains(room.id)
+        else {
+            errorMessage = "Group members can only be changed when the room is idle and its gateway supports editing."
+            return nil
+        }
+        let retained = room.members.filter { selected.contains($0.profile) }
+        let existing = Set(retained.map(\.profile))
+        let added = bots.filter {
+            selected.contains($0.id) && !existing.contains($0.id) && (seatableProfiles?.contains($0.id) ?? true)
+        }.map {
+            GroupRoom.Member(memberID: $0.id, profile: $0.id, handle: Self.handle(for: $0.id), displayName: $0.name)
+        }
+        let members = retained + added
+        guard members.count == selected.count else {
+            errorMessage = "One or more selected bots are unavailable on this gateway."
+            return nil
+        }
+
+        let generation = bindingGeneration
+        pendingRooms.insert(room.id)
+        defer { if generation == bindingGeneration { pendingRooms.remove(room.id) } }
+        do {
+            let edited = try await HermesControlRPC(client: client).updateGroupMembers(
+                roomID: room.id, revision: revision, members: members)
+            guard generation == bindingGeneration else { return nil }
+            // A room list read begun before the write may still contain the old roster.
+            roomRefreshGeneration += 1
+            if let index = rooms.firstIndex(where: { $0.id == room.id }), rooms[index].latestSeq <= edited.latestSeq {
+                rooms[index] = edited
+            }
+            errorMessage = nil
+            return edited
+        } catch {
+            guard generation == bindingGeneration else { return nil }
+            errorMessage =
+                "Could not edit group members: \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
+            return nil
+        }
+    }
+
+    @discardableResult
+    func rename(_ roomID: String, to name: String) async -> Bool {
+        guard let client, pendingRooms.insert(roomID).inserted else { return false }
         let generation = bindingGeneration
         defer { if generation == bindingGeneration { pendingRooms.remove(roomID) } }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return false }
         do {
             _ = try await client.request(
                 HermesFeatureIDs.ID.groupsRename.rawValue,
                 params: ["room_id": roomID, "event_id": UUID().uuidString.lowercased(), "name": trimmed])
-            guard generation == bindingGeneration else { return }
+            guard generation == bindingGeneration else { return false }
             errorMessage = nil
         } catch {
-            guard generation == bindingGeneration else { return }
+            guard generation == bindingGeneration else { return false }
             errorMessage =
                 "Could not rename the group: \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
+            return false
         }
         await refreshRooms()
+        return generation == bindingGeneration
     }
 
     func disband(_ roomID: String) async {
@@ -1615,6 +1821,7 @@ final class GroupChatStore: ObservableObject {
                 errorMessage = "Hermes reported disbanding the group, but its removal could not be verified."
             } else {
                 releaseRoomPresentation(roomID)
+                roomPreviews.remove(roomID)
                 outgoingMessages[roomID] = nil
                 canonicalMessages[roomID] = nil
                 canonicalMessageIDs[roomID] = nil

@@ -6,6 +6,28 @@ import Testing
 
 @MainActor
 struct ComposerFollowUpTests {
+    @Test func groupFollowUpUsesOnlyTheSelectedThreadAndWaitsForAReply() throws {
+        let events: [GroupRoomEvent] = [
+            .init(id: "1", seq: 1, kind: .user, text: "Review the export", threadID: "review"),
+            .init(
+                id: "2", seq: 2, kind: .member(memberID: "reviewer"), text: "I can compare the exports.",
+                threadID: "review"),
+            .init(id: "3", seq: 3, kind: .user, text: "Describe the layout"),
+            .init(id: "4", seq: 4, kind: .member(memberID: "designer"), text: "The panel moved."),
+            .init(id: "5", seq: 5, kind: .notice, text: "Renamed room"),
+        ]
+        let review = try #require(ComposerFollowUp.groupContext(in: events, thread: "review"))
+        #expect(review.replyID == "2")
+        #expect(review.messages.map(\.text) == ["Review the export", "I can compare the exports."])
+        let main = try #require(ComposerFollowUp.groupContext(in: events, thread: GroupChatStore.mainThreadID))
+        #expect(main.replyID == "4")
+        #expect(main.messages.map(\.text) == ["Describe the layout", "The panel moved."])
+        let pending = GroupRoomEvent(id: "6", seq: 6, kind: .user, text: "Check the labels", threadID: "review")
+        #expect(ComposerFollowUp.groupContext(in: events + [pending], thread: "review") == nil)
+        let failure = GroupRoomEvent(id: "7", seq: 7, kind: .failed(memberID: "reviewer"), text: "", threadID: "review")
+        #expect(ComposerFollowUp.groupContext(in: events + [failure], thread: "review") == nil)
+    }
+
     @Test func contextKeepsRecentMessagesInOrderAndPreservesTheConclusion() throws {
         let conclusion = " The receiving team must tell us who owns the handoff."
         let longReply = "The first detail. " + String(repeating: "x", count: 1_200) + conclusion
@@ -98,6 +120,47 @@ struct ComposerFollowUpTests {
         ] {
             #expect(OnDeviceAssist.cleanFollowUp(invalid, evidence: evidence, in: context) == nil)
         }
+    }
+
+    @Test func unrelatedPredictionCannotBorrowARealQuoteOrAnOldTopic() throws {
+        let offer = "I can compare the two layouts."
+        let context = try #require(
+            ComposerFollowUp.context(in: [
+                .init(role: .user, text: "Run the tests."),
+                .init(role: .hermes, text: "The tests passed."),
+                .init(role: .user, text: "How did the sidebar change?"),
+                .init(role: .hermes, text: offer),
+            ]))
+        for draft in ["Can you rerun the tests?", "Please publish the report"] {
+            #expect(OnDeviceAssist.cleanFollowUp(draft, evidence: offer, in: context) == nil)
+        }
+        let relevant = "Can you compare both layouts?"
+        #expect(OnDeviceAssist.cleanFollowUp(relevant, evidence: offer, in: context) == relevant)
+    }
+
+    @Test func repeatedPredictionsAreScopedToTheConversationAndReply() throws {
+        func request(_ session: String) throws -> ComposerFollowUp.Request {
+            let context = try #require(
+                ComposerFollowUp.context(in: [
+                    .init(role: .user, text: "Check the export."),
+                    .init(role: .hermes, text: "The export timed out."),
+                ]))
+            return .init(owner: .session(.init(profileID: nil, sessionID: session)), context: context)
+        }
+        var history = ComposerFollowUp.History()
+        func offer(_ text: String, for request: ComposerFollowUp.Request) -> Bool {
+            history.shouldOffer(text, for: request)
+        }
+        let first = try request("first")
+        let next = try request("first")
+        let other = try request("second")
+        #expect(first != next)
+        #expect(offer("Try again?", for: first))
+        #expect(offer("Try again?", for: first))
+        #expect(offer("Try again?", for: other))
+        #expect(!offer("try AGAIN", for: next))
+        #expect(!offer("Try again?", for: next))
+        #expect(offer("Check the export logs", for: next))
     }
 
     @Test func conversationalRepliesDependOnTheLatestExchange() throws {

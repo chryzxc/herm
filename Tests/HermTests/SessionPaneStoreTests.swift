@@ -99,6 +99,32 @@ struct SessionPaneStoreTests {
         #expect(QuickDestination(sessionID: "s1").groupRoomID == nil)
     }
 
+    @MainActor @Test func pickingAnExistingSessionSplitsBesideTheStandaloneRoom() async throws {
+        let runtime = DockModel(initialSessionID: "base-chat", loadArchives: false, rpcClient: SplitPaneDraftClient())
+        runtime.isHermesConnected = true
+        let store = SessionPaneStore()
+        store.runtime = runtime
+        defer {
+            store.closeAll()
+            runtime.shutdown()
+        }
+        let room = GroupRoom(id: "room", name: "Team", members: [], updatedAt: .now)
+        let session = HermesSession(
+            id: "existing-chat", title: "Existing chat", preview: "", startedAt: nil, messageCount: 0, source: "")
+
+        #expect(store.open(SessionPaneDrag(session: session), beside: room))
+        #expect(store.panels.count == 2)
+        #expect(store.activePanel?.selected?.groupRoomID == room.id)
+        let split = try #require(store.panels.last)
+        #expect(split.selected?.sessionID == session.id)
+        store.detachedSessionIDs = ["detached"]
+        for id in [session.id, "detached", "absent"] {
+            #expect(store.isShowingSession(id) == store.shownSessionIDs.contains(id))
+        }
+        let conversation = try await loaded(split.chat)
+        #expect(conversation.navigationSessionID == session.id)
+    }
+
     @MainActor @Test func switchingTabsRestoresTheDraftAndOwnedImageUntilClosed() async throws {
         let runtime = DockModel(initialSessionID: "base-chat", loadArchives: false, rpcClient: SplitPaneDraftClient())
         runtime.isHermesConnected = true

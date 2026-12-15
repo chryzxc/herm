@@ -262,7 +262,8 @@ struct SessionNavQueue: View, Equatable {
 
     /// "All profiles" needs another bot to list; with one bot it is the same list.
     private var showsAllProfiles: Bool {
-        (showsGatewayBadges || navigationState.showsAllProfiles) && visibleBots.count > 1
+        (showsGatewayBadges || navigationState.showsAllProfiles)
+            && botMode.bots.lazy.filter { !$0.isHidden }.prefix(2).count == 2
     }
 
     private var pinnedSessionPresentation: PinnedSessionPresentation {
@@ -290,9 +291,11 @@ struct SessionNavQueue: View, Equatable {
 
     /// The owning bot's pill, only when the rail mixes profiles.
     private func ownerBot(_ session: HermesSession) -> BotSummary? {
-        guard showsAllProfiles else { return nil }
-        return AllProfilesSessions.ownerBot(
-            session, bots: visibleBots, scopeProfileID: sidebarSnapshot.inputs.profileScopeID)
+        guard showsAllProfiles,
+            let owner = SidebarAgentGrouping.owner(session, scopeProfileID: sidebarSnapshot.inputs.profileScopeID),
+            let bot = botMode.botsByID[owner], !bot.isHidden
+        else { return nil }
+        return bot
     }
 
     private func openSession(_ session: HermesSession) {
@@ -1846,7 +1849,8 @@ struct SessionNavQueue: View, Equatable {
 
     private func botForSession(_ session: HermesSession) -> BotSummary? {
         guard session.source == "hermes-bot" else { return nil }
-        return visibleBots.first { $0.id == session.profileID } ?? visibleBots.first { $0.name == session.title }
+        if let id = session.profileID, let bot = botMode.botsByID[id], !bot.isHidden { return bot }
+        return botMode.bots.first { !$0.isHidden && $0.name == session.title }
     }
 
     @ViewBuilder
@@ -1916,7 +1920,7 @@ struct SessionNavQueue: View, Equatable {
             onAddToProject: moveToProject,
             ownerBot: owner,
             ownerAvatar: owner.flatMap { botMode.avatarImages[$0.id] },
-            isShownInPane: sessionPanes.shownSessionIDs.contains(session.id),
+            isShownInPane: sessionPanes.isShowingSession(session.id),
             gatewayName: primaryGatewayName,
             isLocalGateway: isPrimaryGatewayLocal
         )
@@ -2144,7 +2148,7 @@ struct SessionNavQueue: View, Equatable {
     }
 
     private func isPinnedSessionShown(_ session: HermesSession) -> Bool {
-        guard showsAllProfiles else { return sessionPanes.shownSessionIDs.contains(session.id) }
+        guard showsAllProfiles else { return sessionPanes.isShowingSession(session.id) }
         return sessionPanes.panels.contains { panel in
             guard let tab = panel.selected, let id = tab.sessionID else { return false }
             return ProfileScopedID(profileID: tab.profileID, resourceID: id) == session.scopedID
@@ -2371,7 +2375,7 @@ struct SessionNavQueue: View, Equatable {
     private func isSessionSelected(_ session: HermesSession) -> Bool {
         guard activeGlobalTab == nil, !isArtifactsActive else { return false }
         return navigationState.selection.isSessionSelected(session.id)
-            || sessionPanes.shownSessionIDs.contains(session.id)
+            || sessionPanes.isShowingSession(session.id)
     }
 
     private func taskDisplayTitle(_ task: WorkspaceTask) -> String {

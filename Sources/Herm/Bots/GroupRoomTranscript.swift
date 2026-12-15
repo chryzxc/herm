@@ -174,3 +174,52 @@ final class GroupRoomTranscript: Sendable {
         }
     }
 }
+
+/// Display rows only. A preview never advances the live log cursor or marks a message read.
+struct GroupRoomPreviews {
+    private var rooms: [(id: String, transcript: GroupRoomTranscript)] = []
+
+    func rows(in roomID: String, thread: String) -> [GroupRoomEvent] {
+        rooms.first { $0.id == roomID }?.transcript.selection(thread).rows ?? []
+    }
+
+    mutating func retain(_ ids: Set<String>) {
+        rooms.removeAll { !ids.contains($0.id) }
+    }
+
+    mutating func remove(_ roomID: String) {
+        rooms.removeAll { $0.id == roomID }
+    }
+
+    mutating func remember(_ events: [GroupRoomEvent], in roomID: String, fromSidebar: Bool = false) {
+        guard let newest = events.last else { return }
+        if let previous = rooms.first(where: { $0.id == roomID })?.transcript.events.last,
+            previous.seq > newest.seq || (fromSidebar && previous.seq == newest.seq)
+        {
+            return
+        }
+        remove(roomID)
+        // Keep at most 1 MiB of string payload across eight rooms. Never retain a slice of the log.
+        var remaining = 128 * 1024
+        var tail: [GroupRoomEvent] = []
+        for event in events.suffix(24).reversed() {
+            remaining -= event.text.utf8.count + event.id.utf8.count + (event.threadID?.utf8.count ?? 0)
+            switch event.kind {
+            case .member(let id), .started(let id), .failed(.some(let id)): remaining -= id.utf8.count
+            default: break
+            }
+            guard event.attachments.count <= 16 else { break }
+            for file in event.attachments {
+                remaining -= file.id.utf8.count + file.kind.utf8.count + file.name.utf8.count + file.mime.utf8.count
+            }
+            guard remaining >= 0 else { break }
+            tail.append(event)
+        }
+        guard !tail.isEmpty else { return }
+        if rooms.count == 8 {
+            if fromSidebar { return }
+            rooms.removeFirst()
+        }
+        rooms.append((roomID, GroupRoomTranscript(events: tail.reversed(), signals: [])))
+    }
+}

@@ -164,6 +164,7 @@ struct ConversationPopoutRoomView: View {
     let bots: BotModeModel
     let roomID: String
     let control: ControlCenterModel
+    let gatewaySharesMacFiles: Bool
     /// The room was disbanded, here or elsewhere; its window closes.
     let onDisbanded: () -> Void
 
@@ -172,6 +173,7 @@ struct ConversationPopoutRoomView: View {
             store: bots.groupChats, botMode: bots, roomID: roomID,
             metrics: ConversationWorkspaceMetrics.resolve(isFullscreen: false),
             quotaControl: control,
+            gatewaySharesMacFiles: gatewaySharesMacFiles,
             toolbar: { [header] identity, actions in
                 AnyView(
                     HStack(spacing: 4) {
@@ -188,10 +190,6 @@ struct ConversationPopoutRoomView: View {
             }
         ) {
             onDisbanded()
-        } onOpenRoom: { [bots] id in
-            // A group an edit creates opens in its own window, as a split column opens a tab.
-            guard let room = bots.groupChats.rooms.first(where: { $0.id == id }) else { return }
-            ConversationWindowStore.shared.open(SessionPaneDrag(room: room).destination)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

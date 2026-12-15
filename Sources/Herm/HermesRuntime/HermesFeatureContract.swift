@@ -114,6 +114,7 @@ enum HermesFeatureIDs {
         case groupsAttachmentDownload = "groups.attachment.download"
         case groupsLog = "groups.log"
         case groupsRename = "groups.rename"
+        case groupsMembersUpdate = "groups.members.update"
         case groupsStop = "groups.stop"
         case groupsDisband = "groups.disband"
         case groupsApprove = "groups.approve"
@@ -229,7 +230,8 @@ enum HermesFeatureIDs {
         "command.dispatch", "bot_relay.deliver",
         "groups.capabilities", "groups.list", "groups.create", "groups.state", "groups.send",
         "groups.attachment.upload", "groups.attachment.download", "groups.log",
-        "groups.rename", "groups.stop", "groups.disband", "groups.approve", "groups.retry", "groups.continue",
+        "groups.rename", "groups.members.update", "groups.stop", "groups.disband", "groups.approve", "groups.retry",
+        "groups.continue",
         "groups.peer.invite", "groups.peer.register", "prompt.background", "prompt.btw", "session.title",
         "session.steer", "session.branch",
         "session.compress", "session.undo", "session.redirect", "session.control.read", "session.control",

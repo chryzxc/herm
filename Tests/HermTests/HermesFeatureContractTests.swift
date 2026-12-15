@@ -32,7 +32,7 @@ struct HermesFeatureContractTests {
             "verification.status",
             "prompt.background", "bot_relay.deliver", "groups.capabilities", "groups.list", "groups.create",
             "groups.state", "groups.send", "groups.attachment.upload", "groups.attachment.download", "groups.log",
-            "groups.rename", "groups.stop", "groups.disband",
+            "groups.rename", "groups.members.update", "groups.stop", "groups.disband",
             "groups.approve", "groups.retry", "groups.continue", "groups.peer.invite", "groups.peer.register",
             "session.title",
             "session.steer", "session.branch", "session.compress", "session.undo",

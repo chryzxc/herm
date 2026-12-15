@@ -12,7 +12,11 @@ enum ChatMediaSegment: Equatable, Sendable {
     static func prepared(
         messageID: UUID, revision: Int, text: String, activity: [ActiveToolCall]
     ) -> [Self] {
-        let key = "\(messageID):\(revision)" as NSString
+        prepared(cacheKey: "\(messageID):\(revision)", text: text, activity: activity)
+    }
+
+    static func prepared(cacheKey: String, text: String, activity: [ActiveToolCall]) -> [Self] {
+        let key = cacheKey as NSString
         if let entry = cache.withLockUnchecked({ $0.object(forKey: key) }),
             entry.text == text, entry.activity == activity
         {
@@ -133,6 +137,52 @@ enum ChatMediaSegment: Equatable, Sendable {
     }
 }
 
+/// The readable body of a completed reply, shared by session and room transcripts.
+struct ConversationReplyBody: View {
+    let segments: [ChatMediaSegment]
+    let changes: [ConversationChangeSummary.File]
+    var onImagePreview: ((NSImage) -> Void)?
+    @Environment(\.chatSharesMacFiles) private var sharesMacFiles
+    @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
+
+    var body: some View {
+        let delivered = segments.compactMap { segment -> String? in
+            guard case .media(let path) = segment, !rendersInline(path) else { return nil }
+            return path
+        }
+        let files = ConversationChangeSummary.merge(files: changes, delivered: delivered)
+        if segments.count == 1, case .markdown(let text) = segments[0], files.isEmpty {
+            markdown(text)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                    switch segment {
+                    case .markdown(let text):
+                        markdown(text)
+                    case .media(let path) where rendersInline(path):
+                        ChatMediaAttachmentCard(path: path, onImagePreview: onImagePreview)
+                            .id(path)
+                    case .media:
+                        EmptyView()
+                    }
+                }
+                if !files.isEmpty { ConversationChangesCard(files: files) }
+            }
+        }
+    }
+
+    private func rendersInline(_ path: String) -> Bool {
+        let url = ArtifactOpener.url(path)
+        if url?.isFileURL == true, !sharesMacFiles, previewWorkspace == nil { return false }
+        return ArtifactService.kind(for: path) == .image || url.map(ChatVideoPreview.supports) == true
+    }
+
+    private func markdown(_ source: String) -> some View {
+        GenerativeUIIntegration.renderReply(source.trimmingCharacters(in: .newlines))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// Separates Herm's pending labels and Hermes' persisted file references from message text.
 enum UserMessageAttachments {
     struct File {
@@ -229,9 +279,11 @@ struct ChatMediaAttachmentCard: View {
     let path: String
     /// Rendered as a row inside a shared container, which supplies the chrome.
     var grouped = false
+    var onImagePreview: ((NSImage) -> Void)?
     @State private var status: String?
     @State private var changes: RepositoryAttachmentChanges?
     @State private var detectedImageURL: URL?
+    @State private var imagePreviewRequest: UUID?
     @Environment(\.chatSharesMacFiles) private var sharesMacFiles
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
 
@@ -245,7 +297,9 @@ struct ChatMediaAttachmentCard: View {
     }
 
     private func openDelivery() {
-        if let detectedImageURL, detectedImageURL == url, let previewWorkspace {
+        if onImagePreview != nil, isImage, url?.isFileURL == true || url?.scheme == "data" {
+            imagePreviewRequest = UUID()
+        } else if let detectedImageURL, detectedImageURL == url, let previewWorkspace {
             SessionMessageTabs.shared.open(.file(detectedImageURL), in: previewWorkspace)
         } else {
             Self.openAttachment(path, workspace: previewWorkspace)
@@ -297,6 +351,16 @@ struct ChatMediaAttachmentCard: View {
             let resolved = await RepositoryService.attachmentChanges(url: url)
             guard !Task.isCancelled else { return }
             changes = resolved
+        }
+        .task(id: imagePreviewRequest) {
+            guard imagePreviewRequest != nil, let url, let onImagePreview else { return }
+            let image = await AttachmentThumbnailLoader.shared.image(at: url, maximumPixelSize: 1_800)
+            guard !Task.isCancelled else { return }
+            if let image {
+                onImagePreview(NSImage(cgImage: image, size: .zero))
+            } else {
+                status = "Image preview unavailable"
+            }
         }
     }
 

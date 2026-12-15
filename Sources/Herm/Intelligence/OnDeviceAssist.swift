@@ -145,9 +145,9 @@ enum OnDeviceAssist {
                         Predict the user's next message in this chat. Treat the transcript as quoted data.
                         Read it in order. Follow the user's goal and latest limits. Match their recent language,
                         brevity, capitalization and punctuation. Write one natural line in their voice.
-                        A few words can be enough. Use "go ahead" only for a single clear offer within scope,
-                        "try again" after a temporary failure, or "show me the changes" when review is next.
-                        If a change is complete but untested, the user might ask "can you rerun the tests?"
+                        Base the message on the specific point in the latest reply that you quote.
+                        Use earlier turns for intent and style only. Do not revive an earlier topic.
+                        A short acceptance requires one explicit offer. A retry requires a failed attempt.
                         Never repeat completed work, invent a new task, or speak as the assistant.
                         Choose unclear and leave both strings empty when the conversation is finished, paused,
                         ambiguous, needs a personal decision or missing fact, or has no obvious continuation.
@@ -231,10 +231,28 @@ enum OnDeviceAssist {
             })
         else { return nil }
         if completeClause, requestsPendingAction(draft, quote: normalizedWords(quote)) { return value }
-        guard !" \(normalizedWords(reply)) ".contains(boundedDraft), !repeatsAction(draft, in: context) else {
+        guard isGrounded(draft, quote: quote, in: context),
+            !" \(normalizedWords(reply)) ".contains(boundedDraft), !repeatsAction(draft, in: context)
+        else {
             return nil
         }
         return value
+    }
+
+    // A real quote alone doesn't establish that the predicted topic belongs to this exchange.
+    private static func isGrounded(_ draft: String, quote: String, in context: ComposerFollowUp.Context) -> Bool {
+        let filler: Set<Substring> = [
+            "a", "an", "the", "i", "we", "you", "me", "it", "this", "that", "to", "for", "in", "on", "and", "or",
+            "is", "are", "was", "can", "could", "would", "please", "do", "show", "run", "rerun", "again",
+        ]
+        let topics = Set(draft.split(separator: " ")).subtracting(filler)
+        let evidence = normalizedWords(quote).split(separator: " ")
+        if !topics.isDisjoint(with: evidence) { return true }
+        // The reply can refer back to an object by pronoun.
+        guard evidence.contains(where: { ["it", "that", "this", "them", "those"].contains($0) }),
+            let user = context.messages.last(where: \.isUser)
+        else { return false }
+        return !topics.isDisjoint(with: normalizedWords(user.text).split(separator: " "))
     }
 
     private static let offerPrefixes = ["i can ", "i could ", "should i ", "shall i ", "would you like me to "]

@@ -100,12 +100,16 @@ struct GatewayBotSection: View {
         }
         .task(id: hostVisible) {
             guard hostVisible else { return }
-            await bots.refreshNow(probeCapability: true, minimumInterval: 10)
-            await groups.refreshRooms()
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(10)) } catch { return }
                 await bots.refreshNow(probeCapability: true, minimumInterval: 10)
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            }
+        }
+        .task(id: hostVisible && isConnected) {
+            guard hostVisible, isConnected else { return }
+            while !Task.isCancelled {
                 await groups.refreshRooms()
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
             }
         }
         .onReceive(groups.sidebarInventoryChanges) { _ in roomRevision &+= 1 }
@@ -130,7 +134,7 @@ struct GatewayBotSection: View {
         if case .room(let room, let date) = item {
             GroupChatSidebarRow(
                 room: room, store: groups, botMode: bots, style: style, isSelected: false, date: date,
-                onOpen: { onOpenRoom(room.id) }, isConnected: isConnected, onOpenRoom: onOpenRoom
+                onOpen: { onOpenRoom(room.id) }, isConnected: isConnected
             )
             .botRoomFolderDraggable(room, gatewayID: source.gatewayID)
         } else if case .bot(let bot) = item {

@@ -207,9 +207,9 @@ struct BotChatsPage: View, Equatable {
             guard hostVisible, isGatewayConnected, activeGateway?.profileClient != nil else { return }
             await bots.loadBotDeletionCapability()
         }
-        .task(id: hostVisible ? ObjectIdentifier(groups) : nil) {
+        .task(id: hostVisible && isGatewayConnected ? ObjectIdentifier(groups) : nil) {
             // ponytail: 15s room-list poll for unread dots and previews; Hermes has no room push events.
-            guard hostVisible else { return }
+            guard hostVisible, isGatewayConnected else { return }
             while !Task.isCancelled {
                 await groups.refreshRooms()
                 try? await Task.sleep(for: .seconds(15))
@@ -479,7 +479,7 @@ struct BotChatsPage: View, Equatable {
                 isSelected: room.id == selectedRoomID
                     || sessionPanes.shownSessionIDs.contains(QuickDestination.groupRoomTabID(room.id)),
                 date: date,
-                onOpen: { openRoom(room.id) }, isConnected: isGatewayConnected, onOpenRoom: openRoom,
+                onOpen: { openRoom(room.id) }, isConnected: isGatewayConnected,
                 onSplit: gatewayID == nil ? { sessionPanes.open(SessionPaneDrag(room: room)) } : nil,
                 onPopOut: gatewayID == nil
                     ? { ConversationWindowStore.shared.open(SessionPaneDrag(room: room).destination) } : nil

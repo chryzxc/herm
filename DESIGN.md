@@ -3425,7 +3425,7 @@ anchors, not the timeline canvas. The footer holds replay play/pause, restart,
 speed (0.5–4×), the coverage slot, and the legend. Unnamed delegates are titled by
 their goal's first line. Bots and temporary subagents get separate Activity lanes. Bots use `SessionBotParticipants` to include explicitly attributed replies and direct Bot calls across the selected requests; All activity shows unique profile identities from all loaded requests. Chat uses the same author lookup. Plain-text mentions do not establish participation. Transcript-only appearances carry unavailable timing; no inferred delegation links or execution intervals are drawn. Direct dispatches retain exact job/profile/session references.
 
-The on-demand Subagents tab uses one continuous canvas across skins. Separate roster and details with a single hairline. The tab supplies the title. Place the status filter and clock above workers, and Timeline and Expand beside Overview and Activity. Worker rows use the shared list selection treatment, with each worker’s stable identity accent confined to its icon. A worker with a matching profile in the session gateway’s Bot roster uses that Bot’s display name and avatar. Overview shows the worker’s reported profile, model route, role, and model when present. Pair status glyphs with labels and a one-line result, activity or assignment preview. Run bars share a clock range across all workers, including filtered rows. Omit bars for missing or invalid intervals. Only connected running workers extend to the current time. At 720pt and above, show a scrolling roster beside the selected worker. Narrow layouts stack up to three rows above details. Overview leads with the assignment, followed by the result or latest action and up to three recent events. Align disclosure titles and body text on the same edge. Omit repeated assignment titles and keep worker metadata together. Activity search matches event titles, tools, context, inputs, results and outcomes. Activity shows the full event history along a vertical line with tool and file markers. Expand uses `DockExpandedPage` with a sheet fallback.
+The on-demand Subagents tab uses one continuous canvas across skins. Separate roster and details with a single hairline. The tab supplies the title. Place the status filter and clock above workers, and Timeline and Expand beside Overview and Activity. Worker rows use the shared list selection treatment, with each worker’s stable identity accent confined to its icon. A worker with a matching profile in the session gateway’s Bot roster uses that Bot’s display name and avatar. The shared Overview and Activity header pairs the selected worker’s title with the matching Bot’s 36pt avatar. Wrap reported profile, model, route and role beneath the title. Use the shared provider mark for recognized model families and a CPU glyph otherwise. Each field exposes its label and full value on hover and to VoiceOver. Pair status glyphs with labels and a one-line result, activity or assignment preview. Run bars share a clock range across all workers, including filtered rows. Omit bars for missing or invalid intervals. Only connected running workers extend to the current time. At 720pt and above, show a scrolling roster beside the selected worker. Narrow layouts stack up to three rows above details. Overview leads with the assignment, followed by the result or latest action and up to three recent events. Align disclosure titles and body text on the same edge. Omit repeated assignment titles and keep worker metadata together. Activity search matches event titles, tools, context, inputs, results and outcomes. Activity shows the full event history along a vertical line with tool and file markers. Expand uses `DockExpandedPage` with a sheet fallback.
 The journal combines the parent trace with worker-owned lifecycle, progress
 and tool events, even when there is no parent Timeline placement. If Hermes
 supplies a linked child session, read its recent stored tools and worker updates for the selected
@@ -4083,7 +4083,11 @@ bots across gateways and keeps results visible even in previously collapsed
 sections. The labeled gateway picker above search shares its selection with
 Sessions. Its menu shows All gateways and the individual gateways, with a check
 on the current scope. Selecting a bot opens its owning gateway. Each folder and
-group chat is edited on its owning gateway. A gateway heading’s context menu
+group chat is edited on its owning gateway. The Bots sidebar reads the room
+list independently of driver readiness when the gateway advertises room
+listing. It keeps known rooms through reconnects and refreshes them when the
+connection returns. An open room shows driver unavailability in its subtitle
+while sending is unavailable. A gateway heading’s context menu
 can create a folder, even when the section is empty. Bot and group rows can be
 dragged into and out of that gateway's folders, and their Move to Folder menus remain available.
 
@@ -4106,9 +4110,11 @@ The Bots destination is a Messenger-style page: the icon rail, a 360pt bot
 list, and the open chat: a bot's main chat (its canonical Bot Chat) with bot
 mode on, or a group room. It has no session sections and no inspector. The list
 mounts rows on demand and observes room list and preview changes. A group room
-mounts message rows as they approach the viewport. Windows reading the same
-room share its thread index. The last visible reader releases the loaded history,
-thread projections and image previews. Bot rows show “No message yet” in the
+uses measured message rows to preserve the reading position. Split panes and pop-outs
+reading the same room share its thread index and live refresh. Sidebar avatars
+update when the set of replying members changes. The last visible reader stops
+live refresh and releases the loaded history, thread projections and image
+previews. Bot rows show “No message yet” in the
 usual preview line when the main chat has no message preview.
 The sidebar's “No Bots” empty state uses a 12pt horizontal inset so longer
 gateway diagnostics wrap inside the sidebar gutter.
@@ -4348,7 +4354,8 @@ word-shaped capsules in the writers' identity fills that type in over a 2.4s cyc
 place of loading dots. A metadata line adds "↳ replying to X" for a later-round turn, the lead's
 handoff ("Ada gave this to Bo") from `room.assignment` / `room.routed`, "Using tool", and "Round 2 of
 3" from `max_rounds`. Queued members sit after an arrow as dimmed 20pt faces ("up next"); with nobody
-writing they lead the stage. A stalled stage says "has gone quiet" and offers Stop. One
+writing they lead the stage. A stalled stage says "has gone quiet" and offers a compact Stop action.
+Its progress indicator uses the label’s space while the stop request is pending. One
 `DockBotFrameClock` drives every stage face and the ribbon, and only while someone is writing; text
 lives in an `Equatable` caption so frames never re-lay it out. There is no elapsed "Running for"
 timer or live tool rows. Who is replying comes from `groups.state` `driver_status.member_activity`,
@@ -4379,9 +4386,18 @@ faces wave in turn and each handle is a chip that starts a mention. A member rep
 its room is not on screen in an active Herm posts a notification titled "Name in Room" with the
 member's face attached; clicking it opens the room at that message. All motion follows
 `DockMotion.isEnabled`; under Reduce Motion faces hold still and rows appear without movement.
-Group chat action errors use toast notifications without an inline error row above the composer. The group composer reuses the main chat composer chrome (`composerCard`, `composerTray`, `composerColumn`, `ComposerFolderBarSlot`, `ComposerControlLabel`, `ComposerSubmitLabel`), so its input sits at the same position and size as a session composer. When `groups.capabilities` lists `groups.attachment.upload`, the **+** popover adds Files and Images, and files dropped or pasted onto the editor upload through the same `ComposerInputEditor(onDropFiles:)` path as sessions; uploaded files show as removable chips above the controls (Send waits for uploads), and sent messages use the main chat's user-message chrome (`UserMessageImages`, `UserMessageAttachmentRow`, `.userMessageBubble()`): images read back with `groups.attachment.download` sit above the bubble and open the image preview, other files (and images Hermes refuses) are named rows inside it, and a timestamp and copy action sit underneath. Group actions (thread, Edit Group…, Disband…) sit at the trailing edge of the toolbar, including in a tab column where the tab row carries them. Edit Group renames the room in place and edits members with the New Group Chat checklist (`GroupMemberPicker`); Hermes fixes a room's members at creation, so a changed roster says so and creates a new group (the old one and its history stay). Groups with bots from another Mac keep their members read-only. A group chat opened from Bots accepts a dropped session like any chat: the room becomes the first column's tab and the session opens as a tab or new column beside it. Bot, group and session rows in the sidebar take their insets and gaps from `DockSidebarListMetrics`, so the Bots list spaces rows exactly like Recents, including the shared `titleToPreview` gap between a row title and its last message. In Sessions, New chat is an icon button (tooltip "New chat") to the right of the search field, mirroring the Bots + menu.
+An idle group composer uses the shared Apple Intelligence follow-up and Tab hint. Predictions read only the selected thread. Changing rooms or threads hides the previous suggestion, and repeated suggestions are suppressed per thread. The mention hint fills the same slot when there’s no suggestion.
 
-The group composer's Files action is labeled **Attach File**. Pasting a file or clipboard image when the gateway lacks attachment support reports an error without changing the draft. Clipboard images upload as PNG and use the same removable chips and error toasts as files.
+Group chat action errors use toast notifications without an inline error row above the composer. The group composer reuses the main chat composer chrome (`composerCard`, `composerTray`, `composerColumn`, `ComposerFolderBarSlot`, `ComposerControlLabel`, `ComposerSubmitLabel`), so its input sits at the same position and size as a session composer. When `groups.capabilities` lists `groups.attachment.upload`, the **+** popover adds Files and Images, and files dropped or pasted onto the editor upload through the same `ComposerInputEditor(onDropFiles:)` path as sessions; uploaded files show as removable chips above the controls (Send waits for uploads), and sent messages use the main chat's user-message chrome (`UserMessageImages`, `UserMessageAttachmentRow`, `.userMessageBubble()`): images read back with `groups.attachment.download` sit above the bubble and open the image preview, other files (and images Hermes refuses) are named rows inside it, and a timestamp and copy action sit underneath. Group actions (thread, Edit Group…, Disband…) sit at the trailing edge of the toolbar, including in a tab column where the tab row carries them. Edit Group uses Save for in-place changes and preserves the room and its history. The member checklist is enabled for idle rooms with local members when the gateway advertises `groups.members.update` and supplies a roster revision. Supported edits keep the existing identities of retained members. When a send with attachments is accepted, its text and attachment chips clear before the next room refresh. Failed sends keep the draft, and acceptance preserves newer edits. In Bots, dropping a conversation onto a standalone group room or picking one from the inspector’s **Conversation** menu moves the room into the tab layout and opens the chosen conversation beside it. Bot, group and session rows in the sidebar take their insets and gaps from `DockSidebarListMetrics`, so the Bots list spaces rows exactly like Recents, including the shared `titleToPreview` gap between a row title and its last message. In Sessions, New chat is an icon button (tooltip "New chat") to the right of the search field, mirroring the Bots + menu.
+
+Group member replies share the main chat’s completed reply body. Hermes media
+deliveries show inline images or video previews and file actions for documents.
+Click a local image to open the room’s image viewer. Files and edit previews from
+tool history require a full match to the room reply. Local file actions require
+a room gateway that shares this Mac’s filesystem and a confirmed local member.
+Paths from elsewhere show as unavailable on this Mac.
+
+The group composer's Files action is labeled **Attach File**. An open room rechecks its attachment capability after reconnecting, including while the Bots sidebar is hidden. Pasting a file or clipboard image when the gateway lacks attachment support reports an error without changing the draft. Clipboard images upload as PNG and use the same removable chips and error toasts as files.
 
 Sent group messages appear in the conversation and list preview as Pending until confirmed. A failed send stays copyable with Send failed; an exact room-log match replaces the local message without a duplicate.
 
@@ -4624,7 +4640,12 @@ in the same update, including across bots, split tabs, and detached windows. The
 surfaces share the workspace's bounded in-memory cache keyed by backend, profile,
 and saved session ID. Include saved bot replies in the cached tail before positioning
 the viewport. Warm pinned and recent chats as soon as the recent list appears.
-On a first visit, a preloaded tail may appear immediately when the complete stored
+Give running chats first priority, including a bot’s main chat with a known session
+ID. Show their available tail while Hermes confirms the turn and locates unread
+messages. Preserve the reader’s position if they start scrolling during refresh.
+Group chats can show up to 24 recent events from the sidebar or last visit
+while the room loads. Keep previews separate from read markers and live activity.
+On a first visit to an idle chat, a preloaded tail may appear immediately when the complete stored
 page and the session's current activity show that the tail was already read.
 Other cold opens wait for the initial reading position. Reuse the loaded history
 for the unread divider when it covers the unread boundary. The session title uses
@@ -4939,8 +4960,10 @@ reserving space for the latest exchange and up to two earlier user messages.
 The prediction follows the user’s language, phrasing and latest limits. It stays
 under 20 words and within 90 characters. A specific offer can invite “go ahead”
 and a temporary failure can invite “try again”, even if the user said it before.
-Herm checks the supporting quote against the latest reply and filters repeated
-requests. When the model recognizes completed or paused work, an open decision,
+Herm checks the supporting quote against the latest reply and looks for a
+shared topic before showing a new request. Suggestions belong to a specific
+conversation and reply. Herm skips the last suggestion on subsequent replies
+in that conversation, ignoring capitalization and punctuation. When the model recognizes completed or paused work, an open decision,
 or no clear continuation, the normal placeholder remains.
 The suggestion uses the placeholder’s baseline and secondary text. A compact
 neutral “Tab” pill stays visible beside it when the suggestion truncates, with

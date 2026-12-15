@@ -28,6 +28,7 @@ struct SessionInspector: View {
     var usesWindowChrome = false
     @Binding var tabRequest: TabRequest?
     var conversationPanes: SessionPaneStore?
+    let onOpenConversation: (SessionPaneDrag) -> Void
     var desktopPluginHost: DesktopPluginBridge.Host?
     /// Talk, PRs and Issues offered in the new-tab grid, rendered by the host.
     var workspaceSections: [Section] = []
@@ -925,8 +926,9 @@ struct SessionInspector: View {
                     botAvatars: botMode.avatarImages,
                     sessions: model.sessions.filter { !$0.isHidden && $0.id != model.navigationSessionID },
                     sessionBots: sessionBots, sessionsByBot: sessionsByBot,
-                    gatewayID: model.secondaryGatewaySettings?.id, panes: conversationPanes,
-                    onOpen: {
+                    gatewayID: model.secondaryGatewaySettings?.id,
+                    onOpen: { drag in
+                        onOpenConversation(drag)
                         isShowingNewTab = false
                         onToggle?()
                     },
