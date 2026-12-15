@@ -195,7 +195,6 @@ struct GroupChatOpeningTests {
             )
             .dockThemedRoot()
             .environment(\.dockHostVisible, true)
-            .environment(\.accessibilityReduceMotion, true)
             .transaction { $0.disablesAnimations = true })
         host.frame = NSRect(x: 0, y: 0, width: 700, height: 650)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -223,13 +222,19 @@ struct GroupChatOpeningTests {
         #expect(tail.distanceToBottom < ConversationScrollMetrics.pastEndTolerance, "\(tail)")
 
         store.requestFocus("stored-\(messageCount - windowSize / 2)", in: "existing")
+        var previousTop: CGFloat?
+        var stablePosition = 0
         for _ in 0..<100 {
             host.layoutSubtreeIfNeeded()
-            if let geometry = controller.geometry, tail.visibleTop - geometry.visibleTop > tail.visibleHeight {
-                break
+            if let geometry = controller.geometry {
+                let moved = tail.visibleTop - geometry.visibleTop > tail.visibleHeight
+                stablePosition = moved && previousTop == geometry.visibleTop ? stablePosition + 1 : 0
+                if stablePosition == 5 { break }
+                previousTop = geometry.visibleTop
             }
             try await Task.sleep(for: .milliseconds(20))
         }
+        try #require(stablePosition == 5)
         let reading = try #require(controller.geometry)
         #expect(store.focusRequests["existing"] == nil)
         #expect(tail.visibleTop - reading.visibleTop > tail.visibleHeight, "\(tail) → \(reading)")
