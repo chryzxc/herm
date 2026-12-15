@@ -678,7 +678,13 @@ struct SessionConversationIsolationTests {
         try #require(await model.resumeSession(sessionA, reportFailure: true))
         model.receiveGatewayEvent(
             "clarification.request",
-            params: ["session_id": sessionA.id, "payload": ["request_id": "environment", "question": question]])
+            params: [
+                "session_id": sessionA.id,
+                "payload": [
+                    "request_id": "environment", "question": question,
+                    "choices": ["Staging (Recommended)", "Production"],
+                ],
+            ])
         try #require(model.respondToClarification("Staging (Recommended)"))
         try await waitUntil { !model.isRespondingToClarification }
 
