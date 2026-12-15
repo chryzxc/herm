@@ -490,11 +490,11 @@ struct SessionSwitchCacheTests {
     }
 
     enum PreloadedTail: CaseIterable {
-        case read, unread, partial, newerSession, unprovenOwner
+        case read, unread, partial, newerSession, unprovenOwner, running
     }
 
     @Test(arguments: PreloadedTail.allCases)
-    func firstVisitShowsOnlyAPreloadThatCoversTheReadTail(tail: PreloadedTail) async throws {
+    func firstVisitShowsRunningOrCoveredReadTail(tail: PreloadedTail) async throws {
         let rpc = SessionSwitchRPC()
         let model = makeModel(rpc)
         defer {
@@ -510,7 +510,7 @@ struct SessionSwitchCacheTests {
         func savedSession(updatedAt: Date) -> HermesSession {
             HermesSession(
                 id: "a", profileID: profile, title: "Saved", preview: "", startedAt: nil,
-                updatedAt: updatedAt, messageCount: 2, source: "test")
+                updatedAt: updatedAt, messageCount: 2, source: "test", isWorking: tail == .running)
         }
         let saved = savedSession(updatedAt: updatedAt)
         var rows: [[String: Any]] = []
@@ -540,7 +540,9 @@ struct SessionSwitchCacheTests {
         #expect((model.sessionTranscriptPreview?.isPreloaded == true) == (tail != .unprovenOwner))
         #expect(model.positionsAtUnreadOnResume)
         #expect(!source.snapshot.context.actionsReady)
-        #expect(source.snapshot.rows.map(\.message).map(\.text) == (tail == .read ? ["Preloaded reply"] : []))
+        #expect(
+            source.snapshot.rows.map(\.message).map(\.text)
+                == (tail == .read || tail == .running ? ["Preloaded reply"] : []))
     }
 
     @Test func switchingBackToAnotherBotShowsItsTranscriptInTheSelectionTurn() async throws {

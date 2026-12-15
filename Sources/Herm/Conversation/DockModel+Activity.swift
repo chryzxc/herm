@@ -169,10 +169,19 @@ extension DockModel {
             }
         case .loading, .empty, .unavailable, .failed: break
         }
-        if changed, isBotModeLoaded, !botActivitySyncPending,
+        if changed,
             let row = recentIndex.map({ sessions[$0] }) ?? pinnedIndex.map({ pinnedSessions[$0] }) ?? scannedSession
         {
-            botMode.updateActivitySession(BotSessionSignal(row))
+            if isBotModeLoaded, !botActivitySyncPending { botMode.updateActivitySession(BotSessionSignal(row)) }
+            // A background turn boundary can precede the next index poll. Repeated deltas do no work.
+            if refreshesSessionIndexFromEvents, isWorking != nil,
+                let owner = row.profileID ?? profileID ?? profileScopeID
+            {
+                let key = workspaceIdentity(profileID: owner, sessionID: row.id)
+                if key != transcriptPresentationID, sessionTranscriptCache.contains(key) {
+                    scheduleTranscriptPreload(priority: (row, owner))
+                }
+            }
         }
         // A session no list holds yet (another Bot's new chat): ask the roster
         // now rather than at the next 10s poll, at most every 3s.

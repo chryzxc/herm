@@ -669,7 +669,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         }
     }
 
-    /// On a first visit, only a covered read tail can paint before unread review.
+    /// On a first visit, running chats can paint while unread review establishes the divider.
     func openingMessages(model: DockModel) -> [ChatMessage] {
         if model.sessionTranscriptLoadState == .loading,
             sessionID != model.transcriptPresentationID || totalCount == 0
@@ -679,6 +679,7 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         if model.positionsAtUnreadOnResume,
             model.sessionTranscriptLoadState == .loading || model.sessionTranscriptLoadState == .refreshing,
             model.sessionTranscriptPreview?.readCoverage == nil,
+            model.sessionTranscriptPreview?.isRunningPreview != true,
             let id = model.transcriptPresentationID, !viewedSessionIDs.contains(id)
         {
             return []

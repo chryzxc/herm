@@ -13,6 +13,7 @@ struct SessionTranscriptPreview {
     let references: [UUID: StoredMessageReference]
     // A background read does not establish that this chat has been opened before.
     var isPreloaded = false
+    var isRunningPreview = false
     var readCoverage: ReadCoverage?
     let navigator = MessageNavigatorSnapshot(items: [])
 }
@@ -56,6 +57,7 @@ final class SessionTranscriptCache {
         let id = UUID()
         let preview: SessionTranscriptPreview
         let cost: Int
+        var activity: Activity?
         var botSource: BotPreviewSource?
         var botPreview: SessionTranscriptPreview?
         var botWork: Task<Void, Never>?
@@ -266,14 +268,111 @@ final class SessionTranscriptCache {
         insert(entry, for: key)
     }
 
+    private struct Activity {
+        let updated: Date?
+        let working: Bool
+        let count: Int
+        let unread: Bool
+        let fetched = ContinuousClock.now
+
+        init(_ session: HermesSession) {
+            updated = session.lastUpdatedAt
+            working = session.isWorking
+            count = session.messageCount
+            unread = session.hasUnreadUpdate
+        }
+    }
+
+    func needsPreload(_ session: HermesSession, for key: String) -> Bool {
+        guard let entry = entries[key] else {
+            return hasPreloadCapacity
+                || (session.isWorking
+                    && entries.values.contains { $0.preview.isPreloaded && $0.activity?.working == false })
+        }
+        guard let last = entry.activity else {
+            return session.isWorking || session.hasUnreadUpdate
+                || (session.lastUpdatedAt ?? .distantPast) > (entry.preview.messages.last?.timestamp ?? .distantFuture)
+        }
+        if let updated = last.updated, let incoming = session.lastUpdatedAt, incoming < updated { return false }
+        if last.working != session.isWorking { return true }
+        if session.isWorking { return last.fetched.duration(to: .now) >= .seconds(5) }
+        return (session.lastUpdatedAt ?? .distantPast) > (last.updated ?? .distantPast)
+            || session.messageCount > last.count || (session.hasUnreadUpdate && !last.unread)
+    }
+
+    /// Reuse stored row identities so measured heights and reading anchors survive a refresh.
+    private func refreshedEntry(
+        _ restored: RestoredTranscript, references: [UUID: StoredMessageReference],
+        previous: SessionTranscriptPreview?, readCoverage: SessionTranscriptPreview.ReadCoverage?
+    ) -> Entry? {
+        guard let previous else {
+            return makeEntry(restored, references: references, isPreloaded: true, readCoverage: readCoverage)
+        }
+        let stable = DockModel.keepingMessageIDs(
+            restored, previous: previous.rowIDs, previousMessages: previous.messages)
+        var remapped: [UUID: StoredMessageReference] = [:]
+        for (original, current) in zip(restored.messages, stable.messages) {
+            remapped[current.id] = references[original.id]
+        }
+        // The compact refresh omits inline image bytes. Reuse only images from the same stored row.
+        let previousImages = Dictionary(
+            previous.messages.filter { !$0.images.isEmpty }.map { ($0.id, $0.images) },
+            uniquingKeysWith: { first, _ in first })
+        let messages = stable.messages.map { message in
+            guard message.images.isEmpty, let images = previousImages[message.id] else { return message }
+            return message.attachingImages(images)
+        }
+        return makeEntry(
+            RestoredTranscript(messages: messages, rowIDs: stable.rowIDs), references: remapped,
+            isPreloaded: previous.isPreloaded, readCoverage: readCoverage)
+    }
+
+    private func catchesUp(_ incoming: SessionTranscriptPreview, to previous: SessionTranscriptPreview) -> Bool {
+        let oldRow = previous.rowIDs.keys.max()
+        if let oldRow, (incoming.rowIDs.keys.max() ?? -1) < oldRow { return false }
+        guard let last = previous.messages.last else { return true }
+        if let oldRow, previous.rowIDs[oldRow] == last.id {
+            guard let updated = incoming.messages.first(where: { $0.id == last.id }) else {
+                return (incoming.rowIDs.keys.max() ?? -1) > oldRow
+            }
+            return updated.role == last.role && updated.text.hasPrefix(last.text)
+        }
+        // An unsaved streaming row has no storage ID. Never replace it with an older partial reply.
+        guard !previous.isPreloaded else { return true }
+        let boundary = oldRow.flatMap { incoming.rowIDs[$0] }
+        for message in incoming.messages.reversed() {
+            if message.id == boundary { break }
+            if message.role == last.role && message.text.hasPrefix(last.text) { return true }
+        }
+        return false
+    }
+
     func preload(
         _ restored: RestoredTranscript, references: [UUID: StoredMessageReference], for key: String,
-        readCoverage: SessionTranscriptPreview.ReadCoverage?
+        readCoverage: SessionTranscriptPreview.ReadCoverage?, session: HermesSession,
+        replacing expectedID: UUID?
     ) {
-        guard !restored.messages.isEmpty, entries[key] == nil, entries.count < maximumEntries,
-            let entry = makeEntry(restored, references: references, isPreloaded: true, readCoverage: readCoverage),
-            totalCost + entry.cost <= maximumCost
+        let previous = entries[key]
+        guard previous?.id == expectedID, !restored.messages.isEmpty,
+            let entry = refreshedEntry(
+                restored, references: references, previous: previous?.preview, readCoverage: readCoverage)
         else { return }
+        entry.activity = Activity(session)
+        if let previous, !catchesUp(entry.preview, to: previous.preview) {
+            previous.activity = entry.activity
+            return
+        }
+        var victim = key
+        if previous == nil, entries.count >= maximumEntries {
+            guard session.isWorking,
+                let idle = order.first(where: {
+                    entries[$0]?.preview.isPreloaded == true && entries[$0]?.activity?.working == false
+                })
+            else { return }
+            victim = idle
+        }
+        guard totalCost - (entries[victim]?.cost ?? 0) + entry.cost <= maximumCost else { return }
+        remove(victim)
         insert(entry, for: key)
     }
 
@@ -324,6 +423,7 @@ final class SessionTranscriptCache {
     }
 
     func removeAll() {
+        preloadTokens.removeAll()
         for entry in entries.values { entry.botWork?.cancel() }
         entries.removeAll()
         order.removeAll()
@@ -355,6 +455,7 @@ extension DockModel {
     func openingPreview(for key: String, session: HermesSession, seenAt: Date?) -> SessionTranscriptPreview? {
         guard var preview = sessionTranscriptCache.openingValue(for: key, botSource: botPreviewSource(session.id))
         else { return nil }
+        preview.isRunningPreview = session.isWorking
         if let coverage = preview.readCoverage {
             if coverage.updatedAt != session.lastUpdatedAt
                 || seenAt.map({ $0 >= max(coverage.updatedAt, coverage.latestRowAt) }) != true

@@ -380,6 +380,7 @@ final class DockModel: ObservableObject {
     private var pinScanStartedWithLoadedAt: Date?
     var isPatchingAllProfilePins = false
     var sessionTranscriptPreloadTask: Task<Void, Never>?
+    var pendingTranscriptRefreshes: [(HermesSession, String)] = []
     var allBotSessionsLoadedAt: Date?
     /// Coalesces Bot activity signal syncs into one pass per main-actor turn.
     var botActivitySyncPending = false

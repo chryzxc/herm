@@ -95,49 +95,81 @@ extension DockModel {
         }
     }
 
-    func scheduleTranscriptPreload(scanned: [HermesSession]? = nil) {
-        guard sessionTranscriptPreloadTask == nil, sessionTranscriptCache.hasPreloadCapacity else { return }
+    func scheduleTranscriptPreload(scanned: [HermesSession]? = nil, priority: (HermesSession, String)? = nil) {
+        guard !hasShutDown else { return }
+        if let (row, owner) = priority {
+            // Coalesce turn boundaries that arrive during a read, including start followed by completion.
+            pendingTranscriptRefreshes.removeAll { $0.0.id == row.id && $0.1 == owner }
+            if pendingTranscriptRefreshes.count >= Self.transcriptPreloadLimit {
+                pendingTranscriptRefreshes.removeFirst()
+            }
+            pendingTranscriptRefreshes.append((row, owner))
+        }
+        guard sessionTranscriptPreloadTask == nil else { return }
         let scope = profileScopeID
-        let current = (pinnedSessions + sessions.prefix(Self.transcriptPreloadLimit * 2)).map {
-            ($0, $0.profileID ?? scope)
-        }
-        let remote = (scanned ?? []).compactMap { session -> (HermesSession, String?)? in
-            guard let profile = Self.normalizedProfileID(session.profileID) else { return nil }
-            return (session, profile)
-        }
-        let candidates =
-            current.filter { $0.0.isPinned } + remote.filter { $0.0.isPinned }
-            + current.filter { !$0.0.isPinned } + remote.filter { !$0.0.isPinned }
         sessionTranscriptPreloadTask = Task(priority: .utility) { @MainActor [weak self] in
             guard let self else { return }
             defer {
                 sessionTranscriptPreloadTask = nil
+                pendingTranscriptRefreshes.removeAll()
                 // The cross-profile scan may finish while the first recents are warming.
-                if scanned == nil, !Task.isCancelled, profileScopeID == scope,
+                if scanned == nil, priority == nil, !Task.isCancelled, profileScopeID == scope,
                     case .ready(let rows) = allBotSessionsState
                 {
                     scheduleTranscriptPreload(scanned: rows)
                 }
             }
-            await preloadSessionTranscripts(
-                candidates, scope: scope,
-                limit: scanned == nil ? Self.earlyTranscriptPreloadLimit : Self.transcriptPreloadLimit)
+            guard await sessionTranscriptCache.waitForBackgroundReadWindow(),
+                !hasShutDown, profileScopeID == scope
+            else { return }
+            if priority == nil {
+                await preloadSessionTranscripts(
+                    preloadCandidates(scanned: scanned, scope: scope), scope: scope,
+                    limit: scanned == nil ? Self.earlyTranscriptPreloadLimit : Self.transcriptPreloadLimit)
+            }
+            while !pendingTranscriptRefreshes.isEmpty, !Task.isCancelled, !hasShutDown, profileScopeID == scope {
+                let (row, owner) = pendingTranscriptRefreshes.removeFirst()
+                guard sessionTranscriptCache.contains(workspaceIdentity(profileID: owner, sessionID: row.id)) else {
+                    continue
+                }
+                await preloadSessionTranscripts([(row, owner)], scope: scope, limit: 1)
+            }
         }
+    }
+
+    private func preloadCandidates(scanned: [HermesSession]?, scope: String?) -> [(HermesSession, String?)] {
+        let current = (pinnedSessions + sessions.prefix(Self.transcriptPreloadLimit * 2)).map {
+            ($0, $0.profileID ?? scope)
+        }
+        let localIDs = Set(
+            current.compactMap { row, owner in
+                owner.map { ProfileScopedID(profileID: $0, resourceID: row.id) }
+            })
+        let remote = (scanned ?? []).compactMap { session -> (HermesSession, String?)? in
+            guard let profile = Self.normalizedProfileID(session.profileID), !localIDs.contains(session.scopedID) else {
+                return nil
+            }
+            return (session, profile)
+        }
+        let main =
+            isBotModeLoaded
+            ? botMode.bots.filter { !$0.isHidden && $0.chat != nil }.map(botChatSession) : []
+        let pool = current + remote + main
+        return
+            pool.filter { $0.0.isWorking } + pool.filter { $0.0.isPinned }
+            + main + current + remote
     }
 
     private func preloadSessionTranscripts(_ candidates: [(HermesSession, String?)], scope: String?, limit: Int) async {
         var seen = Set<String>()
         var attempted = 0
         for (session, profile) in candidates {
-            guard !Task.isCancelled, !hasShutDown, profileScopeID == scope, sessionTranscriptCache.hasPreloadCapacity
+            guard !Task.isCancelled, !hasShutDown, profileScopeID == scope
             else { return }
             guard let profile = Self.normalizedProfileID(profile) else { continue }
             let key = workspaceIdentity(profileID: profile, sessionID: session.id)
             guard seen.insert(key).inserted, session.id != BotService.canonicalBotChatTitle,
-                key != transcriptPresentationID, !sessionTranscriptCache.contains(key),
-                let path = TranscriptHistoryPaging.pagePath(
-                    sessionID: session.id, profileID: profile,
-                    limit: TranscriptHistoryPaging.conversationBufferRowLimit, offset: 0)
+                key != transcriptPresentationID, sessionTranscriptCache.needsPreload(session, for: key)
             else { continue }
             guard attempted < limit else { return }
             while isRestoringSession {
@@ -146,7 +178,19 @@ extension DockModel {
             guard await sessionTranscriptCache.waitForBackgroundReadWindow(),
                 !Task.isCancelled, !hasShutDown, profileScopeID == scope
             else { return }
-            guard key != transcriptPresentationID, !sessionTranscriptCache.contains(key) else { continue }
+            guard key != transcriptPresentationID, sessionTranscriptCache.needsPreload(session, for: key) else {
+                continue
+            }
+            let previousID = sessionTranscriptCache.entryID(for: key)
+            // Cold opens can join the full first page. Refreshes only need the recent text.
+            let refreshing = previousID != nil
+            let pageSize =
+                refreshing ? TranscriptHistoryPaging.pageRowLimit : TranscriptHistoryPaging.conversationBufferRowLimit
+            guard
+                let path = TranscriptHistoryPaging.pagePath(
+                    sessionID: session.id, profileID: profile, limit: pageSize,
+                    offset: 0, inlineImages: !refreshing)
+            else { continue }
             attempted += 1
             do {
                 let token = sessionTranscriptCache.beginPreload(for: key)
@@ -154,6 +198,10 @@ extension DockModel {
                 let response = try await sessionTranscriptCache.warmFirstPage(path: path, client: sessionRPCClient)
                 guard let page = TranscriptHistoryPaging.page(from: response) else {
                     throw HermesGateway.GatewayError.malformedResponse
+                }
+                if let resolved = response["session_id"] as? String, resolved != session.id {
+                    // Prefix resolution and compaction redirects require foreground ownership proof.
+                    continue
                 }
                 if let owner = response["profile"] as? String, owner != profile {
                     throw HermesGateway.GatewayError.malformedResponse
@@ -163,13 +211,15 @@ extension DockModel {
                 let rows = await Self.projectStoredRowsOffMain(previewRows, priority: .utility)
                 let (restored, references) = await Self.parseMessagesOffMain(
                     rows, defaultBotProfileID: nil, defaultBotDisplayName: nil, priority: .utility)
-                guard !Task.isCancelled, !hasShutDown, profileScopeID == scope, key != transcriptPresentationID,
+                guard await sessionTranscriptCache.waitForBackgroundReadWindow(),
+                    !Task.isCancelled, !hasShutDown, profileScopeID == scope, key != transcriptPresentationID,
                     sessionTranscriptCache.isCurrentPreload(token, for: key)
                 else { continue }
                 sessionTranscriptCache.preload(
                     restored, references: references, for: key,
-                    readCoverage: Self.preloadReadCoverage(page, response: response, session: session, profile: profile)
-                )
+                    readCoverage: Self.preloadReadCoverage(
+                        page, response: response, session: session, profile: profile, pageSize: pageSize),
+                    session: session, replacing: previousID)
                 prepareBotPreview(for: key, sessionID: session.id)
             } catch is CancellationError {
                 return
@@ -182,12 +232,13 @@ extension DockModel {
 
     /// Only a complete, dated page for the exact owner can establish a read tail.
     private static func preloadReadCoverage(
-        _ page: TranscriptHistoryPaging.Page, response: [String: Any], session: HermesSession, profile: String
+        _ page: TranscriptHistoryPaging.Page, response: [String: Any], session: HermesSession, profile: String,
+        pageSize: Int
     ) -> SessionTranscriptPreview.ReadCoverage? {
         guard response["session_id"] as? String == session.id, response["profile"] as? String == profile,
             page.returned == page.rows.count,
             page.returned <= TranscriptHistoryPaging.pageRowLimit,
-            !page.isPaginated || page.returned < TranscriptHistoryPaging.conversationBufferRowLimit,
+            !page.isPaginated || page.returned < pageSize,
             page.rows.allSatisfy({ TranscriptHistoryPaging.rowID($0) != nil && $0["role"] is String }),
             let updatedAt = session.lastUpdatedAt
         else { return nil }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 
@@ -58,6 +59,101 @@ private final class PreloadingRegressionRPC: HermesRPCClientProtocol {
 
 @MainActor
 struct SessionPreloadingRegressionTests {
+    @Test func runningChatPreemptsIdlePreloadsAndRefreshesOnCompletion() async throws {
+        let suite = "SessionPreloadingRegressionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let client = PreloadingRegressionRPC()
+        let model = DockModel(defaults: defaults, rpcClient: client)
+        defer {
+            model.shutdown()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        model.profileScopeID = "one"
+        func row(_ id: String, working: Bool = false) -> HermesSession {
+            HermesSession(
+                id: id, profileID: "one", title: id, preview: "", startedAt: nil,
+                messageCount: 1, source: "test", isWorking: working)
+        }
+        model.sessions = (0..<8).map { row("idle\($0)") }
+        model.scheduleTranscriptPreload(scanned: [])
+        await model.sessionTranscriptPreloadTask?.value
+        #expect(!model.sessionTranscriptCache.hasPreloadCapacity)
+        let key = WorkspaceIdentity.session(profileID: "one", sessionID: "live")
+        model.sessions.append(row("live", working: true))
+        model.scheduleTranscriptPreload()
+        await model.sessionTranscriptPreloadTask?.value
+        let first = try #require(model.sessionTranscriptCache.entryID(for: key))
+        let reads = client.fetchedPaths.count
+        model.scheduleTranscriptPreload()
+        await model.sessionTranscriptPreloadTask?.value
+        #expect(client.fetchedPaths.count == reads)
+        model.sessions = [row("live")]
+        model.scheduleTranscriptPreload()
+        await model.sessionTranscriptPreloadTask?.value
+        #expect(client.fetchedPaths.count == reads + 1)
+        #expect(client.fetchedPaths.last?.contains("inline_images=false") == true)
+        #expect(client.fetchedPaths.last?.contains("limit=\(TranscriptHistoryPaging.pageRowLimit)") == true)
+        #expect(model.sessionTranscriptCache.entryID(for: key) != first)
+    }
+
+    @Test func rapidTurnBoundariesCoalesceBeforeReading() async throws {
+        let client = PreloadingRegressionRPC()
+        let suite = "SessionPreloadingRegressionTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let model = DockModel(defaults: defaults, loadArchives: false, rpcClient: client)
+        defer {
+            model.shutdown()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        model.profileScopeID = "one"
+        let key = model.workspaceIdentity(profileID: "one", sessionID: "chat")
+        let stored = ChatMessage(role: .hermes, text: "stored tail")
+        model.sessionTranscriptCache.store(
+            RestoredTranscript(messages: [stored], rowIDs: [1: stored.id]), references: [:], for: key)
+        for running in [true, false] {
+            let row = HermesSession(
+                id: "chat", profileID: "one", title: "Chat", preview: "", startedAt: nil,
+                messageCount: 1, source: "test", isWorking: running, hasUnreadUpdate: !running)
+            model.scheduleTranscriptPreload(priority: (row, "one"))
+        }
+        #expect(model.pendingTranscriptRefreshes.count == 1)
+        #expect(model.pendingTranscriptRefreshes.first?.0.isWorking == false)
+        await model.sessionTranscriptPreloadTask?.value
+        #expect(client.fetchedPaths.filter { $0.contains("/sessions/chat/messages") }.count == 1)
+        #expect(model.pendingTranscriptRefreshes.isEmpty)
+    }
+
+    @Test func backgroundRefreshKeepsRowIdentityAndRejectsOlderTails() throws {
+        let cache = SessionTranscriptCache()
+        let row = HermesSession(
+            id: "chat", profileID: "one", title: "Chat", preview: "", startedAt: nil,
+            messageCount: 2, source: "test", isWorking: true)
+        let image = NSImage(size: NSSize(width: 8, height: 8))
+        let prompt = ChatMessage(role: .user, text: "Request", image: image)
+        let partial = ChatMessage(role: .hermes, text: "In progress")
+        cache.store(
+            RestoredTranscript(messages: [prompt, partial], rowIDs: [1: prompt.id]),
+            references: [:], for: "chat")
+        let first = try #require(cache.entryID(for: "chat"))
+        func receive(_ text: String) {
+            let reread = ChatMessage(role: .user, text: "Request")
+            let reply = ChatMessage(role: .hermes, text: text)
+            cache.preload(
+                RestoredTranscript(messages: [reread, reply], rowIDs: [1: reread.id, 2: reply.id]),
+                references: [:], for: "chat", readCoverage: nil, session: row, replacing: first)
+        }
+        receive("In")
+        #expect(cache.value(for: "chat")?.messages.last?.text == "In progress")
+        receive("In progress now")
+        let refreshed = try #require(cache.value(for: "chat"))
+        #expect(refreshed.messages.first?.id == prompt.id)
+        #expect(refreshed.messages.first?.image === image)
+        #expect(refreshed.messages.last?.text == "In progress now")
+        #expect(!refreshed.isPreloaded)
+        receive("In progress but obsolete")
+        #expect(cache.value(for: "chat")?.messages.last?.text == "In progress now")
+    }
+
     @Test func heldScanKeepsDefaultActivityOnUnscopedRow() async throws {
         let suite = "SessionPreloadingRegressionTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

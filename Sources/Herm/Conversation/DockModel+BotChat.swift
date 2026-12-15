@@ -60,7 +60,9 @@ extension DockModel {
             HermesSession(
                 id: chat.sessionID, profileID: chat.profileID, title: bot.name, preview: chat.preview ?? "",
                 startedAt: chat.lastActive,
-                messageCount: 0, source: "hermes-bot"), chat.profileID
+                messageCount: 0, source: "hermes-bot",
+                isWorking: isBotModeLoaded && botMode.canonicalChatActivity.status(for: chat) == .running),
+            chat.profileID
         )
     }
 
