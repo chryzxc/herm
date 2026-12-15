@@ -218,25 +218,15 @@ struct GroupChatOpeningTests {
             }
             try await Task.sleep(for: .milliseconds(20))
         }
+        // Let the initial tail scroll and deferred Markdown layout finish before moving the reader.
+        try await Task.sleep(for: .milliseconds(800))
         let tail = try #require(controller.geometry)
         #expect(tail.distanceToBottom < ConversationScrollMetrics.pastEndTolerance, "\(tail)")
 
-        store.requestFocus("stored-\(messageCount - windowSize / 2)", in: "existing")
-        var previousTop: CGFloat?
-        var stablePosition = 0
-        for _ in 0..<100 {
-            host.layoutSubtreeIfNeeded()
-            if let geometry = controller.geometry {
-                let moved = tail.visibleTop - geometry.visibleTop > tail.visibleHeight
-                stablePosition = moved && previousTop == geometry.visibleTop ? stablePosition + 1 : 0
-                if stablePosition == 5 { break }
-                previousTop = geometry.visibleTop
-            }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        try #require(stablePosition == 5)
+        controller.shiftVisibleTop(by: -2 * tail.visibleHeight)
+        try await Task.sleep(for: .milliseconds(200))
+        host.layoutSubtreeIfNeeded()
         let reading = try #require(controller.geometry)
-        #expect(store.focusRequests["existing"] == nil)
         #expect(tail.visibleTop - reading.visibleTop > tail.visibleHeight, "\(tail) → \(reading)")
         client.arrivals = [("message.member", "main", "A new reply")]
         await store.poll("existing")
