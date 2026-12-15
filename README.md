@@ -1531,7 +1531,10 @@ Integrations loads each category on first use and keeps its inventory in memory 
 Plugins and hub-installed skills show **New version available** when Hermes reports one. Plugins read `update_available` from `plugins.manage`, and **Check for update** asks Hermes directly. Skills are checked once per profile with `hermes skills check`, and Installed Skills has a **Check for updates** button. Updating shows an indeterminate progress card because Hermes reports no step progress. Plugin updates that request new capabilities ask for consent first, and updates blocked by Hermes' security scan say so. Locally edited skills are never overwritten. Hermes has no update path for toolsets, connectors or MCP servers. Detail panes close with an icon-only X in the top-right corner.
 
 **Canvas** is built into Herm and updates with the app. In a local chat,
-open **+ → Design** and choose **Add artboard**, even before sending a message.
+open **+ → Canvas** and pick Desktop, Phone, Square or Letter before sending a
+message. **Add → Artboard presets** offers the same sizes later. Choose the
+hand tool to pan over artwork without moving layers. Press Escape to return
+to selection. Wider canvases also show text, rectangle and ellipse tools.
 The canvas stays in memory with the new chat draft until Hermes creates the
 session. Send a message before quitting Herm to save the artwork with that chat.
 No plugin setup is needed.
@@ -1539,11 +1542,24 @@ To watch the agent work, ask “Design three editable posters in Herm Design,
 one artboard at a time.” Agent editing uses the local terminal tool to call
 Herm’s built-in Design command. Approve it if your terminal policy prompts.
 The first successful edit opens the tab. As the agent saves, artboards and
-layers appear in sequence. Click the canvas to skip ahead. With macOS Reduce
+layers appear in sequence. A pointer labeled **Herm** follows the saved layers
+and fades out. Click, pan or zoom to skip ahead. With macOS Reduce
 Motion enabled, each save appears immediately. **Fit Artboards** starts on
 and keeps new boards in view. Drag the dotted background to pan or pinch
 to zoom. Click **Fit** (⌘0) to resume automatic fitting.
-Manual editing works even when the terminal tool is unavailable.
+Floating controls keep the canvas visible between tools. Use **−** and **+**
+at bottom right to zoom. Open the percentage menu
+to jump to a preset, focus the selected layer, bookmark a view or **Follow
+Herm’s edits**. Follow fits the artboard of the last changed layer on each
+agent save. Pan or zoom to take control. The bookmark lasts while the canvas
+is open. Navigate boards with the arrows or the **Layers** menu.
+
+Option-click an artboard or choose **Pin feedback** and click a spot to
+add its coordinates, layer and revision to the current chat draft. Add your
+instructions and send when ready. After an agent update, **Review agent
+changes** lets you jump to a changed layer or attach a summary of the latest
+observed changes to the chat. Manual editing works even when the terminal
+tool is unavailable.
 
 Herm keeps artwork in `~/Library/Application Support/Herm/Design` by local
 profile and chat. Opening a canvas from the earlier integration imports its

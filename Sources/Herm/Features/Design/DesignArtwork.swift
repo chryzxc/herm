@@ -7,8 +7,13 @@ struct DesignCamera: Equatable {
 
     static func fit(_ bounds: CGRect, in size: CGSize) -> Self {
         guard !bounds.isEmpty else { return Self(origin: .zero, scale: 1) }
-        let scale = max(0.001, min(2, (size.width - 48) / bounds.width, (size.height - 76) / bounds.height))
-        let origin = CGPoint(x: size.width / 2 - bounds.midX * scale, y: size.height / 2 + 10 - bounds.midY * scale)
+        // Allow for the floating palettes and board titles without clipping the grid.
+        // The lower edge can also host a second row of selection tools.
+        // Keep the fit stable when the selection changes.
+        let inset = min(100, max(0, (size.height - 48) / 2))
+        let height = size.height - 2 * inset
+        let scale = max(0.001, min(2, (size.width - 48) / bounds.width, height / bounds.height))
+        let origin = CGPoint(x: size.width / 2 - bounds.midX * scale, y: size.height / 2 - bounds.midY * scale)
         return Self(origin: origin, scale: scale)
     }
 

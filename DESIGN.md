@@ -3164,12 +3164,32 @@ The grid and canvas span the full inspector width. Keep the toolbar, layer
 controls and messages inset. Drag the dotted background to pan. Dots follow the artwork through pan and zoom.
 Show an open hand over that background and a closed hand while panning.
 Reveal agent saves board by board, fading in shapes and revealing new text
-from left to right. Keep manual edits immediate. Clicking the canvas skips
+from left to right. A pointer labeled Herm follows the revealed layers, skips
+rapid stops in dense batches and fades after the last layer. Keep the pointer
+at a constant screen size, hide it during direct interaction and omit it from
+exports and Reduce Motion presentations. Keep manual edits immediate. Clicking the canvas skips
 to the latest committed revision. Respect Reduce Motion. Exports and copies
 always use the complete artwork without the grid.
 Fit Artboards starts on, with a visible indicator, and follows the full
 composition until the user pans or zooms. Click Fit or press ⌘0 to resume. Artwork colors and
 type sizes come from the artwork. Chrome and selection use Herm roles.
+
+Show Desktop, Phone, Square and Letter in the empty canvas, with proportional
+thumbnails and dimensions. Wrap to two columns or offer a menu in short panes.
+Offer the same presets in Add. Hand mode pans over artwork without clearing
+selection. Escape exits the hand and pin tools. Wider canvases expose quick
+insert buttons for text, rectangles and ellipses when the target is clear.
+Extend the dotted workspace beneath floating control groups. Put creation and
+history at top left, feedback, review and workspace actions at top right.
+Keep tools and Layers at bottom left and zoom out, a live percentage menu,
+zoom in and Fit at bottom right. Show the artboard pager between them when
+it fits. Keep previous and next in Layers at every width. Float selection
+actions just above the tools. Fit reserves room for titles and selection actions.
+The percentage menu offers presets, selection focus, a temporary view bookmark
+and Follow Herm’s edits. Follow frames the most recently changed board on each
+agent save. Manual pan and zoom release it. Pin feedback stages board-relative
+coordinates and the revision in the owning chat. The latest agent change menu
+offers layer focus and a draft summary. Neither action sends a message.
 
 Keep Add, Undo, Redo and Fit visible at inspector width. Place export, refresh
 and layer deletion in the overflow menu. Add targets the selected board or the

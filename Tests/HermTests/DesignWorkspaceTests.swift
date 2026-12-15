@@ -294,6 +294,67 @@ struct DesignWorkspaceTests {
         #expect(try file.read().revision == 2)
     }
 
+    @Test func starterArtboardsAreEditableAndUndoableBeforeSending() async throws {
+        let client = DesignFixtureClient()
+        let model = DockModel(loadArchives: false, rpcClient: client)
+        let workspace = DesignWorkspace(model: model, owner: try #require(DesignOwner(model)), file: client.file)
+        await workspace.refresh()
+        for format in DesignFormat.allCases {
+            workspace.addBoard(format: format)
+            #expect(workspace.board?.frame.size == format.size)
+        }
+        let boards = try #require(workspace.scene?.boards)
+        #expect(boards.count == 4)
+        #expect(zip(boards, boards.dropFirst()).allSatisfy { $0.frame.maxX < $1.frame.minX })
+        workspace.history(.undo)
+        #expect(workspace.scene?.boards.count == 3)
+        workspace.history(.redo)
+        #expect(workspace.scene?.boards == boards)
+        #expect(client.calls.isEmpty)
+    }
+
+    @Test func followAndReviewUseTheLatestSavedBoardAndRespectManualZoom() async throws {
+        let client = DesignFixtureClient()
+        try client.seed()
+        let model = DockModel(initialSessionID: "review", loadArchives: false, rpcClient: client)
+        let workspace = DesignWorkspace(model: model, owner: try #require(DesignOwner(model)), file: client.file)
+        await workspace.refresh()
+        workspace.toggleFollow()
+        let changes = Data(
+            #"{"revision":1,"changes":[{"id":"sun","remove":true},{"id":"other","kind":"board","x":960,"text":"Other","width":600,"height":400}]}"#
+                .utf8)
+        _ = try client.file.publish(changes)
+        await workspace.refresh(live: true)
+        let review = try #require(workspace.review)
+        #expect(review.summary.contains("Removed [sun]"))
+        #expect(review.summary.contains("Added [other]"))
+        let size = CGSize(width: 400, height: 600)
+        let board = try #require(workspace.scene?.node("other"))
+        #expect(workspace.displayCamera(in: size) == DesignCamera.fit(board.frame, in: size))
+        workspace.camera = workspace.displayCamera(in: size).zoom(1.25, around: .zero)
+        #expect(!workspace.followingAgent)
+        workspace.shareReview(review) {}
+        #expect(model.attachedContexts.first?.body == review.summary)
+        #expect(client.calls.isEmpty)
+    }
+
+    @Test func pinStagesBoardCoordinatesOnlyForTheOwningChat() async throws {
+        let client = DesignFixtureClient()
+        try client.seed()
+        let model = DockModel(initialSessionID: "pin", loadArchives: false, rpcClient: client)
+        let workspace = DesignWorkspace(model: model, owner: try #require(DesignOwner(model)), file: client.file)
+        await workspace.refresh()
+        workspace.placePin(at: CGPoint(x: -40, y: 10)) {}
+        #expect(model.attachedContexts.isEmpty)
+        workspace.placePin(at: CGPoint(x: 555, y: 265)) {}
+        #expect(workspace.pin?.location == CGPoint(x: 585, y: 255))
+        #expect(model.attachedContexts.first?.body.contains("[sun]") == true)
+        model.sessionID = "elsewhere"
+        workspace.placePin(at: CGPoint(x: 20, y: 20)) {}
+        #expect(model.attachedContexts.count == 1)
+        #expect(client.calls.isEmpty)
+    }
+
     @Test func liveRefreshFollowsBoardsAndPreservesManualCamera() async throws {
         let client = DesignFixtureClient()
         let model = DockModel(initialSessionID: "design-live", loadArchives: false, rpcClient: client)
@@ -326,6 +387,25 @@ struct DesignWorkspaceTests {
         #expect(workspace.reveal == nil && workspace.scene?.revision == 3)
     }
 
+    @Test func agentCursorTracksBoardRelativeLayersAndFadesAfterTheSave() throws {
+        let client = DesignFixtureClient()
+        try client.seed()
+        let scene = try client.file.read()
+        let reveal = DesignReveal(from: nil, to: scene, continuing: nil, now: 10)
+        let cursor = DesignAgentCursor(scene: scene, reveal: reveal)
+        #expect(cursor.sample(at: 9) == nil)
+        let sun = try #require(cursor.sample(at: 10.31))
+        #expect(sun.point == CGPoint(x: 555, y: 265))
+        #expect(sun.opacity == 1)
+        let title = try #require(scene.node("title"))
+        let final = try #require(cursor.sample(at: cursor.end - 0.1))
+        #expect(final.point.x == DesignArtwork.frame(title).midX - 30)
+        #expect(final.opacity > 0 && final.opacity < 1)
+        #expect(cursor.sample(at: cursor.end) == nil)
+        let unchanged = DesignReveal(from: scene, to: scene, continuing: nil, now: 12)
+        #expect(DesignAgentCursor(scene: scene, reveal: unchanged).sample(at: 12.2) == nil)
+    }
+
     @Test func liveLayersAppearInBoardOrderAndContinueAcrossSaves() throws {
         let client = DesignFixtureClient()
         try client.seed()
@@ -345,6 +425,19 @@ struct DesignWorkspaceTests {
         #expect(next.node("sun")?.x == 40)
         let settled = DesignReveal(from: next, to: next, continuing: overlap, now: 20)
         #expect(settled.steps.isEmpty)
+    }
+
+    @Test func canvasFitClearsFloatingToolsAndTitles() {
+        let board = CGRect(x: -120, y: 220, width: 390, height: 844)
+        for size in [CGSize(width: 320, height: 460), CGSize(width: 980, height: 720)] {
+            let camera = DesignCamera.fit(board, in: size)
+            let top = camera.origin.y + board.minY * camera.scale
+            let bottom = camera.origin.y + board.maxY * camera.scale
+            #expect(top - 24 >= 56)
+            #expect(size.height - bottom >= 96)
+        }
+        let tiny = DesignCamera.fit(board, in: CGSize(width: 280, height: 140))
+        #expect(tiny.scale > 0.05)
     }
 
     @Test func gridKeepsReadableSpacingThroughZoom() {

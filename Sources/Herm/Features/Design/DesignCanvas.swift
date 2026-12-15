@@ -4,6 +4,7 @@ import SwiftUI
 struct DesignCanvas: NSViewRepresentable {
     @ObservedObject var workspace: DesignWorkspace
     var preview: DesignNode?
+    let pinPlaced: () -> Void
     let ask: () -> Void
 
     func makeNSView(context: Context) -> DesignCanvasView {
@@ -20,6 +21,7 @@ struct DesignCanvas: NSViewRepresentable {
         view.workspace = workspace
         view.preview = preview
         view.ask = ask
+        view.pinPlaced = pinPlaced
         view.present(preview == nil && workspace.editor == nil ? workspace.reveal : nil)
         view.window?.invalidateCursorRects(for: view)
         view.needsDisplay = true
@@ -31,25 +33,33 @@ final class DesignCanvasView: NSView {
     weak var workspace: DesignWorkspace?
     var preview: DesignNode?
     var ask: (() -> Void)?
+    var pinPlaced: (() -> Void)?
     override var isFlipped: Bool { true }
     override var preservesContentDuringLiveResize: Bool { false }
     override var acceptsFirstResponder: Bool { true }
     private var animation: Task<Void, Never>?
     private var reveal: DesignReveal?
+    private var agentCursor: DesignAgentCursor?
     private var presentedRevision: Int?
 
     func present(_ next: DesignReveal?) {
         guard next?.revision != presentedRevision || next == nil else { return }
         animation?.cancel()
         reveal = nil
-        guard let next, next.end > ProcessInfo.processInfo.systemUptime, !next.steps.isEmpty else { return }
+        agentCursor = nil
+        guard let scene = workspace?.scene, let next, next.end > ProcessInfo.processInfo.systemUptime,
+            !next.steps.isEmpty
+        else { return }
         presentedRevision = next.revision
         reveal = next
+        let cursor = DesignAgentCursor(scene: scene, reveal: next)
+        agentCursor = cursor
         animation = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
                 self.needsDisplay = true
-                if ProcessInfo.processInfo.systemUptime >= next.end {
+                if ProcessInfo.processInfo.systemUptime >= cursor.end {
+                    self.agentCursor = nil
                     self.reveal = nil
                     return
                 }
@@ -67,13 +77,17 @@ final class DesignCanvasView: NSView {
     private var drag: Drag?
     private var offset: CGSize = .zero
     private var camera: DesignCamera {
-        workspace?.camera ?? .fit(workspace?.scene?.bounds ?? .null, in: bounds.size)
+        workspace?.displayCamera(in: bounds.size) ?? .fit(.null, in: bounds.size)
     }
 
     override func resetCursorRects() {
         super.resetCursorRects()
+        if workspace?.placingPin == true {
+            addCursorRect(visibleRect, cursor: .crosshair)
+            return
+        }
         addCursorRect(visibleRect, cursor: .openHand)
-        guard let scene = workspace?.scene else { return }
+        guard workspace?.handTool != true, let scene = workspace?.scene else { return }
         let view = camera
         for board in scene.boards {
             let rect = CGRect(
@@ -148,6 +162,17 @@ final class DesignCanvasView: NSView {
             }
             context.restoreGState()
         }
+        if let pin = workspace.pin, pin.revision == scene.revision, let board = scene.node(pin.boardID) {
+            let x = view.origin.x + (board.x + pin.location.x) * view.scale
+            let y = view.origin.y + (board.y + pin.location.y) * view.scale
+            let dot = NSBezierPath(ovalIn: CGRect(x: x - 6, y: y - 6, width: 12, height: 12))
+            NSColor(Color.dockAccent).setFill()
+            dot.fill()
+            NSColor(Color.dockOnAccentText).setStroke()
+            dot.lineWidth = 2
+            dot.stroke()
+        }
+        agentCursor?.draw(at: now, camera: view, bounds: bounds, context: context)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -156,6 +181,15 @@ final class DesignCanvasView: NSView {
         needsDisplay = true
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
+        if workspace.placingPin || event.modifierFlags.contains(.option) {
+            workspace.placePin(at: camera.world(point)) { self.pinPlaced?() }
+            return
+        }
+        if workspace.handTool {
+            NSCursor.closedHand.set()
+            drag = Drag(start: point, camera: camera, node: nil, revision: scene.revision)
+            return
+        }
         let node = DesignArtwork.hit(camera.world(point), in: scene)
         workspace.selection = node?.id
         if event.clickCount == 2 {
@@ -201,6 +235,8 @@ final class DesignCanvasView: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         guard event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 else { return }
+        present(nil)
+        needsDisplay = true
         var next = camera
         next.origin.x += event.scrollingDeltaX
         next.origin.y += event.scrollingDeltaY
@@ -209,15 +245,24 @@ final class DesignCanvasView: NSView {
 
     override func magnify(with event: NSEvent) {
         guard event.magnification != 0 else { return }
+        present(nil)
+        needsDisplay = true
         workspace?.camera = camera.zoom(1 + event.magnification, around: convert(event.locationInWindow, from: nil))
     }
 
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, workspace?.handTool == true || workspace?.placingPin == true {
+            workspace?.handTool = false
+            workspace?.placingPin = false
+            return
+        }
         guard let workspace, workspace.editable, let node = workspace.selected, let revision = workspace.scene?.revision
         else {
             super.keyDown(with: event)
             return
         }
+        present(nil)
+        needsDisplay = true
         let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
         var point = node.frame.origin
         switch event.keyCode {
@@ -249,6 +294,8 @@ final class DesignCanvasView: NSView {
         else {
             return super.performKeyEquivalent(with: event)
         }
+        present(nil)
+        needsDisplay = true
         switch event.charactersIgnoringModifiers {
         case "0": workspace.camera = nil
         case "=", "-", "+":
@@ -276,6 +323,8 @@ final class DesignCanvasView: NSView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        present(nil)
+        needsDisplay = true
         guard let (board, point) = destination(sender), let revision = workspace?.scene?.revision,
             let text = sender.draggingPasteboard.string(forType: .string), text.unicodeScalars.count <= 4096,
             !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

@@ -41,7 +41,85 @@ final class DesignWorkspace: ObservableObject {
     @Published var notice: String?
     @Published private(set) var saving = false
     @Published var selection: String?
-    @Published var camera: DesignCamera?
+    @Published var camera: DesignCamera? {
+        didSet {
+            if followingAgent { followingAgent = false }
+            reveal = nil
+        }
+    }
+    @Published private(set) var followingAgent = false
+    private var agentBoardID: String?
+    @Published var bookmarkedView: (center: CGPoint, scale: CGFloat)?
+
+    func toggleFollow() {
+        let enable = !followingAgent
+        camera = nil
+        followingAgent = enable
+    }
+
+    func displayCamera(in size: CGSize) -> DesignCamera {
+        if let camera { return camera }
+        let target = followingAgent ? scene?.node(agentBoardID)?.frame : nil
+        return .fit(target ?? scene?.bounds ?? .null, in: size)
+    }
+    @Published var handTool = false
+    @Published var placingPin = false
+    @Published private(set) var pin: DesignPin?
+    private(set) var review: DesignReview?
+
+    func focus(_ node: DesignNode, in viewport: CGSize) {
+        guard let scene, scene.node(node.id) == node else { return }
+        let board = scene.node(node.board)
+        let rect = DesignArtwork.frame(node).offsetBy(dx: board?.x ?? 0, dy: board?.y ?? 0)
+        selection = node.id
+        camera = .fit(rect, in: viewport)
+    }
+
+    func placePin(at point: CGPoint, close: () -> Void) {
+        guard let scene, let target = DesignPin(world: point, scene: scene) else {
+            notice = "Choose a spot inside an artboard."
+            return
+        }
+        let layer = DesignArtwork.hit(point, in: scene)?.id ?? target.boardID
+        let x = Int(target.location.x.rounded())
+        let y = Int(target.location.y.rounded())
+        let context = ChatContext(
+            id: "design:\(owner.session):pin:\(target.boardID):\(x):\(y)",
+            title: "Canvas pin · \(x), \(y)",
+            body:
+                "Canvas revision \(scene.revision), artboard [\(target.boardID)], layer [\(layer)]. Point (\(x), \(y)) in design units from the artboard’s top left. Read the current document and check the target before editing."
+        )
+        guard stage(context) else { return }
+        pin = target
+        selection = layer
+        placingPin = false
+        close()
+        model?.requestComposerFocus()
+    }
+
+    func shareReview(_ review: DesignReview, close: () -> Void) {
+        guard scene?.revision == review.to else {
+            notice = "The canvas changed. Open the latest review."
+            return
+        }
+        let context = ChatContext(
+            id: "design:\(owner.session):review:\(review.to)",
+            title: "Canvas · \(review.changes.count) changes", body: review.summary)
+        guard stage(context) else { return }
+        close()
+        model?.requestComposerFocus()
+    }
+
+    private func stage(_ context: ChatContext) -> Bool {
+        guard current, editable, let model, model.sessionActionsReady, !model.isRestoringSession else {
+            notice = "Return to the original chat to add this context."
+            return false
+        }
+        model.attachedContexts.removeAll { $0.id == context.id }
+        model.attachedContexts.append(context)
+        notice = nil
+        return true
+    }
     @Published var editor: Editor?
     private var stagedImage: (board: String, revision: Int, id: UUID)?
     private var reading = false
@@ -106,10 +184,20 @@ final class DesignWorkspace: ObservableObject {
                     let openingLive =
                         scene == nil && next.revision == 1 && publication?.key == file.key
                         && now - (publication?.time ?? 0) < 3
-                    let animate =
+                    let agentSave =
                         (requestedLive || livePending || openingLive) && !saving
                         && next.canUndo == false && next.canRedo == false
-                        && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                    let before = scene ?? (openingLive ? DesignDocument().scene : nil)
+                    review = agentSave ? before.map { DesignReview(before: $0, after: next) } : nil
+                    if agentSave {
+                        let changed =
+                            review?.changes.last(where: { !$0.removed })?.node
+                            ?? review?.changes.last?.node ?? next.nodes.last
+                        agentBoardID = changed?.board ?? changed?.id
+                    }
+                    pin = nil
+                    placingPin = false
+                    let animate = agentSave && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                     reveal = animate ? DesignReveal(from: scene, to: next, continuing: reveal, now: now) : nil
                     scene = next
                     if selected == nil { selection = nil }
@@ -134,6 +222,8 @@ final class DesignWorkspace: ObservableObject {
         func didSave() {
             guard current else { return }
             editor = nil
+            pin = nil
+            placingPin = false
             if case .layer(let node) = edit { selection = node.id }
             if case .board(let id, _, _) = edit { selection = id }
             if let model { NotificationCenter.default.post(name: .hermDesignChanged, object: model) }
@@ -177,11 +267,22 @@ final class DesignWorkspace: ObservableObject {
         editor = Editor(id: selected.id, revision: scene.revision, draft: text)
     }
 
-    func addBoard() {
+    func addBoard() { addBoard(format: nil) }
+
+    func addBoard(format: DesignFormat?) {
         guard editable, let scene else { return }
         let start = scene.bounds.isNull ? .zero : CGPoint(x: scene.bounds.maxX + 80, y: scene.bounds.minY)
         camera = nil
-        commit(.board(UUID().uuidString, start, "Artboard \(scene.boards.count + 1)"), at: scene.revision)
+        handTool = false
+        if let format {
+            let board = DesignNode(
+                id: UUID().uuidString, kind: .board, board: nil,
+                x: start.x, y: start.y, width: format.size.width, height: format.size.height,
+                text: "\(format.rawValue) \(scene.boards.count + 1)", fill: DockArtworkFill(.white))
+            commit(.layer(board), at: scene.revision)
+        } else {
+            commit(.board(UUID().uuidString, start, "Artboard \(scene.boards.count + 1)"), at: scene.revision)
+        }
     }
 
     func handoff(withImage: Bool, close: () -> Void) {
@@ -213,8 +314,7 @@ final class DesignWorkspace: ObservableObject {
                 Selected Design \(selected.kind.rawValue) [\(selected.id)] on board [\(board.id)], revision \(scene.revision).
                 Read the current Herm Design document before editing. Preserve unrelated layers.
                 """)
-        model.attachedContexts.removeAll { $0.id == context.id }
-        model.attachedContexts.append(context)
+        guard stage(context) else { return }
         close()
         model.requestComposerFocus()
     }

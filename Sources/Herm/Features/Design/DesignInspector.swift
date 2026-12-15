@@ -20,25 +20,39 @@ struct DesignSurface: View {
     let visible: Bool
     @Environment(\.expandedReviewRouter) private var router
     @State private var sheet = false
+    @State private var viewport = CGSize.zero
     @State private var draft: DesignDraft?
     @FocusState private var typing: Bool
     private var style: DockThemePalette { DockThemePalette(theme: DockThemeRuntime.current) }
 
     var body: some View {
         VStack(spacing: 8) {
-            toolbar.dockPadding(.horizontal, DockSpacing.inspectorInset)
-            if let scene = workspace.scene, !scene.nodes.isEmpty {
-                DesignCanvas(workspace: workspace, preview: draft?.preview(in: scene), ask: { ask(false) })
+            Group {
+                if let scene = workspace.scene, !scene.nodes.isEmpty {
+                    DesignCanvas(
+                        workspace: workspace, preview: draft?.preview(in: scene), pinPlaced: finishHandoff,
+                        ask: { ask(false) }
+                    )
                     .background(Color.dockSurface2)
                     .clipped()
                     .disabled(workspace.editor != nil)
-            } else {
-                empty.dockPadding(.horizontal, DockSpacing.inspectorInset)
+                    .overlay(alignment: .bottom) {
+                        if workspace.editor == nil {
+                            navigation(scene).dockPadding(DockSpacing.group)
+                        }
+                    }
+                } else {
+                    empty.dockPadding(.horizontal, DockSpacing.inspectorInset).dockPadding(.vertical, 56)
+                }
             }
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.onChange(of: proxy.size, initial: true) { _, size in viewport = size }
+                }
+            )
+            .overlay(alignment: .top) { toolbar.dockPadding(DockSpacing.group) }
             if let editor = workspace.editor {
                 textEditor(editor).dockPadding(.horizontal, DockSpacing.inspectorInset)
-            } else if let scene = workspace.scene, !scene.nodes.isEmpty {
-                selectionBar(scene).dockPadding(.horizontal, DockSpacing.inspectorInset)
             }
             if workspace.owner.draft != nil, workspace.scene?.nodes.isEmpty == false {
                 Text("Send a message to save this design with the chat.")
@@ -84,6 +98,24 @@ struct DesignSurface: View {
         }
     }
 
+    private func navigation(_ scene: DesignScene) -> some View {
+        VStack(spacing: 5) {
+            if workspace.placingPin {
+                DockFloatingToolbar {
+                    Text("Click an artboard to pin feedback.").dockFont(.body)
+                    Button("Cancel") { workspace.placingPin = false }.buttonStyle(.dockSecondary)
+                }
+            } else if workspace.selected != nil {
+                DockFloatingToolbar { selectionBar(scene) }.frame(maxWidth: 380)
+            }
+            DesignNavigation(workspace: workspace, scene: scene, viewport: viewport) { kind, board in
+                workspace.handTool = false
+                workspace.placingPin = false
+                draft = .new(kind, on: board, revision: scene.revision)
+            }
+        }
+    }
+
     private var fullPage: some View {
         DockExpandedPage(
             title: SessionInspector.Section.design.navigationTitle,
@@ -102,6 +134,10 @@ struct DesignSurface: View {
         }
     }
 
+    private func finishHandoff() {
+        if expanded { close(restoring: false) }
+    }
+
     private func ask(_ image: Bool) {
         workspace.handoff(withImage: image) {
             if expanded { close(restoring: false) }
@@ -111,11 +147,7 @@ struct DesignSurface: View {
     private var empty: some View {
         VStack(spacing: 6) {
             if workspace.scene != nil {
-                Text("Design with Herm").dockFont(.body, weight: .semibold)
-                Text("Describe a design in chat or start with a blank artboard.")
-                    .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
-                Button("Add artboard", icon: .plus, action: workspace.addBoard)
-                    .buttonStyle(.dockPrimary).disabled(!workspace.editable)
+                DesignStarter(workspace: workspace)
             } else if workspace.stale == nil {
                 DockLoadingIndicator().accessibilityLabel("Loading design")
             } else {
@@ -127,91 +159,103 @@ struct DesignSurface: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 4) {
-            Menu {
-                Button("Artboard", action: workspace.addBoard)
-                Divider()
-                if let scene = workspace.scene,
-                    let board = workspace.board ?? (scene.boards.count == 1 ? scene.boards.first : nil)
-                {
-                    ForEach([DesignNode.Kind.text, .rect, .ellipse], id: \.rawValue) { kind in
-                        Button(kind.title) { draft = .new(kind, on: board, revision: scene.revision) }
+        HStack(spacing: 0) {
+            DockFloatingToolbar {
+                Menu {
+                    Button("Artboard", action: workspace.addBoard)
+                    Menu("Artboard presets") {
+                        ForEach(DesignFormat.allCases, id: \.self) { format in
+                            Button(format.rawValue + " · " + format.dimensions) { workspace.addBoard(format: format) }
+                        }
                     }
-                } else {
-                    Text("Select an artboard to add layers")
-                }
-            } label: {
-                DockIconLabel("Add", icon: .plus)
-            }
-            .menuStyle(.borderlessButton).fixedSize().disabled(!workspace.editable)
-            DockIconButton(icon: .arrowCounterClockwise, label: "Undo (⌘Z)", hasBackground: false, style: style) {
-                workspace.history(.undo)
-            }.disabled(!workspace.editable || workspace.scene?.canUndo != true)
-            DockIconButton(icon: .arrowClockwise, label: "Redo (⇧⌘Z)", hasBackground: false, style: style) {
-                workspace.history(.redo)
-            }.disabled(!workspace.editable || workspace.scene?.canRedo != true)
-            Spacer(minLength: 0)
-            DockIconButton(
-                icon: .frameCorners, label: "Fit artboards (⌘0)",
-                help: workspace.camera == nil
-                    ? "Fitting all artboards automatically. Pan or zoom to pause."
-                    : "Fit all artboards and follow new ones (⌘0)",
-                isOn: workspace.camera == nil, hasBackground: false, style: style
-            ) {
-                workspace.camera = nil
-            }.disabled(workspace.scene?.nodes.isEmpty != false)
-            DockMenu {
-                Button("Export artboards as PDF", icon: .filePdf) {
-                    if let scene = workspace.scene { DesignArtwork.export(scene, workspace: workspace) }
-                }.disabled(!workspace.editable || workspace.scene?.boards.isEmpty != false)
-                Button("Refresh design") { Task { await workspace.refresh() } }
-                if let node = workspace.selected, node.kind != .board, let scene = workspace.scene {
                     Divider()
-                    Button("Delete layer", role: .destructive) {
-                        workspace.commit(.remove(node.id), at: scene.revision)
+                    if let scene = workspace.scene,
+                        let board = workspace.board ?? (scene.boards.count == 1 ? scene.boards.first : nil)
+                    {
+                        ForEach([DesignNode.Kind.text, .rect, .ellipse], id: \.rawValue) { kind in
+                            Button(kind.title) { draft = .new(kind, on: board, revision: scene.revision) }
+                        }
+                    } else {
+                        Text("Select an artboard to add layers")
+                    }
+                } label: {
+                    if viewport.width < 330 {
+                        DockIcon(.plus, size: 15)
+                    } else {
+                        DockIconLabel("Add", icon: .plus)
+                    }
+                }
+                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Add").disabled(!workspace.editable)
+                DockToolDivider()
+                DockIconButton(icon: .arrowCounterClockwise, label: "Undo (⌘Z)", hasBackground: false, style: style) {
+                    workspace.history(.undo)
+                }.disabled(!workspace.editable || workspace.scene?.canUndo != true)
+                DockIconButton(icon: .arrowClockwise, label: "Redo (⇧⌘Z)", hasBackground: false, style: style) {
+                    workspace.history(.redo)
+                }.disabled(!workspace.editable || workspace.scene?.canRedo != true)
+            }
+            Spacer(minLength: 6)
+            DockFloatingToolbar {
+                if let scene = workspace.scene, !scene.boards.isEmpty {
+                    DockIconButton(
+                        icon: .mapPin, label: "Pin feedback", help: "Click a spot to add it to chat (⌥click)",
+                        isOn: workspace.placingPin, hasBackground: false, style: style
+                    ) {
+                        workspace.handTool = false
+                        workspace.placingPin.toggle()
                     }.disabled(!workspace.editable)
+                    if let review = workspace.review, !review.changes.isEmpty {
+                        DockMenu {
+                            Button("Add change summary to chat") {
+                                workspace.shareReview(review, close: finishHandoff)
+                            }
+                            Divider()
+                            ForEach(review.changes) { change in
+                                Button {
+                                    if let node = scene.node(change.id) ?? scene.node(change.node.board) {
+                                        workspace.focus(node, in: viewport)
+                                    }
+                                } label: {
+                                    Text(verbatim: change.detail + " · " + change.name)
+                                }.disabled(change.removed && scene.node(change.node.board) == nil)
+                            }
+                        } label: {
+                            DockIconButtonLabel(icon: .gitDiff, hasBackground: false, style: style)
+                        }
+                        .help("Review the latest agent changes")
+                        .accessibilityLabel("Review agent changes")
+                        .disabled(!workspace.editable)
+                    }
                 }
-            } label: {
-                DockIconButtonLabel(icon: .dotsThree, isBusy: workspace.saving, hasBackground: false, style: style)
-            }
-            .accessibilityLabel("More design actions").help("More design actions")
-            if !expanded {
-                DockIconButton(icon: .arrowsOut, label: "Expand Design", hasBackground: false, style: style) {
-                    if router?.present(fullPage) != true { sheet = true }
+                DockMenu {
+                    Button("Export artboards as PDF", icon: .filePdf) {
+                        if let scene = workspace.scene { DesignArtwork.export(scene, workspace: workspace) }
+                    }.disabled(!workspace.editable || workspace.scene?.boards.isEmpty != false)
+                    Button("Refresh design") { Task { await workspace.refresh() } }
+                    if let node = workspace.selected, node.kind != .board, let scene = workspace.scene {
+                        Divider()
+                        Button("Delete layer", role: .destructive) {
+                            workspace.commit(.remove(node.id), at: scene.revision)
+                        }.disabled(!workspace.editable)
+                    }
+                } label: {
+                    DockIconButtonLabel(icon: .dotsThree, isBusy: workspace.saving, hasBackground: false, style: style)
+                }
+                .accessibilityLabel("More design actions").help("More design actions")
+                if !expanded {
+                    DockIconButton(icon: .arrowsOut, label: "Expand Design", hasBackground: false, style: style) {
+                        if router?.present(fullPage) != true { sheet = true }
+                    }
                 }
             }
-        }
-    }
-
-    private func layerChoice(_ node: DesignNode) -> some View {
-        let name = String((node.text ?? node.kind.title).prefix(40))
-        let suffix = UUID(uuidString: node.id) == nil ? node.id : String(node.id.prefix(4))
-        return Button {
-            workspace.selection = node.id
-        } label: {
-            Text(verbatim: (node.kind == .board ? "" : "    ") + name + " · " + suffix)
         }
     }
 
     private func selectionBar(_ scene: DesignScene) -> some View {
-        let groups = Dictionary(grouping: scene.nodes, by: \.board)
-        return HStack(spacing: 4) {
-            Menu {
-                ForEach(scene.boards) { board in
-                    Section {
-                        layerChoice(board)
-                        ForEach((groups[board.id] ?? []).reversed()) { node in
-                            layerChoice(node)
-                        }
-                    }
-                }
-            } label: {
-                Text(verbatim: workspace.selected?.text ?? workspace.selected?.kind.title ?? "Select layer")
-                    .dockFont(.body).lineLimit(1).truncationMode(.middle)
-            }
-            .menuStyle(.borderlessButton)
-            .accessibilityLabel("Select artboard or layer")
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 3) {
+            Text(verbatim: workspace.selected?.text ?? workspace.selected?.kind.title ?? "")
+                .dockFont(.body).lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if let board = workspace.board {
                 DockIconButton(icon: .slidersHorizontal, label: "Layer properties", hasBackground: false, style: style)
                 {
