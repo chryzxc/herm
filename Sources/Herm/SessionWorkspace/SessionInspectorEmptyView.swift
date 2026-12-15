@@ -7,10 +7,9 @@ struct SessionInspectorEmptyView<ConversationCard: View>: View {
     @ViewBuilder let conversationCard: (SessionInspectorNewTab) -> ConversationCard
     @State private var showsAll = false
 
-    private let initialCount = 6
-
     var body: some View {
-        ScrollView {
+        let initialEntries = SessionInspectorNewTab.collapsedGrid(entries)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Open a new tab")
@@ -21,7 +20,7 @@ struct SessionInspectorEmptyView<ConversationCard: View>: View {
                         .foregroundStyle(Color.dockSecondaryText)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 8)], spacing: 8) {
-                    ForEach(showsAll ? entries : Array(entries.prefix(initialCount))) { entry in
+                    ForEach(showsAll ? entries : initialEntries) { entry in
                         switch entry {
                         case .conversation: conversationCard(entry)
                         case .section(let section): card(entry) { onOpen(section) }
@@ -30,7 +29,7 @@ struct SessionInspectorEmptyView<ConversationCard: View>: View {
                         }
                     }
                 }
-                if entries.count > initialCount {
+                if entries.count > initialEntries.count {
                     Button(showsAll ? "Show less" : "Show more") { showsAll.toggle() }
                         .buttonStyle(.dockSecondary)
                 }

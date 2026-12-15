@@ -97,6 +97,7 @@ extension SessionInspector {
         var navigationTitle: String {
             switch self {
             case .files: "Explorer"
+            case .design: "Canvas"
             case .pullRequests: "Pull requests"
             default: rawValue
             }
@@ -168,12 +169,12 @@ enum SessionInspectorNewTab: Hashable, Identifiable {
         (.section(.terminal), "Run commands in your workspace"),
         (.section(.browser), "Open a page or search the web"),
         (.section(.files), "Browse project files"),
+        (.section(.design), "Create and edit artboards with this chat"),
         (.section(.changes), "Review repository changes"),
         (.section(.pullRequests), "Browse this repository’s pull requests"),
         (.section(.issues), "Browse this repository’s issues"),
         (.section(.diff), "Review the attached diff"),
         (.section(.github), "Follow the linked pull request or issue"),
-        (.section(.design), "Create and edit artboards with this chat"),
         (.section(.artifacts), "Explore this session’s outputs"),
         (.section(.timeline), "Inspect session activity"),
         (.section(.iosSimulator), "Run the app in an iOS Simulator"),
@@ -194,5 +195,9 @@ enum SessionInspectorNewTab: Hashable, Identifiable {
         let open = Set(open)
         let closed = Set(visible.filter { !open.contains($0) }.map(Self.section))
         return cards.map(\.entry).filter { ($0 == .conversation && allowsConversation) || closed.contains($0) }
+    }
+
+    static func collapsedGrid(_ entries: [Self]) -> [Self] {
+        Array(entries.lazy.filter { $0 != .section(.changes) }.prefix(6))
     }
 }

@@ -86,7 +86,8 @@ struct DesignSurface: View {
 
     private var fullPage: some View {
         DockExpandedPage(
-            title: "Design", subtitle: "Current chat", close: { close() }, trailing: { EmptyView() },
+            title: SessionInspector.Section.design.navigationTitle,
+            subtitle: "Current chat", close: { close() }, trailing: { EmptyView() },
             content: { DesignSurface(workspace: workspace, expanded: true, visible: true) })
     }
 

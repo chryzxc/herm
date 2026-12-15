@@ -3123,11 +3123,11 @@ The active tab is revealed on selection, workspace change, reorder, and resize;
 if even the icons cannot all fit, horizontal scrolling remains available. The
 content below the title row does not move.
 
-**Design** is an on-demand native tab for a local chat. Its empty canvas and
+**Canvas** is an on-demand native tab for a local chat. Its empty canvas and
 manual editing are available independently of plugin and terminal settings.
 A new local chat opens the same editable canvas before its first message.
 Keep unsent artwork in memory with the profile and project draft. When Hermes
-creates the chat, keep the active Design tab open and save the artwork and
+creates the chat, keep the active Canvas tab open and save the artwork and
 undo history under its stored session ID. A runtime alias change must not
 switch documents.
 Agent edits use Herm’s built-in command through the local terminal tool.
@@ -5796,18 +5796,18 @@ Session PRs and Issues tabs appear only after Git is verified for the session's 
 The third panel allows closing every tab, including the final tab. No closed section
 is rendered or forced back into the strip. With no tabs open, show a compact
 “Open a new tab” heading and actionable cards for Browser, Terminal, Explorer,
-Artifacts, Source Control, and Timeline, plus Talk and, when the session has a
+Canvas, Artifacts, Source Control, and Timeline, plus Talk and, when the session has a
 GitHub repository, Pull requests and Issues. Talk renders the voice stage and
 runs voice only while its tab shows; leaving or collapsing the tab ends it, and
 Talk never reopens on its own after relaunch. Pull requests and Issues show the
 repository list; picking a row shows its detail over the list with an **All pull
 requests** / **All issues** link back. Cards are ordered by use: Talk,
-Conversation, Terminal, Browser, Explorer, Source Control, Pull requests, Issues,
+Conversation, Terminal, Browser, Explorer, Canvas, Source Control, Pull requests, Issues,
 Diff, GitHub, Artifacts, Timeline, then the simulators. Every card reserves two
 detail lines so the grid's rows share one height. Cards use existing section icons, theme
 surfaces, and 12pt title/detail text; they adapt to one column in narrow panes.
-Show the first six available choices initially; Show more reveals the remaining
-choices, including plugin panes, and Show less collapses them again.
+Show up to six available choices initially. Show more reveals Source Control and
+the remaining choices, including plugin panes. Show less collapses them again.
 The tab strip, + menu, and panel toggle keep their positions. The Conversation
 card and the + menu’s Conversation row share the split-view picker for sessions,
 Bot chats, and group chats. `SessionInspectorNewTab` defines the choices for

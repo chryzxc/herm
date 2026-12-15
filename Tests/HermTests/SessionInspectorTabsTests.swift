@@ -43,6 +43,21 @@ struct SessionInspectorTabsTests {
         #expect(tabs.workspace("session").tabs.isEmpty)
     }
 
+    @Test func canvasIsFeaturedAndSourceControlRequiresShowMore() {
+        let entries = SessionInspectorNewTab.grid(visible: SessionInspector.Section.allCases, open: [])
+        #expect(
+            SessionInspectorNewTab.collapsedGrid(entries) == [
+                .section(.talk), .conversation, .section(.terminal), .section(.browser), .section(.files),
+                .section(.design),
+            ])
+        #expect(entries.dropFirst(6).first == .section(.changes))
+        #expect(SessionInspectorNewTab.section(.design).title == "Canvas")
+
+        let limited = SessionInspectorNewTab.grid(visible: [.design, .changes], open: [], allowsConversation: false)
+        #expect(SessionInspectorNewTab.collapsedGrid(limited) == [.section(.design)])
+        #expect(limited.contains(.section(.changes)))
+    }
+
     @Test func gatewayResetsOldAutomaticLayoutAndKeepsChosenTabs() {
         typealias Section = SessionInspector.Section
         let oldDefault = InspectorPresentation(selected: Section.files.rawValue, closed: "")

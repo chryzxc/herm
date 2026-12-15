@@ -668,7 +668,7 @@ Chats groups and sorts background session activity off the main thread.
 Focusing an already-loaded split column keeps both conversations live while
 the inspector follows the selected column.
 
-Talk, Pull requests and Issues open as inspector tabs from its **Open a new tab** grid. The grid shows the first six available tools initially; use **Show more** to see the rest.
+The inspector’s **Open a new tab** grid puts **Canvas** among its primary tools where available. Use **Show more** for **Source Control** and the remaining tools, including Pull requests and Issues.
 Voice runs while the Talk tab shows. Choose **Conversation** from the inspector’s
 **+** menu or empty grid to open another session, Bot chat, or group chat in split view.
 Opening the inspector in the floating desktop panel keeps the conversation visible beside it, with the inspector tab row matching the chat header. The three panes default to roughly 25% list, 40% conversation, and 35% inspector, with adjustable dividers and minimum readable widths.
@@ -751,7 +751,7 @@ chat that owns them, including a bot's main chat under **Bots**.
 
 The empty chat centers the orb, introductory text, and composer together. Once a message appears, the welcome fades in place and the composer glides to the bottom. Transitions respect Reduce Motion and motion-free skins.
 
-Every third-panel tab can be closed, including the last one. With no tabs open, launch cards open Browser, Terminal, Explorer, Artifacts, Source Control, or Timeline; the **+** menu and **Command-Shift-T** remain available.
+Every third-panel tab can be closed, including the last one. With no tabs open, use the launch cards, the **+** menu, or **Command-Shift-T**.
 
 Tab close buttons have full-height click targets. Hover a tab’s icon or name to expand the tab in place, revealing its complete name and close button. Compact tabs return to icons when the pointer leaves. Labels use the available width; only the tabs needed to fit the strip collapse, with the active name kept visible when possible. Switching tabs or resizing reveals the active tab automatically. Drag its name or icon to move the tab while the window stays still; the tab menu also offers Move tab left/right. The + menu stays reachable, and each conversation keeps its order during the current app run.
 
@@ -1527,7 +1527,7 @@ Integrations loads each category on first use and keeps its inventory in memory 
 
 Plugins and hub-installed skills show **New version available** when Hermes reports one. Plugins read `update_available` from `plugins.manage`, and **Check for update** asks Hermes directly. Skills are checked once per profile with `hermes skills check`, and Installed Skills has a **Check for updates** button. Updating shows an indeterminate progress card because Hermes reports no step progress. Plugin updates that request new capabilities ask for consent first, and updates blocked by Hermes' security scan say so. Locally edited skills are never overwritten. Hermes has no update path for toolsets, connectors or MCP servers. Detail panes close with an icon-only X in the top-right corner.
 
-**Design** is built into Herm and updates with the app. In a local chat,
+**Canvas** is built into Herm and updates with the app. In a local chat,
 open **+ → Design** and choose **Add artboard**, even before sending a message.
 The canvas stays in memory with the new chat draft until Hermes creates the
 session. Send a message before quitting Herm to save the artwork with that chat.
@@ -1671,7 +1671,7 @@ local Hermes Agent as usual. Herm automatically refreshes its installed
 `herm` integration for rules, tool guards and MCP Apps. Your enabled or
 disabled setting stays the same. Herm leaves newer versions, local edits
 and copies from other sources alone. Start a new session to load updated
-tools. The Design inspector works independently.
+tools. The Canvas inspector works independently.
 
 One shared title row provides profile selection, Refresh, and a fixed status subtitle.
 Connectors instead identifies Account connections, including account-wide connection
