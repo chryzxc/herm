@@ -3118,7 +3118,7 @@ gateway’s supported tools. Gateway inspectors with no saved tab choices start
 in the shared Open a new tab grid. Previously chosen tabs stay scoped to the
 chat. The old automatic all-open layout is treated as an unset preference.
 A chat dragged from any enabled gateway uses the same Add as tab and New column
-targets. Split columns keep their composers on the bottom edge when focus moves. Dropping it on the inspector adds a chat tab to the active column
+targets and retains the gateway and profile of its sidebar row. Split columns keep their composers on the bottom edge when focus moves. Dropping it on the inspector adds a chat tab to the active column
 instead of replacing a tool tab. The focused chat determines which gateway
 and session the inspector uses. A gateway that cannot be resolved does not
 borrow the host workspace's data or tools.

@@ -253,9 +253,13 @@ struct GatewayWorkspaceTests {
         }
 
         let drag = SessionPaneDrag(sessionID: "identical", profileID: "default", title: "SSH chat", gatewayID: ssh.id)
-        let data = try JSONEncoder().encode(drag)
-        let dropped = try JSONDecoder().decode(SessionPaneDrag.self, from: data).destination
-        panes.open(dropped, target: .tab(0))
+        let provider = try dragProvider(drag)
+        let ordinaryText = NSItemProvider(object: "Text for the composer" as NSString)
+        #expect(SessionPaneDropDelegate.sessionProvider(in: [ordinaryText]) == nil)
+        let sessionProvider = try #require(SessionPaneDropDelegate.sessionProvider(in: [ordinaryText, provider]))
+        #expect(sessionProvider === provider)
+        let dropped = drag.destination
+        SessionPaneDropDelegate.openSession(from: sessionProvider, in: panes, target: .tab(0))
         try await waitUntil { panes.focusedProjection?.sessionActionsReady == true }
         let panel = try #require(panes.activePanel)
         let foreign = try #require(panes.focusedProjection)
@@ -282,6 +286,47 @@ struct GatewayWorkspaceTests {
         #expect(panes.focusedProjection == nil)
         #expect(panes.owner(of: dropped) == nil)
         #expect(launchRPC.requests.isEmpty)
+    }
+
+    @Test func droppedLaunchChatOpensInASecondaryGatewayTab() async throws {
+        let launchRPC = GatewayWorkspaceClient(label: "Launch")
+        let sshRPC = GatewayWorkspaceClient(label: "SSH")
+        let launch = DockModel(loadArchives: false, rpcClient: launchRPC)
+        let ssh = SecondaryGatewayWorkspace(settings: sshSettings(), client: sshRPC)
+        ssh.model.sessionID = "identical"
+        ssh.model.sessionProfileID = "default"
+        let workspaces = GatewayWorkspaces()
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        workspaces.start(store: GatewayConnectionStore(defaults: defaults, environment: [:]), primaryModel: launch)
+        ssh.panes.gatewayRuntime = { [weak workspaces] in workspaces?.paneRuntime($0) }
+        defer {
+            workspaces.stop()
+            ssh.stop()
+            launch.shutdown()
+        }
+
+        let drop = SessionPaneDrag(
+            sessionID: "identical", profileID: "default", title: "Launch chat", gatewayID: launch.gatewaySettings.id)
+        let provider = try dragProvider(drop)
+        SessionPaneDropDelegate.openSession(from: provider, in: ssh.panes, target: .tab(0))
+        try await waitUntil { ssh.panes.focusedProjection?.sessionActionsReady == true }
+        #expect(ssh.panes.activePanel?.tabs.map(\.gatewayID) == [ssh.id, nil])
+        #expect(ssh.panes.activePanel?.selected?.paneID == "identical")
+        #expect(ssh.panes.commandConversation?.controlRPCClient === launchRPC)
+        #expect(ssh.model.sessionID == "identical")
+        #expect(sshRPC.requests.isEmpty)
+    }
+
+    private func dragProvider(_ drag: SessionPaneDrag) throws -> NSItemProvider {
+        let data = try JSONEncoder().encode(drag)
+        let provider = NSItemProvider(object: drag.title as NSString)
+        provider.registerDataRepresentation(forTypeIdentifier: SessionPaneDrag.contentType.identifier, visibility: .all)
+        {
+            completion in
+            completion(data, nil)
+            return nil
+        }
+        return provider
     }
 
     @Test func droppingLaunchChatIntoSSHColumnsReadsFromLaunchOnly() async throws {

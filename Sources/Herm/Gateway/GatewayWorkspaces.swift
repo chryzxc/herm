@@ -67,7 +67,7 @@ final class GatewayWorkspaces: ObservableObject {
 
     func paneRuntime(_ id: String?) -> DockModel? {
         guard let id else { return primaryModel }
-        return workspace(id)?.model
+        return runtime(id)
     }
 
     func runtime(_ id: String) -> DockModel? {

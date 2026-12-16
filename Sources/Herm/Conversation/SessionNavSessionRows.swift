@@ -582,6 +582,7 @@ struct SessionNavBotSessionRow: View, Equatable {
         )
         .contentShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
         .dockHoverable().onTapGesture(perform: onOpen)
+        .sessionPaneDraggable(SessionPaneDrag(session: session))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(gatewayName.map { "\(bot.name) bot chat, Gateway: \($0)" } ?? "\(bot.name) bot chat")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)

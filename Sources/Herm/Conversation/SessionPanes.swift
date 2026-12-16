@@ -10,9 +10,10 @@ struct SessionPaneDrag: Codable, Equatable, Transferable {
     let title: String
     var gatewayID: String?
     static let pasteboardType = NSPasteboard.PasteboardType("io.github.chryzxc.Herm.session-pane")
+    static let contentType = UTType(exportedAs: pasteboardType.rawValue, conformingTo: .data)
 
     static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: UTType(exportedAs: pasteboardType.rawValue, conformingTo: .data))
+        CodableRepresentation(contentType: contentType)
     }
 
     var destination: QuickDestination {
@@ -134,7 +135,12 @@ final class SessionPaneStore: ObservableObject {
     var gatewayRuntime: (String?) -> DockModel? = { GatewayWorkspaces.shared.paneRuntime($0) }
 
     func owner(of destination: QuickDestination) -> DockModel? {
-        if let runtime, runtime.secondaryGatewaySettings?.id == destination.gatewayID { return runtime }
+        if let runtime,
+            destination.gatewayID == runtime.secondaryGatewaySettings?.id
+                || destination.gatewayID == runtime.gatewaySettings.id
+        {
+            return runtime
+        }
         return gatewayRuntime(destination.gatewayID)
     }
 
@@ -375,7 +381,11 @@ final class SessionPaneStore: ObservableObject {
     }
 
     func open(_ destination: QuickDestination, target: SessionPaneTarget) {
-        guard let runtime, owner(of: destination) != nil else { return }
+        guard let runtime, let owner = owner(of: destination) else { return }
+        // A launch gateway can arrive by its configured ID. Its stored tab identity
+        // uses nil so the same chat cannot appear a second time under an alias.
+        var destination = destination
+        destination.gatewayID = owner.secondaryGatewaySettings?.id
         // A detached conversation lives in its own window; bring that forward instead.
         if ConversationWindowStore.shared.focus(destination) { return }
         guard let id = destination.paneID,
@@ -675,31 +685,36 @@ struct SessionPaneDropDelegate: DropDelegate {
 
     private var animation: Animation? { DockMotion.animation(reduceMotion: reduceMotion, duration: 0.28) }
 
-    /// The pane type is not declared in the bundle, so its conformance check also matches
-    /// Finder files and text drags; those belong to the composer, never the tab/column hints.
-    static func isSessionPaneDrag(_ info: DropInfo) -> Bool {
-        info.hasItemsConforming(to: [SessionPaneDrag.pasteboardType.rawValue])
-            && !info.hasItemsConforming(to: [.fileURL, .url, .plainText, .image])
+    /// Only an explicit conversation representation belongs to the pane. A provider
+    /// may also include fallback content or a pinned-session reorder representation.
+    static func sessionProvider(in providers: [NSItemProvider]) -> NSItemProvider? {
+        providers.first { provider in
+            provider.registeredTypeIdentifiers.contains {
+                $0.caseInsensitiveCompare(SessionPaneDrag.pasteboardType.rawValue) == .orderedSame
+            }
+        }
     }
 
-    func validateDrop(info: DropInfo) -> Bool { Self.isSessionPaneDrag(info) }
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [SessionPaneDrag.contentType]) }
+
+    private func dropTarget(at x: CGFloat) -> SessionPaneTarget {
+        fixedTarget
+            ?? SessionPaneStore.dropTarget(
+                x: x > inspectorStart ? max(inspectorStart, x - inspectorWidth) : x,
+                width: width - inspectorWidth, columnCount: store.panels.count, fractions: fractions,
+                dividerWidth: dividerWidth)
+    }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         // AppKit can deliver one more update after `performDrop`; re-arming the hints then
         // would leave them stuck on screen. Mouse-button state is not a usable signal here:
         // it reads released during an AppKit drag session and with trackpad drag gestures.
-        guard Self.isSessionPaneDrag(info), !store.dropPerformed else {
+        guard validateDrop(info: info), !store.dropPerformed else {
             if target != nil { target = nil }
             return DropProposal(operation: .cancel)
         }
         NSCursor.closedHand.set()
-        let x = info.location.x
-        let next =
-            fixedTarget
-            ?? SessionPaneStore.dropTarget(
-                x: x > inspectorStart ? max(inspectorStart, x - inspectorWidth) : x,
-                width: width - inspectorWidth, columnCount: store.panels.count, fractions: fractions,
-                dividerWidth: dividerWidth)
+        let next = dropTarget(at: info.location.x)
         if next != target {
             HermHaptics.perform(.alignment)
             withAnimation(animation) { target = next }
@@ -716,25 +731,30 @@ struct SessionPaneDropDelegate: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        guard let dropped = target ?? fixedTarget,
-            let provider = info.itemProviders(for: [SessionPaneDrag.pasteboardType.rawValue]).first
+        guard !store.dropPerformed,
+            let provider = Self.sessionProvider(in: info.itemProviders(for: [SessionPaneDrag.contentType]))
         else { return false }
+        let dropped = dropTarget(at: info.location.x)
         store.dropPerformed = true
-        let store = store
-        let animation = animation
-        let prepare = prepare
+        Self.openSession(from: provider, in: store, target: dropped, animation: animation, prepare: prepare)
+        withAnimation(animation) { target = nil }
+        return true
+    }
+
+    static func openSession(
+        from provider: NSItemProvider, in store: SessionPaneStore, target: SessionPaneTarget,
+        animation: Animation? = nil, prepare: (@MainActor () -> Void)? = nil
+    ) {
         _ = provider.loadTransferable(type: SessionPaneDrag.self) { result in
             guard case .success(let payload) = result else { return }
             Task { @MainActor in
                 withAnimation(animation) {
                     guard store.owner(of: payload.destination) != nil else { return }
                     prepare?()
-                    store.open(payload.destination, target: dropped)
+                    store.open(payload.destination, target: target)
                 }
             }
         }
-        withAnimation(animation) { target = nil }
-        return true
     }
 }
 

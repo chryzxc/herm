@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The conversation workspace as columns, each a tab group of sessions. The active
 /// column shows the full header. Dragging a sidebar session over the row opens a new
@@ -154,7 +155,7 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
             .onChange(of: slots.map(\.id)) { _, _ in endResize() }
             .onDisappear { endResize() }
             .onDrop(
-                of: [SessionPaneDrag.pasteboardType.rawValue],
+                of: [SessionPaneDrag.contentType],
                 delegate: SessionPaneDropDelegate(
                     store: store, width: geometry.size.width,
                     fractions: fractions, dividerWidth: dividerWidth,
@@ -550,7 +551,7 @@ struct SessionPaneRoomDrop: ViewModifier {
                     }
                 }
                 .onDrop(
-                    of: [SessionPaneDrag.pasteboardType.rawValue],
+                    of: [SessionPaneDrag.contentType],
                     delegate: SessionPaneDropDelegate(
                         store: store, width: geometry.size.width, fractions: [], reduceMotion: reduceMotion,
                         target: $target,
@@ -591,7 +592,7 @@ struct SessionPaneInspectorDrop: ViewModifier {
                 }
             }
             .onDrop(
-                of: [SessionPaneDrag.pasteboardType.rawValue],
+                of: [SessionPaneDrag.contentType],
                 delegate: SessionPaneDropDelegate(
                     store: store, width: 0, fractions: [], fixedTarget: .tab(store.activeIndex),
                     reduceMotion: reduceMotion, target: $target))
