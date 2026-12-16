@@ -1688,14 +1688,15 @@ controls offer Quiet and refresh. List and grid controls belong to Quota.
 Activity lists every session that is working, waiting on the user, or finished
 with a result the user has not opened. The list has no cap; the body scrolls.
 
-- It has three sections, each with a `DockSectionLabel` and a live count:
+- The sections appear in this order, each with a `DockSectionLabel` and a live count:
   - **Needs your attention:** unresolved approvals and clarification questions.
   - **In progress:** working sessions and the working Bot count from
     `BotActivityBoard`. Show working Bots without current session rows as
     read-only avatars and names beside the count when space allows. Wrap them
     below the heading on narrow previews. A thin rule separates the section
     title from its trailing metadata.
-  - **Finished, not opened:** newest first.
+  - **Finished:** unopened results, newest first.
+  - **Review:** Kanban cards waiting for review.
 
   An empty section is omitted. Pending requests include other sessions, use a
   bounded request summary, and remain visible until answered or expired. Select

@@ -184,6 +184,8 @@ The notch changes to reflect what Hermes is doing, so you don't have to keep a t
 
 Choose **Tasks** for session activity and **Kanban** cards, or **Quota** for provider limits. The notch remembers your choice when it closes. Select a Kanban card to open its board and inspector. The notch checks Kanban every 15 seconds while work is active and about once a minute when idle. The initial load stays quiet, and unchanged or failed refreshes do not announce. Up to 30 recent card updates remain until opened; active cards stay visible.
 
+The notch quick panel shows **Needs your attention** first, followed by **In progress** and **Finished**. Kanban cards waiting for review appear below those sections when present.
+
 The Activity preview separates **Needs your attention**, **In progress**, and **Finished, not opened**. **In progress** shows the same working Bot count as the Bot picker. Working Bots without session rows appear beside the count or wrap below it on narrower screens. In each row, the Bot avatar or status icon shows activity alongside the chat title and latest update. The gateway and **Current** labels stay together beside the title.
 
 Approval requests and clarification questions show their own status and a short summary, including requests from other sessions. New requests open the preview; select the row to review and respond in the workspace.

@@ -185,7 +185,7 @@ struct EdgeNotchTask: Identifiable, Equatable {
     /// The notch groups sessions and Kanban cards together. Only running work
     /// is in progress; Kanban cards waiting in review get their own section.
     enum Section: Int, CaseIterable {
-        case inProgress, finished, review, attention
+        case attention, inProgress, finished, review
         var title: String {
             switch self {
             case .inProgress: "In progress"

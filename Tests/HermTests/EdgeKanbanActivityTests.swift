@@ -122,7 +122,7 @@ struct EdgeKanbanActivityTests {
         #expect(activity.rows(isCurrent: true).isEmpty)
     }
 
-    @Test func mergedListOrdersInProgressFinishedReviewAttention() {
+    @Test func mergedListOrdersAttentionBeforeInProgressAndFinished() {
         func row(_ id: String, _ phase: EdgeNotchTask.Phase, _ age: TimeInterval?, current: Bool = false)
             -> EdgeNotchTask
         {
@@ -139,8 +139,9 @@ struct EdgeKanbanActivityTests {
                 row("done", .finished, 1), row("blocked", .attention, 1), row("old", .working, 50),
                 row("queued", .pending, 5), row("current", .working, nil, current: true),
             ] + kanban)
-        #expect(rows.map(\.id) == ["current", "old", "kanban:4:main:task", "done", "queued", "blocked"])
-        #expect(rows.map(\.section) == [.inProgress, .inProgress, .inProgress, .finished, .review, .attention])
+        #expect(rows.map(\.id) == ["blocked", "current", "old", "kanban:4:main:task", "done", "queued"])
+        #expect(rows.map(\.section) == [.attention, .inProgress, .inProgress, .inProgress, .finished, .review])
+        #expect(EdgeNotchTask.Section.allCases == [.attention, .inProgress, .finished, .review])
     }
 
     @MainActor @Test func railReflectsKanbanWithoutInventingCurrentSessionActivity() {
