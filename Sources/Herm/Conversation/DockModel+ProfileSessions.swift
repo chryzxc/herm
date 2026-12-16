@@ -6,10 +6,11 @@ import Foundation
 struct RetainedProfileSessions: Equatable {
     var sessions: [HermesSession]
     var pinnedSessions: [HermesSession]
-    /// When the full history walk behind `sessions` finished, so a return
+    /// When the loaded history pages behind `sessions` were read, so a return
     /// inside the reuse window reads only the first page again.
     var historyLoadedAt: Date?
     var historyLastTotal: Int? = nil
+    var historyOffset: Int = 0
     /// The chat that was open when the profile was left, if any.
     var openSession: HermesSession?
 }
@@ -29,6 +30,7 @@ extension DockModel {
         retainedProfileSessions[scope] = RetainedProfileSessions(
             sessions: sessions, pinnedSessions: pinnedSessions, historyLoadedAt: historyLoadedAt,
             historyLastTotal: historyLoadedAt == nil ? nil : sessionHistoryLastTotal,
+            historyOffset: sessionHistoryOffset,
             openSession: openSessionToRetain(scope: scope))
     }
 
@@ -111,7 +113,7 @@ extension DockModel {
     }
 
     /// Hermes deleted the session: drop it from its profile's retained copy
-    /// and force a full walk on return.
+    /// and reconcile the previously loaded pages on return.
     func forgetRetainedSession(_ sessionID: String, profileID: String?) {
         guard let key = Self.normalizedProfileID(profileID) else { return }
         setKnownPin(nil, key: ProfileScopedID(profileID: key, resourceID: sessionID))

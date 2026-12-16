@@ -83,6 +83,8 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
         var seenAtByKey: [String: Date] = [:]
         var baselinedProfiles: Set<String> = []
         var pendingPrompts: [ProfileScopedID: SidebarSessionStatus] = [:]
+        var hasOlderSessions = false
+        var hasOlderAllBotSessions = false
 
         /// Every input `conversationGroups` and `SidebarAgentGrouping.merged` read.
         func hasSameConversations(as other: Inputs) -> Bool {
@@ -399,7 +401,9 @@ struct SessionNavSidebarSnapshot: Equatable, Sendable {
                         ? nil : project.id
                 }),
             seenAtByKey: seenStore.seenAtByKey, baselinedProfiles: seenStore.baselinedProfiles,
-            pendingPrompts: model.sidebarPrompts(model.sessionAttention)
+            pendingPrompts: model.sidebarPrompts(model.sessionAttention),
+            hasOlderSessions: model.hasOlderSessions,
+            hasOlderAllBotSessions: model.hasOlderAllBotSessions
         )
     }
 

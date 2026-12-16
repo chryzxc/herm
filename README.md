@@ -1639,6 +1639,9 @@ In **Bots → New Group Chat**, select members under their gateway names. The se
 
 Recents, Automations, and session search mix chats from all enabled gateways in newest-first order. Kanban worker transcripts are excluded from the Chats list and unread counts. The gateway pill identifies each row. The Bots list shows the available rosters together in collapsible gateway sections, each with an icon and count. Each gateway's folders stay separate. Use the filter icon beside search to narrow the list to one gateway.
 
+**Show more conversations** reveals ten rows at a time. Herm fetches older
+session pages as needed, including over SSH.
+
 Quota, Spend, Bots, and workspace Search show all active gateways by default. Choose a gateway by name to filter, or choose **All** to return to the combined view. Kanban’s All filter shows tasks in one board with gateway labels. Open a task to manage it on its own gateway. **Open chat** in the task details opens its linked session on that gateway. Work Activity, Calendar, Projects, and Automations use a full-width workspace for the selected gateway. A single gateway needs no switcher.
 
 In **Integrations**, choose a gateway before choosing a profile.

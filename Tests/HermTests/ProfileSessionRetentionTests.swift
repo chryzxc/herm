@@ -195,13 +195,14 @@ struct ProfileSessionRetentionTests {
             client.olderPageGate = (didStart, hold)
             client.rowsByProfile["bot-a"] = [["id": "a-pin", "title": "A pin", "pinned": true]]
             model.setProfileScope("bot-a")
-            let oldLoad = model.sessionLoadTask
+            await settle(model)
+            let oldLoad = model.loadSessions(olderPage: true)
             for await _ in started {}
-            #expect(model.sessionProjectionState == .loading)
+            #expect(model.isLoadingSessions)
             #expect(snapshot(model).allProfilePinPresentation.sessions.map(\.id) == ["a-pin"])
             model.setProfileScope("bot-b")
             #expect(snapshot(model).allProfilePinPresentation.sessions.map(\.id) == ["a-pin"])
-            #expect(model.retainedProfileSessions["bot-a"] == nil)
+            #expect(model.retainedProfileSessions["bot-a"]?.sessions.map(\.id) == ["a-pin"])
             release.finish()
             await oldLoad?.value
             await settle(model)

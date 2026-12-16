@@ -296,12 +296,15 @@ final class DockModel: ObservableObject {
     /// Background polls stay unpublished: flipping `isLoadingSessions` rebuilt
     /// the whole sidebar rail twice per poll and stuttered its scrolling.
     var isPollingSessions = false
-    /// Older rows are reused between full history reads. Each `/api/sessions`
-    /// page ranks every stored session in Hermes, so a full walk costs one
-    /// ranking per 100 sessions. Reconcile on a falling count, a cold or
-    /// expired scope, or an explicit refresh.
+    /// Refreshes reconcile only the history pages already requested.
     var sessionHistoryLoadedAt: (profileID: String?, date: Date)?
     var sessionHistoryLastTotal: Int?
+    var sessionHistoryOffset = 0
+    var allBotHistoryRows: [HermesSession] = []
+    var allBotHistoryOffset: Int? = 100
+    var allBotHistoryLoading = false
+    var allBotHistoryRevision = 0
+    var firstAllBotPageIsFull = false
     /// Each visited profile's last conversation list and open chat, by
     /// profile ID, so switching back shows it while Hermes is re-read.
     var retainedProfileSessions: [String: RetainedProfileSessions] = [:]
@@ -1185,6 +1188,7 @@ final class DockModel: ObservableObject {
         isRestoringSession = false
         sessionTranscriptCache.removeAll()
         retainedProfileSessions.removeAll()
+        resetAllBotHistory()
         knownProfilePins.removeAll()
         supersededPinScanByProfile.removeAll()
         supersededPinScanBySession.removeAll()

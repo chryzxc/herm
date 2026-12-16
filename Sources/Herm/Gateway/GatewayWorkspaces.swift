@@ -170,6 +170,12 @@ final class SecondaryGatewayWorkspace: Identifiable {
     let id: String
     var settings: GatewayConnectionSettings
     private(set) var index: HermesProjectionState<[HermesSession]> = .loading
+    private var olderSidebarRows: [HermesSession] = []
+    private var olderSidebarOffsets: [String: Int] = [:]
+    private var exhaustedSidebarScopes: Set<String> = []
+    private var sidebarHistoryRevision = 0
+    private var sidebarHistoryLoading = false
+    private var firstSidebarPageIsFull = false
     private(set) var projects: [GatewayProject] = []
     private(set) var projectSessions: [ProfileScopedID: HermesProjectionState<[HermesSession]>] = [:]
     private(set) var projectsIssue: String?
@@ -355,6 +361,32 @@ final class SecondaryGatewayWorkspace: Identifiable {
         let rows = type == .automation ? recents.automations : recents.conversations
         guard let profileID else { return rows }
         return rows.filter { ($0.profileID ?? "default") == profileID }
+    }
+
+    func hasOlderSidebarSessions(profileID: String?) -> Bool {
+        reachability == .connected && firstSidebarPageIsFull
+            && !exhaustedSidebarScopes.contains(profileID ?? "all")
+    }
+
+    func loadOlderSidebarSessions(profileID: String?) async {
+        guard hasOlderSidebarSessions(profileID: profileID), !sidebarHistoryLoading else { return }
+        let scope = profileID ?? "all"
+        let generation = connectionGeneration
+        let revision = sidebarHistoryRevision
+        sidebarHistoryLoading = true
+        defer { sidebarHistoryLoading = false }
+        do {
+            let page = try await rpc.sidebarSessionHistory(
+                profileID: profileID, offset: olderSidebarOffsets[scope] ?? (profileID == nil ? 100 : 0))
+            guard acceptsRead(generation), revision == sidebarHistoryRevision else { return }
+            olderSidebarOffsets[scope] = page.next
+            if page.next == nil { exhaustedSidebarScopes.insert(scope) }
+            olderSidebarRows = DockModel.mergingSidebarHistory(page.rows, with: olderSidebarRows)
+            publishIndex(.ready(DockModel.mergingSidebarHistory(indexedSessions, with: olderSidebarRows)))
+        } catch {
+            guard acceptsRead(generation), revision == sidebarHistoryRevision else { return }
+            model.actionErrors.report("Could not load more conversations", error: error)
+        }
     }
 
     var sidebarProjects: [GatewayProject] {
@@ -560,6 +592,10 @@ final class SecondaryGatewayWorkspace: Identifiable {
 
     func refresh() {
         guard !stopped else { return }
+        sidebarHistoryRevision &+= 1
+        olderSidebarRows = []
+        olderSidebarOffsets = [:]
+        exhaustedSidebarScopes = []
         pending.formUnion(.full)
         delayedRefresh?.cancel()
         delayedRefresh = nil
@@ -660,7 +696,9 @@ final class SecondaryGatewayWorkspace: Identifiable {
                     return SidebarAgentGrouping.sortedNewestFirst(rows, tieBreakByID: true)
                 }.value
                 guard acceptsRead(generation) else { return }
-                publishIndex(rows.isEmpty ? .empty : .ready(rows))
+                firstSidebarPageIsFull = DockModel.sidebarResponseHasFullPage(response.value)
+                let merged = DockModel.mergingSidebarHistory(rows, with: olderSidebarRows)
+                publishIndex(merged.isEmpty ? .empty : .ready(merged))
                 for row in rows { ConversationWindowStore.shared.retitle(row, gatewayID: id) }
             }
         } catch {

@@ -817,6 +817,28 @@ final class HermesControlRPC {
             "/api/profiles/sessions/sidebar?recents_profile=all&recents_limit=\(limit)&cron_limit=1&messaging_limit=1")
     }
 
+    func sidebarSessionHistory(profileID: String?, offset: Int) async throws -> (rows: [HermesSession], next: Int?) {
+        var query = URLComponents()
+        query.queryItems = [
+            URLQueryItem(name: "profile", value: profileID ?? "all"),
+            URLQueryItem(name: "offset", value: String(offset)),
+        ]
+        let result = try await client.fetchHTTP(
+            "/api/profiles/sessions?limit=100&min_messages=1&archived=exclude&order=recent&"
+                + (query.percentEncodedQuery ?? ""))
+        guard let rows = result["sessions"] as? [[String: Any]], let total = result["total"] as? Int, total >= 0,
+            !rows.isEmpty || offset >= total,
+            (result["errors"] as? [[String: Any]] ?? []).isEmpty,
+            (result["storage"] as? [String: String] ?? [:]).isEmpty
+        else { throw HermesGateway.GatewayError.malformedResponse }
+        let raw = UncheckedTranscriptValue(value: rows)
+        let sessions = try await Task.detached {
+            try DockModel.parseAllBotSessions(["recents": ["sessions": raw.value]])
+        }.value
+        let next = offset + min(100, rows.count)
+        return (sessions, next < total ? next : nil)
+    }
+
     /// Sessions whose ID or message text matches `query` (Hermes FTS).
     func searchSessions(query: String, limit: Int = 20, profileID: String? = nil) async throws -> [[String: Any]] {
         var components = URLComponents()

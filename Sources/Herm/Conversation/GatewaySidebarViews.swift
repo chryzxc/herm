@@ -128,7 +128,8 @@ struct GatewaySidebarRows: View {
     var showsGatewayBadge = true
     var profileScope = GatewaySidebarProfileScope(profileID: nil)
     @State private var isExpanded = true
-    @State private var showsMore = false
+    @State private var visibleSessionLimit = 10
+    @State private var isLoadingOlderSessions = false
     @State private var activeStatus: HermesStatus = .idle
     @State private var pinningID: String?
     @State private var renamingID: String?
@@ -191,13 +192,28 @@ struct GatewaySidebarRows: View {
             if showEmpty, sessions.isEmpty, gateway.issue == nil {
                 statusText(gateway.isRefreshing ? "Loading sessions…" : "No saved conversations")
             }
-            ForEach(showsMore ? sessions : Array(sessions.prefix(10)), id: \.[sidebarSection: rowSection]) { session in
+            ForEach(Array(sessions.prefix(visibleSessionLimit)), id: \.[sidebarSection: rowSection]) { session in
                 sessionRow(session, statusOverride: statusOverride)
             }
-            if sessions.count > 10 {
-                Button(showsMore ? "Show fewer" : "Show more on \(gateway.settings.name)") { showsMore.toggle() }
-                    .buttonStyle(.dockSecondary)
-                    .dockPadding(.leading, 12)
+            let canLoad = showEmpty && gateway.hasOlderSidebarSessions(profileID: nil)
+            let showsMore = sessions.count > visibleSessionLimit || canLoad
+            if showsMore || (visibleSessionLimit > 10 && sessions.count > 10) {
+                Button(showsMore ? "Show more on \(gateway.settings.name)" : "Show fewer") {
+                    guard showsMore else {
+                        visibleSessionLimit = 10
+                        return
+                    }
+                    visibleSessionLimit = max(10, min(visibleSessionLimit, sessions.count)) + 10
+                    guard canLoad, sessions.count < visibleSessionLimit else { return }
+                    isLoadingOlderSessions = true
+                    Task {
+                        defer { isLoadingOlderSessions = false }
+                        await gateway.loadOlderSidebarSessions(profileID: nil)
+                    }
+                }
+                .buttonStyle(.dockSecondary)
+                .disabled(isLoadingOlderSessions)
+                .dockPadding(.leading, 12)
             }
         }
         .onReceive(gateway.model.$status.removeDuplicates()) { activeStatus = $0 }

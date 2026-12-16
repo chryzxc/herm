@@ -2627,7 +2627,9 @@ profile, source, and project metadata. Pinned, Recents, Projects, Automations,
 and search accept loaded sessions from the additional gateways. Each gateway
 also has a collapsible section with its own new-chat and refresh actions.
 Recents, Automations, and Search merge those rows by last update before
-limiting the visible list. One Show more control expands the combined section.
+limiting the visible list. Show more reveals ten rows per click and requests an
+older page when the loaded rows run short. The first read is bounded and keeps
+pinned conversations available.
 Pinned preserves its manual ordering and Projects preserves its folder groups.
 The main gateway section starts collapsed since its chats already appear
 above it. A remote gateway shows a connection issue in its own section and

@@ -196,12 +196,11 @@ final class SessionNavigationState: ObservableObject {
 
     let selection = SessionNavigationSelectionState()
     let sidebarDisclosure = SessionSidebarDisclosureState()
-    @Published var showsAllConversations = false
+    @Published var recentSessionLimits: [SessionRecentsType: Int] = [:]
     /// The rail lists every profile's chats instead of the selected one's; a local preference.
     @Published var showsAllProfiles = UserDefaults.standard.bool(forKey: AllProfilesSessions.storageKey) {
         didSet { UserDefaults.standard.set(showsAllProfiles, forKey: AllProfilesSessions.storageKey) }
     }
-    @Published var showsAllAutomations = false
     @Published var selectedTaskID: UUID?
     @Published var selectedSessionID: String?
     /// User-chosen order of the rail's sections; a local preference.

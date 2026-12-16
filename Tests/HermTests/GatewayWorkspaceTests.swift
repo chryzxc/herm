@@ -189,6 +189,30 @@ struct GatewayWorkspaceTests {
         #expect(gateway.matchingSessions("Kite").isEmpty)
     }
 
+    @Test func sshRecentsOnlyReadTheNextPageOnRequest() async throws {
+        let client = GatewayWorkspaceClient(label: "Remote")
+        client.savedHistory = (0..<245).map {
+            ["id": "row-\($0)", "profile": "default", "title": "Session \($0)", "last_active": 500 - $0]
+        }
+        let gateway = SecondaryGatewayWorkspace(settings: sshSettings(), client: client)
+        defer { gateway.stop() }
+        gateway.model.isHermesConnected = true
+        gateway.start()
+        try await waitUntil { gateway.canStartChat }
+        #expect(gateway.sidebarSessions.count == 100)
+        #expect(client.historyOffsets.isEmpty)
+
+        await gateway.loadOlderSidebarSessions(profileID: nil)
+        #expect(gateway.sidebarSessions.count == 200)
+        #expect(client.historyOffsets == [100])
+        #expect(gateway.hasOlderSidebarSessions(profileID: nil))
+
+        await gateway.loadOlderSidebarSessions(profileID: nil)
+        #expect(gateway.sidebarSessions.count == 245)
+        #expect(client.historyOffsets == [100, 200])
+        #expect(!gateway.hasOlderSidebarSessions(profileID: nil))
+    }
+
     @Test func splitPanesResumeOnlyThroughTheirOwningGateway() async throws {
         let local = GatewayWorkspaceClient(label: "local")
         let remote = GatewayWorkspaceClient(label: "remote")
@@ -1234,6 +1258,8 @@ private struct PeerBotFixture {
 
 @MainActor
 private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
+    var savedHistory: [[String: Any]] = []
+    var historyOffsets: [Int] = []
     var onEvent: ((String, [String: Any]) -> Void)?
     var label: String
     var projects: [[String: Any]] = []
@@ -1346,6 +1372,7 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
             return ["session_id": "identical", "exists": true, "runtime_revision": 1, "runtime_generation": 1]
         }
         if path.hasPrefix("/api/profiles/sessions/sidebar?") {
+            if !savedHistory.isEmpty { return ["recents": ["sessions": Array(savedHistory.prefix(100))]] }
             return [
                 "recents": [
                     "sessions": [
@@ -1356,6 +1383,12 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
                     ]
                 ]
             ]
+        }
+        if path.hasPrefix("/api/profiles/sessions?"), !savedHistory.isEmpty {
+            let items = URLComponents(string: path)?.queryItems
+            let offset = Int(items?.first { $0.name == "offset" }?.value ?? "") ?? 0
+            historyOffsets.append(offset)
+            return ["sessions": Array(savedHistory.dropFirst(offset).prefix(100)), "total": savedHistory.count]
         }
         return ["messages": [[String: Any]](), "total": 0]
     }

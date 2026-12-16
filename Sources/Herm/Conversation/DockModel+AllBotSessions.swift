@@ -3,6 +3,53 @@ import Foundation
 extension DockModel {
     static let allBotSessionsLimit = 100
     static let transcriptPreloadLimit = 8
+
+    var hasOlderAllBotSessions: Bool { firstAllBotPageIsFull && allBotHistoryOffset != nil }
+
+    func loadOlderAllBotSessions() async {
+        guard !hasShutDown, hasOlderAllBotSessions, let offset = allBotHistoryOffset, !allBotHistoryLoading else {
+            return
+        }
+        allBotHistoryLoading = true
+        defer { allBotHistoryLoading = false }
+        let connection = gateway?.connectionIdentity
+        let revision = allBotHistoryRevision
+        do {
+            let page = try await interruptRPC.sidebarSessionHistory(profileID: nil, offset: offset)
+            guard !Task.isCancelled, !hasShutDown, connection == gateway?.connectionIdentity,
+                revision == allBotHistoryRevision
+            else { return }
+            allBotHistoryOffset = page.next
+            allBotHistoryRows = Self.mergingSidebarHistory(page.rows, with: allBotHistoryRows)
+            switch allBotSessionsState {
+            case .ready(let rows):
+                allBotSessionsState = .ready(Self.mergingSidebarHistory(rows, with: allBotHistoryRows))
+            case .stale(let rows, let message):
+                allBotSessionsState = .stale(
+                    Self.mergingSidebarHistory(rows, with: allBotHistoryRows), safeMessage: message)
+            default: break
+            }
+        } catch {
+            guard !Task.isCancelled, !hasShutDown, connection == gateway?.connectionIdentity,
+                revision == allBotHistoryRevision
+            else { return }
+            actionErrors.report("Could not load more conversations", error: error)
+        }
+    }
+
+    func resetAllBotHistory() {
+        allBotHistoryRevision &+= 1
+        allBotHistoryRows = []
+        allBotHistoryOffset = Self.allBotSessionsLimit
+    }
+
+    nonisolated static func mergingSidebarHistory(_ recent: [HermesSession], with older: [HermesSession])
+        -> [HermesSession]
+    {
+        var seen = Set<ProfileScopedID>()
+        return SidebarAgentGrouping.sortedNewestFirst(
+            (recent + older).filter { seen.insert($0.scopedID).inserted }, tieBreakByID: true)
+    }
     private static let earlyTranscriptPreloadLimit = 2
     static func allBotSessionsRefreshInterval(native: Bool) -> TimeInterval {
         // Native attachment reads each named profile. Legacy Hermes coalesces the combined endpoint itself.
@@ -14,6 +61,7 @@ extension DockModel {
     /// unless forced.
     func loadAllBotSessions(force: Bool = false) {
         guard allBotSessionsTask == nil else { return }
+        if force { resetAllBotHistory() }
         if !force, let loadedAt = allBotSessionsLoadedAt,
             Date().timeIntervalSince(loadedAt)
                 < Self.allBotSessionsRefreshInterval(native: sessionRPCClient.nativeVerified)
@@ -60,7 +108,8 @@ extension DockModel {
                         return !scannedIDs.contains(identity($0))
                             && ((delta?.working ?? $0.isWorking) || (delta?.unread ?? $0.hasUnreadUpdate))
                     } : []
-                let loaded = (scanned + retained).map { row in
+                firstAllBotPageIsFull = Self.sidebarResponseHasFullPage(body)
+                let loaded = Self.mergingSidebarHistory(scanned + retained, with: allBotHistoryRows).map { row in
                     guard let delta = allBotScanActivity?[identity(row)] else { return row }
                     return HermesSession(
                         id: row.id, profileID: row.profileID, title: row.title, preview: row.preview,
@@ -264,5 +313,10 @@ extension DockModel {
             else { return nil }
             return session
         }
+    }
+
+    static func sidebarResponseHasFullPage(_ body: [String: Any]) -> Bool {
+        let recents = body["recents"] as? [String: Any]
+        return ((recents?["sessions"] as? [[String: Any]])?.count ?? 0) >= allBotSessionsLimit
     }
 }

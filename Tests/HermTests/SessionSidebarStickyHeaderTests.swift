@@ -41,7 +41,7 @@ struct SessionSidebarStickyHeaderTests {
         }
         let navigation = SessionNavigationState()
         navigation.hasRequestedSessionIndex = true
-        navigation.showsAllConversations = true
+        navigation.recentSessionLimits[.conversations] = 40
         let storeURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(suite).json")
         defer { try? FileManager.default.removeItem(at: storeURL) }
         let store = WorkspaceStore(fileURL: storeURL)

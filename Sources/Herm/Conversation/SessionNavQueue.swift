@@ -57,6 +57,7 @@ struct SessionNavQueue: View, Equatable {
     @State private var archiveMutationRevision: UInt64 = 0
     @State private var sidebarLiveResults: [String: SidebarLiveResult] = [:]
     @State private var sessionSearchQuery = ""
+    @State private var loadingOlderRecents: SessionRecentsType?
     private struct Search: Equatable, Sendable {
         let query: String
         let primary: SessionSidebarSearch.Request?
@@ -1823,19 +1824,54 @@ struct SessionNavQueue: View, Equatable {
         }
     }
 
-    private func conversationExpansionButton(type: SessionRecentsType, style: DockThemePalette) -> some View {
-        let showingAll =
-            type == .automation ? navigationState.showsAllAutomations : navigationState.showsAllConversations
+    private func conversationExpansionButton(
+        type: SessionRecentsType, count: Int, primaryCount: Int, style: DockThemePalette
+    ) -> some View {
+        let limit = navigationState.recentSessionLimits[type] ?? 10
+        let hasPrimaryHistory =
+            includesPrimaryGateway
+            && (showsAllProfiles
+                ? sidebarSnapshot.inputs.hasOlderAllBotSessions : sidebarSnapshot.inputs.hasOlderSessions)
+        let peers = readySidebarGateways.filter {
+            $0.hasOlderSidebarSessions(profileID: profileScope(for: $0).profileID)
+        }
+        let showsMore = count > limit || hasPrimaryHistory || !peers.isEmpty
         return Button {
-            if type == .automation {
-                navigationState.showsAllAutomations.toggle()
-            } else {
-                navigationState.showsAllConversations.toggle()
+            guard showsMore else {
+                navigationState.recentSessionLimits[type] = 10
+                return
+            }
+            let next = max(10, min(limit, count)) + 10
+            navigationState.recentSessionLimits[type] = next
+            guard count < next else { return }
+            let olderPeers = peers.filter {
+                $0.sidebarRecents(type, profileID: profileScope(for: $0).profileID).count < next
+            }
+            .map { ($0, profileScope(for: $0).profileID) }
+            let readsPrimary = hasPrimaryHistory && primaryCount < next
+            guard readsPrimary || !olderPeers.isEmpty else { return }
+            loadingOlderRecents = type
+            Task {
+                defer { loadingOlderRecents = nil }
+                if readsPrimary {
+                    if showsAllProfiles {
+                        await model.loadOlderAllBotSessions()
+                    } else {
+                        await model.loadSessions(olderPage: true)?.value
+                    }
+                    sidebar.refresh()
+                }
+                for (gateway, profile) in olderPeers {
+                    await gateway.loadOlderSidebarSessions(profileID: profile)
+                }
             }
         } label: {
             HStack(spacing: 6) {
-                Text(showingAll ? "Show recent \(type.rowName)" : "Show more \(type.rowName)")
-                DockIcon(showingAll ? .caretUp : .caretDown)
+                Text(
+                    loadingOlderRecents == type
+                        ? "Loading more \(type.rowName)…"
+                        : showsMore ? "Show more \(type.rowName)" : "Show recent \(type.rowName)")
+                DockIcon(showsMore ? .caretDown : .caretUp)
                     .dockFont(.metadata, weight: .bold)
             }
             .dockFont(.control)
@@ -1844,6 +1880,9 @@ struct SessionNavQueue: View, Equatable {
             .contentShape(Rectangle())
         }
         .buttonStyle(.dockLink)
+        .disabled(loadingOlderRecents != nil)
+        .opacity(showsMore || limit > 10 ? 1 : 0)
+        .accessibilityHidden(!showsMore && limit <= 10)
     }
 
     /// Recents follow the selected Bot: another Bot's chat (kept in the model
@@ -2209,6 +2248,7 @@ struct SessionNavQueue: View, Equatable {
             )
         }
         let count = primary.count + additional.reduce(0) { $0 + $1.sessions.count }
+        let limit = navigationState.recentSessionLimits[type] ?? 10
         let canMarkRead =
             (includesPrimaryGateway && hasUnread(conversations, statuses, type: type))
             || additional.contains { $0.sessions.contains(where: \.hasUnreadUpdate) }
@@ -2231,16 +2271,23 @@ struct SessionNavQueue: View, Equatable {
                     conversationRows(
                         primary, type: type, isExpanded: expanded.wrappedValue, statuses: statuses, style: style)
                 } else if expanded.wrappedValue {
-                    let showsAll =
-                        type == .automation
-                        ? navigationState.showsAllAutomations : navigationState.showsAllConversations
                     combinedRows(
                         GatewaySidebarSession.merge(
-                            primary: primary, additional: additional, limit: showsAll ? nil : 10),
+                            primary: primary, additional: additional, limit: limit),
                         statuses: statuses, style: style)
-                    if count > 10 {
-                        conversationExpansionButton(type: type, style: style).dockPadding(.leading, 12)
-                    }
+                }
+                if expanded.wrappedValue,
+                    count > 10
+                        || (includesPrimaryGateway
+                            && (showsAllProfiles
+                                ? sidebarSnapshot.inputs.hasOlderAllBotSessions
+                                : sidebarSnapshot.inputs.hasOlderSessions))
+                        || readySidebarGateways.contains(where: {
+                            $0.hasOlderSidebarSessions(profileID: profileScope(for: $0).profileID)
+                        })
+                {
+                    conversationExpansionButton(type: type, count: count, primaryCount: primary.count, style: style)
+                        .dockPadding(.leading, 12)
                 }
             }
             .sessionSidebarRowsUnderStickyHeader()
@@ -2270,6 +2317,7 @@ struct SessionNavQueue: View, Equatable {
                         style: style
                     ) {
                         if includesPrimaryGateway {
+                            if showsAllProfiles { model.loadAllBotSessions(force: true) }
                             model.loadSessions(reconcileHistory: true)
                             controlCenter.refreshProjectNavigation()
                         }
@@ -2305,17 +2353,10 @@ struct SessionNavQueue: View, Equatable {
                 )
                 .dockPadding(.leading, 20)
             } else {
-                let visibleSessions =
-                    (type == .automation ? navigationState.showsAllAutomations : navigationState.showsAllConversations)
-                    ? conversations
-                    : Array(conversations.prefix(10))
+                let visibleSessions = Array(conversations.prefix(navigationState.recentSessionLimits[type] ?? 10))
                 ForEach(visibleSessions, id: \.[sidebarSection: "conversations"]) { session in
                     conversationSessionRow(session, statuses: statuses, style: style)
                 }
-            }
-            if conversations.count > 10 {
-                conversationExpansionButton(type: type, style: style)
-                    .dockPadding(.leading, 12)
             }
         }
     }

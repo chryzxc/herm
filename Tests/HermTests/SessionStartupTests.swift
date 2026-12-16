@@ -148,27 +148,26 @@ struct SessionStartupTests {
             client.rows = [["id": "live", "title": "Live"]]
             client.storedRows = (0..<151).map { ["id": "saved-\($0)", "title": "Saved \($0)"] }
             await model.loadSessions()?.value
+            await model.loadSessions(olderPage: true)?.value
             #expect(model.sessions.contains { $0.id == "saved-150" })
             #expect(model.sessions.contains { $0.id == "live" })
         }
     }
 
-    @Test func coldListShowsRecentSessionsAndPinsWhileTheSecondPageIsHeld() async throws {
+    @Test func coldListShowsRecentSessionsAndPinsBeforeAnOlderPageIsRequested() async throws {
         try await withModel { model, client in
             let profile = UUID().uuidString
             model.profileScopeID = profile
             client.rows = []
             client.storedRows = (0..<1501).map { ["id": "saved-\($0)", "pinned": $0 == 0] }
             client.transcriptRows = [["id": 1, "role": "assistant", "content": "Saved reply", "timestamp": 100]]
-            client.holdsOlderPage = true
             model.loadInitialWorkspaceSessions()
             #expect(model.workspaceStartup.phase == .loadingSessions)
-            let load = model.sessionLoadTask
-            await client.waitForOlderPage()
+            await model.sessionLoadTask?.value
 
             #expect(model.sessions.count == 100)
             #expect(model.pinnedSessions.map(\.id) == ["saved-0"])
-            #expect(model.sessionProjectionState == .loading)
+            #expect(model.sessionProjectionState == .ready(model.sessions))
             #expect(model.workspaceStartup.phase == .finished)
             await model.sessionTranscriptPreloadTask?.value
             #expect(client.preloadedSessionIDs.count == 2)
@@ -176,10 +175,7 @@ struct SessionStartupTests {
             let pinnedKey = WorkspaceIdentity.session(profileID: profile, sessionID: "saved-0")
             #expect(model.sessionTranscriptCache.value(for: pinnedKey)?.messages.first?.text == "Saved reply")
 
-            client.releaseOlderPage()
-            await load?.value
-            #expect(model.sessions.count == 1501)
-            #expect(client.sessionPageReads == 16)
+            #expect(client.sessionPageReads == 1)
             #expect(model.sessionProjectionState == .ready(model.sessions))
         }
     }
@@ -208,22 +204,24 @@ struct SessionStartupTests {
         }
     }
 
-    @Test func failedOlderPageKeepsRecentSessionsAndRetriesTheFullHistory() async throws {
+    @Test func failedOlderPageKeepsRecentSessionsAndRetriesThatPage() async throws {
         try await withModel { model, client in
             client.rows = []
             client.storedRows = (0..<151).map { ["id": "saved-\($0)"] }
             client.failsOlderPage = true
 
             await model.loadSessions()?.value
+            let loadedAt = model.sessionHistoryLoadedAt?.date
+            await model.loadSessions(olderPage: true)?.value
             #expect(model.sessions.count == 100)
-            #expect(model.sessionHistoryLoadedAt == nil)
+            #expect(model.sessionHistoryLoadedAt?.date == loadedAt)
             #expect(
                 model.sessionProjectionState
                     == .stale(
                         model.sessions, safeMessage: "Hermes session data is unavailable. Try refreshing."))
 
             client.failsOlderPage = false
-            await model.loadSessions(quiet: true)?.value
+            await model.loadSessions(olderPage: true)?.value
             #expect(model.sessions.count == 151)
             #expect(model.sessionProjectionState == .ready(model.sessions))
         }
@@ -233,8 +231,9 @@ struct SessionStartupTests {
         try await withModel { model, client in
             client.rows = []
             client.storedRows = (0..<151).map { ["id": "saved-\($0)"] }
+            await model.loadSessions()?.value
             client.holdsOlderPage = true
-            let first = model.loadSessions()
+            let first = model.loadSessions(olderPage: true)
             await client.waitForOlderPage()
 
             client.storedRows = [["id": "other-chat"]]
@@ -249,12 +248,13 @@ struct SessionStartupTests {
         }
     }
 
-    @Test func choosingARecentRowDuringHistoryLoadWinsOverStartupRestoration() async throws {
+    @Test func choosingARecentRowDuringHistoryLoadKeepsTheSelectedConversation() async throws {
         try await withModel { model, client in
             client.rows = []
             client.storedRows = (0..<151).map { ["id": "saved-\($0)"] }
+            await model.loadSessions()?.value
             client.holdsOlderPage = true
-            let restoration = model.restoreLatestSessionIfNeeded()
+            let older = model.loadSessions(olderPage: true)
             await client.waitForOlderPage()
 
             if let chosen = model.sessions.first(where: { $0.id == "saved-50" }) {
@@ -265,37 +265,56 @@ struct SessionStartupTests {
                 Issue.record("Recent row was unavailable before the second page finished")
             }
             client.releaseOlderPage()
-            await restoration?.value
+            await older?.value
 
             #expect(model.sessionID == "saved-50")
             #expect(model.sessions.count == 151)
         }
     }
 
+    @Test func initialListAndShowMoreEachReadASinglePage() async throws {
+        try await withModel { model, client in
+            client.rows = []
+            client.storedRows = (0..<1501).map { ["id": "saved-\($0)"] }
+            await model.loadSessions()?.value
+            #expect(client.sessionPageReads == 1)
+            #expect(model.sessions.count == 100 && model.hasOlderSessions)
+
+            await model.loadSessions(olderPage: true)?.value
+            #expect(client.sessionPageReads == 2)
+            #expect(model.sessions.count == 200 && model.hasOlderSessions)
+
+            await model.loadSessions(reconcileHistory: true)?.value
+            #expect(client.sessionPageReads == 4)
+            #expect(model.sessions.count == 200 && model.hasOlderSessions)
+        }
+    }
+
     @Test func quietRefreshReadsOnePageAndKeepsOlderHistory() async throws {
         try await withModel { model, client in
             client.rows = []
-            client.storedRows = (0..<1501).map { ["id": "saved-\($0)", "title": "Saved \($0)"] }
+            client.storedRows = (0..<151).map { ["id": "saved-\($0)", "title": "Saved \($0)"] }
             await model.loadSessions()?.value
+            await model.loadSessions(olderPage: true)?.value
             let initialReads = client.sessionPageReads
             client.storedRows?[0]["title"] = "Updated title"
             await model.loadSessions(quiet: true)?.value
             #expect(client.sessionPageReads - initialReads == 1)
-            #expect(model.sessions.count == 1501)
+            #expect(model.sessions.count == 151)
             #expect(model.sessions.first?.title == "Updated title")
-            #expect(model.sessions.contains { $0.id == "saved-1500" })
+            #expect(model.sessions.contains { $0.id == "saved-150" })
 
             // A side-effect foreground load (after a send, stop, or project
             // attach) also reuses history instead of walking every page.
             let beforeForeground = client.sessionPageReads
             await model.loadSessions()?.value
             #expect(client.sessionPageReads - beforeForeground == 1)
-            #expect(model.sessions.count == 1501)
+            #expect(model.sessions.count == 151)
 
             // An explicit refresh must still reconcile removals from older pages.
             client.storedRows?.removeLast()
             await model.loadSessions(reconcileHistory: true)?.value
-            #expect(!model.sessions.contains { $0.id == "saved-1500" })
+            #expect(!model.sessions.contains { $0.id == "saved-150" })
         }
     }
 
@@ -304,6 +323,7 @@ struct SessionStartupTests {
             client.rows = []
             client.storedRows = (0..<151).map { ["id": "saved-\($0)"] }
             await model.loadSessions()?.value
+            await model.loadSessions(olderPage: true)?.value
             client.storedRows?.removeLast()
             client.storedRows?.insert(["id": "replacement"], at: 0)
             model.sessionHistoryLoadedAt = (nil, Date().addingTimeInterval(-DockModel.sessionHistoryReuseWindow - 1))
@@ -327,6 +347,7 @@ struct SessionStartupTests {
             client.storedRows = (0..<151).map { ["id": "saved-\($0)"] }
             model.sessionIndexActivitySpacing = 0
             await model.loadSessions()?.value
+            await model.loadSessions(olderPage: true)?.value
             let initialReads = client.sessionPageReads
             model.refreshSessionIndexAfterActivity()
             await model.sessionLoadTask?.value

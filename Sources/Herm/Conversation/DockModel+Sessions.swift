@@ -40,6 +40,7 @@ extension DockModel {
         let shown = next.flatMap(profileSessionsToShow(for:))
         sessionHistoryLoadedAt = shown?.historyLoadedAt.map { (next, $0) }
         sessionHistoryLastTotal = shown?.historyLastTotal
+        sessionHistoryOffset = shown?.historyOffset ?? 0
         pendingSessionIndexRefresh = false
         sessionIndexRefreshTask?.cancel()
         sessionIndexRefreshTask = nil
@@ -128,7 +129,9 @@ extension DockModel {
     }
 
     @discardableResult
-    func loadSessions(profileID: String? = nil, quiet: Bool = false, reconcileHistory: Bool = false)
+    func loadSessions(
+        profileID: String? = nil, quiet: Bool = false, reconcileHistory: Bool = false, olderPage: Bool = false
+    )
         -> Task<Void, Never>?
     {
         guard !hasShutDown else { return nil }
@@ -140,6 +143,7 @@ extension DockModel {
             return nil
         }
         guard !isLoadingSessions, !(quiet && isPollingSessions) else { return sessionLoadTask }
+        if olderPage, !hasOlderSessions { return nil }
         sessionLoadTask?.cancel()
         sessionIndexWorkingEvents = nil
         if quiet { isPollingSessions = true } else { isLoadingSessions = true }
@@ -165,6 +169,28 @@ extension DockModel {
                 }
             }
             do {
+                if olderPage {
+                    let offset = sessionHistoryOffset
+                    let page = try await sessionRPCClient.fetchHTTP(
+                        Self.sessionIndexPath(profileID: scope, offset: offset))
+                    guard let rows = page["sessions"] as? [[String: Any]], let total = page["total"] as? Int,
+                        total >= 0,
+                        !rows.isEmpty || offset >= total
+                    else { throw HermesGateway.GatewayError.malformedResponse }
+                    let raw = UncheckedTranscriptValue(value: rows)
+                    let stored = await Task.detached {
+                        SessionIndexPage(rows: raw.value, profileID: scope).conversations
+                    }.value
+                    guard
+                        await publishSessionIndex(
+                            live: sessions, stored: stored, recent: nil, working: nil, loadGeneration: generation,
+                            scope: scope, quiet: false, retainingHistory: true)
+                    else { return }
+                    sessionHistoryLastTotal = total
+                    sessionHistoryOffset = offset + min(100, rows.count)
+                    sessionProjectionState = sessions.isEmpty ? .empty : .ready(sessions)
+                    return
+                }
                 if quiet {
                     guard await sessionTranscriptCache.waitForBackgroundReadWindow() else { return }
                 }
@@ -210,7 +236,7 @@ extension DockModel {
                 var publishedRecent = false
                 if sessions.isEmpty, let recent, !live.isEmpty || !storedRecent.isEmpty || !recent.pinned.isEmpty {
                     // The first REST page includes every pin and authoritative recency.
-                    // Keep the projection loading until older history has arrived.
+                    // Publish the first rows while the active-session read is in flight.
                     if sessionProjectionState != .loading { sessionProjectionState = .loading }
                     guard
                         await publishSessionIndex(
@@ -235,10 +261,13 @@ extension DockModel {
                     }
                 }
                 defer { activeRead?.cancel() }
+                let firstOffset = min(100, recentRows?.count ?? 0)
+                var loadedOffset = firstOffset
                 var older: [HermesSession] = []
                 if !reuseStoredHistory, let recentRows, let total {
-                    older = try await Self.fetchOlderSessions(
-                        client: sessionRPCClient, profileID: scope, offset: min(100, recentRows.count), total: total,
+                    (older, loadedOffset) = try await Self.fetchOlderSessions(
+                        client: sessionRPCClient, profileID: scope, offset: min(100, recentRows.count),
+                        total: min(total, sessionHistoryLoadedAt?.profileID == scope ? sessionHistoryOffset : 0),
                         backgroundCache: quiet ? sessionTranscriptCache : nil)
                 }
                 let active = await activeRead?.value
@@ -258,6 +287,7 @@ extension DockModel {
                 if let total, recentRows != nil {
                     if !reuseStoredHistory { sessionHistoryLoadedAt = (scope, Date()) }
                     sessionHistoryLastTotal = total
+                    sessionHistoryOffset = reuseStoredHistory ? max(sessionHistoryOffset, firstOffset) : loadedOffset
                 }
                 // Hermes names a session after its first turn; the header follows the list.
                 if let current = sessions.first(where: { currentSessionIDs.contains($0.id) }) {
@@ -282,6 +312,10 @@ extension DockModel {
         }
         sessionLoadTask = task
         return task
+    }
+
+    var hasOlderSessions: Bool {
+        sessionHistoryOffset > 0 && sessionHistoryOffset < (sessionHistoryLastTotal ?? 0)
     }
 
     private static func elapsedMilliseconds(since start: TimeInterval) -> Int {
@@ -463,7 +497,7 @@ extension DockModel {
     private static func fetchOlderSessions(
         client: HermesRPCClientProtocol, profileID: String?, offset: Int, total: Int,
         backgroundCache: SessionTranscriptCache?
-    ) async throws -> [HermesSession] {
+    ) async throws -> ([HermesSession], Int) {
         var rows: [HermesSession] = []
         var offset = offset
         var total = total
@@ -486,12 +520,12 @@ extension DockModel {
             try Task.checkCancellation()
             rows.append(contentsOf: parsed)
             offset += min(100, sessions.count)  // Pinned rows can be appended beyond the page.
-            total = pageTotal
+            total = min(total, pageTotal)
         }
-        return rows
+        return (rows, offset)
     }
 
-    /// A falling count reconciles immediately. Changes with no net decrease still get a periodic full read.
+    /// Reconcile the loaded pages periodically and when the gateway reports removals.
     static let sessionHistoryReuseWindow: TimeInterval = 900
 
     static func canReuseSessionHistory(
