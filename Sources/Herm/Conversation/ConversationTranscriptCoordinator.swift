@@ -251,8 +251,9 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         let landing = generation
         // ponytail: fixed failsafe; a page that never measures still reveals.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            guard let self, self.generation == landing else { return }
+            guard let self, self.generation == landing, self.controller.isConcealed else { return }
             self.controller.isConcealed = false
+            self.applyAnchor()
         }
     }
 
@@ -571,17 +572,34 @@ final class ConversationTranscriptCoordinator: ObservableObject {
         controller.shiftVisibleTop(
             by: page.anchor.correction(rowMinY: row.minY, visibleTop: geometry.visibleTop)
         ) { [weak self] in
-            guard let self, self.generation == page.generation, let landed = self.pendingPage else { return }
-            // Native Markdown can report its final height after the page first lands.
-            if !self.presentation.isAtBottom { self.restoredAnchor = landed.anchor }
-            self.pendingPage = nil
-            self.controller.isConcealed = false
-            self.controller.preparedPage = nil
-            if landed.isHistoryReveal {
-                self.scheduleHistoryFrame()
+            guard let self, self.generation == page.generation, self.pendingPage != nil else { return }
+            if self.controller.isConcealed, !page.isHistoryReveal {
+                // The clip can accept a shift before SwiftUI delivers the next row
+                // measurement. Keep the transcript hidden through that layout turn.
+                self.scheduleScroll { [weak self] in self?.finishAnchorLanding(generation: page.generation) }
             } else {
-                self.scheduleScroll { [weak self] in self?.resumeHistory() }
+                self.finishAnchorLanding(generation: page.generation)
             }
+        }
+    }
+
+    private func finishAnchorLanding(generation: UInt64) {
+        guard self.generation == generation, let landed = pendingPage else { return }
+        if controller.isConcealed, !landed.isHistoryReveal {
+            guard let geometry = controller.geometry,
+                let row = rowViewports.first(where: { $0.target.messageID == landed.anchor.messageID }),
+                abs(landed.anchor.correction(rowMinY: row.minY, visibleTop: geometry.visibleTop)) <= 0.5
+            else { return }
+        }
+        // Native Markdown can report its final height after the page first lands.
+        if !presentation.isAtBottom { restoredAnchor = landed.anchor }
+        pendingPage = nil
+        controller.isConcealed = false
+        controller.preparedPage = nil
+        if landed.isHistoryReveal {
+            scheduleHistoryFrame()
+        } else {
+            scheduleScroll { [weak self] in self?.resumeHistory() }
         }
     }
 

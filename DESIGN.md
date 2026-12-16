@@ -4875,6 +4875,8 @@ programmatic corrections and resize events do not trigger edge paging. One sessi
 coordinator owns mounting, anchors, navigation, and deferred scroll work. A page remains
 pending until its session, generation, range, and anchor match the measured row batch;
 settling alone never completes it. Session changes and explicit navigation cancel stale work.
+When returning to a saved reading position, reveal the transcript after the next
+layout turn confirms the anchor is still aligned with the native viewport.
 The document reports exact row positions in its own coordinates. Moving the
 viewport does not change them. Activity and reply content share one measured row,
 including zero-height rows for hidden messages.

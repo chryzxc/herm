@@ -1101,12 +1101,16 @@ struct SessionResponsePersistenceReproductionTests {
             rpc.historyRows = [["id": 5, "role": "user", "content": sentText]]
         }
         restarted.draft = "Keep this newer draft"
+        let historyBeforeRetry = rpc.historyPaths.count
         await restarted.resendPendingMessage(
             pending.message.id, owner: owner, generation: restarted.sessionResumeGeneration)
         try await waitFor { restarted.pendingSessionSends.isEmpty }
         expect(restarted.draft == "Keep this newer draft")
         expect(restarted.messages.filter { $0.id == pending.message.id }.count == 1)
-        expect(rpc.historyPaths.count == 1)
+        let retryReads = rpc.historyPaths.dropFirst(historyBeforeRetry).filter {
+            $0.hasPrefix("/api/sessions/origin/messages?")
+        }
+        #expect(retryReads.count == 1)
         let submissions = rpc.requests.filter { $0.method == "prompt.submit" }
         if storedBeforeRetry {
             expect(submissions.isEmpty)

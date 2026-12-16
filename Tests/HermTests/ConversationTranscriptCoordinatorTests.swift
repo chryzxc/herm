@@ -667,7 +667,7 @@ struct ConversationTranscriptCoordinatorTests {
     }
 
     @Test(arguments: [false, true])
-    func restoredAnchorStaysPinnedWhileRowsAboveSettle(paging: Bool) throws {
+    func restoredAnchorStaysPinnedWhileRowsAboveSettle(paging: Bool) async throws {
         let controller = ConversationScrollController()
         let coordinator = ConversationTranscriptCoordinator(controller: controller)
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 600))
@@ -682,6 +682,11 @@ struct ConversationTranscriptCoordinatorTests {
         }
         let anchor = try #require(coordinator.pendingPage?.anchor)
         coordinator.receiveLayout(layout(coordinator))
+        if !paging {
+            #expect(controller.isConcealed)
+            for _ in 0..<20 where controller.isConcealed { await Task.yield() }
+            #expect(!controller.isConcealed)
+        }
         #expect(coordinator.pendingPage == nil)
         let grown = { (by: CGFloat) in
             let base = self.layout(coordinator)
@@ -702,7 +707,7 @@ struct ConversationTranscriptCoordinatorTests {
         #expect(try #require(controller.geometry).visibleTop == top)
     }
 
-    @Test func restoredAnchorLandsWhenTheSessionScrollViewAttachesAfterLayout() throws {
+    @Test func restoredAnchorLandsWhenTheSessionScrollViewAttachesAfterLayout() async throws {
         let controller = ConversationScrollController()
         let coordinator = ConversationTranscriptCoordinator(controller: controller)
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 600))
@@ -720,6 +725,14 @@ struct ConversationTranscriptCoordinatorTests {
         fresh.documentView = Document(frame: NSRect(x: 0, y: 0, width: 640, height: 20_000))
         controller.clipView = fresh.contentView
         coordinator.contentResized()
+        #expect(controller.isConcealed)
+        // Simulate AppKit moving the clip after the first correction but before reveal.
+        controller.shiftVisibleTop(by: -20)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(controller.isConcealed)
+        coordinator.contentResized()
+        for _ in 0..<20 where controller.isConcealed { await Task.yield() }
+        #expect(!controller.isConcealed)
         #expect(coordinator.pendingPage == nil)
         let row = try #require(layout(coordinator).rows.first { $0.target.messageID == anchor.messageID })
         #expect(row.minY - (try #require(controller.geometry).visibleTop) == anchor.offset)
