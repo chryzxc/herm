@@ -373,6 +373,20 @@ struct PaneLayoutBudgetTests {
             Array(DockPaneResizeSchedule(pace: .sidebar, paused: true).entries(from: start, mode: .normal)) == [start])
     }
 
+    @Test func innerDividerOnlyPacesItsTwoNeighbors() {
+        for divider in 1...2 {
+            let lanes = (0..<3).map { DockPaneResizeLane.column($0, count: 3, divider: divider) }
+            #expect(lanes[divider - 1]?.index == 0)
+            #expect(lanes[divider]?.index == 1)
+            #expect(lanes.compactMap { $0?.count } == [2, 2])
+            #expect(lanes[divider == 1 ? 2 : 0] == nil)
+        }
+        let outer = (0..<3).compactMap { DockPaneResizeLane.column($0, count: 3, divider: nil) }
+        #expect(outer.map(\.index) == [0, 1, 2])
+        #expect(outer.map(\.count) == [3, 3, 3])
+        #expect(DockPaneResizeLane.column(0, count: 1, divider: nil) == nil)
+    }
+
     @Test func threeChatPanesReflowOnSeparateTicksBeforeTheDividerIsReleased() {
         let start = Date(timeIntervalSinceReferenceDate: 90)
         let laneTicks = (0..<3).map { index in

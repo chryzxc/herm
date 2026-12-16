@@ -25,15 +25,6 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
     /// Only the header changes branches when focus moves between mounted columns.
     @ViewBuilder let activeHeader: (Bool) -> ActiveHeader
     @ViewBuilder let conversation: (SessionPaneStore.Panel?, DockModel?, Bool) -> Conversation
-    @State private var target: SessionPaneTarget?
-    /// Resized column shares; ignored (equal columns) once the column count changes.
-    @State private var columnFractions: [CGFloat] = []
-    @Environment(\.dockHostResizing) private var hostResizing
-    @State private var resizeStart: [CGFloat]?
-    @State private var dividerUpdates = DockDividerUpdates()
-    @GestureState private var isResizingColumns = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     private struct Slot: Identifiable {
         let panel: SessionPaneStore.Panel?
         let isActive: Bool
@@ -50,11 +41,96 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
     }
 
     var body: some View {
+        let visible = slots
+        let columns = visible.enumerated().map { index, slot in
+            SessionPaneColumn(id: slot.id, isActive: slot.isActive, content: column(slot, isLeading: index == 0))
+        }
+        SessionPaneColumns(
+            slots: columns, store: store, isEnabled: isEnabled, headerHeight: headerHeight,
+            inspector: visible.count > 1 && store.activePanel?.selected?.groupRoomID == nil ? inspector : nil)
+    }
+
+    @ViewBuilder
+    private func column(_ slot: Slot, isLeading: Bool) -> some View {
+        if let panel = slot.panel {
+            let workspace = store.workspaceConversation(for: panel)
+            SessionPanelView(panel: panel, store: store, control: control, bots: bots, metrics: metrics) { tabs in
+                if slot.isActive, panel.selected?.groupRoomID == nil {
+                    activeHeader(isLeading)
+                } else {
+                    header(tabs, panel: panel, isLeading: isLeading)
+                }
+            } conversation: { projected in
+                conversation(panel, workspace ?? projected, slot.isActive)
+            }
+        } else {
+            VStack(spacing: 0) {
+                activeHeader(isLeading)
+                conversation(nil, store.runtime, true)
+            }
+        }
+    }
+
+    /// An inactive column's title row, matching the primary header's height, fill and separator.
+    private func header(_ content: AnyView, panel: SessionPaneStore.Panel, isLeading: Bool) -> some View {
+        let showsLeading = isLeading && leadingControls != nil
+        return HStack(spacing: 4) {
+            if showsLeading, let leadingControls { leadingControls }
+            content
+            // A room column has no session to activate; its actions sit in the room's own bar.
+            if let destination = panel.selected, let selectedID = destination.paneID, destination.groupRoomID == nil {
+                let activate = { store.activate(selectedID, in: panel.id) }
+                Spacer(minLength: 8)
+                columnControls?(destination, panel, activate)
+                // The inspector follows the active column: opening it here makes this column active.
+                DockSidebarToggle(isCollapsed: true, edge: .trailing) {
+                    activate()
+                    onOpenInspector()
+                }
+            } else if panel.usesWorkspaceConversation, panel.selected == nil {
+                Spacer(minLength: 8)
+                DockSidebarToggle(isCollapsed: true, edge: .trailing) {
+                    store.focusWorkspaceConversation()
+                    onOpenInspector()
+                }
+            }
+        }
+        .dockPadding(.leading, showsLeading && usesWindowChrome ? DockWindowChrome.sidebarToggleLeading : 8)
+        .dockPadding(.trailing, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: headerHeight)
+        .background { if usesWindowChrome { TitlebarDoubleClickArea() } }
+        .dockShellChrome(usesWindowChrome)
+        .background(usesWindowChrome ? Color.clear : Color.dockCanvas)
+        .overlay(alignment: .bottom) { if usesWindowChrome { DockWindowChrome.titleRowSeparator } }
+    }
+}
+
+private struct SessionPaneColumn<Content: View>: Identifiable {
+    let id: String
+    let isActive: Bool
+    let content: Content
+}
+
+/// Keep changing widths and drag hints below the conversation builders. A divider
+/// movement should place the existing columns without rebuilding their routers.
+private struct SessionPaneColumns<Content: View>: View {
+    let slots: [SessionPaneColumn<Content>]
+    let store: SessionPaneStore
+    let isEnabled: Bool
+    let headerHeight: CGFloat
+    let inspector: AnyView?
+    @State private var target: SessionPaneTarget?
+    /// Resized column shares; ignored (equal columns) once the column count changes.
+    @State private var columnFractions: [CGFloat] = []
+    @Environment(\.dockHostResizing) private var hostResizing
+    @State private var resizeStart: [CGFloat]?
+    @State private var dividerUpdates = DockDividerUpdates()
+    @GestureState private var draggedDivider: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
         GeometryReader { geometry in
-            let slots = slots
-            // The inspector follows the main conversation, which a room tab hides.
-            let inspector =
-                slots.count > 1 && store.activePanel?.selected?.groupRoomID == nil ? inspector : nil
             // Beside the active column while every column keeps its minimum width; when that
             // would crowd them, it floats over the neighbor instead of squeezing every column.
             let dividerWidth = DockLayout.paneDivider
@@ -75,7 +151,7 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
             let inspectorStart = widths.prefix(activeSlot + 1).reduce(0, +) + CGFloat(activeSlot) * dividerWidth
             // Columns keep their widths while a drag hovers: only the hints change, so the
             // transcripts never re-lay out mid-drag. The new column appears on drop.
-            let zone = isEnabled ? SessionPaneStore.newColumnZone(columnCount: store.panels.count) : 0
+            let zone = isEnabled ? SessionPaneStore.newColumnZone(columnCount: slots.count) : 0
             let isLast = { (index: Int) in index == slots.count - 1 }
             HStack(spacing: 0) {
                 ForEach(Array(slots.enumerated()), id: \.element.id) { index, slot in
@@ -83,31 +159,30 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
                         if index > 0 {
                             divider(before: index, fractions: fractions, available: available).zIndex(1)
                         }
-                        DockPaneViewport(
-                            resizeLane: slots.count > 1 ? .init(index: index, count: slots.count) : nil
-                        ) {
-                            column(slot, isLeading: index == 0)
-                        }
-                        .frame(width: widths[index], height: geometry.size.height)
-                        // The hovered column's chat clears below its header so the drop hint
-                        // never sits over a visible transcript. Use bounds clipping in normal use.
-                        .clipShape(
-                            SessionPaneDropClip(
-                                headerHeight: headerHeight, hidesBody: isTabTarget(slot),
-                                trailingInset: isNewColumnTarget && isLast(index) ? widths[index] * zone : 0
-                            )
-                        )
-                        .overlay(alignment: .leading) {
-                            // While a session is dragged over the row, every column shows it
-                            // takes a tab; the hovered one lights up.
-                            if target != nil {
-                                SessionPaneDropHint(
-                                    title: "Add as tab", icon: .plus, isActive: isTabTarget(slot)
+                        let lane = DockPaneResizeLane.column(
+                            index, count: slots.count, divider: hostResizing ? nil : draggedDivider)
+                        DockPaneViewport(resizeLane: lane) { slot.content }
+                            .environment(\.dockHostResizing, hostResizing || (draggedDivider != nil && lane != nil))
+                            .frame(width: widths[index], height: geometry.size.height)
+                            // The hovered column's chat clears below its header so the drop hint
+                            // never sits over a visible transcript. Use bounds clipping in normal use.
+                            .clipShape(
+                                SessionPaneDropClip(
+                                    headerHeight: headerHeight, hidesBody: isTabTarget(slot),
+                                    trailingInset: isNewColumnTarget && isLast(index) ? widths[index] * zone : 0
                                 )
-                                .padding(.top, headerHeight)
-                                .frame(width: widths[index] * (isLast(index) ? 1 - zone : 1))
+                            )
+                            .overlay(alignment: .leading) {
+                                // While a session is dragged over the row, every column shows it
+                                // takes a tab; the hovered one lights up.
+                                if target != nil {
+                                    SessionPaneDropHint(
+                                        title: "Add as tab", icon: .plus, isActive: isTabTarget(slot)
+                                    )
+                                    .padding(.top, headerHeight)
+                                    .frame(width: widths[index] * (isLast(index) ? 1 - zone : 1))
+                                }
                             }
-                        }
                         if index == activeSlot, docked {
                             Color.clear.frame(width: inspectorWidth)
                         }
@@ -148,9 +223,8 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
             }
             .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.28), value: slots.map(\.id))
             .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.2), value: target)
-            .environment(\.dockHostResizing, hostResizing || isResizingColumns)
-            .onChange(of: isResizingColumns) { _, active in
-                if !active { endResize() }
+            .onChange(of: draggedDivider) { _, divider in
+                if divider == nil { endResize() }
             }
             .onChange(of: slots.map(\.id)) { _, _ in endResize() }
             .onDisappear { endResize() }
@@ -179,7 +253,9 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
                     .modifier(ColumnResizeCursor())
                     .gesture(
                         DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                            .updating($isResizingColumns) { _, active, _ in active = available > 0 }
+                            .updating($draggedDivider) { _, divider, _ in
+                                if available > 0 { divider = index }
+                            }
                             .onChanged { value in
                                 if #unavailable(macOS 15) { NSCursor.resizeLeftRight.set() }
                                 guard available > 0 else { return }
@@ -212,69 +288,14 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
         resizeStart = nil
     }
 
-    @ViewBuilder
-    private func column(_ slot: Slot, isLeading: Bool) -> some View {
-        if let panel = slot.panel {
-            let workspace = store.workspaceConversation(for: panel)
-            SessionPanelView(panel: panel, store: store, control: control, bots: bots, metrics: metrics) { tabs in
-                if slot.isActive, panel.selected?.groupRoomID == nil {
-                    activeHeader(isLeading)
-                } else {
-                    header(tabs, panel: panel, isLeading: isLeading)
-                }
-            } conversation: { projected in
-                conversation(panel, workspace ?? projected, slot.isActive)
-            }
-        } else {
-            VStack(spacing: 0) {
-                activeHeader(isLeading)
-                conversation(nil, store.runtime, true)
-            }
-        }
-    }
-
     private var isNewColumnTarget: Bool {
         if case .newPanel = target { return true }
         return false
     }
 
-    private func isTabTarget(_ slot: Slot) -> Bool {
+    private func isTabTarget(_ slot: SessionPaneColumn<Content>) -> Bool {
         guard case .tab(let index) = target else { return false }
-        return index == (store.panels.firstIndex { $0.id == slot.id } ?? 0)
-    }
-
-    /// An inactive column's title row, matching the primary header's height, fill and separator.
-    private func header(_ content: AnyView, panel: SessionPaneStore.Panel, isLeading: Bool) -> some View {
-        let showsLeading = isLeading && leadingControls != nil
-        return HStack(spacing: 4) {
-            if showsLeading, let leadingControls { leadingControls }
-            content
-            // A room column has no session to activate; its actions sit in the room's own bar.
-            if let destination = panel.selected, let selectedID = destination.paneID, destination.groupRoomID == nil {
-                let activate = { store.activate(selectedID, in: panel.id) }
-                Spacer(minLength: 8)
-                columnControls?(destination, panel, activate)
-                // The inspector follows the active column: opening it here makes this column active.
-                DockSidebarToggle(isCollapsed: true, edge: .trailing) {
-                    activate()
-                    onOpenInspector()
-                }
-            } else if panel.usesWorkspaceConversation, panel.selected == nil {
-                Spacer(minLength: 8)
-                DockSidebarToggle(isCollapsed: true, edge: .trailing) {
-                    store.focusWorkspaceConversation()
-                    onOpenInspector()
-                }
-            }
-        }
-        .dockPadding(.leading, showsLeading && usesWindowChrome ? DockWindowChrome.sidebarToggleLeading : 8)
-        .dockPadding(.trailing, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: headerHeight)
-        .background { if usesWindowChrome { TitlebarDoubleClickArea() } }
-        .dockShellChrome(usesWindowChrome)
-        .background(usesWindowChrome ? Color.clear : Color.dockCanvas)
-        .overlay(alignment: .bottom) { if usesWindowChrome { DockWindowChrome.titleRowSeparator } }
+        return index == (slots.firstIndex { $0.id == slot.id } ?? 0)
     }
 }
 

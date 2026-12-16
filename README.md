@@ -21,7 +21,7 @@ Glance at the notch to see what your agents are doing and how much provider allo
 
 Session activity remains visible in the sidebar and notch when you switch conversations, including pinned and project sessions. Recently viewed conversations reopen instantly at your last reading position and refresh in the background.
 Saved chats can show their cached transcript while Herm prepares recent Bot replies.
-The Chats sidebar updates as you drag its divider and keeps your place in the session list, including with several conversations open side by side. The session list uses a trackless overlay scrollbar.
+The Chats sidebar updates as you drag its divider and keeps your place in the session list, including with several conversations open side by side. The session list uses a trackless overlay scrollbar. Dragging a divider between chats resizes the two adjacent conversations while the third keeps its width.
 
 In-chat approvals, questions, and input requests keep their actions compact; errors use the same clear callout treatment.
 

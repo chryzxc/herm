@@ -491,6 +491,30 @@ final class StreamingTextPresentation: ObservableObject {
     private var pending: Snapshot?
     private var deferred: Task<Void, Never>?
 
+    /// Several sessions can flush together after the same scroll or gateway burst.
+    /// Space sibling Markdown updates without holding windows or streams alive.
+    private final class WindowUpdate {
+        weak var owner: StreamingTextPresentation?
+        var next: TimeInterval = 0
+    }
+    private static let updates = NSMapTable<NSWindow, WindowUpdate>.weakToStrongObjects()
+
+    private func siblingDelay() -> TimeInterval {
+        guard let window = controller?.clipView?.window else { return 0 }
+        let now = ProcessInfo.processInfo.systemUptime
+        let update: WindowUpdate
+        if let existing = Self.updates.object(forKey: window) {
+            update = existing
+        } else {
+            update = WindowUpdate()
+            Self.updates.setObject(update, forKey: window)
+        }
+        if update.owner !== self, update.next > now { return update.next - now }
+        update.owner = self
+        update.next = now + 1.0 / 60
+        return 0
+    }
+
     func snapshot(for streaming: StreamingText) -> Snapshot {
         if self.streaming === streaming, let presented { return presented }
         return (streaming.text, streaming.chunks)
@@ -504,9 +528,7 @@ final class StreamingTextPresentation: ObservableObject {
         presented = (streaming.text, streaming.chunks)
         sourceChanges = streaming.$chunks.dropFirst().sink { [weak self, weak streaming] chunks in
             guard let self, let streaming else { return }
-            if self.presented?.text.isEmpty == false, !streaming.text.isEmpty,
-                self.controller?.isUserScrolling == true || self.windowScrollDelay > 0
-            {
+            if self.presented?.text.isEmpty == false, !streaming.text.isEmpty {
                 self.pending = (streaming.text, chunks)
                 self.flushAfterScroll()
                 return
@@ -525,16 +547,15 @@ final class StreamingTextPresentation: ObservableObject {
     }
 
     private func flushAfterScroll() {
-        guard let pending, controller?.isUserScrolling != true else { return }
-        guard windowScrollDelay > 0 else {
+        guard let pending, deferred == nil, controller?.isUserScrolling != true else { return }
+        let scrollDelay = windowScrollDelay
+        let delay = scrollDelay > 0 ? scrollDelay : siblingDelay()
+        guard delay > 0 else {
             publish(text: pending.text, chunks: pending.chunks)
             return
         }
-        guard deferred == nil else { return }
         deferred = Task { [weak self] in
-            while let delay = self?.windowScrollDelay, delay > 0 {
-                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-            }
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard !Task.isCancelled else { return }
             self?.deferred = nil
             self?.flushAfterScroll()

@@ -7,6 +7,34 @@ import Testing
 
 @MainActor
 struct StreamingScrollDeferralTests {
+    @Test func simultaneousRepliesStaggerSiblingLayoutsAndKeepLatestChunks() async throws {
+        let window = NSWindow()
+        let controllers = (0..<3).map { _ in
+            let clip = NSClipView()
+            window.contentView?.addSubview(clip)
+            let controller = ConversationScrollController()
+            controller.clipView = clip
+            return controller
+        }
+        let streams = controllers.map { _ in StreamingText() }
+        let presentations = zip(streams, controllers).map { stream, controller in
+            let view = StreamingTextPresentation()
+            stream.appendPresentation("Initial")
+            view.observe(stream, controller: controller)
+            return view
+        }
+        defer { for view in presentations { view.stopObserving() } }
+        for stream in streams { stream.appendPresentation(" update") }
+        #expect(presentations[0].snapshot(for: streams[0]).text == "Initial update")
+        #expect(presentations[1].snapshot(for: streams[1]).text == "Initial")
+        streams[1].appendPresentation(" latest")
+        streams[2].clearPresentation()
+        #expect(presentations[2].snapshot(for: streams[2]).text.isEmpty)
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(presentations[1].snapshot(for: streams[1]).text == "Initial update latest")
+        #expect(presentations[2].snapshot(for: streams[2]).text.isEmpty)
+    }
+
     @Test func threeRichRepliesShareTheScrollingWindowWithoutStallingAnotherWindow() async throws {
         _ = NSApplication.shared
         let workspace = NSWindow()

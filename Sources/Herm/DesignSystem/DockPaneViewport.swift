@@ -14,6 +14,15 @@ enum DockPaneResizePace: Int {
 struct DockPaneResizeLane {
     let index: Int
     let count: Int
+
+    /// A divider is identified by the column to its right. Only its neighbors
+    /// trade width. An outer resize changes the available space for every column.
+    static func column(_ index: Int, count: Int, divider: Int?) -> Self? {
+        guard count > 1 else { return nil }
+        guard let divider, divider > 0, divider < count else { return Self(index: index, count: count) }
+        guard index == divider - 1 || index == divider else { return nil }
+        return Self(index: index - divider + 1, count: 2)
+    }
 }
 
 /// Interactive widths must not drop to the decorative clock's one-Hz cadence.

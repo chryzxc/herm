@@ -4761,8 +4761,9 @@ when it changes. The docked inspector has a 1pt leading divider. The floating
 inspector has a 1pt divider on each side. Focusing an already-loaded column keeps each
 native transcript in place, including its reading position, live turn and draft. Unsent drafts
 and attachments also stay with open tabs when switching tabs or moving between
-Chats and Bots. During a divider drag, rich columns reflow on separate ticks
-and settle at the exact divider position on release. Search and session
+Chats and Bots. Dragging a divider between chats reflows only its two neighbors.
+Resizing the whole workspace staggers all visible columns. Each column settles
+at the exact divider position on release. Search and session
 controls follow the focused column. When the columns would drop below 280pt
 with the inspector beside them, it floats over the columns next to the active one instead, so
 columns keep their widths. The leftmost column carries the sidebar toggle and
