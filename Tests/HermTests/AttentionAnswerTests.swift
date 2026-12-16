@@ -277,7 +277,7 @@ struct AttentionAnswerTests {
             let subscription = interruptions.remoteDecisions.sink { notices.append($0) }
             defer { subscription.cancel() }
             model.restoreOpenConversationPrompts(from: canonicalSnapshot(kind: kind, id: kind), for: "current")
-            model.notifyRemoteDecision(kind == "clarify" ? "clarify.request" : "approval.request", owner: "current")
+            model.notifyPendingDecision(kind == "clarify" ? "clarify.request" : "approval.request", owner: "current")
             let notice = try #require(notices.last)
             #expect(notice.executionGeneration == 7)
             #expect(controller.decision(for: notice, owner: model) != nil)

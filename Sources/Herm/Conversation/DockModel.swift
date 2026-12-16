@@ -1027,7 +1027,7 @@ final class DockModel: ObservableObject {
     let profileScopeKey = DockModel.selectedProfileKey
     let unreadSessionIDsKey = "hermes.dock.unread-session-ids.v1"
     let defaults: UserDefaults
-    let playApprovalSound: () -> Void
+    let playAttentionSound: () -> Void
     var sessionLoadTask: Task<Void, Never>?
     var sessionLoadGeneration: UInt64 = 0
     /// Latest gateway activity per session while reading an index snapshot.
@@ -1086,7 +1086,7 @@ final class DockModel: ObservableObject {
         self.refreshesSessionIndexFromEvents = refreshesSessionIndexFromEvents
         self.sessionTranscriptCache = sessionTranscriptCache ?? SessionTranscriptCache()
         self.ownsSessionTranscriptCache = sessionTranscriptCache == nil
-        self.playApprovalSound = approvalSoundPlayer
+        self.playAttentionSound = approvalSoundPlayer
         self.sessionID = initialSessionID
         let initialProfileID = Self.normalizedProfileID(defaults.string(forKey: profileScopeKey))
         self.profileScopeID = initialProfileID

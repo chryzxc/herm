@@ -1014,10 +1014,12 @@ final class EdgeDockController: NSObject {
         state.deliveryAnswers = state.deliveryAnswers.filter { questions.contains($0.key) }
         rebuildTasks()
         for question in added {
-            announce(
-                notice: model.interruptionNotice(
-                    .clarification, owner: question.row.session?.id, eventID: String(question.hashValue)),
-                decision: .delivery(question))
+            let notice = model.interruptionNotice(
+                .clarification, owner: question.row.session?.id, eventID: String(question.hashValue))
+            announce(notice: notice, decision: .delivery(question))
+            model.notify(
+                title: notice.kind.title, body: "Open Herm to review a delivery question.",
+                identifier: "clarification:\(notice.sourceID)", origin: notice)
         }
     }
 

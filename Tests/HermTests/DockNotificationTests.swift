@@ -645,13 +645,47 @@ struct DockNotificationTests {
 
     @Test func approvalPanelPlaysASoundOnlyWhenFirstPresented() {
         var soundCount = 0
-        let model = DockModel(approvalSoundPlayer: { soundCount += 1 }, initialSessionID: "session-approval")
+        let model = DockModel(
+            defaults: UserDefaults(suiteName: UUID().uuidString)!, approvalSoundPlayer: { soundCount += 1 },
+            initialSessionID: "session-approval")
         let event: [String: Any] = ["session_id": "session-approval", "payload": ["command": "git push"]]
 
         model.receiveGatewayEvent("approval.request", params: event)
         model.receiveGatewayEvent("approval.request", params: event)
 
         #expect(model.approvalText == "git push")
+        #expect(soundCount == 1)
+    }
+
+    @Test(arguments: ["approval.request", "clarify.request", "message.error"])
+    func backgroundAttentionPlaysOnceAndFollowsNotificationPreferences(event: String) {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var soundCount = 0
+        let model = DockModel(
+            defaults: defaults, approvalSoundPlayer: { soundCount += 1 }, initialSessionID: "foreground")
+        let interruptions = HermInterruptionCoordinator()
+        model.interruptionCoordinator = interruptions
+
+        func send(_ session: String, sequence: Int) {
+            model.receiveGatewayEvent(
+                event,
+                params: [
+                    "session_id": session, "seq": sequence,
+                    "payload": ["request_id": "request-\(sequence)", "command": "review", "question": "Continue?"],
+                ])
+        }
+
+        send("background", sequence: 1)
+        send("background", sequence: 1)
+        #expect(soundCount == 1)
+        defaults.set(false, forKey: HermNotificationPreferences.soundKey)
+        send("muted", sequence: 2)
+        #expect(soundCount == 1)
+        defaults.set(true, forKey: HermNotificationPreferences.soundKey)
+        defaults.set(Date.distantFuture.timeIntervalSince1970, forKey: HermNotificationPreferences.snoozeKey)
+        send("snoozed", sequence: 3)
         #expect(soundCount == 1)
     }
 

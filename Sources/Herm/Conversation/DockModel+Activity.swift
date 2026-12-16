@@ -536,12 +536,12 @@ extension DockModel {
             executionGeneration: executionGeneration)
     }
 
-    func notifyRemoteDecision(_ type: String, owner: String) {
+    func notifyPendingDecision(_ type: String, owner: String) {
         if type == "approval.request", let pending = pendingApprovalsBySessionID[owner] {
             let notice = interruptionNotice(
                 .approval, owner: owner, eventID: pending.responseTarget?.requestID,
                 profileID: pending.profileID, executionGeneration: pending.responseTarget?.executionGeneration)
-            interruptionCoordinator?.remoteDecisions.send(notice)
+            if secondaryGatewaySettings != nil { interruptionCoordinator?.remoteDecisions.send(notice) }
             notify(
                 title: pending.title, body: pending.detail, identifier: "approval:\(owner)",
                 approvalRequestID: pending.responseTarget?.requestID, origin: notice)
@@ -551,7 +551,7 @@ extension DockModel {
             let notice = interruptionNotice(
                 .clarification, owner: owner, eventID: pending.requestID, profileID: pending.profileID,
                 executionGeneration: pending.responseTarget?.executionGeneration)
-            interruptionCoordinator?.remoteDecisions.send(notice)
+            if secondaryGatewaySettings != nil { interruptionCoordinator?.remoteDecisions.send(notice) }
             notify(
                 title: notice.kind.title, body: pending.question, identifier: "clarification:\(owner)",
                 replyRequestID: pending.batch.count > 1 || pending.multiSelect ? nil : pending.requestID,
@@ -559,15 +559,17 @@ extension DockModel {
         }
     }
 
-    private var notificationDefaults: UserDefaults { sharesMacWorkspace ? defaults : .standard }
+    private var notificationDefaults: UserDefaults { secondaryGatewaySettings == nil ? defaults : .standard }
 
     var allowsCompletionBanner: Bool { notificationDefaults.bool(forKey: completionNotificationsKey) }
 
     func publishWorkflowNotice(_ notice: HermNotice, body: String, openURL: URL? = nil) {
         if interruptionCoordinator?.admit(notice, channel: .system) == false { return }
-        guard HermNotificationPreferences.allows(notice, defaults: notificationDefaults), !isPopoverVisible,
-            HermesAppRuntime.supportsUserNotifications
-        else { return }
+        guard HermNotificationPreferences.allows(notice, defaults: notificationDefaults) else { return }
+        guard !isPopoverVisible, HermesAppRuntime.supportsUserNotifications else {
+            playInAppAttentionSound(for: notice)
+            return
+        }
         let content = UNMutableNotificationContent()
         content.filterCriteria = ControlTowerNotificationPolicy.focusCriteria(for: notice)
         content.title = notice.kind.title
@@ -603,16 +605,14 @@ extension DockModel {
         let notice = origin ?? interruptionNotice(kind, owner: owner)
         guard HermNotificationPreferences.allows(notice, defaults: notificationDefaults) else { return }
         if interruptionCoordinator?.admit(notice, channel: .system) == false { return }
-        // Spoken only where a banner would show, so an open Herm isn't talked over.
-        if HermNotificationAction.showsBanner(
+        let showsBanner = HermNotificationAction.showsBanner(
             kind, popoverVisible: isPopoverVisible, appActive: NSApp?.isActive ?? false)
-        {
-            announceNoticeAloud(notice)
+        // Spoken only where a banner would show, so an open Herm isn't talked over.
+        if showsBanner { announceNoticeAloud(notice) }
+        guard HermesAppRuntime.supportsUserNotifications, showsBanner else {
+            playInAppAttentionSound(for: notice)
+            return
         }
-        guard HermesAppRuntime.supportsUserNotifications,
-            HermNotificationAction.showsBanner(
-                kind, popoverVisible: isPopoverVisible, appActive: NSApp?.isActive ?? false)
-        else { return }
         let content = UNMutableNotificationContent()
         content.filterCriteria = ControlTowerNotificationPolicy.focusCriteria(for: notice)
         content.title = title
@@ -660,6 +660,13 @@ extension DockModel {
             try? await UNUserNotificationCenter.current().add(
                 UNNotificationRequest(identifier: requestIdentifier, content: updated, trigger: nil))
         }
+    }
+
+    private func playInAppAttentionSound(for notice: HermNotice) {
+        guard notice.kind.blocking, HermNotificationPreferences.sound(defaults: notificationDefaults) != nil else {
+            return
+        }
+        playAttentionSound()
     }
 }
 

@@ -295,7 +295,7 @@ extension DockModel {
                 .failure, owner: owner, eventID: identity, profileID: attentionProfile(sessionID: owner, params: params)
             )
             interruptionCoordinator?.recordFailure(failure)
-            if secondaryGatewaySettings != nil, interruptionCoordinator != nil {
+            if interruptionCoordinator != nil, secondaryGatewaySettings != nil || matchesSelection != true {
                 let detail = Self.messageCompletionError(from: noticePayload) ?? Self.eventText(noticePayload)
                 notify(
                     title: failure.kind.title,
@@ -361,8 +361,10 @@ extension DockModel {
         capturePendingClarification(type: type, params: params)
         eventRouter.route(event)
         reconcileDirectBotLifecycle(type: type, params: params)
-        if secondaryGatewaySettings != nil, interruptionCoordinator != nil, let owner = eventSessionID {
-            notifyRemoteDecision(type, owner: owner)
+        if interruptionCoordinator != nil, let owner = eventSessionID,
+            secondaryGatewaySettings != nil || matchesSelection != true
+        {
+            notifyPendingDecision(type, owner: owner)
         }
         if let eventSessionID {
             if type == "approval.expire" {
@@ -1772,12 +1774,11 @@ extension DockModel {
             approvalText = approval.detail
             approvalDetails = approval
             status = .needsApproval
-            if isPresentingApproval {
-                playApprovalSound()
+            if isPresentingApproval || approval.requestID != nil {
+                notify(
+                    title: approval.title, body: approval.detail, identifier: "approval:\(sessionID ?? "hermes")",
+                    approvalRequestID: approval.requestID)
             }
-            notify(
-                title: approval.title, body: approval.detail, identifier: "approval:\(sessionID ?? "hermes")",
-                approvalRequestID: approval.requestID)
         case "clarification.request", "clarify.request":
             // Hermes adapters have emitted clarification fields both inside
             // `payload` and alongside it in the event params. Prefer the

@@ -1498,6 +1498,9 @@ Older sections are migrated to the template when they are next changed.
 The macOS Focus notification filter uses notification metadata to identify
 approvals, failures, and routine notices. The filter affects system delivery.
 Pending approvals and routine activity stay accessible in Herm.
+New approvals, questions, and failures use the notification sound preference.
+If Herm suppresses the desktop banner while it is open, it plays the alert in-app.
+Replayed notices stay quiet, and snoozing alerts leaves the attention rows visible.
 
 The notch is visible during startup while Herm reads local workspace preferences
 and activity archives. Clicks and shortcut requests can open the workspace as soon

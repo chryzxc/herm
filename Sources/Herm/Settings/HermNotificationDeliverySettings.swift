@@ -10,7 +10,8 @@ struct HermNotificationDeliverySettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsPreferenceRow(
-                title: "Notification sound", detail: "Use the macOS alert sound for desktop notifications."
+                title: "Notification sound",
+                detail: "Play the macOS alert sound for desktop notifications and in-app attention."
             ) {
                 Toggle(isOn: $sound) { EmptyView() }
                     .toggleStyle(.dockSwitch)
