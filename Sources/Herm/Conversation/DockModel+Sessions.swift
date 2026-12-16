@@ -822,11 +822,11 @@ extension DockModel {
 
     /// Reloads the selected transcript from Hermes rather than patching the
     /// local array. Hermes remains authoritative for completed responses.
-    func refreshCurrentSession() async {
+    func refreshCurrentSession(automatically: Bool = false) async {
         guard let sessionID, !sessionID.isEmpty else { return }
         _ = await resumeSession(
             HermesSession(
-                id: sessionID,
+                id: automatically ? (sessionStorageID ?? sessionID) : sessionID,
                 profileID: sessionProfileID ?? profileScopeID,
                 title: currentSessionTitle ?? "",
                 preview: "",
@@ -834,8 +834,34 @@ extension DockModel {
                 messageCount: messages.count,
                 source: HermesFeatureIDs.sessionSource
             ),
-            reportFailure: true, reviewUnread: false
+            reportFailure: !automatically, profileID: automatically ? activeBotProfileID : nil, reviewUnread: false
         )
+    }
+
+    /// Refresh the selected remote chat after a connection transition or a proven replay gap.
+    func scheduleConversationAutoRefresh() {
+        guard !sharesMacWorkspace, isHermesConnected, !hasShutDown,
+            let sessionID, !sessionID.isEmpty, conversationAutoRefreshTask == nil,
+            interruptState != .requesting, !isResolvingLostTurn
+        else { return }
+        let generation = sessionResumeGeneration
+        let connectionEpoch = botSelectionConnectionEpoch
+        conversationAutoRefreshTask = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { self.conversationAutoRefreshTask = nil } }
+            let resume = self.sessionResumeTask
+            if let resume { _ = await resume.value }
+            guard !Task.isCancelled, !self.hasShutDown, self.isHermesConnected,
+                self.botSelectionConnectionEpoch == connectionEpoch, self.sessionResumeGeneration == generation
+            else { return }
+            guard !self.isRestoringSession || resume != nil,
+                self.interruptState != .requesting, !self.isResolvingLostTurn
+            else {
+                self.replayTrackedGatewayEvents()
+                return
+            }
+            await self.refreshCurrentSession(automatically: true)
+        }
     }
 
     /// Creates a bounded Hermes branch from one completed message. The
@@ -1043,7 +1069,9 @@ extension DockModel {
         positionsAtUnreadOnResume =
             needsUnreadReview && (!isRefreshingActiveSession || messages.isEmpty)
             && sessionTranscriptPreview?.isPreloaded != false
-        sessionTranscriptLoadState = sessionTranscriptPreview != nil || keepsStoredTranscript ? .refreshing : .loading
+        let hasVisibleTranscript =
+            sessionTranscriptPreview != nil || keepsStoredTranscript || (isRefreshingActiveSession && !messages.isEmpty)
+        sessionTranscriptLoadState = hasVisibleTranscript ? .refreshing : .loading
         recordSessionSwitch(
             "selection", startedAt: selectedAt,
             extra: "cache_hit=\(sessionTranscriptPreview == nil ? 0 : 1)")
@@ -1285,7 +1313,7 @@ extension DockModel {
                     ? "Hermes returned a different session than the one requested. Try opening it again."
                     : "Hermes returned a different bot profile than the one requested."
                 sessionTranscriptLoadState = .failed(safeMessage)
-                if reportFailure { status = .offline }
+                if reportFailure || isRefreshingActiveSession { status = .offline }
                 if reportFailure, !isRefreshingActiveSession, !hasReadableStoredTranscript {
                     messages = [
                         ChatMessage(
@@ -1546,7 +1574,7 @@ extension DockModel {
                         modelName: currentModelName)
                 ]
                 scrollToLatestMessageRequest &+= 1
-            } else if reportFailure || isShowingReadOnlyStoredTranscript {
+            } else if reportFailure || isRefreshingActiveSession || isShowingReadOnlyStoredTranscript {
                 status = .offline
             }
             DebugLog.write("model: session resume failed: \(Self.safeUserDiagnostic(error.localizedDescription))")

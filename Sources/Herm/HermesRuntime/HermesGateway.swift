@@ -1252,26 +1252,32 @@ final class HermesGateway: NSObject {
         scheduleReconnect()
     }
 
-    /// A dropped socket otherwise stays dropped until the next request, so a
-    /// running turn's events (steps, todos, Bot activity) freeze while Hermes
-    /// keeps working. Reconnecting fires `onConnectionChange(true)`, which
-    /// replays the missed events.
-    private func scheduleReconnect() {
+    func networkPathDidChange(_ status: HermNetworkPath.Status) {
+        guard !hasShutDown, HermNetworkPath.requiresNetwork(connectionSettings) else { return }
+        if status == .offline, socket != nil {
+            handleReceiveFailure()
+        } else if status == .online || status == .constrained, reconnectTask != nil, socket == nil {
+            scheduleReconnect(immediately: true)
+        }
+    }
+
+    /// Keep repairing dropped sockets so open conversations recover without another request.
+    private func scheduleReconnect(immediately: Bool = false) {
         guard !hasShutDown else { return }
         reconnectTask?.cancel()
         reconnectTask = Task { @MainActor [weak self] in
-            var delay = 1.0
+            var delay = immediately ? 0.0 : 1.0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled, let self, !self.hasEstablishedSocket else { break }
+                delay = max(1, min(delay * 2, 30))
                 do {
                     // If another caller is still verifying a native socket, join its attempt.
                     try await self.connect()
                     if self.hasEstablishedSocket { break }
                 } catch {
-                    DebugLog.write("reconnect: failed, retrying in \(Int(min(delay * 2, 30)))s")
+                    DebugLog.write("reconnect: failed, retrying in \(Int(delay))s")
                 }
-                delay = min(delay * 2, 30)
             }
             // Lets a later connect failure start a fresh loop; a cancelled loop was replaced.
             if !Task.isCancelled { self?.reconnectTask = nil }

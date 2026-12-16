@@ -656,17 +656,14 @@ extension DockModel {
         }
     }
 
-    func replayTrackedGatewayEvents() {
+    func replayTrackedGatewayEvents(includingSelectedTranscript: Bool = true) {
         gatewayReplayTask?.cancel()
         gatewayReplayTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let ids = Set(
-                [
-                    self.sessionID,
-                    self.sessionStorageID,
-                    self.kanbanAttributionSessionID,
-                ].compactMap { $0 }.filter { !$0.isEmpty })
-            for id in ids {
+            let selectedIDs = Set([self.sessionID, self.sessionStorageID].compactMap { $0 })
+            let trackedIDs = selectedIDs.union([self.kanbanAttributionSessionID].compactMap { $0 })
+            let ids = includingSelectedTranscript ? trackedIDs : trackedIDs.subtracting(selectedIDs)
+            for id in ids where !id.isEmpty {
                 guard !Task.isCancelled else { return }
                 let last = self.gatewayReplayHistory.highest(for: id) ?? 0
                 guard last > 0 || self.sessionRPCClient.nativeVerified else { continue }

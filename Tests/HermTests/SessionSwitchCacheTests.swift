@@ -271,13 +271,87 @@ struct SessionSwitchCacheTests {
         #expect(rpc.historyPaths.filter { $0.contains("/messages?") }.count == 3)
     }
 
-    private func makeModel(_ rpc: SessionSwitchRPC) -> DockModel {
+    @Test(arguments: ["reconnect", "replay-gap", "switch", "first-load", "refresh-failure", "interrupt"])
+    func openRemoteProjectionRefreshesOnlyForItsOwnRecovery(trigger: String) async throws {
+        let rpc = SessionSwitchRPC()
+        var settings = GatewayConnectionSettings()
+        settings.mode = .remote
+        settings.remoteURL = "https://example.com"
+        let runtime = makeModel(rpc, gateway: settings)
+        defer { runtime.shutdown() }
+        let pane = EdgeQuickConversationModel()
+        defer { pane.shutdown() }
+        let destination = QuickDestination(profileID: "fixture", sessionID: "a", gatewayID: settings.id)
+        if trigger == "first-load" {
+            rpc.timeoutNextA = true
+        } else {
+            runtime.isHermesConnected = true
+        }
+        await pane.load(destination, runtime: runtime)
+        let chat = try #require(pane.conversation)
+        #expect(pane.paneLoadFailed == (trigger == "first-load"))
+        #expect(chat.conversationAutoRefreshTask == nil)
+        let originalReply = chat.messages.last?.id
+        chat.draft = "Unsent follow-up"
+        rpc.unreadRows = [
+            ["id": 1, "role": "user", "content": "question a", "timestamp": 1.0],
+            ["id": 2, "role": "assistant", "content": "answer a", "timestamp": 2.0],
+            ["id": 3, "role": "assistant", "content": "Reply while disconnected", "timestamp": 3.0],
+        ]
+
+        if trigger == "replay-gap" {
+            chat.receiveGatewayEvent("session.replay_gap", params: ["session_id": "other"])
+            chat.receiveGatewayEvent("session.replay_gap", params: ["session_id": "runtime-a", "profile": "other"])
+            #expect(chat.conversationAutoRefreshTask == nil)
+            chat.receiveGatewayEvent("session.replay_gap", params: ["session_id": "runtime-a"])
+            chat.receiveGatewayEvent("session.replay_gap", params: ["session_id": "runtime-a"])
+        } else {
+            runtime.isHermesConnected = false
+            #expect(chat.conversationAutoRefreshTask == nil)
+            if trigger == "refresh-failure" { rpc.timeoutNextA = true }
+            if trigger == "interrupt" { chat.interruptState = .requesting }
+            runtime.isHermesConnected = true
+        }
+        if trigger == "interrupt" {
+            #expect(chat.conversationAutoRefreshTask == nil)
+            #expect(rpc.resumeTargets.map(\.id) == ["a"])
+            return
+        }
+        let recovery = try #require(chat.conversationAutoRefreshTask)
+        if trigger == "switch" {
+            rpc.unreadRows = nil
+            _ = chat.startSessionResume(session("b", profile: "fixture"), reportFailure: true)
+        }
+        await recovery.value
+        if trigger == "switch" {
+            _ = await chat.sessionResumeTask?.value
+            #expect(rpc.resumeTargets.map(\.id) == ["a", "b"])
+            #expect(chat.sessionStorageID == "b")
+        } else if trigger == "refresh-failure" {
+            #expect(chat.sessionTranscriptLoadState.failureMessage != nil)
+            #expect(chat.status == .offline)
+            #expect(chat.messages.contains { $0.id == originalReply && $0.text == "answer a" })
+            #expect(chat.draft == "Unsent follow-up")
+        } else {
+            #expect(rpc.resumeTargets.map(\.id) == ["a", "a"])
+            #expect(rpc.resumeTargets.last?.profile == "fixture")
+            #expect(chat.messages.last?.text == "Reply while disconnected")
+            if trigger != "first-load" {
+                #expect(chat.messages.contains { $0.id == originalReply && $0.text == "answer a" })
+            }
+            #expect(!pane.paneLoadFailed)
+            #expect(chat.draft == "Unsent follow-up")
+        }
+    }
+
+    private func makeModel(_ rpc: SessionSwitchRPC, gateway: GatewayConnectionSettings? = nil) -> DockModel {
         let id = UUID().uuidString
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("herm-switch-test-\(id)")
         let defaults = UserDefaults(suiteName: "Herm.SessionSwitchTests.\(id)")!
         return DockModel(
             sessionAgentStateFileURL: root.appendingPathComponent("agents.json"), defaults: defaults,
-            botActivityFileURL: root.appendingPathComponent("bots.json"), rpcClient: rpc)
+            botActivityFileURL: root.appendingPathComponent("bots.json"), rpcClient: rpc,
+            secondaryGatewaySettings: gateway)
     }
 
     private func session(_ id: String, profile: String? = nil) -> HermesSession {

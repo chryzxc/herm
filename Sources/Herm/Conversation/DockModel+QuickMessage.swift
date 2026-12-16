@@ -37,6 +37,7 @@ extension DockModel {
         delegationRefreshTask?.cancel()
         delegationMonitoringTask?.cancel()
         gatewayReplayTask?.cancel()
+        conversationAutoRefreshTask?.cancel()
         stopVoiceConversation()
         for key in Array(composerDrafts.keys) { discardComposerDraft(for: key) }
         for pending in pendingSessionSends { cleanupImageAttachments(pending.snapshot.images) }

@@ -63,7 +63,14 @@ final class EdgeQuickConversationModel: ObservableObject {
             model.$status.removeDuplicates(), model.$isSending.removeDuplicates(),
             model.$isRestoringSession.removeDuplicates(), model.$sessionTranscriptLoadState.removeDuplicates()
         )
-        .sink { [weak self] _ in self?.objectWillChange.send() }
+        .sink { [weak self, weak runtime] _, _, _, loadState in
+            guard let self else { return }
+            if loadState == .ready, loadFailed, !isLoading, let runtime, runtime.isHermesConnected {
+                readyConnectionEpoch = runtime.botSelectionConnectionEpoch
+                loadFailed = false
+            }
+            objectWillChange.send()
+        }
         if onSessionIdentityChange != nil {
             identityLink = model.$sessionStorageID.combineLatest(model.$sessionID)
                 .map { $0 ?? $1 }.removeDuplicates().receive(on: DispatchQueue.main)

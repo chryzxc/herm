@@ -4596,6 +4596,10 @@ When Hermes reports a running turn, the composer exposes Stop even before reply
 text arrives. The composer offers Refresh when a transcript load fails or
 automatic replay leaves missed conversation updates. Show progress in the
 same button while reloading and hide the action when the transcript recovers.
+Open remote conversations refresh in place after a verified reconnect or an
+unrecoverable replay gap. Recovery follows the selected session in each pane
+and pop-out and preserves its composer draft. If it fails, the existing
+Refresh action remains available.
 The Conversation actions menu always shows **Refresh conversation** for the
 chat in its pane on every gateway. Disable it when there is no session or a
 reload, Stop, or Resume is in progress.

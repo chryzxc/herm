@@ -61,11 +61,19 @@ final class DockModel: ObservableObject {
                     allBotPendingActivity.removeAll()
                     desktopInteractions.card = nil
                     desktopInteractions.connection = nil
+                    conversationAutoRefreshTask?.cancel()
+                    conversationAutoRefreshTask = nil
+                } else {
+                    if hasConnectedToGateway || sessionTranscriptLoadState.failureMessage != nil {
+                        scheduleConversationAutoRefresh()
+                    }
+                    hasConnectedToGateway = true
                 }
             }
         }
     }
     private(set) var botSelectionConnectionEpoch = 0
+    private var hasConnectedToGateway = false
     /// Why Hermes is offline, from the gateway's last failure.
     @Published private(set) var hermesConnectionIssue: String?
     @Published var messages: [ChatMessage] = [] {
@@ -814,6 +822,7 @@ final class DockModel: ObservableObject {
     var gatewayReplayHistory = GatewayReplayHistory()
     var gatewayReplayTask: Task<Void, Never>?
     var gatewayReplayInFlight = Set<String>()
+    var conversationAutoRefreshTask: Task<Void, Never>?
     var delegationMonitoringTask: Task<Void, Never>?
     var externalTurnWatchTask: Task<Void, Never>?
     var synthesizedSubagentIDs: Set<String> = []
@@ -850,7 +859,11 @@ final class DockModel: ObservableObject {
     @Published var sessionTranscriptPreview: SessionTranscriptPreview?
     @Published var sessionTranscriptLoadState: SessionTranscriptLoadState = .ready
     var conversationReplayNeedsRefresh = false {
-        didSet { if oldValue != conversationReplayNeedsRefresh { conversationReplayChanges.send() } }
+        didSet {
+            guard oldValue != conversationReplayNeedsRefresh else { return }
+            conversationReplayChanges.send()
+            if conversationReplayNeedsRefresh { scheduleConversationAutoRefresh() }
+        }
     }
     let conversationReplayChanges = PassthroughSubject<Void, Never>()
     var sessionActionsReady: Bool { sessionTranscriptLoadState.allowsActions }
@@ -1121,9 +1134,9 @@ final class DockModel: ObservableObject {
         if let gateway { observeOwnedGateway(gateway) }
         observeGatewayAuthentication()
         networkPathObserver = self.networkPath.$status.dropFirst().sink { [weak self] status in
-            guard status == .offline else { return }
             // Published values are delivered before assignment.
-            self?.holdQueueForNetworkLoss()
+            if status == .offline { self?.holdQueueForNetworkLoss() }
+            self?.gateway?.networkPathDidChange(status)
         }
     }
 
@@ -1141,7 +1154,7 @@ final class DockModel: ObservableObject {
             if hermesConnectionIssue != issue { hermesConnectionIssue = issue }
             DebugLog.write("model: Hermes connection \(connected ? "online" : "offline")")
             if connected, !wasConnected {
-                replayTrackedGatewayEvents()
+                replayTrackedGatewayEvents(includingSelectedTranscript: conversationAutoRefreshTask == nil)
                 if gateway.isLocal { HermesBundledPlugins.ensureSimulatorBridge() }
                 if gateway.nativeVerified {
                     _ = HermAgentSurfaces.startPublishing()
