@@ -78,7 +78,7 @@ struct ConversationMessageRowTests {
             let host = NSHostingView(rootView: view)
             return host.fittingSize.height
         }
-        #expect((heights.max() ?? 0) - (heights.min() ?? 0) < 1)
+        #expect((heights.max() ?? 0) - (heights.min() ?? 0) < 1, "Row heights \(heights)")
     }
 
     @Test func sessionChangesRefreshMessageActionClosures() {

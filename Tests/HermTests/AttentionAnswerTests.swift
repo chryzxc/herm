@@ -458,6 +458,44 @@ struct AttentionAnswerTests {
         try await waitUntil { model.currentConversationApproval?.resolved == true }
     }
 
+    @Test(arguments: ["pending", "expired", "wrong-profile", "conflicting-profile"])
+    func sshRelayApprovalRechecksItsOwningProfileAndPrompt(_ scenario: String) async throws {
+        let rpc = AttentionAnswerRPC()
+        let model = makeModel(rpc, gateway: GatewayConnectionSettings(mode: .ssh, sshHost: "fixture"))
+        defer { model.shutdown() }
+        let id = "gateway-approval"
+        var snapshot = canonicalSnapshot(kind: "approval", id: scenario == "expired" ? "replacement" : id)
+        snapshot["profile"] = scenario == "wrong-profile" ? "other" : "builder"
+        if scenario == "conflicting-profile" { snapshot["info"] = ["profile": "other"] }
+        rpc.resumeResult = snapshot
+        let event = try #require(
+            HermesGateway.event(forServerRequest: [
+                "id": "relay-prompt-" + id, "method": "approval",
+                "params": ["session_id": "current", "request_id": id, "command": "echo fixture"],
+            ]))
+        model.receiveGatewayEvent(event.type, params: event.params)
+        let request = try #require(model.currentConversationApproval?.target)
+        #expect(request.executionGeneration == nil)
+        let answer = try #require(model.submitAttention(request, choice: "deny", freeText: false, inlineApproval: true))
+        if scenario == "pending" {
+            try await waitUntil { rpc.pending != nil }
+            let send = try #require(rpc.requests.first { $0.0 == "approval.respond" })
+            #expect(send.1["profile"] as? String == "builder")
+            #expect(send.1["session_id"] as? String == "current")
+            #expect(send.1["prompt_id"] as? String == id)
+            #expect(send.1["request_id"] == nil)
+            #expect(send.1["choice"] as? String == "deny")
+            #expect(send.1["execution_generation"] as? Int == 7)
+            rpc.pending?.resume(returning: ["status": "resolved", "prompt_id": id])
+            rpc.pending = nil
+        }
+        #expect(await answer.value == (scenario == "pending"))
+        let resume = try #require(rpc.requests.first { $0.0 == "session.resume" })
+        #expect(resume.1["profile"] as? String == "builder")
+        if scenario != "pending" { #expect(!rpc.requests.contains { $0.0 == "approval.respond" }) }
+        #expect(model.currentConversationApproval?.resolved == (scenario == "pending" || scenario == "expired"))
+    }
+
     @Test func remoteCanonicalReconnectRestoresPendingQuestionAndSettlementClosesOnlyItsGeneration() async throws {
         let rpc = AttentionAnswerRPC()
         let model = makeModel(rpc)
@@ -676,13 +714,13 @@ struct AttentionAnswerTests {
         #expect(model.messages.map(\.text) == ["Keep this in place", "Which color?"])
     }
 
-    private func makeModel(_ rpc: AttentionAnswerRPC) -> DockModel {
+    private func makeModel(_ rpc: AttentionAnswerRPC, gateway: GatewayConnectionSettings? = nil) -> DockModel {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let model = DockModel(
             sessionAgentStateFileURL: root.appendingPathComponent("agents.json"),
             defaults: UserDefaults(suiteName: UUID().uuidString)!,
             initialSessionID: "current", botActivityFileURL: root.appendingPathComponent("bots.json"),
-            rpcClient: rpc)
+            rpcClient: rpc, secondaryGatewaySettings: gateway)
         model.sessionProfileID = "builder"
         return model
     }

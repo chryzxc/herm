@@ -28,6 +28,30 @@ enum HermesNativePromptRecovery {
         return generation
     }
 
+    static func isTranslatedApproval(_ serverID: String?, requestID: String) -> Bool {
+        serverID == "relay-prompt-" + requestID
+    }
+
+    static func pendingApprovalGeneration(
+        in snapshot: [String: Any], session: String, profile: String?, promptID: String, expectedGeneration: Int?
+    ) throws -> Int? {
+        let info = snapshot["info"] as? [String: Any] ?? snapshot
+        let reportedProfiles = [snapshot["profile"], info["profile_name"], info["profile"]]
+            .compactMap { $0 as? String }
+        guard snapshot["session_id"] as? String == session,
+            reportedProfiles.allSatisfy({ $0 == (profile ?? "default") }),
+            let generation = snapshot["execution_generation"] as? Int, generation >= 0,
+            let prompts = snapshot["prompts"] as? [[String: Any]]
+        else { throw HermesNativeChatAdapter.Invalid.response }
+        let matches = prompts.filter { $0["prompt_id"] as? String == promptID }
+        guard let prompt = matches.first, expectedGeneration == nil || expectedGeneration == generation else {
+            return nil
+        }
+        guard matches.count == 1, prompt["kind"] as? String == "approval", Self.generation(in: prompt) == generation
+        else { throw HermesNativeChatAdapter.Invalid.response }
+        return generation
+    }
+
     /// The relay exposes the same canonical prompt controls as a native owner,
     /// even though the app uses the legacy-compatible WebSocket transport.
     @MainActor static func respond(

@@ -856,13 +856,16 @@ extension DockPopover {
                         .environment(\.dockNavigationHistory, navigationHistoryControls)) : nil,
             inspector: inspector,
             onOpenInspector: { if !inspectorPanelIsVisible { toggleInspectorPanel() } },
-            columnControls: { destination, activate in
+            columnControls: { destination, panel, activate in
+                let conversation = panes.workspaceConversation(for: panel) ?? panel.chat.conversation
                 if destination.gatewayID == nil, gateway == nil {
-                    return splitColumnControls(destination: destination, activate: activate)
+                    return splitColumnControls(
+                        destination: destination, conversation: conversation, panes: panes, activate: activate)
                 }
                 return AnyView(
                     DockMenu {
                         Button("Pop Out Conversation", icon: .arrowSquareOut) { popOut(destination, from: panes) }
+                        conversationRefreshMenuAction(conversation, panes: panes)
                     } label: {
                         DockIcon(.dotsThree, size: DockLayout.toolbarIconSize, color: .dockSecondaryText)
                     }

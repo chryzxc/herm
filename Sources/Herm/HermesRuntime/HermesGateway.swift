@@ -49,6 +49,14 @@ final class HermesGateway: NSObject {
         }
     }
 
+    static func promptRefusalRequiresResume(_ error: NSError) -> Bool {
+        guard error.domain == "Hermes", error.userInfo["HermesRPCCode"] as? Int == 4001 else { return false }
+        let reason = error.userInfo["HermesReason"] as? String
+        return (reason == nil && error.localizedDescription == "session not found")
+            || (reason == "permission_denied" && error.userInfo["HermesRefusalField"] as? String == "subscription"
+                && error.userInfo["HermesRefusalDetail"] as? String == "resume required")
+    }
+
     var onEvent: ((String, [String: Any]) -> Void)?
     var onConnectionChange: ((Bool) -> Void)?
     /// Why the last connection attempt or live socket failed; cleared once
@@ -1256,8 +1264,10 @@ final class HermesGateway: NSObject {
             if let error = object["error"] as? [String: Any], let message = error["message"] as? String {
                 var details: [String: Any] = [NSLocalizedDescriptionKey: message]
                 if let code = error["code"] as? NSNumber { details["HermesRPCCode"] = code }
-                if let data = error["data"] as? [String: Any], let reason = data["reason"] as? String {
-                    details["HermesReason"] = reason
+                if let data = error["data"] as? [String: Any] {
+                    details["HermesReason"] = data["reason"] as? String
+                    details["HermesRefusalField"] = data["field"] as? String
+                    details["HermesRefusalDetail"] = data["detail"] as? String
                 }
                 continuation.resume(
                     throwing: NSError(domain: "Hermes", code: 1, userInfo: details))

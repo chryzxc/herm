@@ -65,6 +65,22 @@ struct HermesGatewayResponseTests {
         #expect(gateway.timeoutTasks.isEmpty)
     }
 
+    @Test func subscriptionRefusalCanBeDistinguishedFromOtherPermissionErrors() async throws {
+        let gateway = HermesGateway()
+        let decoded = try frame(
+            #"{"id":1,"error":{"code":4001,"message":"permission_denied","data":{"reason":"permission_denied","field":"subscription","detail":"resume required"}}}"#
+        )
+        do {
+            let _: HermesGatewayResponse = try await withCheckedThrowingContinuation { continuation in
+                gateway.pending[1] = continuation
+                gateway.handle(decoded)
+            }
+            Issue.record("Expected RPC refusal")
+        } catch {
+            #expect(HermesGateway.promptRefusalRequiresResume(error as NSError))
+        }
+    }
+
     @Test func unknownDuplicateAndInterleavedIDsDoNotCompleteAnotherRequest() async throws {
         let gateway = HermesGateway()
         let first = try frame(#"{"id":1,"result":{"value":"first"}}"#)

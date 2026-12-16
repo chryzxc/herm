@@ -298,9 +298,15 @@ struct ConversationMessageRow: View, Equatable {
                     }
 
                     ConversationMessageFooter(anchor: .trailing) {
-                        ConversationRowHoverTimestamp(text: message.timeLabel, hover: hoverPresentation)
-                            .dockFont(.machineMetadata)
-                            .foregroundStyle(Color.dockMetadataText)
+                        ConversationRowHoverTimestamp(
+                            text: delivery == .unconfirmed
+                                ? message.timestamp.formatted(date: .omitted, time: .shortened) : message.timeLabel,
+                            hover: hoverPresentation
+                        )
+                        .fixedSize(horizontal: delivery == .unconfirmed, vertical: false)
+                        .help(message.timeLabel)
+                        .dockFont(.machineMetadata)
+                        .foregroundStyle(Color.dockMetadataText)
                     } status: {
                         userMessageStatus
                     } actions: {
@@ -618,7 +624,13 @@ struct ConversationMessageRow: View, Equatable {
                     deliveryLabel(delivery)
                     if delivery == .unconfirmed { deliveryActions }
                 }
+                .fixedSize()
                 if delivery == .unconfirmed {
+                    HStack(spacing: ConversationMessageFooterMetrics.itemSpacing) {
+                        deliveryLabel(delivery, compact: true)
+                        deliveryActions
+                    }
+                    .fixedSize()
                     VStack(alignment: .trailing, spacing: 4) {
                         deliveryLabel(delivery)
                         deliveryActions
@@ -639,23 +651,31 @@ struct ConversationMessageRow: View, Equatable {
         }
     }
 
-    private func deliveryLabel(_ delivery: MessageDeliveryStatus) -> some View {
+    private func deliveryLabel(_ delivery: MessageDeliveryStatus, compact: Bool = false) -> some View {
         HStack(spacing: 4) {
             if delivery == .sending || deliveryChecking {
                 DockLoadingIndicator().controlSize(.small)
             } else if delivery == .unconfirmed {
-                Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+                DockIcon(.warningCircle, size: 13, color: .dockWarning).frame(width: 16).accessibilityHidden(true)
             }
-            Text(delivery.label)
+            Text(compact ? "Unconfirmed" : delivery.label)
+                .accessibilityLabel(delivery.label)
+                .fixedSize(horizontal: delivery == .unconfirmed, vertical: false)
         }
     }
 
     private var deliveryActions: some View {
         HStack(spacing: ConversationMessageFooterMetrics.itemSpacing) {
-            Button(deliveryChecking ? "Checking…" : "Check status", action: onCheckDelivery)
-                .buttonStyle(.dockLink)
-                .disabled(deliveryChecking || !deliveryCheckAvailable)
-                .help(deliveryCheckNote ?? "Look for this message in Hermes history.")
+            Button(action: onCheckDelivery) {
+                ZStack {
+                    Text("Check status").opacity(deliveryChecking ? 0 : 1)
+                    Text("Checking…").opacity(deliveryChecking ? 1 : 0)
+                }
+            }
+            .accessibilityLabel(deliveryChecking ? "Checking…" : "Check status")
+            .buttonStyle(.dockLink)
+            .disabled(deliveryChecking || !deliveryCheckAvailable)
+            .help(deliveryCheckNote ?? "Look for this message in Hermes history.")
             Button("Resend…") { confirmsResend = true }
                 .buttonStyle(.dockLink)
                 .disabled(deliveryChecking || !deliveryResendAvailable)

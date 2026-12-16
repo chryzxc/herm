@@ -28,6 +28,8 @@ private final class ResponsePersistenceRPCClient: HermesRPCClientProtocol {
     var effortContinuation: CheckedContinuation<Void, Never>?
     var effortReturned = false
     var timeoutMethod: String?
+    var nextSubmissionError: NSError?
+    var resumedRuntimeID: String?
     var submissionReceipt: [String: Any] = ["status": "streaming"]
     private(set) var requests: [(method: String, params: [String: Any])] = []
 
@@ -68,7 +70,8 @@ private final class ResponsePersistenceRPCClient: HermesRPCClientProtocol {
                 for await _ in resumeGate { break }
             }
             var snapshot: [String: Any] = [
-                "session_id": params["session_id"] as? String ?? "", "messages": resumeRows, "running": resumeRunning,
+                "session_id": resumedRuntimeID ?? params["session_id"] as? String ?? "",
+                "messages": resumeRows, "running": resumeRunning,
             ]
             if defersHistory { snapshot["messages_omitted"] = true }
             snapshot["pending"] = resumePending
@@ -87,6 +90,10 @@ private final class ResponsePersistenceRPCClient: HermesRPCClientProtocol {
             }
             return interruptResponse
         case "prompt.submit":
+            if let error = nextSubmissionError {
+                nextSubmissionError = nil
+                throw error
+            }
             return submissionReceipt
         default:
             return [:]
@@ -104,6 +111,58 @@ private final class ResponsePersistenceRPCClient: HermesRPCClientProtocol {
 
 @MainActor
 struct SessionResponsePersistenceReproductionTests {
+    @Test(arguments: ["subscription", "legacy", "differentRuntime", "timeout", "permission"])
+    func remoteSendRepairsOnlyAProvenStaleBinding(_ scenario: String) async throws {
+        let rpc = ResponsePersistenceRPCClient()
+        let model = DockModel(
+            rpcClient: rpc, secondaryGatewaySettings: GatewayConnectionSettings(mode: .ssh, sshHost: "fixture"),
+            networkPath: HermNetworkPath())
+        defer { model.delegationMonitoringTask?.cancel() }
+        model.isHermesConnected = true
+        #expect(await model.resumeSession(session("origin"), reportFailure: true))
+        let requestStart = rpc.requests.count
+        let historyStart = rpc.historyPaths.count
+        if scenario == "timeout" {
+            rpc.timeoutMethod = "prompt.submit"
+        } else if scenario == "legacy" {
+            rpc.nextSubmissionError = NSError(
+                domain: "Hermes", code: 1,
+                userInfo: ["HermesRPCCode": 4001, NSLocalizedDescriptionKey: "session not found"])
+        } else {
+            rpc.nextSubmissionError = NSError(
+                domain: "Hermes", code: 1,
+                userInfo: [
+                    "HermesRPCCode": 4001, "HermesReason": "permission_denied",
+                    "HermesRefusalField": scenario == "permission" ? "owner" : "subscription",
+                    "HermesRefusalDetail": "resume required",
+                ])
+        }
+        if scenario == "differentRuntime" { rpc.resumedRuntimeID = "unrelated" }
+        model.draft = "Fixture prompt"
+        var completed = false
+        var failure: String?
+        model.send {
+            failure = $0
+            completed = true
+        }
+        try await waitFor { completed }
+        let actions = rpc.requests.dropFirst(requestStart).filter {
+            $0.method == "prompt.submit" || $0.method == "session.resume"
+        }
+        let recovered = scenario == "subscription" || scenario == "legacy"
+        let expected =
+            recovered
+            ? ["prompt.submit", "session.resume", "prompt.submit"]
+            : scenario == "differentRuntime" ? ["prompt.submit", "session.resume"] : ["prompt.submit"]
+        #expect(actions.map(\.method) == expected)
+        #expect(actions.allSatisfy { $0.params["session_id"] as? String == "origin" })
+        #expect((failure == nil) == recovered)
+        if scenario == "timeout" {
+            try await waitFor { rpc.historyPaths.count > historyStart }
+            expect(model.pendingSessionSends.first?.deliveryStatus == .unconfirmed)
+        }
+    }
+
     @Test func canonicalQueueSnapshotMakesRunningTurnStoppableBeforeItsFirstDelta() async {
         let rpc = ResponsePersistenceRPCClient()
         rpc.interruptResponse = [

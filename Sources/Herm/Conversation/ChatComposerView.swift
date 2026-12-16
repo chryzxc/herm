@@ -575,7 +575,7 @@ struct ChatComposerView: View {
                                 composerModelPicker
                             }
 
-                            HStack(alignment: .center, spacing: ComposerToolbarLayout.readingSpacing) {
+                            HStack(alignment: .center, spacing: 0) {
                                 if let controlCenter {
                                     ChatQuotaChip(
                                         control: controlCenter, openQuota: openQuota, selectedProvider: quotaProvider)

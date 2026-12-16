@@ -18,7 +18,7 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
     /// Opens the inspector; inactive columns call it after taking over as the active column.
     var onOpenInspector: () -> Void = {}
     /// The actions menu for an inactive column's session. Session modes can activate the column.
-    var columnControls: ((_ destination: QuickDestination, _ activate: @escaping () -> Void) -> AnyView)?
+    var columnControls: ((QuickDestination, SessionPaneStore.Panel, @escaping () -> Void) -> AnyView)?
     /// The main conversation's metrics, so every column's composer sits at the same height.
     var metrics = ConversationWorkspaceMetrics.resolve(isFullscreen: false)
     /// Only the header changes branches when focus moves between mounted columns.
@@ -252,7 +252,7 @@ struct SessionPaneRow<ActiveHeader: View, Conversation: View>: View {
             if let destination = panel.selected, let selectedID = destination.paneID, destination.groupRoomID == nil {
                 let activate = { store.activate(selectedID, in: panel.id) }
                 Spacer(minLength: 8)
-                columnControls?(destination, activate)
+                columnControls?(destination, panel, activate)
                 // The inspector follows the active column: opening it here makes this column active.
                 DockSidebarToggle(isCollapsed: true, edge: .trailing) {
                     activate()

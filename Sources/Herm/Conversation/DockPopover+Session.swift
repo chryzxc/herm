@@ -105,7 +105,10 @@ extension DockPopover {
     }
 
     /// An inactive split column's header actions target its saved session.
-    func splitColumnControls(destination: QuickDestination, activate: @escaping () -> Void) -> AnyView {
+    func splitColumnControls(
+        destination: QuickDestination, conversation: DockModel?, panes: SessionPaneStore,
+        activate: @escaping () -> Void
+    ) -> AnyView {
         let style = DockThemePalette(theme: dockThemeStore.selectedThemeID)
         // Bots shows each Bot's main chat, which can't be pinned, renamed or hidden.
         let session = fullscreenSurface == .bots ? nil : destination.session.map { indexedSession($0) ?? $0 }
@@ -143,6 +146,7 @@ extension DockPopover {
                         moveToProjectMenu(session, activate: activate)
                         Divider()
                     }
+                    conversationRefreshMenuAction(conversation, panes: panes)
                     Button("Find in conversation", icon: .magnifyingGlass) {
                         activate()
                         isShowingMessageSearch = true
@@ -224,13 +228,9 @@ extension DockPopover {
                         }
                     })
                 moveToProjectMenu(session)
-                if sessionWorkspaceMode == .chat || includesInspector || model.shouldOfferConversationRefresh {
-                    Divider()
-                }
+                Divider()
             }
-            ScopedSessionMenuContent {
-                conversationRefreshMenuAction(model, panes: sessionPanes)
-            }
+            conversationRefreshMenuAction(model, panes: sessionPanes)
             if sessionWorkspaceMode == .chat {
                 transcriptMenuActions(model)
             }
@@ -321,12 +321,10 @@ extension DockPopover {
                     {
                         gatewayProjectMenu(session, conversation: conversation, gateway: gateway)
                     }
-                    if conversation != nil || includesInspector { Divider() }
-                }
-                if let conversation {
-                    conversationRefreshMenuAction(conversation, panes: scope.panes)
+                    Divider()
                 }
             }
+            conversationRefreshMenuAction(conversation, panes: scope.panes)
             if let conversation { transcriptMenuActions(conversation) }
             workspaceMenuAction(included: includesInspector)
         }
@@ -405,28 +403,30 @@ extension DockPopover {
         }
     }
 
-    @ViewBuilder
-    private func conversationRefreshMenuAction(_ conversation: DockModel, panes: SessionPaneStore) -> some View {
-        if conversation.shouldOfferConversationRefresh {
-            let owner = conversation.composerDraftKey
-            let generation = conversation.sessionResumeGeneration
-            Button("Refresh conversation", icon: .arrowClockwise) {
-                Task {
-                    guard conversation.composerDraftKey == owner, conversation.sessionResumeGeneration == generation,
-                        conversation.shouldOfferConversationRefresh
-                    else { return }
-                    if conversation.sessionTranscriptLoadState.failureMessage != nil,
-                        let panel = panes.panels.first(where: {
-                            !$0.usesWorkspaceConversation && $0.chat.conversation === conversation
-                        })
-                    {
-                        panes.retry(panel.id)
-                    } else {
-                        await conversation.refreshCurrentSession()
-                    }
+    func conversationRefreshMenuAction(_ conversation: DockModel?, panes: SessionPaneStore) -> some View {
+        let owner = conversation?.composerDraftKey
+        let generation = conversation?.sessionResumeGeneration
+        func canRefresh(_ chat: DockModel) -> Bool {
+            chat.sessionID != nil && !chat.isRestoringSession && chat.interruptState != .requesting
+                && !chat.isResolvingLostTurn
+        }
+        return Button("Refresh conversation", icon: .arrowClockwise) {
+            Task {
+                guard let conversation, conversation.composerDraftKey == owner,
+                    conversation.sessionResumeGeneration == generation, canRefresh(conversation)
+                else { return }
+                if conversation.sessionTranscriptLoadState.failureMessage != nil,
+                    let panel = panes.panels.first(where: {
+                        !$0.usesWorkspaceConversation && $0.chat.conversation === conversation
+                    })
+                {
+                    panes.retry(panel.id)
+                } else {
+                    await conversation.refreshCurrentSession()
                 }
             }
         }
+        .disabled(conversation.map(canRefresh) != true)
     }
 
     @ViewBuilder

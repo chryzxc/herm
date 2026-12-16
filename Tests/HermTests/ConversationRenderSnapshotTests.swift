@@ -222,11 +222,14 @@ struct ConversationRenderSnapshotTests {
         }
     }
 
-    @Test func deliveryRecoveryAccessibility() async throws {
+    @Test(arguments: [CGFloat(340), CGFloat(480)])
+    func deliveryRecoveryAccessibility(width: CGFloat) async throws {
         let app = NSApplication.shared
         let old = app.value(forKey: "accessibilityEnhancedUserInterface")
         app.setValue(true, forKey: "accessibilityEnhancedUserInterface")
         defer { app.setValue(old, forKey: "accessibilityEnhancedUserInterface") }
+        let hover = ConversationRowHoverPresentation()
+        hover.isHovering = true
         var activations = 0
         let message = ChatMessage(role: .user, text: String(repeating: "A longer message. ", count: 5))
         let view = VStack {
@@ -234,15 +237,15 @@ struct ConversationRenderSnapshotTests {
                 message: message, isStreamingMessage: false, streamingText: nil, activeBotProfileID: nil,
                 botsByID: [:], avatarImages: [:], botRosterRevision: 0, onImagePreview: { _ in },
                 delivery: .unconfirmed, deliveryCheckNote: String(repeating: "Status unavailable. ", count: 5),
-                deliveryCheckAvailable: true, onCheckDelivery: { activations += 1 })
+                deliveryCheckAvailable: true, onCheckDelivery: { activations += 1 }, hoverPresentation: hover)
             ConversationMessageRow(
                 message: message, isStreamingMessage: false, streamingText: nil, activeBotProfileID: nil,
                 botsByID: [:], avatarImages: [:], botRosterRevision: 0, onImagePreview: { _ in },
                 delivery: .unconfirmed, deliveryChecking: true, deliveryCheckAvailable: true,
-                onCheckDelivery: { activations += 1 })
-        }.frame(width: 420, height: 400).dockThemedRoot()
+                onCheckDelivery: { activations += 1 }, hoverPresentation: hover)
+        }.frame(width: width, height: 400).dockThemedRoot()
         let host = NSHostingView(rootView: view)
-        host.frame = NSRect(x: 0, y: 0, width: 420, height: 400)
+        host.frame = NSRect(x: 0, y: 0, width: width, height: 400)
         let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = host
         window.makeKeyAndOrderFront(nil)
@@ -254,6 +257,13 @@ struct ConversationRenderSnapshotTests {
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(30))
         }
+        if let directory = ProcessInfo.processInfo.environment["CHAT_SNAPSHOT_DIR"] {
+            try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let png = try #require(rep.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("delivery-\(Int(width)).png"))
+        }
         let buttons = elements(host).filter { $0.accessibilityRole?() == .button }
         let check = try #require(buttons.first { ($0.accessibilityLabel?() ?? "").contains("Check status") })
         #expect(check.isAccessibilityEnabled?() == true)
@@ -263,8 +273,11 @@ struct ConversationRenderSnapshotTests {
         #expect(checking.isAccessibilityEnabled?() == false)
         #expect(activations == 1)
         let frame = try #require(check.accessibilityFrame?())
-        let bounds = window.convertToScreen(window.contentRect(forFrameRect: window.frame))
+        let bounds = window.convertToScreen(host.convert(host.bounds, to: nil))
         #expect(bounds.contains(frame))
+        let pendingFrame = try #require(checking.accessibilityFrame?())
+        #expect(abs(frame.midX - pendingFrame.midX) < 1)
+        #expect(bounds.contains(pendingFrame))
     }
 
     @Test func renderMentionActivity() async throws {

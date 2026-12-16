@@ -548,6 +548,8 @@ Sending means submission is in flight. Accepted means Hermes accepted the input,
 Queued reflects an explicit queued acknowledgment. A matching turn start, proven row receipt, or
 conservative history match clears the status. Herm keeps unconfirmed messages and attachment copies
 on this Mac, scoped to their gateway, profile, and conversation, so they survive refresh and restart.
+On unconfirmed messages, hover over the time to see the full date. In narrow chats, both
+recovery links sit below the warning.
 **Check status** reads recent Hermes history. **Resend…** checks that history before sending the same
 message and attachments to the idle conversation. A missing row leaves delivery uncertain, so Herm
 asks you to confirm the chance of a duplicate before it resends. If initial preparation fails before
@@ -905,9 +907,16 @@ Drafts are saved during navigation; typing continues to update only the composer
 Short drafts keep the composer compact; it grows with wrapped and explicit lines and shrinks as text is removed.
 In narrow chat panes, the composer toolbar wraps so the model, quota, context,
 and send controls remain visible. Hover or click the context ring to see its percentage and usage details.
+The quota and context indicators sit together in the composer toolbar.
 Toolbar buttons have extra space from the sides and bottom of the input card, and
 Refresh uses the same button style as Attach.
 Typing a leading `/` immediately opens the command menu while Hermes loads its commands.
+
+When a remote gateway refuses a send because the chat attachment is stale, Herm
+reopens the saved conversation and retries once if it verifies the same live
+session. If delivery is unclear, Herm checks the saved transcript automatically.
+Herm verifies gateway-owned command approvals over SSH before sending your
+decision to the profile that requested it.
 
 Background processes listed for the current chat can be stopped after confirmation,
 even when the general activity capability probe is unavailable. Process output
@@ -1340,7 +1349,7 @@ Setup: run `Scripts/setup-simulator-bridge.sh` (plus `brew install facebook/fb/i
 - Edit a queued message to move it, attachments included, back into the composer; sending it again adds it to the end of the queue.
 - Use the trash button beside **Queued** in the transcript to withdraw a message from Hermes Agent’s queue. The bubble disappears after Hermes confirms cancellation. If the message starts during deletion, Hermes may stop that reply and the message stays in the transcript.
 - Queued chat messages advance automatically when their session’s turn settles, including while you view another conversation. Voice mode sends the next message after reply audio drains. Stop keeps the remaining queue parked even when you reopen the chat. Sending from the composer resumes the queue.
-- **Recover missing conversation updates** with **Refresh conversation** in the composer or the Conversation actions menu. The action appears after a failed transcript load or when automatic replay can’t recover missed updates. Stop is available when Hermes reports a live turn, even before it replies. If the composer shows **Chat paused**, choose **Resume chat…** and confirm in the composer to release the chat’s queued messages. The composer shows **Resuming…** while it reloads the chat.
+- **Recover missing conversation updates** with **Refresh conversation** in the three-dot Conversation actions menu on any gateway. The composer also offers this action after a failed transcript load or when automatic replay can’t recover missed updates. Stop is available when Hermes reports a live turn, even before it replies. If the composer shows **Chat paused**, choose **Resume chat…** and confirm in the composer to release the chat’s queued messages. The composer shows **Resuming…** while it reloads the chat.
 - Share conversation pins with the Hermes CLI and Desktop rather than maintaining a separate pin list.
 
 ### Bots

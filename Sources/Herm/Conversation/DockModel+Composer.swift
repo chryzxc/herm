@@ -219,6 +219,13 @@ extension DockModel {
                         }
                     }
                 }
+                if !sharesMacWorkspace,
+                    let pending = pendingSessionSends.first(where: { $0.id == sendID && $0.phase == .uncertain }),
+                    pending.owner == composerDraftKey, sessionResumeGeneration == sendGeneration
+                {
+                    let owner = pending.owner
+                    Task { await checkDeliveryStatus(owner: owner, generation: sendGeneration) }
+                }
             }
             do {
                 try await sessionRPCClient.connect()
@@ -387,14 +394,49 @@ extension DockModel {
                 }
                 pendingSessionSends[index].phase = .submitting
                 pendingSessionSends[index].submittedText = outgoingText
-                let acknowledgment = try await sessionRPCClient.request(
-                    HermesFeatureIDs.ID.promptSubmit.rawValue,
-                    params: scoped(
-                        imageFields.merging([
-                            "session_id": promptSessionID,
-                            "text": outgoingText,
-                            "voice_turn": isVoiceTurn, "queued": queued != nil,
-                        ]) { _, prompt in prompt }), sharedBrowserTabs: sharedBrowserTabs)
+                let submitParams = scoped(
+                    imageFields.merging([
+                        "session_id": promptSessionID,
+                        "text": outgoingText,
+                        "voice_turn": isVoiceTurn, "queued": queued != nil,
+                    ]) { _, prompt in prompt })
+                let acknowledgment: [String: Any]
+                do {
+                    acknowledgment = try await sessionRPCClient.request(
+                        HermesFeatureIDs.ID.promptSubmit.rawValue, params: submitParams,
+                        sharedBrowserTabs: sharedBrowserTabs)
+                } catch let refusal as NSError
+                    where !sharesMacWorkspace
+                    && HermesGateway.promptRefusalRequiresResume(refusal)
+                {
+                    guard let pendingIndex = pendingSessionSends.firstIndex(where: { $0.id == sendID }),
+                        pendingSessionSends[pendingIndex].phase == .submitting
+                    else { throw refusal }
+                    pendingSessionSends[pendingIndex].phase = .preparing
+                    guard canSubmit(to: promptSessionID) else { return }
+                    let storedID = capturedDestination?.sessionID ?? sessionStorageID ?? promptSessionID
+                    let resumed = try await sessionRPCClient.request(
+                        HermesFeatureIDs.ID.sessionResume.rawValue,
+                        params: scoped([
+                            "session_id": storedID, "source": HermesFeatureIDs.sessionSource,
+                            "defer_history": true, "omit_messages": true,
+                        ]))
+                    guard canSubmit(to: promptSessionID) else { return }
+                    let info = resumed["info"] as? [String: Any] ?? resumed
+                    let resumedProfiles = [resumed["profile"], info["profile_name"], info["profile"]]
+                        .compactMap { Self.normalizedProfileID($0 as? String) }
+                    // A different runtime needs the normal session-open path to rebind its transcript and inputs.
+                    guard resumed["session_id"] as? String == promptSessionID,
+                        Self.resumeResponseProvesSessionOwnership(
+                            requestedSessionID: storedID, resolvedSessionID: promptSessionID, result: resumed),
+                        resumedProfiles.allSatisfy({ $0 == (Self.normalizedProfileID(profile) ?? "default") }),
+                        let retryIndex = pendingSessionSends.firstIndex(where: { $0.id == sendID })
+                    else { throw refusal }
+                    pendingSessionSends[retryIndex].phase = .submitting
+                    acknowledgment = try await sessionRPCClient.request(
+                        HermesFeatureIDs.ID.promptSubmit.rawValue, params: submitParams,
+                        sharedBrowserTabs: sharedBrowserTabs)
+                }
                 if secondaryGatewaySettings == nil, sharesMacWorkspace,
                     acknowledgment["status"] as? String == "streaming"
                 {
@@ -444,6 +486,7 @@ extension DockModel {
                     pendingSessionSends[index].owner = composerDraftKey
                 }
                 if !(error is PromptAdmissionError),
+                    sharesMacWorkspace || !HermesGateway.promptRefusalRequiresResume(error as NSError),
                     let index = pendingSessionSends.firstIndex(where: { $0.id == sendID }),
                     pendingSessionSends[index].phase == .submitting
                 {

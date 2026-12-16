@@ -4587,8 +4587,9 @@ When Hermes reports a running turn, the composer exposes Stop even before reply
 text arrives. The composer offers Refresh when a transcript load fails or
 automatic replay leaves missed conversation updates. Show progress in the
 same button while reloading and hide the action when the transcript recovers.
-The Conversation actions menu offers the same Refresh action for the chat
-shown in its pane.
+The Conversation actions menu always shows **Refresh conversation** for the
+chat in its pane on every gateway. Disable it when there is no session or a
+reload, Stop, or Resume is in progress.
 A reported lost turn shows **Chat paused** and the waiting
 message count in the composer tray. **Resume chat…** reveals a confirmation
 in the tray that distinguishes the previous reply, which won’t retry, from
@@ -4618,6 +4619,9 @@ and stored IDs identify the same chat. A blank conversation never shows
 another session's request. Reopening a local or remote chat restores requests Hermes
 still reports as pending. Answers to gateway-owned prompts use the requesting session,
 profile, prompt ID, and execution generation.
+Before answering an approval translated by an SSH relay or issued with a turn
+generation, Herm verifies the exact pending prompt on the owning profile. A
+prompt already closed by Hermes clears without submitting a decision.
 The clarification question keeps its transcript position above the answer. When
 the same turn streams the same question again, its existing row supplies the text
 while subsequent tool activity and new reply text continue below the answer.
@@ -4645,6 +4649,7 @@ The context usage ring shares the quota ring’s diameter and hit area. It cente
 a stack icon and shows a loading indicator during compaction. The percentage is
 available in the details popover and VoiceOver label. The popover uses a fixed
 scrollable frame so its placement stays stable as details load.
+The quota and context hit areas sit directly beside each other in the composer.
 
 Session and group composer toolbars add the tight spacing token at both sides and
 the micro token at the bottom inside the input card. Refresh uses the same compact
@@ -4660,7 +4665,13 @@ If the message already started, keep it in the transcript. Hermes may interrupt 
 specific reply if the queue advances during deletion.
 Delivery unconfirmed keeps a private local copy of the outgoing draft and its attachments, scoped to
 the gateway, profile, and saved conversation. Restore it with the transcript after refresh or restart.
-The footer offers Check status and Resend. In narrow rows the links move below the status.
+For remote chats, Herm checks recent history when a send is unconfirmed and when the gateway
+reconnects. When Hermes explicitly refuses a send because the chat attachment is stale, Herm
+resumes the saved conversation and retries once if it verifies the same live session.
+The footer pairs a warning icon with Delivery unconfirmed. Shorten the label to Unconfirmed
+when needed to fit one line. At narrower widths, move Check status and Resend together below
+the full warning. Reserve the check link’s width
+while checking. For these rows, show only the time on hover and the full timestamp in help.
 Resend confirms the destination and duplicate risk, checks recent Hermes history, and reuses the
 same bubble and attachments if delivery remains inconclusive and the conversation is idle.
 Keep the existing composer draft intact. When initial preparation fails before submission, return

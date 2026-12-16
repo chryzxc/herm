@@ -101,7 +101,35 @@ extension DockModel {
                     if expectedApproval != nil, request.profileID == nil { params["profile"] = "default" }
                 }
                 let result: [String: Any]
-                if let generation = request.executionGeneration, !sessionRPCClient.nativeVerified {
+                if attention.status == .needsApproval, gatewaySettings.mode == .ssh, !sessionRPCClient.nativeVerified,
+                    request.executionGeneration != nil
+                        || HermesNativePromptRecovery.isTranslatedApproval(
+                            pendingApprovalsBySessionID[request.sessionID]?.serverRequestID,
+                            requestID: request.requestID)
+                {
+                    var scope: [String: Any] = ["session_id": request.sessionID, "omit_messages": true]
+                    scope["profile"] = params["profile"]
+                    let snapshot = try await sessionRPCClient.request(
+                        HermesFeatureIDs.ID.sessionResume.rawValue, params: scope)
+                    guard sessionAttention[request.sessionID]?.responseTarget == request else { return false }
+                    guard isCurrent(), matchesExpectedApproval(),
+                        !inlineApproval || sessionResumeGeneration == responseGeneration
+                    else {
+                        attentionAnswers[request] = .failed(choice, "Approval changed before submission.")
+                        return false
+                    }
+                    if let generation = try HermesNativePromptRecovery.pendingApprovalGeneration(
+                        in: snapshot, session: request.sessionID, profile: params["profile"] as? String,
+                        promptID: request.requestID, expectedGeneration: request.executionGeneration)
+                    {
+                        result = try await HermesNativePromptRecovery.respond(
+                            using: sessionRPCClient, approval: true, session: request.sessionID,
+                            profile: params["profile"] as? String, promptID: request.requestID,
+                            generation: generation, value: choice)
+                    } else {
+                        result = ["resolved": 0]
+                    }
+                } else if let generation = request.executionGeneration, !sessionRPCClient.nativeVerified {
                     result = try await HermesNativePromptRecovery.respond(
                         using: sessionRPCClient, approval: attention.status == .needsApproval,
                         session: request.sessionID, profile: params["profile"] as? String, promptID: request.requestID,

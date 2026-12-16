@@ -670,6 +670,12 @@ extension DockModel {
                 guard last > 0 || self.sessionRPCClient.nativeVerified else { continue }
                 self.replayGatewayEvents(for: id, after: last)
             }
+            if !Task.isCancelled, !self.sharesMacWorkspace,
+                self.pendingSessionSends.contains(where: { $0.owner == self.composerDraftKey && $0.phase == .uncertain }
+                )
+            {
+                await self.checkDeliveryStatus()
+            }
         }
     }
 
