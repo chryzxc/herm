@@ -262,7 +262,8 @@ struct AttentionAnswerTests {
 
     @Test func peerNoticesCarryCanonicalGenerationAndRejectStaleRequests() throws {
         for kind in ["clarify", "approval"] {
-            let model = makeModel(AttentionAnswerRPC())
+            let gateway = GatewayConnectionSettings(mode: .ssh, sshHost: "fixture")
+            let model = makeModel(AttentionAnswerRPC(), gateway: gateway)
             let interruptions = HermInterruptionCoordinator()
             model.interruptionCoordinator = interruptions
             let controller = EdgeDockController(
@@ -279,6 +280,7 @@ struct AttentionAnswerTests {
             model.restoreOpenConversationPrompts(from: canonicalSnapshot(kind: kind, id: kind), for: "current")
             model.notifyPendingDecision(kind == "clarify" ? "clarify.request" : "approval.request", owner: "current")
             let notice = try #require(notices.last)
+            #expect(notice.gatewayID == gateway.id)
             #expect(notice.executionGeneration == 7)
             #expect(controller.decision(for: notice, owner: model) != nil)
             var stale = notice

@@ -86,7 +86,9 @@ struct GatewayConnectionTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let profileHome = directory.resolvingSymlinksInPath().path
+        let profileHome = try HermesLocalGatewayAttach.ExpectedProfileAuthority.configDirectory(
+            directory.appendingPathComponent("config.yaml").path
+        ).value
         let (peer, _, port) = try LocalGatewayOwnerFixture.startPeer("hold", profile: profileHome)
         defer { if peer.isRunning { peer.terminate() } }
         let receipt = try LocalGatewayOwnerFixture.receipt(port: port, profile: profileHome)
