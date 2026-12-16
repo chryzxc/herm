@@ -69,6 +69,7 @@ struct SessionSidebarScrollInteractionTests {
     func repeatedClicksUpdateTheRenderedSection(_ section: SessionRailSection) async throws {
         _ = NSApplication.shared
         let disclosure = SessionSidebarDisclosureState()
+        disclosure.binding(for: section, rendered: disclosure.expandedSections.contains(section)).wrappedValue = true
         let view = DisclosureFixture(section: section, disclosure: disclosure)
             .equatable()
             .transaction {

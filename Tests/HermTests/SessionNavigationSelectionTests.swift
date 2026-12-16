@@ -63,7 +63,7 @@ struct SessionNavigationSelectionTests {
             sidebarObserver.cancel()
         }
 
-        #expect(disclosure.expandedSections == [.pinned, .recents, .automations])
+        #expect(disclosure.expandedSections == [.recents, .automations])
 
         let toggles: [SessionRailSection] = [
             .pinned, .pinned, .pinned, .pinned, .pinned, .recents, .automations, .archived,
@@ -79,7 +79,7 @@ struct SessionNavigationSelectionTests {
         navigation.selectGlobal(.kanban)
         #expect(navigationUpdates > 0)
         #expect(navigation.sidebarDisclosure === disclosure)
-        #expect(disclosure.expandedSections == [.archived])
+        #expect(disclosure.expandedSections == [.pinned, .archived])
     }
 
     @Test func gitHubNavigationRemembersTheLastSectionAcrossOtherDestinations() {

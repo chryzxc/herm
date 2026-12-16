@@ -40,6 +40,7 @@ struct SessionSidebarStickyHeaderTests {
                 sessionIDs: [], preview: nil, isActive: false)
         }
         let navigation = SessionNavigationState()
+        navigation.sidebarDisclosure.binding(for: .pinned, rendered: false).wrappedValue = true
         navigation.hasRequestedSessionIndex = true
         navigation.recentSessionLimits[.conversations] = 40
         let storeURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(suite).json")

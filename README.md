@@ -834,6 +834,7 @@ conversations beyond the ten recent rows. Clear the field or press Escape to res
 the normal sections. Search runs in the background against the loaded session index.
 
 Use **Show sidebar sections** in the sidebar ellipsis to choose what appears. Only **Pinned** and **Projects** are enabled by default.
+**Pinned** starts collapsed and remembers your choice while navigating.
 The menu stays open while you change multiple sections.
 **Unread**, **Needs you** (approval), **Running**, and **Archived** open directly
 in the list and follow the selected bot scope. Open **Archived** to load it and search its

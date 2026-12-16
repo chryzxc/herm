@@ -2494,6 +2494,7 @@ Search is transient presentation state and does not fetch transcript history.
 The sidebar ellipsis groups Bot rail and Bot menu under Bot switcher layout.
 Show sidebar sections remembers each section's visibility and stays open while
 checkboxes update the list. Only Pinned and Projects are enabled by default.
+Pinned starts collapsed and keeps its disclosure state while navigating.
 Unread, Needs you
 (approval), Running, and Archived collapse independently in the selected Bot scope.
 They start collapsed. Recents cannot be hidden. Expanded live sections share one
