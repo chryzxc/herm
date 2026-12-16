@@ -58,7 +58,7 @@ struct BotNotchFaceMotion: NSViewRepresentable {
     let size: CGFloat
     let mood: BotMood
     let cue: Int
-    let leadsWithHermFace: Bool
+    let turnSlot: Int?
 
     func makeNSView(context: Context) -> Host { Host(size: size) }
 
@@ -68,9 +68,13 @@ struct BotNotchFaceMotion: NSViewRepresentable {
         let enabled =
             environment.dockHostVisible && !environment.dockHostResizing
             && !environment.accessibilityReduceMotion
-        let featured = leadsWithHermFace && DockMotion.isEnabled(reduceMotion: environment.accessibilityReduceMotion)
-        view.apply(enabled ? motion : .resting, cue: cue, featured: featured)
-        view.face.rootView = AnyView(face.environment(\.botTurn, view.turn).environment(\.self, environment))
+        let slot = DockMotion.isEnabled(reduceMotion: environment.accessibilityReduceMotion) ? turnSlot : nil
+        view.apply(enabled ? motion : .resting, cue: cue, turnSlot: slot)
+        view.face.rootView = AnyView(
+            face.environment(\.botTurn, view.turn)
+                .environment(\.dockBotIndicatorFrame, nil)
+                .environment(\.dockBotIndicatorLive, false)
+                .environment(\.self, environment))
     }
 
     static func dismantleNSView(_ view: Host, coordinator: ()) { view.apply(.resting, cue: 0) }
@@ -81,6 +85,7 @@ struct BotNotchFaceMotion: NSViewRepresentable {
         private var motion = BotStatusMotion.resting
         private var cue = 0
         private(set) var turn: BotTurn?
+        private var turnBeat: Int?
         private var activitySignature: [String]?
         private var activityVariation = 0
         private static let animationKey = "bot.statusMotion"
@@ -104,18 +109,21 @@ struct BotNotchFaceMotion: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-        func apply(_ motion: BotStatusMotion, cue: Int, featured: Bool = false) {
-            let featured = featured && motion == .working
+        func apply(_ motion: BotStatusMotion, cue: Int, turnSlot: Int? = nil) {
+            let beat = motion == .working ? turnSlot.map(BotTurn.beat(forSlot:)) : nil
             let newResult = motion == .finished && cue > self.cue
             self.cue = cue
-            guard motion != self.motion || newResult || featured != (turn != nil), let layer = face.layer else {
+            guard motion != self.motion || newResult || beat != turnBeat, let layer = face.layer else {
                 return
             }
-            turn = featured ? BotTurn(start: Date.now.addingTimeInterval(BotTurn.delay), repeats: true) : nil
+            turnBeat = beat
+            turn = beat.map {
+                BotTurn(start: Date.now.addingTimeInterval(Double($0) * BotWorkingPose.stridePeriod), repeats: true)
+            }
             self.motion = motion
             layer.removeAnimation(forKey: Self.animationKey)
             layer.removeAnimation(forKey: Self.reactionKey)
-            if let animation = Self.loop(motion, size: size, cue: cue, layer: layer, featured: featured) {
+            if let animation = Self.loop(motion, size: size, cue: cue, layer: layer, turnBeat: beat) {
                 layer.add(animation, forKey: Self.animationKey)
             }
         }
@@ -148,7 +156,7 @@ struct BotNotchFaceMotion: NSViewRepresentable {
         }
 
         static func loop(
-            _ motion: BotStatusMotion, size: CGFloat, cue: Int, layer: CALayer, featured: Bool = false
+            _ motion: BotStatusMotion, size: CGFloat, cue: Int, layer: CALayer, turnBeat: Int? = nil
         ) -> CAKeyframeAnimation? {
             let (period, movingDuration): (TimeInterval, TimeInterval)
             switch motion {
@@ -160,12 +168,12 @@ struct BotNotchFaceMotion: NSViewRepresentable {
             case .resting: return nil
             }
             let steps = Int((movingDuration * 30).rounded())
-            let beats = featured && motion == .working ? BotTurn.beats : 1
+            let beats = turnBeat != nil && motion == .working ? BotTurn.beats : 1
             let animation = CAKeyframeAnimation(keyPath: "transform")
             animation.duration = Double(beats) * period
             var times: [NSNumber] = []
             var frames: [NSValue] = []
-            for beat in 0..<beats where beat != BotTurn.turnBeat {
+            for beat in 0..<beats where beat != turnBeat {
                 // The shared face renderer owns the turn. Keep the host planted for that beat.
                 for step in 0...steps {
                     let time = movingDuration * Double(step) / Double(steps)

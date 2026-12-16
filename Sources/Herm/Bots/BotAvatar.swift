@@ -34,13 +34,12 @@ enum BotAvatarPresentation {
     }
 }
 
-/// One upright turn for hover greetings and the working lead in either notch.
-struct BotTurn: Equatable {
+/// One upright turn for hover greetings and working Bots in either notch.
+struct BotTurn: Hashable {
     static let duration = 2.2
     static let beats = 6
-    static let turnBeat = 4
+    static func beat(forSlot slot: Int) -> Int { 1 + 2 * (slot % (beats / 2)) }
     static let interval = Double(beats) * BotWorkingPose.stridePeriod
-    static let delay = Double(turnBeat) * BotWorkingPose.stridePeriod
     let start: Date
     let repeats: Bool
 
@@ -61,33 +60,25 @@ extension EnvironmentValues {
     @Entry var botTurn: BotTurn?
 }
 
-/// Still faces only need frames during the turn. Busy faces reuse their expression clock.
-struct BotTurnSchedule: TimelineSchedule {
-    let turn: BotTurn
-
-    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
-        let clock = DockMotionSchedule(rate: 30)
-        var ticks = clock.entries(from: startDate, mode: mode)
-        var finished = false
-        return AnyIterator {
-            guard !finished, let date = ticks.next() else { return nil }
-            let elapsed = turn.elapsed(at: date)
-            if elapsed < 0 || elapsed >= BotTurn.duration {
-                if elapsed >= 0 && !turn.repeats {
-                    finished = true
-                } else {
-                    let next = elapsed < 0 ? turn.start : date.addingTimeInterval(BotTurn.interval - elapsed)
-                    ticks = clock.entries(from: next.addingTimeInterval(1.0 / 30), mode: mode)
-                }
-            }
-            return date
+/// Visible notch windows can outlive the app-wide visibility signal. Align
+/// their short turns to the 30 Hz grid and explicitly schedule the final pose.
+extension BotTurn {
+    func nextFrame(after date: Date) -> Date? {
+        let time = elapsed(at: date)
+        if time < 0 { return start }
+        if time >= Self.duration {
+            guard repeats else { return nil }
+            return date.addingTimeInterval(Self.interval - time + 1.0 / 30)
         }
+        let tick = (date.timeIntervalSinceReferenceDate * 30).rounded(.down) + 1
+        let next = Date(timeIntervalSinceReferenceDate: tick / 30)
+        return min(next, date.addingTimeInterval(Self.duration - time + 0.0001))
     }
 }
 
 /// Only a deliberate hover starts a turn. A pointer passing across rows creates
 /// no animation, and leaving early cancels the pending greeting.
-private struct BotGreeting: ViewModifier {
+struct BotGreeting: ViewModifier {
     let eligible: Bool
     let hovered: Bool
     let id: String
@@ -108,7 +99,9 @@ private struct BotGreeting: ViewModifier {
                     Color.clear.allowsHitTesting(false).task(id: id) {
                         try? await Task.sleep(for: .milliseconds(550))
                         guard !Task.isCancelled else { return }
-                        greeting = BotTurn(start: .now, repeats: false)
+                        let now = Date.now
+                        if let greeting, greeting.elapsed(at: now) < BotTurn.duration { return }
+                        greeting = BotTurn(start: now, repeats: false)
                     }
                 }
             }
@@ -436,7 +429,7 @@ struct BotFacePose {
 /// Drives a pose from the clock while the Bot is busy. Idle faces stay still:
 /// one 15fps timeline per visible avatar made every list scroll heavy. Busy
 /// faces take every other tick of the shared clock. Paused under Reduce Motion.
-private struct BotMotion<Content: View>: View {
+struct BotMotion<Content: View>: View {
     let id: String
     let animated: Bool
     let busy: Bool
@@ -448,21 +441,45 @@ private struct BotMotion<Content: View>: View {
     @Environment(\.dockHostResizing) private var hostResizing
 
     var body: some View {
-        if animated && busy && hostVisible && !hostResizing && !reduceMotion {
+        let moving = hostVisible && !hostResizing && !reduceMotion
+        if let turn, moving {
+            BotTurningFace(turn: turn) { angle in
+                expression(moving: animated && busy, angle: angle)
+            }
+        } else {
+            expression(moving: moving && animated && busy, angle: 0)
+        }
+    }
+
+    @ViewBuilder private func expression(moving: Bool, angle: Double) -> some View {
+        if moving {
             let phase = Double(BotAvatarPresentation.seed(for: id) % 1000) / 100
             TimelineView(.dockMotion(rate: 15)) { context in
-                content(
-                    .at(context.date.timeIntervalSinceReferenceDate + phase, busy: true),
-                    turn?.angle(at: context.date) ?? 0)
+                content(.at(context.date.timeIntervalSinceReferenceDate + phase, busy: true), angle)
             }
-        } else if let turn, hostVisible && !hostResizing && !reduceMotion {
-            TimelineView(BotTurnSchedule(turn: turn)) { context in
-                content(.rest, turn.angle(at: context.date))
-            }
-            .id(turn.start)
         } else {
-            content(.rest, 0)
+            content(.rest, angle)
         }
+    }
+}
+
+/// Playback belongs to the artwork so pointer tracking can end mid-turn.
+/// Sample wall time after each wake to skip missed frames without a catch-up burst.
+private struct BotTurningFace<Content: View>: View {
+    let turn: BotTurn
+    @ViewBuilder let content: (Double) -> Content
+    @State private var angle = 0.0
+
+    var body: some View {
+        content(angle)
+            .task(id: turn) {
+                while !Task.isCancelled {
+                    let now = Date.now
+                    angle = turn.angle(at: now)
+                    guard let next = turn.nextFrame(after: now) else { break }
+                    do { try await Task.sleep(for: .seconds(next.timeIntervalSince(now))) } catch { return }
+                }
+            }
     }
 }
 

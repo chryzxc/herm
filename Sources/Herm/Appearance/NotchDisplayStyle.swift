@@ -217,7 +217,7 @@ struct EdgeNotchStatusIndicator: View {
         let layout = axis == .vertical ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         layout {
             if part != .badges {
-                if style == .bots, primary == .working, activity.workingBotIDs.count > 1 {
+                if style == .bots, primary == .working, !activity.workingBotIDs.isEmpty {
                     ForEach(activity.workingBotIDs, id: \.self) { id in
                         statusMark(.working, botID: id).transition(Self.swap)
                     }
@@ -353,11 +353,13 @@ struct EdgeNotchStatusIndicator: View {
             case .offline: .offline
             case .idle: .sleepy
             }
-        let lead = m == .working && (botID == nil || botID == activity.workingBotIDs.first)
+        let turns =
+            m == .working
+            && BotAvatarView.showsHermFace(
+                botAvatars?[id]?.imageData, id: botAvatars?[id]?.bot.id ?? id)
         let face = BotNotchFaceMotion(
             face: AnyView(avatar(for: id, size: size, mood: mood)), size: size, mood: mood, cue: activity.finishedCount,
-            leadsWithHermFace: lead
-                && BotAvatarView.showsHermFace(botAvatars?[id]?.imageData, id: botAvatars?[id]?.bot.id ?? id)
+            turnSlot: turns ? (activity.workingBotIDs.firstIndex(of: id) ?? 0) : nil
         )
         .frame(width: size * 1.4, height: size * 1.4)
         .frame(width: size, height: size)

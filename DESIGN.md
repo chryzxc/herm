@@ -1617,7 +1617,7 @@ and resyncs at most once per main-actor turn. Each face plays the shared
 `BotStatusMotion` and keeps moving while Herm is in
 the background because the notch carries status. Working blinks, scans and
 loops the reach, tilt and hop with its tool ring turning. In animated skins,
-a lead working Herm face adds a double nod and the shared upright turn once every six beats
+working Herm faces take the shared upright turn on beats two, four and six by slot
 on the side rail and top island. Badges stay anchored and uploaded portraits
 skip the turn. Blocked shakes every
 2s and carries the compact activity mark. Finished hops once per new result
@@ -4248,7 +4248,7 @@ items to the top level. In All Gateways, every gateway uses these folder
 headers, row menus, and within-gateway drag targets.
 
 A deliberate 550ms hover on an idle, animated Herm face of at least 28pt
-can trigger one slow turn in place. Hover greetings and both notch layouts
+can trigger one slow turn in place. A started greeting finishes even if the pointer leaves. Hover greetings and both notch layouts
 share one 2.2s vertical-axis turn. The body narrows slightly in profile,
 front features disappear around the rim, and the shaded back comes into view.
 Keep headwear upright, the tool ring centered and the hit area fixed. Preserve live status expressions and keep

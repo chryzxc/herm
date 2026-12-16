@@ -106,21 +106,83 @@ struct DockBotIndicatorFrameTests {
         #expect(abs(lead.angle(at: next) - .pi) < 0.0001)
     }
 
-    @MainActor @Test func stillFacesSkipQuietFramesBetweenTurns() throws {
-        let start = Date.now.addingTimeInterval(1)
+    @Test func stillFacesSkipQuietFramesBetweenTurns() throws {
+        let start = Date(timeIntervalSinceReferenceDate: 100)
         for repeats in [true, false] {
             let turn = BotTurn(start: start, repeats: repeats)
-            let dates = BotTurnSchedule(turn: turn).entries(from: start, mode: .normal)
-            let samples = Array(dates.prefix(75))
-            let last = try #require(samples.last)
-            #expect(samples.contains { turn.angle(at: $0) > .pi })
+            #expect(turn.nextFrame(after: start.addingTimeInterval(-2)) == start)
+            let last = try #require(turn.nextFrame(after: start.addingTimeInterval(BotTurn.duration - 0.001)))
+            #expect(turn.angle(at: last) == 0)
             if repeats {
-                #expect(last.timeIntervalSince(start) >= BotTurn.interval)
+                let next = try #require(turn.nextFrame(after: last))
+                #expect(next.timeIntervalSince(start) >= BotTurn.interval)
             } else {
-                #expect(last.timeIntervalSince(start) < BotTurn.duration + 0.05)
-                #expect(turn.angle(at: last) == 0)
-                #expect(dates.next() == nil)
+                #expect(turn.nextFrame(after: last) == nil)
             }
+        }
+    }
+
+    @MainActor @Test func workingNotchFacesTakeTurns() throws {
+        let hosts = (0..<3).map { _ in BotNotchFaceMotion.Host(size: 22) }
+        let starts = try hosts.enumerated().map { index, host in
+            host.apply(.working, cue: 0, turnSlot: index)
+            return try #require(host.turn).start
+        }
+        #expect(starts[0].timeIntervalSinceNow <= BotWorkingPose.stridePeriod)
+        for (first, next) in zip(starts, starts.dropFirst()) {
+            #expect(next.timeIntervalSince(first) > BotTurn.duration)
+        }
+        #expect(starts[2].timeIntervalSince(starts[0]) + BotTurn.duration < BotTurn.interval)
+    }
+
+    @MainActor @Test func mountedGreetingAndNotchFinishFacingForward() async throws {
+        _ = NSApplication.shared
+        let previous = DockThemeRuntime.current
+        DockThemeRuntime.current = .glass
+        defer { DockThemeRuntime.current = previous }
+
+        var samples = [[Double](), [Double](), [Double]()]
+        func probe(_ index: Int) -> some View {
+            BotMotion(id: "sample", animated: index == 2, busy: index == 2) { _, angle in
+                Color.primary.frame(width: 22, height: 22).opacity(0.2 + angle / 10)
+                    .onChange(of: angle, initial: true) { _, value in samples[index].append(value) }
+            }
+        }
+        func root(hovered: Bool) -> some View {
+            HStack {
+                probe(0).modifier(BotGreeting(eligible: true, hovered: hovered, id: "sample"))
+                ForEach(1...2, id: \.self) { index in
+                    BotNotchFaceMotion(face: AnyView(probe(index)), size: 22, mood: .tool, cue: 0, turnSlot: 0)
+                        .frame(width: 22, height: 22)
+                }
+            }
+            .environment(\.dockHostVisible, true)
+        }
+        let host = NSHostingView(rootView: root(hovered: true))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 100, height: 44),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        let finish = Date.now.addingTimeInterval(BotWorkingPose.stridePeriod + BotTurn.duration + 0.8)
+        var leftDuringTurn = false
+        while Date.now < finish {
+            if !leftDuringTurn, let angle = samples[0].last, angle > .pi / 2 && angle < .pi {
+                leftDuringTurn = true
+                host.rootView = root(hovered: false)
+            }
+            window.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        for (index, frames) in samples.enumerated() {
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                #expect(frames.allSatisfy { $0 == 0 })
+                continue
+            }
+            if index == 0 { #expect(leftDuringTurn) }
+            #expect(frames.contains { $0 > .pi * 1.75 }, "Missing return on face \(index)")
+            #expect(frames.last == 0, "Face \(index) must finish forward")
         }
     }
 
@@ -128,7 +190,7 @@ struct DockBotIndicatorFrameTests {
         let host = BotNotchFaceMotion.Host(size: 22)
         let layer = try #require(host.face.layer)
         let key = "bot.statusMotion"
-        host.apply(.working, cue: 0, featured: true)
+        host.apply(.working, cue: 0, turnSlot: 0)
         let loop = try #require(layer.animation(forKey: key) as? CAKeyframeAnimation)
         let frames = try #require(loop.values as? [NSValue])
         let times = try #require(loop.keyTimes?.map(\.doubleValue))
@@ -138,17 +200,17 @@ struct DockBotIndicatorFrameTests {
         #expect(frames.first == frames.last)
         #expect(frames.allSatisfy { $0.caTransform3DValue.m11 > 0 && $0.caTransform3DValue.m22 > 0 })
         let turn = try #require(host.turn)
-        host.apply(.working, cue: 1, featured: true)
+        host.apply(.working, cue: 1, turnSlot: 0)
         #expect(host.turn == turn)
         for frame in frames {
             let transform = frame.caTransform3DValue
             #expect(22 * (abs(transform.m11) + abs(transform.m21)) <= 27)
         }
-        host.apply(.working, cue: 0, featured: false)
+        host.apply(.working, cue: 0, turnSlot: nil)
         #expect(host.turn == nil)
         #expect(layer.animation(forKey: key)?.duration == BotWorkingPose.stridePeriod)
-        host.apply(.working, cue: 0, featured: true)
-        host.apply(.blocked, cue: 0, featured: true)
+        host.apply(.working, cue: 0, turnSlot: 0)
+        host.apply(.blocked, cue: 0, turnSlot: 0)
         #expect(host.turn == nil)
         #expect(layer.animation(forKey: key)?.duration == BotStatusMotion.blockedShakePeriod)
         host.apply(.resting, cue: 0)

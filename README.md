@@ -195,7 +195,7 @@ An automatic decision preview stays open for about six seconds and remains actio
 
 Hover over an idle Herm face in the Bots list to see it turn around and face you again. Active Bots keep their status expression. Group chat thread titles show their full text in a tooltip without moving adjacent tabs. Panel reveals, selections, and jumps to messages use short transitions that respect Reduce Motion.
 
-In the side notch and top island, the lead working Herm face occasionally nods and makes the same upright turn. Uploaded portraits stay facing forward. Working and waiting Bots keep animating in every skin while you scroll or switch to another app. Core Animation handles whole-face movement. Reduce Motion pauses these animations.
+In the side notch and top island, working Herm faces take turns rotating all the way around and returning to face you. Uploaded portraits stay facing forward. Working and waiting Bots keep animating in every skin while you scroll or switch to another app. Core Animation handles whole-face movement. Reduce Motion pauses these animations.
 
 The expanded top island fits its toolbar beside the camera housing, with Tasks, Quota, and the mic on the left and the ear and tab actions on the right. The toolbar moves below the housing when it needs more room.
 
