@@ -11,7 +11,6 @@ struct DockToolGroup<Content: View>: View {
     var body: some View {
         HStack(spacing: 2, content: content)
             .environment(\.dockInToolGroup, true)
-            .dockButtonSize(.compact)
             .accessibilityElement(children: .contain)
     }
 }

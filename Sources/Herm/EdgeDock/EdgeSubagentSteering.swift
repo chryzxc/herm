@@ -17,7 +17,12 @@ struct EdgeSubagentSteering: View {
             HStack {
                 Text("Steer a live subagent").dockFont(.body, weight: .semibold)
                 Spacer()
-                Button("Back", action: back).buttonStyle(.dockCompact)
+                DockToolGroup {
+                    DockIconButton(icon: .arrowsClockwise, label: "Refresh live agents") { revision += 1 }.disabled(
+                        pending)
+                    DockIconButton(icon: .caretLeft, label: "Back", action: back)
+                }
+                .dockButtonSize(.inline)
             }.dockPadding(10).frame(height: 40)
             Divider().overlay(Color.dockBorderLight)
             ScrollView {
@@ -42,7 +47,6 @@ struct EdgeSubagentSteering: View {
                     Text(
                         "Queued steering is not confirmed delivery. Review the parent session for delivered or missed steering."
                     ).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                    Button("Refresh live agents") { revision += 1 }.buttonStyle(.dockCompact).disabled(pending)
                 }.dockFont(.body).dockPadding(10).frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider().overlay(Color.dockBorderLight)

@@ -55,8 +55,12 @@ private struct HermesSubagentPage: View {
                 Text(model.notice).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
                     .lineLimit(3).help(model.notice)
                 Spacer(minLength: 0)
-                Button(model.busy ? "Refreshing…" : "Refresh") { Task { await model.load() } }
-                    .buttonStyle(.dockSecondary).disabled(model.busy)
+                DockIconButton(
+                    icon: .arrowsClockwise, label: "Refresh subagents", isBusy: model.busy, hasBackground: false,
+                    size: 24
+                ) {
+                    Task { await model.load() }
+                }
             }.frame(height: 54, alignment: .top)
             SettingsSection(title: "Routing", subtitle: "How each subagent gets its model", tint: .dockAccent) {
                 if let routing = model.routing {

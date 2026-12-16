@@ -1684,6 +1684,7 @@ struct DockSidebarToggle: View {
 /// A compact in-place pending treatment for actions that call Hermes. The
 /// button retains its footprint so the surrounding control surface never jumps.
 struct DockActionLabel: View {
+    @Environment(\.dockActionSize) private var size
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     let pendingTitle: String
@@ -1700,14 +1701,14 @@ struct DockActionLabel: View {
             }
             .opacity(isPending ? 0 : 1)
             .offset(y: isPending ? -distance : 0)
-            HStack(spacing: 6) {
+            HStack(spacing: DockSpacing.tight) {
                 ZStack {
                     if isPending {
                         DockLoadingIndicator(size: 12, color: tint)
                     }
                 }
                 .frame(width: 12, height: 12)
-                Text(pendingTitle)
+                if size != .inline { Text(pendingTitle) }
             }
             .opacity(isPending ? 1 : 0)
             .offset(y: isPending ? 0 : distance)
@@ -2259,6 +2260,7 @@ extension View {
 
     private func dockListRow(isHighlighted: Bool, theme: DockThemeID) -> some View {
         self
+            .dockButtonSize(.inline)
             .frame(maxWidth: .infinity, alignment: .leading)
             .dockPadding(.horizontal, DockSpacing.group)
             .dockPadding(.vertical, DockSpacing.control)

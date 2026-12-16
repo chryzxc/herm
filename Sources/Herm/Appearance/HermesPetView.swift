@@ -171,11 +171,14 @@ struct HermesPetSettingsView: View {
             HStack {
                 Text("Herm companion").dockFont(.body, weight: .semibold)
                 Spacer()
-                DockAsyncButton("Refresh") {
+                DockAsyncButton(showsProgressInPlace: true) {
                     pet.refresh()
                     await pet.loadGallery()
+                } label: {
+                    DockIconButtonLabel(icon: .arrowsClockwise, hasBackground: false, size: 24)
                 }
-                .buttonStyle(.dockSecondary).disabled(pet.isLoading || !pet.online)
+                .buttonStyle(.dockHover).disabled(pet.isLoading || !pet.online)
+                .accessibilityLabel("Refresh companions").help("Refresh companions")
             }
             HStack(spacing: 12) {
                 HermesPetView(pet: pet).frame(width: 44, height: 44)

@@ -49,7 +49,12 @@ struct EdgeSessionCapacity: View {
             HStack {
                 Text(destination.displayTitle).dockFont(.body, weight: .semibold).lineLimit(1)
                 Spacer()
-                Button("Back", action: back).buttonStyle(.dockCompact)
+                DockToolGroup {
+                    DockIconButton(icon: .arrowsClockwise, label: "Refresh session capacity") { revision += 1 }
+                        .disabled(pending)
+                    DockIconButton(icon: .caretLeft, label: "Back", action: back)
+                }
+                .dockButtonSize(.inline)
             }.dockPadding(10).frame(height: 40)
             Divider().overlay(Color.dockBorderLight)
             ScrollView {
@@ -101,7 +106,6 @@ struct EdgeSessionCapacity: View {
                         DockLoadingIndicator().controlSize(.small)
                     }
                     if let error { Text(error).foregroundStyle(Color.dockWarning) }
-                    Button("Refresh") { revision += 1 }.buttonStyle(.dockCompact).disabled(pending)
                 }.dockFont(.body).dockPadding(10).frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider().overlay(Color.dockBorderLight)

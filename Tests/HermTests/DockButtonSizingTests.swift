@@ -6,6 +6,18 @@ import Testing
 
 @MainActor
 struct DockButtonSizingTests {
+    @Test func popoverActionsKeepInlineSizingInsideToolGroups() {
+        let host = NSHostingView(
+            rootView: DockToolGroup {
+                Button("Open") {}.buttonStyle(.dockSecondary)
+                DockIconButton(icon: .arrowsClockwise, label: "Refresh") {}
+            }
+            .dockButtonSize(.compact)
+            .environment(\.dockIsPopover, true)
+            .fixedSize())
+        #expect(abs(host.fittingSize.height - DockButtonSize.inline.height) <= 1)
+    }
+
     @Test func renderCompactSuggestionSources() throws {
         let model = TaskSourceModel()
         for source: TaskSourceKind in [.jira, .gitlab] {

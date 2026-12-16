@@ -13,12 +13,19 @@ enum DockButtonSize: CaseIterable {
         }
     }
     var horizontalPadding: CGFloat { self == .inline ? 7 : self == .compact ? DockSpacing.control : 12 }
-    var verticalPadding: CGFloat { 4 }
+    var verticalPadding: CGFloat { self == .inline ? 2 : 4 }
 }
 
 extension EnvironmentValues {
     @Entry var dockButtonSize: DockButtonSize = .compact
     @Entry var dockButtonIsIconOnly = false
+    @Entry var dockIsPopover = false
+
+    /// Nested toolbars may request normal page sizing. Keep popovers compact
+    /// while honoring explicit modal footer and approval target sizes.
+    var dockActionSize: DockButtonSize {
+        dockIsPopover && dockButtonSize == .compact ? .inline : dockButtonSize
+    }
 }
 
 extension View {
@@ -36,7 +43,7 @@ extension View {
 }
 
 private struct DockButtonMetrics: ViewModifier {
-    @Environment(\.dockButtonSize) private var size
+    @Environment(\.dockActionSize) private var size
     @Environment(\.dockWorkspaceScale) private var scale
     @Environment(\.dockButtonIsIconOnly) private var isIconOnly
 

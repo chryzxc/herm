@@ -337,7 +337,15 @@ struct GatewayConnectionSettingsView: View {
             let signedIn = portal ? model.portalSignedIn : model.signedIn
             Text(signedIn ? "Signed in" : "Sign-in required").dockFont(.body).foregroundStyle(Color.dockSecondaryText)
             Spacer()
-            if portal && signedIn { DockAsyncButton("Refresh agents") { await model.refreshCloud() } }
+            if portal && signedIn {
+                DockAsyncButton(showsProgressInPlace: true) {
+                    await model.refreshCloud()
+                } label: {
+                    DockIconButtonLabel(icon: .arrowsClockwise, hasBackground: false, size: 24)
+                }
+                .buttonStyle(.dockHover)
+                .accessibilityLabel("Refresh agents").help("Refresh agents")
+            }
             DockAsyncButton(signedIn ? "Sign in again" : "Sign in") { await model.signIn() }
             if signedIn { DockAsyncButton("Sign out") { await model.signOut() } }
         }.buttonStyle(.dockSecondary).dockFont(.body, weight: .medium)

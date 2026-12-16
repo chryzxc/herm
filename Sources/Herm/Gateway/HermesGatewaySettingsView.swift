@@ -19,23 +19,26 @@ struct HermesGatewaySettingsView: View {
                     .foregroundStyle(Color.dockPrimaryText)
                     .accessibilityLabel("Messaging gateway, \(service.label)")
                 Spacer(minLength: 0)
-                DockIconButton(
-                    icon: .arrowsClockwise, label: "Refresh messaging gateway status", isBusy: service.isRefreshing,
-                    hasBackground: false, style: DockThemePalette(theme: theme)
-                ) {
-                    Task { await service.refresh() }
+                DockToolGroup {
+                    DockIconButton(
+                        icon: .arrowsClockwise, label: "Refresh messaging gateway status", isBusy: service.isRefreshing,
+                        style: DockThemePalette(theme: theme)
+                    ) {
+                        Task { await service.refresh() }
+                    }
+                    .disabled(service.isRestarting)
+                    Button {
+                        confirmsRestart = true
+                    } label: {
+                        DockActionLabel(
+                            title: "Restart gateway", pendingTitle: "Restarting…", isPending: service.isRestarting
+                        )
+                    }
+                    .buttonStyle(.dockSecondary)
+                    .disabled(!service.canRestart)
                 }
-                .disabled(service.isRestarting)
-                Button {
-                    confirmsRestart = true
-                } label: {
-                    DockActionLabel(
-                        title: "Restart gateway", pendingTitle: "Restarting…", isPending: service.isRestarting
-                    )
-                }
-                .buttonStyle(.dockSecondary)
+                .dockButtonSize(.inline)
                 .fixedSize()
-                .disabled(!service.canRestart)
             }
             Text(service.detail)
                 .dockFont(.metadata)

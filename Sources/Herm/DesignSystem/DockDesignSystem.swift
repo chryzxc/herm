@@ -419,7 +419,7 @@ struct DockIconButton: View {
     var isBusy = false
     /// Toolbars draw bare icons; the background belongs to icon buttons inside content.
     var hasBackground = true
-    var size: CGFloat = 28
+    var size: CGFloat? = nil
     var style = DockThemePalette(theme: DockThemeRuntime.current)
     @Environment(\.dockInToolGroup) private var grouped
     let action: () -> Void
@@ -452,12 +452,15 @@ struct DockIconButtonLabel: View {
     var isProminent = false
     var isBusy = false
     var hasBackground = true
-    var size: CGFloat = 28
+    var size: CGFloat? = nil
     var style = DockThemePalette(theme: DockThemeRuntime.current)
     @DockChromeTheme private var theme
     @State private var isHovering = false
+    @Environment(\.dockActionSize) private var actionSize
 
     var body: some View {
+        let size =
+            self.size ?? (actionSize == .inline ? DockButtonSize.inline.height : DockControlMetrics.compactHeight)
         let shape = DockThemeShape(theme: theme, delta: -1)
         Group {
             if isBusy {
@@ -655,7 +658,7 @@ struct DockSectionHeader<Actions: View>: View {
             } else {
                 label(isExpanded: nil)
             }
-            actions()
+            actions().dockButtonSize(.inline)
         }
         .dockPadding(.leading, isContentHeader ? 0 : 8)
         .dockPadding(.trailing, isContentHeader ? 0 : 2)

@@ -510,6 +510,8 @@ orange is reserved for attention rather than normal draft or modified state.
 
 Shared tabs carry their selection highlight between choices. Navigation glyphs respond to selection, floating-skin controls lift gently on hover, and retained disclosures ease open and closed while preserving nested inputs.
 
+Popover, section header, and list row actions use compact controls. Refresh and reconnect icons have descriptive tooltips.
+
 Shared interface motion includes smoothly updating progress meters and section counts, short tab and navigation selection transitions, rotating disclosures, and subtle page and modal reveals. Loading screens, pending actions, and running session indicators use a four-tile mosaic. Each tile lifts and brightens in clockwise order, including on the Chats rail when the inspector is closed. These indicators follow the active skin and stay still with Reduce Motion or a motion-free skin. Controls remain usable and keep their layout footprint.
 
 ### Conversations

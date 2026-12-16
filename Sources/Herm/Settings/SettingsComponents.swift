@@ -163,6 +163,7 @@ struct SettingsSection<Content: View>: View {
                 content()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .dockButtonSize(.inline)
             .dockCard(padding: DockSpacing.section)
         }
     }

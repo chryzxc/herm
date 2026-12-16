@@ -645,7 +645,7 @@ private struct HermesConnectionButton: View {
                 workspaces: gateways.workspaces, service: service
             ) {
                 if !isConnected {
-                    Button {
+                    GatewayReconnectButton(name: primaryModel.gatewaySettings.name, pending: isReconnecting) {
                         isReconnecting = true
                         Task {
                             defer { isReconnecting = false }
@@ -656,12 +656,7 @@ private struct HermesConnectionButton: View {
                                 reconnectFailed = true
                             }
                         }
-                    } label: {
-                        DockActionLabel(title: "Reconnect", pendingTitle: "Reconnecting…", isPending: isReconnecting)
                     }
-                    .buttonStyle(.dockPrimary)
-                    .disabled(isReconnecting)
-                    .fixedSize()
                 }
             } onOpenSettings: {
                 showsActions = false
@@ -796,7 +791,8 @@ private struct GatewayConnectionRow: View {
             issue: workspace.issue
         ) {
             if workspace.issue != nil {
-                GatewayReconnectButton(workspace: workspace)
+                GatewayReconnectButton(
+                    name: workspace.settings.name, pending: workspace.isRefreshing, action: workspace.reconnect)
             }
         }
     }
@@ -813,24 +809,7 @@ private struct GatewayConnectionInfo<Action: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DockSpacing.micro) {
-            HStack(spacing: DockSpacing.control) {
-                Text(name)
-                    .dockFont(.body, weight: .semibold)
-                    .lineLimit(1)
-                    .help(name)
-                if let role {
-                    Text(role).dockPill()
-                }
-                Spacer(minLength: 0)
-                HStack(spacing: DockSpacing.micro) {
-                    Circle().fill(tone).frame(width: 6, height: 6).accessibilityHidden(true)
-                    Text(status)
-                }
-                .dockPill(tint: tone)
-                .fixedSize()
-                action()
-            }
-            .frame(minHeight: DockControlMetrics.compactHeight)
+            GatewayConnectionHeading(name: name, role: role, status: status, tone: tone, action: action)
             version
                 .dockFont(.metadata)
                 .foregroundStyle(Color.dockSecondaryText)
@@ -847,30 +826,45 @@ private struct GatewayConnectionInfo<Action: View>: View {
     }
 }
 
-struct GatewayReconnectButton: View {
-    let workspace: SecondaryGatewayWorkspace
-    var compact = false
+struct GatewayConnectionHeading<Action: View>: View {
+    let name: String
+    let role: String?
+    let status: String
+    let tone: Color
+    @ViewBuilder let action: () -> Action
 
     var body: some View {
-        let label = "Reconnect \(workspace.settings.name)"
-        let help = "Retry the connection to \(workspace.settings.name)"
-        Group {
-            if compact {
-                DockIconButton(
-                    icon: .arrowsClockwise, label: label, help: help, hasBackground: false, size: 24,
-                    style: DockThemePalette(theme: DockThemeRuntime.current), action: workspace.reconnect
-                )
-                // Keep the sidebar status height stable while it shows progress.
-                .opacity(workspace.isRefreshing ? 0 : 1)
-                .accessibilityHidden(workspace.isRefreshing)
-            } else {
-                Button("Reconnect", action: workspace.reconnect)
-                    .buttonStyle(.dockSecondary)
-                    .help(help)
-                    .accessibilityLabel(label)
+        HStack(spacing: DockSpacing.tight) {
+            Text(name)
+                .dockFont(.body, weight: .semibold)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(name)
+            if let role {
+                Text(role).lineLimit(1).dockPill().fixedSize()
             }
+            Spacer(minLength: 0)
+            HStack(spacing: DockSpacing.micro) {
+                Circle().fill(tone).frame(width: 6, height: 6).accessibilityHidden(true)
+                Text(status).lineLimit(1)
+            }
+            .dockPill(tint: tone)
+            .fixedSize()
+            action().fixedSize()
         }
-        .fixedSize()
-        .disabled(workspace.isRefreshing)
+        .frame(minHeight: DockControlMetrics.compactHeight)
+    }
+}
+
+struct GatewayReconnectButton: View {
+    let name: String
+    let pending: Bool
+    let action: () -> Void
+
+    var body: some View {
+        DockIconButton(
+            icon: .arrowsClockwise, label: pending ? "Reconnecting to \(name)" : "Reconnect \(name)",
+            help: "Retry the connection to \(name)", isBusy: pending,
+            hasBackground: false, size: DockButtonSize.inline.height, action: action)
     }
 }

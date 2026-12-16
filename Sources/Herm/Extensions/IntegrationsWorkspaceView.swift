@@ -51,12 +51,12 @@ struct IntegrationsWorkspaceView: View {
                 .buttonStyle(.dockSecondary).disabled(state.navigationLocked)
                 .help("Choose which Hermes profile to configure")
             }
-            Button {
+            DockIconButton(
+                icon: .arrowsClockwise, label: "Refresh integrations", isBusy: state.busy, hasBackground: false
+            ) {
                 Task { await state.load(force: true) }
-            } label: {
-                DockActionLabel(title: "Refresh", pendingTitle: "Refreshing…", isPending: state.busy)
             }
-            .buttonStyle(.dockSecondary).disabled(state.navigationLocked)
+            .disabled(state.navigationLocked)
         }
         .dockButtonSize(.compact)
     }

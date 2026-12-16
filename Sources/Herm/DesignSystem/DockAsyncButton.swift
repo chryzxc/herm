@@ -23,6 +23,7 @@ struct DockAsyncButton<Label: View>: View {
     let action: @MainActor () async -> Void
     let label: Label
     let showsProgressInPlace: Bool
+    @Environment(\.dockActionSize) private var size
     @StateObject private var activity: DockAsyncAction
 
     init(
@@ -41,7 +42,7 @@ struct DockAsyncButton<Label: View>: View {
         Button(role: role) {
             activity.perform(action)
         } label: {
-            if showsProgressInPlace {
+            if showsProgressInPlace || size == .inline {
                 label.opacity(activity.isPending ? 0 : 1)
                     .overlay {
                         if activity.isPending { DockLoadingIndicator(size: 10).accessibilityHidden(true) }

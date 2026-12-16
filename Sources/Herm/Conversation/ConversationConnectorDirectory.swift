@@ -37,9 +37,11 @@ struct ConversationConnectorDirectory: View {
             }
             if let failure {
                 DockExpandableText(failure)
-                Button("Refresh apps") { Task { await load() } }
-                    .buttonStyle(.dockSecondary)
-                    .disabled(loading)
+                DockIconButton(
+                    icon: .arrowsClockwise, label: "Refresh apps", isBusy: loading, hasBackground: false, size: 24
+                ) {
+                    Task { await load() }
+                }
             }
         }
         .task { await load() }

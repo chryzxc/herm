@@ -22,11 +22,11 @@ struct AssistantShortcutSettings: View {
                 ? "Shortcuts couldn't load. Refresh to try again."
                 : "Save a spoken alias for a shortcut on this Mac. Herm asks before running it."
         ) {
-            Button(loading ? "Refreshing…" : "Refresh Shortcuts") {
+            DockIconButton(
+                icon: .arrowsClockwise, label: "Refresh Shortcuts", isBusy: loading, hasBackground: false, size: 24
+            ) {
                 Task { await refresh() }
             }
-            .buttonStyle(.dockSecondary)
-            .disabled(loading)
         }
         if !installed.isEmpty {
             SettingsPreferenceRow(title: "New shortcut alias", detail: "Say “run shortcut” followed by the alias.") {

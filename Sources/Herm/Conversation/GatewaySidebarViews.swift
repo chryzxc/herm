@@ -397,7 +397,11 @@ struct GatewaySidebarConnectionStatus: View {
                 .accessibilityHint(workspace.issue ?? "")
 
                 if state == .unavailable {
-                    GatewayReconnectButton(workspace: workspace, compact: true)
+                    GatewayReconnectButton(
+                        name: workspace.settings.name, pending: workspace.isRefreshing, action: workspace.reconnect
+                    )
+                    .opacity(workspace.isRefreshing ? 0 : 1)
+                    .accessibilityHidden(workspace.isRefreshing)
                 } else {
                     Color.clear.frame(width: 24, height: 24)
                         .accessibilityHidden(true)

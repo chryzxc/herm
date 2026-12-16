@@ -74,7 +74,8 @@ struct DesignSurface: View {
             }
         }
         .dockButtonSize(.compact)
-        .popover(isPresented: Binding(get: { draft != nil }, set: { if !$0 { draft = nil } }), arrowEdge: .trailing) {
+        .dockPopover(isPresented: Binding(get: { draft != nil }, set: { if !$0 { draft = nil } }), arrowEdge: .trailing)
+        {
             if let binding = Binding($draft) {
                 DesignProperties(draft: binding, workspace: workspace) { draft = nil }
             }

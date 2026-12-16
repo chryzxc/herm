@@ -1091,6 +1091,8 @@ New Git revisions and terminal verification events recheck test evidence without
 
 Priority is independent of size: primary, secondary, compact compatibility alias,
 and modal styles use `DockButtonMetrics`. Default actions use a 28pt minimum height and 8pt horizontal insets.
+Popover actions, section header actions, and actions inside list rows use a 24pt
+minimum height. Popovers preserve explicit modal footer and approval target sizes.
 Use compact icon buttons for familiar secondary actions with descriptive tooltips
 and accessible names. Keep primary and destructive actions labeled. Modal form footers
 inherit 36pt from `DockModal`; approval decisions use 44pt. Set
