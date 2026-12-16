@@ -29,6 +29,10 @@ struct GroupChatOpeningTests {
 
     @Test(arguments: [2, 80])
     func openingExistingRoomRendersHistoryWithoutSending(messageCount: Int) async throws {
+        let app = NSApplication.shared
+        let accessibility = app.value(forKey: "accessibilityEnhancedUserInterface")
+        app.setValue(true, forKey: "accessibilityEnhancedUserInterface")
+        defer { app.setValue(accessibility, forKey: "accessibilityEnhancedUserInterface") }
         let client = OpeningRoomClient(messageCount: messageCount)
         let store = GroupChatStore()
         store.replyNotifier = { _, _ in }
@@ -98,7 +102,14 @@ struct GroupChatOpeningTests {
             #expect(abs((try #require(controller.geometry)).visibleTop - readingTop) < 2)
             #expect(unreadText.contains("1 new message"))
 
-            controller.scrollToBottom()
+            func latestControl(in element: AnyObject) -> AnyObject? {
+                if element.accessibilityLabel?() == "Scroll to bottom, 1 new" { return element }
+                return (element.accessibilityChildren?() ?? []).lazy.compactMap {
+                    latestControl(in: $0 as AnyObject)
+                }.first
+            }
+            let latest = try #require(latestControl(in: host))
+            #expect(latest.accessibilityPerformPress?() == true)
             let latestText = try await waitForVisibleText(["Latest bot reply"], excluding: "1 new message", in: host)
             let bottom = try #require(controller.geometry)
             #expect(
