@@ -4751,8 +4751,10 @@ their selected tab, plus a "…" menu (Pin, Rename, Hide, Find) and a trailing
 inspector toggle; each of those first makes
 the column active. Tab strips take the header's spare width before its spacer,
 so titles are not clipped. Selecting a tab switches
-only that column; clicking a column's inspector toggle (or a sidebar session
-already in it) makes it the active column, so the header moves there. While
+only that column. Clicking a column's inspector toggle makes it active and moves
+the header there. In Chats, clicking a sidebar session already open in the current
+layout reveals its tab in the strip and briefly highlights it like a message search
+result. The active column, selected tabs and transcript positions stay in place. While
 split, the inspector (one at a time, 360pt) sits directly beside the active
 column instead of at the window's trailing edge, and follows the active column
 when it changes. The docked inspector has a 1pt leading divider. The floating

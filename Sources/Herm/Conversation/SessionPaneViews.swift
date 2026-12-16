@@ -324,7 +324,7 @@ struct SessionPaneActiveTabs<Fallback: View>: View {
             panel.tabs.count > 1 || store.panels.count > 1 || store.workspaceConversation(for: panel) == nil
         {
             SessionPaneTabStrip(
-                tabs: SessionPaneTabStrip.items(panel: panel, store: store, liveTitle: liveTitle))
+                store: store, tabs: SessionPaneTabStrip.items(panel: panel, store: store, liveTitle: liveTitle))
         } else {
             fallback
         }
@@ -334,6 +334,9 @@ struct SessionPaneActiveTabs<Fallback: View>: View {
 /// Session tabs that share the row width; titles truncate with an ellipsis instead of
 /// collapsing to icons, and the selected tab keeps its title longest.
 struct SessionPaneTabStrip: View {
+    let store: SessionPaneStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spotlight: (id: String, token: UUID)?
     let tabs: [SessionInspectorTabItem]
 
     static func items(panel: SessionPaneStore.Panel, store: SessionPaneStore, liveTitle: String?)
@@ -392,9 +395,28 @@ struct SessionPaneTabStrip: View {
                             status: statuses[tab.id],
                             gatewayName: gateway?.settings.name
                         )
+                        .overlay {
+                            if let spotlight, spotlight.id == tab.id {
+                                MessageSpotlightEffect(shape: AnyShape(RoundedRectangle(cornerRadius: 6)))
+                                    .id(spotlight.token)
+                                    .transition(.opacity)
+                                    .accessibilityHidden(true)
+                            }
+                        }
                         .id(tab.id)
                     }
                 }
+            }
+            .onReceive(store.tabSpotlights) { id in
+                guard tabs.contains(where: { $0.id == id }) else { return }
+                proxy.scrollTo(id)
+                spotlight = (id, UUID())
+            }
+            .task(id: spotlight?.token) {
+                guard let token = spotlight?.token else { return }
+                do { try await Task.sleep(for: .seconds(2.2)) } catch { return }
+                guard token == spotlight?.token else { return }
+                withAnimation(reduceMotion ? nil : .dockEase(duration: 0.6)) { spotlight = nil }
             }
             .onAppear { scrollToSelected(proxy) }
             .onChange(of: selectedID) { _, _ in scrollToSelected(proxy) }
@@ -641,6 +663,7 @@ private struct SessionPanelView<Header: View, Conversation: View>: View {
 
     private var tabStrip: some View {
         SessionPaneTabStrip(
+            store: store,
             tabs: SessionPaneTabStrip.items(
                 panel: panel, store: store,
                 liveTitle: store.workspaceConversation(for: panel)?.currentSessionTitle

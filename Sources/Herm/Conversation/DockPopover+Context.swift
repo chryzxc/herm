@@ -10,6 +10,18 @@ extension DockPopover {
             resolveGateway: { gatewayWorkspaces.workspace($0)?.integrationsWorkspace }, action)
     }
 
+    private func spotlightSidebarTab(_ session: HermesSession, gatewayID: String? = nil) -> Bool {
+        guard !isNarrowLayout else { return false }
+        switch fullscreenSurface {
+        case .conversation where sessionWorkspaceMode == .chat, .gatewayChat:
+            return commandPanes.spotlightOpenSession(
+                session.id, profileID: session.profileID ?? (gatewayID == nil ? workspaceModel.profileScopeID : nil),
+                gatewayID: gatewayID)
+        default:
+            return false
+        }
+    }
+
     /// Fullscreen has a dedicated navigation rail. Unlike the compact session
     /// picker popover, it keeps the active queue visible while the user works
     /// through a conversation or task.
@@ -30,6 +42,7 @@ extension DockPopover {
             isIssuesActive: fullscreenSurface == .issues,
             onNewConversation: startNewConversation,
             onSelectSession: { session in
+                if spotlightSidebarTab(session) { return }
                 openSidebarConversation(
                     focusDetached: { ConversationWindowStore.shared.focus(sessionID: session.id) },
                     leave: leaveIntegrations,
@@ -56,6 +69,7 @@ extension DockPopover {
             },
             gatewaySession: gatewayChatWorkspace == nil ? nil : gatewaySessionSelection,
             onSelectGatewaySession: { workspace, session in
+                if spotlightSidebarTab(session, gatewayID: workspace.id) { return }
                 openGatewayChat(workspace, session: session)
             },
             onNewGatewayChat: { workspace, project, profileID in

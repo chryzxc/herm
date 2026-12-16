@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 import Testing
@@ -142,6 +143,50 @@ struct SessionProcessIsolationTests {
         await control.refreshTask?.value
         #expect(client.activeSessionRequests - before == 1)
         #expect(control.dockModel === primary)
+    }
+
+    @Test func sidebarSpotlightsOpenTabsWithoutSwitchingAnyOfThreeChats() throws {
+        let primary = DockModel(
+            initialSessionID: "shared", loadArchives: false, rpcClient: SessionProcessIsolationClient())
+        var settings = GatewayConnectionSettings()
+        settings.mode = .ssh
+        settings.sshHost = "remote.example"
+        let remote = SecondaryGatewayWorkspace(settings: settings, client: SessionProcessIsolationClient())
+        let store = SessionPaneStore()
+        store.runtime = primary
+        store.gatewayRuntime = { $0 == remote.id ? remote.model : nil }
+        defer {
+            store.closeAll()
+            remote.stop()
+            primary.shutdown()
+        }
+
+        let hidden = QuickDestination(profileID: "research", sessionID: "shared", gatewayID: remote.id)
+        store.open(hidden, target: .newPanel(1))
+        store.open(QuickDestination(profileID: "research", sessionID: "second", gatewayID: remote.id), target: .tab(1))
+        store.open(QuickDestination(profileID: nil, sessionID: "third"), target: .newPanel(2))
+        try #require(store.panels.count == 3)
+        let selections = store.panels.map(\.selectedID)
+        var highlights: [String] = []
+        var changes = 0
+        let events = store.tabSpotlights.sink { highlights.append($0) }
+        let updates = store.objectWillChange.sink { changes += 1 }
+        defer {
+            events.cancel()
+            updates.cancel()
+        }
+        #expect(!store.spotlightOpenSession("shared", profileID: "other", gatewayID: remote.id))
+        #expect(!store.spotlightOpenSession("second", profileID: "research", gatewayID: nil))
+        #expect(!store.spotlightOpenSession("missing", profileID: nil, gatewayID: nil))
+        #expect(store.spotlightOpenSession("shared", profileID: "research", gatewayID: remote.id))
+        #expect(store.spotlightOpenSession("third", profileID: "default", gatewayID: nil))
+        #expect(store.spotlightOpenSession("third", profileID: nil, gatewayID: nil))
+        let hiddenID = try #require(hidden.paneID)
+        #expect(highlights == [hiddenID, "third", "third"])
+        #expect(changes == 0)
+        #expect(store.activeIndex == 0)
+        #expect(store.panels.map(\.selectedID) == selections)
+        #expect(store.commandConversation === primary)
     }
 
     @Test func resizingThreeChatsKeepsTheInspectorMountedAcrossItsDockingThreshold() async throws {

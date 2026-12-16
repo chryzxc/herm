@@ -190,6 +190,25 @@ final class SessionPaneStore: ObservableObject {
         updateFocusedProjection()
     }
 
+    // A sidebar reminder targets the strip alone. Publishing a panel change here
+    // would also invalidate the live transcripts and their composers.
+    let tabSpotlights = PassthroughSubject<String, Never>()
+
+    func spotlightOpenSession(_ sessionID: String, profileID: String?, gatewayID: String?) -> Bool {
+        let identity = ProfileScopedID(profileID: profileID ?? "default", resourceID: sessionID)
+        for panel in panels {
+            guard
+                let tab = panel.tabs.first(where: {
+                    $0.gatewayID == gatewayID && $0.groupRoomID == nil && $0.sessionID == sessionID
+                        && ProfileScopedID(profileID: $0.profileID ?? "default", resourceID: sessionID) == identity
+                }), let id = tab.paneID
+            else { continue }
+            tabSpotlights.send(id)
+            return true
+        }
+        return false
+    }
+
     @discardableResult
     func focusOpenSession(
         _ sessionID: String, profileID: String?, includeWorkspace: Bool = true,
