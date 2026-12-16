@@ -283,7 +283,7 @@ enum LocalGatewayOwnerFixture {
         let result = try await HermesLocalProcess.captureInMemory(
             "/usr/bin/printf", arguments: ["%s", json], timeout: 2, environment: [:])
         guard result.code == 0, result.data == Data(json.utf8),
-            HermesLocalGatewayAttach.verdict(exitCode: 5, output: result.data) == .legacyEligible
+            HermesLocalGatewayAttach.verdict(exitCode: 5, output: result.data) == .absent
         else { return false }
         do {
             _ = try await HermesLocalProcess.captureInMemory(

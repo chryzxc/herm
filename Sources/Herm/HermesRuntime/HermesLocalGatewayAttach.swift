@@ -4,6 +4,7 @@ import Foundation
 /// Discovery alone never selects an owner or authorizes a fallback for an ambiguous failure.
 enum HermesLocalGatewayAttach {
     static let protocolName = "hermes-gateway-v1"
+    static let startArguments = ["gateway", "attach", "--json", "--start", "--timeout", "25"]
 
     struct CLI {
         let executable: String
@@ -20,11 +21,13 @@ enum HermesLocalGatewayAttach {
             return Self(executable: executable, environment: environment, profile: profile)
         }
 
-        func capture(_ arguments: [String], input: Data = Data(), capturesDiagnostic: Bool = false) async throws
+        func capture(
+            _ arguments: [String], input: Data = Data(), capturesDiagnostic: Bool = false, timeout: TimeInterval = 6
+        ) async throws
             -> HermesLocalProcessOutput
         {
             try await HermesLocalProcess.captureInMemory(
-                executable, arguments: (profile.map { ["-p", $0] } ?? []) + arguments, timeout: 6,
+                executable, arguments: (profile.map { ["-p", $0] } ?? []) + arguments, timeout: timeout,
                 environment: environment, input: input, capturesDiagnostic: capturesDiagnostic)
         }
 
@@ -156,8 +159,18 @@ enum HermesLocalGatewayAttach {
 
     enum Verdict: Equatable {
         case candidate
+        case absent
+        case starting
         case legacyEligible
         case indeterminate
+    }
+
+    static func advertisesStart(_ help: HermesLocalProcessOutput) -> Bool? {
+        guard help.code == 0,
+            let text = String(data: help.data, encoding: .utf8), text.hasPrefix("usage: hermes gateway attach ")
+        else { return nil }
+        let words = Set(text.split(whereSeparator: { $0.isWhitespace || "[],|".contains($0) }))
+        return ["--start", "--json", "--timeout"].allSatisfy { words.contains($0) }
     }
 
     static func advertisesPreAttachGateway(code: Int32, help: Data) -> Bool {
@@ -198,7 +211,9 @@ enum HermesLocalGatewayAttach {
         }
         switch (exitCode, receipt.state, receipt.reasonCode, receipt.endpoint) {
         case (5, "absent", nil, nil):
-            return .legacyEligible
+            return .absent
+        case (5, "starting", nil, nil), (5, "starting", "deadline", nil):
+            return .starting
         case (3, "incompatible", "runtime_protocol", nil),
             (3, "incompatible", "session_authority_unavailable", nil):
             return .legacyEligible

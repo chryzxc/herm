@@ -386,7 +386,7 @@ gateways. Project scope and connection generations reject superseded results.
 
 ## Contracts
 
-- Local mode discovers the running gateway through `hermes gateway attach` and verifies the profile, instance, and session capabilities before publishing a connection. One ticket process per connection supplies fresh, purpose-scoped grants without restarting Python for each native HTTP request. Only explicit absence or a supported compatibility result permits the managed loopback backend on first connect.
+- Local mode discovers the running gateway through `hermes gateway attach` and verifies the profile, instance, and session capabilities before publishing a connection. After confirmed absence, Herm uses `attach --start` when the installed CLI advertises it. An explicit starting receipt schedules rediscovery with backoff. One ticket process per connection supplies fresh, purpose-scoped grants. The private loopback backend is available on first connect for older installations after confirmed absence or a supported compatibility result.
 - TUI Gateway JSON-RPC: `session.create`, `prompt.submit`, `session.interrupt`, `approval.respond`, `clarify.respond`, streamed message events, `profiles.*`, `projects.tree`, `cron.manage`, `voice.*`, attachment RPCs.
 - Hermes CLI via `shell.exec`: `hermes kanban ...` (per-call `--board` scope), `hermes cron ...`, `hermes update`, `hermes mcp ...` — every command built as quoted words in `HermesCLIAdapter`.
 - User-state helpers: `~/.hermes/scripts/kanban-attribute-session.sh` (session attribution without engine patches).

@@ -27,6 +27,9 @@ struct GatewayConnectionTests {
                     [ "$FAIL_STAGE" = help ] && exit 3
                     exit 0 ;;
                 'config path') printf '%s\n' /scratch/profile/config.yaml; exit 0 ;;
+                'gateway attach --help')
+                    echo 'usage: hermes gateway attach [-h] [--json] [--timeout TIMEOUT]'
+                    exit 0 ;;
                 'gateway attach --json --timeout 5')
                     if [ "$FAIL_STAGE" = legacy-startup ]; then
                         printf '%s\n' '{"state":"absent","reason_code":null,"endpoint":null}'
@@ -76,6 +79,104 @@ struct GatewayConnectionTests {
         } catch LegacyLaunchIntercepted.attempted {
             #expect(launches == 1)
         }
+    }
+
+    @Test(arguments: ["absent", "starting", "start-failed", "help-failed", "unsupported"])
+    func localNativeGatewayStartsThroughTheProfileCLI(scenario: String) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let profileHome = directory.resolvingSymlinksInPath().path
+        let (peer, _, port) = try LocalGatewayOwnerFixture.startPeer("hold", profile: profileHome)
+        defer { if peer.isRunning { peer.terminate() } }
+        let receipt = try LocalGatewayOwnerFixture.receipt(port: port, profile: profileHome)
+        try receipt.write(to: directory.appendingPathComponent("receipt"))
+        let executable = directory.appendingPathComponent("hermes")
+        let script = #"""
+            #!/bin/sh
+            [ "$1" = -p ] && [ "$2" = fixture ] || exit 2
+            shift 2
+            case "$*" in
+                'gateway --help') exit 0 ;;
+                'config path') echo "$FIXTURE/config.yaml" ;;
+                'gateway attach --json --timeout 5')
+                    if [ "$SCENARIO" = starting ]; then
+                        if [ -f "$FIXTURE/discovered" ]; then
+                            cat "$FIXTURE/receipt"
+                            exit 0
+                        fi
+                        touch "$FIXTURE/discovered"
+                        echo '{"state":"starting","reason_code":"deadline","endpoint":null}'
+                    else
+                        echo '{"state":"absent","reason_code":null,"endpoint":null}'
+                    fi
+                    exit 5 ;;
+                'gateway attach --help')
+                    [ "$SCENARIO" != help-failed ] || exit 1
+                    if [ "$SCENARIO" = unsupported ]; then
+                        echo 'usage: hermes gateway attach [-h] [--json] [--timeout TIMEOUT]'
+                        exit 0
+                    fi
+                    echo 'usage: hermes gateway attach [-h] [--json] [--start | --recover] [--timeout TIMEOUT]' ;;
+                'gateway attach --json --start --timeout 25')
+                    echo start >> "$FIXTURE/starts"
+                    if [ "$SCENARIO" = start-failed ]; then
+                        echo '{"state":"absent","reason_code":null,"endpoint":null}'
+                        exit 5
+                    fi
+                    cat "$FIXTURE/receipt" ;;
+                'gateway tickets --serve --json')
+                    exec /usr/bin/python3 -u - 3<&0 <<'PYTHON'
+            import json, os
+            with open(os.environ['FIXTURE'] + '/receipt') as receipt:
+                endpoint = json.load(receipt)['endpoint']
+            print(json.dumps(dict(type='hello', protocol=1, endpoint=endpoint)))
+            for line in os.fdopen(3):
+                request = json.loads(line)
+                print(json.dumps(dict(id=request['id'], ok=True, ticket='synthetic')))
+            PYTHON
+                    ;;
+                *) exit 2 ;;
+            esac
+            """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let cli = HermesLocalGatewayAttach.CLI(
+            executable: executable.path,
+            environment: ["FIXTURE": profileHome, "SCENARIO": scenario, "PATH": "/usr/bin:/bin"],
+            profile: "fixture")
+        var legacyLaunches = 0
+        let gateway = HermesGateway(
+            connectionSettings: GatewayConnectionSettings(), localCLI: cli,
+            legacyLaunchInterceptor: {
+                legacyLaunches += 1
+                throw LegacyLaunchIntercepted.attempted
+            })
+        defer { gateway.close() }
+        if scenario == "absent" {
+            async let first: Void = gateway.connect()
+            async let second: Void = gateway.connect()
+            _ = try await (first, second)
+        } else if scenario == "starting" {
+            await #expect(throws: GatewayConnectionError.self) { try await gateway.connect() }
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(8)
+            while gateway.nativeIdentity == nil && clock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        } else if scenario == "unsupported" {
+            await #expect(throws: LegacyLaunchIntercepted.self) { try await gateway.connect() }
+        } else {
+            await #expect(throws: HermesGateway.GatewayError.self) { try await gateway.connect() }
+        }
+        #expect((gateway.nativeIdentity != nil) == (scenario == "absent" || scenario == "starting"))
+        let starts = directory.appendingPathComponent("starts")
+        if scenario == "absent" || scenario == "start-failed" {
+            #expect(try String(contentsOf: starts, encoding: .utf8) == "start\n")
+        } else {
+            #expect(!FileManager.default.fileExists(atPath: starts.path))
+        }
+        #expect(legacyLaunches == (scenario == "unsupported" ? 1 : 0))
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HERM_TEST_OWNER_ISOLATED"] == "yes"))
@@ -565,7 +666,7 @@ struct GatewayConnectionTests {
             "/usr/bin/printf", arguments: ["%s", json], timeout: 2, environment: [:])
         #expect(result.code == 0)
         #expect(result.data == Data(json.utf8))
-        #expect(HermesLocalGatewayAttach.verdict(exitCode: 5, output: result.data) == .legacyEligible)
+        #expect(HermesLocalGatewayAttach.verdict(exitCode: 5, output: result.data) == .absent)
         await #expect(throws: HermesLocalProcessError.self) {
             try await HermesLocalProcess.captureInMemory(
                 "/usr/bin/printf", arguments: ["%s", json], timeout: 2, environment: [:], maxOutputBytes: 4)
@@ -604,14 +705,15 @@ struct GatewayConnectionTests {
             #"{"state":"\#(state)","reason_code":\#(reason),"endpoint":\#(endpoint)}"#
         }
 
-        #expect(verdict(5, receipt("absent", "null")) == .legacyEligible)
+        #expect(verdict(5, receipt("absent", "null")) == .absent)
+        #expect(verdict(5, receipt("starting", "null")) == .starting)
+        #expect(verdict(5, receipt("starting", #""deadline""#)) == .starting)
         for reason in ["runtime_protocol", "session_authority_unavailable"] {
             #expect(verdict(3, receipt("incompatible", #""\#(reason)""#)) == .legacyEligible)
         }
         #expect(verdict(0, receipt("ready", "null", endpoint)) == .candidate)
 
         let uncertain: [(Int32, String)] = [
-            (5, receipt("starting", #""deadline""#)),
             (5, receipt("absent", #""deadline""#)),
             (6, receipt("draining", "null")),
             (4, receipt("inaccessible", #""authorization""#)),

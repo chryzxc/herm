@@ -1618,7 +1618,7 @@ The notch, workspace status bar, and Dock icon include working sessions and pend
 
 #### Local vs. remote backends
 
-Local mode checks for a running Hermes Agent gateway and connects to it when it can verify the gateway and profile. Closing Herm leaves that gateway running. Before attaching, Herm can start its own `hermes serve` on a temporary loopback port if discovery confirms there is no gateway or identifies a supported older installation without compatible session controls. A refusal, a profile served elsewhere, or an inconclusive check does not start a second backend. After attaching, Herm reconnects rather than switching backends.
+Local mode reuses the Hermes Agent gateway serving the selected profile. If discovery confirms that gateway is stopped, Herm asks Hermes Agent to start it and waits for a verified connection. If the gateway is already starting, Herm retries discovery automatically. Older installations can use a private `hermes serve` backend on a temporary loopback port when discovery confirms absence or a supported compatibility result. Refused or inconclusive discovery leaves the connection unavailable. Closing Herm stops its private backend. Hermes Agent manages the lifecycle of the shared gateway.
 
 Recents, pins, and archives come from profiles the connected gateway can serve. If it cannot read a profile, Herm keeps the readable results and reports incomplete history; an unavailable profile is not an empty one. Local mode retains this Mac’s terminal, browser, and system integrations. Choosing Remote with a loopback address still uses Remote restrictions.
 

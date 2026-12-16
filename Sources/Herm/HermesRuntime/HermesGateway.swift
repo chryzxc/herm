@@ -182,9 +182,8 @@ final class HermesGateway: NSObject {
             if !(error is CancellationError), lifecycle == nativeLifecycle {
                 lastFailure = HermesDiagnosticsService.safeSummary(error.localizedDescription)
                 onConnectionChange?(false)
-                // A remote gateway that is unreachable at launch (network not up yet,
-                // gateway restarting, sign-in pending) otherwise stays offline until
-                // the user acts. Local mode is excluded: retrying relaunches Hermes.
+                // Remote gateways retry initial failures. Local discovery schedules
+                // retries when Hermes reports that an owner is starting.
                 if !isLocal, reconnectTask == nil { scheduleReconnect() }
             }
             throw error
@@ -245,11 +244,32 @@ final class HermesGateway: NSObject {
                         (code, output, verdict) = (help.code, help.data, .legacyEligible)
                     } else {
                         authority = try await cli.expectedAuthority()
-                        let result = try await cli.capture(
+                        var result = try await cli.capture(
                             HermesLocalGatewayAttach.arguments(profile: nil), capturesDiagnostic: true)
-                        (code, output) = (result.code, result.data)
                         discoveryDiagnostic = result.diagnostic ?? discoveryDiagnostic
-                        verdict = HermesLocalGatewayAttach.verdict(exitCode: code, output: output)
+                        var decision = HermesLocalGatewayAttach.verdict(exitCode: result.code, output: result.data)
+                        if decision == .absent {
+                            let attachHelp = try await cli.capture(
+                                ["gateway", "attach", "--help"], capturesDiagnostic: true)
+                            try Task.checkCancellation()
+                            guard nativeAttempt == attempt else { throw GatewayError.disconnected }
+                            switch HermesLocalGatewayAttach.advertisesStart(attachHelp) {
+                            case true?:
+                                result = try await cli.capture(
+                                    HermesLocalGatewayAttach.startArguments, capturesDiagnostic: true, timeout: 30)
+                                discoveryDiagnostic = result.diagnostic
+                                let started = HermesLocalGatewayAttach.verdict(
+                                    exitCode: result.code, output: result.data)
+                                // The start may already have reserved the owner.
+                                decision =
+                                    started == .candidate || started == .starting ? started : .indeterminate
+                            case false?: break
+                            case nil:
+                                discoveryDiagnostic = attachHelp.diagnostic ?? discoveryDiagnostic
+                                decision = .indeterminate
+                            }
+                        }
+                        (code, output, verdict) = (result.code, result.data, decision)
                     }
                     guard nativeAttempt == attempt else { throw GatewayError.disconnected }
                     attachedCLI = cli
@@ -268,13 +288,16 @@ final class HermesGateway: NSObject {
                         HermesBundledPlugins.refreshInstalledHerm(cli: attachedCLI, home: authority.value)
                     }
                     return
-                case .legacyEligible:
+                case .absent, .legacyEligible:
                     // After attaching, an absent discovery can mean the owner is restarting.
                     // Do not switch an active native session to an unrelated legacy backend.
                     guard !requiresNativeReconnect else { throw GatewayError.disconnected }
                     nativeAttempt = nil
                     attachedCLI = nil
                     nativeStaging?.onLegacyStart()
+                case .starting:
+                    if reconnectTask == nil { scheduleReconnect() }
+                    throw GatewayConnectionError.unavailable("The local Hermes Agent gateway is starting. Retrying…")
                 case .indeterminate:
                     throw GatewayError.backendUnavailable
                 }

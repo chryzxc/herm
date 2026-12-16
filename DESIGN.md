@@ -2875,6 +2875,9 @@ opens at the top when the category changes.
   an in-memory Webapp session and a one-use relay socket ticket. Test checks
   HTTP and WebSocket access through that relay. On quit, Herm closes its
   connections and stops its own Local backend; the Agent controls its tunnel.
+  Local mode reuses the verified profile gateway and asks Hermes Agent to start
+  it when discovery confirms absence and the CLI supports startup. During
+  startup, automatic retries use the existing connection status and error slot.
   Save applies after restart; Save and restart Herm requires confirmation
   because draft text and the current session view are cleared. Startup remote
   environment overrides are read-only. The launch mode is the single gate
