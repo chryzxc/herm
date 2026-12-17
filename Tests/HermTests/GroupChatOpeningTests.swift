@@ -272,15 +272,16 @@ struct GroupChatOpeningTests {
     private func waitForVisibleText(_ expected: [String], excluding excluded: String? = nil, in host: NSView)
         async throws -> String
     {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
-        while true {
+        // Count looks, not seconds: one recognition pass can take over a second on a busy runner.
+        var text = ""
+        for _ in 0..<20 {
             host.layoutSubtreeIfNeeded()
-            let text = try visibleText(in: host)
+            text = try visibleText(in: host)
             let hasExcluded = excluded.map { text.contains($0) } ?? false
-            if (!hasExcluded && expected.allSatisfy { text.contains($0) }) || clock.now >= deadline { return text }
+            if !hasExcluded, expected.allSatisfy({ text.contains($0) }) { break }
             try await Task.sleep(for: .milliseconds(50))
         }
+        return text
     }
 
     private func visibleText(in host: NSView) throws -> String {
