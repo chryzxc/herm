@@ -62,6 +62,10 @@ struct BotNotchFaceMotion: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Host { Host(size: size) }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: Host, context: Context) -> CGSize? {
+        DockLayerMotion.proposedSize(proposal)
+    }
+
     func updateNSView(_ view: Host, context: Context) {
         let environment = context.environment
         let motion = BotStatusMotion(mood: mood)
@@ -246,6 +250,15 @@ extension BotWorkingPose {
 }
 
 extension View {
+    /// Fixes a composited face's size and keeps its redraws out of the surrounding layout. The face ticks
+    /// inside its own host, and AppKit reports each tick as a constraint change. As a plain child that
+    /// re-measures the whole window every frame; an overlay never contributes to its parent's size.
+    func botFaceFrame(_ size: CGFloat) -> some View {
+        Color.clear
+            .frame(width: size, height: size)
+            .overlay { self }
+    }
+
     func botStatusMotion(_ motion: BotStatusMotion, size: CGFloat, live: Bool = false) -> some View {
         modifier(BotStatusMotionModifier(motion: motion, size: size, live: live))
     }
@@ -268,7 +281,7 @@ private struct BotStatusMotionModifier: ViewModifier {
         Group {
             if motion.loops(live: live) {
                 BotStatusArtwork(content: content, size: size, motion: moves ? motion : .resting)
-                    .frame(width: size, height: size)
+                    .botFaceFrame(size)
                     .id(size)
             } else if let hopAt, moves {
                 TimelineView(.dockMotion(rate: 30)) { context in
@@ -305,6 +318,10 @@ private struct BotStatusArtwork<Artwork: View>: NSViewRepresentable {
     let motion: BotStatusMotion
 
     func makeNSView(context: Context) -> BotNotchFaceMotion.Host { .init(size: size) }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: BotNotchFaceMotion.Host, context: Context) -> CGSize? {
+        DockLayerMotion.proposedSize(proposal)
+    }
 
     func updateNSView(_ view: BotNotchFaceMotion.Host, context: Context) {
         view.face.rootView = AnyView(content.environment(\.self, context.environment))

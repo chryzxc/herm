@@ -209,7 +209,8 @@ struct EdgeIslandStatusStrip: View {
                         turnSlot: BotAvatarView.showsHermFace(image, id: member.bot.id)
                             ? crew.firstIndex(where: { $0.id == member.id }) : nil
                     )
-                    .frame(width: Self.avatarSize, height: Self.avatarSize)
+                    .botFaceFrame(Self.avatarSize)
+                    .contentShape(Rectangle())
                 }
                 .help("\(member.bot.name) · \(member.task.title)")
                 .accessibilityLabel("\(member.bot.name), working on \(member.task.title)")

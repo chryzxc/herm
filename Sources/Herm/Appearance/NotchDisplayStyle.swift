@@ -361,7 +361,7 @@ struct EdgeNotchStatusIndicator: View {
             face: AnyView(avatar(for: id, size: size, mood: mood)), size: size, mood: mood, cue: activity.finishedCount,
             turnSlot: turns ? (activity.workingBotIDs.firstIndex(of: id) ?? 0) : nil
         )
-        .frame(width: size * 1.4, height: size * 1.4)
+        .botFaceFrame(size * 1.4)
         .frame(width: size, height: size)
         .opacity(m == .offline || m == .idle ? 0.55 : 1)
         // Face and badge share one box that fits the 28pt rail and the island

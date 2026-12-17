@@ -57,6 +57,25 @@ On the December 2 Debug replay, p95 work per history-scroll step fell from
 at p95 while the elapsed pause between inputs reached 56.5 ms at p95. Keep
 both measures when comparing changes to history layout or Markdown mounting.
 
+## Composited Bot faces — 17 December 2026
+
+A moving Bot face lives in its own `NSHostingView`. AppKit reports each 15 Hz
+expression tick there as a constraint change, which made SwiftUI lay out the
+whole surrounding window again, also during scrolling. `botFaceFrame` now hosts
+the face in an overlay, which never contributes to its parent's size. Use it
+instead of `.frame` for any view backed by `BotNotchFaceMotion.Host`.
+
+`BatteryEfficiencyTests.compositedBotTicksNeverLayOutTheSurroundingWindow`
+counts sizing calls on the parent layout over one second: about 50,000 before
+for the notch and status faces, at most 2 after, with the faces still ticking.
+Visible motion keeps its full rate in Low Power Mode and during scrolling.
+
+Three Debug runs of `productionWorkspaceScrollUnderLoad` on each side, with Low
+Power Mode on, did not isolate a scroll-time change. The first run without the
+fix matched the runs with it, and the later ones coincided with heavy system
+load. With the fix, the worst history-paging steps still reached 27–112 ms in
+layout. Release and live frame delivery remain unmeasured.
+
 ## Session switching — work in progress
 
 Session switching retains a bounded in-memory preview of recently loaded messages

@@ -363,7 +363,7 @@ struct BotWorkingAvatarView: View {
             size: points, signature: activitySignature, engaged: moves
         )
         .id(points)
-        .frame(width: points, height: points)
+        .botFaceFrame(points)
         .background {
             DockLayerMotion(kind: .botStride, color: .dockAccent, paused: !moves || showsActivity)
                 .padding(.bottom, -points * 0.15)

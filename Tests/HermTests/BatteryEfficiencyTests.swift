@@ -8,6 +8,47 @@ import Testing
 
 @MainActor
 struct BatteryEfficiencyTests {
+    /// A composited Bot redraws its face 15 times a second inside its own host. Those ticks must stay
+    /// there: escaping once meant re-measuring the whole window on every frame of every working Bot.
+    @Test func compositedBotTicksNeverLayOutTheSurroundingWindow() async throws {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let bot = BotSummary(
+            id: "pilot", name: "Pilot", title: nil, description: nil, model: nil,
+            isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
+            isHidden: false, hasAvatar: false, isDefault: false)
+        let clock = TickCounter()
+        let face = TimelineView(.periodic(from: .now, by: 1 / 15)) { context in
+            Canvas { _, _ in }.onChange(of: context.date) { clock.ticks += 1 }
+        }
+        let cases: [(String, AnyView)] = [
+            (
+                "notch",
+                AnyView(
+                    BotNotchFaceMotion(face: AnyView(face), size: 22, mood: .tool, cue: 0, turnSlot: nil)
+                        .botFaceFrame(22))
+            ),
+            ("status", AnyView(face.botStatusMotion(.working, size: 34))),
+            ("working avatar", AnyView(BotWorkingAvatarView(bot: bot, imageData: nil))),
+        ]
+        for (name, view) in cases {
+            let layouts = LayoutCounter()
+            let host = NSHostingView(
+                rootView: CountingLayout(counter: layouts) { view }.environment(\.dockHostVisible, true))
+            let window = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 120, height: 60), styleMask: [.borderless],
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderFrontRegardless()
+            try await Task.sleep(for: .milliseconds(500))
+            (layouts.count, clock.ticks) = (0, 0)
+            try await Task.sleep(for: .seconds(1))
+            window.close()
+            #expect(layouts.count <= 2, "\(name) laid out its window \(layouts.count) times")
+            if name != "working avatar" { #expect(clock.ticks >= 5, "\(name) stopped animating") }
+        }
+    }
+
     @Test func aVisibleBotKeepsItsCompositedWalkOnDeactivation() async throws {
         let previous = DockThemeRuntime.current
         DockThemeRuntime.current = .glass
@@ -110,5 +151,22 @@ private struct MergedPullRequestFixture: GitHubIssueTransport {
         }
         let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
         return (Data(payload.utf8), response)
+    }
+}
+
+@MainActor private final class TickCounter { var ticks = 0 }
+
+private final class LayoutCounter: @unchecked Sendable { var count = 0 }
+
+private struct CountingLayout: Layout {
+    let counter: LayoutCounter
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        counter.count += 1
+        return subviews.first?.sizeThatFits(proposal) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: proposal)
     }
 }
