@@ -161,6 +161,8 @@ struct SessionStartupTests {
             client.rows = []
             client.storedRows = (0..<1501).map { ["id": "saved-\($0)", "pinned": $0 == 0] }
             client.transcriptRows = [["id": 1, "role": "assistant", "content": "Saved reply", "timestamp": 100]]
+            // The cross-profile scan warms more chats once it settles; keep it out of the early count.
+            model.allBotSessionsLoadedAt = Date()
             model.loadInitialWorkspaceSessions()
             #expect(model.workspaceStartup.phase == .loadingSessions)
             await model.sessionLoadTask?.value

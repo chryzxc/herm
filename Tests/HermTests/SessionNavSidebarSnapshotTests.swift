@@ -132,7 +132,10 @@ struct SessionNavSidebarSnapshotTests {
         for _ in 0..<100 where sidebar.snapshot.inputs.activeSessionID != "second" {
             try await Task.sleep(for: .milliseconds(10))
         }
-        try await Task.sleep(for: .milliseconds(300))
+        // The rows follow the selection after a coalesced background projection.
+        for _ in 0..<500 where sidebar.snapshot.conversations.map(\.id) != ["second"] {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(snapshots.count >= 2)
         #expect(snapshots.dropFirst().allSatisfy { $0.inputs.activeSessionID == "second" })
         #expect(sidebar.snapshot.conversations.map(\.id) == ["second"])
