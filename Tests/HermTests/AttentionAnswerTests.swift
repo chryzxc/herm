@@ -350,6 +350,110 @@ struct AttentionAnswerTests {
         #expect(model.clarificationQuestion == nil)
     }
 
+    private func refusal(_ reason: String) -> NSError {
+        NSError(
+            domain: "Hermes", code: 1,
+            userInfo: [NSLocalizedDescriptionKey: reason, "HermesReason": reason])
+    }
+
+    @Test(arguments: [false, true])
+    func answerToAFinishedTurnClosesTheQuestion(fromNotch: Bool) async throws {
+        let rpc = AttentionAnswerRPC()
+        let model = makeModel(rpc)
+        defer { model.shutdown() }
+        let snapshot = canonicalSnapshot(kind: "clarify", id: "gateway-question")
+        model.restoreOpenConversationPrompts(from: snapshot, for: "current")
+        if fromNotch {
+            let request = try #require(model.sessionAttention["current"]?.responseTarget)
+            model.answerAttention(request, choice: "Staging")
+        } else {
+            #expect(model.respondToClarification("Staging"))
+        }
+        try await waitUntil { rpc.pending != nil }
+        rpc.pending?.resume(throwing: refusal("stale_generation"))
+        rpc.pending = nil
+        try await waitUntil { model.clarificationQuestion == nil }
+        #expect(model.status == .idle)
+        #expect(model.clarificationResponseError?.contains("stale_generation") == false)
+        #expect(!model.messages.contains { $0.role == .user })
+        model.restoreOpenConversationPrompts(from: snapshot, for: "current")
+        model.restorePendingClarification(for: ["current"])
+        #expect(model.clarificationQuestion == nil)
+    }
+
+    @Test func retriedAnswersDoNotStackInTheTranscript() async throws {
+        let rpc = AttentionAnswerRPC()
+        let model = makeModel(rpc)
+        defer { model.shutdown() }
+        model.restoreOpenConversationPrompts(
+            from: canonicalSnapshot(kind: "clarify", id: "gateway-question"), for: "current")
+        for _ in 0..<2 {
+            #expect(model.respondToClarification("A custom answer"))
+            try await waitUntil { rpc.pending != nil }
+            rpc.pending?.resume(throwing: URLError(.networkConnectionLost))
+            rpc.pending = nil
+            try await waitUntil { !model.isRespondingToClarification }
+            #expect(model.clarificationQuestion == "Which environment?")
+            #expect(model.draft == "A custom answer")
+            #expect(!model.messages.contains { $0.role == .user })
+        }
+    }
+
+    @Test func settledAnswerStaysClosedWhenItsAcknowledgmentIsLost() async throws {
+        let rpc = AttentionAnswerRPC()
+        let model = makeModel(rpc)
+        defer { model.shutdown() }
+        model.restoreOpenConversationPrompts(
+            from: canonicalSnapshot(kind: "clarify", id: "gateway-question"), for: "current")
+        #expect(model.respondToClarification("Staging"))
+        try await waitUntil { rpc.pending != nil }
+        model.receiveGatewayEvent(
+            "clarify.settled",
+            params: [
+                "session_id": "current", "profile": "builder",
+                "payload": ["prompt_id": "gateway-question", "execution_generation": 7],
+            ])
+        rpc.pending?.resume(throwing: URLError(.networkConnectionLost))
+        rpc.pending = nil
+        try await waitUntil { !model.isRespondingToClarification }
+        #expect(model.clarificationQuestion == nil)
+        #expect(model.messages.filter { $0.role == .user }.map(\.text) == ["Staging"])
+    }
+
+    @Test func answerAcknowledgedAfterAResumeClearsTheRestoredQuestion() async throws {
+        let rpc = AttentionAnswerRPC()
+        let model = makeModel(rpc)
+        defer { model.shutdown() }
+        model.restoreOpenConversationPrompts(
+            from: canonicalSnapshot(kind: "clarify", id: "gateway-question"), for: "current")
+        #expect(model.respondToClarification("Staging"))
+        try await waitUntil { rpc.pending != nil }
+        model.sessionResumeGeneration += 1
+        model.restorePendingClarification(for: ["current"])
+        #expect(model.clarificationQuestion != nil)
+        rpc.pending?.resume(returning: ["status": "resolved", "prompt_id": "gateway-question"])
+        rpc.pending = nil
+        try await waitUntil { model.clarificationQuestion == nil }
+        #expect(model.status == .working)
+    }
+
+    @Test(arguments: [(7, true, true), (7, false, false), (8, true, false)])
+    func reconnectSnapshotDropsAQuestionFromAFinishedTurn(
+        generation: Int, running: Bool, staysOpen: Bool
+    ) {
+        let model = makeModel(AttentionAnswerRPC())
+        defer { model.shutdown() }
+        model.restoreOpenConversationPrompts(
+            from: canonicalSnapshot(kind: "clarify", id: "gateway-question"), for: "current")
+        model.restoreOpenConversationPrompts(
+            from: [
+                "session_id": "current", "execution_generation": generation, "running": running,
+                "prompts": [[String: Any]](), "open_requests": [[String: Any]](),
+            ], for: "current")
+        model.restorePendingClarification(for: ["current"])
+        #expect((model.clarificationQuestion != nil) == staysOpen)
+    }
+
     @Test(arguments: [
         "delta", "delta-boundary", "interim", "complete", "continuation", "request-only", "request-before-activity",
     ])

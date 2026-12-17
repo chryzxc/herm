@@ -4635,6 +4635,9 @@ profile, prompt ID, and execution generation.
 Before answering an approval translated by an SSH relay or issued with a turn
 generation, Herm verifies the exact pending prompt on the owning profile. A
 prompt already closed by Hermes clears without submitting a decision.
+A clarification whose turn has ended closes with a short note and the conversation
+reloads; it is never offered again. A failed answer that can be retried leaves the
+card open, removes its unsent row, and returns typed text to the composer.
 The clarification question keeps its transcript position above the answer. When
 the same turn streams the same question again, its existing row supplies the text
 while subsequent tool activity and new reply text continue below the answer.

@@ -904,9 +904,26 @@ extension DockModel {
         return owner
     }
 
+    /// A disconnect can lose `clarify.settled`. A snapshot past the asking turn proves the question is over.
+    private func dropFinishedClarification(from resume: [String: Any], for runtimeID: String) {
+        guard resume["session_id"] as? String == runtimeID, resume["prompts"] is [[String: Any]],
+            let generation = resume["execution_generation"] as? Int,
+            let target = pendingClarificationsBySessionID[runtimeID]?.responseTarget,
+            let asked = target.executionGeneration,
+            generation > asked || (generation == asked && resume["running"] as? Bool == false)
+        else { return }
+        markClarificationResolved(target.requestID)
+        _ = removePendingClarification(for: runtimeID, requestID: target.requestID)
+        guard clarificationRequestID == target.requestID, !isRespondingToClarification else { return }
+        showClarification(nil)
+        clarificationResponseError = nil
+        if status == .needsClarification { status = .idle }
+    }
+
     func restoreOpenConversationPrompts(from resume: [String: Any], for runtimeID: String) {
         guard sessionID == runtimeID else { return }
         let profile = sessionProfileID ?? profileScopeID
+        dropFinishedClarification(from: resume, for: runtimeID)
         if let pending = resume["pending_connection"] as? [String: Any] {
             receiveGatewayEvent(
                 "connection.request",

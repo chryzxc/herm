@@ -156,9 +156,12 @@ extension DockModel {
                     expired = answerStatus == "expired"
                     markClarificationResolved(request.requestID)
                     _ = removePendingClarification(for: request.sessionID, requestID: request.requestID)
-                    guard sessionResumeGeneration == responseGeneration,
-                        currentSessionIDs.contains(request.sessionID), clarificationRequestID == request.requestID
+                    guard currentSessionIDs.contains(request.sessionID), clarificationRequestID == request.requestID
                     else { return false }
+                    guard sessionResumeGeneration == responseGeneration else {
+                        clearAnsweredClarification()
+                        return !expired
+                    }
                     let shownChoice =
                         clarificationChoices.contains(choice) ? ClarifyQuestion.undecoratedAnswer(choice) : choice
                     showClarification(nil)
@@ -175,6 +178,10 @@ extension DockModel {
                 return !expired
             } catch {
                 guard sessionAttention[request.sessionID]?.responseTarget == request else { return false }
+                if attention.status == .needsClarification, Self.clarificationIsClosed(error) {
+                    closeClarification(request.requestID, sessionID: request.sessionID)
+                    return false
+                }
                 attentionAnswers[request] = .failure(error, choice: choice)
                 DebugLog.write("model: notch answer failed: \(Self.safeUserDiagnostic(error.localizedDescription))")
                 return false
@@ -265,6 +272,35 @@ extension DockModel {
         appendBelowLiveTurn(answer)
     }
 
+    /// Hermes ties a question to the turn that asked it, so these refusals can never succeed on retry.
+    static func clarificationIsClosed(_ error: Error) -> Bool {
+        let error = error as NSError
+        return error.domain == "Hermes"
+            && (error.code == 410 || error.userInfo["HermesReason"] as? String == "stale_generation")
+    }
+
+    /// Drops a question Hermes no longer accepts answers for and reloads what actually happened.
+    func closeClarification(_ requestID: String, sessionID: String) {
+        markClarificationResolved(requestID)
+        _ = removePendingClarification(for: sessionID, requestID: requestID)
+        guard currentSessionIDs.contains(sessionID), clarificationRequestID == requestID else { return }
+        removePendingClarificationResumeMessage()
+        showClarification(nil)
+        let turnIsLive = streamingMessageID != nil
+        status = turnIsLive ? .working : .idle
+        isSending = turnIsLive
+        conversationActivityPhase = turnIsLive ? .thinking : .idle
+        clarificationResponseError = "This question is no longer open. Check the conversation for the result."
+        conversationReplayNeedsRefresh = true
+    }
+
+    /// A resume that finished while the answer was in flight shows the question again.
+    private func clearAnsweredClarification() {
+        showClarification(nil)
+        clarificationResponseError = nil
+        if status == .needsClarification { resumeClarifiedTurn() }
+    }
+
     func resumeClarifiedTurn() {
         if streamingMessageID == nil { beginStreamingMessage(continuingTurn: true) }
         isAwaitingClarificationResume = true
@@ -320,6 +356,10 @@ extension DockModel {
         }
         let submittedAnswer = ChatMessage(role: .user, text: shownAnswer, images: images.map(\.image))
         appendClarificationAnswer(submittedAnswer)
+        let typedAnswer = !fromVoice && displayText == nil && !clarificationChoices.contains(trimmed) ? trimmed : ""
+        let restoreTypedAnswer = { [self] in
+            if draft.isEmpty, !typedAnswer.isEmpty { draft = typedAnswer }
+        }
         let showVoiceFailure = { [self] in
             guard fromVoice else { return }
             messages.removeAll { $0.id == submittedAnswer.id }
@@ -327,6 +367,26 @@ extension DockModel {
             voiceSpokenCaption =
                 "Couldn’t send that answer. "
                 + VoicePrompts.clarificationHint(choices: clarificationChoices, multiSelect: clarificationMultiSelect)
+        }
+        // Returns true when the failure settled the question, so the card must not come back.
+        let closeIfSettled = { [self] (error: Error) -> Bool in
+            if Self.clarificationIsClosed(error) {
+                if answerIsCurrent() {
+                    messages.removeAll { $0.id == submittedAnswer.id }
+                    restoreTypedAnswer()
+                    pendingImages.insert(contentsOf: images, at: 0)
+                }
+                closeClarification(requestID, sessionID: responseSessionID)
+                return true
+            }
+            // `clarify.settled` arrived but the acknowledgment was lost with the connection.
+            guard resolvedClarificationRequestIDs.contains(requestID) else { return false }
+            cleanupImageAttachments(images)
+            if clarificationRequestID == requestID, sessionID == responseSessionID {
+                clearAnsweredClarification()
+                conversationReplayNeedsRefresh = true
+            }
+            return true
         }
         let closeExpiredVoiceQuestion = { [self] (result: [String: Any]) -> Bool in
             guard fromVoice, result["status"] as? String == "expired", answerIsCurrent() else { return false }
@@ -387,7 +447,10 @@ extension DockModel {
                     showClarification(batch)
                     presentClarificationQuestion(batch.transcriptText)
                 } catch {
+                    if closeIfSettled(error) { return }
                     guard answerIsCurrent() else { return }
+                    messages.removeAll { $0.id == submittedAnswer.id }
+                    restoreTypedAnswer()
                     pendingImages.insert(contentsOf: images, at: 0)
                     showVoiceFailure()
                     let diagnostic = Self.safeUserDiagnostic(error.localizedDescription)
@@ -446,11 +509,20 @@ extension DockModel {
                 cleanupImageAttachments(images)
                 markClarificationResolved(requestID)
                 _ = removePendingClarification(for: responseSessionID, requestID: requestID)
-                guard answerIsCurrent() else { return }
+                guard answerIsCurrent() else {
+                    if clarificationRequestID == requestID, sessionID == responseSessionID {
+                        clearAnsweredClarification()
+                    }
+                    return
+                }
                 showClarification(nil)
                 setInFlightBotActivityWorking(for: responseSessionID)
             } catch {
+                if closeIfSettled(error) { return }
                 guard answerIsCurrent() else { return }
+                // Each retry adds its own row; keeping failed ones stacks duplicates.
+                messages.removeAll { $0.id == submittedAnswer.id }
+                restoreTypedAnswer()
                 removePendingClarificationResumeMessage()
                 pendingImages.insert(contentsOf: images, at: 0)
                 status = .needsClarification
