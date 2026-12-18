@@ -375,6 +375,7 @@ struct DockLayerMotionTests {
                 ).fittingSize
             }
             #expect(sizes[0].width > 0 && sizes.allSatisfy { $0 == sizes[0] })
+            #expect(sizes[0].height >= 26)
         }
     }
 

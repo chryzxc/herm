@@ -2669,14 +2669,25 @@ struct DockSearchField: View {
     var accessibilityDescription: String? = nil
     var accessibilityID: String = ""
     var resultLabel: String? = nil
+    @DockChromeTheme private var theme
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: DockSpacing.tight) {
             DockIcon(.magnifyingGlass, size: 13, color: .dockMetadataText)
-            DockTextField(placeholder, text: $text)
+            TextField("", text: $text)
                 .focused($focused)
                 .textFieldStyle(.plain)
+                // Native prompts dim the supplied color a second time inside the well.
+                .overlay(alignment: .leading) {
+                    if text.isEmpty {
+                        Text(placeholder)
+                            .foregroundStyle(Color.dockMetadataText)
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .dockFont(.body)
                 .foregroundStyle(Color.dockPrimaryText)
                 .accessibilityLabel(accessibilityDescription ?? placeholder)
@@ -2690,7 +2701,7 @@ struct DockSearchField: View {
                 }
                 DockIconButton(
                     icon: .xCircle, label: "Clear search", hasBackground: false, size: 24,
-                    style: DockThemePalette(theme: DockThemeRuntime.current)
+                    style: DockThemePalette(theme: theme)
                 ) {
                     text = ""
                     focused = true

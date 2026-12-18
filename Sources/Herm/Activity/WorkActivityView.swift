@@ -199,7 +199,7 @@ struct WorkActivityView: View, Equatable {
             onMove: { _ = moveSelection($0) }
         )
         .equatable()
-        .focusable()
+        .focusable(scope == .day)
         .focused($gridFocused)
         .focusEffectDisabled()
         .onKeyPress(.leftArrow) { scope == .day ? moveSelection(-1) : .ignored }
@@ -483,7 +483,7 @@ private struct CalendarGridCard: View, Equatable {
                 HStack(spacing: 6) {
                     ForEach(Array(week.enumerated()), id: \.offset) { _, date in
                         if let date {
-                            CalendarDayCell(
+                            let cell = CalendarDayCell(
                                 date: date,
                                 dayNumber: calendar.component(.day, from: date),
                                 day: index.day(date),
@@ -493,7 +493,11 @@ private struct CalendarGridCard: View, Equatable {
                                 isFuture: date > today
                             )
                             .equatable()
-                            .dockHoverable().dockTapAction { if selectable { onSelect(date) } }
+                            if selectable {
+                                cell.dockHoverable().dockTapAction { onSelect(date) }
+                            } else {
+                                cell
+                            }
                         } else {
                             Color.clear.frame(maxWidth: .infinity, minHeight: 56)
                         }
@@ -540,30 +544,43 @@ private struct CalendarGridCard: View, Equatable {
     }
 
     private var footer: some View {
-        HStack(spacing: 12) {
-            // Only the kinds of work this month actually has.
-            let days = index.days.values
-            if days.contains(where: { $0.shippedCount > 0 }) { legendSwatch(CalendarInk.shippedFill, "Shipped") }
-            if index.sessionCount > 0 { legendSwatch(CalendarInk.sessionsFill, "Sessions") }
-            if index.runCount > 0 { legendSwatch(CalendarInk.automationFill, "Automation") }
-            if days.contains(where: \.hasFailedRun) { legendSwatch(CalendarInk.failedFill, "Failed run") }
-            Spacer(minLength: 8)
-            if !showsMonth {
-                HStack(spacing: 2) {
-                    stepButton(.caretLeft, "Previous week") { onMove(-7) }
-                    Text(weekRange)
-                        .dockFont(.machineMetadata)
-                        .foregroundStyle(Color.dockPrimaryText)
-                        .frame(minWidth: 96)
-                    stepButton(.caretRight, "Next week") { onMove(7) }
-                }
-                .dockPadding(2)
-                .background(Capsule().fill(Color.dockPrimaryText.opacity(0.04)))
-                .overlay(Capsule().stroke(Color.dockBorderLight, lineWidth: DockLayout.hairline))
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                legend
+                Spacer(minLength: 8)
+                weekNavigation
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                weekNavigation
+                DockChipFlow(spacing: 12) { legend }
             }
         }
         .dockFont(.metadata)
         .foregroundStyle(Color.dockMetadataText)
+    }
+
+    @ViewBuilder private var legend: some View {
+        // Only the kinds of work this month actually has.
+        let days = index.days.values
+        if days.contains(where: { $0.shippedCount > 0 }) { legendSwatch(CalendarInk.shippedFill, "Shipped") }
+        if index.sessionCount > 0 { legendSwatch(CalendarInk.sessionsFill, "Sessions") }
+        if index.runCount > 0 { legendSwatch(CalendarInk.automationFill, "Automation") }
+        if days.contains(where: \.hasFailedRun) { legendSwatch(CalendarInk.failedFill, "Failed run") }
+    }
+
+    @ViewBuilder private var weekNavigation: some View {
+        if !showsMonth {
+            HStack(spacing: 2) {
+                stepButton(.caretLeft, "Previous week") { onMove(-7) }
+                Text(weekRange)
+                    .dockFont(.machineMetadata)
+                    .foregroundStyle(Color.dockPrimaryText)
+                    .frame(minWidth: 96)
+                stepButton(.caretRight, "Next week") { onMove(7) }
+            }
+            .dockPadding(2)
+            .dockWell(.sunken)
+        }
     }
 
     private func stepButton(_ icon: Ph, _ label: String, action: @escaping () -> Void) -> some View {
@@ -748,41 +765,44 @@ private struct CalendarDayBars: View {
             HStack(alignment: .bottom, spacing: dense ? 3 : 8) {
                 ForEach(points) { point in
                     let day = calendar.component(.day, from: point.date)
-                    VStack(spacing: 5) {
-                        VStack(spacing: 1) {
-                            segment(
-                                point.runs, peak: peak,
-                                color: point.hasFailure ? CalendarInk.failedFill : CalendarInk.automationFill)
-                            segment(point.sessions, peak: peak, color: CalendarInk.sessionsFill)
-                            segment(point.shipped, peak: peak, color: CalendarInk.shippedFill)
-                            if point.total == 0 { Capsule().fill(Color.dockPrimaryText.opacity(0.06)).frame(height: 2) }
+                    Button {
+                        onOpenDay(point.date)
+                    } label: {
+                        VStack(spacing: 5) {
+                            VStack(spacing: 1) {
+                                segment(
+                                    point.runs, peak: peak,
+                                    color: point.hasFailure ? CalendarInk.failedFill : CalendarInk.automationFill)
+                                segment(point.sessions, peak: peak, color: CalendarInk.sessionsFill)
+                                segment(point.shipped, peak: peak, color: CalendarInk.shippedFill)
+                                if point.total == 0 {
+                                    Capsule().fill(Color.dockPrimaryText.opacity(0.06)).frame(height: 2)
+                                }
+                            }
+                            .frame(height: 64, alignment: .bottom)
+                            .clipShape(
+                                UnevenRoundedRectangle(
+                                    topLeadingRadius: 3, bottomLeadingRadius: 1, bottomTrailingRadius: 1,
+                                    topTrailingRadius: 3, style: .continuous))
+                            Text(
+                                dense
+                                    ? (day == 1 || day % 5 == 0 ? "\(day)" : " ")
+                                    : "\(point.date.formatted(.dateTime.weekday(.narrow))) \(day)"
+                            )
+                            .dockFont(.compactStatus)
+                            .foregroundStyle(Color.dockMetadataText)
+                            .fixedSize()
+                            .frame(maxWidth: .infinity)
                         }
-                        .frame(height: 64, alignment: .bottom)
-                        .clipShape(
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: 3, bottomLeadingRadius: 1, bottomTrailingRadius: 1,
-                                topTrailingRadius: 3, style: .continuous))
-                        Text(
-                            dense
-                                ? (day == 1 || day % 5 == 0 ? "\(day)" : " ")
-                                : "\(point.date.formatted(.dateTime.weekday(.narrow))) \(day)"
-                        )
-                        .dockFont(.compactStatus)
-                        .foregroundStyle(Color.dockMetadataText)
-                        .fixedSize()
-                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
-                    .dockHoverable()
-                    .onTapGesture { onOpenDay(point.date) }
+                    .buttonStyle(.dockHover)
                     .help(
                         "\(point.date.formatted(.dateTime.month(.abbreviated).day())) · \(point.shipped) shipped · \(point.sessions) sessions · \(point.runs) runs"
                     )
-                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel(
                         "\(point.date.formatted(.dateTime.month().day())), \(point.total) items. Opens the day."
                     )
-                    .accessibilityAddTraits(.isButton)
                 }
             }
         }

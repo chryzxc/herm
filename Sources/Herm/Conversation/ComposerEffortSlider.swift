@@ -206,37 +206,40 @@ extension HermesReasoningVariant: Comparable {
     }
 }
 
-/// Standard / Fast as a two-way capsule whose thumb slides to the chosen side, matching the effort bar.
+/// Standard / Fast as a themed two-way switch whose thumb slides to the chosen side, matching the effort bar.
 struct ComposerSpeedSwitch: View {
     @Binding var isFast: Bool
+    @DockChromeTheme private var theme
     var isPending = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let height: CGFloat = 24
 
     var body: some View {
-        ZStack(alignment: isFast ? .trailing : .leading) {
-            Capsule().fill(Color.dockControlSurface)
-            GeometryReader { geometry in
-                Capsule()
-                    .fill(isFast ? DockAccentColor.amber.fill : Color.dockPrimaryText.opacity(0.18))
-                    .frame(width: geometry.size.width / 2)
-                    .frame(maxWidth: .infinity, alignment: isFast ? .trailing : .leading)
+        Button {
+            isFast.toggle()
+        } label: {
+            ZStack(alignment: isFast ? .trailing : .leading) {
+                DockThemeShape(theme: theme).fill(Color.dockControlSurface)
+                GeometryReader { geometry in
+                    DockThemeShape(theme: theme)
+                        .fill(Color.dockAccent)
+                        .frame(width: geometry.size.width / 2)
+                        .frame(maxWidth: .infinity, alignment: isFast ? .trailing : .leading)
+                }
+                HStack(spacing: 0) {
+                    label("Standard", selected: !isFast)
+                    label("Fast", selected: isFast, icon: .lightning)
+                }
             }
-            HStack(spacing: 0) {
-                label("Standard", selected: !isFast)
-                label("Fast", selected: isFast, icon: .lightning)
-            }
+            .frame(height: height)
+            .animation(DockMotion.animation(reduceMotion: reduceMotion), value: isFast)
+            .contentShape(DockThemeShape(theme: theme))
         }
-        .frame(height: height)
-        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: isFast)
-        .contentShape(Capsule())
-        .onTapGesture { isFast.toggle() }
-        .accessibilityElement(children: .ignore)
+        .buttonStyle(.plain)
+        .disabled(isPending)
         .accessibilityLabel("Speed")
         .accessibilityValue("\(isFast ? "Fast" : "Standard")\(isPending ? ", changing" : "")")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { isFast.toggle() }
     }
 
     private func label(_ title: String, selected: Bool, icon: Ph? = nil) -> some View {
@@ -244,8 +247,7 @@ struct ComposerSpeedSwitch: View {
             if let icon { DockIcon(icon, size: 11, color: selected ? Color.dockOnAccentText : Color.dockSecondaryText) }
             Text(title)
                 .dockFont(.metadata, weight: selected ? .semibold : .regular)
-                .foregroundStyle(selected && icon != nil ? Color.dockOnAccentText : Color.dockPrimaryText)
-                .opacity(selected ? 1 : 0.6)
+                .foregroundStyle(selected ? Color.dockOnAccentText : Color.dockSecondaryText)
         }
         .frame(maxWidth: .infinity)
     }

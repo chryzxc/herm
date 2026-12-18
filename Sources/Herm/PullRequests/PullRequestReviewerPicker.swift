@@ -62,7 +62,7 @@ struct PullRequestReviewerPicker: View {
 
     var body: some View {
         DockModal(title: "Select reviewers", subtitle: record.reference.title, width: 520) {
-            TextField("Filter reviewers", text: $search).textFieldStyle(.dockGlass)
+            DockSearchField(placeholder: "Filter reviewers", text: $search)
             if busy && !loaded {
                 DockLoadingIndicator("Loading reviewers…")
                     .frame(maxWidth: .infinity, minHeight: 180)

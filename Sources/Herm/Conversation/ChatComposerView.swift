@@ -1124,26 +1124,30 @@ private struct SessionContextRing: View {
                 let tint: Color = compacting ? .dockAccent : fraction >= 0.8 ? .dockWarning : .dockMetadataText
                 let lineWidth: CGFloat = 2
                 let diameter = ComposerControlLabel.progressRingDiameter - lineWidth
-                ZStack {
-                    Circle().stroke(Color.dockBorderLight, lineWidth: lineWidth)
-                    Circle()
-                        .trim(from: 0, to: fraction)
-                        .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: fraction)
-                    if compacting {
-                        DockLoadingIndicator(size: 12)
-                    } else {
-                        DockIcon(.stackSimple, size: 12, color: tint)
+                Button {
+                    dismissTask?.cancel()
+                    showingDetails.toggle()
+                } label: {
+                    ZStack {
+                        Circle().stroke(Color.dockBorderLight, lineWidth: lineWidth)
+                        Circle()
+                            .trim(from: 0, to: fraction)
+                            .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: fraction)
+                        if compacting {
+                            DockLoadingIndicator(size: 12)
+                        } else {
+                            DockIcon(.stackSimple, size: 12, color: tint)
+                        }
                     }
+                    .frame(width: diameter, height: diameter)
+                    .frame(width: ComposerControlLabel.hitSize, height: ComposerControlLabel.hitSize)
+                    .contentShape(Rectangle())
                 }
-                .frame(width: diameter, height: diameter)
-                .frame(width: ComposerControlLabel.hitSize, height: ComposerControlLabel.hitSize)
-                .contentShape(Rectangle())
-                .accessibilityElement(children: .ignore)
+                .buttonStyle(.plain)
                 .accessibilityLabel(compacting ? "Compacting context" : "Context \(percent) percent full")
                 .onHover { hovering in updateHover(hovering) }
-                .onTapGesture { showingDetails.toggle() }
                 .accessibilityAction(named: "Show context details") { showingDetails = true }
                 .dockPopover(isPresented: $showingDetails, arrowEdge: .bottom) {
                     // Reserve the same popover size before and after the first details load.
@@ -1152,6 +1156,7 @@ private struct SessionContextRing: View {
                     }
                     .frame(width: 340, height: 320)
                     .dockPaneTint(Color.dockSurface)
+                    .onExitCommand { showingDetails = false }
                     .onHover { hovering in updateHover(hovering) }
                     .task(id: model.compactingSessionID) {
                         loadingDetails = true

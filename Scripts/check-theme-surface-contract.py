@@ -21,13 +21,13 @@ FALLBACK = re.compile(r"\?\?\s*DockThemeRuntime\.current")
 bad = []
 for path in sorted(root.rglob("*.swift")):
     rel = path.relative_to(root).as_posix()
-    notch = rel.startswith("EdgeDock/")
-    if not notch and rel not in SHARED:
+    strict = rel.startswith("EdgeDock/") or rel == "DesignSystem/DockWorkspaceTab.swift"
+    if not strict and rel not in SHARED:
         continue
     for n, line in enumerate(path.read_text().splitlines(), 1):
         if FALLBACK.search(line):
             continue
-        if (notch and ANY_READ.search(line)) or STYLE_READ.search(line):
+        if (strict and ANY_READ.search(line)) or STYLE_READ.search(line):
             bad.append(f"{path}:{n}: read the theme with @DockChromeTheme / dockChrome, not DockThemeRuntime.current")
 if bad:
     print("\n".join(bad))

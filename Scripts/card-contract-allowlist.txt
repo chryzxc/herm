@@ -1,13 +1,11 @@
 Sources/Herm/Activity/WorkActivityView.swift 4
 Sources/Herm/Appearance/NotchDisplayStyle.swift 2
 Sources/Herm/Bots/BotAvatar.swift 1
-Sources/Herm/Bots/GroupChatViews.swift 1
 Sources/Herm/Conversation/ChatRailActivityModel.swift 1
-Sources/Herm/Conversation/ComposerEffortSlider.swift 2
+Sources/Herm/Conversation/ComposerEffortSlider.swift 1
 Sources/Herm/Conversation/ConversationComponents.swift 1
 Sources/Herm/Conversation/DockPopover+Transcript.swift 2
 Sources/Herm/Conversation/DockPopover+Voice.swift 1
-Sources/Herm/Conversation/SessionNavSessionRows.swift 1
 Sources/Herm/EdgeDock/EdgeQuotaPreview.swift 4
 Sources/Herm/EdgeDock/EdgeResultPeek.swift 1
 Sources/Herm/EdgeDock/EdgeTaskPreview.swift 1

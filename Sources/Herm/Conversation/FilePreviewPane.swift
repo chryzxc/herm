@@ -989,7 +989,6 @@ struct TextAnnotator: View {
                     DockIcon(.trash, size: 13, color: Color.dockMetadataText)
                 }
                 .buttonStyle(.dockHover)
-                .opacity(isHovered || isComposing ? 1 : 0)
                 .help("Delete note")
                 .accessibilityLabel("Delete note")
             }

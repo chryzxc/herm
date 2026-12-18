@@ -548,11 +548,8 @@ struct SessionNavBotSessionRow: View, Equatable {
                         .foregroundStyle(style.primaryText)
                         .lineLimit(1)
                     Text("BOT")
-                        .dockFont(.metadata, weight: .bold)
-                        .foregroundStyle(style.accent)
-                        .dockPadding(.horizontal, 5)
-                        .dockPadding(.vertical, 1)
-                        .background(Capsule().fill(style.selectedFill))
+                        .dockPill(tint: style.accent, compact: true)
+                        .fixedSize()
                     Spacer(minLength: 4)
                     SessionActivityGlyph(
                         isWorking: sessionStatus == .working,
@@ -576,16 +573,29 @@ struct SessionNavBotSessionRow: View, Equatable {
         }
         .dockPadding(.horizontal, 6)
         .dockPadding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
-                .fill(isSelected ? style.selectedFill : style.selectedFill.opacity(0.35))
+        .dockSelectionBackground(
+            DockThemeShape(theme: style.theme), active: isSelected, fill: style.selectedFill,
+            allowsInvert: false, theme: style.theme
         )
-        .contentShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
-        .dockHoverable().onTapGesture(perform: onOpen)
+        .background {
+            if !isSelected { DockThemeShape(theme: style.theme).fill(style.selectedFill.opacity(0.35)) }
+        }
+        .contentShape(DockThemeShape(theme: style.theme))
+        .dockHoverable()
+        .focusable()
+        .onKeyPress(.return) {
+            onOpen()
+            return .handled
+        }
+        .onKeyPress(.space) {
+            onOpen()
+            return .handled
+        }
         .sessionPaneDraggable(SessionPaneDrag(session: session))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(gatewayName.map { "\(bot.name) bot chat, Gateway: \($0)" } ?? "\(bot.name) bot chat")
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .dockTapAction(perform: onOpen)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

@@ -207,6 +207,7 @@ struct GroupChatSidebarRow: View {
 /// A long title must never move neighboring tabs or their close targets on hover.
 struct GroupThreadChip: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
     let title: String
     let isSelected: Bool
     /// Members replying or queued in this thread.
@@ -255,19 +256,15 @@ struct GroupThreadChip: View {
             }
             .buttonStyle(.dockHover)
             .help(title)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
             if let onClose {
-                Button(action: onClose) {
-                    DockIcon(.x, size: 10, color: Color.dockSecondaryText).frame(width: 16, height: 16)
-                }
-                .buttonStyle(.dockHover)
-                .help("Close thread")
-                .accessibilityLabel("Close \(title)")
+                DockTabCloseButton(title: title, compact: true, action: onClose)
             }
         }
         .dockPadding(.horizontal, 10)
-        .frame(height: 24)
-        .background(Capsule().fill(isSelected ? Color.dockAccentMuted : Color.dockSurface2).dockHighlight(isSelected))
-        .foregroundStyle(isSelected ? Color.dockPrimaryText : Color.dockSecondaryText)
+        .frame(minHeight: 26)
+        .dockWorkspaceTab(selected: isSelected, hovered: hovered)
+        .onHover { hovered = $0 }
     }
 }
 

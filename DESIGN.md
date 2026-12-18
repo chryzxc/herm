@@ -113,7 +113,8 @@ piece of metadata. Group related rows with spacing and a divider; reserve a card
 for a distinct object or interaction. Do not nest a card solely to add decoration.
 
 Search fields use `DockSearchField` for a consistent themed surface, placeholder,
-inline clear action and Escape behavior. Pass an optional result label for a file count.
+inline clear action and Escape behavior. Draw the prompt in metadata ink without native
+dimming. Pass an optional result label for a file count.
 Use a separate reset only when it also clears other filters. Keep page controls
 in flow for lists and forms. A compact empty state pairs its icon with the
 heading and keeps the next step directly below. Use inset separators in lists.

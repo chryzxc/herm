@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -29,6 +30,9 @@ struct BotProfileEditorSheet: View {
     @State private var editError: String?
     @State private var pendingConfirmMessage: String?
     @State private var isGeneratingAvatar = false
+    @State private var avatarImportURL: URL?
+    @State private var avatarError: String?
+    private var avatarBusy: Bool { isGeneratingAvatar || avatarImportURL != nil }
     @State private var avatarPreview: Data?
     @State private var pendingAvatarData: Data?
     @State private var clearsAvatar = false
@@ -44,6 +48,7 @@ struct BotProfileEditorSheet: View {
             if isEmbedded { embedded } else { modal }
         }
         .task { await load() }
+        .task(id: avatarImportURL) { await importAvatar() }
         .dockSheet(isPresented: $showsIntegrationSetup) {
             if let client = model.integrationClient {
                 WorkflowIntegrationView(destination: IntegrationDestination(profileID: bot.id), client: client)
@@ -77,7 +82,7 @@ struct BotProfileEditorSheet: View {
                 Spacer(minLength: 8)
                 Button(isSaving ? "Saving…" : "Save Changes") { Task { await save(confirm: false) } }
                     .buttonStyle(.dockPrimary)
-                    .disabled(detail == nil || isSaving)
+                    .disabled(detail == nil || isSaving || avatarBusy)
             }
             .dockButtonSize(.compact)
             .dockPadding(12)
@@ -99,7 +104,7 @@ struct BotProfileEditorSheet: View {
             }
         } footer: {
             modalActions(
-                primaryTitle: "Save Changes", isDisabled: detail == nil || isSaving, isPending: isSaving,
+                primaryTitle: "Save Changes", isDisabled: detail == nil || isSaving || avatarBusy, isPending: isSaving,
                 onCancel: { dismiss() }
             ) {
                 Task { await save(confirm: false) }
@@ -196,6 +201,7 @@ struct BotProfileEditorSheet: View {
             .accessibilityHidden(true)
             if usesHermFace { accessoryPicker }
             avatarButtons
+            if let avatarError { ModalNote(text: avatarError, icon: .warning, tone: .dockWarning) }
             if !usesHermFace, displayedAvatar != nil {
                 HStack(spacing: 8) {
                     Label(
@@ -211,6 +217,7 @@ struct BotProfileEditorSheet: View {
             }
         }
         .frame(maxWidth: .infinity)
+        .disabled(isSaving || avatarBusy)
     }
 
     private struct AvatarPreviewIdentity: Hashable {
@@ -260,8 +267,10 @@ struct BotProfileEditorSheet: View {
 
     private var avatarButtons: some View {
         HStack(spacing: 8) {
-            Button("Upload…") { uploadAvatar() }
-                .buttonStyle(.dockSecondary)
+            Button(action: uploadAvatar) {
+                DockActionLabel(title: "Upload…", pendingTitle: "Reading…", isPending: avatarImportURL != nil)
+            }
+            .buttonStyle(.dockSecondary)
             if model.isImageGenerationAvailable {
                 Button {
                     Task { await generateAvatar() }
@@ -269,10 +278,10 @@ struct BotProfileEditorSheet: View {
                     DockActionLabel(title: "Generate", pendingTitle: "Generating…", isPending: isGeneratingAvatar)
                 }
                 .buttonStyle(.dockSecondary)
-                .disabled(isGeneratingAvatar)
             }
             if bot.hasAvatar || avatarPreview != nil || clearsAvatar {
                 Button("Clear", role: .destructive) {
+                    avatarError = nil
                     pendingAvatarData = nil
                     avatarPreview = nil
                     clearsAvatar = true
@@ -477,11 +486,33 @@ struct BotProfileEditorSheet: View {
         panel.allowedContentTypes = [.png, .jpeg, .webP]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        guard panel.runAboveHerm() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
+        guard panel.runAboveHerm() == .OK else { return }
+        avatarError = nil
+        avatarImportURL = panel.url
+    }
+
+    private func importAvatar() async {
+        guard let url = avatarImportURL else { return }
+        let data = await Task.detached(priority: .userInitiated) { () -> Data? in
+            guard let bytes = try? Data(contentsOf: url),
+                let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                let type = CGImageSourceGetType(source),
+                [UTType.png, .jpeg, .webP].contains(where: { $0.identifier == type as String }),
+                CGImageSourceCreateImageAtIndex(source, 0, nil) != nil
+            else { return nil }
+            return bytes
+        }.value
+        guard !Task.isCancelled, avatarImportURL == url else { return }
+        avatarImportURL = nil
+        guard let data else {
+            avatarError = "Couldn’t read this image. Choose a downloaded PNG, JPEG, or WebP file."
+            return
+        }
         applyPendingAvatar(data)
     }
 
     private func generateAvatar() async {
+        avatarError = nil
         isGeneratingAvatar = true
         defer { isGeneratingAvatar = false }
         let prompt =
@@ -499,7 +530,7 @@ struct BotProfileEditorSheet: View {
     }
 
     private func save(confirm: Bool) async {
-        guard var current = detail else { return }
+        guard !avatarBusy, !isSaving, var current = detail else { return }
         let displayName = displayNameDraft?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (displayName?.count ?? 0) <= 512 else {
             editError = "Bot names can be up to 512 characters."

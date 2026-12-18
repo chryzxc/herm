@@ -246,7 +246,7 @@ struct GitHubMetadataEditor: View {
     var body: some View {
         DockModal(title: "Edit \(section.rawValue.lowercased())", subtitle: model.reference.title, width: 520) {
             if section != .milestone {
-                TextField("Filter \(section.rawValue.lowercased())", text: $search).textFieldStyle(.dockGlass)
+                DockSearchField(placeholder: "Filter \(section.rawValue.lowercased())", text: $search)
             }
             if busy && !loaded {
                 DockLoadingIndicator("Loading choices…")
