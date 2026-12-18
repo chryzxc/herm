@@ -135,24 +135,29 @@ struct AutomationRunTimeline: View {
                     }
                 }
             }.frame(height: 5).accessibilityHidden(true)
-            ScrollView(.horizontal, showsIndicators: true) {
-                HStack(spacing: 4) {
-                    ForEach(recent) { run in
-                        let result = Outcome.result(for: run)
-                        let time = run.claimedAt.map(HumanDateFormatting.dateAndTime) ?? "Time unavailable"
-                        Button {
-                            open(run)
-                        } label: {
-                            Text(result == .failed ? "!" : result == .succeeded ? "✓" : "·").dockFont(
-                                .body, weight: .semibold
-                            ).foregroundStyle(ink(result)).frame(width: 24, height: 26).background(
-                                ink(result).opacity(0.12)
-                            ).contentShape(Rectangle())
-                        }.buttonStyle(.dockHover).help("\(time) · \(result.title)").accessibilityLabel(
-                            "Open \(time), \(result.title)")
-                    }
-                }.dockPadding(.bottom, 4)
-            }.defaultScrollAnchor(.trailing)
+            GeometryReader { bounds in
+                ScrollView(.horizontal, showsIndicators: true) {
+                    HStack(spacing: 4) {
+                        ForEach(recent) { run in
+                            let result = Outcome.result(for: run)
+                            let time = run.claimedAt.map(HumanDateFormatting.dateAndTime) ?? "Time unavailable"
+                            Button {
+                                open(run)
+                            } label: {
+                                Text(result == .failed ? "!" : result == .succeeded ? "✓" : "·").dockFont(
+                                    .body, weight: .semibold
+                                ).foregroundStyle(ink(result)).frame(
+                                    width: max(24, (bounds.size.width + 4) / CGFloat(max(1, recent.count)) - 4),
+                                    height: 26
+                                ).background(
+                                    ink(result).opacity(0.12)
+                                ).contentShape(Rectangle())
+                            }.buttonStyle(.dockHover).help("\(time) · \(result.title)").accessibilityLabel(
+                                "Open \(time), \(result.title)")
+                        }
+                    }.dockPadding(.bottom, 4)
+                }.defaultScrollAnchor(.trailing)
+            }.frame(height: 34)
             HStack {
                 Text("Oldest of \(recent.count)")
                 Spacer()

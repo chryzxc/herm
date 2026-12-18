@@ -263,7 +263,7 @@ private struct AutomationBoard: View {
                         filters(scoped)
                         Spacer()
                     }
-                    ownerPicker(all).frame(maxWidth: 190)
+                    ownerPicker(all).frame(width: width >= 860 ? 180 : 145).layoutPriority(1)
                     DockSearchField(placeholder: "Name, owner or job ID", text: $query).frame(maxWidth: 280)
                 }
                 if width < 1000 { filters(scoped) }
