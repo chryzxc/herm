@@ -58,6 +58,33 @@ final class AgentPreviewReveal {
     }
 }
 
+enum AgentPreviewAddress {
+    static func resolve(_ address: String?, allowLocalHTML: Bool) -> URL? {
+        guard let address, !address.isEmpty else { return nil }
+        if let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+            let host = url.host(), !host.isEmpty
+        {
+            return url
+        }
+        guard allowLocalHTML else { return nil }
+        let file: URL
+        if address.hasPrefix("/") {
+            file = URL(fileURLWithPath: address, isDirectory: false)
+        } else {
+            guard let url = URL(string: address), url.isFileURL, url.path.hasPrefix("/"),
+                (url.host() ?? "").isEmpty, url.query == nil, url.fragment == nil
+            else { return nil }
+            file = url
+        }
+        let resolved = file.standardizedFileURL.resolvingSymlinksInPath()
+        guard ["html", "htm"].contains(resolved.pathExtension.lowercased()),
+            let values = try? resolved.resourceValues(forKeys: [.isRegularFileKey, .isReadableKey]),
+            values.isRegularFile == true, values.isReadable == true
+        else { return nil }
+        return resolved
+    }
+}
+
 extension DockModel {
     func presentAgentPreview(
         _ address: String?, inHerm: Bool, external: (URL) -> Void = { ExternalOpen.open($0) },
@@ -65,10 +92,10 @@ extension DockModel {
             NotificationCenter.default.post(name: .hermOpenAgentPreview, object: $0)
         }
     ) {
-        if let address, let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-            let host = url.host(), !host.isEmpty
+        if let url = AgentPreviewAddress.resolve(
+            address, allowLocalHTML: sharesMacWorkspace && secondaryGatewaySettings == nil)
         {
-            if !inHerm {
+            if !inHerm && !url.isFileURL {
                 external(url)
                 return
             }
@@ -772,6 +799,14 @@ final class BrowserController: NSObject, ObservableObject, Identifiable, WKNavig
         let value = url?.absoluteString
         if let value { address = value }
         if currentURL != value { currentURL = value }
+    }
+
+    /// Only the validated preview route grants WebKit access to a local document.
+    func openHTMLPreview(_ url: URL) {
+        pendingLoad = nil
+        address = url.absoluteString
+        updateNavigation { $0.start() }
+        activeNavigation = web.loadFileURL(url, allowingReadAccessTo: url)
     }
 
     func open(_ url: URL) {

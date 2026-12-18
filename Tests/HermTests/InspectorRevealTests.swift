@@ -1,10 +1,56 @@
 import Combine
 import Foundation
 import Testing
+import WebKit
 
 @testable import Herm
 
 struct InspectorRevealTests {
+    @MainActor
+    @Test func localHTMLStaysInTheInspectorWithEitherWebPreference() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("Page draft.HTML")
+        try Data("<title>Draft</title>".utf8).write(to: file)
+        let owner = DockModel(initialSessionID: "preview-chat", loadArchives: false)
+        for address in [file.path, file.absoluteString] {
+            for enabled in [true, false] {
+                var shown: URL?
+                owner.presentAgentPreview(address, inHerm: enabled) { _ in
+                    Issue.record("Local preview opened externally")
+                } reveal: { request in
+                    request.present(in: owner, canPresent: true) { _ in
+                        shown = request.url
+                        return .extra(UUID())
+                    }
+                }
+                #expect(shown == file.resolvingSymlinksInPath())
+            }
+            #expect(AgentPreviewAddress.resolve(address, allowLocalHTML: false) == nil)
+        }
+        let workspace = SessionBrowserWorkspace(key: try #require(owner.browserSessionKey))
+        let original = "https://example.invalid/original"
+        workspace.primary.address = original
+        let preview = file.resolvingSymlinksInPath()
+        let first = workspace.openAgentPreview(preview)
+        let tab = try #require(workspace.extras.first)
+        defer { workspace.closeTab(tab.id) }
+        #expect(first == .extra(tab.id))
+        #expect(workspace.openAgentPreview(preview) == first)
+        #expect(workspace.extras.count == 1)
+        #expect(workspace.primary.address == original)
+        #expect(!tab.web.configuration.websiteDataStore.isPersistent)
+
+        let other = dir.appendingPathComponent("private.txt")
+        try Data().write(to: other)
+        let link = dir.appendingPathComponent("link.html")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: other)
+        for invalid in [other.path, link.path, "file://remote/tmp/page.html", "draft.html", "javascript:alert(1)"] {
+            #expect(AgentPreviewAddress.resolve(invalid, allowLocalHTML: true) == nil)
+        }
+    }
+
     @MainActor
     @Test func secondarySSHTerminalReceiptReportsUnavailableWithoutReveal() {
         var backend = GatewayConnectionSettings()

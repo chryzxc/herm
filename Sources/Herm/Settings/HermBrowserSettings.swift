@@ -7,7 +7,7 @@ struct HermBrowserSettings: View {
         SettingsPreferenceRow(
             title: "Use Herm's browser",
             detail:
-                "Pages the agent opens show in the chat's Browser tab, and the panel opens to it while the agent browses. Off, the agent opens pages in your default browser."
+                "Show web pages in the chat’s Browser tab. Turn this off to open web links in your default browser. Local HTML previews always open in the chat."
         ) {
             Toggle("Use Herm's browser", isOn: $enabled)
                 .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)

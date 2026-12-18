@@ -94,11 +94,13 @@ final class SessionBrowserWorkspace: ObservableObject {
         return tab
     }
 
-    private func makeExtraTab() -> BrowserController {
-        let tab = BrowserController(key: key, dataStore: dataStore)
-        let cookies = dataStore.httpCookieStore
-        tab.prepareLoad = { [weak agent] url in await agent?.copySignIns(for: url, into: cookies) }
-        tab.didLoad = { [weak agent] url in await agent?.receiveSignIns(for: url, from: cookies) }
+    private func makeExtraTab(localPreview: Bool = false) -> BrowserController {
+        let tab = BrowserController(key: key, dataStore: localPreview ? .nonPersistent() : dataStore)
+        if !localPreview {
+            let cookies = dataStore.httpCookieStore
+            tab.prepareLoad = { [weak agent] url in await agent?.copySignIns(for: url, into: cookies) }
+            tab.didLoad = { [weak agent] url in await agent?.receiveSignIns(for: url, from: cookies) }
+        }
         let id = tab.id
         titleSubscriptions[id] = tab.$pageTitle
             .removeDuplicates()
@@ -192,6 +194,18 @@ final class SessionBrowserWorkspace: ObservableObject {
 
     func openAgentPreview(_ url: URL) -> AgentPreviewReveal.Selection? {
         let address = url.absoluteString
+        if url.isFileURL {
+            // A local path is never a navigation target for the shared agent browser.
+            let tab: BrowserController
+            if let existing = extras.first(where: { $0.address == address }) {
+                tab = existing
+            } else {
+                tab = makeExtraTab(localPreview: true)
+                extras.append(tab)
+            }
+            tab.openHTMLPreview(url)
+            return .extra(tab.id)
+        }
         let primaryAddress = agent.isActive ? agent.shownPage(session: key.sessionID)?.url : primary.address
         if primaryAddress == address { return .primary }
         if let tab = extras.first(where: { $0.address == address }) { return .extra(tab.id) }

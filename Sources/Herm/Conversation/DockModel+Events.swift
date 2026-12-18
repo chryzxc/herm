@@ -1445,7 +1445,8 @@ extension DockModel {
         case "notice":
             appendSystemEvent(SystemEvent(label: "Notice"), text: payload["message"] as? String ?? "")
         case "preview.open":
-            guard params["herm_trace_replayed"] as? Bool != true,
+            guard params["herm_trace_replayed"] as? Bool != true, targetsInspectorOwner(),
+                payloadSessionID == nil || payloadSessionID == currentSessionID,
                 [params["profile"], rawPayload["profile"]].compactMap({ $0 as? String }).allSatisfy({
                     Self.normalizedProfileID($0) == browserProfileID
                 })

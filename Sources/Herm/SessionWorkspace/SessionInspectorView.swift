@@ -830,6 +830,16 @@ struct SessionInspector: View {
                 to: WorkspaceIdentity.session(model), available: usesGatewayTools ? visibleSections : Section.allCases)
         else { return }
         tabRequest = nil
+        if request.section == .browser,
+            let id = request.browserTabID, browserWorkspace?.extras.contains(where: { $0.id == id }) == true
+        {
+            // Selecting an independent preview must not also open a blank primary browser.
+            deselectPlugin()
+            messageTabs.select(nil, in: request.session)
+            selectedExtraID = id
+            savePresentation()
+            return
+        }
         reopen(request.section)
         if request.section == .terminal, let id = request.terminalTabID {
             if !terminalExtras.contains(where: { $0.id == id }) {
@@ -839,11 +849,6 @@ struct SessionInspector: View {
             }
             selectedExtraID = id
             savePresentation()
-        }
-        if request.section == .browser,
-            let id = request.browserTabID, browserWorkspace?.extras.contains(where: { $0.id == id }) == true
-        {
-            selectedExtraID = id
         }
     }
 

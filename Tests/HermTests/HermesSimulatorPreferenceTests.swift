@@ -120,6 +120,8 @@ struct HermesSimulatorPreferenceTests {
         defaults.set(false, forKey: HermesSimulatorPreference.key)
         defaults.set(false, forKey: AgentBrowser.openInHermKey)
         #expect(HermesSimulatorPreference.agentSurface(defaults: defaults) == nil)
-        #expect(AgentBrowser.agentSurface(defaults: defaults).guards.isEmpty)
+        let external = AgentBrowser.agentSurface(defaults: defaults)
+        #expect(!blocks(external, "terminal", "command", "open https://example.com/index.html"))
+        #expect(blocks(external, "terminal", "command", "open 'file:///tmp/preview.html'"))
     }
 }

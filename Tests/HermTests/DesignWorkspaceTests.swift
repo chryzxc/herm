@@ -201,6 +201,26 @@ struct DesignWorkspaceTests {
         #expect(try file.read().revision == 2)
     }
 
+    @Test func visualDraftRequestsPreferEditableCanvas() {
+        let file = DesignFile(profile: "default", session: "fixture", root: .temporaryDirectory)
+        for text in [
+            "Let's draft a new UI first", "I want a complete new redesign", "Redesign the jobs page",
+            "Create a wireframe",
+        ] {
+            #expect(DesignCommand.requestsCanvas(text))
+            let prompt = DesignCommand.prompt(
+                text, file: file, selection: false, canvas: DesignCommand.requestsCanvas(text))
+            #expect(prompt.contains("editable visual draft"))
+            #expect(GenerativeUIIntegration.displayUserText(prompt) == text)
+        }
+        for text in [
+            "Show the page", "How does this UI design work?", "Implement a SwiftUI page", "Design a database",
+            "Redesign the HTML page", "Explain the design pattern",
+        ] {
+            #expect(!DesignCommand.requestsCanvas(text))
+        }
+    }
+
     @Test func commandIsScopedAndHiddenInTranscript() throws {
         let file = DesignFile(profile: "default", session: "fixture", root: .temporaryDirectory)
         let prompt = DesignCommand.prompt("Design a poster", file: file, selection: false)

@@ -355,6 +355,7 @@ extension DockModel {
                     guard canSubmit(to: promptSessionID) else { return }
                 }
                 var outgoingText = isVoiceTurn ? VoicePrompts.conversationPrompt(annotated) : annotated
+                var canvasRequested = false
                 if !isVoiceTurn, secondaryGatewaySettings == nil, sharesMacWorkspace {
                     let localProfile = profile ?? "default"
                     let designSession = storageIDsByRuntimeID[promptSessionID] ?? promptSessionID
@@ -370,9 +371,10 @@ extension DockModel {
                         }.value
                         guard canSubmit(to: promptSessionID) else { return }
                     }
+                    canvasRequested = DesignCommand.requestsCanvas(prompt)
                     outgoingText = DesignCommand.prompt(
                         outgoingText, file: file,
-                        selection: contexts.contains { $0.id.hasPrefix("design:") })
+                        selection: contexts.contains { $0.id.hasPrefix("design:") }, canvas: canvasRequested)
                     if outgoingText != annotated, !FileManager.default.fileExists(atPath: file.url.path) {
                         try await Task.detached(priority: .userInitiated) {
                             try file.prepare(profile: localProfile, session: designSession, runtime: promptSessionID)
@@ -473,6 +475,9 @@ extension DockModel {
                     accepted ? nil : "Herm could not confirm submission. Check the conversation before retrying.")
                 guard ownsForeground(promptSessionID) else { return }
 
+                if canvasRequested, isForeground, acknowledgment["status"] as? String == "streaming" {
+                    revealInspector(.design, agentRequest: true)
+                }
                 if acknowledgment["voice_stopped"] as? Bool == true { finishVoiceStopSubmission() }
                 if !accepted, streamingMessageID == nil {
                     isSending = false

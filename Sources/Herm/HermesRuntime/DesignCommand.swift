@@ -40,9 +40,33 @@ enum DesignCommand {
         return parts.count == 3 && parts[0] == "herm-design-saved" && parts[1] == key && (Int(parts[2]) ?? 0) > 0
     }
 
-    static func prompt(_ text: String, file: DesignFile, selection: Bool) -> String {
+    /// Classify the user's words only. Attached files and rendering instructions
+    /// can mention a design even when the user is asking about something else.
+    static func requestsCanvas(_ prompt: String) -> Bool {
+        func matches(_ pattern: String) -> Bool {
+            prompt.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        guard !matches(#"^\s*(?:how|why|where|what|explain|review|critique|analyze|find|debug|fix)\b"#),
+            !matches(
+                #"\b(?:html|jsx|tsx|swiftui|implement|refactor|code|architecture|database|schema|api|protocol|algorithm|backend|system design|design patterns?)\b"#
+            ),
+            !matches(
+                #"\b(?:don't|do not|skip|avoid|no|without)\s+(?:use |using |a |the )*(?:canvas|design|redesign|mockup)\b"#
+            )
+        else { return false }
+        let visual =
+            #"\b(?:ui|ux|interface|screens?|pages?|layouts?|dashboard|sidebar|app|website|landing page|toolbar|artboards?|posters?|logos?|brand identity|moodboards?|slide deck|wireframes?|mock[ -]?ups?|canvas)\b"#
+        let create = #"\b(?:draft|sketch|design|redesign|make|create|draw|mock up|propose|generate)\b"#
+        return (matches(create) && matches(visual))
+            || matches(#"\b(?:build|show|explore)\b.*\b(?:draft|mock[ -]?up|artboard|wireframe|canvas)\b"#)
+            || matches(
+                #"^\s*(?:please |can you |could you )?redesign\b|\b(?:want|need|let['’]?s)(?:\s+\w+){0,4}\s+redesign\b"#
+            )
+    }
+
+    static func prompt(_ text: String, file: DesignFile, selection: Bool, canvas: Bool = false) -> String {
         guard
-            selection
+            selection || canvas
                 || text.range(
                     of: #"(?i)\b(design|artboards?|brand identity|moodboard|poster|slide deck)\b"#,
                     options: .regularExpression) != nil
@@ -50,8 +74,12 @@ enum DesignCommand {
             let executable = Bundle.main.executableURL?.path,
             let command = try? HermesCLICommand([executable, "--design", file.key]).rendered()
         else { return text }
+        let direction =
+            canvas
+            ? "The user wants an editable visual draft. Use this chat's Herm Design canvas now. Create the actual UI as editable layers. Do not substitute HTML, a screenshot, an external browser or a text description."
+            : "For visual artwork in this chat's Herm Design canvas only, use the local terminal. For ordinary code, questions and unrelated tasks ignore this note."
         return text + "\n\n<herm-design>\n" + """
-            For visual artwork in this chat's Herm Design canvas only, use the local terminal. For ordinary code, questions and unrelated tasks ignore this note.
+            \(direction)
             Read first: \(command) read
             Build visibly in stages. Publish the first artboard right away, then add backgrounds, shapes,
             headlines and details in separate small saves as you work. Finish one board before starting the next.

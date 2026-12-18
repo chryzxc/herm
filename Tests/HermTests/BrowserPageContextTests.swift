@@ -72,6 +72,10 @@ struct BrowserPageContextTests {
 
         defaults.set(false, forKey: AgentBrowser.openInHermKey)
         #expect(!AgentBrowser.opensInHerm(defaults: defaults))
-        #expect(AgentBrowser.agentSurface(defaults: defaults).guards.isEmpty)
+        let external = AgentBrowser.agentSurface(defaults: defaults)
+        #expect(external.rules.contains("desktop_preview"))
+        #expect(external.guards.count == 1)
+        #expect(blocked("open '/tmp/My Draft.html'"))
+        #expect(!blocked("open /tmp/notes.txt"))
     }
 }

@@ -3167,8 +3167,9 @@ creates the chat, keep the active Canvas tab open and save the artwork and
 undo history under its stored session ID. A runtime alias change must not
 switch documents.
 Agent edits use Herm’s built-in command through the local terminal tool.
-Open it from the picker or
-on the first successful live design change in a turn. Replay and background chats
+Open Design when the foreground local chat starts a requested visual draft,
+including UI mockups and redesigns. Keep the picker and first successful
+live design change as additional ways to reveal the canvas. Replay and background chats
 must not steal focus. The inspector and its expanded page share selection, camera
 and text draft. Use the window's expanded page stack, with a sheet in narrow layouts.
 Keep controls in the toolbar and put the selected layer's actions below the canvas.
@@ -3234,6 +3235,10 @@ Order is presentation state scoped to the backend/profile/session workspace for 
 current app run. New tabs append, and closed tabs disappear without leaving gaps.
 Only tabs belonging to the active workspace enter the inspector layout. A
 session switch does not close a live terminal or clear its scrollback.
+Local HTML previews open in a separate Browser tab in the originating chat,
+even when external browsing is preferred for web links. Reopening the same
+file refreshes that tab. Give WebKit read access only to the requested HTML
+file and keep its website data separate from the shared browser.
 An agent-requested web preview selects its matching Browser tab in the owning
 chat and expands the existing inspector. If narrow Explorer hides it, switch
 that chat to Chat mode first. If no matching host can present the tab, show
