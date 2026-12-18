@@ -6,6 +6,7 @@ struct TurnRepositoryBaseline: Equatable {
     let head: String?
     let clean: Bool
     let capturedAt: Date
+    var tree: TurnTree?
     var attemptID = UUID()
     var acknowledged = false
     var started = false
@@ -22,7 +23,10 @@ extension DeveloperWorkflowModel {
         }
         baseline.acknowledged = true
         turnBaselines[origin.sessionKey] = baseline
-        if baseline.eligible { ObservedRequestChanges.shared.capture(baseline, concurrent: baseline.concurrent) }
+        if baseline.eligible {
+            ObservedRequestChanges.shared.capture(baseline, concurrent: baseline.concurrent)
+            turnBaselines[origin.sessionKey]?.tree = nil
+        }
     }
     func observeTurnBaseline(
         origin: QuickDestination, started: Bool = false, completed: Bool = false, failed: Bool = false,
@@ -53,16 +57,19 @@ extension DeveloperWorkflowModel {
                 $0.origin.sessionKey != origin.sessionKey && $0.path == baseline.path && $0.started && !$0.completed
             }
             ObservedRequestChanges.shared.capture(baseline, concurrent: overlapping || baseline.concurrent)
+            if baseline.eligible { turnBaselines[origin.sessionKey]?.tree = nil }
         }
     }
     func captureTurnBaseline(origin: QuickDestination, path: String, attemptID: UUID = UUID()) async {
-        ObservedRequestChanges.shared.invalidate(origin)
+        ObservedRequestChanges.shared.discard(origin)
+        turnBaselines.removeValue(forKey: origin.sessionKey)
+        guard GatewayConnectionStore.isLocalBackend else { return }
         let snapshot = await RepositoryService.inspect(path: path)
         guard snapshot.isGitRepository, !snapshot.isStale else { return }
         turnBaselines[origin.sessionKey] = TurnRepositoryBaseline(
             origin: origin, path: snapshot.path,
             head: snapshot.headRevision, clean: snapshot.changedFiles == 0, capturedAt: .now,
-            attemptID: attemptID)
+            tree: try? await TurnTree.capture(path: snapshot.path), attemptID: attemptID)
         if turnBaselines.count > 50,
             let oldest = turnBaselines.min(by: { $0.value.capturedAt < $1.value.capturedAt })?.key
         {

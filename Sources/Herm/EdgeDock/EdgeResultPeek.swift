@@ -75,6 +75,7 @@ struct EdgeResultPeek: View {
     @State private var previousContent: EdgeResultContent?
     @State private var comparison: ResultTextComparison?
     @State private var localComparison: ObservedRequestComparison?
+    @ObservedObject private var observedChanges = ObservedRequestChanges.shared
     var reviewInWorkspace: ((ObservedRequestComparison?) -> Void)?
 
     var body: some View {
@@ -181,6 +182,12 @@ struct EdgeResultPeek: View {
         }
         .foregroundStyle(Color.dockPrimaryText)
         .onDisappear { showingComparison = false }
+        .task(id: observedChanges.comparisons.map(\.id)) {
+            guard let reply = content?.revisionID else { return }
+            let latest = await observedChanges.current(for: target.session, replyID: reply)
+            guard !Task.isCancelled, content?.revisionID == reply else { return }
+            localComparison = latest
+        }
         .task(id: revision) {
             isLoading = true
             error = nil

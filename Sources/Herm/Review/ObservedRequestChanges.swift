@@ -31,7 +31,7 @@ final class ObservedRequestChanges: ObservableObject {
     }
 
     func capture(_ baseline: TurnRepositoryBaseline, concurrent: Bool) {
-        guard baseline.eligible, baseline.clean, !concurrent, let head = baseline.head,
+        guard baseline.eligible, !concurrent, let tree = baseline.tree,
             let completionRowID = baseline.completionRowID, completionRowID > 0,
             GatewayConnectionStore.isLocalBackend
         else { return }
@@ -41,29 +41,12 @@ final class ObservedRequestChanges: ObservableObject {
             do {
                 let before = await RepositoryComparisonService.fingerprint(baseline.path)
                 let currentHead = await RepositoryService.runGit(path: baseline.path, arguments: ["rev-parse", "HEAD"])
-                guard currentHead.exitCode == 0, currentHead.output == head else { return }
-                let loaded = try await RepositoryComparisonService.load(
-                    path: baseline.path, scope: .working, reference: "HEAD", ignoreWhitespace: false)
-                let names = await RepositoryService.runGit(
-                    path: baseline.path, arguments: ["diff", "--no-renames", "--name-only", "-z", head],
-                    trimOutput: false)
-                let files = Array(Set(loaded.files + names.output.split(separator: "\0").map(String.init))).sorted()
-                guard names.exitCode == 0, !loaded.partial, files.count <= 100 else { return }
-                let comparison = RepositoryComparison(
-                    title: loaded.title, revision: head, files: files,
-                    arguments: ["diff", "--no-ext-diff", "--no-renames", head], fingerprint: before, partial: false)
-                var patches: [RepositoryDiff] = []
-                var bytes = 0
-                for file in files {
-                    let patch = try await RepositoryComparisonService.patch(
-                        path: baseline.path, file: file, comparison: comparison)
-                    bytes += patch.text.utf8.count
-                    guard !patch.isTruncated, bytes <= 512 * 1024 else { return }
-                    if !patch.text.isEmpty { patches.append(patch) }
-                }
+                guard currentHead.exitCode == 0 else { return }
+                let head = currentHead.output
+                let patches = try await tree.changes()
                 let afterHead = await RepositoryService.runGit(path: baseline.path, arguments: ["rev-parse", "HEAD"])
                 guard generations[baseline.origin.sessionKey] == token, !patches.isEmpty,
-                    afterHead.output == head, before == (await RepositoryComparisonService.fingerprint(baseline.path))
+                    afterHead.exitCode == 0, afterHead.output == head, before == (await RepositoryComparisonService.fingerprint(baseline.path))
                 else { return }
                 comparisons.append(
                     ObservedRequestComparison(

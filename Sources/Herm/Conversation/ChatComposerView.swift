@@ -325,6 +325,7 @@ struct ChatComposerView: View {
             // none of them showing, the input covers it completely.
             VStack(spacing: 0) {
                 if let projectPicker { projectPicker }
+                DesktopActions(model: model)
                 ComposerSessionControlView(model: model)
                 PinnedWorkStrip(model: model)
                 if let controlCenter {
