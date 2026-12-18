@@ -1,10 +1,21 @@
 import Foundation
 import Testing
+
 @testable import Herm
 
 struct DesktopParityTests {
+    @MainActor @Test func refusalDoesNotTriggerGrantRenewal() {
+        let frame = ComputerAccess.response(id: "rpc", result: nil)
+        #expect(frame["id"] as? String == "rpc")
+        #expect((frame["error"] as? [String: Any])?["code"] as? Int == -32000)
+        let success = ComputerAccess.response(id: "rpc", result: ["exit_code": 0])
+        #expect((success["result"] as? [String: Any])?["exit_code"] as? Int == 0)
+    }
+
     @Test func journeyPreservesEdgesAndDates() {
-        let nodes = HermesJourneyNode.parse(#"{"nodes":[{"id":"a","timestamp":123,"createdBy":"learn"},{"id":"b"}],"edges":[{"source":"b","target":"a"}]}"#)
+        let nodes = HermesJourneyNode.parse(
+            #"{"nodes":[{"id":"a","timestamp":123,"createdBy":"learn"},{"id":"b"}],"edges":[{"source":"b","target":"a"}]}"#
+        )
         #expect(nodes.first?.neighbors == ["b"])
         #expect(nodes.last?.neighbors == ["a"])
         #expect(nodes.first?.date == Date(timeIntervalSince1970: 123))
@@ -29,7 +40,7 @@ struct DesktopParityTests {
 
     @Test func deviceRequiresExactOwnerAndGrant() {
         let scope = ComputerScope(profile: "p", session: "s")
-        var params = ["profile":"p", "session_id":"s", "device_id":scope.deviceID, "grant":"once"]
+        var params = ["profile": "p", "session_id": "s", "device_id": scope.deviceID, "grant": "once"]
         #expect(!scope.accepts(params, grant: nil))
         #expect(scope.accepts(params, grant: "once"))
         for key in ["profile", "session_id", "device_id", "grant"] {

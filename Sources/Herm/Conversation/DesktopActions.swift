@@ -3,10 +3,13 @@ import SwiftUI
 struct DesktopActions: View {
     let model: DockModel
     var body: some View {
-        if let session = model.workflowSession, let gateway = model.gateway, !gateway.isLocal, let id = model.sessionID {
+        if let session = model.workflowSession, let gateway = model.gateway, !gateway.isLocal, let id = model.sessionID
+        {
             let profile = session.profileID ?? model.profileScopeID ?? "default"
-            RemoteActions(gateway: gateway, access: gateway.computerAccess, profile: profile, session: id,
-                machine: model.gatewaySettings.name).id([model.gatewaySettings.id, profile, id])
+            RemoteActions(
+                gateway: gateway, access: gateway.computerAccess, profile: profile, session: id,
+                machine: model.gatewaySettings.name
+            ).id([model.gatewaySettings.id, profile, id])
         }
     }
 }
@@ -27,12 +30,18 @@ private struct RemoteActions: View {
             HStack {
                 Text(machine).foregroundStyle(Color.dockMetadataText).lineLimit(1)
                 Spacer()
-                Button("Agent screen") { identity = gateway.connectionIdentity; showingScreen = true }
-                    .disabled(gateway.desktopBase == nil)
+                Button("Agent screen") {
+                    identity = gateway.connectionIdentity
+                    showingScreen = true
+                }
+                .disabled(gateway.desktopBase == nil)
                 if access.scope != nil {
                     Button("Stop Mac access") { access.disable(gateway) }
                 } else {
-                    Button("Use this Mac…") { confirming = true }.disabled(access.busy || gateway.desktopBase == nil)
+                    Button("Use this Mac…") {
+                        identity = gateway.connectionIdentity
+                        confirming = true
+                    }.disabled(access.busy || gateway.desktopBase == nil)
                 }
             }.buttonStyle(.dockCompact)
             if !access.message.isEmpty { Text(access.message) }
@@ -41,7 +50,8 @@ private struct RemoteActions: View {
                 if let approval = access.pending {
                     Text(approval.title).dockFont(.body, weight: .semibold)
                     ScrollView {
-                        Text(verbatim: approval.details).monospaced().textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(verbatim: approval.details).monospaced().textSelection(.enabled).frame(
+                            maxWidth: .infinity, alignment: .leading)
                     }.frame(maxHeight: 180)
                     HStack {
                         Button("Deny") { access.decide(false, id: approval.id) }
@@ -54,16 +64,20 @@ private struct RemoteActions: View {
             .dockSheet(isPresented: $showingScreen) {
                 AgentScreen(gateway: gateway, profile: profile, identity: identity, presented: $showingScreen)
             }
-            .confirmationDialog("Allow \(profile) on \(machine) to request commands on this Mac?", isPresented: $confirming,
-                titleVisibility: .visible) {
+            .confirmationDialog(
+                "Allow \(profile) on \(machine) to request commands on this Mac?", isPresented: $confirming,
+                titleVisibility: .visible
+            ) {
                 Button("Ask for each command") {
-                    enabling = Task {
-                        guard !Task.isCancelled else { return }
+                    enabling = Task { [identity] in
+                        guard gateway.isCurrentConnection(identity), !Task.isCancelled else { return }
                         await access.enable(ComputerScope(profile: profile, session: session), gateway: gateway)
                     }
                 }
             } message: {
-                Text("Shares this Mac’s hostname, user name, paths and system details with this gateway. Approved commands run as you, outside a sandbox, and send output back. Access ends when you leave this chat or disconnect.")
+                Text(
+                    "Shares this Mac’s hostname, user name, paths and system details with this gateway. Approved commands run as you, outside a sandbox, and send output back. Access ends when you leave this chat or disconnect."
+                )
             }
             .onDisappear {
                 enabling?.cancel()

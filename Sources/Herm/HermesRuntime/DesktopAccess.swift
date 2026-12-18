@@ -5,7 +5,8 @@ enum DisplayLink {
     static func url(_ base: URL, ticket: String) throws -> URL {
         guard var parts = URLComponents(url: base, resolvingAgainstBaseURL: false),
             let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
-            !ticket.isEmpty, parts.scheme == "https" || (parts.scheme == "http" && ["127.0.0.1", "[::1]"].contains(host))
+            !ticket.isEmpty,
+            parts.scheme == "https" || (parts.scheme == "http" && ["127.0.0.1", "[::1]"].contains(host))
         else { throw URLError(.unsupportedURL) }
         parts.scheme = parts.scheme == "https" ? "wss" : "ws"
         parts.fragment = nil

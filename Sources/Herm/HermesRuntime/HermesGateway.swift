@@ -72,7 +72,8 @@ final class HermesGateway: NSObject {
     let computerAccess = ComputerAccess()
     var desktopBase: URL? {
         guard !isLocal, hasEstablishedSocket, let baseURL,
-            (try? DisplayLink.url(baseURL, ticket: "check")) != nil else { return nil }
+            (try? DisplayLink.url(baseURL, ticket: "check")) != nil
+        else { return nil }
         return baseURL
     }
     private var sshRelay: HermesGatewayRegistry.Relay?
@@ -1324,10 +1325,7 @@ final class HermesGateway: NSObject {
                 computerAccess.receive(method, id: requestID, params: object["params"] as? [String: Any] ?? [:]) {
                     [weak self] result in
                     guard let self, self.isCurrentConnection(identity) else { return }
-                    var frame: [String: Any] = ["jsonrpc": "2.0", "id": requestID]
-                    if let result { frame["result"] = result }
-                    else { frame["error"] = ["code": 4403, "message": "Local device access refused or expired"] }
-                    self.sendFrame(frame)
+                    self.sendFrame(ComputerAccess.response(id: requestID, result: result))
                 }
             } else if let event = Self.event(forServerRequest: object) {
                 DebugLog.write("receive: server request \(method)")
@@ -1345,7 +1343,9 @@ final class HermesGateway: NSObject {
             var params = object["params"] as? [String: Any],
             var type = params["type"] as? String
         else { return }
-        if type == "request.cancel", let payload = params["payload"] as? [String: Any], let id = payload["id"] as? String {
+        if type == "request.cancel", let payload = params["payload"] as? [String: Any],
+            let id = payload["id"] as? String
+        {
             computerAccess.cancel(id)
         }
         if type == "display.lease" || type == "display.status", let payload = params["payload"] as? [String: Any] {

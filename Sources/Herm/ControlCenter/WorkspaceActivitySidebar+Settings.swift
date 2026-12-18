@@ -482,7 +482,7 @@ extension WorkspaceActivitySidebar {
                         Text("JOURNEY  ·  \(control.journeyNodes.count) NODES")
                             .dockFont(.metadata, weight: .semibold)
                             .foregroundStyle(Color.dockMetadataText)
-                        JourneyBrowser(control: control)
+                        JourneyBrowser(nodes: control.journeyNodes).id(control.clientBindingGeneration)
                     }
                 }
             }

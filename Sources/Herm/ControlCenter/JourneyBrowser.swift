@@ -1,25 +1,25 @@
 import SwiftUI
 
 struct JourneyBrowser: View {
-    @ObservedObject var control: ControlCenterModel
+    let nodes: [HermesJourneyNode]
     @State private var presented = false
 
     var body: some View {
         Button("Explore learning history") { presented = true }.buttonStyle(.dockCompact)
             .dockSheet(isPresented: $presented) {
-                JourneyTimeline(control: control, presented: $presented)
+                JourneyTimeline(nodes: nodes, presented: $presented)
             }
     }
 }
 
 private struct JourneyTimeline: View {
-    @ObservedObject var control: ControlCenterModel
+    let nodes: [HermesJourneyNode]
     @Binding var presented: Bool
     @State private var search = ""
     @State private var selection: String?
     @State private var fraction = 1.0
     private var timeline: [HermesJourneyNode] {
-        control.journeyNodes.sorted { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }
+        nodes.sorted { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }
     }
     var body: some View {
         let nodes = timeline
@@ -55,21 +55,24 @@ private struct JourneyTimeline: View {
                                         }
                                         Spacer()
                                         if let uses = node.useCount {
-                                            Text("\(uses)×").dockFont(.metadata).accessibilityLabel("Used \(uses) times")
+                                            Text("\(uses)×").dockFont(.metadata).accessibilityLabel(
+                                                "Used \(uses) times")
                                         }
                                     }.frame(height: 48).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
-                                .background(node.id == selection ? Color.dockAccentMuted : Color.clear)
-                                .accessibilityAddTraits(node.id == selection ? .isSelected : [])
-                                .id(node.id)
+                                    .background(node.id == selection ? Color.dockAccentMuted : Color.clear)
+                                    .accessibilityAddTraits(node.id == selection ? .isSelected : [])
+                                    .id(node.id)
                             }
                         }.background(alignment: .leading) {
                             if let selected, let i = visible.firstIndex(of: selected) {
                                 Path { path in
                                     for (j, node) in visible.enumerated() where selected.neighbors.contains(node.id) {
                                         path.move(to: CGPoint(x: 32, y: i * 48 + 24))
-                                        path.addCurve(to: CGPoint(x: 32, y: j * 48 + 24),
-                                            control1: CGPoint(x: 0, y: i * 48 + 24), control2: CGPoint(x: 0, y: j * 48 + 24))
+                                        path.addCurve(
+                                            to: CGPoint(x: 32, y: j * 48 + 24),
+                                            control1: CGPoint(x: 0, y: i * 48 + 24),
+                                            control2: CGPoint(x: 0, y: j * 48 + 24))
                                     }
                                 }.stroke(Color.dockAccent).offset(x: -28).allowsHitTesting(false)
                             }
@@ -79,7 +82,9 @@ private struct JourneyTimeline: View {
                     VStack(alignment: .leading, spacing: 10) {
                         if let selected {
                             Text(selected.label).lineLimit(3).textSelection(.enabled)
-                            if let date = selected.date { Text(date.formatted()).foregroundStyle(Color.dockMetadataText) }
+                            if let date = selected.date {
+                                Text(date.formatted()).foregroundStyle(Color.dockMetadataText)
+                            }
                             let related = visible.filter { selected.neighbors.contains($0.id) }
                             Text("Visible connections (\(related.count))").dockFont(.body, weight: .semibold)
                             ScrollView {
@@ -104,6 +109,5 @@ private struct JourneyTimeline: View {
         }.dockFont(.body).dockPadding(16).frame(width: 760, height: 520)
             .foregroundStyle(Color.dockPrimaryText)
             .tint(Color.dockAccent).background(Color.dockCanvas)
-            .onChange(of: control.clientBindingGeneration) { _, _ in presented = false }
     }
 }
