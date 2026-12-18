@@ -297,6 +297,11 @@ extension ControlCenterModel {
     }
 
     func refresh(forceCapabilities: Bool = false, includeFocusedDetails: Bool = true) {
+        if automationOnly {
+            Task { await refreshRoutineInventory(profileID: routineProfileID, fresh: true) }
+            refreshCronRuns()
+            return
+        }
         guard !isRefreshing else { return }
         sidebarCapabilityTask?.cancel()
         refreshGeneration &+= 1

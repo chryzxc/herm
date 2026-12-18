@@ -18,6 +18,8 @@ final class ControlCenterModel: ObservableObject {
     @Published var requestedAutomationOwner: CronOwner?
     @Published var automationNavigationError: String?
     @Published var requestedAutomationJobID: String?
+    // Secondary automation contexts never follow a different launch profile on refresh.
+    var automationOnly = false
     @Published var routineProfileID: String?
     @Published var routineActions = Set<String>()
     @Published var routineRunRequestIDs = Set<String>()

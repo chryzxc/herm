@@ -114,29 +114,24 @@ struct AutomationWorkspaceRowPresentation: Equatable {
     }
 }
 
-struct AutomationWorkspaceView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+struct AutomationSelectionView: View {
     @Environment(\.dockHostVisible) private var hostVisible
     @ObservedObject var control: ControlCenterModel
-    var bots: [BotSummary] = []
-    var avatarImages: [String: Data] = [:]
-    var gatewayPicker: GatewayPagePicker? = nil
-    var gatewayName: String? = nil
-
-    @State private var selectedJobID: String?
+    let selectedJobID: String?
+    let ownerName: String
+    let back: (() -> Void)?
+    let integrate: (IntegrationDestination) -> Void
     @State private var selectedRunID: String?
     @State private var isRunPanelOpen = false
-    @State private var showingOverview = true
+
     @State private var tab: AutomationWorkspaceTab = .history
-    @State private var searchText = ""
-    @State private var isShowingCreationSheet = false
+
     @State private var editingJob: CronSummary?
     @State private var pauseRequest: CronSummary?
     @State private var removeRequest: CronSummary?
     @State private var runRequest: CronSummary?
     @State private var isShowingRemoveConfirmation = false
     @State private var isShowingRunConfirmation = false
-    @State private var pendingCreatedJobID: String?
     @State private var announcementTracker = AutomationStatusAnnouncementTracker()
 
     private var selectedJob: CronSummary? {
@@ -157,15 +152,6 @@ struct AutomationWorkspaceView: View {
         return "\(control.clientBindingGeneration)/\(control.routineProfileID ?? "")/\(selectedJobID ?? "")/\(active)"
     }
 
-    private var filteredJobs: [CronSummary] {
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return control.cronJobs }
-        return control.cronJobs.filter {
-            $0.name.localizedCaseInsensitiveContains(query)
-                || $0.id.localizedCaseInsensitiveContains(query)
-        }
-    }
-
     /// Per-job history when loaded; otherwise whatever the capped global feed holds.
     private func runs(for job: CronSummary) -> [CronRunSummary] {
         control.cronRunsByJob[job.id] ?? control.cronRuns.filter { $0.jobID == job.id }
@@ -174,60 +160,35 @@ struct AutomationWorkspaceView: View {
     private func presentation(for job: CronSummary) -> AutomationWorkspaceRowPresentation {
         control.routinePresentation(control.routineReference(for: job))
     }
-
-    private var overdueCount: Int {
-        let now = Date()
-        return control.cronJobs.count { AutomationWorkspaceRowPresentation.isOverdue($0, now: now) }
-    }
-
-    private var isRefreshing: Bool {
-        control.isRefreshing || control.refreshState(for: "cron.history")?.isRefreshing == true
-    }
-
     var body: some View {
-        // Wide: the Kanban-style resizable inspector beside the page. Narrow (the
-        // minimized panel): the run detail replaces the page, and below 760pt the
-        // schedule list collapses into a menu.
-        VStack(spacing: 0) {
-            workspaceHeader
-            GeometryReader { geo in
-                let wide = AutomationWorkspaceLayout.usesPersistentInspector(width: geo.size.width)
-                Group {
-                    if wide {
-                        HSplitView {
-                            page.frame(minWidth: 640)
-                            if isRunPanelOpen, let job = selectedJob {
-                                runPanel(for: job)
-                                    .frame(
-                                        minWidth: 320, idealWidth: 380, maxWidth: 480,
-                                        maxHeight: .infinity,
-                                        alignment: .topLeading
-                                    )
-                                    .background(Color.dockCanvas)
-                                    .overlay(alignment: .leading) {
-                                        Color.dockBorder.frame(width: DockLayout.paneDivider)
-                                    }
-                                    .transition(DockMotion.reveal(from: .trailing, reduceMotion: reduceMotion))
-                            }
+        GeometryReader { geo in
+            let wide = AutomationWorkspaceLayout.usesPersistentInspector(width: geo.size.width)
+            if let job = selectedJob {
+                VStack(spacing: 0) {
+                    if !isRunPanelOpen || wide {
+                        if let back {
+                            Button(action: back) { DockIconLabel("All automations", icon: .caretLeft) }.buttonStyle(
+                                .dockLink
+                            ).frame(maxWidth: .infinity, alignment: .leading).dockPadding(.horizontal, 16)
                         }
-                    } else if isRunPanelOpen, let job = selectedJob {
-                        runPanel(for: job).background(Color.dockCanvas)
+                        jobHeader(job)
+                        if geo.size.height > 530 { statStrip(job).dockPadding(.horizontal, 24) }
+                    }
+                    if wide && isRunPanelOpen {
+                        HSplitView {
+                            jobPanel(job).frame(minWidth: 420)
+                            runPanel(for: job).frame(minWidth: 360, idealWidth: 620)
+                        }
+                    } else if isRunPanelOpen {
+                        runPanel(for: job)
                     } else {
-                        page
+                        jobPanel(job)
                     }
                 }
                 .onChange(of: wide) { _, _ in isRunPanelOpen = false }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .dockSheet(isPresented: $isShowingCreationSheet) {
-            AutomationCreationSheet(control: control, bots: bots, avatarImages: avatarImages) { id in
-                pendingCreatedJobID = id
-                selectedJobID = id
-                showingOverview = false
-                refreshWorkspace()
-            }
-        }
+        .onAppear { if let selectedJobID { control.refreshCronRuns(jobID: selectedJobID) } }
         .dockSheet(item: $editingJob) { job in
             CronEditEditor(job: job, control: control)
         }
@@ -270,10 +231,6 @@ struct AutomationWorkspaceView: View {
                 "This starts a new execution of \(runRequest?.name ?? "the routine") in profile \(runRequest.flatMap { control.profileForRoutine($0) } ?? "Launch profile"). It does not retry delivery or change the schedule."
             )
         }
-        .onAppear {
-            applyRequestedRoutineSelection()
-            reconcileSelection()
-        }
         .onChange(of: announcementState, initial: true) { _, state in
             if let announcement = announcementTracker.update(id: state.id, name: state.name, status: state.status) {
                 NSAccessibility.post(
@@ -295,29 +252,9 @@ struct AutomationWorkspaceView: View {
                 do { try await Task.sleep(for: .seconds(active ? 3 : 15)) } catch { return }
             }
         }
-        .onChange(of: control.cronJobs) { _, _ in applyRequestedRoutineSelection() }
-        .onChange(of: control.requestedAutomationDidNavigate) { _, _ in
-            applyRequestedRoutineSelection()
-        }
-        .onChange(of: control.requestedAutomationJobID, initial: true) { _, id in
-            applyRequestedRoutineSelection()
-        }
-        .onChange(of: selectedJobID) { _, id in
-            selectedRunID = nil
-            if let id { control.refreshCronRuns(jobID: id) }
-        }
         .onChange(of: control.cronRuns) { _, _ in
             // A global history refresh (periodic, or after Run now) means new runs may exist.
             if let selectedJobID { control.refreshCronRuns(jobID: selectedJobID) }
-        }
-        .onChange(of: control.cronJobs) { _, _ in
-            reconcileSelection()
-            if let pendingCreatedJobID,
-                let created = control.cronJobs.first(where: { $0.id == pendingCreatedJobID })
-            {
-                selectedJobID = created.id
-                self.pendingCreatedJobID = nil
-            }
         }
     }
 
@@ -363,287 +300,8 @@ struct AutomationWorkspaceView: View {
         }
     }
 
-    private var page: some View {
-        VStack(spacing: 0) {
-            if control.cronJobs.isEmpty,
-                control.refreshState(for: "cron.jobs")?.isRefreshing == true
-            {
-                DockLoadingState(
-                    title: "Loading schedules…", detail: "Reading recurring jobs from Hermes.")
-            } else if control.cronJobs.isEmpty,
-                let error = control.refreshState(for: "cron.jobs")?.error
-            {
-                VStack(alignment: .leading, spacing: 12) {
-                    placeholder("Automations unavailable", detail: error)
-                    Button("Retry") { refreshWorkspace() }.buttonStyle(.dockSecondary).dockPadding(
-                        .horizontal, 22)
-                }
-            } else if control.cronJobs.isEmpty, !control.cronControlAvailable {
-                placeholder(
-                    "Automations unavailable",
-                    detail:
-                        "Connect to Hermes and refresh to load schedules and their available controls."
-                )
-            } else if control.cronJobs.isEmpty {
-                emptyWorkspace
-            } else {
-                GeometryReader { geo in
-                    if geo.size.width >= 860, let selectedJob {
-                        HStack(spacing: 0) {
-                            jobList(showsSelection: true)
-                                .frame(width: 300)
-                                .background(Color.dockSurface2)
-                            Color.dockBorder.frame(width: DockLayout.paneDivider)
-                            jobPanel(selectedJob, showsBack: false)
-                        }
-                    } else if showingOverview {
-                        jobList(showsSelection: false)
-                    } else if let selectedJob {
-                        jobPanel(selectedJob, showsBack: true)
-                    } else {
-                        jobList(showsSelection: false)
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color.dockCanvas)
-    }
-
-    // MARK: Header
-
-    private var workspaceHeader: some View {
-        let overdueCount = overdueCount
-        return DockPageHeader(
-            title: "Automation",
-            subtitle: control.refreshState(for: "cron.jobs")?.error.map {
-                "Schedules are not current · " + $0
-            }
-                ?? (overdueCount > 0
-                    ? "\(overdueCount) overdue · The Hermes scheduler may not be running"
-                    : gatewayPicker == nil && gatewayName != nil
-                        ? "Schedules on \(gatewayName ?? "")" : "Recurring work Hermes runs on your behalf"),
-            onRefresh: refreshWorkspace,
-            isRefreshing: isRefreshing,
-            windowBottomPadding: 0
-        ) {
-            gatewayPicker
-            Button {
-                isShowingCreationSheet = true
-            } label: {
-                DockIconLabel("New automation", icon: .plus)
-            }
-            .buttonStyle(.dockPrimary)
-            .disabled(!control.cronControlAvailable)
-            .help(
-                control.cronControlAvailable
-                    ? "Create a new schedule"
-                    : "Automation control is unavailable through this Hermes gateway.")
-        }
-    }
-
-    // MARK: Job list
-
-    /// Groups put what needs a decision first; paused work stays out of the way.
-    private func jobGroups(_ jobs: [CronSummary]) -> [(title: String, tint: Color, jobs: [CronSummary])] {
-        let now = Date()
-        var overdue: [CronSummary] = []
-        var active: [CronSummary] = []
-        var paused: [CronSummary] = []
-        for job in jobs {
-            if !job.enabled {
-                paused.append(job)
-            } else if AutomationWorkspaceRowPresentation.isOverdue(job, now: now) {
-                overdue.append(job)
-            } else {
-                active.append(job)
-            }
-        }
-        return [
-            ("Overdue", Color.dockWarning, overdue),
-            ("Active", Color.dockSuccess, active),
-            ("Paused", Color.dockMetadataText, paused),
-        ].filter { !$0.2.isEmpty }
-    }
-
-    private func jobList(showsSelection: Bool) -> some View {
-        let jobs = filteredJobs
-        return VStack(alignment: .leading, spacing: 0) {
-            DockSearchField(placeholder: "Filter by name or job ID", text: $searchText)
-                .dockPadding(.horizontal, DockSpacing.inspectorInset)
-                .dockPadding(.vertical, DockSpacing.group)
-            HStack {
-                Text("Schedules")
-                    .dockFont(.body, weight: .semibold)
-                    .foregroundStyle(Color.dockPrimaryText)
-                Spacer()
-                Text("\(jobs.count)")
-                    .dockFont(.metadata)
-                    .foregroundStyle(Color.dockMetadataText)
-                    .monospacedDigit()
-            }
-            .dockPadding(.horizontal, 16)
-            .dockPadding(.bottom, 10)
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    if jobs.isEmpty {
-                        placeholder("No matching automations", detail: "Try a different name or job ID.")
-                    }
-                    ForEach(jobGroups(jobs), id: \.title) { group in
-                        groupHeader(group.title, tint: group.tint, count: group.jobs.count)
-                        ForEach(group.jobs) { job in
-                            jobRow(job, selected: showsSelection && job.id == selectedJobID)
-                        }
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    /// Inset, stroke-free selection so the list stays quiet in every skin; Glass keeps its native edge.
-    @ViewBuilder
-    private func selectionBackground(_ selected: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
-        if selected {
-            if DockThemeStyle.current.material == .glass {
-                Color.clear.dockLiquidGlass(shape, interactive: true)
-                    .overlay(shape.stroke(Color.dockGlassSelectionEdge, lineWidth: 1))
-                    .padding(.horizontal, 6)
-            } else {
-                shape.fill(Color.dockAccentMuted).padding(.horizontal, 6)
-            }
-        }
-    }
-
-    private func jobTitle(_ job: CronSummary) -> some View {
-        Text(job.name)
-            .dockFont(.body, weight: .semibold)
-            .foregroundStyle(job.enabled ? Color.dockPrimaryText : Color.dockSecondaryText)
-            .lineLimit(2)
-            .multilineTextAlignment(.leading)
-    }
-
-    private func scheduleText(_ job: CronSummary) -> some View {
-        HStack(spacing: 5) {
-            DockIcon(.clock, size: 11, color: DockCategoryTone.automation.color)
-            Text(CronScheduleFormatting.humanReadable(job.schedule))
-                .dockFont(.metadata)
-                .foregroundStyle(Color.dockSecondaryText)
-        }
-    }
-
-    @ViewBuilder
-    private func nextRunText(_ job: CronSummary, overdue: Bool) -> some View {
-        if job.enabled, let next = job.nextRun {
-            Text(overdue ? "Overdue" : HumanDateFormatting.relative(next).capitalizedFirst)
-                .dockFont(.body, weight: .medium)
-                .foregroundStyle(overdue ? Color.dockWarning : Color.dockPrimaryText)
-        } else {
-            Text("Paused").dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
-        }
-    }
-
-    private func outcomeText(_ result: AutomationWorkspaceRowPresentation.Result) -> some View {
-        HStack(spacing: 5) {
-            statusDot(result)
-            Text(result.title).foregroundStyle(statusColor(result))
-        }
-        .dockFont(.metadata)
-    }
-
-    private func groupHeader(_ title: String, tint: Color, count: Int) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(tint).frame(width: 6, height: 6)
-            Text(title).dockFont(.metadata, weight: .semibold)
-                .foregroundStyle(Color.dockSecondaryText)
-            Text("\(count)").dockFont(.metadata).monospacedDigit()
-                .foregroundStyle(Color.dockMetadataText)
-            Spacer(minLength: 0)
-        }
-        .dockPadding(.horizontal, 16)
-        .frame(height: 32)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    private enum Column {
-        static let schedule: CGFloat = 200
-        static let next: CGFloat = 130
-        static let last: CGFloat = 150
-    }
-
-    private var columnHeader: some View {
-        HStack(spacing: 12) {
-            Text("Automation").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Schedule").frame(width: Column.schedule, alignment: .leading)
-            Text("Next run").frame(width: Column.next, alignment: .leading)
-            Text("Last run").frame(width: Column.last, alignment: .leading)
-            Color.clear.frame(width: 12, height: 1)
-        }
-        .dockFont(.metadata, weight: .semibold)
-        .foregroundStyle(Color.dockMetadataText)
-        .dockPadding(.horizontal, 20)
-        .frame(height: 28)
-        .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
-        .accessibilityHidden(true)
-    }
-
-    private func jobRow(_ job: CronSummary, selected: Bool) -> some View {
-        let result = presentation(for: job)
-        let overdue = job.enabled && AutomationWorkspaceRowPresentation.isOverdue(job)
-        return Button {
-            selectedJobID = job.id
-            selectedRunID = nil
-            isRunPanelOpen = false
-            showingOverview = false
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    jobTitle(job)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    nextRunText(job, overdue: overdue)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                HStack(spacing: 8) {
-                    scheduleText(job)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    outcomeText(result.result)
-                        .lineLimit(1)
-                }
-            }
-            .dockPadding(.horizontal, 16)
-            .dockPadding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background { selectionBackground(selected) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.dockHover)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .contextMenu { menuActions(for: job) }
-    }
-
-    // MARK: Selected job
-
-    private func jobPanel(_ job: CronSummary, showsBack: Bool) -> some View {
+    private func jobPanel(_ job: CronSummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if showsBack {
-                Button {
-                    showingOverview = true
-                    isRunPanelOpen = false
-                } label: {
-                    DockIconLabel("All automations", icon: .caretLeft)
-                }
-                .buttonStyle(.dockLink)
-                .dockPadding(.horizontal, 20)
-                .dockPadding(.top, 16)
-            }
-            jobHeader(job)
-            statStrip(job)
-                .dockPadding(.horizontal, 24)
-                .dockPadding(.bottom, 12)
             HStack(spacing: 12) {
                 DockTabBar(
                     options: AutomationWorkspaceTab.allCases, selection: $tab, title: \.title)
@@ -690,6 +348,7 @@ struct AutomationWorkspaceView: View {
                                 ? Color.dockMetadataText
                                 : (overdue ? Color.dockWarning : Color.dockSuccess)
                         )
+                        Text(ownerName).dockFont(.body, weight: .medium).lineLimit(1)
                         Text(CronScheduleFormatting.humanReadable(job.schedule))
                             .dockFont(.body)
                             .foregroundStyle(Color.dockSecondaryText)
@@ -744,8 +403,8 @@ struct AutomationWorkspaceView: View {
             .accessibilityLabel("\(job.name): \(control.routineFeedback(reference) ?? "")")
         }
         .dockPadding(.horizontal, 24)
-        .dockPadding(.top, 24)
-        .dockPadding(.bottom, 16)
+        .dockPadding(.top, 12)
+        .dockPadding(.bottom, 4)
     }
 
     private func statStrip(_ job: CronSummary) -> some View {
@@ -833,6 +492,10 @@ struct AutomationWorkspaceView: View {
                         detail: "Runs appear here after the schedule fires or you run it manually.")
                 }
             } else {
+                AutomationRunTimeline(runs: jobRuns) { run in
+                    selectedRunID = run.id
+                    isRunPanelOpen = true
+                }
                 ForEach(jobRuns) { run in
                     runRow(run, selected: run.id == selected) {
                         selectedRunID = run.id
@@ -1068,7 +731,7 @@ struct AutomationWorkspaceView: View {
             }.disabled(control.routineActions.contains(reference.id))
         }
         Button("Integrations…") {
-            control.integrationDestination = IntegrationDestination(profileID: reference.profileID)
+            integrate(IntegrationDestination(profileID: reference.profileID))
         }
         if control.cronControlAvailable || control.capabilityAvailable("cron.runNow") {
             Button("Run now", icon: .play) {
@@ -1086,49 +749,6 @@ struct AutomationWorkspaceView: View {
                 isShowingRemoveConfirmation = true
             }
         }
-    }
-
-    private func applyRequestedRoutineSelection() {
-        guard control.requestedAutomationDidNavigate, let id = control.requestedAutomationJobID,
-            control.requestedAutomationMatchesInventory(),
-            control.cronJobs.contains(where: { $0.id == id })
-        else { return }
-        selectedJobID = id
-        showingOverview = false
-        isRunPanelOpen = false
-        control.requestedAutomationJobID = nil
-        control.requestedAutomationOwner = nil
-        control.requestedAutomationDidNavigate = false
-    }
-
-    private var emptyWorkspace: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("No automations")
-                .dockFont(.body, weight: .semibold)
-                .foregroundStyle(Color.dockPrimaryText)
-            Text("Create a schedule when Hermes should run work without you.")
-                .dockFont(.body)
-                .foregroundStyle(Color.dockMetadataText)
-            Button("New automation") { isShowingCreationSheet = true }
-                .buttonStyle(.dockCompact)
-                .foregroundStyle(Color.dockAccent)
-                .disabled(!control.cronControlAvailable)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .dockPadding(28)
-    }
-
-    private func reconcileSelection() {
-        if let selectedJobID, control.cronJobs.contains(where: { $0.id == selectedJobID }) {
-            return
-        }
-        selectedJobID = control.cronJobs.first?.id
-    }
-
-    private func refreshWorkspace() {
-        control.refresh()
-        control.refreshCronRuns()
-        if let selectedJobID { control.refreshCronRuns(jobID: selectedJobID) }
     }
 
     private func statusColor(_ result: AutomationWorkspaceRowPresentation.Result) -> Color {
@@ -1351,11 +971,12 @@ extension String {
     fileprivate var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
 
-private struct AutomationCreationSheet: View {
+struct AutomationCreationSheet: View {
     @ObservedObject var control: ControlCenterModel
     let bots: [BotSummary]
     let avatarImages: [String: Data]
-    let onSuccess: (String) -> Void
+    var preferredOwner: String? = nil
+    let onSuccess: (String, String?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var schedule = CronSchedulePreset.daily.expression ?? ""
@@ -1423,12 +1044,15 @@ private struct AutomationCreationSheet: View {
         ) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if bots.count > 1 {
+                    if !bots.isEmpty {
                         labeledField("Bot", hint: "The profile that owns and runs this automation") {
                             menuFrame {
                                 DockMenuPicker(
-                                    title: bots.first { $0.id == botID }?.name ?? "Choose…", selection: $botID
+                                    title: bots.first { $0.id == botID }?.name ?? "Main agent", selection: $botID
                                 ) {
+                                    if !bots.contains(where: \.isDefault) {
+                                        DockMenuOption("Main agent", value: "default")
+                                    }
                                     ForEach(bots) { DockMenuOption(bot: $0) }
                                 }
                             }
@@ -1534,16 +1158,29 @@ private struct AutomationCreationSheet: View {
             creationBindingGeneration = control.clientBindingGeneration
             creationProfileID = control.routineProfileID
             if botID.isEmpty {
-                initialBotID = bots.first { $0.id == creationProfileID }?.id ?? bots.first(where: \.isDefault)?.id ?? ""
-                botID = initialBotID
+                initialBotID = creationProfileID ?? bots.first(where: \.isDefault)?.id ?? "default"
+                botID = preferredOwner ?? initialBotID
             }
         }
         .task(id: botID) {
             let profile = botID == initialBotID || botID.isEmpty ? control.routineProfileID : botID
-            blueprints = await control.cronBlueprints(profileID: profile)
-            if blueprint == nil { blueprintKey = "" }
-            deliveryTargets = await control.cronDeliveryTargets(profileID: profile)
-            if modelProviders.isEmpty { modelProviders = await control.cronModelProviders(profileID: profile) }
+            guard !botID.isEmpty else { return }
+            // Destinations, models and blueprint slots belong to the chosen owner.
+            configuration = CronConfigurationDraft()
+            blueprintKey = ""
+            slotValues = [:]
+            blueprints = []
+            deliveryTargets = []
+            modelProviders = []
+            let templates = await control.cronBlueprints(profileID: profile)
+            guard !Task.isCancelled else { return }
+            blueprints = templates
+            let targets = await control.cronDeliveryTargets(profileID: profile)
+            guard !Task.isCancelled else { return }
+            deliveryTargets = targets
+            let providers = await control.cronModelProviders(profileID: profile)
+            guard !Task.isCancelled else { return }
+            modelProviders = providers
         }
     }
 
@@ -1674,10 +1311,10 @@ private struct AutomationCreationSheet: View {
                 isSubmitting = false
                 if succeeded {
                     if creationBindingGeneration == control.clientBindingGeneration,
-                        creationProfileID == control.routineProfileID, botID == initialBotID,
+                        creationProfileID == control.routineProfileID,
                         let createdID = control.lastCreatedCronJobID
                     {
-                        onSuccess(createdID)
+                        onSuccess(createdID, targetProfile ?? creationProfileID)
                     }
                     dismiss()
                 } else {
