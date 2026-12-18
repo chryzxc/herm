@@ -172,12 +172,12 @@ struct AutomationSelectionView: View {
                             ).frame(maxWidth: .infinity, alignment: .leading).dockPadding(.horizontal, 16)
                         }
                         jobHeader(job)
-                        if geo.size.height > 530 { statStrip(job).dockPadding(.horizontal, 24) }
+                        if geo.size.height > 620 { statStrip(job).dockPadding(.horizontal, 24) }
                     }
                     if wide && isRunPanelOpen {
                         HSplitView {
-                            jobPanel(job).frame(minWidth: 420)
-                            runPanel(for: job).frame(minWidth: 360, idealWidth: 620)
+                            jobPanel(job).frame(minWidth: 400, idealWidth: max(400, geo.size.width * 0.40))
+                            runPanel(for: job).frame(minWidth: 420, idealWidth: geo.size.width * 0.60)
                         }
                     } else if isRunPanelOpen {
                         runPanel(for: job)
@@ -185,7 +185,7 @@ struct AutomationSelectionView: View {
                         jobPanel(job)
                     }
                 }
-                .onChange(of: wide) { _, _ in isRunPanelOpen = false }
+                .onChange(of: wide, initial: true) { _, expanded in isRunPanelOpen = expanded }
             }
         }
         .onAppear { if let selectedJobID { control.refreshCronRuns(jobID: selectedJobID) } }
@@ -306,18 +306,19 @@ struct AutomationSelectionView: View {
                 DockTabBar(
                     options: AutomationWorkspaceTab.allCases, selection: $tab, title: \.title)
                 Spacer(minLength: 0)
-                Button {
-                    isRunPanelOpen.toggle()
-                } label: {
-                    DockIconLabel(
-                        isRunPanelOpen ? "Hide output" : "Run output", icon: .sidebarSimple)
+                if !isRunPanelOpen {
+                    Button {
+                        isRunPanelOpen = true
+                    } label: {
+                        DockIconLabel("Run output", icon: .sidebarSimple)
+                    }
+                    .buttonStyle(.dockCompact)
+                    .accessibilityLabel("Show run output")
                 }
-                .buttonStyle(.dockCompact)
-                .accessibilityLabel(isRunPanelOpen ? "Hide run output" : "Show run output")
-                .accessibilityValue(isRunPanelOpen ? "Expanded" : "Collapsed")
+
             }
             .dockPadding(.horizontal, 24)
-            .dockPadding(.vertical, 12)
+            .dockPadding(.vertical, 7)
             .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
             ScrollView {
                 if tab == .history {
@@ -387,24 +388,26 @@ struct AutomationSelectionView: View {
                 }
                 .controlSize(.small)
             }
-            Text(
-                control.routineFeedback(reference)
-                    ?? (control.routineActions.contains(reference.id)
-                        ? "Waiting for Hermes to confirm the operation…" : " ")
-            )
-            .dockFont(.body)
-            .foregroundStyle(
-                control.routineActionErrors[reference.id] != nil
-                    ? Color.dockWarning : Color.dockMetadataText
-            )
-            .lineLimit(1)
-            .frame(height: 18, alignment: .topLeading)
-            .help(control.routineFeedback(reference) ?? "")
-            .accessibilityLabel("\(job.name): \(control.routineFeedback(reference) ?? "")")
+            if control.routineFeedback(reference) != nil || control.routineActions.contains(reference.id) {
+                Text(
+                    control.routineFeedback(reference)
+                        ?? (control.routineActions.contains(reference.id)
+                            ? "Waiting for Hermes to confirm the operation…" : " ")
+                )
+                .dockFont(.body)
+                .foregroundStyle(
+                    control.routineActionErrors[reference.id] != nil
+                        ? Color.dockWarning : Color.dockMetadataText
+                )
+                .lineLimit(1)
+                .frame(height: 18, alignment: .topLeading)
+                .help(control.routineFeedback(reference) ?? "")
+                .accessibilityLabel("\(job.name): \(control.routineFeedback(reference) ?? "")")
+            }
         }
-        .dockPadding(.horizontal, 24)
-        .dockPadding(.top, 12)
-        .dockPadding(.bottom, 4)
+        .dockPadding(.horizontal, 20)
+        .dockPadding(.vertical, 9)
+        .dockPaneTint(Color.dockSurface2)
     }
 
     private func statStrip(_ job: CronSummary) -> some View {
@@ -472,8 +475,8 @@ struct AutomationSelectionView: View {
             }
             .foregroundStyle(Color.dockMetadataText)
             .dockPadding(.horizontal, 24)
-            .dockPadding(.top, 18)
-            .dockPadding(.bottom, 10)
+            .dockPadding(.top, 8)
+            .dockPadding(.bottom, 2)
             if jobRuns.isEmpty {
                 if state?.isRefreshing == true {
                     HStack(spacing: 8) {

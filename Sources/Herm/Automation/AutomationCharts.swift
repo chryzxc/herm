@@ -16,11 +16,11 @@ struct AutomationColumns: View {
     @Binding var sortByName: Bool
     var body: some View {
         HStack(spacing: 12) {
-            Button(sortByName ? "Automation ↑" : "Automation") { sortByName = true }.buttonStyle(.dockLink).frame(
+            Button(sortByName ? "Automation ↑" : "Automation") { sortByName = true }.buttonStyle(.dockHover).frame(
                 maxWidth: .infinity, alignment: .leading)
             Text("Owner").frame(width: 130, alignment: .leading)
             if width >= 1060 { Text("Schedule").frame(width: 160, alignment: .leading) }
-            Button(sortByName ? "Next run" : "Next run ↑") { sortByName = false }.buttonStyle(.dockLink).frame(
+            Button(sortByName ? "Next run" : "Next run ↑") { sortByName = false }.buttonStyle(.dockHover).frame(
                 width: 110, alignment: .leading)
             Text("Last result").frame(width: 118, alignment: .leading)
             Text("Recent runs →").frame(width: 134, alignment: .leading)

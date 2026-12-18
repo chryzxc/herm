@@ -263,7 +263,7 @@ private struct AutomationBoard: View {
                         filters(scoped)
                         Spacer()
                     }
-                    ownerPicker(all).frame(width: width >= 860 ? 180 : 145).layoutPriority(1)
+                    ownerPicker(all, width: width).layoutPriority(1)
                     DockSearchField(placeholder: "Name, owner or job ID", text: $query).frame(maxWidth: 280)
                 }
                 if width < 1000 { filters(scoped) }
@@ -331,14 +331,26 @@ private struct AutomationBoard: View {
                 return "\(state.rawValue) \(count)"
             })
     }
-    private func ownerPicker(_ rows: [ScheduleItem]) -> some View {
-        Picker("Owner", selection: $scope) {
-            Text("Everyone (\(rows.count))").tag(ScheduleScope.everyone)
-            Text("All bots (\(rows.count { $0.id.profile != "default" }))").tag(ScheduleScope.bots)
-            Divider()
-            ForEach(profiles, id: \.self) { id in
-                Text("\(name(id)) (\(rows.count { $0.id.profile == id }))").tag(ScheduleScope.profile(id))
+    private func ownerPicker(_ rows: [ScheduleItem], width: CGFloat) -> some View {
+        let counts = Dictionary(grouping: rows, by: { $0.id.profile }).mapValues(\.count)
+        let choices: [(value: ScheduleScope, title: String)] =
+            [
+                (.everyone, "Everyone (\(rows.count))"),
+                (.bots, "All bots (\(rows.count - (counts["default"] ?? 0)))"),
+            ]
+            + profiles.map { id in
+                (ScheduleScope.profile(id), "\(name(id)) (\(counts[id] ?? 0))")
             }
-        }.labelsHidden().help("Filter by automation owner")
+        let title = choices.first { $0.value == scope }?.title ?? "Everyone"
+        return DockMenuPicker(title: title, selection: $scope, maxTitleWidth: width >= 860 ? 136 : 98, quietChip: true)
+        {
+            ForEach(choices.indices, id: \.self) { index in
+                DockMenuOption(choices[index].title, value: choices[index].value)
+            }
+        }
+        .accessibilityLabel("Filter by automation owner")
+        .accessibilityValue(title)
+        .help("Filter by automation owner")
+
     }
 }
