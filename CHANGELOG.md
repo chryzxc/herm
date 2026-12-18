@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/chryzxc/herm/compare/v0.8.0...v0.8.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* open design drafts and local html previews in the chat inspector ([ce77855](https://github.com/chryzxc/herm/commit/ce77855bfb438f3d8f5d5d2be92c4bbd9bb9060d))
+
 ## [0.8.0](https://github.com/chryzxc/herm/compare/v0.7.0...v0.8.0) (2026-12-17)
 
 
