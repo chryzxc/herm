@@ -49,6 +49,26 @@ private final class AutomationRunProbeClient: HermesRPCClientProtocol {
 
 @MainActor
 struct AutomationRunResponsivenessTests {
+    @Test func multiOwnerInventoryIsolatesDuplicateIDsAndScopeMismatch() async throws {
+        let client = AutomationRunProbeClient()
+        let root = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        root.cronJobs = [CronSummary(id: "job", name: "Primary", schedule: "daily", enabled: true, nextRun: nil)]
+        let inventory = AutomationInventory()
+        await inventory.load(["default", "research", "unavailable"], root: root)
+        let other = try #require(inventory.contexts["research"])
+        #expect(other.cronJobs.first?.id == root.cronJobs.first?.id)
+        #expect(other.cronJobs.first?.owner?.profileID == "research")
+        #expect(other.cronJobs.first?.name == "Review")
+        #expect(root.cronJobs.first?.name == "Primary")
+        #expect(root.routineProfileID == nil)
+        #expect(inventory.contexts["default"] == nil)
+        let missing = try #require(inventory.contexts["unavailable"])
+        #expect(missing.cronJobs.isEmpty)
+        #expect(missing.refreshState(for: "cron.jobs")?.error != nil)
+        await inventory.load(["default"], root: root)
+        #expect(inventory.contexts.isEmpty)
+    }
+
     @Test func staleHistoryDoesNotClaimRunningAndRecovers() async throws {
         let client = AutomationRunProbeClient()
         let model = ControlCenterModel(rpc: HermesControlRPC(client: client))

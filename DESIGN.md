@@ -3066,13 +3066,15 @@ is never rendered as a fabricated meter or percentage.
 
 Confirmed runs use the existing status slot for Starting, Running, and unavailable or uncertain feedback. Refresh inventory and history while the selected automation is visible without treating a pending request as a confirmed execution.
 
-The Automation destination opens with a full-height schedule list, then a selected schedule
-workspace and a resizable run inspector at wide widths. A distinct schedule rail keeps search
-beside the work it filters. Rows show the name, humanized cadence, labelled last outcome,
-and next run; two-line titles remain readable and rows are keyboard-accessible buttons. Search filters by
-name or job ID and shows an explicit no-matches state.
+The schedule table sits above a resizable selection workspace. Everyone includes the main
+agent and visible bot profiles on this gateway. Owner and state filters intersect with search
+by owner, name or job ID. Rows identify ownership even when job IDs collide. Recent strips
+show up to twenty loaded runs, oldest first; height and text supplement status color. The
+outcome bar and keyboard-operable run timeline share the same sample. At compact widths
+open the selected schedule in place with a back action. Failed profile reads do not hide
+other schedules. Creation starts with the selected owner and reveals the created schedule.
 
-The selected schedule header carries Active, Overdue, or Paused, cadence and
+The selected schedule header carries the owner, Active, Overdue, or Paused, cadence and
 the name, and one compact action row for Edit, Run now, and More. The labelled
 Run output control belongs beside History and Details, where it opens or hides
 the inspector; it never floats among schedule mutations. Operation

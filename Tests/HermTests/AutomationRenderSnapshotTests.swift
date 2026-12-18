@@ -37,7 +37,7 @@ struct AutomationRenderSnapshotTests {
                     "Dependency review", "Release notes",
                 ][index],
                 schedule: "every 1440m", enabled: index != 3,
-                nextRun: date.string(from: now.addingTimeInterval(3600)),
+                nextRun: date.string(from: now.addingTimeInterval(3600 + Double(index) * 600)),
                 prompt: "Review the repository and summarize changes requiring attention.")
         }
         control.cronRuns = (0..<12).map { index -> CronRunSummary in
