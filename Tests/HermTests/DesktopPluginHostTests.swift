@@ -104,11 +104,13 @@ struct DesktopPluginHostTests {
           ] })
         }
         function Memory() {
-          return jsx(Fixture, { text: useValue(host.state.focusedStoredSessionId) })
+          return jsx(Fixture, { text: useValue(host.state.focusedStoredSessionId) + (useValue(host.state.awaitingResponse) ? ":working" : "") })
         }
         export default {
           register(ctx) {
-            if (!getComputedStyle(document.documentElement).getPropertyValue('--ui-accent')) {
+            const style = getComputedStyle(document.documentElement)
+            if (!['--ui-accent', '--ui-diff-add-background', '--ui-diff-remove-foreground', '--ui-surface-background']
+                .every(key => style.getPropertyValue(key))) {
               throw new Error('Missing theme at registration')
             }
             ctx.register(\(asPane) ? { id: 'memory', area: PANES_AREA, render: Memory } : {
@@ -131,7 +133,12 @@ struct DesktopPluginHostTests {
 
         #expect(try await fixtureText(in: web, equals: asPane ? "first-chat" : "page", state: state))
         if asPane {
-            coordinator.updatePaneContext(context(storedID: "second-chat"))
+            var next = context(storedID: "second-chat")
+            next.awaitingResponse = true
+            coordinator.updatePaneContext(next)
+            #expect(try await fixtureText(in: web, equals: "second-chat:working", state: state))
+            next.connected = false
+            coordinator.updatePaneContext(next)
             #expect(try await fixtureText(in: web, equals: "second-chat", state: state))
         }
         #expect(state.phase == .ready)

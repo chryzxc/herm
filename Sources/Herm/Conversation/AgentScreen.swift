@@ -28,7 +28,7 @@ struct AgentScreen: View {
                     Button("Reconnect") { Task { await attach() } }
                 }
                 Button("Close") { presented = false }
-            }
+            }.buttonStyle(.dockCompact)
             if let stream, let base = gateway.desktopBase {
                 ScreenStream(url: stream, base: base, controlling: controlling) { active in
                     guard self.stream == stream else { return }
@@ -37,7 +37,8 @@ struct AgentScreen: View {
                     if !active { detach() }
                 }.id(stream)
             } else { Spacer() }
-        }.dockPadding(12).frame(width: 880, height: 570)
+        }.dockFont(.body).foregroundStyle(Color.dockPrimaryText).tint(Color.dockAccent)
+            .dockPadding(12).background(Color.dockCanvas).frame(width: 880, height: 570)
             .task { await attach() }
             .onReceive(gateway.screenEvents) { event in
                 guard !key.isEmpty, event["profile_key"] as? String == key else { return }
@@ -149,14 +150,16 @@ private struct ScreenStream: NSViewRepresentable {
         config.userContentController.addUserScript(WKUserScript(source: js ?? "", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         config.userContentController.add(context.coordinator, name: "screen")
         let web = WKWebView(frame: .zero, configuration: config)
+        web.underPageBackgroundColor = NSColor(Color.dockCanvas)
         web.navigationDelegate = context.coordinator
         web.loadHTMLString("""
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self' \(url.scheme ?? "wss")://\(url.host ?? ""):\(url.port ?? 443); img-src data: blob:; style-src 'unsafe-inline'">
-            <style>body,html{margin:0;height:100%;overflow:hidden;background:black}</style><body></body>
+            <style>body,html{margin:0;height:100%;overflow:hidden;background:transparent}</style><body></body>
             """, baseURL: base)
         return web
     }
     func updateNSView(_ view: WKWebView, context: Context) {
+        view.underPageBackgroundColor = NSColor(Color.dockCanvas)
         view.evaluateJavaScript("window.screenControl?.(\(controlling ? "true" : "false"))", completionHandler: nil)
     }
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {

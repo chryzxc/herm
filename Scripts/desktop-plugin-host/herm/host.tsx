@@ -31,6 +31,7 @@ type PaneContext = {
   profile: string
   cwd: string
   connected: boolean
+  awaitingResponse: boolean
 }
 
 declare global {
@@ -46,6 +47,7 @@ if (window.__hermPaneContext) {
   const profile = atom('default')
   const cwd = atom('')
   const gateway = atom('idle')
+  const awaitingResponse = atom(false)
   Object.assign(host.state, {
     activeSessionId: runtime,
     focusedSessionId: runtime,
@@ -53,7 +55,9 @@ if (window.__hermPaneContext) {
     focusedSessionProfile: profile,
     profile,
     cwd,
-    gateway
+    gateway,
+    awaitingResponse,
+    busy: awaitingResponse
   })
   window.__hermUpdatePaneContext = context => {
     stored.set(context.storedSessionID ?? null)
@@ -61,6 +65,8 @@ if (window.__hermPaneContext) {
     profile.set(context.profile)
     cwd.set(context.cwd)
     gateway.set(context.connected ? 'open' : 'idle')
+    // Turn listeners read the current workspace synchronously. Publish activity last.
+    awaitingResponse.set(context.connected && context.awaitingResponse)
   }
   window.__hermUpdatePaneContext(window.__hermPaneContext)
 }

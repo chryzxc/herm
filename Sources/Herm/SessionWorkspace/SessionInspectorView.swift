@@ -291,7 +291,7 @@ struct SessionInspector: View {
                         paneContext: DesktopPluginPaneContext(
                             storedSessionID: model.sessionStorageID, runtimeSessionID: model.sessionID,
                             profile: gatewayProfile ?? "default", cwd: model.sessionWorkspace?.cwd ?? "",
-                            connected: gatewayConnected)
+                            connected: gatewayConnected, awaitingResponse: model.isSending || model.status == .working)
                     )
                     .id(pluginWorkspace + ":plugin:" + plugin.id)
                 }
