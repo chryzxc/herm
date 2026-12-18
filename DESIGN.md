@@ -182,7 +182,6 @@ separator, or window colors, or ad hoc literals.
 | `dockSecondaryText`, `dockSectionText` | Supporting text and section labels |
 | `dockMetadataText` | Timestamps, counts, and IDs |
 | `dockBorderLight`, `dockBorder`, `dockBorderStrong` | Dividers, panel hairlines, and contours |
-| `dockDiscord` | Appearance-aware Discord identity tint for the source pill and logo |
 | `dockAccent`, `dockAccentMuted` | Interactive emphasis, the selected tab, and selected fills |
 | `dockInfo`, `dockMerged`, `dockReview` | Blue informational context, violet merged PR/closed issue outcomes, and teal reviewer/assignment context; appearance-aware across every skin |
 | `dockSuccess`, `dockWarning`, `dockDestructive` | Health and outcome of non-task state, such as quota, verification, and mutation results |
@@ -2537,9 +2536,10 @@ priority in smaller windows; dividers remain adjustable.
 The desktop conversation list keeps its 300pt minimum while resizing; the
 workspace takes the remaining width when both pane minimums cannot fit.
 Section headings stay on one line and truncate rather than wrapping vertically.
-All sidebar sections use native pinned section headers in the sidebar's single
-lazy stack. The current section header stays below the fixed search bar
-until the next section pushes it away. Headers are transparent in the list;
+Each sidebar section scrolls on its own: its header stays pinned at the top of
+its own lazy scroll view, so a long section never pushes the others off screen.
+Sections that fit an even share of the height keep their full height; longer
+sections split the remaining height. Search results keep one shared scroll. Headers are transparent in the list;
 at the scroll viewport edge they use the matching canvas or native window
 material to cover scrolling rows. Retain disclosure, actions, and section reordering.
 Keep headers clickable during scroll momentum. Pause hit testing on the rows
@@ -2621,8 +2621,16 @@ as folder reordering. The insertion line grows into place at the destination
 edge and displays immediately with Reduce Motion.
 Recents and Projects order their sessions by last update.
 Messaging origins reported by Hermes use the shared compact source pill beside
-the preview. Known services use their icon; other reported sources use a generic
-message icon. Local and unspecified sources do not show a pill. Tool and
+the preview. Known messaging services (Slack, Discord, Telegram, WhatsApp,
+Signal, BlueBubbles, Google Chat, Microsoft Teams, Mattermost, Matrix, LINE,
+ntfy, SimpleX, Home Assistant, QQ, WeChat) show only their 12pt brand mark
+inside the same neutral pill, so the preview keeps the row's width; the service name stays in the tooltip
+and accessible label. Other reported sources keep a labeled pill with a generic
+icon. Local and unspecified sources do not show a pill.
+Hovering a session row opens a card on its trailing edge, styled like the bot
+rail's profile tip: the owning bot's avatar (when known), the full title, a
+status, last-update and message-count line, gateway, bot, source and project
+pills, then the preview below a hairline. It shows only what Hermes reported. Tool and
 one-shot executions, delegated subagent runs, per-member group runs, and Kanban
 workers are excluded from chat navigation, including pins, projects, archives
 and search. Scheduled runs remain under Automations.

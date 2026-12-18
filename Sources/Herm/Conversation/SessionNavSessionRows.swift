@@ -751,7 +751,20 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityLabel(accessibilityLabel)
-        .help(tooltip)
+        .dockHoverTip(
+            tooltip, edge: .trailing, gap: 8,
+            preview: DockHoverTipPreview(
+                // The tooltip text already carries title, gateway, bot, source, repository and preview.
+                contentID: AnyHashable(
+                    [
+                        AnyHashable(tooltip), AnyHashable(sessionStatus.label), AnyHashable(session.lastUpdatedAt),
+                        AnyHashable(session.messageCount), AnyHashable(ownerAvatar), AnyHashable(isLocalGateway),
+                    ]),
+                content: AnyView(
+                    SessionRowHoverCard(
+                        session: session, ownerBot: ownerBot, ownerAvatar: ownerAvatar, gatewayName: gatewayName,
+                        isLocalGateway: isLocalGateway, repositoryName: repositoryName, status: sessionStatus)))
+        )
         .disabled(isDeleting)
         .opacity(isDeleting ? 0.5 : 1)
         .onHover { isHovered = $0 }

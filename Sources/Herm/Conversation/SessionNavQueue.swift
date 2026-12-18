@@ -535,16 +535,8 @@ struct SessionNavQueue: View, Equatable {
             }
             .zIndex(1)
 
-            HoverPausingScrollView(
-                usesAppKitScrollPhase: true, pausesAllHitTesting: false, pausesHitTestingWhileResizing: true
-            ) {
-                globalRailBar(style: style)
-                    .dockButtonSize(.standard)
-                    .dockPadding(.horizontal, 6)
-                    .dockPadding(.bottom, 8)
-                    .dockOverlayScroller()
-            }
-            .coordinateSpace(name: SessionSidebarStickyBackground.coordinateSpace)
+            globalRailBar(style: style)
+                .dockButtonSize(.standard)
         }
         .frame(maxWidth: .infinity)
     }
@@ -1159,21 +1151,26 @@ struct SessionNavQueue: View, Equatable {
         // Capture the rendered values so both its rows and header follow each toggle.
         let expandedSections = disclosure.expandedSections
 
-        // Native sections keep headers visible without geometry tracking or eager row containers.
-        return LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-            ForEach(scopedGateways.filter { $0.reachability != .connected }) { gateway in
-                GatewaySidebarConnectionStatus(workspace: gateway, showsName: showsGatewayBadges)
-                    .dockPadding(.horizontal, 12)
-            }
-            if !selectedGatewayIsReady {
-                // Keep the gateway selector and the status visible, without mounting stale sections.
-                EmptyView()
-            } else if isSearchingSessions {
-                searchResultRows(pinned: pinned, statuses: statuses, style: style)
-                    .dockPauseHitTestingWhileScrolling()
-                if SessionRailSection.archived.isVisible(in: hiddenSidebarOptions) {
-                    let expanded = disclosure.binding(for: .archived, rendered: expandedSections.contains(.archived))
-                    filterOutline(.archived, expanded: expanded, style: style)
+        let connectionStatuses = ForEach(scopedGateways.filter { $0.reachability != .connected }) { gateway in
+            GatewaySidebarConnectionStatus(workspace: gateway, showsName: showsGatewayBadges)
+                .dockPadding(.horizontal, 12)
+        }
+
+        return Group {
+            if !selectedGatewayIsReady || isSearchingSessions {
+                // Search results read as one list, so they keep a single scroll.
+                SessionSidebarSectionScroll {
+                    connectionStatuses.dockPadding(.horizontal, 6)
+                    // Without a ready gateway keep the status visible, without mounting stale sections.
+                    if selectedGatewayIsReady {
+                        searchResultRows(pinned: pinned, statuses: statuses, style: style)
+                            .dockPauseHitTestingWhileScrolling()
+                        if SessionRailSection.archived.isVisible(in: hiddenSidebarOptions) {
+                            let expanded = disclosure.binding(
+                                for: .archived, rendered: expandedSections.contains(.archived))
+                            filterOutline(.archived, expanded: expanded, style: style)
+                        }
+                    }
                 }
             } else {
                 let recents = showsAllProfiles ? sidebarSnapshot.allBotRecents : sidebarSnapshot.scopedRecents
@@ -1183,31 +1180,41 @@ struct SessionNavQueue: View, Equatable {
                     includesPrimaryGateway && SessionRailSection.automations.isVisible(in: hiddenSidebarOptions)
                     ? recents.automations.filter(scope.includes) : []
                 let sections = navigationState.sectionOrder.filter { $0.isVisible(in: hiddenSidebarOptions) }
-                ForEach(sections, id: \.self) { section in
-                    let expanded = disclosure.binding(for: section, rendered: expandedSections.contains(section))
-                    switch section {
-                    case .pinned:
-                        if pinnedCount + bookmarkCount > 0 || (includesPrimaryGateway && pinned.status != .empty) {
-                            pinnedOutline(
-                                pinned, count: pinnedCount + bookmarkCount, expanded: expanded, statuses: statuses,
-                                bookmarks: bookmarks, style: style)
+                SessionSidebarSectionStack {
+                    connectionStatuses.dockPadding(.horizontal, 6)
+                    ForEach(sections, id: \.self) { section in
+                        let expanded = disclosure.binding(for: section, rendered: expandedSections.contains(section))
+                        SessionSidebarSectionScroll {
+                            switch section {
+                            case .pinned:
+                                if pinnedCount + bookmarkCount > 0
+                                    || (includesPrimaryGateway && pinned.status != .empty)
+                                {
+                                    pinnedOutline(
+                                        pinned, count: pinnedCount + bookmarkCount, expanded: expanded,
+                                        statuses: statuses,
+                                        bookmarks: bookmarks, style: style)
+                                }
+                            case .recents:
+                                conversationOutline(
+                                    conversations, type: .conversations, expanded: expanded, statuses: statuses,
+                                    style: style)
+                            case .projects:
+                                projectsOutline(projects, statuses: statuses, style: style)
+                            case .automations:
+                                conversationOutline(
+                                    automations, type: .automation, expanded: expanded, statuses: statuses, style: style
+                                )
+                            case .unread, .needsYou, .running, .archived:
+                                filterOutline(section, expanded: expanded, style: style)
+                            }
                         }
-                    case .recents:
-                        conversationOutline(
-                            conversations, type: .conversations, expanded: expanded, statuses: statuses, style: style)
-                    case .projects:
-                        projectsOutline(projects, statuses: statuses, style: style)
-                    case .automations:
-                        conversationOutline(
-                            automations, type: .automation, expanded: expanded, statuses: statuses, style: style)
-                    case .unread, .needsYou, .running, .archived:
-                        filterOutline(section, expanded: expanded, style: style)
                     }
+                    SessionRailEndDropZone(state: navigationState).dockPadding(.horizontal, 6)
                 }
-                SessionRailEndDropZone(state: navigationState)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: usesBotRail) { _, enabled in
             if !enabled, navigationState.sidebarBotGatewayID != nil {
                 navigationState.selectGatewayScope(nil, primaryGatewayID: primaryGatewayID)
