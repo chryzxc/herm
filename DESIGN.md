@@ -2626,7 +2626,11 @@ Signal, BlueBubbles, Google Chat, Microsoft Teams, Mattermost, Matrix, LINE,
 ntfy, SimpleX, Home Assistant, QQ, WeChat) show only their 12pt brand mark
 inside the same neutral pill, so the preview keeps the row's width; the service name stays in the tooltip
 and accessible label. Other reported sources keep a labeled pill with a generic
-icon. Local and unspecified sources do not show a pill. Tool and
+icon. Local and unspecified sources do not show a pill.
+Hovering a session row opens a card on its trailing edge, styled like the bot
+rail's profile tip: the owning bot's avatar (when known), the full title, a
+status, last-update and message-count line, gateway, bot, source and project
+pills, then the preview below a hairline. It shows only what Hermes reported. Tool and
 one-shot executions, delegated subagent runs, per-member group runs, and Kanban
 workers are excluded from chat navigation, including pins, projects, archives
 and search. Scheduled runs remain under Automations.
