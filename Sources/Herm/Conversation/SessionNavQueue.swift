@@ -87,6 +87,10 @@ struct SessionNavQueue: View, Equatable {
     private let sidebarSessionSeenStore = SidebarSessionSeenStore.shared
     @State private var botUnreadCounts: [String: Int] = [:]
     @State private var reminders = SidebarReminders()
+    private var reminderScope: SidebarReminderScope {
+        SidebarReminderScope(
+            store: reminders, gateway: primaryGatewayID, profile: sidebarSnapshot.inputs.profileScopeID)
+    }
     @State private var sidebarUndo: (id: UUID, title: String, perform: () async -> Bool)?
     @State private var unreadSidebarSessions: Set<ProfileScopedID> = []
     @State private var botUnreadIncomplete = true
@@ -385,11 +389,7 @@ struct SessionNavQueue: View, Equatable {
         let liveRequest = sidebarLiveRequest
         let peerArchives = remoteArchiveRequests
         listPanel(style: style)
-            .environment(
-                \.reminderScope,
-                SidebarReminderScope(
-                    store: reminders, gateway: primaryGatewayID, profile: sidebarSnapshot.inputs.profileScopeID)
-            )
+            .environment(\.reminderScope, reminderScope)
             .overlay(alignment: .bottomLeading) {
                 if let undo = sidebarUndo {
                     Button(undo.title) {
@@ -1230,14 +1230,16 @@ struct SessionNavQueue: View, Equatable {
                     includesPrimaryGateway && SessionRailSection.automations.isVisible(in: hiddenSidebarOptions)
                     ? recents.automations.filter(scope.includes) : []
                 let sections = navigationState.sectionOrder.filter { $0.isVisible(in: hiddenSidebarOptions) }
-                let reminderScope = SidebarReminderScope(
-                    store: reminders, gateway: primaryGatewayID, profile: sidebarSnapshot.inputs.profileScopeID)
-                let sleeping = conversations.filter { reminders.markers[reminderScope.key($0)]?.until != nil }
+                let sleeping = (conversations + automations).filter {
+                    reminders.markers[reminderScope.key($0)]?.until != nil
+                }
                 SessionSidebarSectionStack {
                     if !sleeping.isEmpty {
                         DockMenu {
                             ForEach(sleeping) { session in
-                                Button("Wake " + session.displayTitle) { reminders.set(reminderScope.key(session)) }
+                                Button("Wake " + session.displayTitle) {
+                                    reminders.snooze(reminderScope.key(session), until: nil)
+                                }
                             }
                         } label: {
                             Text("Snoozed · \(sleeping.count)").dockFont(.metadata).foregroundStyle(style.secondaryText)
@@ -1962,8 +1964,9 @@ struct SessionNavQueue: View, Equatable {
     private func markAllSessionsRead(_ conversations: [HermesSession], type: SessionRecentsType) {
         let all = SessionDashboardProjection.sessions(in: sidebarSnapshot)
         // Stamp "now": reply timestamps can run ahead of a stale index `updatedAt`.
-        model.markSessionsRead(
-            type.matching(all + conversations), seenStore: sidebarSessionSeenStore, at: .now)
+        let sessions = type.matching(all + conversations)
+        reminders.setUnread(false, for: sessions.map(reminderScope.key))
+        model.markSessionsRead(sessions, seenStore: sidebarSessionSeenStore, at: .now)
         if type == .conversations {
             botUnreadCounts = [:]
             unreadSidebarSessions = []
@@ -1973,7 +1976,9 @@ struct SessionNavQueue: View, Equatable {
     private func hasUnread(
         _ conversations: [HermesSession], _ statuses: [String: SidebarSessionStatus], type: SessionRecentsType
     ) -> Bool {
-        conversations.contains { statuses[$0.id] == .unreadComplete }
+        conversations.contains {
+            statuses[$0.id] == .unreadComplete || reminders.markers[reminderScope.key($0)]?.unread == true
+        }
             || (type == .conversations && botUnreadCounts.values.contains { $0 > 0 })
     }
 

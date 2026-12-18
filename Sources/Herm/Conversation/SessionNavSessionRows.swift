@@ -692,7 +692,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         return scope.store.markers[scope.key(session)]
     }
     private func openMarkedSession() {
-        if marker != nil, let scope = reminderScope { scope.store.set(scope.key(session)) }
+        if marker != nil, let scope = reminderScope { scope.store.setUnread(false, for: [scope.key(session)]) }
         onSelect(session)
     }
     @ViewBuilder private var visibleSessionRow: some View {
@@ -960,12 +960,12 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         if gatewayID == nil, let scope = reminderScope, !session.isHidden {
             let key = scope.key(session)
             Button(marker?.unread == true ? "Clear unread flag" : "Mark unread") {
-                scope.store.set(key, unread: marker?.unread != true)
+                scope.store.setUnread(marker?.unread != true, for: [key])
             }
             if !sessionStatus.requiresInput {
-                Button("Snooze for one hour") { scope.store.set(key, until: Date().addingTimeInterval(3600)) }
+                Button("Snooze for one hour") { scope.store.snooze(key, until: Date().addingTimeInterval(3600)) }
                 Button("Snooze for one day") {
-                    scope.store.set(key, until: Calendar.current.date(byAdding: .day, value: 1, to: Date()))
+                    scope.store.snooze(key, until: Calendar.current.date(byAdding: .day, value: 1, to: Date()))
                 }
             }
         }

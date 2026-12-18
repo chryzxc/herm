@@ -169,6 +169,9 @@ struct QuickDraftRecord: Codable, Identifiable, Equatable, Sendable {
 /// User content has its own file; Hermes state and transcripts never enter this store.
 @MainActor
 final class QuickDraftStore: ObservableObject {
+    func savedPrompts(for profile: String?) -> [QuickDraftRecord] {
+        records.filter { $0.savedName != nil && $0.destination.profileID == profile }
+    }
     static let shared = QuickDraftStore(
         directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Herm/QuickDrafts", isDirectory: true))

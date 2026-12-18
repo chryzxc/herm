@@ -65,7 +65,8 @@ struct DockPopover: View {
     @AppStorage("workspace.actions.v1") var actionData = Data()
     @State var editingAction: WorkspaceAction?
     @State var pendingRun: (WorkspaceAction, RichHostActionRouter.TerminalAction)?
-    @State var recentActions: [(id: UUID, status: String)] = []
+    @State var lastActionResult: (id: UUID, status: String)?
+    @ObservedObject var actionPrompts = QuickDraftStore.shared
     @State private var isShowingShortcutList = false
     @State private var presentationHostID = UUID()
     let workspaceModel: DockModel
@@ -405,7 +406,7 @@ struct DockPopover: View {
             ) {
                 DockActionPalette(
                     panes: commandPanes, repositoryAvailable: activeSessionRepositoryPath != nil,
-                    custom: commandPanes.commandGatewayID == nil ? visibleActions : [], runCustom: runWorkspaceAction
+                    custom: visibleActions, terminalAvailable: localActionsAllowed && richHostRouter.terminal != nil
                 ) {
                     command in
                     runDockAction(command)

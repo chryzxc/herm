@@ -23,14 +23,23 @@ import SwiftUI
     func unread(in gateway: String) -> Set<ProfileScopedID> {
         Set(markers.compactMap { $0.key.gateway == gateway && $0.value.unread ? $0.key.scope : nil })
     }
-    func set(_ key: Key, unread: Bool = false, until: Date? = nil) {
-        markers[key] = Marker(unread: unread, until: until)
+    func snooze(_ key: Key, until: Date?) {
+        markers[key, default: Marker()].until = until
+        refresh()
+    }
+    func setUnread(_ unread: Bool, for keys: [Key]) {
+        for key in keys where (markers[key]?.unread ?? false) != unread {
+            markers[key, default: Marker()].unread = unread
+        }
         refresh()
     }
     private func refresh() {
         wake?.cancel()
         let now = Date()
-        markers = markers.filter { $0.value.unread || ($0.value.until ?? .distantPast) > now }
+        markers = markers.compactMapValues { marker in
+            if let until = marker.until, until > now { return marker }
+            return marker.unread ? Marker(unread: true) : nil
+        }
         if let data = try? JSONEncoder().encode(markers) { UserDefaults.standard.set(data, forKey: Self.storage) }
         guard let next = markers.values.compactMap(\.until).min() else { return }
         wake = Task { [weak self] in

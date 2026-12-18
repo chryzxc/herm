@@ -9,6 +9,16 @@ struct WorkspaceAction: Identifiable, Codable, Equatable {
     var key = ""
     var icon = "▶"
     var kind = Kind.prompt
+    var promptID: UUID?
+    mutating func linkPrompt(_ id: UUID) {
+        kind = .prompt
+        value = ""
+        promptID = id
+    }
+    func hasPayload(availablePrompts: [UUID]) -> Bool {
+        if kind == .prompt, let promptID { return availablePrompts.contains(promptID) }
+        return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (kind != .url || url != nil)
+    }
     func visible(in path: String?) -> Bool { project == nil || project == path }
     func conflicts(with actions: [Self]) -> Bool {
         !key.isEmpty && actions.contains { $0.id != id && $0.key == key && (project == nil || $0.visible(in: project)) }

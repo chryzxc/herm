@@ -21,28 +21,36 @@ func latestScreenshot() -> URL? {
 
 extension DockPopover {
     var allActions: [WorkspaceAction] { (try? JSONDecoder().decode([WorkspaceAction].self, from: actionData)) ?? [] }
+    var profileActions: [WorkspaceAction] {
+        let ids = actionPrompts.savedPrompts(for: model.profileScopeID).map(\.id)
+        return allActions.filter { item in item.promptID.map(ids.contains) ?? true }
+    }
     var visibleActions: [WorkspaceAction] {
         commandPanes.commandConversation === model && commandPanes.commandGatewayID == nil
-            ? allActions.filter { $0.visible(in: activeSessionRepositoryPath) } : []
+            ? profileActions.filter { $0.visible(in: activeSessionRepositoryPath) } : []
     }
     var localActionsAllowed: Bool {
         GatewayConnectionStore.isLocalBackend && model.secondaryGatewaySettings == nil
             && commandPanes.commandGatewayID == nil
     }
-    var actionHistory: [String] {
-        let items = visibleActions
-        return recentActions.filter { entry in items.contains { $0.id == entry.id } }.map(\.status)
-    }
     func recordAction(_ item: WorkspaceAction, _ result: String) {
-        recentActions = Array(
-            ([(item.id, "\(Date.now.formatted(date: .omitted, time: .shortened)) · \(item.title) · \(result)")]
-                + recentActions).prefix(8))
+        CommandCenterPreferencesStore.shared.recordAction(DockAction.workspace(item.id).id)
+        lastActionResult = (item.id, "\(item.title) · \(result)")
     }
     func runWorkspaceAction(_ item: WorkspaceAction) {
         guard commandPanes.commandGatewayID == nil, visibleActions.contains(item) else { return }
         switch item.kind {
         case .prompt:
-            model.stageDraft(item.value)
+            if let id = item.promptID {
+                guard let record = actionPrompts.savedPrompts(for: model.profileScopeID).first(where: { $0.id == id })
+                else { return }
+                do { try model.restoreSavedPrompt(record) } catch {
+                    model.reportAttachmentError(error.localizedDescription); return
+                }
+                model.requestComposerFocus()
+            } else {
+                model.stageDraft(item.value)
+            }
             recordAction(item, "Drafted")
         case .url:
             guard let url = item.url else { return recordAction(item, "Invalid URL") }
@@ -67,36 +75,29 @@ extension DockPopover {
                 .buttonStyle(.dockHover).help(first.title).accessibilityLabel(first.title)
             }
             DockMenu {
-                if let latest = actionHistory.first { Text(latest).dockFont(.metadata) }
+                if let latest = lastActionResult, items.contains(where: { $0.id == latest.id }) {
+                    Text(latest.status).dockFont(.metadata)
+                }
                 ForEach(items) { item in
                     Button(item.icon + "  " + item.title + (item.key.isEmpty ? "" : "   ⌃⌥⌘" + item.key)) {
                         runWorkspaceAction(item)
                     }
                 }
                 Button("New action…") { editingAction = WorkspaceAction(project: activeSessionRepositoryPath) }
-                if !allActions.isEmpty {
+                if !profileActions.isEmpty {
                     DockMenu {
-                        ForEach(allActions) { item in
+                        ForEach(profileActions) { item in
                             Button(item.title + " · " + (item.project ?? "Global")) { editingAction = item }
                         }
                     } label: {
                         Text("Manage actions")
                     }
                 }
-                if !actionHistory.isEmpty {
-                    DockMenu {
-                        ForEach(Array(actionHistory.enumerated()), id: \.offset) { entry in
-                            Text(entry.element).dockFont(.metadata)
-                        }
-                    } label: {
-                        Text("Recent activity")
-                    }
-                }
             } label: {
                 DockIcon(
                     items.isEmpty ? .play : .caretDown, size: DockLayout.toolbarIconSize, color: .dockSecondaryText)
             }
-            .help(actionHistory.first ?? "Workspace actions").accessibilityLabel("Workspace actions")
+            .help("Workspace actions").accessibilityLabel("Workspace actions")
         }.background {
             ForEach(items) { item in
                 if let key = item.key.first {
@@ -119,7 +120,11 @@ struct ActionEditor: View {
     @ObservedObject private var prompts = QuickDraftStore.shared
     var body: some View {
         let remaining = actions.filter { $0.id != action.id }
-        let conflict = action.conflicts(with: actions)
+        let conflict = action.conflicts(with: actions.filter { item in
+            guard let id = item.promptID else { return true }
+            return prompts.records.contains { $0.id == id && $0.savedName != nil }
+        })
+        let saved = prompts.savedPrompts(for: profile)
         DockModal(title: "Workspace action", subtitle: action.project ?? "All projects", width: 460, contentPadding: 16)
         {
             HStack {
@@ -129,7 +134,12 @@ struct ActionEditor: View {
             HStack {
                 DockMenu {
                     ForEach(WorkspaceAction.Kind.allCases, id: \.self) { kind in
-                        Button(kind.rawValue.capitalized) { action.kind = kind }
+                        Button(kind.rawValue.capitalized) {
+                            guard kind != action.kind else { return }
+                            action.kind = kind
+                            action.value = ""
+                            action.promptID = nil
+                        }
                     }
                 } label: {
                     Text(action.kind.rawValue.capitalized)
@@ -147,20 +157,28 @@ struct ActionEditor: View {
                     Text(action.key.isEmpty ? "Shortcut" : "⌃⌥⌘" + action.key)
                 }
             }
-            DockTextField(action.kind == .url ? "https://…" : "Prompt or command", text: $action.value).textFieldStyle(
-                .dockGlass)
             if action.kind == .prompt {
-                DockMenu {
-                    ForEach(prompts.records.filter { $0.savedName != nil && $0.destination.profileID == profile }) {
-                        record in
-                        Button(record.savedName ?? "Prompt") {
-                            action.title = record.savedName ?? "Prompt"
-                            action.value = record.text
-                        }
-                    }
-                } label: {
-                    Text("Use saved prompt text")
+                if action.promptID == nil && !action.value.isEmpty {
+                    DockTextField("Prompt", text: $action.value).textFieldStyle(.dockGlass)
                 }
+                if saved.isEmpty {
+                    Text("Save a draft in Saved prompts first.").dockFont(.metadata).foregroundStyle(
+                        Color.dockSecondaryText)
+                } else {
+                    DockMenu {
+                        ForEach(saved) { record in
+                            Button(record.savedName ?? "Prompt") {
+                                if action.title.isEmpty { action.title = record.savedName ?? "Prompt" }
+                                action.linkPrompt(record.id)
+                            }
+                        }
+                    } label: {
+                        Text(saved.first(where: { $0.id == action.promptID })?.savedName ?? "Choose saved prompt")
+                    }
+                }
+            } else {
+                DockTextField(action.kind == .url ? "https://…" : "Command", text: $action.value).textFieldStyle(
+                    .dockGlass)
             }
             Text(conflict ? "Shortcut already used" : "Stored locally. Do not include secrets.").dockFont(.metadata)
                 .foregroundStyle(Color.dockSecondaryText)
@@ -177,8 +195,7 @@ struct ActionEditor: View {
                     }
                 }.disabled(
                     conflict || action.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || action.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || action.icon.count != 1 || (action.kind == .url && action.url == nil))
+                        || !action.hasPayload(availablePrompts: saved.map(\.id)) || action.icon.count != 1)
             }.buttonStyle(.dockHover)
         }
     }

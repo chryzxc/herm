@@ -4,6 +4,18 @@ import Testing
 @testable import Herm
 
 struct ProductivityTests {
+    @Test func linkedPromptsStoreOnlyTheLibraryReference() throws {
+        var action = WorkspaceAction()
+        action.value = "prior command"
+        let id = UUID()
+        action.linkPrompt(id)
+        let data = try JSONEncoder().encode(action)
+        #expect(!String(decoding: data, as: UTF8.self).contains("prior command"))
+        #expect(try JSONDecoder().decode(WorkspaceAction.self, from: data).promptID == id)
+        #expect(action.hasPayload(availablePrompts: [id]))
+        #expect(!action.hasPayload(availablePrompts: []))
+    }
+
     @Test func hiddenToolsStaySearchableAndFavoritesSortFirst() {
         let prefs = ToolOrder(order: ["b", "a"], favorites: ["c"], hidden: ["b"])
         #expect(prefs.sorted(["a", "b", "c"], reveal: false) == ["c", "a"])

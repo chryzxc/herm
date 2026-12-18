@@ -283,7 +283,7 @@ struct ConversationTranscriptView: View, Equatable {
         .background {
             if hostVisible && !reduceMotion { DockConversationWallpaper() }
         }
-        .environment(\.quoteInConversation, ConversationQuoteTarget(model: model, sessionID: model.sessionID))
+        .environment(\.quoteInConversation, ConversationQuoteTarget(source: source, sessionID: model.sessionID))
         .environment(\.chatSharesMacFiles, model.sharesMacWorkspace)
         .environment(\.conversationScrollController, coordinator.controller)
         .onAppear {

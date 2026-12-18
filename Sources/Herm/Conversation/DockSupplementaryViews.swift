@@ -750,11 +750,11 @@ struct DockActionPalette: View {
     @ObservedObject var panes: SessionPaneStore
     let repositoryAvailable: Bool
     var custom: [WorkspaceAction] = []
-    var runCustom: (WorkspaceAction) -> Void = { _ in }
+    var terminalAvailable = false
     let select: (DockAction) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
-    @StateObject private var preferences = CommandCenterPreferencesStore()
+    @ObservedObject private var preferences = CommandCenterPreferencesStore.shared
 
     @State private var liveWorking: (conversation: ObjectIdentifier, isWorking: Bool)?
 
@@ -776,7 +776,17 @@ struct DockActionPalette: View {
             default: return true
             }
         }
-        return DockActionRegistry.search(query, descriptors: descriptors, recentIDs: preferences.recentActionIDs)
+        let workspace = custom.map { item in
+            let available = item.kind != .terminal || terminalAvailable
+            return DockActionDescriptor(
+                action: .workspace(item.id), title: item.title,
+                subtitle: item.kind.rawValue.capitalized + " · " + (item.project ?? "All projects"),
+                icon: .play, category: "Workspace", keywords: [item.kind.rawValue], isAvailable: available,
+                unavailableReason: available ? nil : "Needs local session", requiresConfirmation: item.kind == .terminal
+            )
+        }
+        return DockActionRegistry.search(
+            query, descriptors: descriptors + workspace, recentIDs: preferences.recentActionIDs)
     }
 
     var body: some View {
@@ -788,17 +798,14 @@ struct DockActionPalette: View {
                 .textFieldStyle(.dockGlass)
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(custom.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }) {
-                        action in
-                        Button(action.icon + "  " + action.title) {
-                            dismiss()
-                            DispatchQueue.main.async { runCustom(action) }
-                        }.buttonStyle(.dockHover)
-                    }
                     ForEach(commands) { command in
                         Button {
                             guard command.isAvailable else { return }
-                            preferences.recordAction(command.id)
+                            if case .workspace = command.action {
+                                // Record only after the workspace action passes its confirmation.
+                            } else {
+                                preferences.recordAction(command.id)
+                            }
                             select(command.action)
                             dismiss()
                         } label: {

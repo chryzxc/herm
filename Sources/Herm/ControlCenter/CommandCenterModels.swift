@@ -233,6 +233,7 @@ enum WorkflowRecipe: String, CaseIterable, Identifiable {
 enum DockAction: Hashable, Identifiable {
     case tab(ControlTab)
     case captureWindow, newChat, focusComposer, stop, voice, refresh, artifacts, restartDock
+    case workspace(UUID)
     case workflow(WorkflowRecipe)
 
     var id: String {
@@ -246,6 +247,7 @@ enum DockAction: Hashable, Identifiable {
         case .refresh: "refresh"
         case .artifacts: "artifacts"
         case .restartDock: "restart-dock"
+        case .workspace(let id): "workspace.\(id.uuidString)"
         case .workflow(let recipe): "workflow.\(recipe.rawValue)"
         }
     }

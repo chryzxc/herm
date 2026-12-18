@@ -110,16 +110,16 @@ enum MarkdownRenderDocumentCache {
 }
 
 struct ConversationQuoteTarget: Equatable {
-    weak var model: DockModel?
+    weak var source: ConversationTranscriptSource?
     let sessionID: String?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.model === rhs.model && lhs.sessionID == rhs.sessionID
+        lhs.source === rhs.source && lhs.sessionID == rhs.sessionID
     }
 
-    @MainActor func callAsFunction(_ quote: String) {
-        guard let model, model.sessionID == sessionID else { return }
-        model.stageDraft("> " + quote.replacingOccurrences(of: "\n", with: "\n> ") + "\n\n")
+    @MainActor func callAsFunction(_ quote: String, messageID: UUID) {
+        guard let sessionID else { return }
+        source?.replyToSelection(quote, target: .init(sessionID: sessionID, messageID: messageID))
     }
 }
 
@@ -375,6 +375,7 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     var mountedSectionViews: [NSView] { mountedIndices.sorted().compactMap { entries[$0].view } }
     private var source = ""
     private var completedDocumentKey: MarkdownRenderKey?
+    var quoteMessageID: UUID? { isStreamingDocument ? nil : completedDocumentKey?.messageID }
     private var renderedSections: [MarkdownRenderSection] = []
     private var isStreamingDocument = false
     private(set) var sectionMeasurementCount = 0
@@ -1645,7 +1646,7 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
     }
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event) ?? NSMenu()
-        if selectedRange().length > 0, quoteHost?.quoteSelection != nil {
+        if selectedRange().length > 0, quoteHost?.quoteSelection != nil, quoteHost?.quoteMessageID != nil {
             menu.addItem(withTitle: "Quote in chat", action: #selector(quoteSelectedText), keyEquivalent: "").target =
                 self
         }
@@ -1653,7 +1654,8 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
     }
     @objc private func quoteSelectedText() {
         guard selectedRange().length > 0, let range = Range(selectedRange(), in: string) else { return }
-        quoteHost?.quoteSelection?(String(string[range]))
+        guard let host = quoteHost, let id = host.quoteMessageID else { return }
+        host.quoteSelection?(String(string[range]), messageID: id)
     }
 
     var markdownOpenURL: OpenURLAction?

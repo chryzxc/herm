@@ -10,8 +10,12 @@ struct ReplyQuote: Equatable, Codable, Sendable {
     private static let marker = "> ↩ "
     private static let snippetLimit = 140
 
-    init(author: String, text: String) {
+    init(author: String, text: String, isSelection: Bool = false) {
         self.author = author
+        if isSelection {
+            snippet = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            return
+        }
         let flat = text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
             .split(whereSeparator: \.isNewline).joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)
