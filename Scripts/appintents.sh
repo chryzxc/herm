@@ -21,9 +21,14 @@ reset_stale_metal_cache() {
     metal=$(xcrun --find metal 2>/dev/null) || return 0
     # Xcode updates drop the downloadable Metal Toolchain; SwiftTerm's shaders
     # then fail deep in the build with an opaque CompileMetalFile error.
+    # Reinstall it once here (a one-time download) instead of failing the build.
     if ! xcrun metal --version >/dev/null 2>&1; then
-        echo "error: Metal Toolchain missing. Run: xcodebuild -downloadComponent MetalToolchain" >&2
-        return 1
+        echo "Metal Toolchain missing (usually after an Xcode update); downloading it..." >&2
+        if ! xcodebuild -downloadComponent MetalToolchain || ! xcrun metal --version >/dev/null 2>&1; then
+            echo "error: Metal Toolchain install failed. Run: xcodebuild -downloadComponent MetalToolchain" >&2
+            return 1
+        fi
+        metal=$(xcrun --find metal 2>/dev/null) || return 1
     fi
     stamp=$scratch/.metal-toolchain-path
     [ "$(cat "$stamp" 2>/dev/null)" = "$metal" ] && return 0
