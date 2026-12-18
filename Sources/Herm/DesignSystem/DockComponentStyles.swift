@@ -40,11 +40,6 @@ extension Color {
     static var dockBorderLight: Color { DockThemePalette(theme: DockThemeRuntime.current).divider.opacity(0.48) }
     static var dockAccent: Color { DockThemePalette(theme: DockThemeRuntime.current).accent }
     static var dockAccentMuted: Color { dockAccent.opacity(0.14) }
-    // Discord identity tint; separate from interaction and lifecycle colors.
-    static let dockDiscord = dockAdaptiveColor(
-        light: NSColor(red: 0.29, green: 0.32, blue: 0.78, alpha: 1),
-        dark: NSColor(red: 0.65, green: 0.67, blue: 1, alpha: 1)
-    )
     static let dockAccentGlow = Color.clear
     /// Highlighter yellow for Notebook's selection swipe and tape; unlike `dockWarning` it never carries text.
     static let dockMarker = Color(red: 1, green: 0.85, blue: 0.2)

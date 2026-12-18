@@ -182,7 +182,6 @@ separator, or window colors, or ad hoc literals.
 | `dockSecondaryText`, `dockSectionText` | Supporting text and section labels |
 | `dockMetadataText` | Timestamps, counts, and IDs |
 | `dockBorderLight`, `dockBorder`, `dockBorderStrong` | Dividers, panel hairlines, and contours |
-| `dockDiscord` | Appearance-aware Discord identity tint for the source pill and logo |
 | `dockAccent`, `dockAccentMuted` | Interactive emphasis, the selected tab, and selected fills |
 | `dockInfo`, `dockMerged`, `dockReview` | Blue informational context, violet merged PR/closed issue outcomes, and teal reviewer/assignment context; appearance-aware across every skin |
 | `dockSuccess`, `dockWarning`, `dockDestructive` | Health and outcome of non-task state, such as quota, verification, and mutation results |
@@ -2622,8 +2621,12 @@ as folder reordering. The insertion line grows into place at the destination
 edge and displays immediately with Reduce Motion.
 Recents and Projects order their sessions by last update.
 Messaging origins reported by Hermes use the shared compact source pill beside
-the preview. Known services use their icon; other reported sources use a generic
-message icon. Local and unspecified sources do not show a pill. Tool and
+the preview. Known messaging services (Slack, Discord, Telegram, WhatsApp,
+Signal, BlueBubbles, Google Chat, Microsoft Teams, Mattermost, Matrix, LINE,
+ntfy, SimpleX, Home Assistant, QQ, WeChat) show only their 12pt brand mark
+inside the same neutral pill, so the preview keeps the row's width; the service name stays in the tooltip
+and accessible label. Other reported sources keep a labeled pill with a generic
+icon. Local and unspecified sources do not show a pill. Tool and
 one-shot executions, delegated subagent runs, per-member group runs, and Kanban
 workers are excluded from chat navigation, including pins, projects, archives
 and search. Scheduled runs remain under Automations.

@@ -996,7 +996,11 @@ struct HermesSession: Identifiable, Equatable, Sendable {
     var lastUpdatedAt: Date? { updatedAt ?? startedAt }
 
     /// Origin comes only from Hermes metadata, never from a title or preview.
-    var sourceBadgeTitle: String? {
+    var sourceBadgeTitle: String? { Self.sourceTitle(source) }
+
+    /// Display name for a Hermes session source or gateway platform key; nil for local sources.
+    /// Covers core platforms, bundled platform plugins, and catalog plugins that left core.
+    static func sourceTitle(_ source: String) -> String? {
         let value = source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch value {
         case "", "herm", "hermes", "local", "cli", "tui", "desktop", "gui", "web", "api", "conversation",
@@ -1009,6 +1013,18 @@ struct HermesSession: Identifiable, Equatable, Sendable {
         case "google_chat": return "Google Chat"
         case "teams", "msteams": return "Microsoft Teams"
         case "sms": return "SMS"
+        case "irc": return "IRC"
+        case "line": return "LINE"
+        case "ntfy": return "ntfy"
+        case "simplex": return "SimpleX"
+        case "a2a": return "A2A"
+        case "api_server": return "API server"
+        case "msgraph_webhook": return "Microsoft Graph"
+        case "homeassistant": return "Home Assistant"
+        case "qqbot": return "QQ"
+        case "weixin": return "WeChat"
+        case "wecom", "wecom_callback": return "WeCom"
+        case "dingtalk": return "DingTalk"
         default:
             return value.replacingOccurrences(of: "_", with: " ")
                 .replacingOccurrences(of: "-", with: " ").capitalized

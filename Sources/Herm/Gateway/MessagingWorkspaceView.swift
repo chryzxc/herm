@@ -411,25 +411,19 @@ private struct MessagingPlatformIcon: View {
     let platform: MessagingPlatform
     var size: CGFloat = 26
 
-    private var symbol: Ph? {
-        switch platform.id {
-        case "telegram": .telegramLogo
-        case "discord": .discordLogo
-        case "slack": .slackLogo
-        case "whatsapp", "whatsapp_cloud": .whatsappLogo
-        case "email": .envelope
-        case "bluebubbles": .appleLogo
-        case "sms": .chatCenteredText
-        case "google_chat": .googleLogo
-        case "teams", "msteams": .microsoftTeamsLogo
-        default: nil
-        }
-    }
+    private var title: String { HermesSession.sourceTitle(platform.id) ?? platform.name }
 
     var body: some View {
         Group {
-            if let symbol {
-                DockIcon(symbol, size: (size * 0.5).rounded(), color: .dockAccent)
+            if let name = SessionSourcePill.brandMark(for: title), let image = ProviderMark.image(named: name) {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .foregroundStyle(Color.dockPrimaryText)
+                    .frame(width: (size * 0.55).rounded(), height: (size * 0.55).rounded())
+            } else if SessionSourcePill.icon(for: title) != .chatCenteredText {
+                DockIcon(SessionSourcePill.icon(for: title), size: (size * 0.5).rounded(), color: .dockAccent)
             } else {
                 Text(platform.name.prefix(1).uppercased()).dockFont(.body, weight: .semibold)
                     .foregroundStyle(Color.dockSecondaryText)
