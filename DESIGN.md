@@ -2537,9 +2537,10 @@ priority in smaller windows; dividers remain adjustable.
 The desktop conversation list keeps its 300pt minimum while resizing; the
 workspace takes the remaining width when both pane minimums cannot fit.
 Section headings stay on one line and truncate rather than wrapping vertically.
-All sidebar sections use native pinned section headers in the sidebar's single
-lazy stack. The current section header stays below the fixed search bar
-until the next section pushes it away. Headers are transparent in the list;
+Each sidebar section scrolls on its own: its header stays pinned at the top of
+its own lazy scroll view, so a long section never pushes the others off screen.
+Sections that fit an even share of the height keep their full height; longer
+sections split the remaining height. Search results keep one shared scroll. Headers are transparent in the list;
 at the scroll viewport edge they use the matching canvas or native window
 material to cover scrolling rows. Retain disclosure, actions, and section reordering.
 Keep headers clickable during scroll momentum. Pause hit testing on the rows

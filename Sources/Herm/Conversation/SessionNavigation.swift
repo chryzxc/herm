@@ -423,8 +423,8 @@ struct SessionRailEndDropZone: View {
     var body: some View {
         RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
             .fill(isTargeted ? Color.dockAccent.opacity(0.18) : .clear)
-            .frame(height: isTargeted ? 30 : 44)
-            .dockPadding(.top, 4)
+            // A thin idle strip so scrolling sections keep the sidebar's height; it opens while a header hovers it.
+            .frame(height: isTargeted ? 30 : 16)
             .contentShape(Rectangle())
             .onDrop(
                 of: [SessionRailSection.pasteboardType.rawValue],
