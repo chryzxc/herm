@@ -86,7 +86,7 @@ struct SessionNavQueue: View, Equatable {
     @State private var isShowingProjectSheet = false
     private let sidebarSessionSeenStore = SidebarSessionSeenStore.shared
     @State private var botUnreadCounts: [String: Int] = [:]
-    @State private var reminders = SidebarReminders()
+    private let reminders = SidebarReminders.shared
     private var reminderScope: SidebarReminderScope {
         SidebarReminderScope(
             store: reminders, gateway: primaryGatewayID, profile: sidebarSnapshot.inputs.profileScopeID)
@@ -314,13 +314,17 @@ struct SessionNavQueue: View, Equatable {
     private func togglePin(_ session: HermesSession) {
         let pinned = isPinned(session)
         let gateway = primaryGatewayID
+        let profile = model.profileScopeID
         Task {
-            if await model.toggleSessionPinned(session, isPinned: pinned), pinned {
+            guard primaryGatewayID == gateway, model.profileScopeID == profile else { return }
+            if await model.toggleSessionPinned(session, isPinned: pinned), pinned,
+                primaryGatewayID == gateway, model.profileScopeID == profile
+            {
                 let owner = model
                 sidebarUndo = (
                     UUID(), "Undo unpin",
                     { [weak owner] in
-                        guard let owner, owner.gatewaySettings.id == gateway else { return false }
+                        guard let owner, owner.gatewaySettings.id == gateway, owner.profileScopeID == profile else { return false }
                         return await owner.toggleSessionPinned(session, isPinned: false)
                     }
                 )
@@ -339,12 +343,13 @@ struct SessionNavQueue: View, Equatable {
 
     private func changeArchive(_ session: HermesSession, hidden: Bool) async -> Bool {
         let gateway = primaryGatewayID
+        let profile = model.profileScopeID
         let success = await model.setSessionHidden(session, hidden: hidden)
-        if success, hidden {
+        if success, hidden, primaryGatewayID == gateway, model.profileScopeID == profile {
             sidebarUndo = (
                 UUID(), "Undo archive",
                 { [weak model] in
-                    guard let model, model.gatewaySettings.id == gateway else { return false }
+                    guard let model, model.gatewaySettings.id == gateway, model.profileScopeID == profile else { return false }
                     return await model.setSessionHidden(session, hidden: false)
                 }
             )
@@ -390,6 +395,8 @@ struct SessionNavQueue: View, Equatable {
         let peerArchives = remoteArchiveRequests
         listPanel(style: style)
             .environment(\.reminderScope, reminderScope)
+            .onChange(of: primaryGatewayID) { _, _ in sidebarUndo = nil }
+            .onChange(of: model.profileScopeID) { _, _ in sidebarUndo = nil }
             .overlay(alignment: .bottomLeading) {
                 if let undo = sidebarUndo {
                     Button(undo.title) {

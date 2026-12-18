@@ -23,11 +23,13 @@ struct WorkspaceAction: Identifiable, Codable, Equatable {
     func conflicts(with actions: [Self]) -> Bool {
         !key.isEmpty && actions.contains { $0.id != id && $0.key == key && (project == nil || $0.visible(in: project)) }
     }
-    var url: URL? {
-        guard let u = URL(string: value), ["http", "https"].contains(u.scheme?.lowercased()), u.host != nil else {
-            return nil
-        }
-        return u
+    var url: URL? { Self.webURL(value) }
+
+    static func webURL(_ value: String) -> URL? {
+        guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased()),
+            url.host?.isEmpty == false, url.user == nil, url.password == nil
+        else { return nil }
+        return url
     }
 }
 

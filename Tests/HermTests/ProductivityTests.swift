@@ -41,6 +41,10 @@ struct ProductivityTests {
         var action = WorkspaceAction()
         action.value = "file:///tmp/example"
         #expect(action.url == nil)
+        for invalid in ["https:///path", "https://user:pass@example.org", "http://example.org@other.org"] {
+            action.value = invalid
+            #expect(action.url == nil)
+        }
         action.value = "https://example.org/path"
         #expect(action.url?.host == "example.org")
     }

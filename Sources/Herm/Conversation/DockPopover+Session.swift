@@ -461,10 +461,10 @@ extension DockPopover {
             }
         }
         Button("Attach latest screenshot") {
-            let session = conversation.sessionID
+            let session = WorkspaceIdentity.terminalSession(conversation)
             Task {
                 let file = await Task.detached(priority: .userInitiated) { latestScreenshot() }.value
-                guard session == conversation.sessionID else { return }
+                guard session == WorkspaceIdentity.terminalSession(conversation) else { return }
                 if let file {
                     conversation.stageImageFile(at: file)
                 } else {

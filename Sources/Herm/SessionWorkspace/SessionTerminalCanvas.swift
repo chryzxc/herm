@@ -25,9 +25,7 @@ final class SessionTerminalEmulator: NSObject, @preconcurrency TerminalViewDeleg
         session?.resize(columns: newCols, rows: newRows)
     }
     func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-        guard let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased()), url.host != nil else {
-            return
-        }
+        guard let url = WorkspaceAction.webURL(link) else { return }
         let menu = NSMenu()
         for (label, action) in [("Open in browser", #selector(openURL)), ("Copy link", #selector(copyURL))] {
             let item = menu.addItem(withTitle: label, action: action, keyEquivalent: "")

@@ -12,7 +12,9 @@ import SwiftUI
     private static let storage = "sidebar.reminders.v1"
     private(set) var markers: [Key: Marker] = [:]
     private var wake: Task<Void, Never>?
-    init() {
+    static let shared = SidebarReminders()
+
+    private init() {
         if let data = UserDefaults.standard.data(forKey: Self.storage),
             let saved = try? JSONDecoder().decode([Key: Marker].self, from: data)
         {
