@@ -749,6 +749,8 @@ struct RepositoryFleetRow: View {
 struct DockActionPalette: View {
     @ObservedObject var panes: SessionPaneStore
     let repositoryAvailable: Bool
+    var custom: [WorkspaceAction] = []
+    var runCustom: (WorkspaceAction) -> Void = { _ in }
     let select: (DockAction) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -786,6 +788,13 @@ struct DockActionPalette: View {
                 .textFieldStyle(.dockGlass)
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
+                    ForEach(custom.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }) {
+                        action in
+                        Button(action.icon + "  " + action.title) {
+                            dismiss()
+                            DispatchQueue.main.async { runCustom(action) }
+                        }.buttonStyle(.dockHover)
+                    }
                     ForEach(commands) { command in
                         Button {
                             guard command.isAvailable else { return }

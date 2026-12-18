@@ -86,6 +86,8 @@ struct SessionNavQueue: View, Equatable {
     @State private var isShowingProjectSheet = false
     private let sidebarSessionSeenStore = SidebarSessionSeenStore.shared
     @State private var botUnreadCounts: [String: Int] = [:]
+    @State private var reminders = SidebarReminders()
+    @State private var sidebarUndo: (id: UUID, title: String, perform: () async -> Bool)?
     @State private var unreadSidebarSessions: Set<ProfileScopedID> = []
     @State private var botUnreadIncomplete = true
     @State private var sidebarBookmarks: [String: [ProfileScopedID: [MessagePinRecord]]] = [:]
@@ -307,7 +309,19 @@ struct SessionNavQueue: View, Equatable {
 
     private func togglePin(_ session: HermesSession) {
         let pinned = isPinned(session)
-        Task { await model.toggleSessionPinned(session, isPinned: pinned) }
+        let gateway = primaryGatewayID
+        Task {
+            if await model.toggleSessionPinned(session, isPinned: pinned), pinned {
+                let owner = model
+                sidebarUndo = (
+                    UUID(), "Undo unpin",
+                    { [weak owner] in
+                        guard let owner, owner.gatewaySettings.id == gateway else { return false }
+                        return await owner.toggleSessionPinned(session, isPinned: false)
+                    }
+                )
+            }
+        }
     }
 
     /// The owning bot's pill, only when the rail mixes profiles.
@@ -317,6 +331,21 @@ struct SessionNavQueue: View, Equatable {
             let bot = botMode.botsByID[owner], !bot.isHidden
         else { return nil }
         return bot
+    }
+
+    private func changeArchive(_ session: HermesSession, hidden: Bool) async -> Bool {
+        let gateway = primaryGatewayID
+        let success = await model.setSessionHidden(session, hidden: hidden)
+        if success, hidden {
+            sidebarUndo = (
+                UUID(), "Undo archive",
+                { [weak model] in
+                    guard let model, model.gatewaySettings.id == gateway else { return false }
+                    return await model.setSessionHidden(session, hidden: false)
+                }
+            )
+        }
+        return success
     }
 
     private func openSession(_ session: HermesSession) {
@@ -356,6 +385,27 @@ struct SessionNavQueue: View, Equatable {
         let liveRequest = sidebarLiveRequest
         let peerArchives = remoteArchiveRequests
         listPanel(style: style)
+            .environment(
+                \.reminderScope,
+                SidebarReminderScope(
+                    store: reminders, gateway: primaryGatewayID, profile: sidebarSnapshot.inputs.profileScopeID)
+            )
+            .overlay(alignment: .bottomLeading) {
+                if let undo = sidebarUndo {
+                    Button(undo.title) {
+                        sidebarUndo = nil
+                        Task {
+                            if await undo.perform() {
+                                controlCenter.refreshProjectNavigation(); model.loadAllBotSessions(force: true)
+                            }
+                        }
+                    }.buttonStyle(.dockHover).dockPadding(8).background(style.background)
+                        .task(id: undo.id) {
+                            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                            if sidebarUndo?.id == undo.id { sidebarUndo = nil }
+                        }
+                }
+            }
             .dockShellPane()
             .task(id: searchRequest) {
                 guard let searchRequest else {
@@ -1180,7 +1230,19 @@ struct SessionNavQueue: View, Equatable {
                     includesPrimaryGateway && SessionRailSection.automations.isVisible(in: hiddenSidebarOptions)
                     ? recents.automations.filter(scope.includes) : []
                 let sections = navigationState.sectionOrder.filter { $0.isVisible(in: hiddenSidebarOptions) }
+                let reminderScope = SidebarReminderScope(
+                    store: reminders, gateway: primaryGatewayID, profile: sidebarSnapshot.inputs.profileScopeID)
+                let sleeping = conversations.filter { reminders.markers[reminderScope.key($0)]?.until != nil }
                 SessionSidebarSectionStack {
+                    if !sleeping.isEmpty {
+                        DockMenu {
+                            ForEach(sleeping) { session in
+                                Button("Wake " + session.displayTitle) { reminders.set(reminderScope.key(session)) }
+                            }
+                        } label: {
+                            Text("Snoozed · \(sleeping.count)").dockFont(.metadata).foregroundStyle(style.secondaryText)
+                        }
+                    }
                     connectionStatuses.dockPadding(.horizontal, 6)
                     ForEach(sections, id: \.self) { section in
                         let expanded = disclosure.binding(for: section, rendered: expandedSections.contains(section))
@@ -1337,7 +1399,7 @@ struct SessionNavQueue: View, Equatable {
                     return succeeded
                 },
                 onToggleHidden: { session, hidden in
-                    let succeeded = await model.setSessionHidden(session, hidden: hidden)
+                    let succeeded = await changeArchive(session, hidden: hidden)
                     if succeeded {
                         controlCenter.refreshProjectNavigation()
                     }
@@ -1579,7 +1641,8 @@ struct SessionNavQueue: View, Equatable {
         let inventory =
             expanded.wrappedValue && includesPrimaryGateway
             ? SessionSidebarFilterInventory(
-                inputs: snapshot.inputs, unreadSessions: unreadSidebarSessions,
+                inputs: snapshot.inputs,
+                unreadSessions: unreadSidebarSessions.union(reminders.unread(in: primaryGatewayID)),
                 confirmedAttention: section == .needsYou
                     ? primaryAttention?.attention ?? [:] : primaryAttention?.attention,
                 confirmedRunning: section == .running ? live?.ids ?? [] : nil,
@@ -1970,7 +2033,7 @@ struct SessionNavQueue: View, Equatable {
                 return succeeded
             },
             onToggleHidden: { selected, hidden in
-                let succeeded = await model.setSessionHidden(selected, hidden: hidden)
+                let succeeded = await changeArchive(selected, hidden: hidden)
                 if succeeded {
                     controlCenter.refreshProjectNavigation()
                     model.loadAllBotSessions(force: true)
@@ -2195,7 +2258,7 @@ struct SessionNavQueue: View, Equatable {
                 return succeeded
             },
             onToggleHidden: { selected, hidden in
-                let succeeded = await model.setSessionHidden(selected, hidden: hidden)
+                let succeeded = await changeArchive(selected, hidden: hidden)
                 if succeeded { controlCenter.refreshProjectNavigation() }
                 return succeeded
             },

@@ -551,6 +551,7 @@ struct PullRequestThreadListView: View {
     let record: PullRequestRecord
     var path: String? = nil
     var unresolvedOnly = false
+    var target: String?
     @State private var expanded = Set<String>()
     @State private var pendingReply: String?
     @State private var pendingResolve: String?
@@ -607,6 +608,8 @@ struct PullRequestThreadListView: View {
                         }
                     }
                 }.dockFont(.body).dockCard(padding: 10)
+                    .id("thread:" + thread.id)
+                    .onChange(of: target, initial: true) { _, id in if id == thread.id { expanded.insert(thread.id) } }
             }
             if let error = model.error, path != nil { Text(error).foregroundStyle(Color.dockWarning) }
         }

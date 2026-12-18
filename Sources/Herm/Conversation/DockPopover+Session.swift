@@ -429,8 +429,66 @@ extension DockPopover {
         .disabled(conversation.map(canRefresh) != true)
     }
 
+    private func jumpToDecision() {
+        let snapshot = SessionNavSidebarModel.shared(
+            model: workspaceModel, control: controlCenter, store: workspaceStore
+        ).snapshot
+        let sessions = snapshot.inputs.sessions.filter(\.appearsInSessionList)
+        let statuses = SidebarSessionStatusResolver.statuses(
+            for: sessions, snapshot: snapshot, seenStore: sidebarSessionSeenStore,
+            fallbackProfileID: workspaceModel.profileScopeID)
+        let ids = sessions.filter { statuses[$0.id]?.requiresInput == true }.map(\.id)
+        if let id = reviewStep(ids, current: model.sessionID, forward: true), id != model.sessionID,
+            let target = sessions.first(where: { $0.id == id })
+        {
+            openSessionInWorkspace(target)
+        }
+    }
+
     @ViewBuilder
     private func transcriptMenuActions(_ conversation: DockModel) -> some View {
+        Button("Copy concise transcript") {
+            let text = conversation.messages.compactMap { message -> String? in
+                guard message.systemEvent == nil, message.kanbanNotice == nil, message.hasBodyText,
+                    message.role == .user || message.role == .hermes
+                else { return nil }
+                let user = message.role == .user
+                let body = user ? GenerativeUIIntegration.displayUserText(message.text) : message.text
+                return (user ? "You: " : "Herm: ") + body
+            }.joined(separator: "\n\n")
+            if !text.isEmpty {
+                NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+            }
+        }
+        Button("Attach latest screenshot") {
+            let session = conversation.sessionID
+            Task {
+                let file = await Task.detached(priority: .userInitiated) { latestScreenshot() }.value
+                guard session == conversation.sessionID else { return }
+                if let file {
+                    conversation.stageImageFile(at: file)
+                } else {
+                    conversation.reportAttachmentError("No screenshot found in the macOS screenshot folder.")
+                }
+            }
+        }
+        Button("Previous pane") { commandPanes.togglePreviousPanel() }
+        if conversation === model, commandPanes.commandGatewayID == nil {
+            Button("Next pending decision") { jumpToDecision() }
+            Button("Send and next decision") {
+                guard !conversation.isSending, conversation.composer.peerBotMention == nil,
+                    conversation.approvalDetails == nil, conversation.activeClarification == nil,
+                    let id = conversation.sessionID
+                else { return }
+                conversation.send(onSubmission: { error in
+                    guard error == nil, conversation.sessionID == id, commandPanes.commandConversation === conversation
+                    else { return }
+                    jumpToDecision()
+                })
+            }.disabled(
+                conversation.isSending || conversation.draft.isEmpty || conversation.approvalDetails != nil
+                    || conversation.activeClarification != nil || conversation.composer.peerBotMention != nil)
+        }
         Button(isShowingMessageSearch ? "Close message search" : "Find in conversation", icon: .magnifyingGlass) {
             isShowingMessageSearch.toggle()
         }

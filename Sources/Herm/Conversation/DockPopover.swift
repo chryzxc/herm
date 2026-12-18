@@ -62,6 +62,10 @@ struct DockPopover: View {
     @StateObject var expandedReviewRouter = ExpandedReviewRouter()
     @StateObject var hostPresentation = DockHostPresentation()
     @StateObject var commandPalettePresentation = DockActionPalettePresentation()
+    @AppStorage("workspace.actions.v1") var actionData = Data()
+    @State var editingAction: WorkspaceAction?
+    @State var pendingRun: (WorkspaceAction, RichHostActionRouter.TerminalAction)?
+    @State var recentActions: [(id: UUID, status: String)] = []
     @State private var isShowingShortcutList = false
     @State private var presentationHostID = UUID()
     let workspaceModel: DockModel
@@ -399,10 +403,46 @@ struct DockPopover: View {
                     set: { if !$0 { commandPalettePresentation.dismiss() } }
                 )
             ) {
-                DockActionPalette(panes: commandPanes, repositoryAvailable: activeSessionRepositoryPath != nil) {
+                DockActionPalette(
+                    panes: commandPanes, repositoryAvailable: activeSessionRepositoryPath != nil,
+                    custom: commandPanes.commandGatewayID == nil ? visibleActions : [], runCustom: runWorkspaceAction
+                ) {
                     command in
                     runDockAction(command)
                     commandPalettePresentation.dismiss()
+                }
+            }
+            .dockSheet(isPresented: Binding(get: { editingAction != nil }, set: { if !$0 { editingAction = nil } })) {
+                if let action = editingAction {
+                    ActionEditor(
+                        action: action, project: activeSessionRepositoryPath, profile: model.profileScopeID,
+                        actions: allActions
+                    ) { updated in
+                        actionData = (try? JSONEncoder().encode(updated)) ?? actionData
+                        editingAction = nil
+                    }
+                }
+            }
+            .dockSheet(isPresented: Binding(get: { pendingRun != nil }, set: { if !$0 { pendingRun = nil } })) {
+                if let (action, terminal) = pendingRun {
+                    DockModal(
+                        title: "Run in local terminal?", subtitle: terminal.directory, width: 460, contentPadding: 16
+                    ) {
+                        ScrollView { Text(verbatim: action.value).dockFont(.body).textSelection(.enabled) }.frame(
+                            maxHeight: 160)
+                        HStack {
+                            Button("Cancel") { pendingRun = nil }
+                            Button("Run command") {
+                                pendingRun = nil
+                                guard localActionsAllowed, visibleActions.contains(action),
+                                    richHostRouter.terminal?.directory == terminal.directory
+                                else { return recordAction(action, "Unavailable") }
+                                do { try terminal.run(action.value); recordAction(action, "Launched") } catch {
+                                    recordAction(action, error.localizedDescription)
+                                }
+                            }
+                        }.buttonStyle(.dockHover)
+                    }
                 }
             }
             .dockSheet(isPresented: $isShowingShortcutList) {

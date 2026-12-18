@@ -1711,6 +1711,9 @@ extension DockPopover {
                         scopedSessionViewMenu(scopedChat, includesInspector: !showsInspector, style: style)
                             .fixedSize()
                     } else {
+                        if commandPanes.commandGatewayID == nil, commandPanes.commandConversation === model {
+                            workspaceActions
+                        }
                         sessionViewMenu(includesInspector: !showsInspector, style: style)
                             .fixedSize()
                     }

@@ -111,6 +111,9 @@ struct SessionInspector: View {
     /// opened in (by Hermes or a chat link) and stays out of every other session.
     @AppStorage("sessionInspector.browserSessions") private var browserSessionsRaw = ""
     @State private var isShowingNewTab = false
+    @State private var toolQuery = ""
+    @State private var managingTools = false
+    @AppStorage("inspector.toolOrder.v1") private var toolData = Data()
     @State private var simulatorSections: [String] = []
     @State private var reopenMonitor: Any?
     @State private var closingExtra: ExtraTab?
@@ -865,6 +868,85 @@ struct SessionInspector: View {
         return sectionTitle(section) + (requiresSetup ? " — Setup required" : "")
     }
 
+    private func toolPicker(_ entries: [SessionInspectorNewTab]) -> some View {
+        let prefs = (try? JSONDecoder().decode(ToolOrder.self, from: toolData)) ?? ToolOrder()
+        let ids = entries.map(\.toolKey)
+        let ordered = prefs.sorted(ids, reveal: managingTools || !toolQuery.isEmpty)
+        let tabs = orderedTabs.filter { toolQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(toolQuery) }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                DockSearchField(placeholder: "Search tabs and tools", text: $toolQuery)
+                Button(managingTools ? "Done" : "Edit") { managingTools.toggle() }.buttonStyle(.dockHover)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(ordered, id: \.self) { key in
+                        if let entry = entries.first(where: { $0.toolKey == key }),
+                            toolQuery.isEmpty || entry.title.localizedCaseInsensitiveContains(toolQuery)
+                        {
+                            HStack(spacing: 4) {
+                                if prefs.favorites.contains(key) { DockIcon(.pushPin, size: 12, color: .dockAccent) }
+                                toolEntry(entry)
+                                if managingTools { toolOptions(key, prefs, ordered) }
+                            }
+                        }
+                    }
+                    if !managingTools && !tabs.isEmpty {
+                        Text("Switch to tab").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                        ForEach(tabs) { tab in newTabRow(tab.title, icon: tab.icon, action: tab.select) }
+                    }
+                }
+            }.frame(maxHeight: 380)
+        }
+    }
+
+    private func toolOptions(_ key: String, _ prefs: ToolOrder, _ keys: [String]) -> some View {
+        func update(_ change: (inout ToolOrder) -> Void) {
+            var copy = prefs
+            change(&copy)
+            if let data = try? JSONEncoder().encode(copy) { toolData = data }
+        }
+        let pinned = prefs.favorites.contains(key)
+        let hidden = prefs.hidden.contains(key)
+        return DockMenu {
+            Button(pinned ? "Unfavorite" : "Favorite") {
+                update { if pinned { $0.favorites.removeAll { $0 == key } } else { $0.favorites.append(key) } }
+            }
+            Button(hidden ? "Show" : "Hide") {
+                update { if hidden { $0.hidden.removeAll { $0 == key } } else { $0.hidden.append(key) } }
+            }
+            if let index = keys.firstIndex(of: key) {
+                ForEach([-1, 1], id: \.self) { delta in
+                    if keys.indices.contains(index + delta), prefs.favorites.contains(keys[index + delta]) == pinned {
+                        Button(delta < 0 ? "Move up" : "Move down") {
+                            update { copy in
+                                copy.order = keys + prefs.order.filter { !keys.contains($0) }
+                                copy.order.swapAt(index, index + delta)
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            Text(hidden ? "Hidden" : "•••").dockFont(.metadata)
+        }.accessibilityLabel("Customize tool")
+    }
+
+    @ViewBuilder private func toolEntry(_ entry: SessionInspectorNewTab) -> some View {
+        switch entry {
+        case .reopenClosed:
+            newTabRow(entry.title, icon: entry.icon) { reopenLastClosed() }
+        case .conversation:
+            conversationMenu { newTabLabel(entry.title, icon: entry.icon, hasSubmenu: true) }
+        case .plugin(let id, let name, let codicon):
+            newTabRow(name, icon: entry.icon, codicon: codicon) { openPlugin(id) }
+        case .section(let section):
+            newTabRow(newTabTitle(entry, section: section), icon: entry.icon) {
+                if entry.opensAdditionalInstance { openNew(section) } else { reopen(section) }
+            }
+        }
+    }
+
     private var newTabMenu: some View {
         let entries =
             SessionInspectorNewTab.menu(
@@ -884,24 +966,12 @@ struct SessionInspector: View {
         .help("New tab")
         .accessibilityLabel("New tab")
         .dockPopover(isPresented: $isShowingNewTab, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(entries) { entry in
-                    switch entry {
-                    case .reopenClosed:
-                        newTabRow(entry.title, icon: entry.icon) { reopenLastClosed() }
-                    case .conversation:
-                        conversationMenu { newTabLabel(entry.title, icon: entry.icon, hasSubmenu: true) }
-                    case .plugin(let id, let name, let codicon):
-                        newTabRow(name, icon: entry.icon, codicon: codicon) { openPlugin(id) }
-                    case .section(let section):
-                        newTabRow(newTabTitle(entry, section: section), icon: entry.icon) {
-                            if entry.opensAdditionalInstance { openNew(section) } else { reopen(section) }
-                        }
-                    }
+            toolPicker(entries)
+                .dockPadding(6)
+                .frame(width: 300)
+                .onDisappear {
+                    managingTools = false; toolQuery = ""
                 }
-            }
-            .dockPadding(6)
-            .frame(minWidth: 180)
             .task {
                 guard !usesGatewayTools else { return }
                 iosSetupProbe.selectDevice("")
