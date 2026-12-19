@@ -6,13 +6,15 @@ enum DisplayLink {
         guard var parts = URLComponents(url: base, resolvingAgainstBaseURL: false),
             let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
             !ticket.isEmpty,
-            parts.scheme == "https" || (parts.scheme == "http" && ["127.0.0.1", "[::1]"].contains(host))
+            parts.scheme == "https"
+                || (parts.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host.lowercased()))
         else { throw URLError(.unsupportedURL) }
         parts.scheme = parts.scheme == "https" ? "wss" : "ws"
         parts.fragment = nil
-        if !parts.path.hasSuffix("/") { parts.path += "/" }
-        parts.path += "api/display/ws"
+        if !parts.percentEncodedPath.hasSuffix("/") { parts.percentEncodedPath += "/" }
+        parts.percentEncodedPath += "api/display/ws"
         parts.queryItems = [URLQueryItem(name: "display_ticket", value: ticket)]
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = parts.url else { throw URLError(.badURL) }
         return url
     }

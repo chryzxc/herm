@@ -2,14 +2,30 @@ import SwiftUI
 
 struct DesktopActions: View {
     let model: DockModel
+    @State private var localScreenSupported = false
+
     var body: some View {
-        if let session = model.workflowSession, let gateway = model.gateway, !gateway.isLocal, let id = model.sessionID
-        {
+        if let session = model.workflowSession, let gateway = model.gateway, let id = model.sessionID {
             let profile = session.profileID ?? model.profileScopeID ?? "default"
-            RemoteActions(
-                gateway: gateway, access: gateway.computerAccess, profile: profile, session: id,
-                machine: model.gatewaySettings.name
-            ).id([model.gatewaySettings.id, profile, id])
+            VStack(spacing: 0) {
+                if !gateway.isLocal || localScreenSupported {
+                    RemoteActions(
+                        gateway: gateway, access: gateway.computerAccess, profile: profile, session: id,
+                        machine: model.gatewaySettings.name
+                    ).id([model.gatewaySettings.id, profile, id])
+                }
+            }
+            .task(id: [
+                gateway.connectionIdentity.uuidString, profile, gateway.desktopBase == nil ? "offline" : "online",
+            ]) {
+                localScreenSupported = false
+                guard gateway.isLocal, gateway.desktopBase != nil else { return }
+                // A local gateway may host a Linux sandbox even when the Mac cannot host a desktop.
+                let state = try? await gateway.request(
+                    HermesFeatureIDs.ID.displayStatus.rawValue, params: ["profile": profile])
+                guard !Task.isCancelled else { return }
+                localScreenSupported = state?["supported"] as? Bool == true
+            }
         }
     }
 }
@@ -35,16 +51,18 @@ private struct RemoteActions: View {
                     screen = Screen(id: gateway.connectionIdentity)
                 }
                 .disabled(gateway.desktopBase == nil)
-                .help("Watch the agent’s remote desktop. Your mouse and keyboard stay local until you take control.")
-                if access.scope != nil {
-                    Button("Stop Mac access") { access.disable(gateway) }
-                        .help("Stop accepting command requests from this chat on this Mac.")
-                } else {
-                    Button("Use this Mac…") {
-                        identity = gateway.connectionIdentity
-                        confirming = true
-                    }.disabled(access.busy || gateway.desktopBase == nil)
-                        .help("Let this chat request commands on this Mac. Each command needs your approval.")
+                .help("Watch the agent’s virtual desktop. Your mouse and keyboard stay local until you take control.")
+                if !gateway.isLocal {
+                    if access.scope != nil {
+                        Button("Stop Mac access") { access.disable(gateway) }
+                            .help("Stop accepting command requests from this chat on this Mac.")
+                    } else {
+                        Button("Use this Mac…") {
+                            identity = gateway.connectionIdentity
+                            confirming = true
+                        }.disabled(access.busy || gateway.desktopBase == nil)
+                            .help("Let this chat request commands on this Mac. Each command needs your approval.")
+                    }
                 }
             }.buttonStyle(.dockCompact)
             if !access.message.isEmpty { Text(access.message) }

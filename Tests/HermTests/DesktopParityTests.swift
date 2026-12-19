@@ -21,6 +21,19 @@ struct DesktopParityTests {
         #expect(nodes.first?.date == Date(timeIntervalSince1970: 123))
     }
 
+    @Test func directScreenEndpoints() throws {
+        for (base, target) in [
+            ("http://localhost:9120", "ws://localhost:9120"),
+            ("http://127.0.0.1:9120", "ws://127.0.0.1:9120"),
+            ("http://[::1]:9120", "ws://[::1]:9120"),
+            ("https://host.example:9443/a%2Fb/", "wss://host.example:9443/a%2Fb"),
+            ("https://cloud.example", "wss://cloud.example"),
+        ] {
+            let url = try DisplayLink.url(URL(string: base)!, ticket: "a+b")
+            #expect(url.absoluteString == target + "/api/display/ws?display_ticket=a%2Bb")
+        }
+    }
+
     @Test func displayIsBoundToItsAuthenticatedHost() throws {
         #expect(throws: (any Error).self) { try DisplayLink.url(URL(string: "http://example.org")!, ticket: "abc") }
         let url = try DisplayLink.url(URL(string: "https://example.org/path?token=secret")!, ticket: "a&b")

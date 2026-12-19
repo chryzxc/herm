@@ -71,7 +71,7 @@ final class HermesGateway: NSObject {
     let screenDisconnected = PassthroughSubject<Void, Never>()
     let computerAccess = ComputerAccess()
     var desktopBase: URL? {
-        guard !isLocal, hasEstablishedSocket, let baseURL,
+        guard hasEstablishedSocket, let baseURL,
             (try? DisplayLink.url(baseURL, ticket: "check")) != nil
         else { return nil }
         return baseURL

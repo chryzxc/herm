@@ -6,6 +6,7 @@ struct AgentScreen: View {
     let profile: String
     let identity: UUID
     @Binding var presented: Bool
+    @State private var blocker: String?
     @State private var installCommand: String?
     @State private var stream: URL?
     @State private var viewer = ""
@@ -43,11 +44,17 @@ struct AgentScreen: View {
                     status = active ? "Watching" : "Screen disconnected"
                     if !active { detach() }
                 }.id(stream)
+            } else if let blocker {
+                Spacer()
+                Text(verbatim: blocker).textSelection(.enabled).frame(maxWidth: 600)
+                Spacer()
             } else if let installCommand {
                 Spacer()
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Set up the remote desktop").dockFont(.body, weight: .semibold)
-                    Text("Review this command from the gateway. Run it on the server over SSH, then choose Reconnect.")
+                    Text(
+                        "Review this command and run it in the gateway server’s terminal, directly or over SSH. Then choose Reconnect."
+                    )
                     Text(verbatim: installCommand).monospaced().textSelection(.enabled)
                     DockCopyButton(
                         installCommand, label: "Copy command", accessibilityLabel: "Copy server setup command"
@@ -80,6 +87,7 @@ struct AgentScreen: View {
 
     private func attach() async {
         guard !busy else { return }
+        blocker = nil
         installCommand = nil
         guard gateway.isCurrentConnection(identity), gateway.desktopBase != nil else {
             status = "Close this viewer and reopen Agent screen on a secure connection."
@@ -105,7 +113,11 @@ struct AgentScreen: View {
                 return
             }
             if state["running"] as? Bool != true {
-                guard gateway.isCurrentConnection(identity), presented else { return }
+                if let reason = state["blocker"] as? String, !reason.isEmpty {
+                    blocker = reason
+                    status = "Desktop cannot start"
+                    return
+                }
                 _ = try await gateway.request(HermesFeatureIDs.ID.displayStart.rawValue, params: params)
             }
             guard gateway.isCurrentConnection(identity), presented else { return }
@@ -162,6 +174,7 @@ struct AgentScreen: View {
         if !viewer.isEmpty, controlling || busy { release(viewer) }
         viewer = ""
         key = ""
+        blocker = nil
         installCommand = nil
         stream = nil
         controlling = false
@@ -218,7 +231,7 @@ private struct ScreenStream: NSViewRepresentable {
         web.navigationDelegate = context.coordinator
         web.loadHTMLString(
             """
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self' \(url.scheme ?? "wss")://\(url.host ?? ""):\(url.port ?? 443); img-src data: blob:; style-src 'unsafe-inline'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self' \(url.scheme ?? "wss")://\(url.host ?? ""):\(url.port ?? (url.scheme == "ws" ? 80 : 443)); img-src data: blob:; style-src 'unsafe-inline'">
             <style>body,html{margin:0;height:100%;overflow:hidden;background:transparent}</style><body></body>
             """, baseURL: base)
         return web
