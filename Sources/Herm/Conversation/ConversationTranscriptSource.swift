@@ -686,6 +686,21 @@ extension ConversationTranscriptSource {
         return model.displayedTranscriptMessages.first { $0.id == target.messageID }
     }
 
+    func replyToSelection(_ text: String, target: MessageNavigatorTarget) {
+        guard model.sessionActionsReady, let message = message(for: target),
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return }
+        reply(to: message, selection: text)
+        model.requestComposerFocus()
+    }
+
+    private func reply(to message: ChatMessage, selection: String? = nil) {
+        model.replyQuote = ReplyQuote(
+            author: message.botDisplayName ?? bots.botsByID[message.botProfileID ?? model.activeBotProfileID ?? ""]?
+                .name ?? "Herm",
+            text: selection ?? GenerativeUIIntegration.readableText(message), isSelection: selection != nil)
+    }
+
     func perform(_ kind: ConversationMessageActionKind, target: MessageNavigatorTarget) {
         guard let message = message(for: target) else { return }
         guard kind == .copy || model.sessionActionsReady else { return }
@@ -695,10 +710,7 @@ extension ConversationTranscriptSource {
         case .readAloud:
             voice.toggle(messageID: message.id, text: GenerativeUIIntegration.readableText(message))
         case .reply:
-            model.replyQuote = ReplyQuote(
-                author: message.botDisplayName ?? bots.botsByID[message.botProfileID ?? model.activeBotProfileID ?? ""]?
-                    .name ?? "Herm",
-                text: GenerativeUIIntegration.readableText(message))
+            reply(to: message)
         case .branch:
             actions.run(message.id, action: kind) { [weak self] in
                 guard let self, let current = self.message(for: target) else { return }

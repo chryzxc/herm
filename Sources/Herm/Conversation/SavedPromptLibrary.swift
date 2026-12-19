@@ -10,7 +10,7 @@ struct SavedPromptLibrary: View {
     @State private var saving = false
     @Environment(\.dismiss) private var dismiss
     private var prompts: [QuickDraftRecord] {
-        store.records.filter { $0.savedName != nil && $0.destination.profileID == model.profileScopeID }
+        store.savedPrompts(for: model.profileScopeID)
     }
     var body: some View {
         DockModal(title: "Saved prompts", width: nil) {
@@ -91,27 +91,33 @@ struct SavedPromptLibrary: View {
     }
     private func restore(_ record: QuickDraftRecord) {
         do {
-            let urls = try record.files.map { try $0.url() }
-            let images = try zip(record.files, urls).filter { $0.0.kind == .image }.map { _, url in
-                guard let image = NSImage(contentsOf: url) else {
-                    throw QuickDraftError.message("A saved image is unavailable. Select it again.")
-                }
-                return image
-            }
-            var imageIndex = 0
-            for (file, url) in zip(record.files, urls) {
-                if file.kind == .image {
-                    _ = model.stageImage(images[imageIndex])
-                    imageIndex += 1
-                } else if file.kind == .pdf {
-                    model.stagePDFFile(at: url)
-                }
-            }
-            model.restoreCapturedText(
-                record.text,
-                contexts: record.contexts
-                    ?? record.sources.map { ChatContext(id: UUID().uuidString, title: "Saved context", body: $0) })
+            try model.restoreSavedPrompt(record)
             dismiss()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+extension DockModel {
+    func restoreSavedPrompt(_ record: QuickDraftRecord) throws {
+        let urls = try record.files.map { try $0.url() }
+        let images = try zip(record.files, urls).filter { $0.0.kind == .image }.map { _, url in
+            guard let image = NSImage(contentsOf: url) else {
+                throw QuickDraftError.message("A saved image is unavailable. Select it again.")
+            }
+            return image
+        }
+        var imageIndex = 0
+        for (file, url) in zip(record.files, urls) {
+            if file.kind == .image {
+                _ = stageImage(images[imageIndex])
+                imageIndex += 1
+            } else if file.kind == .pdf {
+                stagePDFFile(at: url)
+            }
+        }
+        restoreCapturedText(
+            record.text,
+            contexts: record.contexts
+                ?? record.sources.map { ChatContext(id: UUID().uuidString, title: "Saved context", body: $0) })
     }
 }

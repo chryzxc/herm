@@ -490,6 +490,10 @@ extension DockPopover {
             case .voice, .workflow, .captureWindow: return
             default: break
             }
+        } else if case .workspace(let id) = action {
+            guard let item = visibleActions.first(where: { $0.id == id }) else { return }
+            DispatchQueue.main.async { runWorkspaceAction(item) }
+            return
         } else if let actionHandler = commandPalettePresentation.actionHandler {
             actionHandler(action)
             return
@@ -502,7 +506,7 @@ extension DockPopover {
             model.requestComposerFocus()
         case .newChat:
             startNewConversation()
-        case .focusComposer, .stop:
+        case .focusComposer, .stop, .workspace:
             break
         case .voice:
             workspaceModel.voiceCapture.onStartNotchVoice?()
@@ -1711,6 +1715,9 @@ extension DockPopover {
                         scopedSessionViewMenu(scopedChat, includesInspector: !showsInspector, style: style)
                             .fixedSize()
                     } else {
+                        if commandPanes.commandGatewayID == nil, commandPanes.commandConversation === model {
+                            workspaceActions
+                        }
                         sessionViewMenu(includesInspector: !showsInspector, style: style)
                             .fixedSize()
                     }

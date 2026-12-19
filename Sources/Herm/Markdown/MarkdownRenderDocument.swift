@@ -109,6 +109,24 @@ enum MarkdownRenderDocumentCache {
     }
 }
 
+struct ConversationQuoteTarget: Equatable {
+    weak var source: ConversationTranscriptSource?
+    let sessionID: String?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.source === rhs.source && lhs.sessionID == rhs.sessionID
+    }
+
+    @MainActor func callAsFunction(_ quote: String, messageID: UUID) {
+        guard let sessionID else { return }
+        source?.replyToSelection(quote, target: .init(sessionID: sessionID, messageID: messageID))
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var quoteInConversation: ConversationQuoteTarget? = nil
+}
+
 /// Persistent AppKit host for a long message. SwiftUI owns the row and the
 /// transcript scroll view; this host owns only the block projections and their
 /// intrinsic measurement. A coordinator keeps the same container alive while
@@ -156,6 +174,7 @@ struct NativeMarkdownDocumentHost: NSViewRepresentable, Equatable {
     func makeNSView(context: Context) -> NativeMarkdownDocumentContainerView {
         let view = NativeMarkdownDocumentContainerView()
         view.scrollController = scrollController
+        view.quoteSelection = context.environment.quoteInConversation
         view.markdownOpenURL = context.environment.markdownOpenURL
         view.keepsAccessibilitySectionsMounted = voiceOverEnabled || switchControlEnabled
         view.resizeMeasurement = resizeMeasurement
@@ -167,6 +186,7 @@ struct NativeMarkdownDocumentHost: NSViewRepresentable, Equatable {
 
     func updateNSView(_ nsView: NativeMarkdownDocumentContainerView, context: Context) {
         nsView.scrollController = scrollController
+        nsView.quoteSelection = context.environment.quoteInConversation
         nsView.markdownOpenURL = context.environment.markdownOpenURL
         nsView.keepsAccessibilitySectionsMounted = voiceOverEnabled || switchControlEnabled
         nsView.resizeMeasurement = resizeMeasurement
@@ -322,6 +342,7 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     }
     weak var scrollController: ConversationScrollController?
     var retainsStreamingMeasurements = false
+    var quoteSelection: ConversationQuoteTarget?
     var markdownOpenURL = OpenURLAction {
         ExternalOpen.open($0)
         return .handled
@@ -354,6 +375,7 @@ final class NativeMarkdownDocumentContainerView: NSView, MarkdownLinkHost {
     var mountedSectionViews: [NSView] { mountedIndices.sorted().compactMap { entries[$0].view } }
     private var source = ""
     private var completedDocumentKey: MarkdownRenderKey?
+    var quoteMessageID: UUID? { isStreamingDocument ? nil : completedDocumentKey?.messageID }
     private var renderedSections: [MarkdownRenderSection] = []
     private var isStreamingDocument = false
     private(set) var sectionMeasurementCount = 0
@@ -1614,6 +1636,28 @@ extension NSTextView {
 }
 
 final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableSection {
+    private var quoteHost: NativeMarkdownDocumentContainerView? {
+        var parent = superview
+        while let view = parent {
+            if let host = view as? NativeMarkdownDocumentContainerView { return host }
+            parent = view.superview
+        }
+        return nil
+    }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        if selectedRange().length > 0, quoteHost?.quoteSelection != nil, quoteHost?.quoteMessageID != nil {
+            menu.addItem(withTitle: "Quote in chat", action: #selector(quoteSelectedText), keyEquivalent: "").target =
+                self
+        }
+        return menu
+    }
+    @objc private func quoteSelectedText() {
+        guard selectedRange().length > 0, let range = Range(selectedRange(), in: string) else { return }
+        guard let host = quoteHost, let id = host.quoteMessageID else { return }
+        host.quoteSelection?(String(string[range]), messageID: id)
+    }
+
     var markdownOpenURL: OpenURLAction?
     private var renderedMarkdown: String?
     private var renderedKind: MarkdownRenderSectionKind?

@@ -684,6 +684,18 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     }
 
     var body: some View {
+        if marker?.until == nil || sessionStatus.requiresInput || session.isHidden { visibleSessionRow }
+    }
+    @Environment(\.reminderScope) private var reminderScope
+    private var marker: SidebarReminders.Marker? {
+        guard gatewayID == nil, let scope = reminderScope else { return nil }
+        return scope.store.markers[scope.key(session)]
+    }
+    private func openMarkedSession() {
+        if marker != nil, let scope = reminderScope { scope.store.setUnread(false, for: [scope.key(session)]) }
+        onSelect(session)
+    }
+    @ViewBuilder private var visibleSessionRow: some View {
         let _ = HermPerformanceRecorder.countBody("SessionNavSidebarSessionRow")
         let repository = self.repository
         let preview = isEditingTitle ? nil : self.preview
@@ -735,7 +747,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         // the same spacing the Bots list uses (`DockSidebarListMetrics`).
         .dockPadding(.vertical, DockSidebarListMetrics.rowGap)
         // The row background already tracks hover; a second hover tracker doubled the work per row while scrolling.
-        .dockTapAction { if !isEditingTitle { onSelect(session) } }
+        .dockTapAction { if !isEditingTitle { openMarkedSession() } }
         .sessionPaneDraggable(
             SessionPaneDrag(session: session, gatewayID: gatewayID),
             isEnabled: !isEditingTitle, pinnedDrag: pinnedDrag
@@ -745,7 +757,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         .focused($rowFocused)
         .onKeyPress(.return) {
             guard !isEditingTitle else { return .ignored }
-            onSelect(session)
+            openMarkedSession()
             return .handled
         }
         .accessibilityElement(children: .contain)
@@ -896,7 +908,9 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     private var statusIndicator: some View {
         ZStack {
             Color.clear
-            SidebarSessionStatusIndicator(session: session, status: sessionStatus)
+            SidebarSessionStatusIndicator(
+                session: session,
+                status: marker?.unread == true && sessionStatus == .none ? .unreadComplete : sessionStatus)
         }
         .frame(width: SessionFailureWarning.statusSlotWidth, height: 18, alignment: .trailing)
         // Shapes and spinners have no text baseline; center on the title's x-height so every state lines up.
@@ -943,6 +957,18 @@ struct SessionNavSidebarSessionRow: View, Equatable {
 
     @ViewBuilder
     private var contextActions: some View {
+        if gatewayID == nil, let scope = reminderScope, !session.isHidden {
+            let key = scope.key(session)
+            Button(marker?.unread == true ? "Clear unread flag" : "Mark unread") {
+                scope.store.setUnread(marker?.unread != true, for: [key])
+            }
+            if !sessionStatus.requiresInput {
+                Button("Snooze for one hour") { scope.store.snooze(key, until: Date().addingTimeInterval(3600)) }
+                Button("Snooze for one day") {
+                    scope.store.snooze(key, until: Calendar.current.date(byAdding: .day, value: 1, to: Date()))
+                }
+            }
+        }
         Button(isPinned ? "Unpin" : "Pin", icon: isPinned ? .pushPinSlash : .pushPin) {
             onTogglePin(session)
         }

@@ -24,6 +24,23 @@ final class SessionTerminalEmulator: NSObject, @preconcurrency TerminalViewDeleg
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
         session?.resize(columns: newCols, rows: newRows)
     }
+    func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        guard let url = WorkspaceAction.webURL(link) else { return }
+        let menu = NSMenu()
+        for (label, action) in [("Open in browser", #selector(openURL)), ("Copy link", #selector(copyURL))] {
+            let item = menu.addItem(withTitle: label, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = url
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+    @objc private func openURL(_ sender: NSMenuItem) {
+        if let url = sender.representedObject as? URL { ExternalOpen.open(url) }
+    }
+    @objc private func copyURL(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(url.absoluteString, forType: .string)
+    }
     func setTerminalTitle(source: TerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {}
@@ -149,7 +166,18 @@ final class ContextTerminalView: TerminalView {
         item.target = self
         item.isEnabled = !selection.getSelectedText().isEmpty && onAttach != nil
         menu.addItem(item)
+        menu.addItem(
+            withTitle: "Copy terminal context (up to 80 rows)", action: #selector(copyContext), keyEquivalent: ""
+        ).target = self
         return menu
+    }
+    @objc private func copyContext() {
+        let terminal = getTerminal()
+        let text = (max(0, terminal.rows - 80)..<terminal.rows).compactMap {
+            terminal.getLine(row: $0)?.translateToString(trimRight: true)
+        }.joined(separator: "\n")
+        NSPasteboard.general.clearContents();
+        NSPasteboard.general.setString(String(text.suffix(16000)), forType: .string)
     }
     @objc private func attachSelection() {
         onAttach?(selection.getSelectedText(), selection.start.row + 1, selection.end.row + 1)

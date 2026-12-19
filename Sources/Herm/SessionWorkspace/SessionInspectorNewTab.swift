@@ -125,6 +125,14 @@ extension SessionInspector {
 /// Shared entries for the inspector's plus menu and empty grid. Panel-only
 /// actions stay separate from persisted inspector sections.
 enum SessionInspectorNewTab: Hashable, Identifiable {
+    var toolKey: String {
+        switch self {
+        case .reopenClosed: "reopen"
+        case .conversation: "conversation"
+        case .section(let section): "section:" + section.rawValue
+        case .plugin(let id, _, _): "plugin:" + id
+        }
+    }
     typealias Section = SessionInspector.Section
 
     case reopenClosed
