@@ -244,12 +244,14 @@ struct ActionEditor: View {
     @State private var makePrimary = false
 
     private var kindSelection: Binding<WorkspaceAction.Kind> {
-        Binding(get: { action.kind }) { kind in
-            guard kind != action.kind else { return }
-            action.kind = kind
-            action.value = ""
-            action.promptID = nil
-        }
+        Binding(
+            get: { action.kind },
+            set: { kind in
+                guard kind != action.kind else { return }
+                action.kind = kind
+                action.value = ""
+                action.promptID = nil
+            })
     }
 
     private func menuLabel(_ value: String) -> some View {

@@ -414,7 +414,7 @@ struct GatewayConnectionSettingsView: View {
                         Button("Register with Hermes Agent", icon: .plug) {
                             Task { await model.registerSavedSSHGateway() }
                         }
-                            .disabled(hasEdits)
+                        .disabled(hasEdits)
                     }
                     Button("Save for next restart", icon: .floppyDisk) { Task { await model.save() } }.disabled(
                         !hasEdits)
