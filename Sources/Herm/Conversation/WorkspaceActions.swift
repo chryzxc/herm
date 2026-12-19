@@ -127,78 +127,110 @@ struct ActionEditor: View {
                 return prompts.records.contains { $0.id == id && $0.savedName != nil }
             })
         let saved = prompts.savedPrompts(for: profile)
-        DockModal(title: "Workspace action", subtitle: action.project ?? "All projects", width: 460, contentPadding: 16)
-        {
-            HStack {
-                DockTextField("Icon", text: $action.icon).frame(width: 52)
-                DockTextField("Name", text: $action.title)
+        let editing = remaining.count < actions.count
+        let invalid =
+            conflict || action.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !action.hasPayload(availablePrompts: saved.map(\.id)) || action.icon.count != 1
+        DockModal(title: editing ? "Edit workspace action" : "New workspace action", width: 480) {
+            HStack(spacing: 12) {
+                labeledField("Icon") {
+                    DockTextField("Icon", text: $action.icon).frame(width: 54)
+                }
+                labeledField("Name") {
+                    DockTextField("Action name", text: $action.title)
+                }
             }.textFieldStyle(.dockGlass)
-            HStack {
-                DockMenu {
-                    ForEach(WorkspaceAction.Kind.allCases, id: \.self) { kind in
-                        Button(kind.rawValue.capitalized) {
-                            guard kind != action.kind else { return }
-                            action.kind = kind
-                            action.value = ""
-                            action.promptID = nil
-                        }
+
+            VStack(alignment: .leading, spacing: 10) {
+                DockSegmentedPicker(
+                    selection: kindSelection, options: [(.prompt, "Prompt"), (.terminal, "Terminal"), (.url, "URL")])
+                if action.kind == .prompt {
+                    if action.promptID == nil && !action.value.isEmpty {
+                        DockTextField("Prompt", text: $action.value).textFieldStyle(.dockGlass)
                     }
-                } label: {
-                    Text(action.kind.rawValue.capitalized)
-                }
-                DockMenu {
-                    Button("All projects") { action.project = nil }
-                    if let project { Button(project) { action.project = project } }
-                } label: {
-                    Text("Scope")
-                }
-                DockMenu {
-                    Button("None") { action.key = "" }
-                    ForEach(1...9, id: \.self) { n in Button("⌃⌥⌘\(n)") { action.key = String(n) } }
-                } label: {
-                    Text(action.key.isEmpty ? "Shortcut" : "⌃⌥⌘" + action.key)
-                }
-            }
-            if action.kind == .prompt {
-                if action.promptID == nil && !action.value.isEmpty {
-                    DockTextField("Prompt", text: $action.value).textFieldStyle(.dockGlass)
-                }
-                if saved.isEmpty {
-                    Text("Save a draft in Saved prompts first.").dockFont(.metadata).foregroundStyle(
-                        Color.dockSecondaryText)
-                } else {
-                    DockMenu {
-                        ForEach(saved) { record in
-                            Button(record.savedName ?? "Prompt") {
-                                if action.title.isEmpty { action.title = record.savedName ?? "Prompt" }
-                                action.linkPrompt(record.id)
+                    if saved.isEmpty {
+                        ModalNote(text: "Save a draft in Saved prompts first.")
+                    } else {
+                        DockMenu(outlined: true) {
+                            ForEach(saved) { record in
+                                Button(record.savedName ?? "Prompt") {
+                                    if action.title.isEmpty { action.title = record.savedName ?? "Prompt" }
+                                    action.linkPrompt(record.id)
+                                }
                             }
-                        }
-                    } label: {
-                        Text(saved.first(where: { $0.id == action.promptID })?.savedName ?? "Choose saved prompt")
+                        } label: {
+                            menuLabel(
+                                saved.first(where: { $0.id == action.promptID })?.savedName ?? "Choose saved prompt")
+                        }.accessibilityLabel("Saved prompt")
+                            .accessibilityValue(saved.first(where: { $0.id == action.promptID })?.savedName ?? "None")
                     }
+                } else {
+                    DockTextField(action.kind == .url ? "https://…" : "Terminal command", text: $action.value)
+                        .textFieldStyle(.dockGlass)
                 }
-            } else {
-                DockTextField(action.kind == .url ? "https://…" : "Command", text: $action.value).textFieldStyle(
-                    .dockGlass)
             }
-            Text(conflict ? "Shortcut already used" : "Stored locally. Do not include secrets.").dockFont(.metadata)
-                .foregroundStyle(Color.dockSecondaryText)
-            HStack {
-                if remaining.count < actions.count { Button("Remove") { save(remaining) } }
-                Spacer()
-                Button("Cancel") { dismiss() }
-                Group {
-                    Button("Make primary") { save([action] + remaining) }
-                    Button("Save") {
-                        var updated = remaining
-                        updated.insert(action, at: actions.firstIndex { $0.id == action.id } ?? remaining.count)
-                        save(updated)
+
+            HStack(spacing: 12) {
+                labeledField("Scope") {
+                    DockMenu(outlined: true) {
+                        Button("All projects") { action.project = nil }
+                        if let project { Button(project) { action.project = project } }
+                    } label: {
+                        menuLabel(action.project ?? "All projects")
+                    }.help(action.project ?? "All projects")
+                }
+                labeledField("Shortcut") {
+                    DockMenu(outlined: true) {
+                        Button("None") { action.key = "" }
+                        ForEach(1...9, id: \.self) { n in Button("⌃⌥⌘\(n)") { action.key = String(n) } }
+                    } label: {
+                        menuLabel(action.key.isEmpty ? "None" : "⌃⌥⌘" + action.key)
                     }
-                }.disabled(
-                    conflict || action.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || !action.hasPayload(availablePrompts: saved.map(\.id)) || action.icon.count != 1)
-            }.buttonStyle(.dockHover)
+                }.frame(width: 132)
+            }
+            if !remaining.isEmpty && actions.first?.id != action.id {
+                Toggle("Make primary", isOn: $makePrimary).toggleStyle(DockCheckboxStyle())
+            }
+            if conflict {
+                ModalNote(text: "Shortcut already in use. Choose another or select None.", tone: .dockDestructive)
+            } else if action.icon.count != 1 {
+                ModalNote(text: "Use one character or emoji for the icon.", tone: .dockDestructive)
+            } else if action.kind == .url && !action.value.isEmpty && action.url == nil {
+                ModalNote(text: "Enter an HTTP or HTTPS URL without credentials.", tone: .dockDestructive)
+            } else {
+                ModalNote(text: "Stored locally. Do not include secrets.")
+            }
+        } footer: {
+            if editing {
+                Button("Remove", role: .destructive) { save(remaining) }.buttonStyle(.dockSecondary)
+            }
+            modalActions(
+                primaryTitle: "Save", isDisabled: invalid, isPending: false, onCancel: { dismiss() },
+                onPrimary: {
+                    var updated = remaining
+                    let index = actions.firstIndex { $0.id == action.id } ?? remaining.count
+                    updated.insert(action, at: makePrimary ? 0 : index)
+                    save(updated)
+                })
+        }
+    }
+
+    @State private var makePrimary = false
+
+    private var kindSelection: Binding<WorkspaceAction.Kind> {
+        Binding(get: { action.kind }) { kind in
+            guard kind != action.kind else { return }
+            action.kind = kind
+            action.value = ""
+            action.promptID = nil
+        }
+    }
+
+    private func menuLabel(_ value: String) -> some View {
+        HStack(spacing: 6) {
+            Text(value).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            DockIcon(.caretUpDown, size: 11, color: .dockMetadataText)
         }
     }
 }
