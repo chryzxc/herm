@@ -68,6 +68,14 @@ extension DockPopover {
         commandPanes.commandGatewayID == nil && commandPanes.commandConversation === model
     }
 
+    private func actionHelp(_ item: WorkspaceAction) -> String {
+        switch item.kind {
+        case .prompt: "Add the prompt to your draft without sending it."
+        case .url: "Open the link in your default browser."
+        case .terminal: "Review the command and working directory before running it."
+        }
+    }
+
     var workspaceActionsMenu: some View {
         let items = visibleActions
         return DockMenu("Workspace actions", icon: .play) {
@@ -84,6 +92,7 @@ extension DockPopover {
                         Text(item.icon)
                     }
                 }
+                .help(actionHelp(item))
             }
             Button("New action…", icon: .plus) { editingAction = WorkspaceAction(project: activeSessionRepositoryPath) }
             if !profileActions.isEmpty {
@@ -96,6 +105,7 @@ extension DockPopover {
                 } label: {
                     Label("Manage actions", icon: .slidersHorizontal)
                 }
+                .help("Edit or remove an action, including actions from other projects.")
             }
         }
     }
@@ -109,7 +119,9 @@ extension DockPopover {
             } label: {
                 Text(first.icon).dockFont(.body)
             }
-            .buttonStyle(.dockHover).help(first.title).accessibilityLabel(first.title)
+            .buttonStyle(.dockHover)
+            .help("\(first.title) — \(actionHelp(first))")
+            .accessibilityLabel(first.title)
             // Keep shortcuts active even when the menu is closed.
             .background {
                 ForEach(items) { item in
@@ -203,6 +215,7 @@ struct ActionEditor: View {
             }
             if !remaining.isEmpty && actions.first?.id != action.id {
                 Toggle("Make primary", isOn: $makePrimary).toggleStyle(DockCheckboxStyle())
+                    .help("Show this action in the toolbar wherever its scope applies.")
             }
             if conflict {
                 ModalNote(text: "Shortcut already in use. Choose another or select None.", tone: .dockDestructive)

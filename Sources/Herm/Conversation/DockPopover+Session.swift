@@ -234,7 +234,9 @@ extension DockPopover {
             if sessionWorkspaceMode == .chat {
                 transcriptMenuActions(model)
             }
-            if canShowWorkspaceActions { workspaceActionsMenu }
+            if canShowWorkspaceActions {
+                workspaceActionsMenu.help("Run or manage saved prompts, web links and terminal commands.")
+            }
             workspaceMenuAction(included: includesInspector)
         }
         .alert("Rename conversation", isPresented: $isRenamingSession) {
@@ -462,6 +464,7 @@ extension DockPopover {
                 NSPasteboard.general.setString(text, forType: .string)
             }
         }
+        .help("Copy messages from you and Herm without tool output or system events.")
         Button("Attach latest screenshot", icon: .camera) {
             let session = WorkspaceIdentity.terminalSession(conversation)
             Task {
@@ -474,9 +477,12 @@ extension DockPopover {
                 }
             }
         }
+        .help("Attach the latest macOS screenshot to your draft without sending it.")
         Button("Previous pane", icon: .arrowUUpLeft) { commandPanes.togglePreviousPanel() }
+            .help("Switch back to the pane you last used.")
         if conversation === model, commandPanes.commandGatewayID == nil {
             Button("Next pending decision", icon: .arrowRight) { jumpToDecision() }
+                .help("Open the next conversation waiting for your input.")
             Button("Send and next decision", icon: .paperPlaneTilt) {
                 guard !conversation.isSending, conversation.composer.peerBotMention == nil,
                     conversation.approvalDetails == nil, conversation.activeClarification == nil,
@@ -487,7 +493,9 @@ extension DockPopover {
                     else { return }
                     jumpToDecision()
                 })
-            }.disabled(
+            }
+            .help("Send your draft, then switch to the next conversation waiting for input.")
+            .disabled(
                 conversation.isSending || conversation.draft.isEmpty || conversation.approvalDetails != nil
                     || conversation.activeClarification != nil || conversation.composer.peerBotMention != nil)
         }
