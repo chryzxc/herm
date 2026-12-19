@@ -451,7 +451,8 @@ struct SessionResponsePersistenceReproductionTests {
                     attachmentError: nil, pdfError: nil), message: pending, baselineRowID: 7,
                 phase: preparing ? .preparing : .uncertain))
         let rowID = preparing ? 8 : 7
-        let visible = model.reconcilePendingSends(for: model.composerDraftKey, restored: [old], rowIDs: [rowID: old.id])
+        let visible = model.reconcilePendingSends(
+            for: model.composerDraftKey, transcript: .init(messages: [old], rowIDs: [rowID: old.id]))
         expect(visible.unmatchedSends.contains { $0.message.id == pending.id })
         expect(model.pendingSessionSends.count == 1)
     }
@@ -513,6 +514,94 @@ struct SessionResponsePersistenceReproductionTests {
         #expect(!paged || !rpc.historyPaths.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func refreshedBackgroundSendAppearsOnceBeforeReply(paged: Bool) async {
+        let rpc = ResponsePersistenceRPCClient()
+        let model = DockModel(rpcClient: rpc)
+        defer { model.shutdown() }
+        let origin = session("origin")
+        #expect(await model.resumeSession(origin, reportFailure: true, reviewUnread: false))
+        let queued = queuedSend(owner: model.composerDraftKey, text: "Check the screenshot")
+        let message = ChatMessage(
+            role: .user, text: queued.message.text, images: [NSImage(size: NSSize(width: 1, height: 1))],
+            timestamp: Date(timeIntervalSince1970: 120))
+        model.pendingSessionSends = [
+            SessionPendingSend(
+                id: queued.id, owner: queued.owner, snapshot: queued.snapshot, message: message,
+                baselineRowID: nil, submittedText: message.text, phase: .acknowledged, acceptedStatus: "queued")
+        ]
+        rpc.defersHistory = paged
+        rpc.resumeRows = [
+            ["role": "user", "row_id": 10, "timestamp": 110, "text": message.text],
+            ["role": "user", "row_id": 11, "timestamp": 121, "text": message.text],
+            ["role": "assistant", "row_id": 12, "timestamp": 130, "text": "Done"],
+        ]
+        rpc.historyRows = rpc.resumeRows.map { row in
+            var row = row
+            row["id"] = row.removeValue(forKey: "row_id")
+            row["content"] = row.removeValue(forKey: "text")
+            return row
+        }
+        for _ in 0..<2 {
+            #expect(await model.resumeSession(origin, reportFailure: true, reviewUnread: false))
+            #expect(model.messages.map(\.text) == [message.text, message.text, "Done"])
+            #expect(model.pendingSessionSends.isEmpty)
+            #expect(model.deliveryRowClaims[queued.owner]?[11] == queued.id)
+        }
+    }
+
+    @Test func backgroundSendNeedsStoredTimeAndCannotClaimQueuedHistory() async {
+        let rpc = ResponsePersistenceRPCClient()
+        let model = DockModel(rpcClient: rpc)
+        defer { model.shutdown() }
+        let origin = session("origin")
+        #expect(await model.resumeSession(origin, reportFailure: true, reviewUnread: false))
+        let queued = queuedSend(owner: model.composerDraftKey, text: "Check this")
+        let pending = SessionPendingSend(
+            id: queued.id, owner: queued.owner, snapshot: queued.snapshot, message: queued.message,
+            baselineRowID: nil, phase: .acknowledged, acceptedStatus: "queued")
+        model.pendingSessionSends = [pending]
+        rpc.defersHistory = true
+        rpc.historyRows = [
+            ["id": 10, "role": "user", "content": pending.message.text],
+            [
+                "id": 11, "role": "user", "content": pending.message.text,
+                "timestamp": pending.message.timestamp.timeIntervalSince1970 + 1,
+                "display_metadata": #"{"_queued_prompt":true}"#,
+            ],
+        ]
+        #expect(await model.resumeSession(origin, reportFailure: true, reviewUnread: false))
+        #expect(model.messages.count == 2)
+        #expect(model.pendingSessionSends.first?.visibleMessageID == model.transcriptMessageIDsByRowID[11])
+        #expect(model.pendingSessionSends.first?.deliveryStatus == .queued)
+        #expect(await model.checkDeliveryStatus(resendID: pending.id) == false)
+        #expect(model.pendingSessionSends.first?.deliveryStatus == .queued)
+        #expect(model.deliveryCheckNotes[pending.owner] == "A matching message is queued in Hermes")
+    }
+
+    @Test func startedPromptUsesItsSavedBubbleWhileQueueMetadataCatchesUp() async {
+        let rpc = ResponsePersistenceRPCClient()
+        let model = DockModel(rpcClient: rpc)
+        defer { model.shutdown() }
+        let origin = session("origin")
+        #expect(await model.resumeSession(origin, reportFailure: true, reviewUnread: false))
+        var pending = queuedSend(owner: model.composerDraftKey, text: "Next")
+        pending.markQueuedTurnStarted(at: .now)
+        model.pendingSessionSends = [pending]
+        rpc.resumeRows = [
+            ["role": "user", "row_id": 11, "text": "Next", "_queued_prompt": true],
+            ["role": "assistant", "row_id": 12, "text": "Done"],
+        ]
+        #expect(await model.resumeSession(origin, reportFailure: true, reviewUnread: false))
+        #expect(model.messages.map(\.text) == ["Next", "Done"])
+        #expect(model.pendingSessionSends.first?.id == pending.id)
+        #expect(model.pendingSessionSends.first?.deliveryStatus == nil)
+        rpc.resumeRows[0]["_queued_prompt"] = false
+        #expect(await model.resumeSession(origin, reportFailure: true, reviewUnread: false))
+        #expect(model.messages.map(\.text) == ["Next", "Done"])
+        #expect(model.pendingSessionSends.isEmpty)
+    }
+
     @Test func queuedPromptStaysAfterTheActiveReplyDuringRefresh() async throws {
         let rpc = ResponsePersistenceRPCClient()
         let model = DockModel(rpcClient: rpc)
@@ -568,7 +657,7 @@ struct SessionResponsePersistenceReproductionTests {
         ])
         #expect(stored.messages.first?.text == "Yes go ahead")
         let visible = model.reconcilePendingSends(
-            for: model.composerDraftKey, restored: stored.messages, rowIDs: stored.rowIDs)
+            for: model.composerDraftKey, transcript: stored)
         #expect(visible.unmatchedSends.isEmpty)
         #expect(model.pendingSessionSends.isEmpty)
     }
@@ -583,7 +672,7 @@ struct SessionResponsePersistenceReproductionTests {
             SessionPendingSend(
                 id: UUID(), owner: model.composerDraftKey, snapshot: snapshot,
                 message: ChatMessage(role: .user, text: snapshot.text), baselineRowID: 0))
-        let visible = model.reconcilePendingSends(for: model.composerDraftKey, restored: [], rowIDs: [:])
+        let visible = model.reconcilePendingSends(for: model.composerDraftKey, transcript: .init(messages: []))
         #expect(visible.unmatchedSends.allSatisfy { $0.message.role == .user })
         #expect(model.pendingSessionSends.count == 1)
     }
@@ -604,7 +693,7 @@ struct SessionResponsePersistenceReproductionTests {
 
         expect(model.pendingSessionSends.map(\.deliveryStatus) == [nil, .queued])
         expect(model.storedMessageReferences[first.message.id] == nil)
-        _ = model.reconcilePendingSends(for: model.composerDraftKey, restored: [], rowIDs: [:])
+        _ = model.reconcilePendingSends(for: model.composerDraftKey, transcript: .init(messages: []))
         expect(model.pendingSessionSends.allSatisfy { $0.phase == .acknowledged })
     }
 
@@ -829,9 +918,9 @@ struct SessionResponsePersistenceReproductionTests {
                     message: ChatMessage(role: .user, text: "same"), baselineRowID: 10, phase: .uncertain))
         }
         let stored = ChatMessage(role: .user, text: "same")
-        _ = model.reconcilePendingSends(for: owner, restored: [stored], rowIDs: [11: stored.id])
+        _ = model.reconcilePendingSends(for: owner, transcript: .init(messages: [stored], rowIDs: [11: stored.id]))
         #expect(model.pendingSessionSends.count == 1)
-        _ = model.reconcilePendingSends(for: owner, restored: [stored], rowIDs: [11: stored.id])
+        _ = model.reconcilePendingSends(for: owner, transcript: .init(messages: [stored], rowIDs: [11: stored.id]))
         #expect(model.pendingSessionSends.count == 1)
     }
 
@@ -855,7 +944,8 @@ struct SessionResponsePersistenceReproductionTests {
         let row11 = ChatMessage(role: .user, text: "same")
         let row12 = ChatMessage(role: .user, text: "same")
         let result = model.reconcilePendingSends(
-            for: owner, restored: [row11, row12], rowIDs: [11: row11.id, 12: row12.id], restrictedTo: [second])
+            for: owner, transcript: .init(messages: [row11, row12], rowIDs: [11: row11.id, 12: row12.id]),
+            restrictedTo: [second])
         #expect(result.resolved.first?.sendID == second)
         #expect(result.resolved.first?.rowID == 11)
         model.clearMessagePins()
@@ -867,8 +957,7 @@ struct SessionResponsePersistenceReproductionTests {
         #expect(model.deliveryRowClaims[other]?[11] == third)
         #expect(model.storedMessageReferences.isEmpty)
         let later = model.reconcilePendingSends(
-            for: owner, restored: [row11, row12],
-            rowIDs: [11: row11.id, 12: row12.id])
+            for: owner, transcript: .init(messages: [row11, row12], rowIDs: [11: row11.id, 12: row12.id]))
         #expect(later.resolved.first?.sendID == first)
         #expect(later.resolved.first?.rowID == 12)
     }
@@ -968,7 +1057,7 @@ struct SessionResponsePersistenceReproductionTests {
         await model.checkDeliveryStatus()
         #expect(model.pendingSessionSends.first?.visibleMessageID == alias)
         let unseen = ChatMessage(role: .user, text: "legacy")
-        _ = model.reconcilePendingSends(for: model.composerDraftKey, restored: [unseen], rowIDs: [:])
+        _ = model.reconcilePendingSends(for: model.composerDraftKey, transcript: .init(messages: [unseen], rowIDs: [:]))
         #expect(model.pendingSessionSends.first?.visibleMessageID == alias)
         model.prependEarlierTranscript(
             [["row_id": 4, "role": "user", "content": "unrelated"]],

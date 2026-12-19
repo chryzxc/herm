@@ -1408,7 +1408,7 @@ extension DockModel {
                 uniquingKeysWith: { first, _ in first })
             let restored = RestoredTranscript(
                 messages: stable.messages,
-                rowIDs: stable.rowIDs,
+                rowIDs: stable.rowIDs, queuedRowIDs: parsed.queuedRowIDs,
                 timestampedMessageIndices: parsed.timestampedMessageIndices,
                 trailingActivity: parsed.trailingActivity)
             replaceTranscriptRowIDs(restored.rowIDs)
@@ -1430,13 +1430,8 @@ extension DockModel {
                 }
                 .map { Self.missingUserMessages($0, from: restored.messages) } ?? []
             restoreSendRecovery(for: composerDraftKey)
-            let queuedRowIDs = Set(
-                (transcriptRows as? [[String: Any]] ?? []).compactMap {
-                    $0["_queued_prompt"] as? Bool == true ? TranscriptHistoryPaging.rowID($0) : nil
-                })
             let pendingSends = reconcilePendingSends(
-                for: composerDraftKey, restored: restored.messages, rowIDs: restored.rowIDs, replacingTranscript: true,
-                queuedRowIDs: queuedRowIDs)
+                for: composerDraftKey, transcript: restored, replacingTranscript: true)
             messages = pendingSends.mergingUnmatchedSends(into: restored) + [liveRow].compactMap { $0 }
             if let stop = sessionStopAttempts[composerDraftKey] {
                 if stop.outcome == .accepted, stop.tailPending {

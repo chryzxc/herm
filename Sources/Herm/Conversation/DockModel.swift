@@ -13,6 +13,7 @@ struct RestoredTranscript {
     let messages: [ChatMessage]
     /// Stored Hermes row id of each message that carried one.
     var rowIDs: [Int: UUID] = [:]
+    var queuedRowIDs = Set<Int>()
     /// Only runtime timestamps can anchor a locally retained prompt.
     var timestampedMessageIndices = IndexSet()
     /// Tool calls after the last reply: a turn still running, possibly in

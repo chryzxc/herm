@@ -763,12 +763,11 @@ extension DockModel {
                             parsed.rowIDs.compactMap { row, id in stable.rowIDs[row].map { (id, $0) } },
                             uniquingKeysWith: { first, _ in first })
                         let restored = RestoredTranscript(
-                            messages: stable.messages, rowIDs: stable.rowIDs,
+                            messages: stable.messages, rowIDs: stable.rowIDs, queuedRowIDs: parsed.queuedRowIDs,
                             timestampedMessageIndices: parsed.timestampedMessageIndices,
                             trailingActivity: parsed.trailingActivity)
                         let pending = self.reconcilePendingSends(
-                            for: self.composerDraftKey, restored: restored.messages,
-                            rowIDs: restored.rowIDs, replacingTranscript: true)
+                            for: self.composerDraftKey, transcript: restored, replacingTranscript: true)
                         let unconfirmed =
                             self.unconfirmedUserMessagesBySessionID[
                                 ProfileScopedID(profileID: profile, resourceID: storageID)] ?? []

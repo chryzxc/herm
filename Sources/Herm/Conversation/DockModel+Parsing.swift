@@ -263,6 +263,7 @@ extension DockModel {
         }
         var messages: [ChatMessage] = []
         var rowIDs: [Int: UUID] = [:]
+        var queuedRowIDs = Set<Int>()
         var timestampedMessageIndices = IndexSet()
         // Tool calls since the last visible assistant reply; they attach to
         // the next one so restored turns show the same activity as live ones.
@@ -455,10 +456,12 @@ extension DockModel {
             append(message, storedAt: rowTimestamp)
             if let rowID = TranscriptHistoryPaging.rowID(row, key: "row_id") {
                 rowIDs[rowID] = message.id
+                if role == "user", row["_queued_prompt"] as? Bool == true { queuedRowIDs.insert(rowID) }
             }
         }
         return RestoredTranscript(
-            messages: messages, rowIDs: rowIDs, timestampedMessageIndices: timestampedMessageIndices,
+            messages: messages, rowIDs: rowIDs, queuedRowIDs: queuedRowIDs,
+            timestampedMessageIndices: timestampedMessageIndices,
             trailingActivity: pendingActivity)
     }
 

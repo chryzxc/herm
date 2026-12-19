@@ -535,7 +535,7 @@ extension DockModel {
         let reconciliation =
             cursor.readOnlyResolvedSessionID == nil
             ? reconcilePendingSends(
-                for: composerDraftKey, restored: restored.messages, rowIDs: restored.rowIDs, visibleHistory: true)
+                for: composerDraftKey, transcript: restored, visibleHistory: true)
             : SessionPendingSendReconciliation()
         var previous = transcriptMessageIDsByRowID
         for match in reconciliation.resolved where previous[match.rowID] == nil {

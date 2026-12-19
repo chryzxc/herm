@@ -4583,7 +4583,10 @@ and scrolls in both directions when enlarged.
 Refreshing or recovering a transcript preserves Hermes' saved row order. Locally
 retained prompts use saved timestamps to recover their place, without treating
 placement as delivery confirmation. A prompt still queued at the gateway stays
-after the current live reply.
+after the current live reply. For background sends without a prior row ID,
+match the submitted text to an unclaimed user row with a Hermes timestamp at
+or after the send. A row still marked queued can represent the pending bubble
+but cannot confirm delivery.
 
 `ProviderLabel` pairs the name with its shared provider mark immediately on the
 left. It supplies the same unboxed mark to compact transcript metadata, menus,

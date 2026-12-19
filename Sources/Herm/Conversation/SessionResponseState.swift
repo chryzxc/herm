@@ -32,6 +32,19 @@ struct SessionPendingSend {
         } ?? message.text
     }
 
+    func matchesHistoryRow(_ rowID: Int, in transcript: RestoredTranscript, text: String) -> Bool {
+        if let baselineRowID, rowID <= baselineRowID { return false }
+        guard let id = transcript.rowIDs[rowID],
+            let index = transcript.messages.firstIndex(where: { $0.id == id })
+        else { return false }
+        let row = transcript.messages[index]
+        guard row.role == .user, row.text == text else { return false }
+        // Background sends have no open transcript. Never use the parser's fallback
+        // timestamp to claim an older copy of the same prompt.
+        return baselineRowID != nil
+            || (transcript.timestampedMessageIndices.contains(index) && row.timestamp >= message.timestamp)
+    }
+
     var isQueuedAtGateway: Bool { phase == .acknowledged && acceptedStatus == "queued" }
     var cancellableAdmissionID: String? {
         guard isQueuedAtGateway, let admissionID, !admissionID.isEmpty else { return nil }
@@ -262,13 +275,12 @@ extension DockModel {
                 maximumPages: startedCandidates == nil ? TranscriptHistoryPaging.maximumPagesPerLoad : 1)
             // Hermes can persist a queue entry before running it. Such a row
             // does not prove the message left the queue.
-            let rows = page.rows.filter { $0["_queued_prompt"] as? Bool != true }
             let (parsed, _) = await Self.parseMessagesOffMain(
-                rows, defaultBotProfileID: sessionProfileID, defaultBotDisplayName: nil)
+                page.rows, defaultBotProfileID: sessionProfileID, defaultBotDisplayName: nil)
             guard generation == sessionResumeGeneration, owner == composerDraftKey, storageID == sessionStorageID
             else { return false }
             let result = reconcilePendingSends(
-                for: owner, restored: parsed.messages, rowIDs: parsed.rowIDs, restrictedTo: Set(outstanding.map(\.id)))
+                for: owner, transcript: parsed, restrictedTo: Set(outstanding.map(\.id)))
             for match in result.resolved {
                 if let current = messages.firstIndex(where: { $0.id == match.messageID }),
                     !messages[current].restoredImageURLs.isEmpty || !messages[current].attachmentURLs.isEmpty,
@@ -283,13 +295,7 @@ extension DockModel {
                 setTranscriptRowID(match.rowID, message: match.messageID)
             }
             if let resendID, let send = outstanding.first(where: { $0.id == resendID }),
-                page.rows.contains(where: { row in
-                    guard row["_queued_prompt"] as? Bool == true,
-                        let baseline = send.baselineRowID, let rowID = TranscriptHistoryPaging.rowID(row),
-                        rowID > baseline
-                    else { return false }
-                    return Self.parseMessages([row]).messages.first?.text == send.historyText
-                })
+                parsed.queuedRowIDs.contains(where: { send.matchesHistoryRow($0, in: parsed, text: send.historyText) })
             {
                 deliveryCheckNotes[owner] = "A matching message is queued in Hermes"
                 actionErrors.report(
@@ -366,10 +372,12 @@ extension DockModel {
     }
 
     func reconcilePendingSends(
-        for owner: SessionComposerDraft.Key, restored: [ChatMessage], rowIDs: [Int: UUID],
-        restrictedTo: Set<UUID>? = nil, replacingTranscript: Bool = false, visibleHistory: Bool = false,
-        queuedRowIDs: Set<Int> = []
+        for owner: SessionComposerDraft.Key, transcript: RestoredTranscript,
+        restrictedTo: Set<UUID>? = nil, replacingTranscript: Bool = false, visibleHistory: Bool = false
     ) -> SessionPendingSendReconciliation {
+        let restored = transcript.messages
+        let rowIDs = transcript.rowIDs
+        let queuedRowIDs = transcript.queuedRowIDs
         var claims = deliveryRowClaims[owner] ?? [:]
         var result = SessionPendingSendReconciliation()
         var confirmed: [SessionPendingSend] = []
@@ -384,11 +392,8 @@ extension DockModel {
             }
             let parsedText = pending.historyText
             let match = rowIDs.keys.sorted().first { rowID in
-                guard !queuedRowIDs.contains(rowID),
-                    claims[rowID] == nil, let baseline = pending.baselineRowID, rowID > baseline,
-                    let messageID = rowIDs[rowID], let row = restored.first(where: { $0.id == messageID })
-                else { return false }
-                return row.role == .user && row.text == parsedText
+                !queuedRowIDs.contains(rowID) && claims[rowID] == nil
+                    && pending.matchesHistoryRow(rowID, in: transcript, text: parsedText)
             }
             if let match {
                 claims[match] = pending.id
@@ -416,19 +421,19 @@ extension DockModel {
             var alias = restored.first {
                 $0.role == .user && $0.text == parsedText && !rowIDs.values.contains($0.id)
             }?.id
-            if replacingTranscript, pending.isQueuedAtGateway, let baseline = pending.baselineRowID,
-                !queuedRowIDs.isEmpty
-            {
+            if replacingTranscript, pending.isQueuedAtGateway || pending.acceptedStatus == "started" {
                 alias =
                     queuedRowIDs.sorted().compactMap { rowID -> UUID? in
-                        guard rowID > baseline, let id = rowIDs[rowID],
+                        guard let id = rowIDs[rowID],
                             !pendingSessionSends.contains(where: { $0.id != pending.id && $0.visibleMessageID == id }),
-                            restored.contains(where: { $0.id == id && $0.text == parsedText })
+                            pending.matchesHistoryRow(rowID, in: transcript, text: parsedText)
                         else { return nil }
                         return id
                     }.first ?? alias
-                if let index = result.unmatchedSends.firstIndex(where: { $0.id == pending.id }) {
-                    result.unmatchedSends[index].visibleMessageID = alias
+                if alias != nil {
+                    result.unmatchedSends.removeAll { $0.id == pending.id }
+                } else if let index = result.unmatchedSends.firstIndex(where: { $0.id == pending.id }) {
+                    result.unmatchedSends[index].visibleMessageID = nil
                 }
             }
             if replacingTranscript || (visibleHistory && pending.visibleMessageID == nil && alias != nil) {
