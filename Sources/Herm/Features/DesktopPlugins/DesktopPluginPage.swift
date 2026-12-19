@@ -65,7 +65,8 @@ struct DesktopPluginPaneContext: Equatable, Encodable {
     let runtimeSessionID: String?
     let profile: String
     let cwd: String
-    let connected: Bool
+    var connected: Bool
+    var awaitingResponse = false
 }
 
 private struct DesktopPluginContent: View {
@@ -272,6 +273,23 @@ enum DesktopPluginTheme {
             // Custom markup (such as Memory) also uses Desktop's lower-level UI roles.
             "--ui-bg-chrome": Color.dockOpaqueCanvas.cssValue,
             "--ui-bg-editor": palette.surface.cssValue,
+            "--ui-surface-background": Color.dockSurface.cssValue,
+            "--ui-bg-elevated": Color.dockSurface.cssValue,
+            "--ui-bg-quinary": Color.dockSurface4.cssValue,
+            "--ui-stroke-tertiary": Color.dockBorderLight.cssValue,
+            "--ui-diff-add-foreground": Color.dockSuccess.cssValue,
+            "--ui-diff-add-background": Color.dockSuccess.opacity(0.12).cssValue,
+            "--ui-diff-remove-foreground": Color.dockDestructive.cssValue,
+            "--ui-diff-remove-background": Color.dockDestructive.opacity(0.12).cssValue,
+            "--ui-sash-hover-background": Color.dockAccentMuted.cssValue,
+            "--ui-sash-hover-border": Color.dockAccent.cssValue,
+            "--ui-blue": Color.dockInfo.cssValue,
+            "--ui-cyan": Color.dockReview.cssValue,
+            "--ui-green": Color.dockSuccess.cssValue,
+            "--ui-orange": Color.dockWarning.cssValue,
+            "--ui-purple": Color.dockMerged.cssValue,
+            "--ui-red": Color.dockDestructive.cssValue,
+            "--ui-yellow": Color.dockWarning.cssValue,
             "--ui-bg-input": control,
             "--ui-text-quaternary": Color.dockMetadataText.cssValue,
             "--ui-surface-background": Color.dockOpaqueCanvas.cssValue,
