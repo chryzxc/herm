@@ -190,27 +190,29 @@ func modalActions(
 /// Footer buttons shared by every modal: equal minimum width, a solid accent
 /// fill for the primary action and a quiet outline for Cancel, all from theme tokens.
 struct DockModalButtonStyle: ButtonStyle {
+    @DockChromeTheme private var theme
     let isPrimary: Bool
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = DockThemeShape(cornerRadius: DockLayout.controlRadius)
-        let usesOnAccentInk = isPrimary
+        let shape = DockThemeShape.action(theme: theme)
+        let palette = DockThemePalette(theme: theme)
         configuration.label
-            .foregroundStyle(usesOnAccentInk ? Color.dockOnAccentText : Color.dockPrimaryText)
+            .foregroundStyle(isPrimary ? palette.onAccent : palette.primaryText)
             .dockButtonMetrics()
             .frame(minWidth: 92)
             .background {
-                if DockThemeStyle.current.material == .glass {
-                    Color.clear.dockLiquidGlass(
-                        shape, tint: isPrimary ? Color.dockAccent : nil, interactive: true
-                    )
+                if theme.style.material == .glass {
+                    Color.clear.dockLiquidGlass(shape, tint: isPrimary ? palette.accent : nil, interactive: true)
                 } else {
-                    shape.fill(isPrimary ? Color.dockAccent : Color.dockControlSurface)
+                    shape.fill(isPrimary ? palette.accent : palette.surface4)
                         .overlay(
-                            shape.stroke(isPrimary ? Color.clear : Color.dockBorder, lineWidth: DockLayout.outline)
+                            shape.stroke(isPrimary ? Color.clear : palette.divider, lineWidth: theme.style.outlineWidth)
                         )
-                        .overlay(shape.fill(Color.black.opacity(configuration.isPressed ? 0.12 : 0)))
+                        .overlay(
+                            shape.fill(
+                                (isPrimary ? palette.onAccent : palette.primaryText).opacity(
+                                    configuration.isPressed ? 0.12 : 0)))
                 }
             }
             .contentShape(shape)

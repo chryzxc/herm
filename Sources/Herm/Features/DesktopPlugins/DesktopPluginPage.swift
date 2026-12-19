@@ -237,6 +237,7 @@ enum DesktopPluginTheme {
         let text = Color.dockPrimaryText.cssValue
         let control = Color.dockControlSurface.cssValue
         let selected = palette.selectedFill.cssValue
+        let radius = DockThemeShape.action(theme: palette.theme).cornerRadius
         let button = DockButtonSize.compact
         let style = DockThemeStyle.current
         func px(_ points: CGFloat) -> String { "\(points)px" }
@@ -272,6 +273,15 @@ enum DesktopPluginTheme {
             "--ui-bg-chrome": Color.dockOpaqueCanvas.cssValue,
             "--ui-bg-editor": palette.surface.cssValue,
             "--ui-bg-input": control,
+            "--ui-text-quaternary": Color.dockMetadataText.cssValue,
+            "--ui-surface-background": Color.dockOpaqueCanvas.cssValue,
+            "--ui-editor-surface-background": Color.dockOpaqueCanvas.cssValue,
+            "--ui-bg-elevated": Color.dockOpaqueCanvas.cssValue,
+            "--ui-bg-tertiary": Color.dockSurface8.cssValue,
+            "--ui-bg-quaternary": Color.dockSurface6.cssValue,
+            "--ui-bg-quinary": Color.dockSurface4.cssValue,
+            "--ui-stroke-tertiary": border,
+            "--ui-border": border,
             "--ui-accent": accent,
             "--ui-accent-secondary": accent,
             "--ui-base": text,
@@ -288,12 +298,12 @@ enum DesktopPluginTheme {
             "--ui-success": Color.dockSuccess.cssValue,
             "--ui-success-foreground": Color.dockSuccess.cssValue,
             "--ui-error-foreground": Color.dockDestructive.cssValue,
-            "--radius-scalar": radiusScalar(DockControlMetrics.cornerRadius),
+            "--radius-scalar": radiusScalar(radius),
             // Opt-in CSS dimensions for plugins that provide their own markup.
             "--herm-button-min-height": px(button.height),
             "--herm-button-padding-inline": px(button.horizontalPadding),
             "--herm-button-padding-block": px(button.verticalPadding),
-            "--herm-button-radius": px(DockControlMetrics.cornerRadius),
+            "--herm-button-radius": px(radius),
             "--herm-card-padding": px(DockSpacing.group),
             "--herm-card-radius": px(DockControlMetrics.paneRadius),
         ]

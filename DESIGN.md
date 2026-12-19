@@ -86,6 +86,8 @@ The design has two layers:
 - **Purposeful color.** Neutral skins keep neutral interactions. Character skins
   retain their authored accents. Status and identity colors communicate meaning;
   they do not recolor all chrome.
+- **Action shapes.** Use `DockThemeShape.action` for buttons, not capsule badges.
+  Plugin controls inherit the skin without adding a second border to nested inputs.
 - **Stable feedback.** Hover and focus clarify controls without shifting neighbors.
   Motion follows the skin and accessibility preferences, never delays an action,
   and does not replay on routine refreshes.

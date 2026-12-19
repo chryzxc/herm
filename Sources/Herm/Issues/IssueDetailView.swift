@@ -138,7 +138,7 @@ struct IssueDetailView: View {
                 } label: {
                     DockIcon(.chatCircleText, size: 14, color: Color.dockSecondaryText).frame(width: 28, height: 28)
                         .background(
-                            DockThemeShape(cornerRadius: DockLayout.controlRadius - 1).dockSurfaceFill(
+                            DockThemeShape.action(theme: DockThemeRuntime.current).dockSurfaceFill(
                                 Color.dockControlSurface.opacity(0.6)))
                 }
                 AttachToChatMenu(pill: true) { ChatContext(issue: displayedIssue) }
