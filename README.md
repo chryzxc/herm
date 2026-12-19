@@ -602,7 +602,9 @@ follow the selected gateway, or show bots from all gateways when unfiltered.
 Choose **All gateways** to browse sessions across gateways, or **All bots** to
 browse the selected gateway without a bot filter. **All bots** stacks avatars
 from the current gateway scope, keeping each face distinct where they overlap. In **All gateways**, the bot
-picker lists every visible bot under its gateway name. Changing gateways keeps the
+picker lists every visible bot under its gateway name. To start a chat from
+**All gateways**, click **New chat**, choose a gateway, then search for or
+select a bot on that gateway. Changing gateways keeps the
 sidebar header in place and does not switch the open chat. The sidebar stacks enabled session sections below
 search for the current scope.
 Brief activity banners beside Chats search lead with a status icon, followed by

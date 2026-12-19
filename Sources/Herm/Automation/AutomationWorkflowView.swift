@@ -2,7 +2,6 @@ import SwiftUI
 
 struct AutomationWorkflowView: View {
     let item: ScheduleItem
-    let back: () -> Void
     @State private var outline: AutomationWorkflow?
     @State private var loading = false
     @State private var latest = false
@@ -26,22 +25,20 @@ struct AutomationWorkflowView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button(action: back) { DockIconLabel("Automations", icon: .caretLeft) }.buttonStyle(.dockLink)
                 Text(job.name).dockFont(.body, weight: .semibold).lineLimit(1).help(job.name)
                 Spacer()
-                Picker("Workflow view", selection: $latest) {
-                    Text("Plan").tag(false)
-                    Text("Last run").tag(true)
-                }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                DockSegmentedPicker(selection: $latest, options: [(false, "Plan"), (true, "Last run")])
+                    .fixedSize().accessibilityLabel("Workflow view")
             }.dockPadding(14)
-            Divider()
+            Divider().overlay(Color.dockBorderLight)
             GeometryReader { geo in
                 if let selected {
                     if geo.size.width >= 900 {
-                        HSplitView {
-                            canvas.frame(minWidth: 510)
-                            inspector(selected).frame(minWidth: 320, idealWidth: 380, maxWidth: 500)
-                        }
+                        DockWorkspaceSplit(
+                            leading: canvas, trailing: inspector(selected),
+                            initialLeadingWidth: geo.size.width - 380,
+                            minimumLeadingWidth: max(510, geo.size.width - 500 - DockLayout.paneDivider),
+                            minimumTrailingWidth: 320)
                     } else {
                         inspector(selected)
                     }
@@ -79,7 +76,7 @@ struct AutomationWorkflowView: View {
                     .dockPadding(20)
                     .frame(minWidth: area.size.width, minHeight: max(0, area.size.height - 64))
                 }
-                Divider()
+                Divider().overlay(Color.dockBorderLight)
                 HStack(spacing: 8) {
                     caption
                     Spacer()
@@ -209,7 +206,7 @@ struct AutomationWorkflowView: View {
                 RoundedRectangle(cornerRadius: DockLayout.controlRadius)
                     .strokeBorder(active ? accent : Color.dockBorderLight, lineWidth: active ? 2 : 1)
             }
-        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+        }.buttonStyle(.dockHover).accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func inspector(_ step: Step) -> some View {
@@ -220,14 +217,14 @@ struct AutomationWorkflowView: View {
                 Spacer()
                 DockIconButton(icon: .x, label: "Close step details", hasBackground: false) { selected = nil }
             }
-            Divider()
+            Divider().overlay(Color.dockBorderLight)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(step.value).dockFont(.body).textSelection(.enabled)
                     if !latest, outline != nil {
                         Text(OnDeviceAssist.generatedTextHelp).dockFont(.metadata).foregroundStyle(
                             Color.dockMetadataText)
-                        Divider()
+                        Divider().overlay(Color.dockBorderLight)
                         Text("Original instructions").dockFont(.body, weight: .semibold)
                         Text(source).dockFont(.body).textSelection(.enabled)
                     }

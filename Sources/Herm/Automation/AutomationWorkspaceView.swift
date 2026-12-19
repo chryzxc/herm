@@ -105,6 +105,30 @@ struct AutomationWorkspaceRowPresentation: Equatable {
     }
 }
 
+struct AutomationConfirmation: View {
+    let title: String
+    let message: String
+    let actionTitle: String
+    var destructive = false
+    let confirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        DockModal(title: title) {
+            Text(message).dockFont(.body).foregroundStyle(Color.dockPrimaryText)
+                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+        } footer: {
+            Spacer()
+            Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction).buttonStyle(DockModalButtonStyle(isPrimary: false))
+            Button(actionTitle, role: destructive ? .destructive : nil) {
+                dismiss()
+                confirm()
+            }.buttonStyle(.dockPrimary)
+        }
+    }
+}
+
 struct AutomationSelectionView: View {
     @Environment(\.dockHostVisible) private var hostVisible
     @ObservedObject var control: ControlCenterModel
@@ -123,8 +147,7 @@ struct AutomationSelectionView: View {
     @State private var pauseRequest: CronSummary?
     @State private var removeRequest: CronSummary?
     @State private var runRequest: CronSummary?
-    @State private var isShowingRemoveConfirmation = false
-    @State private var isShowingRunConfirmation = false
+
     @State private var announcementTracker = AutomationStatusAnnouncementTracker()
 
     private var selectedJob: CronSummary? {
@@ -166,8 +189,9 @@ struct AutomationSelectionView: View {
                                 statStrip(job).dockPadding(.horizontal, 16)
                                 DisclosureGroup("Automation details", isExpanded: $expandedDetails) {
                                     details(job)
-                                }.dockFont(.body, weight: .medium).dockPadding(.horizontal, 20)
-                                Divider()
+                                }.disclosureGroupStyle(DockDisclosureGroupStyle()).dockFont(.body, weight: .medium)
+                                    .dockPadding(.horizontal, 20)
+                                Divider().overlay(Color.dockBorderLight)
                                 history(job)
                             }.dockPadding(.vertical, 12)
                         }
@@ -179,44 +203,35 @@ struct AutomationSelectionView: View {
         .dockSheet(item: $editingJob) { job in
             CronEditEditor(job: job, control: control)
         }
-        .confirmationDialog(
-            pauseRequest?.enabled == true ? "Pause automation?" : "Resume automation?",
-            isPresented: Binding(
-                get: { pauseRequest != nil }, set: { if !$0 { pauseRequest = nil } })
-        ) {
-            if let job = pauseRequest {
-                Button(job.enabled ? "Pause" : "Resume") {
-                    let reference = RoutineReference(
-                        profileID: control.profileForRoutine(job), job: job,
-                        run: runs(for: job).first)
-                    Task {
-                        await control.recoverRoutine(reference, run: false, paused: job.enabled)
-                    }
-                }
+        .dockSheet(item: $pauseRequest) { job in
+            AutomationConfirmation(
+                title: job.enabled ? "Pause automation?" : "Resume automation?",
+                message: job.name, actionTitle: job.enabled ? "Pause" : "Resume"
+            ) {
+                let reference = RoutineReference(
+                    profileID: control.profileForRoutine(job), job: job, run: runs(for: job).first)
+                Task { await control.recoverRoutine(reference, run: false, paused: job.enabled) }
             }
-            Button("Cancel", role: .cancel) { pauseRequest = nil }
         }
-        .confirmationDialog("Remove automation?", isPresented: $isShowingRemoveConfirmation) {
-            if let removeRequest {
-                Button("Remove \(removeRequest.name)", role: .destructive) {
-                    control.removeCron(removeRequest)
-                }
+        .dockSheet(item: $removeRequest) { job in
+            AutomationConfirmation(
+                title: "Remove automation?",
+                message:
+                    "This permanently removes \(job.name) from profile \(control.profileForRoutine(job) ?? "Launch profile").",
+                actionTitle: "Remove", destructive: true
+            ) {
+                control.removeCron(job)
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(
-                "This permanently removes \(removeRequest?.name ?? "the schedule") from profile \(removeRequest.flatMap { control.profileForRoutine($0) } ?? "Launch profile")."
-            )
         }
-        .confirmationDialog("Run automation now?", isPresented: $isShowingRunConfirmation) {
-            if let runRequest {
-                Button("Run \(runRequest.name)") { control.runCronNow(runRequest) }
+        .dockSheet(item: $runRequest) { job in
+            AutomationConfirmation(
+                title: "Run automation now?",
+                message:
+                    "This starts a new execution of \(job.name) in profile \(control.profileForRoutine(job) ?? "Launch profile"). It does not retry delivery or change the schedule.",
+                actionTitle: "Run now"
+            ) {
+                control.runCronNow(job)
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(
-                "This starts a new execution of \(runRequest?.name ?? "the routine") in profile \(runRequest.flatMap { control.profileForRoutine($0) } ?? "Launch profile"). It does not retry delivery or change the schedule."
-            )
         }
         .onChange(of: announcementState, initial: true) { _, state in
             if let announcement = announcementTracker.update(id: state.id, name: state.name, status: state.status) {
@@ -335,7 +350,6 @@ struct AutomationSelectionView: View {
                         : "Editing is unavailable through this Hermes gateway.")
                 Button {
                     runRequest = job
-                    isShowingRunConfirmation = true
                 } label: {
                     DockIconLabel("Run now", icon: .play)
                 }
@@ -708,7 +722,6 @@ struct AutomationSelectionView: View {
         if control.cronControlAvailable || control.capabilityAvailable("cron.runNow") {
             Button("Run now", icon: .play) {
                 runRequest = job
-                isShowingRunConfirmation = true
             }.disabled(!control.canTriggerRoutine(reference))
         }
         if control.cronControlAvailable {
@@ -718,7 +731,6 @@ struct AutomationSelectionView: View {
             Divider()
             Button("Remove", icon: .trash, role: .destructive) {
                 removeRequest = job
-                isShowingRemoveConfirmation = true
             }
         }
     }

@@ -125,7 +125,14 @@ struct AutomationWorkspaceView: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var automationWorkflowKey: ScheduleKey? = nil
+    @Entry var visitAutomation: (ScheduleKey?) -> Void = { _ in }
+}
+
 private struct AutomationBoard: View {
+    @Environment(\.automationWorkflowKey) private var workflow
+    @Environment(\.visitAutomation) private var visitAutomation
     @Environment(\.dockHostVisible) private var visible
     let control: ControlCenterModel
     let bots: [BotSummary]
@@ -139,7 +146,6 @@ private struct AutomationBoard: View {
     @State private var selection: ScheduleKey?
     @State private var creating = false
     @State private var revision = UUID()
-    @State private var workflow: ScheduleKey?
     @State private var sortByName = false
     private var primary: String { control.routineProfileID ?? "default" }
     private var profiles: [String] {
@@ -177,7 +183,7 @@ private struct AutomationBoard: View {
         status = .all
         query = ""
         selection = key
-        workflow = nil
+        if workflow != nil { visitAutomation(nil) }
     }
     private func navigate() {
         guard control.requestedAutomationDidNavigate, let id = control.requestedAutomationJobID,
@@ -217,17 +223,23 @@ private struct AutomationBoard: View {
                 }.buttonStyle(.dockPrimary).disabled(!control.cronControlAvailable)
             }
             GeometryReader { geo in
-                if let current = rows.first(where: { $0.id == selection }) {
-                    if workflow == current.id {
-                        AutomationWorkflowView(item: current) { workflow = nil }
-                            .id(current.id)
-                    } else if AutomationWorkspaceLayout.usesPersistentInspector(width: geo.size.width) {
-                        HSplitView {
-                            GeometryReader { pane in
+                if let workflow {
+                    if let item = all.first(where: { $0.id == workflow }) {
+                        AutomationWorkflowView(item: item).id(workflow)
+                    } else {
+                        DockEmptyState(
+                            title: inventory.loading ? "Loading workflow…" : "Automation unavailable",
+                            detail: "Use the toolbar to return to Automations.", icon: .flowArrow)
+                    }
+                } else if let current = rows.first(where: { $0.id == selection }) {
+                    if AutomationWorkspaceLayout.usesPersistentInspector(width: geo.size.width) {
+                        DockWorkspaceSplit(
+                            leading: GeometryReader { pane in
                                 overview(rows, scoped: scoped, all: all, width: pane.size.width, current: current.id)
-                            }.frame(minWidth: 540)
-                            detail(current, compact: false).frame(minWidth: 410, idealWidth: 480, maxWidth: 620)
-                        }
+                            }, trailing: detail(current, compact: false),
+                            initialLeadingWidth: geo.size.width - 480,
+                            minimumLeadingWidth: max(540, geo.size.width - 620 - DockLayout.paneDivider),
+                            minimumTrailingWidth: 410)
                     } else {
                         detail(current, compact: true)
                     }
@@ -261,7 +273,11 @@ private struct AutomationBoard: View {
         if let model = context(item.id.profile) {
             AutomationSelectionView(
                 control: model, selectedJobID: item.id.job, ownerName: item.owner,
-                compact: compact, close: { selection = nil }, showWorkflow: { workflow = item.id },
+                compact: compact, close: { selection = nil },
+                showWorkflow: {
+                    if compact { selection = nil }
+                    visitAutomation(item.id)
+                },
                 integrate: { control.integrationDestination = $0 }
             ).id(item.id)
         }
@@ -317,7 +333,6 @@ private struct AutomationBoard: View {
                                 }
                                 Button {
                                     selection = item.id
-                                    workflow = nil
                                 } label: {
                                     AutomationScheduleRow(
                                         item: item, width: width, bot: bot, avatar: bot.flatMap { avatarImages[$0.id] })

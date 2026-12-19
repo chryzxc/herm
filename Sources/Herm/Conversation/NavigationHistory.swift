@@ -12,6 +12,8 @@ struct NavigationDestination: Equatable {
     /// The pull request, issue, or repository selected inside `gitHubSection`.
     var gitHubItemID: String? = nil
     var gatewaySession: GatewaySessionReference? = nil
+    var gatewayPageID: String? = nil
+    var automationWorkflow: ScheduleKey? = nil
 }
 
 /// Back/forward stack of visited destinations, like a browser's.
@@ -22,6 +24,21 @@ struct NavigationHistory {
 
     var canGoBack: Bool { index > 0 }
     var canGoForward: Bool { index + 1 < entries.count }
+
+    func workflow(for gatewayID: String?) -> ScheduleKey? {
+        guard entries.indices.contains(index), entries[index].gatewayPageID == gatewayID else { return nil }
+        return entries[index].automationWorkflow
+    }
+
+    /// Record the parent even when a workflow opens before the window observes the page change.
+    mutating func visitAutomation(_ key: ScheduleKey?, gatewayID: String?) {
+        var page = NavigationDestination(surface: .global, tab: .automations, sessionID: nil, gatewayPageID: gatewayID)
+        record(page)
+        if let key {
+            page.automationWorkflow = key
+            record(page)
+        }
+    }
 
     /// Records a settled destination. Revisiting the current one is a no-op, so replaying
     /// back/forward does not rewrite history; a new place drops the forward entries.

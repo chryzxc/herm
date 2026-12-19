@@ -563,8 +563,8 @@ struct CronEditEditor: View {
         }
         .task { await load() }
         .interactiveDismissDisabled(isSaving)
-        .confirmationDialog("Save automation changes?", isPresented: $confirming) {
-            Button("Save changes") {
+        .dockSheet(isPresented: $confirming) {
+            AutomationConfirmation(title: "Save automation changes?", message: job.name, actionTitle: "Save changes") {
                 guard let loadedJob, !isSaving else { return }
                 guard loadedBindingGeneration == control.clientBindingGeneration else {
                     error = "The Hermes connection changed. Close this editor and reopen the automation."
@@ -580,7 +580,6 @@ struct CronEditEditor: View {
                     isSaving = false
                 }
             }
-            Button("Cancel", role: .cancel) {}
         }
     }
 

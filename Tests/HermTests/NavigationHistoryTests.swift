@@ -13,6 +13,26 @@ struct NavigationHistoryTests {
             gitHubItemID: item)
     }
 
+    @Test func workflowReturnsToInventoryAndReopensTheSameProfileOnForward() {
+        var history = NavigationHistory()
+        history.record(page(.calendar))
+        let key = ScheduleKey(profile: "bot", job: "shared")
+        history.visitAutomation(key, gatewayID: "remote")
+        #expect(history.workflow(for: "remote") == key)
+        #expect(history.workflow(for: nil) == nil)
+        var list = page(.automations)
+        list.gatewayPageID = "remote"
+        #expect(history.back() == list)
+        history.record(list)
+        #expect(history.back() == page(.calendar))
+        #expect(history.forward() == list)
+        #expect(history.forward()?.automationWorkflow == key)
+        #expect(history.back() == list)
+        history.visitAutomation(ScheduleKey(profile: "default", job: "shared"), gatewayID: "remote")
+        #expect(!history.canGoForward)
+        #expect(history.back() == list)
+    }
+
     @Test func gitHubSectionsAndSelectionsAreSeparateVisits() {
         var history = NavigationHistory()
         history.record(gitHub(.pullRequests, nil))

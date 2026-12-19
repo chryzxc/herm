@@ -54,6 +54,23 @@ struct GatewayPageLayoutTests {
         }
     }
 
+    @Test func newChatChoicesKeepVisibleBotsInGatewayOrderWithoutRequiringAnExistingChat() {
+        func bot(_ id: String, hidden: Bool = false) -> BotSummary {
+            BotSummary(
+                id: id, name: id, title: nil, description: nil, model: nil,
+                isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
+                isHidden: hidden, hasAvatar: false, isDefault: false)
+        }
+        let bots = [bot("second"), bot("private", hidden: true), bot("first")]
+        let local = BotChatChoice.newChatChoices(bots: bots, avatars: [:], gatewayID: nil)
+        let peer = BotChatChoice.newChatChoices(bots: bots, avatars: ["second": Data([1])], gatewayID: "peer")
+        #expect(local.map(\.bot.id) == ["second", "first"])
+        #expect(peer.map(\.bot.id) == ["second", "first"])
+        #expect(peer.allSatisfy { $0.gatewayID == "peer" })
+        #expect(peer.first?.avatar == Data([1]))
+        #expect(Set((local + peer).map(\.id)).count == 4)
+    }
+
     @Test func renderTheSharedBotPickerForContextDestinations() async throws {
         guard let directory = ProcessInfo.processInfo.environment["GATEWAY_PAGE_SNAPSHOT_DIR"] else { return }
         let bot = BotSummary(
@@ -402,7 +419,7 @@ struct GatewayPageLayoutTests {
             agentUpdateService: HermesUpdateService.shared, navigationState: navigation, dockThemeStore: themes,
             sessionPendingDeletion: .constant(nil), activeSessionID: "fixture", activeGlobalTab: nil,
             isArtifactsActive: false, isPullRequestsActive: false, isIssuesActive: false,
-            onNewConversation: {}, onSelectSession: { _ in }, gatewayWorkspaces: workspaces,
+            onNewConversation: { _ in }, onSelectSession: { _ in }, gatewayWorkspaces: workspaces,
             onSelectTask: { _ in }, onOpenGlobal: { _ in }, onOpenArtifacts: {},
             onOpenBotChat: { _, _ in }, onOpenPullRequests: {}, onOpenIssues: {},
             showsFullscreenToggle: false, isFullscreen: false,

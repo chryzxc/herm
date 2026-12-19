@@ -5,7 +5,12 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension EnvironmentValues {
+    @Entry var openWorkspacePage: ((ControlTab) -> Void)? = nil
+}
+
 struct WorkspaceActivitySidebar: View {
+    @Environment(\.openWorkspacePage) var openWorkspacePage
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.dockWorkspaceScale) var workspaceScale
     static let projectsPageSize = 25

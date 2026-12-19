@@ -176,9 +176,9 @@ extension DockPopover {
     func observerLayerThree<V: View>(_ view: V) -> some View {
         view
             .onReceive(gitHubNavigationSelectionChanges) { _ in gitHubSelectionRevision &+= 1 }
-            // Settled destinations only: opening a session changes the surface before the session id.
+            // Global pages are complete in one update. Don't lose a quick visit to the session debounce.
             .task(id: currentNavigationDestination) {
-                try? await Task.sleep(for: .milliseconds(150))
+                if fullscreenSurface != .global { try? await Task.sleep(for: .milliseconds(150)) }
                 guard !Task.isCancelled else { return }
                 navHistory.record(currentNavigationDestination)
             }

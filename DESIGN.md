@@ -979,8 +979,10 @@ Each foreground avatar cuts out the layer behind it so faces never bleed through
 It keeps the same footprint as a single avatar. In All gateways, it lists all visible bots grouped
 by gateway. Picking a bot also selects its owning gateway. Selecting a gateway filters the lists without
 changing the active chat, open tabs or inspector. Show gateway badges in the
-combined list and omit them in a single-gateway filter. Compose asks for a
-destination in All gateways and uses the selected remote bot when scoped to one.
+combined list and omit them in a single-gateway filter. In All gateways, Compose
+opens the gateway menu, then the shared searchable bot picker for that gateway.
+Only choosing a visible bot starts a new chat. Keep the sidebar filter unchanged.
+When scoped to a bot, Compose uses that bot directly.
 Kanban worker transcripts are excluded from the Chats list, search, and unread inventory.
 Refresh stays with the section actions. The sidebar status row and connection
 popover offer Reconnect when a gateway is unavailable. Connecting and reconnecting

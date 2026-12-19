@@ -40,7 +40,7 @@ extension DockPopover {
             isArtifactsActive: fullscreenSurface == .artifacts,
             isPullRequestsActive: fullscreenSurface == .pullRequests,
             isIssuesActive: fullscreenSurface == .issues,
-            onNewConversation: startNewConversation,
+            onNewConversation: { startNewConversation(profileID: $0) },
             onSelectSession: { session in
                 if spotlightSidebarTab(session) { return }
                 openSidebarConversation(
@@ -252,7 +252,11 @@ extension DockPopover {
             sessionID: fullscreenSurface == .conversation ? model.navigationSessionID : nil,
             gitHubSection: isGitHubSurface ? sessionNavNavigation.selectedGitHubSection : nil,
             gitHubItemID: isGitHubSurface ? selectedGitHubItemID : nil,
-            gatewaySession: gatewayChatWorkspace == nil ? nil : gatewaySessionSelection)
+            gatewaySession: gatewayChatWorkspace == nil ? nil : gatewaySessionSelection,
+            gatewayPageID: fullscreenSurface == .global && fullscreenGlobalTab.usesGatewayScope
+                ? gatewayPageSelection : nil,
+            automationWorkflow: fullscreenSurface == .global && fullscreenGlobalTab == .automations
+                ? navHistory.workflow(for: gatewayPageSelection) : nil)
     }
 
     private var isGitHubSurface: Bool { fullscreenSurface == .pullRequests || fullscreenSurface == .issues }
@@ -318,6 +322,7 @@ extension DockPopover {
                 fullscreenSurface = .conversation
             case .global:
                 let tab = destination.tab ?? .kanban
+                if tab.usesGatewayScope { gatewayPageSelection = destination.gatewayPageID }
                 sessionNavNavigation.selectGlobal(tab)
                 fullscreenGlobalTab = tab
                 fullscreenSurface = .global
@@ -349,10 +354,19 @@ extension DockPopover {
     /// Starts a chat with the selected bot from the sidebar or title picker.
     func startNewConversation() { startNewConversation(prepare: { _ in }) }
 
-    private func startNewConversation(prepare: @escaping (DockModel) -> Void) {
+    private func startNewConversation(profileID: String? = nil, prepare: @escaping (DockModel) -> Void = { _ in }) {
         leaveIntegrations {
+            if let profileID {
+                botMode.selectProfile(profileID)
+                guard botMode.selectedProfileID == profileID else { return }
+            }
             prepareWorkspaceNewConversation()
-            workspaceModel.newChat()
+            if let profileID, workspaceModel.profileScopeID != profileID || workspaceModel.profileScopeUnavailable {
+                // Switching scope already opens a fresh chat and saves the outgoing draft.
+                changeProfileScope(profileID, clearNavigation: false)
+            } else {
+                workspaceModel.newChat()
+            }
             prepare(workspaceModel)
             workspaceModel.requestComposerFocus()
         }
@@ -699,6 +713,9 @@ extension DockPopover {
         )
         .id(KanbanSurfaceIdentity(model: ObjectIdentifier(gateway?.control ?? controlCenter), combined: combinedKanban))
         .id(combinedTasks)
+        .environment(\.openWorkspacePage, openWorkspaceGlobal)
+        .environment(\.automationWorkflowKey, navHistory.workflow(for: gateway?.id))
+        .environment(\.visitAutomation, { navHistory.visitAutomation($0, gatewayID: gateway?.id) })
         .environment(\.openGitHubItem, openGitHubReference)
         .environment(\.openKanbanChat, { openKanbanChat($0, gateway: gateway) })
         .transformEnvironment(\.chatContextRouter) {
@@ -953,6 +970,7 @@ extension DockPopover {
 
     func openWorkspaceGlobal(_ tab: ControlTab) {
         leaveIntegrations {
+            if tab == .automations { navHistory.visitAutomation(nil, gatewayID: gatewayPageSelection) }
             sessionNavNavigation.selectGlobal(tab)
             fullscreenGlobalTab = tab
             fullscreenSurface = .global
@@ -1284,6 +1302,11 @@ extension DockPopover {
                             reportSources: gatewayReportSources
                         )
                         .environment(\.openGitHubItem, openGitHubReference)
+                        .environment(\.visitAutomation) { key in
+                            gatewayPageSelection = nil
+                            openWorkspaceGlobal(.automations)
+                            navHistory.visitAutomation(key, gatewayID: nil)
+                        }
                         .environment(\.openKanbanChat, { openKanbanChat($0) })
                     case .session:
                         sessionInspector()

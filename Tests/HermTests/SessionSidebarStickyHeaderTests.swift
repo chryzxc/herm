@@ -63,7 +63,8 @@ struct SessionSidebarStickyHeaderTests {
                     agentUpdateService: updates, navigationState: navigation, dockThemeStore: themeStore,
                     sessionPendingDeletion: .constant(nil), activeSessionID: nil, activeGlobalTab: nil,
                     isArtifactsActive: false, isPullRequestsActive: false, isIssuesActive: false,
-                    onNewConversation: {}, onSelectSession: { _ in }, onSelectTask: { _ in }, onOpenGlobal: { _ in },
+                    onNewConversation: { _ in }, onSelectSession: { _ in }, onSelectTask: { _ in },
+                    onOpenGlobal: { _ in },
                     onOpenArtifacts: {}, onOpenBotChat: { _, _ in },
                     onOpenPullRequests: {}, onOpenIssues: {}, showsFullscreenToggle: false, isFullscreen: false,
                     onFullscreenToggle: {}, onSelectProfile: { _ in }
@@ -83,39 +84,38 @@ struct SessionSidebarStickyHeaderTests {
                 host.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(100))
                 #expect(!elements(host).contains { $0.accessibilityLabel?() == "Session filter" })
-                let scroll = try #require(scrollView(in: host))
-                let clip = scroll.contentView
-                let document = try #require(scroll.documentView)
-                let viewportTop = window.convertToScreen(clip.convert(clip.bounds, to: nil)).maxY
-                var previousY: [String: CGFloat] = [:]
-                var pinned = Set<String>()
                 let labels = ["Collapse Pinned", "Collapse Recents", "Collapse Projects"]
-                var offset: CGFloat = 0
-                while offset <= document.bounds.height - clip.bounds.height, offset < 10_000 {
-                    defer { offset += 100 }
-                    clip.scroll(to: NSPoint(x: 0, y: offset))
-                    scroll.reflectScrolledClipView(clip)
-                    host.layoutSubtreeIfNeeded()
-                    try await Task.sleep(for: .milliseconds(40))
-                    for label in labels where !pinned.contains(label) {
-                        guard let element = elements(host).first(where: { $0.accessibilityLabel?() == label }),
-                            let frame = element.accessibilityFrame?(), frame.height > 0,
-                            abs(viewportTop - frame.maxY) < 40
-                        else { continue }
-                        if let previous = previousY[label], abs(previous - frame.maxY) < 1 {
-                            pinned.insert(label)
-                            try writeSnapshot(host, name: "\(theme.rawValue)-\(Int(width))-\(label)")
+                let scrolls = scrollViews(in: host).filter {
+                    ($0.documentView?.bounds.height ?? 0) > $0.contentView.bounds.height + 100
+                }
+                var pinned = Set<String>()
+                // Each section owns its scroll view. Follow its header through two scroll positions.
+                for scroll in scrolls {
+                    let clip = scroll.contentView
+                    let document = try #require(scroll.documentView)
+                    let viewportTop = window.convertToScreen(clip.convert(clip.bounds, to: nil)).maxY
+                    var previousY: [String: CGFloat] = [:]
+                    for offset in [CGFloat(100), document.bounds.height - clip.bounds.height] {
+                        clip.scroll(to: NSPoint(x: 0, y: offset))
+                        scroll.reflectScrolledClipView(clip)
+                        host.layoutSubtreeIfNeeded()
+                        try await Task.sleep(for: .milliseconds(40))
+                        let children = elements(host)
+                        for label in labels where !pinned.contains(label) {
+                            guard let element = children.first(where: { $0.accessibilityLabel?() == label }),
+                                let frame = element.accessibilityFrame?(), frame.height > 0,
+                                abs(viewportTop - frame.maxY) < 40
+                            else { continue }
+                            if let previous = previousY[label], abs(previous - frame.maxY) < 1 {
+                                pinned.insert(label)
+                                try writeSnapshot(host, name: "\(theme.rawValue)-\(Int(width))-\(label)")
+                            }
+                            previousY[label] = frame.maxY
                         }
-                        previousY[label] = frame.maxY
                     }
-                    if pinned.count == labels.count { break }
                 }
                 #expect(pinned == Set(labels), "Sticky headers at \(theme.rawValue), width \(width): \(pinned)")
 
-                clip.scroll(to: NSPoint(x: 0, y: max(0, document.bounds.height - clip.bounds.height)))
-                scroll.reflectScrolledClipView(clip)
-                host.layoutSubtreeIfNeeded()
-                try await Task.sleep(for: .milliseconds(40))
                 let visibleLabels = Set(elements(host).compactMap { $0.accessibilityLabel?() })
                 let sections: Set<String> = ["Expand Unread", "Expand Needs you", "Expand Running", "Expand Archived"]
                 #expect(
@@ -135,9 +135,9 @@ struct SessionSidebarStickyHeaderTests {
         try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent(filename))
     }
 
-    private func scrollView(in view: NSView) -> NSScrollView? {
-        if let scroll = view as? NSScrollView { return scroll }
-        return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+    private func scrollViews(in view: NSView) -> [NSScrollView] {
+        if let scroll = view as? NSScrollView { return [scroll] }
+        return view.subviews.flatMap { scrollViews(in: $0) }
     }
 
     private func elements(_ element: AnyObject) -> [AnyObject] {

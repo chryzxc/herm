@@ -1051,6 +1051,7 @@ extension WorkspaceActivitySidebar {
     }
 
     private func applySelection(_ mode: ControlTab) {
+        if mode != selectedMode { openWorkspacePage?(mode) }
         withAnimation(.dockEase(duration: 0.2)) { selectedMode = mode }
         if mode == .core {
             model.refreshRuntimeConfiguration()

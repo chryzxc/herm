@@ -26,7 +26,7 @@ struct SessionNavQueue: View, Equatable {
     let isArtifactsActive: Bool
     let isPullRequestsActive: Bool
     let isIssuesActive: Bool
-    let onNewConversation: () -> Void
+    let onNewConversation: (String?) -> Void
     let onSelectSession: (HermesSession) -> Void
     let gatewaySession: GatewaySessionReference?
     let onSelectGatewaySession: (SecondaryGatewayWorkspace, HermesSession) -> Void
@@ -189,7 +189,7 @@ struct SessionNavQueue: View, Equatable {
         isArtifactsActive: Bool,
         isPullRequestsActive: Bool,
         isIssuesActive: Bool,
-        onNewConversation: @escaping () -> Void,
+        onNewConversation: @escaping (String?) -> Void,
         onSelectSession: @escaping (HermesSession) -> Void,
         gatewaySession: GatewaySessionReference? = nil,
         onSelectGatewaySession: @escaping (SecondaryGatewayWorkspace, HermesSession) -> Void = { _, _ in },
@@ -1152,15 +1152,19 @@ struct SessionNavQueue: View, Equatable {
             }
             .disabled(!gateway.canStartChat)
         } else if gatewayWorkspaces.workspaces.isEmpty || selectedSidebarGatewayID != nil {
-            DockIconButton(icon: .notePencil, label: "New chat", size: 24, style: style, action: onNewConversation)
+            DockIconButton(icon: .notePencil, label: "New chat", size: 24, style: style) {
+                onNewConversation(nil)
+            }
         } else {
             DockMenu {
-                Button(
-                    model.gatewaySettings.name, icon: isPrimaryGatewayLocal ? .desktop : .globe,
-                    action: onNewConversation)
+                DockMenu(model.gatewaySettings.name, icon: isPrimaryGatewayLocal ? .desktop : .globe) {
+                    newChatBotPicker(roster: botMode, gateway: nil)
+                }
                 ForEach(gatewayWorkspaces.workspaces) { gateway in
-                    Button(gateway.settings.name, icon: gateway.settings.mode == .local ? .desktop : .globe) {
-                        onNewGatewayChat(gateway, nil, nil)
+                    DockMenu(gateway.settings.name, icon: gateway.settings.mode == .local ? .desktop : .globe) {
+                        GatewaySidebarBotRoster(bots: gateway.bots) { roster in
+                            newChatBotPicker(roster: roster, gateway: gateway)
+                        }
                     }
                     .disabled(!gateway.canStartChat)
                 }
@@ -1169,6 +1173,31 @@ struct SessionNavQueue: View, Equatable {
             }
             .help("New chat")
             .accessibilityLabel("New chat on a gateway")
+        }
+    }
+
+    @ViewBuilder
+    private func newChatBotPicker(roster: BotModeModel, gateway: SecondaryGatewayWorkspace?) -> some View {
+        let order = (gateway?.workspaceStore ?? workspaceStore).profilePickerOrder
+        let choices = BotChatChoice.newChatChoices(
+            bots: order.ordered(roster.bots), avatars: roster.avatarImages, gatewayID: gateway?.id)
+        if choices.isEmpty {
+            DockEmptyState(
+                title: roster.isRefreshing ? "Loading bots…" : "No bots to show",
+                detail: roster.inventory.diagnostic
+            )
+            .dockPadding(12)
+            .frame(width: 240)
+        } else {
+            BotChatPickerRows(choices: choices) { choice in
+                guard roster.bots.contains(where: { $0.id == choice.bot.id && !$0.isHidden }) else { return }
+                if let gateway {
+                    onNewGatewayChat(gateway, nil, choice.bot.id)
+                } else {
+                    onNewConversation(choice.bot.id)
+                }
+            }
+            .frame(width: 190)
         }
     }
 

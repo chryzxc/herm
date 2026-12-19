@@ -200,6 +200,10 @@ struct BotChatChoice: Identifiable {
     var isLocal = false
     var id: ID { ID(gateway: gatewayID, profile: bot.id) }
 
+    static func newChatChoices(bots: [BotSummary], avatars: [String: Data], gatewayID: String?) -> [Self] {
+        bots.filter { !$0.isHidden }.map { Self(bot: $0, avatar: avatars[$0.id], gatewayID: gatewayID) }
+    }
+
     func matches(_ query: String) -> Bool {
         query.isEmpty || bot.name.localizedCaseInsensitiveContains(query)
             || bot.id.localizedCaseInsensitiveContains(query)
