@@ -17,6 +17,18 @@ struct AutomationInventoryTests {
         #expect(ScheduleScope.profile(other.profile).includes(other.profile))
     }
 
+    @Test func failedRunDoesNotChangeScheduleState() {
+        let job = CronSummary(
+            id: "report", name: "Report", schedule: "0 8 * * *", enabled: true, nextRun: nil,
+            lastRunAt: "2026-12-19T08:00:00Z", lastStatus: "failed", lastError: "Timed out")
+        let item = ScheduleItem(
+            id: ScheduleKey(profile: "default", job: job.id), owner: "Reports", job: job,
+            state: .active, runs: [], next: nil)
+        #expect(ScheduleState.failed.includes(item))
+        #expect(ScheduleState.active.includes(item))
+        #expect(!ScheduleState.paused.includes(item))
+    }
+
     @Test func stateAndSearchAreIndependent() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let past = ISO8601DateFormatter().string(from: now.addingTimeInterval(-90))

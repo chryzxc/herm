@@ -3083,7 +3083,7 @@ is never rendered as a fabricated meter or percentage.
 
 Confirmed runs use the existing status slot for Starting, Running, and unavailable or uncertain feedback. Refresh inventory and history while the selected automation is visible without treating a pending request as a confirmed execution.
 
-The schedule table sits above a resizable selection workspace. Everyone includes the main
+Selecting a row opens a closable, resizable panel to the right of the schedule list. Everyone includes the main
 agent and visible bot profiles on this gateway. Owner and state filters intersect with search
 by owner, name or job ID. Rows identify ownership even when job IDs collide. Recent strips
 show up to twenty loaded runs, oldest first; height and text supplement status color. The
@@ -3092,9 +3092,10 @@ open the selected schedule in place with a back action. Failed profile reads do 
 other schedules. Creation starts with the selected owner and reveals the created schedule.
 
 The selected schedule header carries the owner, Active, Overdue, or Paused, cadence and
-the name, and one compact action row for Edit, Run now, and More. The labelled
-Run output control belongs beside History and Details when the inspector is closed.
-At wide widths, history and output open side by side. Operation
+the name, and one compact action row for Edit, Run now, and More. View workflow opens a zoomable plan with selectable nodes and a right-hand step inspector.
+Apple Intelligence may extract ordered phrases and one explicit branch from the request on device.
+Label suggestions and show the original; fall back to configuration when unavailable. Last run uses
+recorded data only, never inferred execution. Run output replaces history until closed. Operation
 feedback occupies a fixed single-line slot with the full error in its tooltip.
 A shared inset summary groups Next run, Last run, and success among confirmed
 outcomes. Summary values use 12pt medium text, with sentence-case metadata labels.
@@ -3103,7 +3104,7 @@ retain their success, warning, and failure meanings. Unconfirmed outcomes stay
 neutral and are excluded from success percentages. These colors resolve through
 the existing palette across every skin.
 
-History and Details tabs sit below the summary. History has a loaded-run count,
+A details disclosure and run history sit below the summary. History has a loaded-run count,
 labelled outcomes, and rows that open the run inspector; a finished run
 without a reported outcome stays neutral. Details includes the request, cadence,
 configuration, identifiers, and reported errors. At narrow widths the run

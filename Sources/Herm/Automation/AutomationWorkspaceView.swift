@@ -21,19 +21,10 @@ private struct AutomationAnnouncementState: Equatable {
     let status: String?
 }
 
-enum AutomationWorkspaceTab: String, CaseIterable, Identifiable {
-    case history
-    case details
-
-    var id: Self { self }
-    var title: String { rawValue.capitalized }
-}
-
 enum AutomationWorkspaceLayout {
     static let inspectorBreakpoint: CGFloat = 1_000
-    static let listWidth: CGFloat = 280
 
-    /// Whether the run-detail panel sits beside the history instead of a sheet.
+    /// Keep room for both the schedule list and its resizable inspector.
     static func usesPersistentInspector(width: CGFloat) -> Bool {
         width >= inspectorBreakpoint
     }
@@ -119,12 +110,14 @@ struct AutomationSelectionView: View {
     @ObservedObject var control: ControlCenterModel
     let selectedJobID: String?
     let ownerName: String
-    let back: (() -> Void)?
+    let compact: Bool
+    let close: () -> Void
+    let showWorkflow: () -> Void
     let integrate: (IntegrationDestination) -> Void
     @State private var selectedRunID: String?
     @State private var isRunPanelOpen = false
 
-    @State private var tab: AutomationWorkspaceTab = .history
+    @State private var expandedDetails = false
 
     @State private var editingJob: CronSummary?
     @State private var pauseRequest: CronSummary?
@@ -161,31 +154,25 @@ struct AutomationSelectionView: View {
         control.routinePresentation(control.routineReference(for: job))
     }
     var body: some View {
-        GeometryReader { geo in
-            let wide = AutomationWorkspaceLayout.usesPersistentInspector(width: geo.size.width)
+        Group {
             if let job = selectedJob {
-                VStack(spacing: 0) {
-                    if !isRunPanelOpen || wide {
-                        if let back {
-                            Button(action: back) { DockIconLabel("All automations", icon: .caretLeft) }.buttonStyle(
-                                .dockLink
-                            ).frame(maxWidth: .infinity, alignment: .leading).dockPadding(.horizontal, 16)
-                        }
+                if isRunPanelOpen {
+                    runPanel(for: job)
+                } else {
+                    VStack(spacing: 0) {
                         jobHeader(job)
-                        if geo.size.height > 620 { statStrip(job).dockPadding(.horizontal, 24) }
-                    }
-                    if wide && isRunPanelOpen {
-                        HSplitView {
-                            jobPanel(job).frame(minWidth: 400, idealWidth: max(400, geo.size.width * 0.40))
-                            runPanel(for: job).frame(minWidth: 420, idealWidth: geo.size.width * 0.60)
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 12) {
+                                statStrip(job).dockPadding(.horizontal, 16)
+                                DisclosureGroup("Automation details", isExpanded: $expandedDetails) {
+                                    details(job)
+                                }.dockFont(.body, weight: .medium).dockPadding(.horizontal, 20)
+                                Divider()
+                                history(job)
+                            }.dockPadding(.vertical, 12)
                         }
-                    } else if isRunPanelOpen {
-                        runPanel(for: job)
-                    } else {
-                        jobPanel(job)
                     }
                 }
-                .onChange(of: wide, initial: true) { _, expanded in isRunPanelOpen = expanded }
             }
         }
         .onAppear { if let selectedJobID { control.refreshCronRuns(jobID: selectedJobID) } }
@@ -300,42 +287,15 @@ struct AutomationSelectionView: View {
         }
     }
 
-    private func jobPanel(_ job: CronSummary) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                DockTabBar(
-                    options: AutomationWorkspaceTab.allCases, selection: $tab, title: \.title)
-                Spacer(minLength: 0)
-                if !isRunPanelOpen {
-                    Button {
-                        isRunPanelOpen = true
-                    } label: {
-                        DockIconLabel("Run output", icon: .sidebarSimple)
-                    }
-                    .buttonStyle(.dockCompact)
-                    .accessibilityLabel("Show run output")
-                }
-
-            }
-            .dockPadding(.horizontal, 24)
-            .dockPadding(.vertical, 7)
-            .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
-            ScrollView {
-                if tab == .history {
-                    history(job)
-                } else {
-                    details(job)
-                }
-            }
-        }
-    }
-
     private func jobHeader(_ job: CronSummary) -> some View {
         let overdue = AutomationWorkspaceRowPresentation.isOverdue(job)
         let reference = RoutineReference(
             profileID: control.profileForRoutine(job), job: job, run: runs(for: job).first)
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 16) {
+            if compact {
+                Button(action: close) { DockIconLabel("All automations", icon: .caretLeft) }.buttonStyle(.dockLink)
+            }
+            HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(job.name)
                         .dockFont(.pageTitle)
@@ -357,37 +317,42 @@ struct AutomationSelectionView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 8) {
-                    DockIconButton(icon: .pencilSimple, label: "Edit automation", hasBackground: false) {
-                        editingJob = job
-                    }
-                    .disabled(!control.cronControlAvailable)
-                    .help(
-                        control.cronControlAvailable
-                            ? "Edit this automation"
-                            : "Editing is unavailable through this Hermes gateway.")
-                    Button {
-                        runRequest = job
-                        isShowingRunConfirmation = true
-                    } label: {
-                        DockIconLabel("Run now", icon: .play)
-                    }
-                    .buttonStyle(.dockPrimary)
-                    .disabled(!control.canTriggerRoutine(reference))
-                    DockMenu {
-                        menuActions(for: job)
-                    } label: {
-                        Ph.dotsThree.image(size: 14, color: NSColor(Color.dockSecondaryText))
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.dockHover)
-                    .fixedSize()
-                    .help("More actions")
-                    .accessibilityLabel("More actions for \(job.name)")
+                if !compact {
+                    DockIconButton(icon: .x, label: "Close automation details", hasBackground: false, action: close)
                 }
-                .controlSize(.small)
             }
+            HStack(spacing: 8) {
+                Button(action: showWorkflow) { DockIconLabel("View workflow", icon: .flowArrow) }
+                    .buttonStyle(.dockCompact)
+                Spacer(minLength: 0)
+                DockIconButton(icon: .pencilSimple, label: "Edit automation", hasBackground: false) {
+                    editingJob = job
+                }
+                .disabled(!control.cronControlAvailable)
+                .help(
+                    control.cronControlAvailable
+                        ? "Edit this automation"
+                        : "Editing is unavailable through this Hermes gateway.")
+                Button {
+                    runRequest = job
+                    isShowingRunConfirmation = true
+                } label: {
+                    DockIconLabel("Run now", icon: .play)
+                }
+                .buttonStyle(.dockPrimary)
+                .disabled(!control.canTriggerRoutine(reference))
+                DockMenu {
+                    menuActions(for: job)
+                } label: {
+                    Ph.dotsThree.image(size: 14, color: NSColor(Color.dockSecondaryText))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.dockHover)
+                .fixedSize()
+                .help("More actions")
+                .accessibilityLabel("More actions for \(job.name)")
+            }.controlSize(.small)
             let feedback =
                 control.routineFeedback(reference)
                 ?? (control.routineActions.contains(reference.id)
@@ -466,7 +431,7 @@ struct AutomationSelectionView: View {
         return LazyVStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Run history")
-                    .dockFont(.metadata, weight: .semibold)
+                    .dockFont(.body, weight: .semibold)
                 Text("\(jobRuns.count)")
                     .dockFont(.machineMetadata)
                 Spacer()

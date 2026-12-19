@@ -23,6 +23,15 @@ enum ScheduleState: String, CaseIterable, Identifiable {
     case active = "Active"
     case overdue = "Overdue"
     case paused = "Paused"
+    case failed = "Last run failed"
+
+    @MainActor func includes(_ item: ScheduleItem) -> Bool {
+        if self == .failed {
+            return AutomationWorkspaceRowPresentation.make(job: item.job, latestRun: item.runs.first).result == .failed
+        }
+        return self == .all || self == item.state
+    }
+
     var id: String { rawValue }
     @MainActor static func classify(_ job: CronSummary, now: Date) -> Self {
         guard job.enabled else { return .paused }
@@ -130,7 +139,7 @@ private struct AutomationBoard: View {
     @State private var selection: ScheduleKey?
     @State private var creating = false
     @State private var revision = UUID()
-    @State private var showingDetail = false
+    @State private var workflow: ScheduleKey?
     @State private var sortByName = false
     private var primary: String { control.routineProfileID ?? "default" }
     private var profiles: [String] {
@@ -168,7 +177,7 @@ private struct AutomationBoard: View {
         status = .all
         query = ""
         selection = key
-        showingDetail = true
+        workflow = nil
     }
     private func navigate() {
         guard control.requestedAutomationDidNavigate, let id = control.requestedAutomationJobID,
@@ -188,7 +197,7 @@ private struct AutomationBoard: View {
         let scoped = all.filter {
             scope.includes($0.id.profile) && $0.matches(query.trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        let rows = scoped.filter { status == .all || status == $0.state }.sorted { lhs, rhs in
+        let rows = scoped.filter { status.includes($0) }.sorted { lhs, rhs in
             if !sortByName && lhs.next != rhs.next {
                 return (lhs.next ?? .distantFuture) < (rhs.next ?? .distantFuture)
             }
@@ -208,16 +217,20 @@ private struct AutomationBoard: View {
                 }.buttonStyle(.dockPrimary).disabled(!control.cronControlAvailable)
             }
             GeometryReader { geo in
-                let wide = geo.size.width >= 860 && geo.size.height >= 540
-                let current = rows.first { $0.id == selection } ?? (showingDetail && !wide ? nil : rows.first)
-                if wide, let current {
-                    VSplitView {
-                        overview(rows, scoped: scoped, all: all, width: geo.size.width, current: current.id).frame(
-                            minHeight: 150, idealHeight: min(310, geo.size.height * 0.4))
-                        detail(current, compact: false).frame(minHeight: 310)
+                if let current = rows.first(where: { $0.id == selection }) {
+                    if workflow == current.id {
+                        AutomationWorkflowView(item: current) { workflow = nil }
+                            .id(current.id)
+                    } else if AutomationWorkspaceLayout.usesPersistentInspector(width: geo.size.width) {
+                        HSplitView {
+                            GeometryReader { pane in
+                                overview(rows, scoped: scoped, all: all, width: pane.size.width, current: current.id)
+                            }.frame(minWidth: 540)
+                            detail(current, compact: false).frame(minWidth: 410, idealWidth: 480, maxWidth: 620)
+                        }
+                    } else {
+                        detail(current, compact: true)
                     }
-                } else if showingDetail, let current {
-                    detail(current, compact: true)
                 } else {
                     overview(rows, scoped: scoped, all: all, width: geo.size.width, current: nil)
                 }
@@ -248,7 +261,8 @@ private struct AutomationBoard: View {
         if let model = context(item.id.profile) {
             AutomationSelectionView(
                 control: model, selectedJobID: item.id.job, ownerName: item.owner,
-                back: compact ? { showingDetail = false } : nil, integrate: { control.integrationDestination = $0 }
+                compact: compact, close: { selection = nil }, showWorkflow: { workflow = item.id },
+                integrate: { control.integrationDestination = $0 }
             ).id(item.id)
         }
     }
@@ -265,8 +279,10 @@ private struct AutomationBoard: View {
                     }
                     ownerPicker(all, width: width).layoutPriority(1)
                     DockSearchField(placeholder: "Name, owner or job ID", text: $query).frame(maxWidth: 280)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if width < 1000 {
+                    ScrollView(.horizontal) { filters(scoped) }.fixedSize(horizontal: false, vertical: true)
                 }
-                if width < 1000 { filters(scoped) }
                 if !failures.isEmpty {
                     HStack {
                         Text("Not current: " + failures.map(name).joined(separator: ", ")).lineLimit(1).foregroundStyle(
@@ -301,7 +317,7 @@ private struct AutomationBoard: View {
                                 }
                                 Button {
                                     selection = item.id
-                                    showingDetail = true
+                                    workflow = nil
                                 } label: {
                                     AutomationScheduleRow(
                                         item: item, width: width, bot: bot, avatar: bot.flatMap { avatarImages[$0.id] })
@@ -316,7 +332,6 @@ private struct AutomationBoard: View {
                         }
                     }.onChange(of: current, initial: true) { _, key in
                         guard let key else { return }
-                        if selection == nil { selection = key }
                         proxy.scrollTo(key)
                     }
                 }
@@ -327,7 +342,7 @@ private struct AutomationBoard: View {
         DockTabBar(
             options: ScheduleState.allCases, selection: $status,
             title: { state in
-                let count = state == .all ? rows.count : rows.count { $0.state == state }
+                let count = rows.count { state.includes($0) }
                 return "\(state.rawValue) \(count)"
             })
     }
