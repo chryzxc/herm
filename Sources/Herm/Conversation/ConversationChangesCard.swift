@@ -5,7 +5,8 @@ import SwiftUI
 struct ConversationChangesCard: View {
     let files: [ConversationChangeSummary.Row]
     @State private var expanded: Set<String> = []
-    @State private var status: [String: String] = [:]
+    @State private var saved: [String: URL] = [:]
+    @State private var failures: [String: String] = [:]
     @Environment(\.chatSharesMacFiles) private var sharesMacFiles
     @Environment(\.sessionPreviewWorkspace) private var previewWorkspace
 
@@ -16,60 +17,53 @@ struct ConversationChangesCard: View {
                 let fileName = (file.path as NSString).lastPathComponent
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        Button {
-                            if isOpen { expanded.remove(file.path) } else { expanded.insert(file.path) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                PullRequestFileIcon(path: file.path, size: 14)
-                                Text(fileName)
-                                    .dockFont(.conversation)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer(minLength: 8)
-                                if !file.previews.isEmpty {
-                                    let lines = file.previews.flatMap { $0.components(separatedBy: "\n") }
-                                    let added = lines.filter { $0.hasPrefix("+") && !$0.hasPrefix("+++") }.count
-                                    let removed = lines.filter { $0.hasPrefix("-") && !$0.hasPrefix("---") }.count
-                                    HStack(spacing: 6) {
-                                        Text("+\(added)").foregroundStyle(Color.dockSuccess)
-                                        Text("−\(removed)").foregroundStyle(Color.dockDestructive)
-                                    }
-                                    .dockFont(.metadata, weight: .medium)
-                                    .monospacedDigit()
-                                    .fixedSize()
-                                    DockIcon(isOpen ? .caretDown : .caretRight, size: 10, color: Color.dockMetadataText)
-                                }
+                        if file.previews.isEmpty {
+                            fileLabel(file, name: fileName, isOpen: isOpen)
+                        } else {
+                            Button {
+                                if isOpen { expanded.remove(file.path) } else { expanded.insert(file.path) }
+                            } label: {
+                                fileLabel(file, name: fileName, isOpen: isOpen)
                             }
-                            .dockPadding(.horizontal, 8)
-                            .dockPadding(.vertical, 6)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.dockHover)
+                            .accessibilityLabel("\(isOpen ? "Hide" : "Show") diff preview for \(fileName)")
+                            .accessibilityHint("Line counts reflect the available diff preview.")
                         }
-                        .buttonStyle(.dockHover)
-                        .disabled(file.previews.isEmpty)
-                        .accessibilityLabel(
-                            file.previews.isEmpty
-                                ? fileName : "\(isOpen ? "Hide" : "Show") diff preview for \(fileName)"
-                        )
-                        .accessibilityHint(
-                            file.previews.isEmpty ? "" : "Line counts reflect the available diff preview.")
                         if let path = file.delivery, let url = ArtifactOpener.url(path) {
                             let remoteFile = url.isFileURL && !sharesMacFiles
                             let exists =
                                 !url.isFileURL || remoteFile || FileManager.default.fileExists(atPath: url.path)
                             if url.isFileURL, sharesMacFiles {
-                                Button {
-                                    do {
-                                        let saved = try ArtifactOpener.download(path)
-                                        status[path] = "Saved to Downloads"
-                                        ExternalOpen.reveal([saved])
-                                    } catch {
-                                        status[path] = "Download failed: \(error.localizedDescription)"
+                                if let copy = savedFile(for: path) {
+                                    Button {
+                                        if let copy = savedFile(for: path) {
+                                            ExternalOpen.reveal([copy])
+                                        } else {
+                                            saved[path] = nil
+                                        }
+                                    } label: {
+                                        actionLabel("Show", icon: .folderOpen)
                                     }
-                                } label: {
-                                    actionLabel("Download", icon: .downloadSimple)
+                                    .buttonStyle(.dockSecondary)
+                                    .help("Show \(copy.lastPathComponent) in Finder")
+                                    .accessibilityLabel("Show downloaded \(fileName) in Finder")
+                                } else {
+                                    Button {
+                                        do {
+                                            let url = try ArtifactOpener.download(path)
+                                            saved[path] = url
+                                            failures[path] = nil
+                                            ExternalOpen.reveal([url])
+                                        } catch {
+                                            failures[path] =
+                                                "Download failed: \(HermesDiagnosticsService.safeSummary(error.localizedDescription))"
+                                        }
+                                    } label: {
+                                        actionLabel("Download", icon: .downloadSimple)
+                                    }
+                                    .buttonStyle(.dockSecondary)
+                                    .disabled(!exists)
                                 }
-                                .buttonStyle(.dockSecondary)
-                                .disabled(!exists)
                             }
                             Button {
                                 if let previewWorkspace, remoteFile || FilePreviewKind(url: url) != nil {
@@ -93,22 +87,6 @@ struct ConversationChangesCard: View {
                     // Actions sit as far from the trailing edge as the file name does from the leading one.
                     .dockPadding(.trailing, file.delivery == nil ? 0 : 4)
 
-                    if let path = file.delivery, let message = status[path] {
-                        Text(message).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                    }
-                    if sharesMacFiles, let path = file.delivery, let url = ArtifactOpener.url(path), url.isFileURL,
-                        !FileManager.default.fileExists(atPath: url.path)
-                    {
-                        Text("File not found").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                    }
-                    if !sharesMacFiles, previewWorkspace == nil,
-                        let path = file.delivery, ArtifactOpener.url(path)?.isFileURL == true
-                    {
-                        Text("File unavailable on this Mac")
-                            .dockFont(.metadata)
-                            .foregroundStyle(Color.dockSecondaryText)
-                            .help(path)
-                    }
                     if isOpen {
                         ScrollView(.vertical) {
                             VStack(alignment: .leading, spacing: 0) {
@@ -135,6 +113,65 @@ struct ConversationChangesCard: View {
         .dockPadding(.horizontal, 4)
         .dockPadding(.vertical, 6)
         .dockWell()
+    }
+
+    private func fileLabel(_ file: ConversationChangeSummary.Row, name: String, isOpen: Bool) -> some View {
+        HStack(spacing: 8) {
+            PullRequestFileIcon(path: file.path, size: 14)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .dockFont(.conversation)
+                    .foregroundStyle(Color.dockPrimaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let notice = notice(for: file.delivery) {
+                    HStack(spacing: 4) {
+                        if let icon = notice.icon { DockIcon(icon, size: 11, color: notice.tint) }
+                        Text(notice.text).foregroundStyle(notice.tint)
+                    }
+                    .dockFont(.metadata)
+                    .lineLimit(1)
+                    .help(notice.text)
+                }
+            }
+            Spacer(minLength: 8)
+            if !file.previews.isEmpty {
+                let lines = file.previews.flatMap { $0.components(separatedBy: "\n") }
+                let added = lines.filter { $0.hasPrefix("+") && !$0.hasPrefix("+++") }.count
+                let removed = lines.filter { $0.hasPrefix("-") && !$0.hasPrefix("---") }.count
+                HStack(spacing: 6) {
+                    Text("+\(added)").foregroundStyle(Color.dockSuccess)
+                    Text("−\(removed)").foregroundStyle(Color.dockDestructive)
+                }
+                .dockFont(.metadata, weight: .medium)
+                .monospacedDigit()
+                .fixedSize()
+                DockIcon(isOpen ? .caretDown : .caretRight, size: 10, color: Color.dockMetadataText)
+            }
+        }
+        .dockPadding(.horizontal, 8)
+        .dockPadding(.vertical, 6)
+        .contentShape(Rectangle())
+    }
+
+    private func savedFile(for path: String) -> URL? {
+        guard let url = saved[path], FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
+    /// One line under the file name: download result first, then availability.
+    private func notice(for path: String?) -> (text: String, icon: Ph?, tint: Color)? {
+        guard let path else { return nil }
+        if let failure = failures[path] { return (failure, .warningCircle, Color.dockDestructive) }
+        if savedFile(for: path) != nil { return ("Saved to Downloads", .checkCircle, Color.dockSuccess) }
+        guard let url = ArtifactOpener.url(path), url.isFileURL else { return nil }
+        if sharesMacFiles, !FileManager.default.fileExists(atPath: url.path) {
+            return ("File not found", nil, Color.dockSecondaryText)
+        }
+        if !sharesMacFiles, previewWorkspace == nil {
+            return ("File unavailable on this Mac", nil, Color.dockSecondaryText)
+        }
+        return nil
     }
 
     private func actionLabel(_ title: String, icon: Ph) -> some View {

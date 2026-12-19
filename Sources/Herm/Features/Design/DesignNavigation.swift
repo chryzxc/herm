@@ -69,6 +69,7 @@ struct DesignNavigation: View {
                     }
                     Text("\(index.map { String($0 + 1) } ?? "–") / \(scene.boards.count)")
                         .dockFont(.metadata).monospacedDigit().foregroundStyle(Color.dockSecondaryText)
+                        .dockToolInset()
                     DockIconButton(icon: .caretRight, label: "Next artboard", hasBackground: false, style: style) {
                         step(1)
                     }
@@ -113,7 +114,7 @@ struct DesignNavigation: View {
                         }
                     }
                 } label: {
-                    Text(percent).dockFont(.body).monospacedDigit().fixedSize()
+                    Text(percent).dockFont(.body).monospacedDigit().fixedSize().dockToolInset()
                 }
                 .menuStyle(.borderlessButton).fixedSize().frame(minWidth: 58)
                 .accessibilityLabel("Zoom and view options").accessibilityValue(percent)
@@ -151,7 +152,7 @@ struct DesignNavigation: View {
             if compact {
                 DockIcon(.stack, size: 15)
             } else {
-                DockIconLabel("Layers", icon: .stack).dockFont(.body)
+                DockIconLabel("Layers", icon: .stack).dockFont(.body).dockToolInset()
             }
         }
         .menuStyle(.borderlessButton).fixedSize()

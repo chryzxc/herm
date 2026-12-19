@@ -6,7 +6,6 @@ struct PullRequestRowView: View {
     let isSelected: Bool
     var isRefreshing = false
     var loadSummary: (() async -> Bool)? = nil
-    @State private var isHovered = false
     @State private var summaryState = "Checking…"
 
     var body: some View {
@@ -43,7 +42,7 @@ struct PullRequestRowView: View {
                         }
                     }
                 }
-                HStack(spacing: 8) {
+                DockChipFlow(spacing: 6) {
                     Text(pullRequest.readinessLabel)
                         .dockFont(.metadata)
                         .foregroundStyle(pullRequest.readinessColor)
@@ -68,7 +67,6 @@ struct PullRequestRowView: View {
                             .dockFont(.metadata)
                             .foregroundStyle(Color.dockMetadataText)
                     }
-                    Spacer(minLength: 0)
                     if let adds = pullRequest.additions, let dels = pullRequest.deletions {
                         HStack(spacing: 6) {
                             Text("+\(adds)").foregroundStyle(Color.dockSuccess)
@@ -78,16 +76,9 @@ struct PullRequestRowView: View {
                 }
             }
         }
-        .dockPadding(.horizontal, 12)
-        .dockPadding(.vertical, 12)
-        .background(
-            DockThemeShape(cornerRadius: DockLayout.controlRadius + 1).dockSelectionFill(
-                isSelected,
-                fallback: isSelected
-                    ? Color.dockAccent.opacity(0.12) : (isHovered ? Color.dockSurface4.opacity(0.5) : Color.clear))
-        )
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .multilineTextAlignment(.leading)
+        .dockListRow(isHighlighted: isSelected)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .task(id: isRefreshing) {
             guard !isRefreshing, let loadSummary else { return }
             summaryState = "Checking…"
@@ -139,7 +130,7 @@ struct PullRequestFileTreeRow: View {
             .dockPadding(.trailing, 8)
             .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: DockLayout.controlRadius - 2, style: .continuous)
+                DockThemeShape.action(theme: DockThemeRuntime.current)
                     .dockSelectionFill(
                         isSelected,
                         fallback: isSelected

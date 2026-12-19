@@ -1089,6 +1089,7 @@ extension WorkspaceActivitySidebar {
             Task { await refreshRepository() }
         case .artifacts: onOpenArtifacts()
         case .restartDock: isShowingDockRestartConfirmation = true
+        case .workspace: return  // Handled by the owning dock before sidebar routing.
         case .workflow(let recipe):
             guard !recipe.requiresRepository || activeRepositoryPath != nil else { return }
             let repositoryContext = activeRepositoryPath.map { " Repository: \($0)." } ?? ""

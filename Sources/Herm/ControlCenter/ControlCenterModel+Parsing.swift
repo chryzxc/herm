@@ -1491,21 +1491,7 @@ extension ControlCenterModel {
     }
 
     static func parseJourneyNodes(_ output: String) -> [HermesJourneyNode] {
-        guard let data = output.data(using: .utf8),
-            let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let rows = value["nodes"] as? [[String: Any]]
-        else { return [] }
-        return rows.compactMap { row in
-            guard let id = row["id"] as? String else { return nil }
-            return HermesJourneyNode(
-                id: id,
-                label: (row["label"] as? String) ?? id,
-                kind: (row["kind"] as? String) ?? "node",
-                category: row["category"] as? String,
-                state: row["state"] as? String,
-                useCount: (row["useCount"] as? NSNumber)?.intValue
-            )
-        }
+        HermesJourneyNode.parse(output)
     }
 
     static func readOnlyStatus(id: String, title: String, result: HermesCLIResult) -> HermesReadOnlyStatus {

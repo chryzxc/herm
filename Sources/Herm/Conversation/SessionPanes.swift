@@ -129,7 +129,14 @@ final class SessionPaneStore: ObservableObject {
     var splitLayoutChanges: AnyPublisher<Bool, Never> {
         $panels.map { $0.count > 1 }.removeDuplicates().eraseToAnyPublisher()
     }
-    @Published private(set) var activeIndex = 0
+    private var previousPanelID: String?
+    @Published private(set) var activeIndex = 0 {
+        willSet { if newValue != activeIndex, let panel = activePanel { previousPanelID = panel.id } }
+    }
+    func togglePreviousPanel() {
+        guard let panel = panels.first(where: { $0.id == previousPanelID }), let tab = panel.selectedID else { return }
+        activate(tab, in: panel.id)
+    }
     @Published private(set) var focusedProjection: DockModel?
     weak var runtime: DockModel?
     var gatewayRuntime: (String?) -> DockModel? = { GatewayWorkspaces.shared.paneRuntime($0) }

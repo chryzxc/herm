@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ComposerControlLabel: View {
+    @DockChromeTheme private var theme
     static let hitSize = DockControlMetrics.compactHeight + 4
     static let progressRingDiameter: CGFloat = 22
 
@@ -22,7 +23,7 @@ struct ComposerControlLabel: View {
         }
         .frame(width: DockControlMetrics.compactHeight, height: DockControlMetrics.compactHeight)
         .background(
-            DockThemeShape(cornerRadius: DockLayout.controlRadius)
+            DockThemeShape.action(theme: theme)
                 .dockControlFace(
                     isRecording
                         ? Color.dockDestructiveFill.opacity(0.14)
@@ -35,14 +36,15 @@ struct ComposerControlLabel: View {
 }
 
 struct ComposerSubmitLabel<Content: View>: View {
+    @DockChromeTheme private var theme
     let isEnabled: Bool
     var isFullscreen = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         ZStack {
-            (DockSkinPresentation.current.composer != .floating
-                ? AnyShape(DockThemeShape(cornerRadius: DockLayout.controlRadius))
+            (theme.presentation.composer != .floating
+                ? AnyShape(DockThemeShape.action(theme: theme))
                 : AnyShape(Circle()))
                 .fill(isEnabled ? Color.dockAccent : Color.dockSurface6)
                 .frame(width: isFullscreen ? 36 : 32, height: isFullscreen ? 36 : 32)
@@ -113,6 +115,7 @@ struct ComposerToolbarLayout: Layout {
 }
 
 struct ComposerInputSurface: ViewModifier {
+    @DockChromeTheme private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let isFocused: Bool
     var isRecording = false
@@ -124,8 +127,8 @@ struct ComposerInputSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         content.background {
-            let skin = DockSkinPresentation.current
-            let shape = DockThemeShape(cornerRadius: skin.composerRadius, role: .pane)
+            let skin = theme.presentation
+            let shape = DockThemeShape(cornerRadius: skin.composerRadius, role: .pane, geometry: theme.style.geometry)
             if skin.composer == .line {
                 Rectangle()
                     .fill(
@@ -135,19 +138,19 @@ struct ComposerInputSurface: ViewModifier {
                     .frame(maxHeight: .infinity, alignment: .bottom)
             } else {
                 // Glass already draws its own rim, so only state strokes (focus, recording) go on top.
-                let style = DockThemeStyle.current
+                let style = theme.style
                 let isGlass = style.material == .glass
-                let showsNeutralOutline = DockLayout.outline > 0 && !isGlass
+                let showsNeutralOutline = theme.style.outlineWidth > 0 && !isGlass
                 let focusInk = Color.dockAccent.opacity(isGlass ? 0.2 : style.emphasizesOutlines ? 0.72 : 0.42)
-                let activeWidth = max(DockLayout.outline, isFocused && style.emphasizesOutlines ? 1.5 : 1)
+                let activeWidth = max(theme.style.outlineWidth, isFocused && style.emphasizesOutlines ? 1.5 : 1)
                 shape.dockInputFill()
                     .overlay {
-                        if isRecording && !reduceMotion && DockThemeStyle.current.animates {
+                        if isRecording && !reduceMotion && theme.style.animates {
                             TimelineView(.dockMotion()) { timeline in
                                 shape.stroke(
                                     Color.dockDestructive.opacity(
                                         ComposerRecordingPulse.opacity(at: timeline.date, animates: true)),
-                                    lineWidth: max(1, DockLayout.outline))
+                                    lineWidth: max(1, theme.style.outlineWidth))
                             }
                         } else {
                             shape.stroke(
@@ -155,15 +158,15 @@ struct ComposerInputSurface: ViewModifier {
                                     ? Color.dockDestructive.opacity(
                                         ComposerRecordingPulse.opacity(at: .now, animates: false))
                                     : (isFocused ? focusInk : Color.dockBorder),
-                                lineWidth: isFocused || isRecording ? activeWidth : DockLayout.outline
+                                lineWidth: isFocused || isRecording ? activeWidth : theme.style.outlineWidth
                             )
                             .opacity(showsNeutralOutline || isFocused || isRecording ? 1 : 0)
                         }
                     }
                     .overlay {
-                        if DockThemeStyle.current.finish == .machined {
+                        if theme.style.finish == .machined {
                             shape.stroke(Color.dockBorderStrong, lineWidth: 1).padding(2)
-                        } else if isFocused && DockThemeStyle.current.strongFocus {
+                        } else if isFocused && theme.style.strongFocus {
                             shape.stroke(isRecording ? Color.dockDestructive : Color.dockAccent, lineWidth: 3)
                                 .padding(-2)
                         }
@@ -206,10 +209,12 @@ extension View {
 
     /// The sunken tray that joins strips (plan, queue, quote, folder bar) to the card.
     func composerTray() -> some View {
-        background {
-            let skin = DockSkinPresentation.current
-            if skin.composer != .line {
-                Color.clear.dockWell(.sunken, radius: skin.composerRadius, role: .pane, stroke: .dockBorderLight)
+        dockChrome { view, theme in
+            view.background {
+                if theme.presentation.composer != .line {
+                    Color.clear.dockWell(
+                        .sunken, radius: theme.presentation.composerRadius, role: .pane, stroke: .dockBorderLight)
+                }
             }
         }
     }
@@ -246,13 +251,14 @@ extension EnvironmentValues {
 }
 
 struct ComposerFollowUpPlaceholder: View {
+    @DockChromeTheme private var theme
     let placeholder: String
     let suggestion: String?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: DockSpacing.tight) {
             Text(suggestion ?? placeholder)
-                .dockFont(.conversation, weight: .regular, design: DockThemeStyle.current.fontDesign)
+                .dockFont(.conversation, weight: .regular, design: theme.style.fontDesign)
                 .lineLimit(suggestion == nil ? nil : 1)
             if suggestion != nil {
                 Text("Tab")

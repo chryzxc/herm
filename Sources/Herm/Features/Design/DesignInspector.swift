@@ -103,7 +103,7 @@ struct DesignSurface: View {
         VStack(spacing: 5) {
             if workspace.placingPin {
                 DockFloatingToolbar {
-                    Text("Click an artboard to pin feedback.").dockFont(.body)
+                    Text("Click an artboard to pin feedback.").dockFont(.body).dockToolInset()
                     Button("Cancel") { workspace.placingPin = false }.buttonStyle(.dockSecondary)
                 }
             } else if workspace.selected != nil {
@@ -183,7 +183,7 @@ struct DesignSurface: View {
                     if viewport.width < 330 {
                         DockIcon(.plus, size: 15)
                     } else {
-                        DockIconLabel("Add", icon: .plus)
+                        DockIconLabel("Add", icon: .plus).dockToolInset()
                     }
                 }
                 .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Add").disabled(!workspace.editable)
@@ -256,6 +256,7 @@ struct DesignSurface: View {
         HStack(spacing: 3) {
             Text(verbatim: workspace.selected?.text ?? workspace.selected?.kind.title ?? "")
                 .dockFont(.body).lineLimit(1).truncationMode(.middle)
+                .dockToolInset()
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let board = workspace.board {
                 DockIconButton(icon: .slidersHorizontal, label: "Layer properties", hasBackground: false, style: style)

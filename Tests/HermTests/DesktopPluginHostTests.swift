@@ -94,6 +94,7 @@ struct DesktopPluginHostTests {
               'aria-selected': 'true', children: 'Events' }),
             jsx('button', { id: 'own-style', type: 'button', children: 'Custom',
               style: { minHeight: '19px', borderRadius: '7px' } }),
+            jsx('textarea', { id: 'nested', style: { background: 'transparent' } }),
             jsx('select', { id: 'select', 'aria-label': 'View', style: { borderRadius: '19px' },
               children: [jsx('option', { value: 'map', children: 'Map' }),
                 jsx('option', { value: 'list', children: 'List' })] }),
@@ -104,11 +105,13 @@ struct DesktopPluginHostTests {
           ] })
         }
         function Memory() {
-          return jsx(Fixture, { text: useValue(host.state.focusedStoredSessionId) })
+          return jsx(Fixture, { text: useValue(host.state.focusedStoredSessionId) + (useValue(host.state.awaitingResponse) ? ":working" : "") })
         }
         export default {
           register(ctx) {
-            if (!getComputedStyle(document.documentElement).getPropertyValue('--ui-accent')) {
+            const style = getComputedStyle(document.documentElement)
+            if (!['--ui-accent', '--ui-diff-add-background', '--ui-diff-remove-foreground', '--ui-surface-background']
+                .every(key => style.getPropertyValue(key))) {
               throw new Error('Missing theme at registration')
             }
             ctx.register(\(asPane) ? { id: 'memory', area: PANES_AREA, render: Memory } : {
@@ -131,7 +134,12 @@ struct DesktopPluginHostTests {
 
         #expect(try await fixtureText(in: web, equals: asPane ? "first-chat" : "page", state: state))
         if asPane {
-            coordinator.updatePaneContext(context(storedID: "second-chat"))
+            var next = context(storedID: "second-chat")
+            next.awaitingResponse = true
+            coordinator.updatePaneContext(next)
+            #expect(try await fixtureText(in: web, equals: "second-chat:working", state: state))
+            next.connected = false
+            coordinator.updatePaneContext(next)
             #expect(try await fixtureText(in: web, equals: "second-chat", state: state))
         }
         #expect(state.phase == .ready)
@@ -206,6 +214,7 @@ struct DesktopPluginHostTests {
             (() => {
               const style = id => getComputedStyle(document.getElementById(id))
               const button = style('action'), card = style('card'), custom = style('own-style'), tab = style('tab')
+              if (style('nested').backgroundColor !== 'rgba(0, 0, 0, 0)' || style('nested').boxShadow !== 'none') return []
               return [button.minHeight, button.paddingInlineStart, button.paddingBlockStart, button.borderTopLeftRadius,
                 card.paddingTop, card.borderTopLeftRadius, tab.borderTopLeftRadius,
                 custom.minHeight, custom.borderTopLeftRadius, style('decoration').borderTopLeftRadius,
@@ -216,13 +225,14 @@ struct DesktopPluginHostTests {
     }
 
     private func expectedComponentMetrics() -> [Double] {
+        let radius = DockThemeShape.action(theme: DockThemeRuntime.current).cornerRadius
         let size = DockButtonSize.compact
         return [
-            size.height, size.horizontalPadding, size.verticalPadding, DockControlMetrics.cornerRadius,
-            DockSpacing.group, DockControlMetrics.paneRadius, max(0, DockControlMetrics.cornerRadius - 1),
-            19, DockControlMetrics.cornerRadius, 7,
-            DockControlMetrics.cornerRadius, DockControlMetrics.cornerRadius,
-            DockControlMetrics.cornerRadius, DockControlMetrics.paneRadius,
+            size.height, size.horizontalPadding, size.verticalPadding, radius,
+            DockSpacing.group, DockControlMetrics.paneRadius, max(0, radius - 1),
+            19, 7, 7,
+            radius, radius,
+            radius, DockControlMetrics.paneRadius,
         ].map { Double($0) }
     }
 

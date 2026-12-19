@@ -6,7 +6,7 @@ struct GitHubRepositoryFacts: View {
     @Environment(\.dockWorkspaceScale) private var workspaceScale
 
     var body: some View {
-        HStack(spacing: 12) {
+        DockChipFlow(spacing: 12) {
             if let language = repository.language?.trimmingCharacters(in: .whitespacesAndNewlines), !language.isEmpty {
                 HStack(spacing: 4) {
                     if let image = ArtifactFileIcon.image(forLanguage: language) {

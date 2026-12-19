@@ -115,7 +115,26 @@ struct SessionInspectorTab: View {
             payload: drag, title: tab.title, isSelected: tab.isSelected, select: tab.select,
             dragging: { _ in }, entered: { hovered = true }, content: selectionLabel, preview: { surface.view }
         )
-        .help(tab.title)
+        .dockHoverTip(
+            tab.title, edge: .bottom, gap: 6,
+            preview: DockHoverTipPreview(
+                contentID: AnyHashable([
+                    tab.id, tab.title, tab.fileName ?? "", tab.profileID ?? "", tab.gatewayID ?? "",
+                    String(tab.isSelected),
+                ]),
+                content: AnyView(
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            DockIcon(tab.icon)
+                            Text(tab.title).dockFont(.body, weight: .semibold).lineLimit(2)
+                        }
+                        if let file = tab.fileName, file != tab.title { Text(file).dockFont(.metadata).lineLimit(2) }
+                        Text(
+                            [tab.profileID, tab.gatewayID, tab.isSelected ? "Active" : "Click to switch"].compactMap {
+                                $0
+                            }.joined(separator: " · ")
+                        ).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                    }.dockPadding(10).frame(maxWidth: 280, alignment: .leading))))
     }
 
     private var selectionLabel: some View {

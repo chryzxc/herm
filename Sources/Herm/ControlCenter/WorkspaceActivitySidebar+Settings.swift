@@ -482,20 +482,7 @@ extension WorkspaceActivitySidebar {
                         Text("JOURNEY  ·  \(control.journeyNodes.count) NODES")
                             .dockFont(.metadata, weight: .semibold)
                             .foregroundStyle(Color.dockMetadataText)
-                        ForEach(control.journeyNodes.prefix(8)) { node in
-                            HStack(spacing: 7) {
-                                Circle().fill(
-                                    node.state == "active" ? Color.dockSecondaryText : Color.dockSecondaryText
-                                ).frame(width: 5, height: 5)
-                                Text(node.label).dockFont(.body).foregroundStyle(Color.dockPrimaryText).lineLimit(1)
-                                Spacer()
-                                Text(
-                                    [node.kind, node.useCount.map { "\($0)x" }].compactMap { $0 }.joined(
-                                        separator: " · ")
-                                )
-                                .dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
-                            }
-                        }
+                        JourneyBrowser(nodes: control.journeyNodes).id(control.clientBindingGeneration)
                     }
                 }
             }

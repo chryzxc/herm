@@ -388,22 +388,26 @@ struct AutomationSelectionView: View {
                 }
                 .controlSize(.small)
             }
-            if control.routineFeedback(reference) != nil || control.routineActions.contains(reference.id) {
-                Text(
-                    control.routineFeedback(reference)
-                        ?? (control.routineActions.contains(reference.id)
-                            ? "Waiting for Hermes to confirm the operation…" : " ")
-                )
-                .dockFont(.body)
-                .foregroundStyle(
-                    control.routineActionErrors[reference.id] != nil
-                        ? Color.dockWarning : Color.dockMetadataText
-                )
-                .lineLimit(1)
-                .frame(height: 18, alignment: .topLeading)
-                .help(control.routineFeedback(reference) ?? "")
-                .accessibilityLabel("\(job.name): \(control.routineFeedback(reference) ?? "")")
+            let feedback =
+                control.routineFeedback(reference)
+                ?? (control.routineActions.contains(reference.id)
+                    ? "Waiting for Hermes to confirm the operation…" : nil)
+            Group {
+                if let feedback {
+                    Text(feedback)
+                        .dockFont(.body)
+                        .foregroundStyle(
+                            control.routineActionErrors[reference.id] != nil
+                                ? Color.dockWarning : Color.dockMetadataText
+                        )
+                        .lineLimit(1)
+                        .help(feedback)
+                        .accessibilityLabel("\(job.name): \(feedback)")
+                } else {
+                    Color.clear.accessibilityHidden(true)
+                }
             }
+            .frame(height: 18, alignment: .topLeading)
         }
         .dockPadding(.horizontal, 20)
         .dockPadding(.vertical, 9)

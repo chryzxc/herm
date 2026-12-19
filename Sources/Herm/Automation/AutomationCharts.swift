@@ -16,17 +16,32 @@ struct AutomationColumns: View {
     @Binding var sortByName: Bool
     var body: some View {
         HStack(spacing: 12) {
-            Button(sortByName ? "Automation ↑" : "Automation") { sortByName = true }.buttonStyle(.dockHover).frame(
-                maxWidth: .infinity, alignment: .leading)
+            sortButton("Automation", byName: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text("Owner").frame(width: 130, alignment: .leading)
             if width >= 1060 { Text("Schedule").frame(width: 160, alignment: .leading) }
-            Button(sortByName ? "Next run" : "Next run ↑") { sortByName = false }.buttonStyle(.dockHover).frame(
-                width: 110, alignment: .leading)
+            sortButton("Next run", byName: false)
+                .frame(width: 110, alignment: .leading)
             Text("Last result").frame(width: 118, alignment: .leading)
             Text("Recent runs →").frame(width: 134, alignment: .leading)
             Text("Status").frame(width: 74, alignment: .leading)
         }.dockFont(.metadata, weight: .medium).foregroundStyle(Color.dockMetadataText).dockPadding(.horizontal, 20)
             .frame(height: 28)
+    }
+
+    private func sortButton(_ title: String, byName: Bool) -> some View {
+        let selected = sortByName == byName
+        return Button {
+            sortByName = byName
+        } label: {
+            HStack(spacing: DockSpacing.tight) {
+                Text(title)
+                DockIcon(selected ? .arrowUp : .arrowsDownUp, size: 11)
+            }
+        }
+        .buttonStyle(.dockHover)
+        .accessibilityLabel(byName ? "Sort by automation name" : "Sort by next run")
+        .accessibilityValue(selected ? "Ascending" : "")
     }
 }
 

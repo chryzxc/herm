@@ -542,8 +542,10 @@ extension DockModel {
     /// detached again so it doesn't also ride along with the next prompt.
     func clarificationAnswer(_ text: String, images: [ImageAttachment], sessionID: String) async throws -> String {
         var lines = text.isEmpty ? [] : [text]
+        let limits = try await AttachmentPayload.preflight(images.map { ($0.fileURL, AttachmentPayload.imageLimit) })
         for image in images {
-            let base64 = try await AttachmentPayload.encoded(at: image.fileURL)
+            let base64 = try await AttachmentPayload.encoded(
+                at: image.fileURL, maximumBytes: limits[image.fileURL] ?? 0)
             let result = try await sessionRPCClient.request(
                 HermesFeatureIDs.ID.imageAttachBytes.rawValue,
                 params: scopedSessionParams([

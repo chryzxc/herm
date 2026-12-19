@@ -86,6 +86,8 @@ The design has two layers:
 - **Purposeful color.** Neutral skins keep neutral interactions. Character skins
   retain their authored accents. Status and identity colors communicate meaning;
   they do not recolor all chrome.
+- **Action shapes.** Use `DockThemeShape.action` for buttons, not capsule badges.
+  Plugin controls inherit the skin without adding a second border to nested inputs.
 - **Stable feedback.** Hover and focus clarify controls without shifting neighbors.
   Motion follows the skin and accessibility preferences, never delays an action,
   and does not replay on routine refreshes.
@@ -492,7 +494,7 @@ and `DockComponentStyles.swift`.
 | Inline tools | `DockToolGroup { … }` | Adjacent compact icons share a single interaction treatment. Reserve a filled face for active tools. |
 | Closable tabs | `.dockWorkspaceTab(selected:hovered:)`, `DockTabCloseButton` | Shared tab selection and close affordance across inspector and chat strips. Keep targets stable and preserve native drag surfaces. |
 | Floating panel | `.dockHUDPanel()`, `.dockRaisedPanel(shape)` | One themed surface and shadow for transient overlays. Use the shaped variant for a custom outline. Native popovers provide their own depth and use `.dockMenuSurface()`. |
-| Floating tools | `DockFloatingToolbar { … }`, `DockToolDivider()` | Group adjacent actions over a canvas, map or document. Keep spacers outside each group so the work stays interactive between them. |
+| Floating tools | `DockFloatingToolbar { … }`, `DockToolDivider()`, `.dockToolInset()` | Group adjacent actions over a canvas, map or document. Keep spacers outside each group so the work stays interactive between them. Inset text, text menus and counters with `.dockToolInset()` so they don't touch the panel edge. |
 | Icon button | `DockIconButton(icon:label:isProminent:isBusy:size:style:action:)` | Icon-only actions in header bars (28pt) and section headers (24pt) |
 | Copy button | `DockCopyButton(_:label:accessibilityLabel:presentation:iconSize:color:confirmationColor:)` | Copy actions that confirm in place with a temporary check; use icon, text, or icon-and-text presentation to preserve the surrounding control treatment |
 | Status dot | `DockStatusDot(tone:size:pulses:)` | State beside a title; `pulses` only on live rows |
@@ -929,6 +931,8 @@ itself.
 
 ### Workspace shell
 
+When a workspace write fails, show one persistent message with a **Retry Save** button. Keep it visible until the latest revision is saved. Do not rely on color alone.
+
 Every desktop destination renders inside `DockWorkspaceShell`
 (`DesignSystem/DockWorkspaceShell.swift`): a tinted chrome frame (icon rail and
 title row, `Color.dockSidebar`) around one rounded content card painted with
@@ -1164,6 +1168,10 @@ main action; the dropdown opens requirements. Successful eligibility requires ex
 and provider revalidation. All segments share primary-button ink across skins.
 
 ## Layout and interaction rules
+
+### Desktop session controls
+
+Keep screen viewing, interactive control, and local command approval separate. Open the remote screen in view-only mode and ask for each local command individually. Keep learning history read-only. Pass theme changes and turn events to installed plugins rather than duplicating their Memory and Git Review interfaces.
 
 ### Layout and information hierarchy
 
@@ -3085,8 +3093,8 @@ other schedules. Creation starts with the selected owner and reveals the created
 
 The selected schedule header carries the owner, Active, Overdue, or Paused, cadence and
 the name, and one compact action row for Edit, Run now, and More. The labelled
-Run output control belongs beside History and Details, where it opens or hides
-the inspector; it never floats among schedule mutations. Operation
+Run output control belongs beside History and Details when the inspector is closed.
+At wide widths, history and output open side by side. Operation
 feedback occupies a fixed single-line slot with the full error in its tooltip.
 A shared inset summary groups Next run, Last run, and success among confirmed
 outcomes. Summary values use 12pt medium text, with sentence-case metadata labels.
@@ -4723,7 +4731,8 @@ Suggestions and the message navigator share the floating panel treatment.
 Completed replies group delivered files and edit diff previews into one compact,
 headerless file list. Exact matching paths share a row; uncertain matches remain
 separate. Rows show type icons and filenames, delivered files offer Open and
-Download, and preview line counts and disclosure chevrons open the supplied diff.
+Download. The file row reports the download result, and Show reveals the saved copy
+in Finder. Preview line counts and disclosure chevrons open the supplied diff.
 Previews may omit changes,
 so the card does not present their counts as complete working-tree totals.
 

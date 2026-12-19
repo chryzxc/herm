@@ -38,9 +38,12 @@ enum WorkspaceStatePersistence {
         }
     }
 
-    static func enqueue(_ state: WorkspaceState, to fileURL: URL) {
+    static func enqueue(
+        _ state: WorkspaceState, to fileURL: URL, completion: @escaping @MainActor @Sendable (Bool) -> Void
+    ) {
         saveQueue.async {
-            write(state, to: fileURL)
+            let saved = write(state, to: fileURL)
+            DispatchQueue.main.async { completion(saved) }
         }
     }
 
@@ -58,18 +61,17 @@ enum WorkspaceStatePersistence {
         return finished
     }
 
-    private static func write(_ state: WorkspaceState, to fileURL: URL) {
-        guard let data = try? JSONEncoder.workspace.encode(state) else { return }
+    private static func write(_ state: WorkspaceState, to fileURL: URL) -> Bool {
         do {
+            let data = try JSONEncoder.workspace.encode(state)
             try FileManager.default.createDirectory(
                 at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: fileURL, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            return true
         } catch {
-            let detail = error.localizedDescription
-            Task { @MainActor in
-                DebugLog.write("workspace: persistence failed: \(detail)")
-            }
+            logger.warning("Workspace changes could not be saved.")
+            return false
         }
     }
 }

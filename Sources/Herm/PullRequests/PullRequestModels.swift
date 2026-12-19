@@ -251,13 +251,13 @@ struct PullRequestReviewToolbarIcon: View {
         DockIcon(name, size: 14, color: isSelected || isHovered ? Color.dockPrimaryText : Color.dockSecondaryText)
             .frame(width: 28, height: 28)
             .background(
-                RoundedRectangle(cornerRadius: DockLayout.controlRadius - 1, style: .continuous)
+                DockThemeShape.action(theme: DockThemeRuntime.current)
                     .dockSelectionFill(
                         isSelected,
                         fallback: isSelected
                             ? Color.dockSurface4 : (isHovered ? Color.dockSurface4.opacity(0.72) : Color.clear))
             )
-            .contentShape(RoundedRectangle(cornerRadius: DockLayout.controlRadius - 1, style: .continuous))
+            .contentShape(DockThemeShape.action(theme: DockThemeRuntime.current))
             .onHover { isHovered = $0 }
             .help(tooltip ?? accessibilityLabel)
             .accessibilityLabel(accessibilityLabel)

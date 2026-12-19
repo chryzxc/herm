@@ -29,7 +29,6 @@ struct IssueRowView: View {
     let issue: GitHubIssueRecord
     let isSelected: Bool
     var viewer: String?
-    @State private var isHovered = false
 
     var body: some View {
         let metadata = GitHubIssueRowMetadata.make(
@@ -41,13 +40,14 @@ struct IssueRowView: View {
         HStack(alignment: .top, spacing: 10) {
             DockIcon(issue.presentationIcon, size: 16, color: issue.presentationColor)
                 .frame(width: 30, height: 30)
+                .background(Circle().fill(issue.presentationColor.opacity(0.12)))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 8) {
-                    Text("#\(issue.displayNumber)").foregroundStyle(Color.dockMetadataText)
+                HStack(spacing: 6) {
+                    Text(metadata.repository).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
-                    if let updated = metadata.updated { Text(updated).foregroundStyle(Color.dockMetadataText) }
-                }.dockFont(.machineMetadata)
+                    Text("#\(issue.displayNumber)").foregroundStyle(Color.dockMetadataText).fixedSize()
+                }.dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                 Text(issue.title)
                     .dockFont(.body, weight: .semibold)
                     .foregroundStyle(Color.dockPrimaryText)
@@ -55,7 +55,9 @@ struct IssueRowView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 8) {
                     Text(issue.state.capitalized)
-                        .foregroundStyle(Color.dockSecondaryText)
+                        .foregroundStyle(issue.presentationColor)
+                        .dockPill(tint: issue.presentationColor)
+                    if let updated = metadata.updated { Text(updated).foregroundStyle(Color.dockMetadataText) }
                     Spacer(minLength: 0)
                     ForEach(Array(issue.assignees.prefix(3).enumerated()), id: \.offset) { _, login in
                         let url = issue.assigneeAvatars.first {
@@ -78,7 +80,9 @@ struct IssueRowView: View {
                     }
                 }.dockFont(.metadata)
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(issue.state.capitalized), \(metadata.assignment)")
+                    .accessibilityLabel(
+                        [issue.state.capitalized, metadata.assignment, metadata.updated]
+                            .compactMap { $0 }.joined(separator: ", "))
                 if issue.typeName != nil || !issue.labelRecords.isEmpty {
                     DockChipFlow(spacing: 6) {
                         if let typeName = issue.typeName { DockMetadataPill(text: typeName, compact: true) }
@@ -93,17 +97,9 @@ struct IssueRowView: View {
                 }
             }
         }
-        .dockPadding(.horizontal, 12).dockPadding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            DockThemeShape(cornerRadius: DockLayout.controlRadius + 1)
-                .dockSelectionFill(
-                    isSelected,
-                    fallback: isSelected
-                        ? Color.dockAccent.opacity(0.12) : (isHovered ? Color.dockSurface4.opacity(0.45) : Color.clear))
-        )
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .multilineTextAlignment(.leading)
+        .dockListRow(isHighlighted: isSelected)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

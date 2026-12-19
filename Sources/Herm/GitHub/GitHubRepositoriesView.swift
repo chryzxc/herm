@@ -158,7 +158,7 @@ private struct GitHubRepositoryRow: View {
     let showsOwner: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 (showsOwner
                     ? Text("\(repository.owner) / ").foregroundStyle(Color.dockMetadataText)
@@ -176,11 +176,11 @@ private struct GitHubRepositoryRow: View {
             }
             .help(repository.id)
             if !repository.description.isEmpty {
-                Text(repository.description).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                Text(repository.description).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 GitHubRepositoryFacts(repository: repository)
                 Spacer(minLength: 0)
                 if let updatedAt = repository.updatedAt {

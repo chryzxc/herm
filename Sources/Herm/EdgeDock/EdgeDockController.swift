@@ -2177,7 +2177,7 @@ final class EdgeNotchState: ObservableObject {
     }
 
     var savedPrompts: [QuickDraftRecord] {
-        draftStore.records.filter { $0.savedName != nil && $0.destination.profileID == quickProfileID }.sorted {
+        draftStore.savedPrompts(for: quickProfileID).sorted {
             ($0.savedName ?? "") < ($1.savedName ?? "")
         }
     }

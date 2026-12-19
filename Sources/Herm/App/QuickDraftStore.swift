@@ -58,6 +58,14 @@ struct QuickDraftFile: Codable, Identifiable, Equatable, Sendable {
         return resolved
     }
 
+    private static func limit(for kind: Kind) -> Int {
+        switch kind {
+        case .image: AttachmentPayload.imageLimit
+        case .pdf: AttachmentPayload.pdfLimit
+        case .file: AttachmentPayload.batchLimit
+        }
+    }
+
     static func capture(_ url: URL, owned: Bool = false) async throws -> Self {
         try await Task.detached(priority: .userInitiated) {
             let access = url.startAccessingSecurityScopedResource()
@@ -74,16 +82,13 @@ struct QuickDraftFile: Codable, Identifiable, Equatable, Sendable {
                 ? .pdf
                 : ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp"].contains(ext)
                     ? .image : .file
-            let limit = kind == .pdf ? 25 * 1024 * 1024 : 50 * 1024 * 1024
+            let limit = Self.limit(for: kind)
             guard (values.fileSize ?? Int.max) <= limit else {
                 throw QuickDraftError.message(
-                    kind == .pdf
-                        ? "PDF attachments are limited to 25 MB." : "Quick attachments are limited to 50 MB.")
+                    kind != .file
+                        ? "PDF and image attachments are limited to 25 MB." : "Quick attachments are limited to 50 MB.")
             }
-            let data = try Data(contentsOf: url)
-            guard data.count <= limit else {
-                throw QuickDraftError.message("The attachment exceeds its size limit.")
-            }
+            let data = try AttachmentPayload.read(url, maximumBytes: limit)
             return Self(
                 name: url.lastPathComponent,
                 bookmark: try url.bookmarkData(
@@ -95,24 +100,28 @@ struct QuickDraftFile: Codable, Identifiable, Equatable, Sendable {
     }
 
     func encoded() async throws -> String {
+        try await validatedData().base64EncodedString()
+    }
+
+    func validatedData() async throws -> Data {
         try await Task.detached(priority: .userInitiated) {
             let source = try url()
             let access = source.startAccessingSecurityScopedResource()
             defer { if access { source.stopAccessingSecurityScopedResource() } }
-            let maximum = kind == .pdf ? 25 * 1024 * 1024 : 50 * 1024 * 1024
+            let maximum = Self.limit(for: kind)
             let values = try source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
             guard values.isRegularFile == true, (values.fileSize ?? Int.max) <= maximum else {
                 throw QuickDraftError.message(
                     "\(name) is missing or exceeds its size limit. Select it again.")
             }
-            let data = try Data(contentsOf: source)
+            let data = try AttachmentPayload.read(source, maximumBytes: maximum)
             guard data.count <= maximum,
                 SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == digest
             else {
                 throw QuickDraftError.message(
                     "\(name) changed after capture. Remove it and select it again.")
             }
-            return data.base64EncodedString()
+            return data
         }.value
     }
 }
@@ -169,6 +178,9 @@ struct QuickDraftRecord: Codable, Identifiable, Equatable, Sendable {
 /// User content has its own file; Hermes state and transcripts never enter this store.
 @MainActor
 final class QuickDraftStore: ObservableObject {
+    func savedPrompts(for profile: String?) -> [QuickDraftRecord] {
+        records.filter { $0.savedName != nil && $0.destination.profileID == profile }
+    }
     static let shared = QuickDraftStore(
         directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Herm/QuickDrafts", isDirectory: true))
@@ -261,8 +273,8 @@ final class QuickDraftStore: ObservableObject {
     }
 
     func pasteImage(_ data: Data) async throws -> QuickDraftFile {
-        guard data.count <= 50 * 1024 * 1024 else {
-            throw QuickDraftError.message("Pasted images are limited to 50 MB.")
+        guard data.count <= AttachmentPayload.imageLimit else {
+            throw QuickDraftError.message("Pasted images are limited to 25 MB.")
         }
         guard let directory else {
             throw QuickDraftError.message("Draft image storage is unavailable.")

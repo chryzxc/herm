@@ -1,0 +1,64 @@
+import SwiftUI
+
+@MainActor @Observable final class SidebarReminders {
+    struct Key: Hashable, Codable {
+        let gateway: String
+        let scope: ProfileScopedID
+    }
+    struct Marker: Codable {
+        var unread = false
+        var until: Date?
+    }
+    private static let storage = "sidebar.reminders.v1"
+    private(set) var markers: [Key: Marker] = [:]
+    private var wake: Task<Void, Never>?
+    static let shared = SidebarReminders()
+
+    private init() {
+        if let data = UserDefaults.standard.data(forKey: Self.storage),
+            let saved = try? JSONDecoder().decode([Key: Marker].self, from: data)
+        {
+            markers = saved
+        }
+        refresh()
+    }
+    func unread(in gateway: String) -> Set<ProfileScopedID> {
+        Set(markers.compactMap { $0.key.gateway == gateway && $0.value.unread ? $0.key.scope : nil })
+    }
+    func snooze(_ key: Key, until: Date?) {
+        markers[key, default: Marker()].until = until
+        refresh()
+    }
+    func setUnread(_ unread: Bool, for keys: [Key]) {
+        for key in keys where (markers[key]?.unread ?? false) != unread {
+            markers[key, default: Marker()].unread = unread
+        }
+        refresh()
+    }
+    private func refresh() {
+        wake?.cancel()
+        let now = Date()
+        markers = markers.compactMapValues { marker in
+            if let until = marker.until, until > now { return marker }
+            return marker.unread ? Marker(unread: true) : nil
+        }
+        if let data = try? JSONEncoder().encode(markers) { UserDefaults.standard.set(data, forKey: Self.storage) }
+        guard let next = markers.values.compactMap(\.until).min() else { return }
+        wake = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(next.timeIntervalSince(now)), clock: .continuous) } catch { return }
+            self?.refresh()
+        }
+    }
+}
+
+struct SidebarReminderScope {
+    let store: SidebarReminders
+    let gateway: String
+    let profile: String?
+    func key(_ session: HermesSession) -> SidebarReminders.Key {
+        .init(gateway: gateway, scope: .init(profileID: session.profileID ?? profile, resourceID: session.id))
+    }
+}
+extension EnvironmentValues {
+    @Entry var reminderScope: SidebarReminderScope? = nil
+}

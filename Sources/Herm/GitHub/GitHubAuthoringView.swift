@@ -253,7 +253,7 @@ struct GitHubItemEditor: View {
                     }
                 } else {
                     TextEditor(text: $text).dockFont(.body).scrollContentBackground(.hidden).dockPadding(8).background(
-                        DockThemeShape(cornerRadius: DockLayout.controlRadius).dockSurfaceFill(Color.dockControlSurface)
+                        DockThemeShape.action(theme: DockThemeRuntime.current).dockSurfaceFill(Color.dockControlSurface)
                     )
                 }
             }.frame(height: 260)

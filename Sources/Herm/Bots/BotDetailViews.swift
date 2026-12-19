@@ -498,7 +498,7 @@ struct BotProfileEditorSheet: View {
                 let source = CGImageSourceCreateWithData(bytes as CFData, nil),
                 let type = CGImageSourceGetType(source),
                 [UTType.png, .jpeg, .webP].contains(where: { $0.identifier == type as String }),
-                CGImageSourceCreateImageAtIndex(source, 0, nil) != nil
+                AttachmentThumbnailLoader.thumbnail(from: source, maximumPixelSize: 128) != nil
             else { return nil }
             return bytes
         }.value

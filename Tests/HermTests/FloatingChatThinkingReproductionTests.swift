@@ -59,6 +59,7 @@ struct FloatingChatThinkingReproductionTests {
             model: model, composer: model.composer, speechInput: SpeechInput(), botMode: BotModeModel(), onStop: {})
         #expect(composer.selectedReasoningVariant == .high)
         runtime.defaultReasoningVariant = .medium
+        composer.reasoningVariantSelection.wrappedValue = nil
         #expect(composer.selectedReasoningVariant == .medium)
         let choices = try #require(
             HermesEffortCatalog(result: [

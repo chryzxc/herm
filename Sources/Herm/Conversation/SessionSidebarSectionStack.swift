@@ -44,6 +44,8 @@ struct SessionSidebarSectionStack: Layout {
 
 /// One sidebar section in its own scroll view, with its header pinned at the top.
 struct SessionSidebarSectionScroll<Content: View>: View {
+    /// True when the scroll holds one section, so its header always leads the viewport.
+    var holdsOneSection = false
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -54,6 +56,7 @@ struct SessionSidebarSectionScroll<Content: View>: View {
                 .dockPadding(.horizontal, 6)
                 .dockOverlayScroller()
         }
+        .environment(\.sessionSidebarHeaderLeadsScroll, holdsOneSection)
         .scrollBounceBehavior(.basedOnSize)
         .coordinateSpace(name: SessionSidebarStickyBackground.coordinateSpace)
     }

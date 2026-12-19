@@ -184,7 +184,7 @@ struct IssueWorkspace: View {
             .foregroundStyle(Color.dockSecondaryText)
             .dockPadding(.horizontal, 8).frame(height: 28)
             .background(
-                DockThemeShape(cornerRadius: DockLayout.controlRadius - 1).dockSurfaceFill(
+                DockThemeShape.action(theme: DockThemeRuntime.current).dockSurfaceFill(
                     Color.dockControlSurface.opacity(0.6)))
         }.help("Filter loaded issues by repository")
     }

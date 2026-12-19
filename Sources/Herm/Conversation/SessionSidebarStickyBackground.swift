@@ -4,12 +4,13 @@ import SwiftUI
 struct SessionSidebarStickyBackground: ViewModifier {
     nonisolated static let coordinateSpace = "session-sidebar-scroll"
     @State private var isAtTop = false
+    @Environment(\.sessionSidebarHeaderLeadsScroll) private var leadsScroll
 
     func body(content: Content) -> some View {
         content
             .background {
                 // Glass has no backdrop: rows fade out underneath instead (see below).
-                if isAtTop, !DockThemeRuntime.current.usesNativeMaterial {
+                if isAtTop || leadsScroll, !DockThemeRuntime.current.usesNativeMaterial {
                     background
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -23,6 +24,12 @@ struct SessionSidebarStickyBackground: ViewModifier {
     }
 
     private var background: some View { Color.dockCanvas }
+}
+
+extension EnvironmentValues {
+    /// The header is the first view of its own section scroll, so it always sits at
+    /// the viewport edge and must cover rows scrolling under its top spacing.
+    @Entry var sessionSidebarHeaderLeadsScroll = false
 }
 
 extension View {

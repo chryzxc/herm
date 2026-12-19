@@ -14,6 +14,7 @@ struct SharedDiffView: View {
     var blameLoader: ((DiffDocument) async -> DiffBlame)?
     var projectPath: String?
     var reveal: DiffSearchMatch?
+    @State private var hunkTarget: DiffSearchMatch?
     @State private var expanded = false
     @State private var availableWidth: CGFloat = 0
     var comparison: DiffComparisonIdentity?
@@ -222,6 +223,24 @@ struct SharedDiffView: View {
         if state.showsBlame, let reason = state.blame.reason {
             Text(reason).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
         }
+        let hunks = document.lines.filter { $0.kind == .hunk }.map(\.index)
+        if !hunks.isEmpty {
+            HStack(spacing: 2) {
+                ForEach([false, true], id: \.self) { forward in
+                    DockIconButton(
+                        icon: forward ? .caretDown : .caretUp, label: forward ? "Next hunk" : "Previous hunk",
+                        style: toolbarStyle
+                    ) {
+                        if let line = reviewStep(hunks, current: hunkTarget?.lineIndex, forward: forward) {
+                            hunkTarget = DiffSearchMatch(
+                                path: path, lineIndex: line, range: NSRange(location: 0, length: 0))
+                        }
+                    }
+                }
+            }
+            .onChange(of: reveal) { _, _ in hunkTarget = nil }
+            .onChange(of: document.identity) { _, _ in hunkTarget = nil }
+        }
         DockIconButton(icon: .magnifyingGlass, label: "Find in diff", style: toolbarStyle) {
             state.findRequest += 1
         }
@@ -259,7 +278,8 @@ struct SharedDiffView: View {
             NativeDiffCanvas(
                 document: document, split: (state.splitOverride ?? preferredSplit) && geometry.size.width >= 680,
                 wraps: state.wrapsOverride ?? wraps, wordDiffs: wordDiffs, findRequest: state.findRequest,
-                reveal: reveal, viewport: state.viewport, blame: state.showsBlame ? state.blame : DiffBlame(),
+                reveal: hunkTarget ?? reveal, viewport: state.viewport,
+                blame: state.showsBlame ? state.blame : DiffBlame(),
                 onNote: { selection in
                     state.beginNote(
                         selection: selection, documentID: sourceIdentity, path: path, comparison: comparison)

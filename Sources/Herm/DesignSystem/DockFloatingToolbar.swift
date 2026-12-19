@@ -28,6 +28,12 @@ struct DockFloatingToolbar<Content: View>: View {
     }
 }
 
+extension View {
+    /// Text, text menus and status labels in a tool group get the same breathing
+    /// room as the icon buttons beside them instead of touching the panel edge.
+    func dockToolInset() -> some View { dockPadding(.horizontal, DockSpacing.tight) }
+}
+
 struct DockToolDivider: View {
     var body: some View {
         Color.dockBorder.frame(width: DockLayout.hairline, height: 16)

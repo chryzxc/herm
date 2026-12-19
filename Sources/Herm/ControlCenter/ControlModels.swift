@@ -1082,15 +1082,6 @@ struct SessionKanbanProjectionRequest: Hashable {
     let boardSlug: String?
 }
 
-struct HermesJourneyNode: Identifiable, Equatable {
-    let id: String
-    let label: String
-    let kind: String
-    let category: String?
-    let state: String?
-    let useCount: Int?
-}
-
 struct HermesReadOnlyStatus: Identifiable, Equatable {
     let id: String
     let title: String

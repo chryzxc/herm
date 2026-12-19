@@ -69,6 +69,13 @@ jobs:
         with:
           python-version: '3.14'
 
+      - name: Test bundled plugins, simulator helpers and task watcher
+        run: |
+          python3 -m venv "$RUNNER_TEMP/support-tests"
+          source "$RUNNER_TEMP/support-tests/bin/activate"
+          python3 -m pip install --require-hashes --only-binary=:all: -r Sources/Herm/Resources/SimulatorBridge/requirements.lock
+          bash Scripts/test-supporting-python.sh
+
       - name: Verify Local reuse against an isolated stock gateway
         run: bash Scripts/test-local-gateway-owner.sh
 

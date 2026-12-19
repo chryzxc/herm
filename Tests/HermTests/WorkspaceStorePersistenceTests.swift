@@ -29,6 +29,24 @@ struct WorkspaceStorePersistenceTests {
         #expect(!FileManager.default.fileExists(atPath: target.path))
     }
 
+    @Test func retrySavesNewestWorkspaceAfterFailure() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.remove() }
+        let store = WorkspaceStore(fileURL: fixture.fileURL)
+        try FileManager.default.createDirectory(at: fixture.fileURL, withIntermediateDirectories: false)
+        store.attachProject(at: "/tmp/earlier")
+        store.attachProject(at: "/tmp/latest")
+        try #require(WorkspaceStatePersistence.flushPendingSaves())
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        #expect(store.hasUnsavedChanges)
+        try FileManager.default.removeItem(at: fixture.fileURL)
+        store.retrySave()
+        try #require(WorkspaceStatePersistence.flushPendingSaves())
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        #expect(!store.hasUnsavedChanges)
+        #expect(WorkspaceStore(fileURL: fixture.fileURL).projectPath == "/tmp/latest")
+    }
+
     @Test func immediateQuitFlushPersistsLatestWorkspaceSave() throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.remove() }

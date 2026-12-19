@@ -377,27 +377,12 @@ enum AntigravityQuotaService {
     // MARK: - Subprocess helpers
 
     static func processOutput(executable: String, arguments: [String]) async -> String? {
-        await Task.detached(priority: .utility) {
-            guard FileManager.default.fileExists(atPath: executable) else { return nil }
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: executable)
-            process.arguments = arguments
-            let output = Pipe()
-            process.standardOutput = output
-            process.standardError = Pipe()
-            do {
-                try process.run()
-            } catch {
-                return nil
-            }
-            // Drain the pipe while the child runs: reading before waitUntilExit
-            // keeps outputs larger than the pipe buffer (ps -ax is ~180KB) from
-            // deadlocking the child on a full pipe.
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { return nil }
-            return String(data: data, encoding: .utf8)
-        }.value
+        guard
+            let output = try? await HermesLocalProcess.captureInMemory(
+                executable, arguments: arguments, timeout: 5, environment: ProcessInfo.processInfo.environment,
+                maxOutputBytes: 4 * 1024 * 1024), output.code == 0
+        else { return nil }
+        return String(data: output.data, encoding: .utf8)
     }
 
     private static func lsofExecutable() async -> String? {

@@ -390,36 +390,40 @@ struct DockMenuNoMatches: View {
 extension View {
     /// The raised popover surface `DockMenu` uses; content popovers beside menus share it.
     func dockMenuSurface() -> some View {
-        background {
-            if DockThemeStyle.current.material == .glass {
-                Color.clear.dockLiquidGlass(Rectangle(), elevated: true)
-            } else {
-                Color.dockOpaqueCanvas
-                Color.dockSurface
+        dockChrome { view, theme in
+            let palette = DockThemePalette(theme: theme)
+            view.background {
+                if theme.style.material == .glass {
+                    Color.clear.dockLiquidGlass(Rectangle(), elevated: true)
+                } else {
+                    palette.opaqueBackground
+                    palette.surface
+                }
             }
         }
     }
 }
 
 private struct DockMenuRowChrome<Content: View>: View {
+    @DockChromeTheme private var theme
     let isHovered: Bool
     let tint: Color?
     @ViewBuilder let content: () -> Content
 
     private var hoverFill: Color {
-        DockThemePalette(theme: DockThemeRuntime.current).selectedFill
+        DockThemePalette(theme: theme).selectedFill
     }
 
     var body: some View {
         content()
             .dockFont(.body)
-            .foregroundStyle(tint ?? Color.dockPrimaryText)
+            .foregroundStyle(tint ?? DockThemePalette(theme: theme).primaryText)
             .frame(maxWidth: 340, alignment: .leading)
             .dockPadding(.horizontal, 8)
             .frame(minHeight: 26)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                DockThemeShape(cornerRadius: DockLayout.controlRadius - 2)
+                DockThemeShape(theme: theme, delta: -2)
                     .fill(isHovered ? hoverFill : Color.clear)
                     .dockHighlight(isHovered)
             )
