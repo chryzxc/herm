@@ -24,10 +24,16 @@ struct AgentScreen: View {
                 if connected {
                     Button(controlling ? "Return control" : "Take control") { Task { await changeLease() } }
                         .disabled(busy)
-                } else if !busy {
+                        .help(
+                            controlling
+                                ? "Stop sending mouse and keyboard input and keep watching."
+                                : "Send mouse and keyboard input to the agent’s remote desktop.")
+                } else if !busy && gateway.isCurrentConnection(identity) && gateway.desktopBase != nil {
                     Button("Reconnect") { Task { await attach() } }
+                        .help("Open a new view-only stream on this connection.")
                 }
                 Button("Close") { presented = false }
+                    .help("Release control and close the viewer without stopping the remote desktop.")
             }.buttonStyle(.dockCompact)
             if let stream, let base = gateway.desktopBase {
                 ScreenStream(url: stream, base: base, controlling: controlling) { active in
@@ -53,32 +59,33 @@ struct AgentScreen: View {
                 }
             }
             .onReceive(gateway.screenDisconnected) { _ in
-                status = "Gateway disconnected"
+                status = "Gateway disconnected. Close this viewer and reopen it after reconnecting."
                 detach()
             }
             .onDisappear { detach() }
     }
 
     private func attach() async {
-        guard !busy, gateway.isCurrentConnection(identity), let base = gateway.desktopBase else {
-            status = "Reopen after connecting to a secure gateway."
+        guard !busy else { return }
+        guard gateway.isCurrentConnection(identity), let base = gateway.desktopBase else {
+            status = "Close this viewer and reopen Agent screen on a secure connection."
             return
         }
         busy = true
         defer { busy = false }
         do {
             let params = ["profile": profile]
-            let state = try await gateway.request("display.status", params: params)
+            let state = try await gateway.request(HermesFeatureIDs.ID.displayStatus.rawValue, params: params)
             guard state["supported"] as? Bool == true, state["installed"] as? Bool == true else {
                 status = "Remote display is not installed or supported."
                 return
             }
             if state["running"] as? Bool != true {
                 guard gateway.isCurrentConnection(identity), presented else { return }
-                _ = try await gateway.request("display.start", params: params)
+                _ = try await gateway.request(HermesFeatureIDs.ID.displayStart.rawValue, params: params)
             }
             guard gateway.isCurrentConnection(identity), presented else { return }
-            let result = try await gateway.request("display.observe", params: params)
+            let result = try await gateway.request(HermesFeatureIDs.ID.displayObserve.rawValue, params: params)
             guard let ticket = result["ticket"] as? String, let id = result["viewer_id"] as? String,
                 let profileKey = result["profile_key"] as? String, gateway.isCurrentConnection(identity), presented
             else { throw CancellationError() }
@@ -105,7 +112,9 @@ struct AgentScreen: View {
         let taking = !controlling
         do {
             let result = try await gateway.request(
-                taking ? "display.lease.acquire" : "display.lease.release",
+                taking
+                    ? HermesFeatureIDs.ID.displayLeaseAcquire.rawValue
+                    : HermesFeatureIDs.ID.displayLeaseRelease.rawValue,
                 params: ["profile": profile, "viewer_id": id])
             guard id == viewer, connected, presented else {
                 if taking { release(id) }
@@ -118,7 +127,8 @@ struct AgentScreen: View {
     private func release(_ id: String) {
         Task {
             guard gateway.isCurrentConnection(identity) else { return }
-            _ = try? await gateway.request("display.lease.release", params: ["profile": profile, "viewer_id": id])
+            _ = try? await gateway.request(
+                HermesFeatureIDs.ID.displayLeaseRelease.rawValue, params: ["profile": profile, "viewer_id": id])
         }
     }
 

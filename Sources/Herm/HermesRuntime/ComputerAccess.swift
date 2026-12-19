@@ -55,7 +55,7 @@ final class ComputerAccess: ObservableObject {
             guard gateway.isCurrentConnection(connection), generation == token else { return }
             do {
                 _ = try await gateway.request(
-                    "client.capabilities",
+                    HermesFeatureIDs.ID.clientCapabilities.rawValue,
                     params: [
                         "server_requests": true,
                         "device": ["mode": "off", "device_id": old.deviceID],
@@ -74,11 +74,13 @@ final class ComputerAccess: ObservableObject {
         message = ""
         defer { if generation == token { busy = false } }
         do {
-            let caps = try await gateway.request("client.capabilities", params: ["server_requests": true])
+            let caps = try await gateway.request(
+                HermesFeatureIDs.ID.clientCapabilities.rawValue, params: ["server_requests": true])
             guard caps["device_bridge_profiles"] as? Bool == true, caps["device_bridge_connections"] as? Bool == true,
                 gateway.isCurrentConnection(connection), generation == token
             else { throw CancellationError() }
-            let roster = try await gateway.request("profiles.list", params: ["include_sessions": false])
+            let roster = try await gateway.request(
+                HermesFeatureIDs.ID.profilesList.rawValue, params: ["include_sessions": false])
             guard let rows = roster["profiles"] as? [[String: Any]], gateway.isCurrentConnection(connection),
                 generation == token
             else { throw CancellationError() }
@@ -100,7 +102,7 @@ final class ComputerAccess: ObservableObject {
             try Task.checkCancellation()
             scope = target
             let response = try await gateway.request(
-                "client.capabilities", params: ["server_requests": true, "device": device])
+                HermesFeatureIDs.ID.clientCapabilities.rawValue, params: ["server_requests": true, "device": device])
             guard generation == token, gateway.isCurrentConnection(connection),
                 response["device_bridge"] as? Bool == true
             else { throw CancellationError() }

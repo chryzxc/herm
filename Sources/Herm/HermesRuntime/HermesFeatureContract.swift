@@ -27,6 +27,12 @@ enum HermesFeatureIDs {
     static let sessionSource = "desktop"
 
     enum ID: String, CaseIterable, Sendable {
+        case clientCapabilities = "client.capabilities"
+        case displayStatus = "display.status"
+        case displayStart = "display.start"
+        case displayObserve = "display.observe"
+        case displayLeaseAcquire = "display.lease.acquire"
+        case displayLeaseRelease = "display.lease.release"
         case petInfo = "pet.info"
         case petInfoMeta = "pet.info.meta"
         case petGallery = "pet.gallery"
@@ -218,6 +224,8 @@ enum HermesFeatureIDs {
     }
 
     static let transportIDs: [String] = [
+        "client.capabilities", "display.status", "display.start", "display.observe",
+        "display.lease.acquire", "display.lease.release",
         "vault.list", "vault.add", "vault.remove", "vault.sources", "vault.source.set", "vault.unlock", "vault.lock",
         "pet.info", "pet.info.meta", "pet.gallery", "pet.thumb", "pet.select", "pet.disable", "pet.scale",
         "session.list", "session.active_list", "session.activate", "session.delete", "session.resume",

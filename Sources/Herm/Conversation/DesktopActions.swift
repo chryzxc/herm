@@ -20,9 +20,10 @@ private struct RemoteActions: View {
     let profile: String
     let session: String
     let machine: String
-    @State private var showingScreen = false
+    private struct Screen: Identifiable { let id: UUID }
+    @State private var screen: Screen?
     @State private var confirming = false
-    @State private var identity = UUID()
+    @State private var identity: UUID?
     @State private var enabling: Task<Void, Never>?
 
     var body: some View {
@@ -31,17 +32,19 @@ private struct RemoteActions: View {
                 Text(machine).foregroundStyle(Color.dockMetadataText).lineLimit(1)
                 Spacer()
                 Button("Agent screen") {
-                    identity = gateway.connectionIdentity
-                    showingScreen = true
+                    screen = Screen(id: gateway.connectionIdentity)
                 }
                 .disabled(gateway.desktopBase == nil)
+                .help("Watch the agent’s remote desktop. Your mouse and keyboard stay local until you take control.")
                 if access.scope != nil {
                     Button("Stop Mac access") { access.disable(gateway) }
+                        .help("Stop accepting command requests from this chat on this Mac.")
                 } else {
                     Button("Use this Mac…") {
                         identity = gateway.connectionIdentity
                         confirming = true
                     }.disabled(access.busy || gateway.desktopBase == nil)
+                        .help("Let this chat request commands on this Mac. Each command needs your approval.")
                 }
             }.buttonStyle(.dockCompact)
             if !access.message.isEmpty { Text(access.message) }
@@ -55,26 +58,33 @@ private struct RemoteActions: View {
                     }.frame(maxHeight: 180)
                     HStack {
                         Button("Deny") { access.decide(false, id: approval.id) }
+                            .help("Reject this request without turning off future requests.")
                         Button("Allow once") { access.decide(true, id: approval.id) }
+                            .help(
+                                "Approve only the request shown above. Commands run as you and return output to the agent."
+                            )
                     }.buttonStyle(.dockCompact).id(approval.id)
                 }
             }
         }.dockFont(.metadata).dockPadding(8)
             .foregroundStyle(Color.dockPrimaryText).tint(Color.dockAccent).background(Color.dockSurface)
-            .dockSheet(isPresented: $showingScreen) {
-                AgentScreen(gateway: gateway, profile: profile, identity: identity, presented: $showingScreen)
+            .dockSheet(item: $screen) { target in
+                AgentScreen(
+                    gateway: gateway, profile: profile, identity: target.id,
+                    presented: Binding(
+                        get: { screen?.id == target.id }, set: { if !$0 && screen?.id == target.id { screen = nil } }))
             }
             .confirmationDialog(
                 "Allow \(profile) on \(machine) to request commands on this Mac?", isPresented: $confirming,
-                titleVisibility: .visible
-            ) {
+                titleVisibility: .visible, presenting: identity
+            ) { identity in
                 Button("Ask for each command") {
                     enabling = Task { [identity] in
                         guard gateway.isCurrentConnection(identity), !Task.isCancelled else { return }
                         await access.enable(ComputerScope(profile: profile, session: session), gateway: gateway)
                     }
                 }
-            } message: {
+            } message: { _ in
                 Text(
                     "Shares this Mac’s hostname, user name, paths and system details with this gateway. Approved commands run as you, outside a sandbox, and send output back. Access ends when you leave this chat or disconnect."
                 )

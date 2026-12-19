@@ -23,6 +23,8 @@ struct HermesFeatureContractTests {
 
     @Test func everySupportedTransportMethodIsExplicitlyRegistered() throws {
         let expectedMethods = [
+            "client.capabilities", "display.status", "display.start", "display.observe",
+            "display.lease.acquire", "display.lease.release",
             "vault.list", "vault.add", "vault.remove", "vault.sources", "vault.source.set", "vault.unlock",
             "vault.lock",
             "pet.info", "pet.info.meta", "pet.gallery", "pet.thumb", "pet.select", "pet.disable", "pet.scale",
