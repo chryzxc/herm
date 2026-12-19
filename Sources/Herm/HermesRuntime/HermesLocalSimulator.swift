@@ -1,11 +1,16 @@
 import Foundation
 
 enum HermesLocalSimulator {
-    static func bootedName() async -> String? {
+    static func bootedName(
+        run: (String, [String]) async throws -> HermesLocalProcessOutput = {
+            try await HermesLocalProcess.capture($0, arguments: $1, timeout: 5)
+        }
+    ) async -> String? {
+        // Even listing devices can trigger Xcode's interactive first-launch installer.
         guard
-            let result = try? await HermesLocalProcess.capture(
-                "/usr/bin/xcrun", arguments: ["simctl", "list", "devices", "booted", "-j"], timeout: 5
-            ), result.code == 0
+            let setup = try? await run("/usr/bin/xcodebuild", ["-checkFirstLaunchStatus"]), setup.code == 0,
+            let result = try? await run("/usr/bin/xcrun", ["simctl", "list", "devices", "booted", "-j"]),
+            result.code == 0
         else { return nil }
         return parseBootedName(result.data)
     }
