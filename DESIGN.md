@@ -1164,6 +1164,10 @@ and provider revalidation. All segments share primary-button ink across skins.
 
 ## Layout and interaction rules
 
+### Desktop session controls
+
+Keep screen viewing, interactive control, and local command approval separate. Open the remote screen in view-only mode and ask for each local command individually. Keep learning history read-only. Pass theme changes and turn events to installed plugins rather than duplicating their Memory and Git Review interfaces.
+
 ### Layout and information hierarchy
 
 The shared workspace has four responsibilities:
