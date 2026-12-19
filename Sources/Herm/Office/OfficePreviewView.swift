@@ -406,8 +406,8 @@ private struct OfficeToolbar: View {
                     isOn: control.showsHeatmap
                 ) { control.showsHeatmap.toggle() }
                 DockMenu {
-                    Button("Copy image") { control.copySnapshot() }
-                    Button("Save image…") { control.saveSnapshot() }
+                    Button("Copy image", icon: .copy) { control.copySnapshot() }
+                    Button("Save image…", icon: .floppyDisk) { control.saveSnapshot() }
                 } label: {
                     DockIcon(.camera)
                         .dockFont(.navigation, weight: .medium)

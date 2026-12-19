@@ -472,7 +472,7 @@ struct ChatComposerView: View {
                                     }
                                     .composerAttachment()
                                     .contextMenu {
-                                        Button("Add Text from Image to Message") {
+                                        Button("Add Text from Image to Message", icon: .textT) {
                                             Task { await model.stageText(from: image) }
                                         }
                                         .disabled(model.extractingImageTextIDs.contains(image.id))
@@ -1420,8 +1420,8 @@ private struct QueuedPromptList: View {
                             }
                         }
                         .contextMenu {
-                            Button("Move up") { model.moveQueuedPrompt(prompt.id, offset: -1) }
-                            Button("Move down") { model.moveQueuedPrompt(prompt.id, offset: 1) }
+                            Button("Move up", icon: .arrowUp) { model.moveQueuedPrompt(prompt.id, offset: -1) }
+                            Button("Move down", icon: .arrowDown) { model.moveQueuedPrompt(prompt.id, offset: 1) }
                         }
                         .transition(
                             .asymmetric(insertion: .opacity, removal: .move(edge: .top).combined(with: .opacity))

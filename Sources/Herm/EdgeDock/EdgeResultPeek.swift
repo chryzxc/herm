@@ -100,15 +100,16 @@ struct EdgeResultPeek: View {
                 Spacer(minLength: 4)
                 if isLoading { DockLoadingIndicator().controlSize(.mini) }
                 DockMenu {
-                    Button(hasNewerResult ? "Update saved reply" : "Refresh saved reply") {
+                    Button(hasNewerResult ? "Update saved reply" : "Refresh saved reply", icon: .arrowClockwise) {
                         refresh()
                         showingComparison = false
                         revision += 1
                     }
-                    Button("Compare with previous read") { showingComparison = true }
+                    Button("Compare with previous read", icon: .gitDiff) { showingComparison = true }
                         .disabled(previousContent == nil || comparison == nil)
                     if #available(macOS 15.0, *) {
-                        Button("Translate reply") { translating = true }.disabled(content?.text.isEmpty ?? true)
+                        Button("Translate reply", icon: .translate) { translating = true }.disabled(
+                            content?.text.isEmpty ?? true)
                     }
                 } label: {
                     DockIcon(hasNewerResult ? .arrowClockwise : .dotsThree, size: 16, color: .dockSecondaryText)

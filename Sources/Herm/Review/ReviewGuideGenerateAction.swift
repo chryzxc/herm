@@ -12,7 +12,7 @@ struct ReviewGuideGenerateAction: View {
                 ReviewGuideReviewerMenu(bots: bots, requesting: requesting, menuRow: menuRow, generate: generate)
             } else {
                 if menuRow {
-                    Button("Generate review guide") { generate(nil) }
+                    Button("Generate review guide", icon: .bookOpen) { generate(nil) }
                 } else {
                     Button(requesting ? "Requesting guide…" : "Generate review guide") { generate(nil) }
                         .buttonStyle(.dockCompact)
@@ -34,7 +34,7 @@ private struct ReviewGuideReviewerMenu: View {
         if bots.inventory.availability == .ready && bots.inventory.isPluginEnabled {
             DockMenu {
                 DockMenuSection("Reviewer · new conversation") {
-                    Button("Default bot") { generate(nil) }
+                    Button("Default bot", icon: .robot) { generate(nil) }
                     ForEach(bots.bots.filter { !$0.isHidden && !$0.isDefault }) { bot in
                         Button {
                             generate(bot.id)
@@ -47,9 +47,16 @@ private struct ReviewGuideReviewerMenu: View {
                     }
                 }
             } label: {
-                HStack(spacing: 6) {
-                    Text(requesting ? "Requesting guide…" : "Generate review guide")
-                    DockIcon(.caretDown, size: 10, color: Color.dockSecondaryText)
+                Group {
+                    let title = requesting ? "Requesting guide…" : "Generate review guide"
+                    if menuRow {
+                        Label(title, icon: .bookOpen)
+                    } else {
+                        HStack(spacing: 6) {
+                            Text(title)
+                            DockIcon(.caretDown, size: 10, color: Color.dockSecondaryText)
+                        }
+                    }
                 }
                 .dockFont(.control)
                 .dockPadding(menuRow ? 0 : 6)
@@ -57,7 +64,7 @@ private struct ReviewGuideReviewerMenu: View {
             }
         } else {
             if menuRow {
-                Button("Generate review guide") { generate(nil) }
+                Button("Generate review guide", icon: .bookOpen) { generate(nil) }
             } else {
                 Button(requesting ? "Requesting guide…" : "Generate review guide") { generate(nil) }
                     .buttonStyle(.dockCompact)

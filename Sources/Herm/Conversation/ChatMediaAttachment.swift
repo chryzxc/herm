@@ -443,8 +443,8 @@ struct ChatMediaAttachmentCard: View {
             }
         }
         .contextMenu {
-            if isLocal { Button("Reveal in Finder") { ArtifactOpener.reveal(path) } }
-            Button("Copy Path") {
+            if isLocal { Button("Reveal in Finder", icon: .folderOpen) { ArtifactOpener.reveal(path) } }
+            Button("Copy Path", icon: .copy) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(path, forType: .string)
             }

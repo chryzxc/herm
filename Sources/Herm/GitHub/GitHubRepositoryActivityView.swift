@@ -131,7 +131,7 @@ struct GitHubRepositoryActivityView: View {
                     if ["force_push", "pr_merge", "merge_queue_merge"].contains(item.type) { badge(item) }
                     Spacer(minLength: 0)
                     DockMenu {
-                        Button("View changes on GitHub") { ExternalOpen.open(url) }
+                        Button("View changes on GitHub", icon: .githubLogo) { ExternalOpen.open(url) }
                         DockCopyButton(
                             url.absoluteString, label: "Copy activity link", accessibilityLabel: "Copy activity link",
                             presentation: .text)
@@ -139,7 +139,9 @@ struct GitHubRepositoryActivityView: View {
                             item.hasAfter ? item.after : item.before, label: "Copy commit SHA",
                             accessibilityLabel: "Copy commit SHA", presentation: .text)
                         if summary?.error != nil {
-                            Button("Retry commit details") { Task { await model.loadSummary(item, force: true) } }
+                            Button("Retry commit details", icon: .arrowClockwise) {
+                                Task { await model.loadSummary(item, force: true) }
+                            }
                         }
                     } label: {
                         DockIcon(.dotsThree, size: 16, color: .dockMetadataText).frame(width: 28, height: 28)

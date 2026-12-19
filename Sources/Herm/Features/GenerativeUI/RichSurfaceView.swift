@@ -147,16 +147,16 @@ struct RichSurfaceView: View {
 
     private var actionsMenu: some View {
         DockMenu {
-            Button("View source") { showingSource = true }
-            Button("Copy readable result") {
+            Button("View source", icon: .code) { showingSource = true }
+            Button("Copy readable result", icon: .copy) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(surface.plainText, forType: .string)
             }
-            Button("Export…") { export() }
-            if surface.kind == .html { Button("Export HTML…") { export(html: true) } }
+            Button("Export…", icon: .export) { export() }
+            if surface.kind == .html { Button("Export HTML…", icon: .fileHtml) { export(html: true) } }
             if let reference, reference.isStored {
                 if let hostRouter {
-                    Button("Open source message") {
+                    Button("Open source message", icon: .chatCircle) {
                         Task {
                             do { try await hostRouter.openSource(reference) } catch {
                                 exportError = HermesDiagnosticsService.safeSummary(error.localizedDescription)
@@ -164,7 +164,10 @@ struct RichSurfaceView: View {
                         }
                     }
                 }
-                Button(saved.bookmarks.contains { $0.reference.matches(reference) } ? "Unsave" : "Save tool") {
+                Button(
+                    saved.bookmarks.contains { $0.reference.matches(reference) } ? "Unsave" : "Save tool",
+                    icon: .bookmark
+                ) {
                     saved.toggle(
                         RichArtifactBookmark(
                             reference: reference, title: surface.title,
@@ -172,12 +175,12 @@ struct RichSurfaceView: View {
                 }
             }
             if chatRouter != nil {
-                Button("Use in current chat") { attach(revise: false) }
-                Button("Ask about selection") { attach(revise: false, selectionOnly: true) }
-                Button("Revise…") { attach(revise: true) }
+                Button("Use in current chat", icon: .paperclip) { attach(revise: false) }
+                Button("Ask about selection", icon: .question) { attach(revise: false, selectionOnly: true) }
+                Button("Revise…", icon: .pencilSimple) { attach(revise: true) }
             }
             if surface.kind == .native {
-                Button("Reset inputs") {
+                Button("Reset inputs", icon: .arrowCounterClockwise) {
                     presentation.reset()
                     saved.resetForms(prefix: key)
                 }

@@ -204,19 +204,21 @@ struct RepositoryCodeWorkspaceView: View {
 
     private var moreMenu: some View {
         DockMenu {
-            Button("Copy Relative Path") { copy(document.path) }
-            Button("Copy Path") { copy(absoluteURL?.path ?? document.path) }
+            Button("Copy Relative Path", icon: .copy) { copy(document.path) }
+            Button("Copy Path", icon: .copy) { copy(absoluteURL?.path ?? document.path) }
             Divider()
-            Button("Reveal in Finder") { absoluteURL.map { ExternalOpen.reveal([$0]) } }
-            Button("Open in Default App") { absoluteURL.map(ExternalOpen.open) }
+            Button("Reveal in Finder", icon: .folderOpen) { absoluteURL.map { ExternalOpen.reveal([$0]) } }
+            Button("Open in Default App", icon: .arrowSquareOut) { absoluteURL.map(ExternalOpen.open) }
             if let githubRemote {
-                Button("Open on GitHub") { ExternalOpen.open(githubFileURL(githubRemote)) }
+                Button("Open on GitHub", icon: .githubLogo) { ExternalOpen.open(githubFileURL(githubRemote)) }
             }
             Divider()
             Toggle("Git blame", isOn: $showsBlame)
-            Button("Reload Blame") { Task { await loadBlame() } }
+            Button("Reload Blame", icon: .arrowClockwise) { Task { await loadBlame() } }
             if hasUnsavedChanges {
-                Button("Revert Unsaved Changes", role: .destructive) { draft.text = draft.savedContents }
+                Button("Revert Unsaved Changes", icon: .arrowCounterClockwise, role: .destructive) {
+                    draft.text = draft.savedContents
+                }
             }
         } label: {
             ExplorerToolbarIcon(icon: .dotsThree)

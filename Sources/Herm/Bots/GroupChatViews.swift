@@ -1062,21 +1062,21 @@ struct GroupChatView: View {
     private var headerActions: some View {
         HStack(spacing: 4) {
             DockMenu {
-                Button("New thread") { startThread() }
+                Button("New thread", icon: .plus) { startThread() }
                 if threads.count > 1 {
-                    DockMenu("Recent threads") {
+                    DockMenu("Recent threads", icon: .chats) {
                         ForEach(recentThreads, id: \.id) { item in
                             Button {
                                 thread = item.id
                             } label: {
-                                Text(item.label)
+                                Label(item.label, icon: .chatCircle)
                             }
                         }
                     }
                 }
-                if let onPopOut { Button("Pop out conversation", action: onPopOut) }
-                Button("Edit Group…") { isEditing = true }
-                Button("Disband…", role: .destructive) { isConfirmingDisband = true }
+                if let onPopOut { Button("Pop out conversation", icon: .arrowSquareOut, action: onPopOut) }
+                Button("Edit Group…", icon: .pencilSimple) { isEditing = true }
+                Button("Disband…", icon: .trash, role: .destructive) { isConfirmingDisband = true }
             } label: {
                 DockIcon(.dotsThree, size: DockLayout.toolbarIconSize, color: Color.dockSecondaryText)
                     .frame(width: DockLayout.iconControlSize, height: DockLayout.iconControlSize)

@@ -629,7 +629,7 @@ private struct KanbanTaskCard: View, Equatable {
         }
         let destinations = actions.destinations(for: task.status)
         if !destinations.isEmpty {
-            DockMenu("Move to") {
+            DockMenu("Move to", icon: .arrowRight) {
                 ForEach(destinations) { destination in
                     Button(destination.rawValue) { onMove(task, destination) }
                 }
@@ -660,7 +660,7 @@ private struct KanbanTaskCard: View, Equatable {
                 }
                 if nonEmpty(task.assignee) != nil {
                     Divider()
-                    Button("Unassign") { onAssign(task, nil) }
+                    Button("Unassign", icon: .userMinus) { onAssign(task, nil) }
                 }
             }
             .disabled(isAssignPending)

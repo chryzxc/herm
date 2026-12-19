@@ -153,7 +153,7 @@ struct TaskCurrentWorkView: View {
         tasks: [KanbanTaskSummary], owners: KanbanBoardPresentation.Snapshot
     ) -> some View {
         DockMenu(outlined: true) {
-            DockMenu("Owner") {
+            DockMenu("Owner", icon: .userCircle) {
                 Button("Any owner") {
                     filter.owner = nil
                     filter.unassigned = false
@@ -171,13 +171,13 @@ struct TaskCurrentWorkView: View {
                     }
                 }
             }
-            DockMenu("Status") {
+            DockMenu("Status", icon: .listChecks) {
                 Button("Any status") { filter.status = nil }
                 ForEach(KanbanLane.allCases) { lane in
                     Button(TaskWorkspacePresentation.title(for: lane)) { filter.status = lane.rawValue }
                 }
             }
-            DockMenu("Priority") {
+            DockMenu("Priority", icon: .flag) {
                 Button("Any priority") { filter.priority = nil }
                 ForEach(Set(tasks.compactMap(\.priority)).sorted(), id: \.self) { rank in
                     Button(rank) { filter.priority = rank }

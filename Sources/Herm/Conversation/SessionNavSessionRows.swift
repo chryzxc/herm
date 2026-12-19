@@ -969,12 +969,17 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     private var contextActions: some View {
         if gatewayID == nil, let scope = reminderScope, !session.isHidden {
             let key = scope.key(session)
-            Button(marker?.unread == true ? "Clear unread flag" : "Mark unread") {
+            Button(
+                marker?.unread == true ? "Clear unread flag" : "Mark unread",
+                icon: marker?.unread == true ? .envelopeOpen : .envelope
+            ) {
                 scope.store.setUnread(marker?.unread != true, for: [key])
             }
             if !sessionStatus.requiresInput {
-                Button("Snooze for one hour") { scope.store.snooze(key, until: Date().addingTimeInterval(3600)) }
-                Button("Snooze for one day") {
+                Button("Snooze for one hour", icon: .alarm) {
+                    scope.store.snooze(key, until: Date().addingTimeInterval(3600))
+                }
+                Button("Snooze for one day", icon: .calendar) {
                     scope.store.snooze(key, until: Calendar.current.date(byAdding: .day, value: 1, to: Date()))
                 }
             }
@@ -1006,7 +1011,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         if !projectTargets.isEmpty {
             DockMenu(isInProject ? "Move to project" : "Add to project", icon: .folderPlus) {
                 ForEach(projectTargets) { target in
-                    Button(target.title) { onAddToProject(session, target) }
+                    Button(target.title, icon: .folder) { onAddToProject(session, target) }
                 }
             }
             .disabled(isMovingSession || SessionProjectMove.isBlocked(status: sessionStatus))

@@ -538,7 +538,7 @@ private struct SessionPaneTab: View {
         .dockWorkspaceTab(selected: tab.isSelected, hovered: hovered)
         .onHover { hovered = $0 }
         .contextMenu {
-            if let close = tab.close { Button("Close tab", action: close) }
+            if let close = tab.close { Button("Close tab", icon: .x, action: close) }
         }
     }
 }

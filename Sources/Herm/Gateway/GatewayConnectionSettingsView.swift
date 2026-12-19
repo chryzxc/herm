@@ -411,11 +411,16 @@ struct GatewayConnectionSettingsView: View {
                 }
                 DockMenu(outlined: true) {
                     if savedDraft?.mode == .ssh {
-                        Button("Register with Hermes Agent") { Task { await model.registerSavedSSHGateway() } }
+                        Button("Register with Hermes Agent", icon: .plug) {
+                            Task { await model.registerSavedSSHGateway() }
+                        }
                             .disabled(hasEdits)
                     }
-                    Button("Save for next restart") { Task { await model.save() } }.disabled(!hasEdits)
-                    Button(hasEdits ? "Save and restart…" : "Restart Herm…") { confirmsRestart = true }
+                    Button("Save for next restart", icon: .floppyDisk) { Task { await model.save() } }.disabled(
+                        !hasEdits)
+                    Button(hasEdits ? "Save and restart…" : "Restart Herm…", icon: .arrowClockwise) {
+                        confirmsRestart = true
+                    }
                 } label: {
                     optionsLabel("Main gateway options")
                 }

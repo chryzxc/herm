@@ -142,9 +142,10 @@ private struct RepositoryStashRow: View {
                 "\(stash.reference), \(stash.subject). \(isExpanded ? "Collapse" : "Show") stash changes"
             )
             .contextMenu {
-                Button("Apply Stash") { requestOperation(.apply) }.disabled(actionsDisabled)
-                Button("Pop Stash") { requestOperation(.pop) }.disabled(actionsDisabled)
-                Button("Delete Stash…", role: .destructive) { requestOperation(.drop) }.disabled(actionsDisabled)
+                Button("Apply Stash", icon: .check) { requestOperation(.apply) }.disabled(actionsDisabled)
+                Button("Pop Stash", icon: .arrowUp) { requestOperation(.pop) }.disabled(actionsDisabled)
+                Button("Delete Stash…", icon: .trash, role: .destructive) { requestOperation(.drop) }.disabled(
+                    actionsDisabled)
             }
             if isExpanded {
                 VStack(alignment: .leading, spacing: 8) {

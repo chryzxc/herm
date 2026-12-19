@@ -82,7 +82,7 @@ struct GitHubBrowseControls: View {
                     }
                 }
                 Divider()
-                Button("Repository and metadata filters…") {
+                Button("Repository and metadata filters…", icon: .funnel) {
                     draft = options
                     filters = true
                 }

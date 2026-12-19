@@ -178,7 +178,7 @@ extension DockPopover {
                 icon: .folderPlus
             ) {
                 ForEach(targets) { target in
-                    Button(target.title) {
+                    Button(target.title, icon: .folder) {
                         activate()
                         Task { @MainActor in
                             _ = await SessionProjectMove.perform(
@@ -368,7 +368,7 @@ extension DockPopover {
         if !projects.isEmpty {
             DockMenu(currentProject == nil ? "Add to project" : "Move to project", icon: .folderPlus) {
                 ForEach(projects) { project in
-                    Button(SessionNavSidebarSnapshot.projectDisplayName(project.name)) {
+                    Button(SessionNavSidebarSnapshot.projectDisplayName(project.name), icon: .folder) {
                         Task {
                             if await conversation.moveSessionToProject(session, path: project.name) {
                                 gateway.refresh()
@@ -448,7 +448,7 @@ extension DockPopover {
 
     @ViewBuilder
     private func transcriptMenuActions(_ conversation: DockModel) -> some View {
-        Button("Copy concise transcript") {
+        Button("Copy concise transcript", icon: .copy) {
             let text = conversation.messages.compactMap { message -> String? in
                 guard message.systemEvent == nil, message.kanbanNotice == nil, message.hasBodyText,
                     message.role == .user || message.role == .hermes
@@ -462,7 +462,7 @@ extension DockPopover {
                 NSPasteboard.general.setString(text, forType: .string)
             }
         }
-        Button("Attach latest screenshot") {
+        Button("Attach latest screenshot", icon: .camera) {
             let session = WorkspaceIdentity.terminalSession(conversation)
             Task {
                 let file = await Task.detached(priority: .userInitiated) { latestScreenshot() }.value
@@ -474,10 +474,10 @@ extension DockPopover {
                 }
             }
         }
-        Button("Previous pane") { commandPanes.togglePreviousPanel() }
+        Button("Previous pane", icon: .arrowUUpLeft) { commandPanes.togglePreviousPanel() }
         if conversation === model, commandPanes.commandGatewayID == nil {
-            Button("Next pending decision") { jumpToDecision() }
-            Button("Send and next decision") {
+            Button("Next pending decision", icon: .arrowRight) { jumpToDecision() }
+            Button("Send and next decision", icon: .paperPlaneTilt) {
                 guard !conversation.isSending, conversation.composer.peerBotMention == nil,
                     conversation.approvalDetails == nil, conversation.activeClarification == nil,
                     let id = conversation.sessionID
@@ -502,7 +502,9 @@ extension DockPopover {
     @ViewBuilder
     private func workspaceMenuAction(included: Bool) -> some View {
         if included {
-            Button(inspectorPanelIsVisible ? "Hide workspace" : "Show workspace", action: toggleInspectorPanel)
+            Button(
+                inspectorPanelIsVisible ? "Hide workspace" : "Show workspace", icon: .sidebarSimple,
+                action: toggleInspectorPanel)
         }
     }
 

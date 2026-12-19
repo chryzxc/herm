@@ -909,16 +909,16 @@ struct SessionInspector: View {
         let pinned = prefs.favorites.contains(key)
         let hidden = prefs.hidden.contains(key)
         return DockMenu {
-            Button(pinned ? "Unfavorite" : "Favorite") {
+            Button(pinned ? "Unfavorite" : "Favorite", icon: .star) {
                 update { if pinned { $0.favorites.removeAll { $0 == key } } else { $0.favorites.append(key) } }
             }
-            Button(hidden ? "Show" : "Hide") {
+            Button(hidden ? "Show" : "Hide", icon: hidden ? .eye : .eyeSlash) {
                 update { if hidden { $0.hidden.removeAll { $0 == key } } else { $0.hidden.append(key) } }
             }
             if let index = keys.firstIndex(of: key) {
                 ForEach([-1, 1], id: \.self) { delta in
                     if keys.indices.contains(index + delta), prefs.favorites.contains(keys[index + delta]) == pinned {
-                        Button(delta < 0 ? "Move up" : "Move down") {
+                        Button(delta < 0 ? "Move up" : "Move down", icon: delta < 0 ? .arrowUp : .arrowDown) {
                             update { copy in
                                 copy.order = keys + prefs.order.filter { !keys.contains($0) }
                                 copy.order.swapAt(index, index + delta)

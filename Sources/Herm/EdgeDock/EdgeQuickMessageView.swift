@@ -351,38 +351,41 @@ struct EdgeQuickMessageView: View {
             Button("Paste", icon: .clipboard, action: paste).disabled(state.quickNeedsReview)
             Divider()
             if !state.recoverableDrafts.isEmpty || !state.savedPrompts.isEmpty {
-                DockMenu("Drafts") {
+                DockMenu("Drafts", icon: .notePencil) {
                     ForEach(state.recoverableDrafts) { record in
                         Button(
-                            "\(record.destination.title) · \(record.text.isEmpty ? "Attachments" : String(record.text.prefix(32)))"
+                            "\(record.destination.title) · \(record.text.isEmpty ? "Attachments" : String(record.text.prefix(32)))",
+                            icon: .notePencil
                         ) { state.restoreQuickDraft(record) }
                     }
                     if !state.savedPrompts.isEmpty {
-                        DockMenu("Saved prompts") {
+                        DockMenu("Saved prompts", icon: .bookmark) {
                             ForEach(state.savedPrompts) { record in
-                                Button(record.savedName ?? "Prompt") { state.restoreQuickDraft(record) }
+                                Button(record.savedName ?? "Prompt", icon: .chatText) {
+                                    state.restoreQuickDraft(record)
+                                }
                             }
                         }
                     }
                 }
             }
-            Button("Capture window") { state.captureWindow() }
+            Button("Capture window", icon: .camera) { state.captureWindow() }
             if state.quickTarget == nil && state.quickCreatedSession == nil {
-                Button("Choose project…") {
+                Button("Choose project…", icon: .folderOpen) {
                     let picker = NSOpenPanel()
                     picker.canChooseFiles = false
                     picker.canChooseDirectories = true
                     if picker.runModal() == .OK { state.setQuickProject(picker.url?.path) }
                 }
                 if state.captureRecord().destination.projectPath != nil {
-                    Button("Use profile directory") { state.setQuickProject(nil) }
+                    Button("Use profile directory", icon: .folder) { state.setQuickProject(nil) }
                 }
             }
             if state.quickNeedsReview {
-                Button("Review destination in Herm", action: review)
-                Button("I checked the session; allow retry…") { confirmingReview = true }
+                Button("Review destination in Herm", icon: .crosshair, action: review)
+                Button("I checked the session; allow retry…", icon: .arrowClockwise) { confirmingReview = true }
             }
-            Button("Discard draft…", role: .destructive) { confirmingDiscard = true }
+            Button("Discard draft…", icon: .trash, role: .destructive) { confirmingDiscard = true }
         } label: {
             ComposerControlLabel(icon: .plus)
         }

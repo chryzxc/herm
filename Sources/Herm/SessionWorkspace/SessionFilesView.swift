@@ -267,18 +267,20 @@ struct SessionFilesView: View {
     @ViewBuilder
     private func contextMenu(for entry: ProjectFileEntry) -> some View {
         if entry.isDirectory {
-            Button(expandedDirectories.contains(entry.path) ? "Collapse" : "Expand") { toggle(entry.path) }
+            Button(expandedDirectories.contains(entry.path) ? "Collapse" : "Expand", icon: .folder) {
+                toggle(entry.path)
+            }
         } else {
-            Button("Open") { open(entry) }
+            Button("Open", icon: .file) { open(entry) }
         }
         Divider()
-        Button("Copy Relative Path") { copy(entry.path) }
-        Button("Copy Path") { copy(absoluteURL(entry)?.path ?? entry.path) }
+        Button("Copy Relative Path", icon: .copy) { copy(entry.path) }
+        Button("Copy Path", icon: .copy) { copy(absoluteURL(entry)?.path ?? entry.path) }
         if gateway == nil {
             Divider()
-            Button("Reveal in Finder") { absoluteURL(entry).map { ExternalOpen.reveal([$0]) } }
+            Button("Reveal in Finder", icon: .folderOpen) { absoluteURL(entry).map { ExternalOpen.reveal([$0]) } }
             if !entry.isDirectory {
-                Button("Open in Default App") { absoluteURL(entry).map(ExternalOpen.open) }
+                Button("Open in Default App", icon: .arrowSquareOut) { absoluteURL(entry).map(ExternalOpen.open) }
             }
         }
     }

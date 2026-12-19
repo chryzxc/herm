@@ -734,7 +734,7 @@ struct ArtifactsInspectorView: View {
     @ViewBuilder
     private func detailActions(_ record: ArtifactRecord) -> some View {
         if let bookmark = record.unavailableBookmark {
-            Button("Remove saved reference") {
+            Button("Remove saved reference", icon: .bookmark) {
                 savedTools.toggle(bookmark)
                 refreshID += 1
             }
@@ -757,7 +757,9 @@ struct ArtifactsInspectorView: View {
                 )
                 .buttonStyle(.dockSecondary)
                 DockMenu {
-                    Button(savedTools.isSaved(record) ? "Unsave" : "Save") { savedTools.toggleResource(record) }
+                    Button(savedTools.isSaved(record) ? "Unsave" : "Save", icon: .bookmark) {
+                        savedTools.toggleResource(record)
+                    }
                     if isLocalFile(record) {
                         Button("Reveal in Finder", icon: .folderOpen) { reveal(record.value) }
                     }
@@ -786,16 +788,18 @@ struct ArtifactsInspectorView: View {
     @ViewBuilder
     private func artifactContextActions(_ record: ArtifactRecord) -> some View {
         if record.kind != .interactive {
-            Button(savedTools.isSaved(record) ? "Unsave" : "Save") { savedTools.toggleResource(record) }
-            Button("Open") { open(record) }
-            Button("Copy \(record.kind == .link ? "Link" : "Path")") { copy(record.value) }
+            Button(savedTools.isSaved(record) ? "Unsave" : "Save", icon: .bookmark) {
+                savedTools.toggleResource(record)
+            }
+            Button("Open", icon: .arrowSquareOut) { open(record) }
+            Button("Copy \(record.kind == .link ? "Link" : "Path")", icon: .copy) { copy(record.value) }
         }
         if isLocalFile(record) {
-            Button("Reveal in Finder") { reveal(record.value) }
+            Button("Reveal in Finder", icon: .folderOpen) { reveal(record.value) }
         }
         if let session = sourceSession(for: record) {
             Divider()
-            Button("Open Session") { openSession(session) }
+            Button("Open Session", icon: .chatCircle) { openSession(session) }
         }
     }
 

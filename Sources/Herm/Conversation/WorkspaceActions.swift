@@ -75,18 +75,26 @@ extension DockPopover {
                 Text(latest.status).dockFont(.metadata)
             }
             ForEach(items) { item in
-                Button(item.icon + "  " + item.title + (item.key.isEmpty ? "" : "   ⌃⌥⌘" + item.key)) {
+                Button {
                     runWorkspaceAction(item)
+                } label: {
+                    Label {
+                        Text(item.title + (item.key.isEmpty ? "" : "   ⌃⌥⌘" + item.key))
+                    } icon: {
+                        Text(item.icon)
+                    }
                 }
             }
-            Button("New action…") { editingAction = WorkspaceAction(project: activeSessionRepositoryPath) }
+            Button("New action…", icon: .plus) { editingAction = WorkspaceAction(project: activeSessionRepositoryPath) }
             if !profileActions.isEmpty {
                 DockMenu {
                     ForEach(profileActions) { item in
-                        Button(item.title + " · " + (item.project ?? "Global")) { editingAction = item }
+                        Button(item.title + " · " + (item.project ?? "Global"), icon: .pencilSimple) {
+                            editingAction = item
+                        }
                     }
                 } label: {
-                    Text("Manage actions")
+                    Label("Manage actions", icon: .slidersHorizontal)
                 }
             }
         }

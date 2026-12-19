@@ -419,15 +419,15 @@ struct GatewayChatMenu: View {
 
     var body: some View {
         DockMenu(gateway.settings.name, icon: .globe) {
-            Button("New chat") { onNew(gateway) }.disabled(!gateway.canStartChat)
+            Button("New chat", icon: .plus) { onNew(gateway) }.disabled(!gateway.canStartChat)
             if gateway.reachability == .connected {
                 ForEach(gateway.sessions.prefix(10), id: \.scopedID) { session in
-                    Button(session.displayTitle) { onOpen(gateway, session) }
+                    Button(session.displayTitle, icon: .chatCircle) { onOpen(gateway, session) }
                 }
             } else {
                 Text(gateway.connectionStatusTitle)
                 if let issue = gateway.issue {
-                    Button("Retry connection", action: gateway.reconnect)
+                    Button("Retry connection", icon: .arrowClockwise, action: gateway.reconnect)
                         .disabled(gateway.isRefreshing)
                         .help(issue)
                 }

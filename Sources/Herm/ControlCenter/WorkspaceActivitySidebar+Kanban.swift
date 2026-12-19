@@ -280,7 +280,7 @@ extension WorkspaceActivitySidebar {
                 }
                 if control.canCreateKanbanBoard {
                     Divider()
-                    Button("New board…") { isShowingKanbanBoardCreate = true }
+                    Button("New board…", icon: .plus) { isShowingKanbanBoardCreate = true }
                 }
             } label: {
                 kanbanToolbarChip(

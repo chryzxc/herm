@@ -207,7 +207,7 @@ struct DesignSurface: View {
                     }.disabled(!workspace.editable)
                     if let review = workspace.review, !review.changes.isEmpty {
                         DockMenu {
-                            Button("Add change summary to chat") {
+                            Button("Add change summary to chat", icon: .chatCircle) {
                                 workspace.shareReview(review, close: finishHandoff)
                             }
                             Divider()
@@ -232,10 +232,10 @@ struct DesignSurface: View {
                     Button("Export artboards as PDF", icon: .filePdf) {
                         if let scene = workspace.scene { DesignArtwork.export(scene, workspace: workspace) }
                     }.disabled(!workspace.editable || workspace.scene?.boards.isEmpty != false)
-                    Button("Refresh design") { Task { await workspace.refresh() } }
+                    Button("Refresh design", icon: .arrowClockwise) { Task { await workspace.refresh() } }
                     if let node = workspace.selected, node.kind != .board, let scene = workspace.scene {
                         Divider()
-                        Button("Delete layer", role: .destructive) {
+                        Button("Delete layer", icon: .trash, role: .destructive) {
                             workspace.commit(.remove(node.id), at: scene.revision)
                         }.disabled(!workspace.editable)
                     }

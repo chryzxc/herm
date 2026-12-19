@@ -1249,7 +1249,7 @@ struct SessionNavQueue: View, Equatable {
                     if !sleeping.isEmpty {
                         DockMenu {
                             ForEach(sleeping) { session in
-                                Button("Wake " + session.displayTitle) {
+                                Button("Wake " + session.displayTitle, icon: .bellRinging) {
                                     reminders.snooze(reminderScope.key(session), until: nil)
                                 }
                             }
@@ -2421,7 +2421,7 @@ struct SessionNavQueue: View, Equatable {
             .dockPadding(.top, style.sectionSpacing)
             .dockPadding(.bottom, expanded.wrappedValue ? 2 : 0)
             .contextMenu {
-                Button("Mark all as read", action: markRead).disabled(!canMarkRead)
+                Button("Mark all as read", icon: .checks, action: markRead).disabled(!canMarkRead)
             }
             .sessionSidebarStickyBackground()
             .accessibilityAddTraits(.isHeader)

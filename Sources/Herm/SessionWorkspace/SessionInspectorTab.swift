@@ -101,11 +101,11 @@ struct SessionInspectorTab: View {
             delegate: SessionInspectorTabDropDelegate(isTargeted: $isDropTarget, reorder: reorder)
         )
         .contextMenu {
-            Button("Move tab left") { moveLeft?() }.disabled(moveLeft == nil)
-            Button("Move tab right") { moveRight?() }.disabled(moveRight == nil)
+            Button("Move tab left", icon: .arrowLeft) { moveLeft?() }.disabled(moveLeft == nil)
+            Button("Move tab right", icon: .arrowRight) { moveRight?() }.disabled(moveRight == nil)
             if let close = tab.close {
                 Divider()
-                Button("Close tab", action: close)
+                Button("Close tab", icon: .x, action: close)
             }
         }
     }

@@ -394,7 +394,7 @@ struct SendToChatButton<Label: View>: View {
     var body: some View {
         if let router {
             DockMenu(outlined: outlined, primary: primary) {
-                Button(defaultTitle) { onChoose(nil) }
+                Button(defaultTitle, icon: .chatCircle) { onChoose(nil) }
                 BotChatDestinationMenu(router: router, currentGatewayOnly: currentGatewayOnly) { onChoose($0) }
             } label: {
                 HStack(spacing: 6) {

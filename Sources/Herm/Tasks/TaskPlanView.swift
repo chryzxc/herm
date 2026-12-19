@@ -516,7 +516,7 @@ struct TaskPlanLineRow: View, Equatable {
         .dockContextMenu {
             Button("Details", icon: .fileText) { onSelect(task) }
             if !line.isDone, !assignableBots.isEmpty {
-                DockMenu(assignmentTitle) { assignmentOptions }
+                DockMenu(assignmentTitle, icon: .userCircle) { assignmentOptions }
             }
             if !moveTargets.isEmpty {
                 DockMenu("Move to", icon: .arrowRight) {

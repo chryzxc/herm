@@ -94,12 +94,12 @@ struct SessionTerminalView: View {
             if !recipes.isEmpty {
                 DockMenu {
                     ForEach(recipes) { recipe in
-                        Button(recipe.title) {
+                        Button(recipe.title, icon: .play) {
                             guard let repositoryID, let repositoryFingerprint else { return }
                             terminal.runVerification(
                                 recipe, repositoryID: repositoryID, repositoryFingerprint: repositoryFingerprint)
                         }
-                        Button("Copy \(recipe.title.lowercased()) command") {
+                        Button("Copy \(recipe.title.lowercased()) command", icon: .copy) {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(recipe.command, forType: .string)
                         }
@@ -120,9 +120,9 @@ struct SessionTerminalView: View {
                     LocalServersMenu(processIDs: terminalTabs.sessions.map(\.shellProcessID), active: discoveryActive)
                 }
                 DockMenu {
-                    Button("Clear output") { terminal.clear() }
-                    Button("Interrupt", action: terminal.interrupt).disabled(!canInterrupt)
-                    Button("Restart shell") { terminal.start(directory: directory) }
+                    Button("Clear output", icon: .eraser) { terminal.clear() }
+                    Button("Interrupt", icon: .stop, action: terminal.interrupt).disabled(!canInterrupt)
+                    Button("Restart shell", icon: .arrowClockwise) { terminal.start(directory: directory) }
                 } label: {
                     DockIcon(.dotsThreeVertical).frame(width: 32, height: 32)
                 }

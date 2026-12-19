@@ -200,13 +200,14 @@ struct RepositoryChangesBrowser: View {
             }
             .contextMenu {
                 if staged {
-                    Button("Commit Staged…") { isCommitPopoverPresented = true }
+                    Button("Commit Staged…", icon: .gitCommit) { isCommitPopoverPresented = true }
                         .disabled(actionsDisabled || files.isEmpty || workflow.changes?.conflictedCount ?? 0 > 0)
-                    Button("Unstage All Changes") { perform(.unstage(files)) }.disabled(
+                    Button("Unstage All Changes", icon: .minus) { perform(.unstage(files)) }.disabled(
                         actionsDisabled || files.isEmpty)
                 } else {
-                    Button("Stage All Changes") { perform(.stage(files)) }.disabled(actionsDisabled || files.isEmpty)
-                    Button("Discard All Changes…", role: .destructive) {
+                    Button("Stage All Changes", icon: .plus) { perform(.stage(files)) }.disabled(
+                        actionsDisabled || files.isEmpty)
+                    Button("Discard All Changes…", icon: .trash, role: .destructive) {
                         discardRequest = files.filter(Self.isDiscardable)
                     }
                     .disabled(actionsDisabled || !files.contains(where: Self.isDiscardable))
@@ -943,30 +944,30 @@ struct RepositoryChangesBrowser: View {
     @ViewBuilder
     private func fileContextMenu(_ file: RepositoryFileChange) -> some View {
         let url = URL(fileURLWithPath: workflow.repository.path).appendingPathComponent(file.path)
-        Button("Open Changes") {
+        Button("Open Changes", icon: .gitDiff) {
             if let onSelectFile { onSelectFile(file) } else if !expandedFileIDs.contains(file.id) { toggle(file) }
         }
         if file.status != .deleted {
-            Button("Open File") { ExternalOpen.open(url) }
+            Button("Open File", icon: .file) { ExternalOpen.open(url) }
         }
         Divider()
-        Button(file.isStaged ? "Unstage Changes" : "Stage Changes") {
+        Button(file.isStaged ? "Unstage Changes" : "Stage Changes", icon: file.isStaged ? .minus : .plus) {
             perform(file.isStaged ? .unstage([file]) : .stage([file]))
         }
         .disabled(actionsDisabled)
         if Self.isDiscardable(file) {
-            Button("Discard Changes…", role: .destructive) { discardRequest = [file] }
+            Button("Discard Changes…", icon: .trash, role: .destructive) { discardRequest = [file] }
                 .disabled(actionsDisabled)
         }
         if file.status == .untracked {
-            Button("Add to .gitignore") { perform(.ignore([file])) }
+            Button("Add to .gitignore", icon: .eyeSlash) { perform(.ignore([file])) }
                 .disabled(actionsDisabled)
         }
         Divider()
-        Button("Copy Path") { copyToPasteboard(url.path) }
-        Button("Copy Relative Path") { copyToPasteboard(file.path) }
+        Button("Copy Path", icon: .copy) { copyToPasteboard(url.path) }
+        Button("Copy Relative Path", icon: .copy) { copyToPasteboard(file.path) }
         if file.status != .deleted {
-            Button("Reveal in Finder") { ExternalOpen.reveal([url]) }
+            Button("Reveal in Finder", icon: .folderOpen) { ExternalOpen.reveal([url]) }
         }
     }
 

@@ -77,7 +77,7 @@ extension DockPopover {
     var quickPromptOverflowMenu: some View {
         DockMenu {
             ForEach(QuickPrompt.allCases.dropFirst(2)) { quickPrompt in
-                Button(quickPrompt.label) {
+                Button(quickPrompt.label, icon: .chatText) {
                     selectQuickPrompt(quickPrompt)
                 }
                 .disabled(quickPrompt.requiredCapability.map(controlCenter.capabilityAvailable) == false)

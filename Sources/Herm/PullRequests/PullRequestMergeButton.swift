@@ -55,7 +55,7 @@ struct PullRequestMergeButton: View {
                 }
                 if let onShowRequirements {
                     Divider()
-                    Button("View merge requirements", action: onShowRequirements)
+                    Button("View merge requirements", icon: .listChecks, action: onShowRequirements)
                 }
             } label: {
                 DockIcon(.caretDown, size: 12)

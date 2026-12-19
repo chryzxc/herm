@@ -431,7 +431,7 @@ private struct SessionRailPlanRow: View {
             status
         }
         .contextMenu {
-            if plan.isLinked { Button("Remove from rail", action: onUnlink) }
+            if plan.isLinked { Button("Remove from rail", icon: .minusCircle, action: onUnlink) }
         }
     }
 

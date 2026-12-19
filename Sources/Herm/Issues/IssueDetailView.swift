@@ -133,7 +133,7 @@ struct IssueDetailView: View {
                 DockMenu {
                     Button(
                         PullRequestChatLinkStore().sessionID(for: displayedIssue.id) == nil
-                            ? "Start chat" : "Open chat"
+                            ? "Start chat" : "Open chat", icon: .chatCircleText
                     ) { onOpenChat(displayedIssue) }
                 } label: {
                     DockIcon(.chatCircleText, size: 14, color: Color.dockSecondaryText).frame(width: 28, height: 28)

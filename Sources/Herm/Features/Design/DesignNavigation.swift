@@ -87,26 +87,28 @@ struct DesignNavigation: View {
                     zoom(0.8)
                 }.disabled(camera.scale <= 0.001)
                 Menu {
-                    Button(workspace.followingAgent ? "Stop following Herm" : "Follow Herm’s edits") {
+                    Button(workspace.followingAgent ? "Stop following Herm" : "Follow Herm’s edits", icon: .crosshair) {
                         workspace.toggleFollow()
                     }
-                    Button("Fit all artboards (⌘0)") { workspace.camera = nil }
+                    Button("Fit all artboards (⌘0)", icon: .cornersOut) { workspace.camera = nil }
                     if let board = workspace.board {
-                        Button("Fit current artboard") { focus(board) }
+                        Button("Fit current artboard", icon: .frameCorners) { focus(board) }
                     }
                     if let selected = workspace.selected, selected.kind != .board {
-                        Button("Zoom to selection") { focus(selected) }
+                        Button("Zoom to selection", icon: .magnifyingGlassPlus) { focus(selected) }
                     }
                     Divider()
                     ForEach([25, 50, 75, 100, 150, 200, 400], id: \.self) { value in
                         Button("\(value)%") { zoom(CGFloat(value) / 100 / camera.scale) }
                     }
                     Divider()
-                    Button(workspace.bookmarkedView == nil ? "Bookmark view" : "Replace bookmarked view") {
+                    Button(
+                        workspace.bookmarkedView == nil ? "Bookmark view" : "Replace bookmarked view", icon: .bookmark
+                    ) {
                         workspace.bookmarkedView = (camera.world(center), camera.scale)
                     }
                     if let bookmark = workspace.bookmarkedView {
-                        Button("Return to bookmarked view") {
+                        Button("Return to bookmarked view", icon: .arrowUUpLeft) {
                             workspace.camera = DesignCamera(
                                 origin: CGPoint(
                                     x: center.x - bookmark.center.x * bookmark.scale,
@@ -137,8 +139,8 @@ struct DesignNavigation: View {
     private func layers(compact: Bool) -> some View {
         Menu {
             if scene.boards.count > 1 {
-                Button("Previous artboard") { step(-1) }
-                Button("Next artboard") { step(1) }
+                Button("Previous artboard", icon: .arrowLeft) { step(-1) }
+                Button("Next artboard", icon: .arrowRight) { step(1) }
                 Divider()
             }
             let groups = Dictionary(grouping: scene.nodes, by: \.board)

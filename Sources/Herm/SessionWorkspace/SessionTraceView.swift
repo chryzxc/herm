@@ -362,16 +362,16 @@ struct SessionTraceCanvas: View {
     private func header(_ turn: SessionTraceTurn?) -> some View {
         HStack(spacing: 8) {
             DockMenu {
-                Button("All activity") { selectedTurnID = SessionTraceProjection.allTurnsID }
+                Button("All activity", icon: .pulse) { selectedTurnID = SessionTraceProjection.allTurnsID }
                 Divider()
                 ForEach(turns.reversed()) { item in
-                    Button(item.title.isEmpty ? "Session request" : item.title) {
+                    Button(item.title.isEmpty ? "Session request" : item.title, icon: .chatCircle) {
                         selectedTurnID = item.id
                         follow = false
                     }
                 }
                 Divider()
-                Button("Follow current turn") {
+                Button("Follow current turn", icon: .crosshair) {
                     selectedTurnID = nil
                     follow = true
                 }
@@ -460,7 +460,7 @@ struct SessionTraceCanvas: View {
             .accessibilityValue(follow ? "On" : "Off")
             if let slowest {
                 DockMenu {
-                    Button("Show slowest step") { revealStep(slowest) }
+                    Button("Show slowest step", icon: .timer) { revealStep(slowest) }
                 } label: {
                     DockIcon(.dotsThree, size: 15, color: .dockSecondaryText)
                         .frame(width: 24, height: 24)

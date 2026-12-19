@@ -51,9 +51,9 @@ struct TaskProviderAccountSettings: View {
                         }
                         DockMenu(outlined: true) {
                             if snapshot.connected {
-                                Button("Sign in again") { model.signInToProvider(source) }
+                                Button("Sign in again", icon: .signIn) { model.signInToProvider(source) }
                             }
-                            Button("Use API token") { onEditToken(source) }
+                            Button("Use API token", icon: .key) { onEditToken(source) }
                         } label: {
                             DockIcon(.dotsThree, size: 14)
                                 .accessibilityLabel("\(source.title) account options")

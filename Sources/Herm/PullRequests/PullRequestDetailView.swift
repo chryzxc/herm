@@ -691,8 +691,8 @@ struct PullRequestDetailView: View {
             if let url = pr.webURL {
                 DockMenu {
                     let ref = "\(pr.repository.id)#\(pr.number)"
-                    Button("Copy PR reference") { copyPR(ref) }
-                    Button("Copy Markdown link") { copyPR("[\(ref)](\(url.absoluteString))") }
+                    Button("Copy PR reference", icon: .copy) { copyPR(ref) }
+                    Button("Copy Markdown link", icon: .link) { copyPR("[\(ref)](\(url.absoluteString))") }
                 } label: {
                     DockIcon(.copy, size: 14, color: .dockSecondaryText)
                 }.accessibilityLabel("Copy pull request")
@@ -713,7 +713,7 @@ struct PullRequestDetailView: View {
                         Button(
                             guide.requesting
                                 ? "Generating review guide…"
-                                : (hasCurrentGuide(pr) ? "Read review guide" : "Generate review guide")
+                                : (hasCurrentGuide(pr) ? "Read review guide" : "Generate review guide"), icon: .bookOpen
                         ) {
                             openReviewGuide(pr)
                         }
@@ -903,7 +903,7 @@ struct PullRequestDetailView: View {
         let files = (center.filesByID[pr.id] ?? []).map(\.id)
         let count = reviewed.intersection(files).count
         return DockMenu {
-            Button("Next unreviewed file") {
+            Button("Next unreviewed file", icon: .file) {
                 let start = selectedFileID.flatMap { files.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
                 let order = files.dropFirst(start) + files.prefix(start)
                 guard let file = order.first(where: { !reviewed.contains($0) }) else { return }
@@ -912,7 +912,8 @@ struct PullRequestDetailView: View {
                 if !reviewPreferences.expandedFileIDs.contains(file) { reviewPreferences.toggleExpanded(file) }
             }.disabled(files.count == count)
             ForEach([false, true], id: \.self) { forward in
-                Button(forward ? "Next review thread" : "Previous review thread") {
+                Button(forward ? "Next review thread" : "Previous review thread", icon: forward ? .arrowDown : .arrowUp)
+                {
                     let threads = center.review(for: pr).threads.filter { files.contains($0.path) }
                     guard let id = reviewStep(threads.map(\.id), current: threadTarget, forward: forward),
                         let target = threads.first(where: { $0.id == id })
@@ -950,7 +951,10 @@ struct PullRequestDetailView: View {
                 }
                 DockMenu {
                     DockMenuSection("Pull request") {
-                        Button(watches.contains(pr) ? "Stop watching" : "Watch pull request") { watches.toggle(pr) }
+                        Button(
+                            watches.contains(pr) ? "Stop watching" : "Watch pull request",
+                            icon: watches.contains(pr) ? .bellSlash : .bell
+                        ) { watches.toggle(pr) }
                     }
                     Divider()
                     DockMenuSection("Review guide") {
@@ -968,9 +972,11 @@ struct PullRequestDetailView: View {
                         }.disabled(
                             guide.requesting || guide.uncertain || !center.filesAreCurrent(for: pr)
                                 || contextRouter?.model == nil)
-                        if guide.session != nil || guide.requesting { Button("Read guide") { readingGuide = true } }
+                        if guide.session != nil || guide.requesting {
+                            Button("Read guide", icon: .bookOpen) { readingGuide = true }
+                        }
                         if let session = guide.session {
-                            Button("Open review conversation") {
+                            Button("Open review conversation", icon: .chatCircle) {
                                 contextRouter?.model?.resumeSession(session)
                                 contextRouter?.onOpened(session.id)
                             }

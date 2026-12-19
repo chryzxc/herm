@@ -170,7 +170,7 @@ struct AttachmentPopover: View {
     private var snippetsRow: some View {
         DockMenu {
             ForEach(AttachmentPopoverPresentation.promptSnippets) { snippet in
-                Button(snippet.label) { onSelectSnippet(snippet.text) }
+                Button(snippet.label, icon: .textT) { onSelectSnippet(snippet.text) }
             }
         } label: {
             HStack(spacing: DockSpacing.control) {

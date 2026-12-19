@@ -617,7 +617,7 @@ struct EdgeTaskPreview: View {
             }
             .contextMenu {
                 if task.phase == .working, task.gatewayID == nil, let steer {
-                    Button("Steer a live subagent…") { steer(task) }
+                    Button("Steer a live subagent…", icon: .steeringWheel) { steer(task) }
                 }
             }
             .background(

@@ -94,16 +94,18 @@ struct GitHubAuthoringMenu<AdditionalActions: View>: View {
     var body: some View {
         DockMenu {
             additionalActions
-            if metadata == nil { Button("Retry loading actions") { Task { await load() } } }
-            Button("Edit title and description") { editing = true }.disabled(metadata?.canUpdate != true || busy)
+            if metadata == nil { Button("Retry loading actions", icon: .arrowClockwise) { Task { await load() } } }
+            Button("Edit title and description", icon: .pencilSimple) { editing = true }.disabled(
+                metadata?.canUpdate != true || busy)
             if reference.kind == .issue {
-                Button("Close as completed") { pendingState = "completed" }.disabled(
+                Button("Close as completed", icon: .checkCircle) { pendingState = "completed" }.disabled(
                     state != "open" || busy || !canManage)
-                Button("Close as not planned") { pendingState = "not_planned" }.disabled(
+                Button("Close as not planned", icon: .xCircle) { pendingState = "not_planned" }.disabled(
                     state != "open" || busy || !canManage)
-                Button("Reopen issue") { pendingState = "open" }.disabled(state != "closed" || busy || !canManage)
+                Button("Reopen issue", icon: .arrowCounterClockwise) { pendingState = "open" }.disabled(
+                    state != "closed" || busy || !canManage)
             }
-            Button("Copy link") {
+            Button("Copy link", icon: .link) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(reference.webURL.absoluteString, forType: .string)
             }

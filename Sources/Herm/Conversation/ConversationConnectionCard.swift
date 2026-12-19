@@ -186,7 +186,7 @@ private struct ConversationConnectionTargetRow: View {
 
     private var endSetupMenu: some View {
         DockMenu(outlined: true) {
-            Button("End setup") { answer(.finish) }
+            Button("End setup", icon: .stop) { answer(.finish) }
         } label: {
             DockIcon(.dotsThree, size: 16)
         }
