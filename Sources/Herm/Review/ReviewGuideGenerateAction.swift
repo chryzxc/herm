@@ -24,6 +24,7 @@ struct ReviewGuideGenerateAction: View {
 }
 
 private struct ReviewGuideReviewerMenu: View {
+    @DockChromeTheme private var theme
     @ObservedObject var bots: BotModeModel
     let requesting: Bool
     let menuRow: Bool
@@ -52,7 +53,7 @@ private struct ReviewGuideReviewerMenu: View {
                 }
                 .dockFont(.control)
                 .dockPadding(menuRow ? 0 : 6)
-                .background(menuRow ? Color.clear : Color.dockControlSurface, in: RoundedRectangle(cornerRadius: 6))
+                .background(menuRow ? Color.clear : Color.dockControlSurface, in: DockThemeShape.action(theme: theme))
             }
         } else {
             if menuRow {

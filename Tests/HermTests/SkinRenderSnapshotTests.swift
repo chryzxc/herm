@@ -7,9 +7,24 @@ import Testing
 /// Opt-in visual proof for every skin, plus simultaneous gallery specimens.
 @MainActor
 struct SkinRenderSnapshotTests {
+    @Test func actionCornersStayBoundedAcrossSkins() {
+        for theme in DockThemeID.allCases {
+            let shape = DockThemeShape.action(theme: theme)
+            #expect(shape.geometry != .capsule)
+            #expect(shape.cornerRadius <= 8)
+            for size in DockButtonSize.allCases {
+                for width in [size.height, 100] {
+                    let rect = CGRect(x: 0, y: 0, width: width, height: size.height)
+                    #expect(shape.path(in: rect).contains(CGPoint(x: rect.midX, y: rect.midY)))
+                }
+            }
+        }
+    }
+
     @Test func renderSkins() async throws {
         guard let dir = ProcessInfo.processInfo.environment["SKIN_SNAPSHOT_DIR"] else { return }
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        _ = DockThemeStore.shared  // Resolve the saved skin before setting the first specimen.
         let savedTheme = DockThemeRuntime.current
         let savedRevision = DockThemeRuntime.revision
         defer {
@@ -78,6 +93,7 @@ struct SkinRenderSnapshotTests {
                     content, dark: dark,
                     to: URL(fileURLWithPath: dir).appendingPathComponent(
                         "\(theme.rawValue)-\(dark ? "dark" : "light").png"))
+                #expect(DockThemeRuntime.current == theme)
             }
         }
         for dark in [false, true] {

@@ -632,7 +632,7 @@ struct PullRequestDetailView: View {
                 .dockPadding(.horizontal, 10)
                 .frame(height: 28)
                 .background(
-                    DockThemeShape(cornerRadius: DockLayout.controlRadius - 1).dockSurfaceFill(
+                    DockThemeShape.action(theme: DockThemeRuntime.current).dockSurfaceFill(
                         pr.presentationColor.opacity(0.12)))
             }
             .disabled(center.isUpdatingStatus)
@@ -1076,9 +1076,9 @@ struct PullRequestDetailView: View {
             }
         }
         .background(Color.dockCanvas)
-        .clipShape(RoundedRectangle(cornerRadius: DockLayout.controlRadius - 1, style: .continuous))
+        .clipShape(DockThemeShape.action(theme: DockThemeRuntime.current))
         .overlay(
-            RoundedRectangle(cornerRadius: DockLayout.controlRadius - 1, style: .continuous).stroke(
+            DockThemeShape.action(theme: DockThemeRuntime.current).stroke(
                 Color.dockBorderLight, lineWidth: 0.5))
     }
 

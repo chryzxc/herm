@@ -166,6 +166,14 @@ struct DockThemeShape: Shape {
 }
 
 extension DockThemeShape {
+    /// Keep a straight edge on compact actions, even in skins with pill-shaped fields.
+    static func action(theme: DockThemeID) -> Self {
+        let style = theme.style
+        return Self(
+            cornerRadius: min(style.controlRadius, style.geometry == .leaf ? 4 : 8),
+            geometry: style.geometry == .capsule ? .rounded : style.geometry)
+    }
+
     /// `theme`'s control or pane silhouette; `delta` adjusts the radius for nested or enclosing shapes.
     init(theme: DockThemeID, role: DockThemeShapeRole = .control, delta: CGFloat = 0) {
         let style = theme.style
@@ -816,18 +824,19 @@ struct DockPressButtonStyle: ButtonStyle {
     @State private var isHovering = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = DockThemeShape(theme: theme, delta: -1)
+        let shape = DockThemeShape.action(theme: theme)
+        let palette = DockThemePalette(theme: theme)
         configuration.label
             .dockFont(.control)
-            .foregroundStyle(configuration.role == .destructive ? Color.dockDestructive : Color.dockPrimaryText)
+            .foregroundStyle(configuration.role == .destructive ? palette.destructive : palette.primaryText)
             .padding(DockWorkspaceScale.points(3, scale: workspaceScale))
             .background {
                 if theme.style.material == .glass {
                     Color.clear.dockLiquidGlass(shape)
-                        .overlay(shape.fill(Color.dockPrimaryText.opacity(isHovering && isEnabled ? 0.07 : 0)))
+                        .overlay(shape.fill(palette.primaryText.opacity(isHovering && isEnabled ? 0.07 : 0)))
                 } else {
-                    shape.fill(Color.dockControlSurface.opacity(isHovering && isEnabled ? 0.9 : 0.55))
-                        .overlay(shape.stroke(Color.dockBorder, lineWidth: DockLayout.hairline))
+                    shape.fill(palette.surface4.opacity(isHovering && isEnabled ? 0.9 : 0.55))
+                        .overlay(shape.stroke(palette.divider.opacity(0.72), lineWidth: DockLayout.hairline))
                 }
             }
             .contentShape(shape)
@@ -999,7 +1008,7 @@ struct DockActionSurface: View {
     var body: some View {
         let style = theme.style
         let palette = DockThemePalette(theme: theme)
-        let shape = DockThemeShape(theme: theme)
+        let shape = DockThemeShape.action(theme: theme)
         let wash = pressed ? 0.30 : hovered ? 0.24 : 0.14
         switch style.actionFace {
         case .ink where !destructive:
@@ -1055,7 +1064,6 @@ struct DockActionSurface: View {
 struct DockPrimaryButtonStyle: ButtonStyle {
     /// Split actions keep the shared fill readable while their selector is enabled.
     var dimsWhenDisabled = true
-    static var foregroundColor: Color { foregroundColor(DockThemeRuntime.current) }
     static func foregroundColor(_ theme: DockThemeID) -> Color {
         let palette = DockThemePalette(theme: theme)
         if theme.style.actionFace == .ink {
@@ -1070,16 +1078,17 @@ struct DockPrimaryButtonStyle: ButtonStyle {
     @State private var isHovering = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = DockThemeShape(theme: theme)
-        let tint = configuration.role == .destructive ? Color.dockDestructive : Color.dockAccent
+        let shape = DockThemeShape.action(theme: theme)
+        let palette = DockThemePalette(theme: theme)
+        let tint = configuration.role == .destructive ? palette.destructive : palette.accent
         let highlighted = isHovering && isEnabled
         // Dense actions share shadowless glass in both appearances.
         let isGlass = theme.style.material == .glass
-        let neon = DockThemePalette(theme: theme).neonHues
+        let neon = palette.neonHues
         configuration.label
             .foregroundStyle(
                 configuration.role == .destructive && theme.style.actionFace == .ink
-                    ? Color.dockPrimaryText : Self.foregroundColor(theme)
+                    ? palette.primaryText : Self.foregroundColor(theme)
             )
             .dockButtonMetrics()
             .background {
@@ -1110,7 +1119,7 @@ struct DockPrimaryButtonStyle: ButtonStyle {
             .dockBevel(pressed: configuration.isPressed)
             .overlay {
                 if isFocused && theme.style.strongFocus {
-                    shape.stroke(Color.dockAccent, lineWidth: 3).padding(-2).allowsHitTesting(false)
+                    shape.stroke(palette.accent, lineWidth: 3).padding(-2).allowsHitTesting(false)
                 }
             }
             .contentShape(shape)
@@ -1145,11 +1154,11 @@ struct DockSecondaryButtonStyle: ButtonStyle {
     @State private var isHovering = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = DockThemeShape(theme: theme)
+        let shape = DockThemeShape.action(theme: theme)
         let palette = DockThemePalette(theme: theme)
         let highlighted = isHovering && isEnabled
         configuration.label
-            .foregroundStyle(configuration.role == .destructive ? Color.dockDestructive : Color.dockPrimaryText)
+            .foregroundStyle(configuration.role == .destructive ? palette.destructive : palette.primaryText)
             .dockButtonMetrics()
             .background {
                 // Keep actions distinct without stacking native drop shadows.
@@ -1157,18 +1166,18 @@ struct DockSecondaryButtonStyle: ButtonStyle {
                     Color.clear.dockLiquidGlass(shape, interactive: !preservesControlSize)
                         .overlay(
                             shape.fill(
-                                Color.dockPrimaryText.opacity(
+                                palette.primaryText.opacity(
                                     !isEnabled ? 0 : configuration.isPressed ? 0.12 : isHovering ? 0.07 : 0))
                         )
                 } else {
-                    let restingFill = onWell ? palette.surface2 : Color.dockControlSurface.opacity(0.6)
-                    let hoverFill = onWell ? palette.surface : Color.dockSurface4
+                    let restingFill = onWell ? palette.surface2 : palette.surface4.opacity(0.6)
+                    let hoverFill = onWell ? palette.surface : palette.surface4
                     shape.fill(
-                        configuration.isPressed ? Color.dockSurface6 : highlighted ? hoverFill : restingFill
+                        configuration.isPressed ? palette.surface6 : highlighted ? hoverFill : restingFill
                     )
                     .overlay(
                         shape.stroke(
-                            onWell ? palette.metadataText : Color.dockBorder,
+                            onWell ? palette.metadataText : palette.divider.opacity(0.72),
                             lineWidth: max(DockLayout.hairline, theme.style.outlineWidth)))
                 }
             }
@@ -1177,7 +1186,7 @@ struct DockSecondaryButtonStyle: ButtonStyle {
             .dockBevel(pressed: configuration.isPressed)
             .overlay {
                 if isFocused && theme.style.strongFocus {
-                    shape.stroke(Color.dockAccent, lineWidth: 3).padding(-2).allowsHitTesting(false)
+                    shape.stroke(palette.accent, lineWidth: 3).padding(-2).allowsHitTesting(false)
                 }
             }
             .contentShape(shape)
@@ -1362,6 +1371,8 @@ private struct DockFieldBackground: View {
 /// The consistent title treatment for full workspace destinations. Keeping it
 /// shared prevents individual pages from inventing competing title bars.
 struct DockPageHeader<Trailing: View>: View {
+    @DockChromeTheme private var theme
+    private var palette: DockThemePalette { DockThemePalette(theme: theme) }
     let title: String
     let subtitle: String
     let onRefresh: (() -> Void)?
@@ -1404,7 +1415,7 @@ struct DockPageHeader<Trailing: View>: View {
         if let onShowList {
             DockIconButton(
                 icon: .chatsCircle, label: "Show chat list", hasBackground: false,
-                style: DockThemePalette(theme: DockThemeRuntime.current), action: onShowList)
+                action: onShowList)
         } else if let sidebarCollapsed {
             DockSidebarToggle(isCollapsed: sidebarCollapsed)
         }
@@ -1417,13 +1428,13 @@ struct DockPageHeader<Trailing: View>: View {
                     .dockFont(.pageTitle)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
-                    .foregroundStyle(Color.dockPrimaryText)
+                    .foregroundStyle(palette.primaryText)
                 titleAccessory
             }
             if !subtitle.isEmpty {
                 Text(subtitle)
                     .dockFont(.compactStatus, weight: .regular)
-                    .foregroundStyle(Color.dockMetadataText)
+                    .foregroundStyle(palette.metadataText)
                     .lineLimit(1)
             }
         }
@@ -1434,7 +1445,7 @@ struct DockPageHeader<Trailing: View>: View {
             if let onRefresh {
                 DockIconButton(
                     icon: .arrowsClockwise, label: "Refresh", isBusy: isRefreshing, hasBackground: false,
-                    style: DockThemePalette(theme: DockThemeRuntime.current), action: onRefresh)
+                    action: onRefresh)
             }
         }
     }
@@ -1458,8 +1469,8 @@ struct DockPageHeader<Trailing: View>: View {
                 sidebarToggle
             }
             Text(title)
-                .dockFont(.navigation, weight: .semibold, design: DockThemeStyle.current.fontDesign)
-                .foregroundStyle(Color.dockPrimaryText)
+                .dockFont(.navigation, weight: .semibold, design: theme.style.fontDesign)
+                .foregroundStyle(palette.primaryText)
                 .lineLimit(1)
                 .layoutPriority(1)
                 .accessibilityAddTraits(.isHeader)
@@ -1467,7 +1478,7 @@ struct DockPageHeader<Trailing: View>: View {
             if !subtitle.isEmpty {
                 Text(subtitle)
                     .dockFont(.body)
-                    .foregroundStyle(Color.dockMetadataText)
+                    .foregroundStyle(palette.metadataText)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -1509,7 +1520,7 @@ struct DockPageHeader<Trailing: View>: View {
             }
         }
         .dockPadding(.bottom, 10)
-        .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
+        .overlay(alignment: .bottom) { palette.divider.opacity(0.48).frame(height: DockLayout.hairline) }
         .dockPadding(.bottom, 10)
         .dockPadding(.horizontal, horizontalPadding)
         .dockPadding(.top, 16)
@@ -1783,6 +1794,8 @@ struct DockCallout<Content: View>: View {
 /// A labelled, collapsed-by-default block for supporting detail (scope, limits,
 /// stack traces) so the decision and its buttons stay above the fold.
 struct DockCalloutDisclosure: View {
+    @DockChromeTheme private var theme
+    private var palette: DockThemePalette { DockThemePalette(theme: theme) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     let text: String
@@ -1798,7 +1811,7 @@ struct DockCalloutDisclosure: View {
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
                     Text(title)
                         .dockFont(.body, weight: .medium)
-                        .foregroundStyle(Color.dockSecondaryText)
+                        .foregroundStyle(palette.secondaryText)
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
@@ -1809,7 +1822,7 @@ struct DockCalloutDisclosure: View {
                 ScrollView(.vertical) {
                     Text(text)
                         .dockFont(.body)
-                        .foregroundStyle(Color.dockSecondaryText)
+                        .foregroundStyle(palette.secondaryText)
                         .lineSpacing(2)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1824,8 +1837,8 @@ struct DockCalloutDisclosure: View {
         .dockPadding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            DockThemeShape(cornerRadius: DockLayout.controlRadius)
-                .dockSurfaceFill(Color.dockSurface2.opacity(0.6), stroke: Color.dockBorderLight)
+            DockThemeShape(theme: theme)
+                .dockSurfaceFill(palette.surface2.opacity(0.6), stroke: palette.divider.opacity(0.48))
         )
     }
 }

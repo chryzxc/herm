@@ -338,7 +338,7 @@ struct GitHubConversationView: View {
                                 .accessibilityLabel("Comment body")
                         }
                     }
-                }.background(DockThemeShape(cornerRadius: DockLayout.controlRadius).dockInputFill())
+                }.background(DockThemeShape.action(theme: DockThemeRuntime.current).dockInputFill())
                 HStack(spacing: 12) {
                     Text("\(model.draft.count)/10000")
                         .dockFont(.metadata)

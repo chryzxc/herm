@@ -687,10 +687,10 @@ struct GitHubMarkdownDraft: View {
                 }
             }
         }
-        .background { DockThemeShape(cornerRadius: DockLayout.controlRadius).dockInputFill() }
-        .clipShape(DockThemeShape(cornerRadius: DockLayout.controlRadius))
+        .background { DockThemeShape.action(theme: DockThemeRuntime.current).dockInputFill() }
+        .clipShape(DockThemeShape.action(theme: DockThemeRuntime.current))
         .overlay {
-            DockThemeShape(cornerRadius: DockLayout.controlRadius).stroke(
+            DockThemeShape.action(theme: DockThemeRuntime.current).stroke(
                 Color.dockBorder, lineWidth: DockLayout.hairline)
         }
     }

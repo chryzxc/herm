@@ -316,7 +316,7 @@ struct DockNavRow: View {
     @State private var isHovering = false
 
     var body: some View {
-        let shape = DockThemeShape(cornerRadius: DockControlMetrics.cornerRadius)
+        let shape = DockThemeShape(theme: style.theme)
         let inverted = isSelected && style.theme.style.selection == .invert
         Button(action: action) {
             HStack(spacing: 10) {
@@ -329,7 +329,7 @@ struct DockNavRow: View {
                 .frame(width: 18)
                 Text(title)
                     .dockFont(
-                        size: 13, weight: isSelected ? .semibold : .regular, design: DockThemeStyle.current.fontDesign
+                        size: 13, weight: isSelected ? .semibold : .regular, design: style.theme.style.fontDesign
                     )
                     .foregroundStyle(
                         inverted ? style.background : isSelected || isHovering ? style.primaryText : style.secondaryText
@@ -375,7 +375,7 @@ struct DockRailButton: View {
     @State private var isHovering = false
 
     var body: some View {
-        let shape = DockThemeShape(cornerRadius: DockControlMetrics.cornerRadius)
+        let shape = DockThemeShape(theme: style.theme)
         let color =
             isSelected && style.theme.style.selection == .invert
             ? style.background : isSelected || isHovering ? style.primaryText : style.secondaryText
@@ -414,17 +414,19 @@ struct DockIconButton: View {
     let label: String
     /// Hover text that explains the action; the short `label` stays the accessibility name.
     var help: String? = nil
+    @DockChromeTheme private var theme
     var isProminent = false
     var isOn: Bool? = nil
     var isBusy = false
     /// Toolbars draw bare icons; the background belongs to icon buttons inside content.
     var hasBackground = true
     var size: CGFloat? = nil
-    var style = DockThemePalette(theme: DockThemeRuntime.current)
+    var style: DockThemePalette? = nil
     @Environment(\.dockInToolGroup) private var grouped
     let action: () -> Void
 
     var body: some View {
+        let style = style ?? DockThemePalette(theme: theme)
         let selectedTool = grouped && (isOn == true || isProminent)
         Button(action: action) {
             DockIconButtonLabel(
@@ -453,7 +455,7 @@ struct DockIconButtonLabel: View {
     var isBusy = false
     var hasBackground = true
     var size: CGFloat? = nil
-    var style = DockThemePalette(theme: DockThemeRuntime.current)
+    var style: DockThemePalette? = nil
     @DockChromeTheme private var theme
     @State private var isHovering = false
     @Environment(\.dockActionSize) private var actionSize
@@ -461,7 +463,8 @@ struct DockIconButtonLabel: View {
     var body: some View {
         let size =
             self.size ?? (actionSize == .inline ? DockButtonSize.inline.height : DockControlMetrics.compactHeight)
-        let shape = DockThemeShape(theme: theme, delta: -1)
+        let style = style ?? DockThemePalette(theme: theme)
+        let shape = DockThemeShape.action(theme: style.theme)
         Group {
             if isBusy {
                 DockLoadingIndicator().controlSize(.mini)

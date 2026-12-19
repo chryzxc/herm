@@ -415,6 +415,8 @@ Herm uses one shared workspace design across every custom skin: consistent navig
 content hierarchy, spacing, actions, and macOS system font. Skins apply their colors,
 geometry, materials, and motion on top. Liquid Glass is the default presentation;
 its light appearance lets more of the backdrop show through while retaining readable text.
+Action buttons keep distinct corners even on rounded skins. In GitHub, repository
+facts and pull request checks wrap when you narrow the pane.
 See [the design specification](DESIGN.md) and [UI refinement audit](docs/ui-foundation-audit.md).
 
 Shared settings groups and integration icons now follow each skin's material and

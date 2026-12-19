@@ -2,6 +2,7 @@ import SwiftUI
 
 /// A value chip, without the lifecycle dot used by status pills.
 struct DockMetadataPill: View {
+    @DockChromeTheme private var theme
     let text: String
     var language: String? = nil
     @Environment(\.dockWorkspaceScale) private var workspaceScale
@@ -15,7 +16,7 @@ struct DockMetadataPill: View {
             if let language, let image = ArtifactFileIcon.image(forLanguage: language) {
                 Image(nsImage: image)
                     .renderingMode(
-                        DockThemeRuntime.current == .mono || DockThemeRuntime.current == .eInk ? .template : .original
+                        theme == .mono || theme == .eInk ? .template : .original
                     )
                     .resizable().interpolation(.high).scaledToFit()
                     .frame(

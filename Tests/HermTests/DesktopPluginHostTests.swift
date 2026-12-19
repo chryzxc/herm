@@ -94,6 +94,7 @@ struct DesktopPluginHostTests {
               'aria-selected': 'true', children: 'Events' }),
             jsx('button', { id: 'own-style', type: 'button', children: 'Custom',
               style: { minHeight: '19px', borderRadius: '7px' } }),
+            jsx('textarea', { id: 'nested', style: { background: 'transparent' } }),
             jsx('select', { id: 'select', 'aria-label': 'View', style: { borderRadius: '19px' },
               children: [jsx('option', { value: 'map', children: 'Map' }),
                 jsx('option', { value: 'list', children: 'List' })] }),
@@ -206,6 +207,7 @@ struct DesktopPluginHostTests {
             (() => {
               const style = id => getComputedStyle(document.getElementById(id))
               const button = style('action'), card = style('card'), custom = style('own-style'), tab = style('tab')
+              if (style('nested').backgroundColor !== 'rgba(0, 0, 0, 0)' || style('nested').boxShadow !== 'none') return []
               return [button.minHeight, button.paddingInlineStart, button.paddingBlockStart, button.borderTopLeftRadius,
                 card.paddingTop, card.borderTopLeftRadius, tab.borderTopLeftRadius,
                 custom.minHeight, custom.borderTopLeftRadius, style('decoration').borderTopLeftRadius,
@@ -216,13 +218,14 @@ struct DesktopPluginHostTests {
     }
 
     private func expectedComponentMetrics() -> [Double] {
+        let radius = DockThemeShape.action(theme: DockThemeRuntime.current).cornerRadius
         let size = DockButtonSize.compact
         return [
-            size.height, size.horizontalPadding, size.verticalPadding, DockControlMetrics.cornerRadius,
-            DockSpacing.group, DockControlMetrics.paneRadius, max(0, DockControlMetrics.cornerRadius - 1),
-            19, DockControlMetrics.cornerRadius, 7,
-            DockControlMetrics.cornerRadius, DockControlMetrics.cornerRadius,
-            DockControlMetrics.cornerRadius, DockControlMetrics.paneRadius,
+            size.height, size.horizontalPadding, size.verticalPadding, radius,
+            DockSpacing.group, DockControlMetrics.paneRadius, max(0, radius - 1),
+            19, 7, 7,
+            radius, radius,
+            radius, DockControlMetrics.paneRadius,
         ].map { Double($0) }
     }
 
