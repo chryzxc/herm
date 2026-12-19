@@ -446,6 +446,16 @@ struct DockPopover: View {
                     replies: workspaceModel.sessionUnreadReplies, profileID: model.sessionProfileID)
             )
             .generativeUISession(model: model)
+            .safeAreaInset(edge: .bottom) {
+                if workspaceStore.hasUnsavedChanges {
+                    HStack {
+                        Text("Workspace changes aren’t saved.").dockFont(.metadata)
+                        Button("Retry Save") { workspaceStore.retrySave() }
+                            .buttonStyle(.dockSecondary)
+                            .accessibilityLabel("Retry saving workspace changes")
+                    }.dockPadding(.vertical, 6)
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 GitHubInspectorOpeningNotice(store: gitHubInspector, session: WorkspaceIdentity.session(model))
             }

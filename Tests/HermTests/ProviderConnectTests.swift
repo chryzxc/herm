@@ -23,7 +23,7 @@ struct ProviderConnectTests {
         #expect(QuotaProviderCatalog.antigravity.storageKey == nil)
     }
 
-    @Test func keyStoreRoundTripsAndRemovesKeys() {
+    @Test func keyStoreRoundTripsAndRemovesKeys() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             "provider-key-store-\(UUID().uuidString)", isDirectory: true)
         let store = ProviderKeyStore(fileURL: directory.appendingPathComponent("providers.json"))
@@ -31,25 +31,35 @@ struct ProviderConnectTests {
         #expect(store.savedKey("glm") == nil)
         #expect(!store.contains("glm"))
 
-        store.save(" test-key-123 ", storageKey: "glm")
+        try store.save(" test-key-123 ", storageKey: "glm")
         #expect(store.savedKey("glm") == "test-key-123")
         #expect(store.contains("glm"))
 
-        store.save("opencode-key", storageKey: "opencode-go")
+        try store.save("opencode-key", storageKey: "opencode-go")
         #expect(store.savedKey("opencode-go") == "opencode-key")
         #expect(store.savedKey("glm") == "test-key-123")
 
-        store.save(nil, storageKey: "glm")
+        try store.save(nil, storageKey: "glm")
         #expect(store.savedKey("glm") == nil)
         #expect(store.savedKey("opencode-go") == "opencode-key")
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    @Test func corruptStoreIsNotReplaced() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let original = Data("broken".utf8)
+        try original.write(to: url)
+        let store = ProviderKeyStore(fileURL: url)
+        #expect(throws: (any Error).self) { try store.save(nil, storageKey: "glm") }
+        #expect(try Data(contentsOf: url) == original)
     }
 
     @Test func keyStoreFileIsOwnerOnly() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             "provider-key-store-\(UUID().uuidString)", isDirectory: true)
         let fileURL = directory.appendingPathComponent("providers.json")
-        ProviderKeyStore(fileURL: fileURL).save("key", storageKey: "glm")
+        try ProviderKeyStore(fileURL: fileURL).save("key", storageKey: "glm")
 
         let filePermissions = try FileManager.default.attributesOfItem(atPath: fileURL.path)[.posixPermissions] as? Int
         let directoryPermissions =

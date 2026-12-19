@@ -1,9 +1,8 @@
 import Foundation
 
-/// Stores user-entered provider API keys for the quota services in a dock-owned
-/// JSON file with owner-only permissions. The macOS Keychain is deliberately
-/// not used; keys the user pastes here are the Dock's own configuration.
+/// Compatibility with legacy quota keys. New credentials belong to Hermes.
 struct ProviderKeyStore: Sendable, Equatable {
+    private static let mutations = NSLock()
     let fileURL: URL
 
     init(fileURL: URL? = nil) {
@@ -17,7 +16,7 @@ struct ProviderKeyStore: Sendable, Equatable {
 
     /// The trimmed stored key for a catalog entry, or nil when absent or blank.
     func savedKey(_ storageKey: String) -> String? {
-        guard let entries = loadEntries(),
+        guard let entries = try? loadEntries(),
             let entry = entries[storageKey] as? [String: Any],
             let key = (entry["key"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
             !key.isEmpty
@@ -29,35 +28,52 @@ struct ProviderKeyStore: Sendable, Equatable {
         savedKey(storageKey) != nil
     }
 
-    /// Saves the key, or removes the entry when `key` is nil. Failures are
-    /// silent: quota simply keeps reporting the previous state.
-    func save(_ key: String?, storageKey: String) {
-        var entries = loadEntries() ?? [:]
-        if let key = key?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
-            entries[storageKey] = ["key": key]
-        } else {
-            entries.removeValue(forKey: storageKey)
-        }
-        writeEntries(entries)
+    func presentKeys() async throws -> Set<String> {
+        try await Task.detached(priority: .utility) {
+            let entries = try loadEntries()
+            return Set(
+                entries.compactMap { name, value -> String? in
+                    guard let key = (value as? [String: Any])?["key"] as? String,
+                        !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    else { return nil }
+                    return name
+                })
+        }.value
     }
 
-    private func loadEntries() -> [String: Any]? {
-        guard let data = try? Data(contentsOf: fileURL),
-            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
-        return json
-    }
-
-    private func writeEntries(_ entries: [String: Any]) {
-        let directory = fileURL.deletingLastPathComponent()
-        do {
-            try FileManager.default.createDirectory(
+    func save(_ key: String?, storageKey: String) throws {
+        try Self.mutations.withLock {
+            var entries = try loadEntries()
+            if let key = key?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+                entries[storageKey] = ["key": key]
+            } else if entries.removeValue(forKey: storageKey) == nil {
+                return
+            }
+            let directory = fileURL.deletingLastPathComponent()
+            let manager = FileManager.default
+            try manager.createDirectory(
                 at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let data = try JSONSerialization.data(withJSONObject: entries, options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
-        } catch {
-            return
+            let temporary = directory.appendingPathComponent(UUID().uuidString)
+            guard manager.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            else { throw CocoaError(.fileWriteUnknown) }
+            defer { try? manager.removeItem(at: temporary) }
+            let handle = try FileHandle(forWritingTo: temporary)
+            try handle.write(contentsOf: data)
+            try handle.close()
+            guard rename(temporary.path, fileURL.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
         }
+    }
+
+    private func loadEntries() throws -> [String: Any] {
+        var info = stat()
+        if lstat(fileURL.path, &info) != 0 {
+            if errno == ENOENT { return [:] }
+            throw CocoaError(.fileReadUnknown)
+        }
+        guard (info.st_mode & S_IFMT) == S_IFREG,
+            let json = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any]
+        else { throw CocoaError(.fileReadCorruptFile) }
+        return json
     }
 }

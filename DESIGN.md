@@ -928,6 +928,8 @@ itself.
 
 ### Workspace shell
 
+When a workspace write fails, show one persistent message with a **Retry Save** button. Keep it visible until the latest revision is saved. Do not rely on color alone.
+
 Every desktop destination renders inside `DockWorkspaceShell`
 (`DesignSystem/DockWorkspaceShell.swift`): a tinted chrome frame (icon rail and
 title row, `Color.dockSidebar`) around one rounded content card painted with

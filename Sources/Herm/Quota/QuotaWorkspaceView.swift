@@ -83,6 +83,7 @@ struct QuotaWorkspaceView: View {
     @State private var draggingProviderID: String?
     @State private var removalCandidate: ProviderQuotaSnapshot?
     @State private var disconnectCandidate: ControlCenterModel.ProviderDisconnect?
+    @State private var legacyKeys: Set<String> = []
     @State private var legacyKeyCandidate: QuotaProviderDescriptor?
     @State private var disconnectError: String?
     @FocusState private var renameFieldFocused: Bool
@@ -200,6 +201,14 @@ struct QuotaWorkspaceView: View {
                     }
                 })
         }
+        .task(id: control.usesMacSources ? connectedSnapshots.map(\.provider) : nil) {
+            legacyKeys = []
+            guard control.usesMacSources else { return }
+            do {
+                let keys = try await ProviderKeyStore().presentKeys()
+                if !Task.isCancelled { legacyKeys = keys }
+            } catch { if !Task.isCancelled { disconnectError = "Herm could not read saved quota keys." } }
+        }
         .task(id: autoRefreshMinutes) { await runAutoRefresh() }
         .onReceive(
             Publishers.MergeMany(
@@ -235,7 +244,10 @@ struct QuotaWorkspaceView: View {
             presenting: legacyKeyCandidate
         ) { descriptor in
             Button("Remove Key", role: .destructive) {
-                do { try control.removeLegacyQuotaKey(for: descriptor) } catch {
+                do {
+                    try control.removeLegacyQuotaKey(for: descriptor)
+                    if let key = descriptor.storageKey { legacyKeys.remove(key) }
+                } catch {
                     disconnectError = HermesDiagnosticsService.safeSummary(error.localizedDescription)
                 }
             }
@@ -835,7 +847,7 @@ struct QuotaWorkspaceView: View {
             Button("Disconnect…", icon: .trash, role: .destructive) { disconnectCandidate = target }
         }
         if control.usesMacSources, let descriptor = QuotaProviderCatalog.descriptor(for: snapshot.provider),
-            let storageKey = descriptor.storageKey, ProviderKeyStore().contains(storageKey)
+            let storageKey = descriptor.storageKey, legacyKeys.contains(storageKey)
         {
             Divider()
             Button("Remove Saved Quota Key…", icon: .trash, role: .destructive) { legacyKeyCandidate = descriptor }

@@ -418,8 +418,13 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         startup = Task {
             async let workspace: Void = WorkspaceStore.prepareForLaunch()
             let archives = await (agentArchive.value, botArchive.value)
+            DebugLog.writePerformance(
+                "startup stage=archives_ready ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))")
             await workspace
             guard !Task.isCancelled else { return }
+            DebugLog.writePerformance(
+                "startup stage=restore_inputs_ready ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))"
+            )
             model.agentStateBySessionID = archives.0
             model.restoreBotActivityArchive(archives.1)
             installApplication()

@@ -114,39 +114,15 @@ enum ClaudeQuotaService {
     }
 
     private static func loadKeychainCredentialsData() async -> Data? {
-        // Runs off the cooperative thread pool: `security` can block on a
-        // Keychain consent dialog, and a blocking `waitUntilExit()` executed
-        // directly inside a Task starves the small pool of worker threads
-        // that MainActor work also depends on, producing the app-wide hangs.
-        await Task.detached(priority: .utility) { () -> Data? in
-            // Read through the system `security` CLI instead of calling
-            // SecItemCopyMatching in-process. The Dock is an ad-hoc-signed debug
-            // build whose code signature changes on every rebuild, so macOS
-            // treats each rebuilt binary as a new, unrecognized requester and
-            // re-prompts for Keychain consent forever. `/usr/bin/security` is a
-            // stable Apple-signed binary: granting it "Always Allow" once
-            // persists across Dock rebuilds and stops the repeated prompt.
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-            process.arguments = ["find-generic-password", "-w", "-s", "Claude Code-credentials"]
-            let stdout = Pipe()
-            let stderr = Pipe()
-            process.standardOutput = stdout
-            process.standardError = stderr
-            do {
-                try process.run()
-            } catch {
-                return nil
-            }
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { return nil }
-            let output = stdout.fileHandleForReading.readDataToEndOfFile()
-            guard !output.isEmpty else { return nil }
-            // `security -w` prints the secret followed by a trailing newline.
-            var text = String(data: output, encoding: .utf8) ?? ""
-            while text.hasSuffix("\n") { text.removeLast() }
-            return text.data(using: .utf8)
-        }.value
+        // Keep the stable Apple-signed requester; never persist or log its output.
+        guard
+            let output = try? await HermesLocalProcess.captureInMemory(
+                "/usr/bin/security", arguments: ["find-generic-password", "-w", "-s", "Claude Code-credentials"],
+                timeout: 15, environment: ProcessInfo.processInfo.environment), output.code == 0
+        else { return nil }
+        var data = output.data
+        while data.last == 10 || data.last == 13 { data.removeLast() }
+        return data.isEmpty ? nil : data
     }
 
     static func normalize(_ object: [String: Any], now: Date = .now) -> [String: Any] {

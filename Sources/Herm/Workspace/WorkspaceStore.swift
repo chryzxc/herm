@@ -134,7 +134,13 @@ final class WorkspaceStore: ObservableObject {
     let pinnedSessionOrder: PinnedSessionOrder
     let taskProjectOrder: TaskProjectOrder
     private let fileURL: URL
+    @Published private(set) var hasUnsavedChanges = false
+    private var saveRevision = UUID()
     private let allowsPersistence: Bool
+
+    func retrySave() {
+        if hasUnsavedChanges { save() }
+    }
     private static var launchedStore: WorkspaceStore?
     static var shared: WorkspaceStore {
         if let launchedStore { return launchedStore }
@@ -390,7 +396,12 @@ final class WorkspaceStore: ObservableObject {
         let state = WorkspaceState(
             tasks: tasks, agentRuns: agentRuns, projectPath: projectPath, controlReferences: controlReferences,
             lastIntegrationsCategory: lastIntegrationsCategory.rawValue)
-        WorkspaceStatePersistence.enqueue(state, to: fileURL)
+        let revision = UUID()
+        saveRevision = revision
+        WorkspaceStatePersistence.enqueue(state, to: fileURL) { [weak self] saved in
+            guard let self, self.saveRevision == revision, self.hasUnsavedChanges == saved else { return }
+            self.hasUnsavedChanges = !saved
+        }
     }
 }
 

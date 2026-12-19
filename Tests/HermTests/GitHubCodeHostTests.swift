@@ -4,6 +4,19 @@ import Testing
 @testable import Herm
 
 struct GitHubCodeHostTests {
+    @Test func calendarRequiresCompletePages() throws {
+        let empty = Data(#"{"total_count":0,"incomplete_results":false,"items":[]}"#.utf8)
+        #expect(try GitHubCodeHostService.calendarPage(empty, offset: 0).rows.isEmpty)
+        for invalid in [
+            #"{"total_count":0,"incomplete_results":true,"items":[]}"#,
+            #"{"total_count":101,"incomplete_results":false,"items":[]}"#,
+            #"{"total_count":1,"incomplete_results":false,"items":[{}]}"#,
+        ] {
+            #expect(throws: (any Error).self) {
+                try GitHubCodeHostService.calendarPage(Data(invalid.utf8), offset: 0)
+            }
+        }
+    }
     @Test func serviceBuildsTheReadOnlyPullRequestEndpoint() async {
         let repository = GitHubRepositoryReference(
             owner: "owner", name: "repo", webURL: URL(string: "https://github.com/owner/repo")!)
