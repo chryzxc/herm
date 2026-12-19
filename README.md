@@ -1981,6 +1981,10 @@ For more detail, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Current limitations
 
+- Herm accepts up to 50 MiB of attachments per message. Images and PDFs are limited to 25 MiB each and composer file contexts to 8 MiB each. If a file is too large, remove it from the draft or choose a smaller file.
+- If GitHub search is incomplete or unavailable, the work calendar keeps the last known pull requests for that month. Retry the refresh to update them.
+- If workspace changes cannot be saved, choose **Retry Save** before quitting. The warning clears once the latest changes are saved.
+
 Herm doesn't yet support everything Hermes can do. Some features require additional frontend work or stable runtime support; others are deliberately left out for now:
 
 - Custom generated surfaces use the supported `herm-ui` format. Written chats use ordinary Markdown, while generated voice previews can be disabled in Settings → Chat → Replies. Connected native records are limited to registered readers and existing actions; MCP App views run offline and cannot call tools or send messages; Hermes inline widgets run offline and can only send chat prompts; A2UI and connected HTML apps are not included.

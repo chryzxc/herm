@@ -715,25 +715,6 @@ extension DockPopover {
         return HermesModelOption(provider: provider, model: modelName).id
     }
 
-    var selectedReasoningVariant: HermesReasoningVariant? {
-        model.sessionID == nil
-            ? (model.draftReasoningVariant ?? model.defaultReasoningVariant) : model.sessionReasoningVariant
-    }
-
-    var reasoningVariantSelection: Binding<HermesReasoningVariant?> {
-        Binding(
-            get: { selectedReasoningVariant },
-            set: { variant in
-                guard let variant else { return }
-                if model.sessionID == nil {
-                    model.updateDefaultReasoning(variant)
-                } else {
-                    model.updateSessionReasoning(variant)
-                }
-            }
-        )
-    }
-
     var configurationScopeLabel: String {
         model.sessionID == nil ? "new chats" : "this session"
     }
@@ -777,7 +758,9 @@ extension DockPopover {
             Color.dockBorderLight
                 .frame(width: 0.5, height: 24)
 
-            ComposerEffortPicker(model: model, modelID: selectedModelOptionID, selection: reasoningVariantSelection) {
+            ComposerEffortPicker(
+                model: model, modelID: selectedModelOptionID, selection: model.reasoningVariantSelection
+            ) {
                 status in
                 sessionConfigurationLabel(
                     icon: .brain,

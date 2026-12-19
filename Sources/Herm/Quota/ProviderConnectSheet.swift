@@ -258,7 +258,15 @@ struct ProviderConnectSheet: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .onAppear { refreshStoredKeyState() }
+        .task {
+            if hermesRow != nil {
+                refreshStoredKeyState()
+            } else if control.usesMacSources, let key = descriptor.storageKey {
+                do { hasStoredKey = try await ProviderKeyStore().presentKeys().contains(key) } catch {
+                    saveError = "Herm could not read saved quota keys."
+                }
+            }
+        }
         .dockSheet(isPresented: $showsRemoteLogin) {
             RemoteProviderLoginSheet(control: control, provider: "openai-codex")
         }
@@ -341,7 +349,7 @@ struct ProviderConnectSheet: View {
         if let row = hermesRow {
             hasStoredKey = row.authenticated
         } else {
-            hasStoredKey = descriptor.storageKey.map { ProviderKeyStore().contains($0) } ?? false
+            hasStoredKey = false
         }
     }
 

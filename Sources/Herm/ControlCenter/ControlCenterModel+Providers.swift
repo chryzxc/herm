@@ -515,10 +515,7 @@ extension ControlCenterModel {
     }
 
     private func clearLegacyQuotaKey(_ storageKey: String) throws {
-        let store = ProviderKeyStore()
-        guard store.contains(storageKey) else { return }
-        store.save(nil, storageKey: storageKey)
-        if store.contains(storageKey) {
+        do { try ProviderKeyStore().save(nil, storageKey: storageKey) } catch {
             throw NSError(
                 domain: "HermesControl", code: 500,
                 userInfo: [NSLocalizedDescriptionKey: "Herm’s saved quota key could not be removed."])

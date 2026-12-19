@@ -230,16 +230,15 @@ extension ControlCenterModel {
                     isCurrentClient(clientIdentity, bindingGeneration: bindingGeneration)
                 else { return }
                 workCalendarSources[monthStart] = fetched
-                workCalendarBuildNeedsSuccess = true
                 rebuildWorkCalendar()
                 let fetchedCommits = await commits
-                let fetchedPullRequests = await pullRequests
+                let fetchedPullRequests = try? await pullRequests
                 guard !Task.isCancelled, generation == workCalendarGeneration,
                     isCurrentClient(clientIdentity, bindingGeneration: bindingGeneration),
                     workCalendarSources[monthStart] != nil
                 else { return }
                 workCalendarSources[monthStart]?.commits = fetchedCommits
-                workCalendarSources[monthStart]?.pullRequests = fetchedPullRequests
+                if let fetchedPullRequests { workCalendarSources[monthStart]?.pullRequests = fetchedPullRequests }
                 rebuildWorkCalendar()
                 let fetchedUsage = await usage
                 guard !Task.isCancelled, generation == workCalendarGeneration,
@@ -247,7 +246,14 @@ extension ControlCenterModel {
                     workCalendarSources[monthStart] != nil
                 else { return }
                 workCalendarSources[monthStart]?.usage = fetchedUsage
-                workCalendarLoadedAt[monthStart] = Date()
+                if fetchedPullRequests != nil {
+                    workCalendarLoadedAt[monthStart] = Date()
+                    workCalendarBuildNeedsSuccess = true
+                } else {
+                    recordProjectionFailure(
+                        "work.calendar",
+                        error: "GitHub activity could not be refreshed. Pull requests may be missing or outdated.")
+                }
                 rebuildWorkCalendar()
             } catch {
                 guard generation == workCalendarGeneration,

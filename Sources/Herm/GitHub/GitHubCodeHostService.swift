@@ -23,6 +23,8 @@ extension GitHubCodeHostError: CustomStringConvertible {
 }
 
 protocol GitHubCodeHostClient: Sendable {
+    func metadata(for summary: GitHubPullRequestSummary, repository: GitHubRepositoryReference) async
+        -> GitHubPullRequestSummary
     func pullRequests(for repository: GitHubRepositoryReference) async -> Result<
         [GitHubPullRequestSummary], GitHubCodeHostError
     >
@@ -32,6 +34,12 @@ protocol GitHubCodeHostClient: Sendable {
     func updatePullRequest(_ mutation: GitHubPullRequestMutation) async -> Result<
         GitHubPullRequestSummary, GitHubCodeHostError
     >
+}
+
+extension GitHubCodeHostClient {
+    func metadata(for summary: GitHubPullRequestSummary, repository: GitHubRepositoryReference) async
+        -> GitHubPullRequestSummary
+    { summary }
 }
 
 struct GitHubCodeHostService: GitHubCodeHostClient, Sendable {
@@ -107,11 +115,9 @@ struct GitHubCodeHostService: GitHubCodeHostClient, Sendable {
         return nil
     }
 
-    /// PRs the signed-in user merged in `[since, until)`, across every repository, in one search call.
-    /// Empty when there is no token (`author:@me` needs one) or GitHub is unreachable; the calendar
-    /// just shows no PRs then. ponytail: first 100 only, page through `Link` if a month ever exceeds that.
-    func mergedPullRequests(since: Date, until: Date) async -> [WorkPullRequest] {
-        guard let token = await Self.localGitHubToken(), !token.isEmpty else { return [] }
+    /// Only complete searches may replace a previously loaded month.
+    func mergedPullRequests(since: Date, until: Date) async throws -> [WorkPullRequest] {
+        guard let token = await Self.localGitHubToken(), !token.isEmpty else { throw GitHubCodeHostError.unauthorized }
         let iso = ISO8601DateFormatter()
         var components = URLComponents(string: "https://api.github.com/search/issues")!
         components.queryItems = [
@@ -122,27 +128,63 @@ struct GitHubCodeHostService: GitHubCodeHostClient, Sendable {
             ),
             URLQueryItem(name: "per_page", value: "100"),
         ]
-        guard let url = components.url else { return [] }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = Self.requestTimeout
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        guard let (data, response) = try? await session.data(for: request),
-            (response as? HTTPURLResponse)?.statusCode == 200,
-            let items = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["items"] as? [[String: Any]]
-        else { return [] }
-        return items.compactMap { item in
-            guard let number = item["number"] as? Int, let title = item["title"] as? String,
-                let repoURL = item["repository_url"] as? String,
-                let merged = ((item["pull_request"] as? [String: Any])?["merged_at"] as? String)
-                    ?? (item["closed_at"] as? String),
-                let date = WorkCalendarIndex.parseDate(merged)
-            else { return nil }
-            return WorkPullRequest(
-                repo: String(repoURL.split(separator: "/").last ?? ""), number: number, title: title,
-                url: (item["html_url"] as? String).flatMap(URL.init), mergedAt: date)
+        var rows: [WorkPullRequest] = []
+        var seen = Set<Int>()
+        var total: Int?
+        let query = components.queryItems ?? []
+        repeat {
+            try Task.checkCancellation()
+            components.queryItems = query + [URLQueryItem(name: "page", value: String(rows.count / 100 + 1))]
+            guard let url = components.url else { throw GitHubCodeHostError.invalidEndpoint }
+            var request = URLRequest(url: url, timeoutInterval: Self.requestTimeout)
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (data, response) = try await session.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw GitHubCodeHostError.unavailable }
+            let page = try Self.calendarPage(data, offset: rows.count)
+            guard total == nil || total == page.total, seen.isDisjoint(with: page.ids) else {
+                throw GitHubCodeHostError.unavailable
+            }
+            total = page.total
+            seen.formUnion(page.ids)
+            rows += page.rows
+        } while rows.count != total
+        return rows
+    }
+
+    static func calendarPage(_ data: Data, offset: Int) throws -> (rows: [WorkPullRequest], ids: Set<Int>, total: Int) {
+        struct Search: Decodable {
+            struct Item: Decodable {
+                struct Pull: Decodable { let mergedAt: String? }
+                let id, number: Int
+                let repositoryUrl, title: String
+                let htmlUrl, closedAt: String?
+                let pullRequest: Pull
+            }
+            let totalCount: Int
+            let incompleteResults: Bool
+            let items: [Item]
         }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let search = try decoder.decode(Search.self, from: data)
+        let total = search.totalCount
+        guard !search.incompleteResults, (0...1000).contains(total), offset >= 0,
+            search.items.count == min(100, total - offset)
+        else { throw GitHubCodeHostError.unavailable }
+        var ids = Set<Int>()
+        let rows = try search.items.map { item -> WorkPullRequest in
+            guard ids.insert(item.id).inserted, item.number > 0,
+                let repo = item.repositoryUrl.split(separator: "/").last,
+                let merged = item.pullRequest.mergedAt ?? item.closedAt,
+                let date = WorkCalendarIndex.parseDate(merged)
+            else { throw GitHubCodeHostError.malformedResponse }
+            return WorkPullRequest(
+                repo: String(repo), number: item.number, title: item.title,
+                url: item.htmlUrl.flatMap(URL.init), mergedAt: date)
+        }
+        return (rows, ids, total)
     }
 
     func pullRequests(for repository: GitHubRepositoryReference) async -> Result<
@@ -158,13 +200,9 @@ struct GitHubCodeHostService: GitHubCodeHostClient, Sendable {
             else { return .failure(.malformedResponse) }
             rows = response
         } catch let error as GitHubCodeHostError { return .failure(error) } catch { return .failure(.unavailable) }
-        guard !rows.isEmpty else { return .success([]) }
-        var result: [GitHubPullRequestSummary] = []
-        for row in rows {
-            guard let summary = GitHubPullRequestParser.parse(row) else { continue }
-            result.append(await enrich(summary, repository: repository))
-        }
-        return .success(result)
+        let summaries = rows.compactMap { GitHubPullRequestParser.parse($0) }
+        guard summaries.count == rows.count else { return .failure(.malformedResponse) }
+        return .success(summaries)
     }
 
     func createDraftPullRequest(_ mutation: GitHubPullRequestMutation) async -> Result<
@@ -203,30 +241,16 @@ struct GitHubCodeHostService: GitHubCodeHostClient, Sendable {
         } catch let error as GitHubCodeHostError { return .failure(error) } catch { return .failure(.unavailable) }
     }
 
-    private func enrich(_ summary: GitHubPullRequestSummary, repository: GitHubRepositoryReference) async
+    func metadata(for summary: GitHubPullRequestSummary, repository: GitHubRepositoryReference) async
         -> GitHubPullRequestSummary
     {
-        guard
+        guard !Task.isCancelled,
             let detail = try? await requestJSON(repository: repository, suffix: "/pulls/\(summary.number)")
-                as? [String: Any]
+                as? [String: Any],
+            let parsed = GitHubPullRequestParser.parse(detail), parsed.number == summary.number,
+            parsed.headRevision == summary.headRevision
         else { return summary }
-        var payload = detail
-        if let sha = (detail["head"] as? [String: Any])?["sha"] as? String {
-            if let checks = try? await requestJSON(
-                repository: repository, suffix: "/commits/\(sha)/check-runs",
-                query: [URLQueryItem(name: "per_page", value: "50")]) as? [String: Any],
-                let rows = checks["check_runs"] as? [[String: Any]]
-            {
-                payload["checks"] = rows
-            }
-        }
-        if let reviews = try? await requestJSON(
-            repository: repository, suffix: "/pulls/\(summary.number)/reviews",
-            query: [URLQueryItem(name: "per_page", value: "50")]) as? [[String: Any]]
-        {
-            payload["reviews"] = reviews
-        }
-        return GitHubPullRequestParser.parse(payload) ?? summary
+        return parsed
     }
 
     private func requestJSON(

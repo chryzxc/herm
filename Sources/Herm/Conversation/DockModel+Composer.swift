@@ -6,6 +6,22 @@ import UniformTypeIdentifiers
 import UserNotifications
 
 extension DockModel {
+    var reasoningVariantSelection: Binding<HermesReasoningVariant?> {
+        Binding(
+            get: {
+                self.sessionID == nil
+                    ? self.draftReasoningVariant ?? self.defaultReasoningVariant : self.sessionReasoningVariant
+            },
+            set: { variant in
+                guard let variant else { return }
+                if self.sessionID == nil {
+                    self.updateDefaultReasoning(variant)
+                } else {
+                    self.updateSessionReasoning(variant)
+                }
+            })
+    }
+
     /// Sends the composer draft, or a queued prompt without touching the draft.
     /// The optional callback reports RPC submission, not completion of the turn.
     func send(
@@ -260,6 +276,13 @@ extension DockModel {
                     guard canSubmit(to: promptSessionID) else { return }
                 }
 
+                let files = (record?.contexts ?? contexts).compactMap(\.attachmentURL)
+                let pdfs = record?.pdfURLs ?? attachedPDFs
+                let images = record?.imageURLs ?? attachedImages.map(\.fileURL)
+                let limits = try await AttachmentPayload.preflight(
+                    files.map { ($0, AttachmentPayload.contextLimit) } + pdfs.map { ($0, AttachmentPayload.pdfLimit) }
+                        + images.map { ($0, AttachmentPayload.imageLimit) })
+                guard canSubmit(to: promptSessionID) else { return }
                 var fileReferences: [String] = []
                 if !attachedPDFs.isEmpty || contexts.contains(where: { $0.attachmentURL != nil }) {
                     let capabilities = try await sessionRPCClient.request(
@@ -270,9 +293,8 @@ extension DockModel {
                         )
                     }
                 }
-                for context in record?.contexts ?? contexts {
-                    guard let url = context.attachmentURL else { continue }
-                    let encoded = try await AttachmentPayload.encoded(at: url, maximumBytes: 8 * 1024 * 1024)
+                for url in files {
+                    let encoded = try await AttachmentPayload.encoded(at: url, maximumBytes: limits[url] ?? 0)
                     guard canSubmit(to: promptSessionID) else { return }
                     let attached = try await sessionRPCClient.request(
                         HermesFeatureIDs.ID.fileAttach.rawValue,
@@ -290,8 +312,9 @@ extension DockModel {
                     }
                     fileReferences.append(reference)
                 }
-                for attachedPDF in record?.pdfURLs ?? attachedPDFs {
-                    let encoded = try await AttachmentPayload.encoded(at: attachedPDF, maximumBytes: 25 * 1024 * 1024)
+                for attachedPDF in pdfs {
+                    let encoded = try await AttachmentPayload.encoded(
+                        at: attachedPDF, maximumBytes: limits[attachedPDF] ?? 0)
                     guard canSubmit(to: promptSessionID) else { return }
                     let result = try await sessionRPCClient.request(
                         HermesFeatureIDs.ID.fileAttach.rawValue,
@@ -312,8 +335,8 @@ extension DockModel {
                 let material = fileReferences.isEmpty ? text : text + "\n\n" + fileReferences.joined(separator: "\n")
                 let annotated = ComposerMentionPresentation.annotatedPrompt(material, profileIDs: mentionProfiles)
                 var promptImages: [HermesPromptImage] = []
-                for url in record?.imageURLs ?? attachedImages.map(\.fileURL) {
-                    let base64 = try await AttachmentPayload.encoded(at: url)
+                for url in images {
+                    let base64 = try await AttachmentPayload.encoded(at: url, maximumBytes: limits[url] ?? 0)
                     guard canSubmit(to: promptSessionID) else { return }
                     let attachResult = try await sessionRPCClient.request(
                         HermesFeatureIDs.ID.imageAttachBytes.rawValue,

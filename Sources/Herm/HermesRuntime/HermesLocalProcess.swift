@@ -3,6 +3,7 @@ import Foundation
 
 enum HermesLocalProcessError: Error { case limit, unavailable, unsupported }
 
+/// All access to the cancellation flag and waiter is serialized by lock.
 final class HermesLocalProcessCancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
@@ -39,12 +40,17 @@ enum HermesLocalProcess {
         let cancellation = HermesLocalProcessCancellation()
         let deadline = Date.now.addingTimeInterval(timeout)
         return try await withTaskCancellationHandler {
-            try await Task.detached(priority: .utility) {
-                try runInMemory(
-                    executable, arguments: arguments, environment: environment, deadline: deadline,
-                    maxOutputBytes: maxOutputBytes, cancellation: cancellation, input: input,
-                    capturesDiagnostic: capturesDiagnostic)
-            }.value
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    continuation.resume(
+                        with: Result {
+                            try runInMemory(
+                                executable, arguments: arguments, environment: environment, deadline: deadline,
+                                maxOutputBytes: maxOutputBytes, cancellation: cancellation, input: input,
+                                capturesDiagnostic: capturesDiagnostic)
+                        })
+                }
+            }
         } onCancel: {
             cancellation.cancel()
         }

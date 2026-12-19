@@ -28,6 +28,21 @@ struct AttachmentPayloadTests {
         }
     }
 
+    @Test func batchCountsRepeatedFilesAndRejectsGrowth() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data([1, 2]).write(to: url)
+        let limits = try await AttachmentPayload.preflight([(url, 3), (url, 3)], budget: 4)
+        #expect(limits[url] == 2)
+        await #expect(throws: HermesGateway.GatewayError.self) {
+            try await AttachmentPayload.preflight([(url, 3), (url, 3)], budget: 3)
+        }
+        try Data([1, 2, 3]).write(to: url)
+        await #expect(throws: HermesGateway.GatewayError.self) {
+            try await AttachmentPayload.encoded(at: url, maximumBytes: limits[url] ?? 0)
+        }
+    }
+
     @Test func encodingPreservesBytesAndRevalidatesTheSizeOnEachRead() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("attachment-\(UUID())")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -40,6 +55,8 @@ struct AttachmentPayloadTests {
             try await AttachmentPayload.encoded(at: url, maximumBytes: data.count)
         }
         try FileManager.default.removeItem(at: url)
-        await #expect(throws: (any Error).self) { try await AttachmentPayload.encoded(at: url) }
+        await #expect(throws: (any Error).self) {
+            try await AttachmentPayload.encoded(at: url, maximumBytes: data.count)
+        }
     }
 }

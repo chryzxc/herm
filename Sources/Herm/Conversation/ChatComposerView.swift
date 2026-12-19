@@ -1074,6 +1074,9 @@ struct ChatComposerView: View {
         return HermesModelOption(provider: provider, model: modelName).id
     }
 
+    var reasoningVariantSelection: Binding<HermesReasoningVariant?> { model.reasoningVariantSelection }
+    var selectedReasoningVariant: HermesReasoningVariant? { reasoningVariantSelection.wrappedValue }
+
     private var quotaProvider: String? {
         guard !model.isRestoringSession, model.sessionActionsReady, !model.isUpdatingSessionModel,
             let id = selectedModelOptionID, let separator = id.firstIndex(of: "|"), separator != id.startIndex
@@ -1081,24 +1084,6 @@ struct ChatComposerView: View {
         return String(id[..<separator])
     }
 
-    var selectedReasoningVariant: HermesReasoningVariant? {
-        model.sessionID == nil
-            ? (model.draftReasoningVariant ?? model.defaultReasoningVariant) : model.sessionReasoningVariant
-    }
-
-    var reasoningVariantSelection: Binding<HermesReasoningVariant?> {
-        Binding(
-            get: { selectedReasoningVariant },
-            set: { variant in
-                guard let variant else { return }
-                if model.sessionID == nil {
-                    model.updateDefaultReasoning(variant)
-                } else {
-                    model.updateSessionReasoning(variant)
-                }
-            }
-        )
-    }
 }
 
 /// Context-window occupancy ring, matching Hermes desktop's context gauge.

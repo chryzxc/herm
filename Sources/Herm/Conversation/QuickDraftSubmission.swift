@@ -30,7 +30,14 @@ enum QuickDraftSubmission {
                 || !draft.files.isEmpty || !draft.sources.isEmpty || !(draft.contexts ?? []).isEmpty
         else { throw QuickDraftError.message("Capture a message or file first.") }
         // Validate every reference before creating a session or queuing an upload.
-        for file in draft.files { _ = try await file.encoded() }
+        var remaining = AttachmentPayload.batchLimit
+        for file in draft.files {
+            let count = try await file.validatedData().count
+            guard count <= remaining else {
+                throw QuickDraftError.message("Attachments are limited to 50 MB per message.")
+            }
+            remaining -= count
+        }
         var mutationInFlight = false
         do {
             try await client.connect()

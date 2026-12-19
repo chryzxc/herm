@@ -145,7 +145,9 @@ final class DeveloperWorkflowModel: ObservableObject {
     @Published private(set) var isMutatingSourceControl = false
     @Published private(set) var sourceControlError: String?
     private var activePath: String?
-    private var generation = UUID()
+    private var githubRefreshID = UUID()
+    private var githubMetadataTask: Task<[GitHubPullRequestSummary], Never>?
+    private var generation = UUID() { didSet { githubMetadataTask?.cancel() } }
     private var reviewGeneration = UUID()
     private var debounceTasks: [String: Task<Void, Never>] = [:]
     private var pendingWatchChanges: [String: RepositoryWatchService.Change] = [:]
@@ -380,10 +382,19 @@ final class DeveloperWorkflowModel: ObservableObject {
         guard let githubRepository else { return }
         let requestedRepository = githubRepository
         let requestedGeneration = generation
+        guard !isSigningOutGitHub else { return }
+        let refreshID = UUID()
+        githubRefreshID = refreshID
+        githubMetadataTask?.cancel()
         isRefreshingGitHub = true
-        defer { isRefreshingGitHub = false }
+        defer {
+            if refreshID == githubRefreshID {
+                isRefreshingGitHub = false
+                githubMetadataTask = nil
+            }
+        }
         let result = await client.pullRequests(for: requestedRepository)
-        guard
+        guard !Task.isCancelled, refreshID == githubRefreshID,
             Self.acceptsGitHubRefresh(
                 requestedRepository: requestedRepository, currentRepository: githubRepository,
                 requestedGeneration: requestedGeneration, currentGeneration: generation)
@@ -395,6 +406,27 @@ final class DeveloperWorkflowModel: ObservableObject {
             hasLoadedGitHub = true
             githubAuthenticationNotice = nil
             githubAuthenticationCode = nil
+            // Only the five visible rows display file count and mergeability.
+            let task = Task {
+                await withTaskGroup(of: (Int, GitHubPullRequestSummary).self) { group in
+                    for (index, row) in pullRequests.prefix(5).enumerated() {
+                        group.addTask { (index, await client.metadata(for: row, repository: requestedRepository)) }
+                    }
+                    var rows = pullRequests
+                    for await (index, row) in group { rows[index] = row }
+                    return rows
+                }
+            }
+            githubMetadataTask = task
+            let rows = await withTaskCancellationHandler {
+                await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            guard !task.isCancelled, refreshID == githubRefreshID, requestedGeneration == generation,
+                requestedRepository == githubRepository, rows != githubPullRequests
+            else { return }
+            githubPullRequests = rows
         case .failure(let error):
             githubError = error
             // A completed device login should never leave its transient
@@ -500,6 +532,9 @@ final class DeveloperWorkflowModel: ObservableObject {
             return
         }
 
+        githubRefreshID = UUID()
+        githubMetadataTask?.cancel()
+        isRefreshingGitHub = false
         isSigningOutGitHub = true
         authenticateAfterGitHubSignOut = thenAuthenticate
         githubAuthenticationNotice =
