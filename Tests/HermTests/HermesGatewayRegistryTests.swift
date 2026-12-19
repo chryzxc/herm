@@ -172,10 +172,13 @@ struct HermesGatewayRegistryTests {
         #expect(socket.url?.query == "relay_ticket=" + ticket)
         #expect(socket.value(forHTTPHeaderField: "Origin") == origin)
         #expect(socket.value(forHTTPHeaderField: "Authorization") == nil)
+        let display = try await relay.displayURL(ticket: "screen&test")
+        #expect(display.path == "/api/relay/agent-id/api/display/ws")
+        #expect(display.query == "display_ticket=screen%26test&relay_ticket=" + ticket)
         #expect(
             paths == [
                 "/webapp/window-session", "/api/gateway-connections", "/api/gateway-connections/agent-id/ssh",
-                "/api/webapp/socket-ticket",
+                "/api/webapp/socket-ticket", "/api/webapp/socket-ticket",
             ])
     }
 

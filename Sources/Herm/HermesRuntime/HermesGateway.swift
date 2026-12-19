@@ -76,6 +76,11 @@ final class HermesGateway: NSObject {
         else { return nil }
         return baseURL
     }
+    func displayURL(ticket: String) async throws -> URL {
+        guard let base = desktopBase else { throw URLError(.notConnectedToInternet) }
+        if let sshRelay { return try await sshRelay.displayURL(ticket: ticket) }
+        return try DisplayLink.url(base, ticket: ticket)
+    }
     private var sshRelay: HermesGatewayRegistry.Relay?
     private var backend: Process?
     private var urlSession: URLSession?

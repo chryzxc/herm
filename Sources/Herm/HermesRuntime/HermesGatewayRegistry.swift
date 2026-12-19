@@ -30,7 +30,7 @@ struct HermesGatewayRegistry {
             self.request = request
         }
 
-        func socketRequest() async throws -> URLRequest {
+        private func mintTicket() async throws -> String {
             let ticketURL = origin.appendingPathComponent("api/webapp/socket-ticket")
                 .appending(queryItems: [URLQueryItem(name: "socket", value: "relay")])
             var mint = URLRequest(url: ticketURL, timeoutInterval: 10)
@@ -38,7 +38,23 @@ struct HermesGatewayRegistry {
             mint.setValue(token, forHTTPHeaderField: "X-Hermes-Session-Token")
             mint.setValue(origin.absoluteString, forHTTPHeaderField: "Origin")
             let (status, answer) = try await request(mint)
-            guard status == 200, let ticket = answer["ticket"] as? String, HermesGatewayRegistry.isCredential(ticket),
+            guard status == 200, let ticket = answer["ticket"] as? String, HermesGatewayRegistry.isCredential(ticket)
+            else { throw HermesGatewayRegistry.unavailable("Hermes Agent could not authorize the relay.") }
+            return ticket
+        }
+
+        func displayURL(ticket: String) async throws -> URL {
+            let url = try DisplayLink.url(base, ticket: ticket)
+            guard url.scheme == "ws", base.host == origin.host, base.port == origin.port else {
+                throw URLError(.badURL)
+            }
+            let relayTicket = try await mintTicket()
+            return url.appending(queryItems: [URLQueryItem(name: "relay_ticket", value: relayTicket)])
+        }
+
+        func socketRequest() async throws -> URLRequest {
+            let ticket = try await mintTicket()
+            guard
                 var parts = URLComponents(
                     url: try GatewayConnectionSettings.endpoint(base, "/api/ws"), resolvingAgainstBaseURL: false)
             else { throw HermesGatewayRegistry.unavailable("Hermes Agent could not open a gateway relay socket.") }

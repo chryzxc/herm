@@ -6,6 +6,7 @@ struct AgentScreen: View {
     let profile: String
     let identity: UUID
     @Binding var presented: Bool
+    @State private var installCommand: String?
     @State private var stream: URL?
     @State private var viewer = ""
     @State private var connected = false
@@ -42,6 +43,18 @@ struct AgentScreen: View {
                     status = active ? "Watching" : "Screen disconnected"
                     if !active { detach() }
                 }.id(stream)
+            } else if let installCommand {
+                Spacer()
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Set up the remote desktop").dockFont(.body, weight: .semibold)
+                    Text("Review this command from the gateway. Run it on the server over SSH, then choose Reconnect.")
+                    Text(verbatim: installCommand).monospaced().textSelection(.enabled)
+                    DockCopyButton(
+                        installCommand, label: "Copy command", accessibilityLabel: "Copy server setup command"
+                    )
+                    .help("Copy the installation command without running it on this Mac or the server.")
+                }.frame(maxWidth: 600, alignment: .leading)
+                Spacer()
             } else {
                 Spacer()
             }
@@ -67,7 +80,8 @@ struct AgentScreen: View {
 
     private func attach() async {
         guard !busy else { return }
-        guard gateway.isCurrentConnection(identity), let base = gateway.desktopBase else {
+        installCommand = nil
+        guard gateway.isCurrentConnection(identity), gateway.desktopBase != nil else {
             status = "Close this viewer and reopen Agent screen on a secure connection."
             return
         }
@@ -76,8 +90,18 @@ struct AgentScreen: View {
         do {
             let params = ["profile": profile]
             let state = try await gateway.request(HermesFeatureIDs.ID.displayStatus.rawValue, params: params)
-            guard state["supported"] as? Bool == true, state["installed"] as? Bool == true else {
-                status = "Remote display is not installed or supported."
+            guard gateway.isCurrentConnection(identity), presented else { return }
+            guard state["supported"] as? Bool == true else {
+                status = "This server does not support a remote desktop."
+                return
+            }
+            guard state["installed"] as? Bool == true else {
+                status = "Remote desktop packages are missing."
+                if state["placement"] as? String == "gateway", let command = state["install_command"] as? String,
+                    !command.isEmpty
+                {
+                    installCommand = command
+                }
                 return
             }
             if state["running"] as? Bool != true {
@@ -89,9 +113,11 @@ struct AgentScreen: View {
             guard let ticket = result["ticket"] as? String, let id = result["viewer_id"] as? String,
                 let profileKey = result["profile_key"] as? String, gateway.isCurrentConnection(identity), presented
             else { throw CancellationError() }
+            let url = try await gateway.displayURL(ticket: ticket)
+            guard gateway.isCurrentConnection(identity), presented else { return }
             key = profileKey
             viewer = id
-            stream = try DisplayLink.url(base, ticket: ticket)
+            stream = url
             status = "Opening stream…"
         } catch { status = "Could not open the remote display." }
     }
@@ -136,6 +162,7 @@ struct AgentScreen: View {
         if !viewer.isEmpty, controlling || busy { release(viewer) }
         viewer = ""
         key = ""
+        installCommand = nil
         stream = nil
         controlling = false
         connected = false
@@ -165,8 +192,15 @@ private struct ScreenStream: NSViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard !loaded else { return }
             loaded = true
+            // The bundled viewer uses top-level await, so load and start it in one async function.
+            guard let resource = Bundle.herm.url(forResource: "RemoteScreen", withExtension: "js"),
+                let js = try? String(contentsOf: resource, encoding: .utf8)
+            else {
+                owner.state(false)
+                return
+            }
             webView.callAsyncJavaScript(
-                "window.connectScreen(ticketURL)", arguments: ["ticketURL": owner.url.absoluteString],
+                js + "\n;window.connectScreen(ticketURL)", arguments: ["ticketURL": owner.url.absoluteString],
                 in: nil, in: .page
             ) { [weak self] result in
                 if case .failure = result { self?.owner.state(false) }
@@ -178,11 +212,6 @@ private struct ScreenStream: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        let js = Bundle.herm.url(forResource: "RemoteScreen", withExtension: "js").flatMap {
-            try? String(contentsOf: $0, encoding: .utf8)
-        }
-        config.userContentController.addUserScript(
-            WKUserScript(source: js ?? "", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         config.userContentController.add(context.coordinator, name: "screen")
         let web = WKWebView(frame: .zero, configuration: config)
         web.underPageBackgroundColor = NSColor(Color.dockCanvas)
