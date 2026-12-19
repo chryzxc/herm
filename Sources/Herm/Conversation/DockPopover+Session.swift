@@ -234,6 +234,7 @@ extension DockPopover {
             if sessionWorkspaceMode == .chat {
                 transcriptMenuActions(model)
             }
+            if canShowWorkspaceActions { workspaceActionsMenu }
             workspaceMenuAction(included: includesInspector)
         }
         .alert("Rename conversation", isPresented: $isRenamingSession) {

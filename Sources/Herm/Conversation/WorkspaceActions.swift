@@ -26,7 +26,7 @@ extension DockPopover {
         return allActions.filter { item in item.promptID.map(ids.contains) ?? true }
     }
     var visibleActions: [WorkspaceAction] {
-        commandPanes.commandConversation === model && commandPanes.commandGatewayID == nil
+        canShowWorkspaceActions
             ? profileActions.filter { $0.visible(in: activeSessionRepositoryPath) } : []
     }
     var localActionsAllowed: Bool {
@@ -64,47 +64,52 @@ extension DockPopover {
             pendingRun = (item, terminal)
         }
     }
-    var workspaceActions: some View {
+    var canShowWorkspaceActions: Bool {
+        commandPanes.commandGatewayID == nil && commandPanes.commandConversation === model
+    }
+
+    var workspaceActionsMenu: some View {
         let items = visibleActions
-        return HStack(spacing: 2) {
-            if let first = items.first {
-                Button {
-                    runWorkspaceAction(first)
-                } label: {
-                    Text(first.icon).dockFont(.body)
-                }
-                .buttonStyle(.dockHover).help(first.title).accessibilityLabel(first.title)
+        return DockMenu("Workspace actions", icon: .play) {
+            if let latest = lastActionResult, items.contains(where: { $0.id == latest.id }) {
+                Text(latest.status).dockFont(.metadata)
             }
-            DockMenu {
-                if let latest = lastActionResult, items.contains(where: { $0.id == latest.id }) {
-                    Text(latest.status).dockFont(.metadata)
-                }
-                ForEach(items) { item in
-                    Button(item.icon + "  " + item.title + (item.key.isEmpty ? "" : "   ⌃⌥⌘" + item.key)) {
-                        runWorkspaceAction(item)
-                    }
-                }
-                Button("New action…") { editingAction = WorkspaceAction(project: activeSessionRepositoryPath) }
-                if !profileActions.isEmpty {
-                    DockMenu {
-                        ForEach(profileActions) { item in
-                            Button(item.title + " · " + (item.project ?? "Global")) { editingAction = item }
-                        }
-                    } label: {
-                        Text("Manage actions")
-                    }
-                }
-            } label: {
-                DockIcon(
-                    items.isEmpty ? .play : .caretDown, size: DockLayout.toolbarIconSize, color: .dockSecondaryText)
-            }
-            .help("Workspace actions").accessibilityLabel("Workspace actions")
-        }.background {
             ForEach(items) { item in
-                if let key = item.key.first {
-                    Button(item.title) { runWorkspaceAction(item) }.keyboardShortcut(
-                        KeyEquivalent(key), modifiers: [.command, .option, .control]
-                    ).buttonStyle(.dockHover).frame(width: 0, height: 0).clipped().accessibilityHidden(true)
+                Button(item.icon + "  " + item.title + (item.key.isEmpty ? "" : "   ⌃⌥⌘" + item.key)) {
+                    runWorkspaceAction(item)
+                }
+            }
+            Button("New action…") { editingAction = WorkspaceAction(project: activeSessionRepositoryPath) }
+            if !profileActions.isEmpty {
+                DockMenu {
+                    ForEach(profileActions) { item in
+                        Button(item.title + " · " + (item.project ?? "Global")) { editingAction = item }
+                    }
+                } label: {
+                    Text("Manage actions")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    var primaryWorkspaceAction: some View {
+        let items = visibleActions
+        if let first = items.first {
+            Button {
+                runWorkspaceAction(first)
+            } label: {
+                Text(first.icon).dockFont(.body)
+            }
+            .buttonStyle(.dockHover).help(first.title).accessibilityLabel(first.title)
+            // Keep shortcuts active even when the menu is closed.
+            .background {
+                ForEach(items) { item in
+                    if let key = item.key.first {
+                        Button(item.title) { runWorkspaceAction(item) }.keyboardShortcut(
+                            KeyEquivalent(key), modifiers: [.command, .option, .control]
+                        ).buttonStyle(.dockHover).frame(width: 0, height: 0).clipped().accessibilityHidden(true)
+                    }
                 }
             }
         }
