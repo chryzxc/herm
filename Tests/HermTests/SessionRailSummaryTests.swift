@@ -16,6 +16,32 @@ private final class SummaryRPC: HermesRPCClientProtocol {
 
 @Suite @MainActor
 struct SessionRailSummaryTests {
+    @Test func automaticOrderPrioritizesLiveWorkAndKeepsAttentionFirst() {
+        var summary = SessionRailSummary()
+        summary.subagents = [.init(id: "a", name: "Builder", goal: "Build", status: "running")]
+        summary.plan = .init(sessionID: "session", items: [.init(content: "Test", status: "pending")])
+        #expect(
+            SessionOverviewSection.order(saved: "", summary: summary).prefix(3) == [.attention, .subagents, .tasks])
+        summary.plan = .init(sessionID: "session", items: [.init(content: "Test", status: "in_progress")])
+        #expect(
+            SessionOverviewSection.order(saved: "", summary: summary).prefix(3) == [.attention, .tasks, .subagents])
+        summary.subagents = []
+        #expect(SessionOverviewSection.order(saved: "", summary: summary) == SessionOverviewSection.allCases)
+    }
+
+    @Test func customOrderRoundTripsAndRecoversFromUnknownAndDuplicateSections() {
+        var order = SessionOverviewSection.order(saved: "changes,changes,old,outputs,attention", summary: .init())
+        #expect(order.prefix(3) == [.attention, .changes, .outputs])
+        #expect(Set(order) == Set(SessionOverviewSection.allCases))
+        #expect(order.count == SessionOverviewSection.allCases.count)
+        SessionOverviewSection.move(.changes, by: -1, in: &order)
+        SessionOverviewSection.move(.outputs, by: -1, in: &order)
+        #expect(order.prefix(3) == [.attention, .outputs, .changes])
+        let saved = order.map(\.rawValue).joined(separator: ",")
+        #expect(SessionOverviewSection.order(saved: saved, summary: .init()) == order)
+        #expect(SessionOverviewSection.order(saved: "", summary: .init()) == SessionOverviewSection.allCases)
+    }
+
     private func model() -> DockModel {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let model = DockModel(

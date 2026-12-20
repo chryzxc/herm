@@ -1,189 +1,224 @@
 import SwiftUI
 
-struct SessionRailSummarySections: View {
-    let summary: SessionRailSummary
-    let onViewAllOutputs: () -> Void
-    let onOpenOutput: (ArtifactRecord) -> Void
-    let onRespondInChat: () -> Void
-    let onViewPin: (PinnedMessage) async -> Bool
-    var onOpenSubagents: (String?) -> Void = { _ in }
-    var onRestoreCheckpoint: (RestoreCheckpoint) -> Void = { _ in }
-    var onOpenPlan: (SessionPlan) -> Void = { _ in }
-    var onTrackPlan: (SessionPlan) -> Void = { _ in }
-    var onUnlinkPlan: (SessionPlan) -> Void = { _ in }
-
-    var body: some View {
-        if !summary.attention.isEmpty {
-            SessionRailSummarySection(title: "Needs attention", icon: .warning, count: summary.attention.count) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(summary.attention) { item in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.title).dockFont(.body, weight: .semibold)
-                            Text(item.detail).textSelection(.enabled).foregroundStyle(Color.dockSecondaryText)
-                        }
-                    }
-                    Button("Respond in chat", action: onRespondInChat).buttonStyle(.dockLink)
-                }
-            }
-        }
-        if let plan = summary.plan {
-            SessionRailSummarySection(
-                title: "Tasks", icon: .listChecks, detail: "\(plan.done)/\(plan.items.count)",
-                subtitle: plan.inProgress.map { "In progress: \($0.content)" }
-            ) {
-                TodoPlanTaskList(plan: plan, isWorking: summary.isWorking)
-            }
-        }
-        if let lead = summary.plans.first {
-            SessionRailSummarySection(
-                title: summary.plans.count == 1 ? "Plan" : "Plans", icon: .treeStructure,
-                detail: lead.total.map { "\(lead.done ?? 0)/\($0)" },
-                subtitle: lead.total == nil ? "No progress yet" : lead.nextUp.map { "Next up: \($0)" }
-            ) {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(summary.plans) { plan in
-                        SessionRailPlanRow(
-                            plan: plan, onOpen: { onOpenPlan(plan) }, onTrack: { onTrackPlan(plan) },
-                            onUnlink: { onUnlinkPlan(plan) })
-                    }
-                }
-            }
-        }
-        if !summary.processes.isEmpty {
-            let running = summary.runningProcessCount
-            SessionRailSummarySection(
-                title: "Background processes", icon: .terminal,
-                detail: running > 0 ? "\(running) running" : "Finished",
-                subtitle: summary.processes.last { $0.state == "running" }?.latestOutput
-            ) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(summary.processes) { process in
-                        SessionRailProcessRow(process: process)
-                    }
-                }
-            }
-        }
-        if !summary.subagents.isEmpty {
-            let running = summary.runningSubagentCount
-            SessionRailSummarySection(
-                title: "Subagents", icon: .usersThree, count: summary.subagents.count,
-                detail: running > 0 ? "\(running) running" : nil
-            ) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(SessionSubagentJournalProjection.ordered(summary.subagents)) { agent in
-                        Button {
-                            onOpenSubagents(agent.id)
-                        } label: {
-                            HStack(spacing: 6) {
-                                SessionRailSubagentRow(agent: agent)
-                                DockIcon(.caretRight, size: 10, color: .dockMetadataText)
+extension SessionRailCard {
+    @ViewBuilder func summaryItem(_ section: SessionOverviewSection, expanded: Binding<Bool>) -> some View {
+        switch section {
+        case .attention:
+            if !summary.attention.isEmpty {
+                SessionRailSummarySection(
+                    expanded: expanded,
+                    title: section.title, icon: .warning, count: summary.attention.count, iconColor: .dockWarning
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(summary.attention) { item in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title).dockFont(.body, weight: .semibold)
+                                Text(item.detail).textSelection(.enabled).foregroundStyle(Color.dockSecondaryText)
                             }
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.dockHover)
-                        .accessibilityHint("Opens this subagent’s work journal")
-                    }
-                }
-            } footer: {
-                Button("Open work journal") { onOpenSubagents(nil) }.buttonStyle(.dockLink)
-            }
-        }
-        if !summary.checkpoints.isEmpty {
-            SessionRailSummarySection(
-                title: "Checkpoints", icon: .clockCounterClockwise, count: summary.checkpoints.count,
-                subtitle: summary.checkpoints.first.flatMap(SessionRailCheckpointRow.relativeTime).map {
-                    "Latest \($0)"
-                }
-            ) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(summary.checkpoints) { checkpoint in
-                        SessionRailCheckpointRow(
-                            checkpoint: checkpoint,
-                            canRestore: !summary.isWorking && !summary.isRestoringCheckpoint,
-                            onRestore: { onRestoreCheckpoint(checkpoint) })
+                        Button("Respond in chat", action: onRespondInChat).buttonStyle(.dockLink)
                     }
                 }
             }
-        }
-        if !summary.outputs.isEmpty || summary.outputsError != nil {
-            SessionRailSummarySection(title: "Outputs", icon: .files, count: summary.outputs.count) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if summary.outputsError != nil {
-                        Text("Outputs unavailable. Refresh to retry.").foregroundStyle(Color.dockWarning)
-                    }
-                    ForEach(summary.outputs) { record in
-                        Button {
-                            onOpenOutput(record)
-                        } label: {
-                            SessionRailOutputRow(record: record)
+        case .tasks:
+            if let plan = summary.plan {
+                SessionRailSummarySection(
+                    expanded: expanded,
+                    title: section.title, icon: .listChecks, detail: "\(plan.done)/\(plan.items.count)",
+                    subtitle: plan.inProgress.map { "In progress: \($0.content)" }
+                ) {
+                    TodoPlanTaskList(plan: plan, isWorking: summary.isWorking)
+                }
+            }
+        case .plans:
+            if let lead = summary.plans.first {
+                SessionRailSummarySection(
+                    expanded: expanded,
+                    title: summary.plans.count == 1 ? "Plan" : "Plans", icon: .treeStructure,
+                    detail: lead.total.map { "\(lead.done ?? 0)/\($0)" },
+                    warning: summary.plans.contains(where: \.isMissing) ? "Plan file unavailable" : nil,
+                    subtitle: lead.total == nil ? "No progress yet" : lead.nextUp.map { "Next up: \($0)" }
+                ) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(summary.plans) { plan in
+                            SessionRailPlanRow(
+                                plan: plan, onOpen: { onOpenPlan(plan) }, onTrack: { onTrackPlan(plan) },
+                                onUnlink: { onUnlinkPlan(plan) })
                         }
-                        .buttonStyle(.dockHover)
-                        .help("Preview in a new tab")
-                    }
-                }
-            } footer: {
-                Button("View all outputs", action: onViewAllOutputs).buttonStyle(.dockLink)
-            }
-        }
-        if !summary.contextFiles.isEmpty {
-            let loaded = summary.contextFiles.count(where: \.loaded)
-            SessionRailSummarySection(
-                title: "Context files", icon: .fileText, detail: "\(loaded)/\(summary.contextFiles.count)",
-                subtitle: summary.contextFiles.contains(where: \.needsAttention) ? "Some files need review" : nil
-            ) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(summary.contextFiles) { file in
-                        SessionRailContextFileRow(file: file)
-                    }
-                    Text("Instruction files Hermes considered for this session’s system prompt.")
-                        .dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
-                }
-            }
-        }
-        if !summary.pins.isEmpty {
-            SessionRailSummarySection(title: "Pinned items", icon: .pushPin, count: summary.pins.count) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if summary.pinsError != nil {
-                        Text("Pinned items may be out of date. Refresh to retry.").foregroundStyle(Color.dockWarning)
-                    }
-                    ForEach(summary.pins) { pin in
-                        SessionRailPinnedItem(pin: pin, onView: onViewPin)
                     }
                 }
             }
-        }
-        if let workspace = summary.workspace {
-            SessionRailSummarySection(title: "Workspace", icon: .folder, iconColor: DockAccentColor.amber.color) {
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(URL(fileURLWithPath: workspace.path).lastPathComponent)
-                            .dockFont(.body, weight: .semibold)
-                        Text((workspace.path as NSString).abbreviatingWithTildeInPath)
-                            .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+        case .processes:
+            if !summary.processes.isEmpty {
+                let running = summary.runningProcessCount
+                SessionRailSummarySection(
+                    expanded: expanded,
+                    title: section.title, icon: .terminal,
+                    detail: running > 0 ? "\(running) running" : "Finished",
+                    subtitle: summary.processes.last { $0.state == "running" }?.latestOutput
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(summary.processes) { process in
+                            SessionRailProcessRow(process: process)
+                        }
                     }
-                    .textSelection(.enabled)
-                    if let branch = workspace.branch {
+                }
+            }
+        case .subagents:
+            if !summary.subagents.isEmpty {
+                let running = summary.runningSubagentCount
+                SessionRailSummarySection(
+                    expanded: expanded,
+                    title: section.title, icon: .usersThree, count: summary.subagents.count,
+                    detail: running > 0 ? "\(running) running" : nil
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(SessionSubagentJournalProjection.ordered(summary.subagents)) { agent in
+                            Button {
+                                onOpenSubagents(agent.id)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    SessionRailSubagentRow(agent: agent)
+                                    DockIcon(.caretRight, size: 10, color: .dockMetadataText)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.dockHover)
+                            .accessibilityHint("Opens this subagent’s work journal")
+                        }
+                    }
+                } footer: {
+                    Button("Open work journal") { onOpenSubagents(nil) }.buttonStyle(.dockLink)
+                }
+            }
+        case .checkpoints:
+            if !summary.checkpoints.isEmpty {
+                SessionRailSummarySection(
+                    expanded: expanded,
+                    title: section.title, icon: .clockCounterClockwise, count: summary.checkpoints.count,
+                    subtitle: summary.checkpoints.first.flatMap(SessionRailCheckpointRow.relativeTime).map {
+                        "Latest \($0)"
+                    }
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(summary.checkpoints) { checkpoint in
+                            SessionRailCheckpointRow(
+                                checkpoint: checkpoint,
+                                canRestore: !summary.isWorking && !summary.isRestoringCheckpoint,
+                                onRestore: { onRestoreCheckpoint(checkpoint) })
+                        }
+                    }
+                }
+            }
+        case .outputs:
+            if !summary.outputs.isEmpty || summary.outputsError != nil {
+                SessionRailSummarySection(
+                    expanded: expanded,
+                    title: section.title, icon: .files, count: summary.outputs.count,
+                    warning: summary.outputsError == nil
+                        ? nil : (summary.outputs.isEmpty ? "Unavailable" : "May be out of date")
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if summary.outputsError != nil {
+                            Text("Outputs unavailable. Refresh to retry.").foregroundStyle(Color.dockWarning)
+                        }
+                        ForEach(summary.outputs) { record in
+                            Button {
+                                onOpenOutput(record)
+                            } label: {
+                                SessionRailOutputRow(record: record)
+                            }
+                            .buttonStyle(.dockHover)
+                            .help("Preview in a new tab")
+                        }
+                    }
+                } footer: {
+                    Button("View all outputs", action: onViewAllOutputs).buttonStyle(.dockLink)
+                }
+            }
+        case .context:
+            if !summary.contextFiles.isEmpty {
+                let loaded = summary.contextFiles.count(where: \.loaded)
+                SessionRailSummarySection(
+                    expanded: expanded,
+                    title: section.title, icon: .fileText, detail: "\(loaded)/\(summary.contextFiles.count)",
+                    subtitle: summary.contextFiles.contains(where: \.needsAttention) ? "Some files need review" : nil
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(summary.contextFiles) { file in
+                            SessionRailContextFileRow(file: file)
+                        }
+                        Text("Instruction files Hermes considered for this session’s system prompt.")
+                            .dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                    }
+                }
+            }
+        case .pins:
+            if !summary.pins.isEmpty {
+                SessionRailSummarySection(
+                    expanded: expanded,
+                    title: section.title, icon: .pushPin, count: summary.pins.count,
+                    warning: summary.pinsError == nil ? nil : "May be out of date"
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if summary.pinsError != nil {
+                            Text("Pinned items may be out of date. Refresh to retry.").foregroundStyle(
+                                Color.dockWarning)
+                        }
+                        ForEach(summary.pins) { pin in
+                            SessionRailPinnedItem(pin: pin, onView: onViewPin)
+                        }
+                    }
+                }
+            }
+        case .workspace:
+            if let workspace = summary.workspace {
+                SessionRailSummarySection(
+                    expanded: expanded, title: section.title, icon: .folder, iconColor: DockAccentColor.amber.color
+                ) {
+                    VStack(alignment: .leading, spacing: 12) {
                         HStack(alignment: .top, spacing: 8) {
-                            DockIcon(.gitBranch, size: 14, color: DockAccentColor.violet.color)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Branch").dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
-                                Text(branch).dockFont(.body, design: .monospaced).textSelection(.enabled)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(URL(fileURLWithPath: workspace.path).lastPathComponent)
+                                    .dockFont(.body, weight: .semibold)
+                                Text((workspace.path as NSString).abbreviatingWithTildeInPath)
+                                    .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                            }
+                            .textSelection(.enabled)
+                            Spacer(minLength: 0)
+                            DockCopyButton(
+                                workspace.path, accessibilityLabel: "Copy workspace path", presentation: .icon
+                            )
+                            .buttonStyle(.dockHover)
+                        }
+                        if let branch = workspace.branch, !branch.isEmpty {
+                            HStack(alignment: .top, spacing: 8) {
+                                DockIcon(.gitBranch, size: 14, color: DockAccentColor.violet.color)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Branch").dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                                    Text(branch).dockFont(.body, design: .monospaced).textSelection(.enabled)
+                                }
+                                Spacer(minLength: 0)
+                                DockCopyButton(branch, accessibilityLabel: "Copy branch name", presentation: .icon)
+                                    .buttonStyle(.dockHover)
                             }
                         }
-                    }
-                    if let commit = workspace.latestCommit {
-                        HStack(alignment: .top, spacing: 8) {
-                            DockIcon(.gitCommit, size: 14, color: .dockMetadataText).accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Latest commit").dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
-                                DockCommitSummary(value: commit).foregroundStyle(Color.dockSecondaryText)
-                                    .textSelection(.enabled)
+                        if let commit = workspace.latestCommit {
+                            HStack(alignment: .top, spacing: 8) {
+                                DockIcon(.gitCommit, size: 14, color: .dockMetadataText).accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Latest commit").dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                                    DockCommitSummary(value: commit).foregroundStyle(Color.dockSecondaryText)
+                                        .textSelection(.enabled)
+                                }
                             }
                         }
                     }
                 }
             }
+        case .changes: changeSection(expanded)
+        case .pullRequests: pullRequestSection(expanded)
         }
     }
 }
@@ -196,35 +231,41 @@ struct SessionRailSummarySection<Content: View, Footer: View>: View {
     var detail: String? = nil
     var fileName: String? = nil
     var iconColor: Color = .dockSecondaryText
+    var warning: String?
     var subtitle: String? = nil
     @ViewBuilder let content: () -> Content
     @ViewBuilder var footer: () -> Footer
-    @State private var expanded = false
+    @Binding var expanded: Bool
 
     init(
-        title: String, icon: Ph, count: Int? = nil, detail: String? = nil, fileName: String? = nil,
-        iconColor: Color = .dockSecondaryText, subtitle: String? = nil,
+        expanded: Binding<Bool>, title: String, icon: Ph, count: Int? = nil, detail: String? = nil,
+        fileName: String? = nil,
+        iconColor: Color = .dockSecondaryText, warning: String? = nil, subtitle: String? = nil,
         @ViewBuilder content: @escaping () -> Content, @ViewBuilder footer: @escaping () -> Footer
     ) {
+        self._expanded = expanded
         self.title = title
         self.icon = icon
         self.count = count
         self.detail = detail
         self.fileName = fileName
         self.iconColor = iconColor
+        self.warning = warning
         self.subtitle = subtitle
         self.content = content
         self.footer = footer
     }
 
     init(
-        title: String, icon: Ph, count: Int? = nil, detail: String? = nil, fileName: String? = nil,
-        iconColor: Color = .dockSecondaryText, subtitle: String? = nil,
+        expanded: Binding<Bool>, title: String, icon: Ph, count: Int? = nil, detail: String? = nil,
+        fileName: String? = nil,
+        iconColor: Color = .dockSecondaryText, warning: String? = nil, subtitle: String? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) where Footer == EmptyView {
         self.init(
-            title: title, icon: icon, count: count, detail: detail, fileName: fileName, iconColor: iconColor,
-            subtitle: subtitle,
+            expanded: expanded, title: title, icon: icon, count: count, detail: detail, fileName: fileName,
+            iconColor: iconColor,
+            warning: warning, subtitle: subtitle,
             content: content, footer: { EmptyView() })
     }
 
@@ -249,7 +290,9 @@ struct SessionRailSummarySection<Content: View, Footer: View>: View {
                 .frame(width: 14, height: 14).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).lineLimit(2).truncationMode(.middle)
-                    if let subtitle {
+                    if let warning {
+                        Text(warning).dockFont(.metadata).foregroundStyle(Color.dockWarning)
+                    } else if let subtitle {
                         Text(subtitle).dockFont(.metadata).foregroundStyle(Color.dockAccent)
                             .lineLimit(2)
                     }
@@ -498,7 +541,7 @@ private struct SessionRailOutputRow: View {
 /// The session inspector tab for one rail output; the rail itself only lists them.
 struct SessionOutputPreview: View {
     let record: ArtifactRecord
-    @ObservedObject var model: DockModel
+    let model: DockModel
     @State private var preview: ArtifactTextPreview.Content?
 
     var body: some View {

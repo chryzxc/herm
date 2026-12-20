@@ -528,19 +528,34 @@ struct SessionRailCard: View {
     var onOpenPlan: (SessionPlan) -> Void = { _ in }
     var onTrackPlan: (SessionPlan) -> Void = { _ in }
     var onUnlinkPlan: (SessionPlan) -> Void = { _ in }
-    @State private var expandedChanges = false
+    @AppStorage("sessionOverview.sectionOrder.v1") private var savedOrder = ""
+    @State private var expanded: Set<SessionOverviewSection> = []
+    @State private var draft: [SessionOverviewSection]?
+    @State private var initialOrder: [SessionOverviewSection] = []
 
     var body: some View {
+        let order = SessionOverviewSection.order(saved: savedOrder, summary: summary)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Text(repositoryName ?? "Session overview")
                     .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
-                if isRefreshing {
+                if let draft {
+                    Button("Done") {
+                        if draft != initialOrder { savedOrder = draft.map(\.rawValue).joined(separator: ",") }
+                        self.draft = nil
+                    }.buttonStyle(.dockSecondary)
+                } else if isRefreshing {
                     DockLoadingIndicator().controlSize(.mini).frame(width: 24, height: 24)
                 } else {
                     DockMenu {
+                        Button("Collapse all", icon: .arrowsInLineVertical) { expanded.removeAll() }
+                            .disabled(expanded.isEmpty)
+                        Button("Reorder sections", icon: .arrowsDownUp) {
+                            initialOrder = order
+                            draft = order
+                        }
                         Button("Refresh session rail", icon: .arrowsClockwise, action: onRefresh)
                     } label: {
                         DockIcon(.dotsThree, size: 14, color: .dockSecondaryText)
@@ -549,57 +564,78 @@ struct SessionRailCard: View {
                     .help("Session rail actions").accessibilityLabel("Session rail actions")
                 }
             }
-            SessionRailSummarySections(
-                summary: summary, onViewAllOutputs: onViewAllOutputs, onOpenOutput: onOpenOutput,
-                onRespondInChat: onRespondInChat, onViewPin: onViewPin, onOpenSubagents: onOpenSubagents,
-                onRestoreCheckpoint: onRestoreCheckpoint, onOpenPlan: onOpenPlan, onTrackPlan: onTrackPlan,
-                onUnlinkPlan: onUnlinkPlan)
-            if let changes {
-                DisclosureGroup(isExpanded: $expandedChanges) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let repositoryPath {
-                            SessionRailExpandedContent {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ForEach(changes.files) { file in
-                                        SessionRailFileQuickView(path: repositoryPath, file: file)
-                                    }
-                                }
-                            }
-                        }
-                        Button("View all changes", action: onViewAllChanges)
-                            .buttonStyle(.dockLink).dockPadding(.top, 4)
-                    }
-                    .dockPadding(.top, 8)
-                } label: {
-                    changesRow(changes)
+            item(.attention)
+            if let editing = Binding($draft) {
+                SessionRailOrderEditor(order: editing) {
+                    savedOrder = ""
+                    draft = nil
                 }
-                .disclosureGroupStyle(DockDisclosureGroupStyle(alignment: .top, animatesExpansion: false))
-                .accessibilityIdentifier("session-rail.changes")
-            } else if changesUnavailable {
-                Text("Changes unavailable. Refresh to retry.")
-                    .dockFont(.body).foregroundStyle(Color.dockWarning)
-            }
-            if !references.isEmpty {
-                SessionRailSummarySection(title: "Pull requests", icon: .gitPullRequest, count: references.count) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        ForEach(references) { reference in
-                            SessionRailPullRequestItem(
-                                reference: reference, record: records[reference.id], failure: failures[reference.id],
-                                onViewPullRequest: onViewPullRequest)
-                        }
-                    }
+            } else {
+                ForEach(order.dropFirst(), id: \.self) { section in
+                    item(section)
                 }
-            } else if changes == nil && !changesUnavailable && summary.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(isRefreshing ? "Loading session overview…" : "Nothing here yet")
-                        .dockFont(.body, weight: .semibold)
-                    Text("Session details will appear here.")
-                        .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                if references.isEmpty && changes == nil && !changesUnavailable && summary.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(isRefreshing ? "Loading session overview…" : "Nothing here yet")
+                            .dockFont(.body, weight: .semibold)
+                        Text("Session details will appear here.")
+                            .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                    }
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .dockCard(padding: 16)
+    }
+
+    @ViewBuilder private func item(_ section: SessionOverviewSection) -> some View {
+        let isExpanded = Binding(
+            get: { expanded.contains(section) },
+            set: { if $0 { expanded.insert(section) } else { expanded.remove(section) } })
+        summaryItem(section, expanded: isExpanded)
+    }
+
+    @ViewBuilder func changeSection(_ isExpanded: Binding<Bool>) -> some View {
+        if let changes {
+            DisclosureGroup(isExpanded: isExpanded) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let repositoryPath {
+                        SessionRailChangedFiles(
+                            path: repositoryPath, files: changes.files, fileCount: changes.fileCount
+                        )
+                        .id(repositoryPath)
+                    }
+                    Button("View all changes", action: onViewAllChanges)
+                        .buttonStyle(.dockLink).dockPadding(.top, 4)
+                }
+                .dockPadding(.top, 8)
+            } label: {
+                changesRow(changes)
+            }
+            .disclosureGroupStyle(DockDisclosureGroupStyle(alignment: .top, animatesExpansion: false))
+            .accessibilityIdentifier("session-rail.changes")
+        } else if changesUnavailable {
+            Text("Changes unavailable. Refresh to retry.")
+                .dockFont(.body).foregroundStyle(Color.dockWarning)
+        }
+    }
+
+    @ViewBuilder func pullRequestSection(_ isExpanded: Binding<Bool>) -> some View {
+        if !references.isEmpty {
+            SessionRailSummarySection(
+                expanded: isExpanded,
+                title: "Pull requests", icon: .gitPullRequest, count: references.count,
+                warning: failures.isEmpty ? nil : "Some details unavailable"
+            ) {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(references) { reference in
+                        SessionRailPullRequestItem(
+                            reference: reference, record: records[reference.id], failure: failures[reference.id],
+                            onViewPullRequest: onViewPullRequest)
+                    }
+                }
+            }
+        }
     }
 
     private func changesRow(_ changes: SessionRailChangeSummary) -> some View {
@@ -659,6 +695,41 @@ struct SessionRailExpandedContent<Content: View>: View {
     }
 }
 
+struct SessionRailChangedFiles: View {
+    let path: String
+    let files: [RepositoryFileChange]
+    let fileCount: Int
+    @State private var query = ""
+
+    static func matches(_ files: [RepositoryFileChange], query: String) -> [RepositoryFileChange] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return files }
+        return files.filter {
+            $0.path.localizedStandardContains(term) || $0.renameSource?.localizedStandardContains(term) == true
+        }
+    }
+
+    var body: some View {
+        let matches = Self.matches(files, query: query)
+        if files.count >= 8 || !query.isEmpty {
+            DockSearchField(
+                placeholder: "Filter changed files", text: $query, accessibilityID: "session-rail.filter",
+                resultLabel: query.isEmpty ? nil : "\(Set(matches.map(\.path)).count) of \(fileCount)")
+        }
+        if matches.isEmpty {
+            Text("No matching files").dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+        } else {
+            SessionRailExpandedContent {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(matches) { file in
+                        SessionRailFileQuickView(path: path, file: file)
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct SessionRailFileQuickView: View {
     let path: String
     let file: RepositoryFileChange
@@ -690,6 +761,9 @@ private struct SessionRailFileQuickView: View {
                     }
                 }
                 Spacer(minLength: 4)
+                if file.isStaged {
+                    Text("Staged").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).fixedSize()
+                }
                 Text(statusLetter).dockFont(.metadata, weight: .semibold).foregroundStyle(statusColor)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

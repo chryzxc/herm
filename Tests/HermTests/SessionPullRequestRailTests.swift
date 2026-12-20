@@ -33,6 +33,18 @@ private actor RailPRTransport: GitHubIssueTransport {
 
 @Suite @MainActor
 struct SessionPullRequestRailTests {
+    @Test func changedFileFilterPreservesStagesAndMatchesPreviousPaths() {
+        let files = [
+            RepositoryFileChange(path: "App/Main.swift", status: .renamed, isStaged: true, renameSource: "Old.swift"),
+            RepositoryFileChange(path: "App/Main.swift", status: .modified, isStaged: false, renameSource: nil),
+            RepositoryFileChange(path: "Tests/Test.swift", status: .added, isStaged: true, renameSource: nil),
+        ]
+        #expect(SessionRailChangedFiles.matches(files, query: "  ") == files)
+        #expect(SessionRailChangedFiles.matches(files, query: " app/MAIN ") == Array(files.prefix(2)))
+        #expect(SessionRailChangedFiles.matches(files, query: "old") == [files[0]])
+        #expect(SessionRailChangedFiles.matches(files, query: "absent").isEmpty)
+    }
+
     @Test func hidesRailAndToggleWhenTheConversationColumnIsTooNarrow() {
         for width in [CGFloat(0), 448, 515, 799] {
             #expect(ConversationWorkspaceMetrics.sessionRailWidth(availableWidth: width) == 0)

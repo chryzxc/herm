@@ -19,6 +19,7 @@ struct SessionRailCardVisualTests {
                 .init(content: "Task \($0)", status: $0 == 0 ? "completed" : $0 == 1 ? "in_progress" : "pending")
             })
         summary.isWorking = true
+        summary.outputsError = "Refresh failed"
         summary.outputs = [
             .init(value: "/tmp/rail-preview.md", sessionID: "session", sessionTitle: "Session", timestamp: .now)
         ]
@@ -35,7 +36,9 @@ struct SessionRailCardVisualTests {
         ]
         var navigations: [String] = []
         let root = ScrollView {
-            SessionRailSummarySections(
+            SessionRailCard(
+                repositoryName: nil, changes: nil, lines: nil, references: [], records: [:], failures: [:],
+                isRefreshing: false, onRefresh: {}, onViewAllChanges: {}, onViewPullRequest: { _ in false },
                 summary: summary, onViewAllOutputs: { navigations.append("outputs") },
                 onOpenOutput: { _ in navigations.append("output") },
                 onRespondInChat: { navigations.append("reply") },
@@ -73,6 +76,7 @@ struct SessionRailCardVisualTests {
         try await settle()
         #expect(elements(host).contains { ($0.accessibilityLabel?() ?? "").contains("In progress: Task 1") })
         #expect(!elements(host).contains { ($0.accessibilityLabel?() ?? "").contains("sh lane.sh 1") })
+        #expect(elements(host).contains { ($0.accessibilityLabel?() ?? "").contains("May be out of date") })
         try await press("Subagents")
         let agentText = elements(host).compactMap { $0.accessibilityLabel?() }.joined(separator: " | ")
         #expect(!agentText.contains("sh lane.sh 1") && !agentText.contains("Reviewing code"))
@@ -86,7 +90,13 @@ struct SessionRailCardVisualTests {
             try await press(section)
             #expect(navigations.isEmpty)
         }
-        let taskLabels = elements(host).compactMap { $0.accessibilityLabel?() }
+        let workspaceLabels = elements(host).compactMap { $0.accessibilityLabel?() }
+        #expect(workspaceLabels.contains("Copy workspace path"))
+        #expect(workspaceLabels.contains("Copy branch name"))
+        // AppKit can expose combined static text as the accessibility value.
+        let taskLabels = elements(host).filter { $0.accessibilityRole?() == .staticText }.map { element in
+            element.accessibilityLabel?() ?? String(describing: element.accessibilityValue?() ?? "")
+        }
         let activeIndex = try #require(taskLabels.firstIndex(of: "Task 1, in progress"))
         let pendingIndex = try #require(taskLabels.firstIndex(of: "Task 2, pending"))
         let completedIndex = try #require(taskLabels.firstIndex(of: "Task 0, completed"))
@@ -126,11 +136,14 @@ struct SessionRailCardVisualTests {
         let tabs = SessionMessageTabs.shared
         let workspace = "rail-file-test-\(UUID().uuidString)"
         defer { for tab in tabs.workspace(workspace).tabs { tabs.close(tab.id, in: workspace) } }
+        let staged = (1...6).map {
+            RepositoryFileChange(path: "Source/Item\($0).swift", status: .added, isStaged: true, renameSource: nil)
+        }
         var changesOpened = 0
         var pullRequestsOpened = 0
         let root = SessionRailCard(
             repositoryName: "repo", repositoryPath: "/tmp/rail-ui-test",
-            changes: .init(repositoryName: "repo", fileCount: 2, untrackedCount: 1, files: [file, other]),
+            changes: .init(repositoryName: "repo", fileCount: 8, untrackedCount: 1, files: [file, other] + staged),
             lines: .init(additions: 1, deletions: 1), references: references, records: [:], failures: [:],
             isRefreshing: false, onRefresh: {}, onViewAllChanges: { changesOpened += 1 },
             onViewPullRequest: { reference in
@@ -191,6 +204,7 @@ struct SessionRailCardVisualTests {
         try press("Changes")
         try await settle()
         #expect(changesOpened == 0 && pullRequestsOpened == 0)
+        #expect(elements(host).contains { $0.accessibilityRole?() == .textField })
         try press("file.swift")
         try await settle()
         #expect(
