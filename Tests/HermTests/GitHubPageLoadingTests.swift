@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 
@@ -458,6 +459,45 @@ struct GitHubPageLoadingTests {
                 == nil)
         center.selectedID = nil
         #expect(center.commitCheckEvidence(for: record.repository) == nil)
+    }
+
+    @MainActor @Test func visibleSummaryPublishesTheUpdatedListOnce() async throws {
+        let transport = try pullRequestTransport()
+        let center = PullRequestCenterModel(api: PullRequestCenterAPI(transport: transport))
+        await center.refresh(projects: [])
+        let record = try #require(center.records.first { $0.number == 19 })
+        center.selectedID = record.id
+        var updates = 0
+        let observation = center.recordUpdates.dropFirst().sink { _ in updates += 1 }
+        defer { observation.cancel() }
+        await center.loadSummary(for: record)
+        #expect(center.selected?.headBranch == "feature")
+        #expect(updates == 1)
+    }
+
+    @MainActor @Test func batchedPullRequestChangesPublishOneUnreadSet() async throws {
+        let transport = try pullRequestTransport()
+        let center = PullRequestCenterModel(api: PullRequestCenterAPI(transport: transport))
+        await center.refresh(projects: [])
+        try #require(center.records.count == 2)
+        center.selectedID = nil
+        var changes: [Set<String>] = []
+        let observation = center.$changedIDs.dropFirst().sink { changes.append($0) }
+        defer { observation.cancel() }
+        let ids = Set(center.records.map(\.id))
+        center.details.records = Dictionary(
+            uniqueKeysWithValues: center.records.map { record in
+                var fresh = record
+                fresh.updatedAt = .distantFuture
+                fresh.refreshedAt = .distantFuture
+                return (fresh.id, fresh)
+            })
+        #expect(changes == [ids])
+        let first = try #require(center.records.first)
+        center.selectedID = first.id
+        center.selectedID = first.id
+        #expect(center.selected?.id == first.id)
+        #expect(changes == [ids, ids.subtracting([first.id])])
     }
 
     @MainActor @Test func visibleRowAndSelectionShareMetadataAndRefreshInvalidatesIt() async throws {

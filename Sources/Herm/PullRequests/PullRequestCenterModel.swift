@@ -19,16 +19,20 @@ final class PullRequestCenterModel: ObservableObject {
     @Published private var storedRecords: [PullRequestRecord] = [] {
         didSet {
             visibleCache = nil
+            let previousIndex = recordIndex
             recordIndex = Dictionary(
-                records.enumerated().map { ($0.element.id, $0.offset) },
+                storedRecords.enumerated().lazy.map { ($0.element.id, $0.offset) },
                 uniquingKeysWith: { first, _ in first })
             guard hasLoaded else { return }
-            let previous = Dictionary(oldValue.map { ($0.id, $0.updatedAt) }, uniquingKeysWith: { a, _ in a })
-            for row in records where row.id != selectedID {
-                if let old = previous[row.id] ?? nil, let updated = row.updatedAt, updated > old {
-                    changedIDs.insert(row.id)
+            var changed = changedIDs
+            for row in storedRecords where row.id != selectedID {
+                if let index = previousIndex[row.id], let old = oldValue[index].updatedAt,
+                    let updated = row.updatedAt, updated > old
+                {
+                    changed.insert(row.id)
                 }
             }
+            if changed.count != changedIDs.count { changedIDs = changed }
         }
     }
     @Published private(set) var changedIDs = Set<String>()
@@ -74,7 +78,7 @@ final class PullRequestCenterModel: ObservableObject {
     @Published var selectedID: String? {
         didSet {
             if let selectedID {
-                changedIDs.remove(selectedID)
+                if changedIDs.contains(selectedID) { changedIDs.remove(selectedID) }
                 if filesByID[selectedID] != nil { details.retainPayload(for: selectedID) }
             }
         }
@@ -147,7 +151,8 @@ final class PullRequestCenterModel: ObservableObject {
     var isLoadingDetail: Bool { !loadingDetailIDs.isEmpty }
     func isLoadingDetail(for id: String) -> Bool { loadingDetailIDs.contains(id) }
     var selected: PullRequestRecord? {
-        guard let row = records.first(where: { $0.id == selectedID }) else { return nil }
+        guard let selectedID, let index = recordIndex[selectedID] else { return nil }
+        let row = storedRecords[index]
         if var cached = details.records[row.id],
             cached.mergedAt != nil
                 || ((cached.updatedAt ?? .distantPast) >= (row.updatedAt ?? .distantPast)
@@ -472,7 +477,8 @@ final class PullRequestCenterModel: ObservableObject {
             return current
         }
         if let updated { details.updateSummary(updated, readAt: api.now()) }
-        if let updated, let index = records.firstIndex(where: { $0.id == record.id }) {
+        // The shared detail store usually projects this row synchronously.
+        if let updated, let index = recordIndex[record.id], storedRecords[index] != updated {
             records[index] = updated
         }
         return updated
@@ -565,7 +571,7 @@ final class PullRequestCenterModel: ObservableObject {
         if commentDrafts[record.id]?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
             commentDrafts[record.id] = nil
         }
-        if let index = records.firstIndex(where: { $0.id == record.id }) { records[index].comments += 1 }
+        if let index = recordIndex[record.id] { records[index].comments += 1 }
         return true
     }
 
@@ -575,14 +581,14 @@ final class PullRequestCenterModel: ObservableObject {
         else { return }
         statusVersions[record.id] = UUID()
         summaryTasks.removeValue(forKey: record.id)?.cancel()
-        var updated = details.records[record.id] ?? records.first(where: { $0.id == record.id }) ?? record
+        var updated = details.records[record.id] ?? recordIndex[record.id].map { storedRecords[$0] } ?? record
         updated.mergedAt = mergedAt
         updated.state = "closed"
         updated.isDraft = false
         updated.updatedAt = snapshot.updatedAt ?? mergedAt
         updated.refreshedAt = .now
         details.records[record.id] = updated
-        if let index = records.firstIndex(where: { $0.id == record.id }) { records[index] = updated }
+        if let index = recordIndex[record.id], storedRecords[index] != updated { records[index] = updated }
     }
 
     func updateStatus(_ status: PullRequestStatus, for record: PullRequestRecord) async -> Bool {
@@ -614,7 +620,7 @@ final class PullRequestCenterModel: ObservableObject {
             commitsByID[record.id] = nil
             eventsByID[record.id] = nil
             repairSelection()
-        } else if let index = records.firstIndex(where: { $0.id == record.id }) {
+        } else if let index = recordIndex[record.id], storedRecords[index] != updated {
             records[index] = updated
         }
         return true
