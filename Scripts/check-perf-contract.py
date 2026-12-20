@@ -132,6 +132,9 @@ def main() -> int:
     files = {path: path.read_text(encoding='utf-8') for path in sorted(SOURCES.rglob('*.swift'))}
     failures = 0
     for path, text in files.items():
+        if path.name.startswith('SessionInspector') and 'SessionSimulatorCapture(' in text:
+            print(f'{path.relative_to(ROOT)}: defer device discovery to the active simulator tab')
+            failures += 1
         for line, message in violations(text):
             print(f'{path.relative_to(ROOT)}:{line}: {message}')
             failures += 1

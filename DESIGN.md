@@ -6937,7 +6937,7 @@ disclosure, and IDE launch is shown for setup rather than alongside normal devic
 selection. The same column distinguishes missing SDK tools, no installed devices, stopped devices (explicit
 Start device), and connection errors. Discovery checks SDK tools rather than IDE
 presence; installed IDEs provide an Open action for setup. Both tabs remain in the
-+ menu, which marks detected missing tooling as Setup required. Launch is headless;
++ menu without probing devices. Only the active simulator tab checks setup and shows missing tools. Launch is headless;
 window mirroring is never a fallback. Action sizing uses the shared compact container.
 
 The simulator action rail is vertically centered beside the display and fits its visible actions. Empty feedback adds no row. The 3D preview uses a rounded solid body with a live front screen, continuous horizontal orbit, constrained vertical tilt, scroll zoom, double-click/Reset view, and Escape to return.

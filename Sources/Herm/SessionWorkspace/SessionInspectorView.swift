@@ -855,19 +855,6 @@ struct SessionInspector: View {
         }
     }
 
-    /// Sits right after the last tab, like a browser's new-tab button.
-    @StateObject private var iosSetupProbe = SessionSimulatorCapture()
-    @StateObject private var androidSetupProbe = SessionSimulatorCapture()
-
-    private func newTabTitle(_ entry: SessionInspectorNewTab, section: Section) -> String {
-        if entry.opensAdditionalInstance { return "New \(entry.title)" }
-        let requiresSetup =
-            section == .iosSimulator
-            ? iosSetupProbe.setupRequired
-            : section == .androidEmulator && androidSetupProbe.setupRequired
-        return sectionTitle(section) + (requiresSetup ? " — Setup required" : "")
-    }
-
     private func toolPicker(_ entries: [SessionInspectorNewTab]) -> some View {
         let prefs = (try? JSONDecoder().decode(ToolOrder.self, from: toolData)) ?? ToolOrder()
         let ids = entries.map(\.toolKey)
@@ -941,7 +928,8 @@ struct SessionInspector: View {
         case .plugin(let id, let name, let codicon):
             newTabRow(name, icon: entry.icon, codicon: codicon) { openPlugin(id) }
         case .section(let section):
-            newTabRow(newTabTitle(entry, section: section), icon: entry.icon) {
+            let title = entry.opensAdditionalInstance ? "New \(entry.title)" : sectionTitle(section)
+            newTabRow(title, icon: entry.icon) {
                 if entry.opensAdditionalInstance { openNew(section) } else { reopen(section) }
             }
         }
@@ -972,17 +960,6 @@ struct SessionInspector: View {
                 .onDisappear {
                     managingTools = false
                     toolQuery = ""
-                }
-                .task {
-                    guard !usesGatewayTools else { return }
-                    iosSetupProbe.selectDevice("")
-                    androidSetupProbe.selectDevice("")
-                    iosSetupProbe.refresh(.ios)
-                    androidSetupProbe.refresh(.android)
-                }
-                .onDisappear {
-                    iosSetupProbe.stop()
-                    androidSetupProbe.stop()
                 }
         }
     }
