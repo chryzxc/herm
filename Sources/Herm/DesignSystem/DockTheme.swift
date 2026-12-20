@@ -538,7 +538,7 @@ struct DockThemePalette {
         case .capiz:
             return (
                 "#FAF7EC", "#FFFCF3", "#F0EADB", "#E9E5D3", "#202E2A", "#414F48", "#4E6056",
-                "#165F55", "#D8E8DD", "#A59B82", "#44714B", "#86581F", "#A83430"
+                "#165F55", "#C7E2D9", "#A59B82", "#44714B", "#86581F", "#A83430"
             )
         case .hiFi:
             return (
@@ -563,7 +563,7 @@ struct DockThemePalette {
                     "#30363D", "#3FB950", "#D29922", "#F85149"
                 )
                 : (
-                    "#FFFFFF", "#F6F8FA", "#F6F8FA", "#EAEEF2", "#1F2328", "#424A53", "#656D76", "#0053FD", "#E3EDFF",
+                    "#FFFFFF", "#F6F8FA", "#F6F8FA", "#EAEEF2", "#1F2328", "#424A53", "#656D76", "#0053FD", "#DCE8FF",
                     "#D0D7DE", "#1A7F37", "#9A6700", "#CF222E"
                 )
         case .ares:
@@ -598,12 +598,12 @@ struct DockThemePalette {
                 )
         case .warmLight:
             return (
-                "#F5F0E8", "#FFFAF2", "#EEE6D8", "#E9DDCA", "#2C1810", "#664F3D", "#745D45", "#8B4513", "#E8DAD0",
+                "#F5F0E8", "#FFFAF2", "#EEE6D8", "#E9DDCA", "#2C1810", "#664F3D", "#745D45", "#8B4513", "#E4CEB7",
                 "#D2BE9D", "#2E7D32", "#E65100", "#C62828"
             )
         case .cartoon:
             return (
-                "#FFF6E2", "#FFFDF7", "#FFF0CF", "#FFE4A8", "#1E1A16", "#4A4038", "#786859", "#F0481F", "#FFD3C2",
+                "#FFF6E2", "#FFFDF7", "#FFF0CF", "#FFE4A8", "#1E1A16", "#4A4038", "#786859", "#F0481F", "#FFCCAE",
                 "#1E1A16", "#168F55", "#B86E00", "#E5383B"
             )
         case .retro:
@@ -628,12 +628,12 @@ struct DockThemePalette {
             )
         case .origami:
             return (
-                "#F1EDE5", "#FFFCF5", "#EAE3D8", "#E1D7C7", "#29251F", "#554E45", "#6B6156", "#6252B5", "#DED8F5",
+                "#F1EDE5", "#FFFCF5", "#EAE3D8", "#E1D7C7", "#29251F", "#554E45", "#6B6156", "#6252B5", "#D6CDF1",
                 "#A89D8E", "#2F7D62", "#A95F1E", "#B63E42"
             )
         case .clay:
             return (
-                "#F3EBE5", "#FFF8F2", "#EEE0D6", "#E8D7CB", "#382B29", "#5E4945", "#715C56", "#B94F40", "#FFD9D0",
+                "#F3EBE5", "#FFF8F2", "#EEE0D6", "#E8D7CB", "#382B29", "#5E4945", "#715C56", "#B94F40", "#F6C4B6",
                 "#D6C0B2", "#2F8A66", "#A86A10", "#D9443D"
             )
         case .pixel:
@@ -643,7 +643,7 @@ struct DockThemePalette {
             )
         case .notebook:
             return (
-                "#F8F3E5", "#FFFCF2", "#F0E8D3", "#E8DDC1", "#2B2A33", "#55525E", "#686473", "#2F4FA8", "#FFF0A8",
+                "#F8F3E5", "#FFFCF2", "#F0E8D3", "#E8DDC1", "#2B2A33", "#55525E", "#686473", "#2F4FA8", "#FFDC73",
                 "#77747F", "#3F8F5B", "#A86F00", "#C8362E"
             )
         case .hud:
@@ -659,12 +659,12 @@ struct DockThemePalette {
             )
         case .island:
             return (
-                "#171717", "#1F1F1F", "#1C1C1C", "#2A2A2A", "#D8D8DB", "#BEBEC4", "#9C9CA5", "#F5F5F7", "#2C2C2E",
+                "#171717", "#1F1F1F", "#1C1C1C", "#2A2A2A", "#D8D8DB", "#BEBEC4", "#9C9CA5", "#F5F5F7", "#343436",
                 "#2E2E30", "#30D158", "#FF9F0A", "#FF453A"
             )
         case .dusk:
             return (
-                "#17131F", "#241D30", "#1D1828", "#332A42", "#DDD5E6", "#C3B6D2", "#A99ABB", "#9B8CF0", "#2A2740",
+                "#17131F", "#241D30", "#1D1828", "#332A42", "#DDD5E6", "#C3B6D2", "#A99ABB", "#9B8CF0", "#383052",
                 "#2E2E38", "#6EDDB0", "#F5B965", "#FF6B6B"
             )
         // Apple system grays and a graphite accent: neutral, like macOS 26 Liquid Glass.
@@ -685,7 +685,7 @@ struct DockThemePalette {
                     "#535561", "#4CC27A", "#E5A640", "#FF6B6B"
                 )
                 : (
-                    "#FFFFFF", "#F9FAFC", "#F2F4F7", "#EBEEF3", "#1F2025", "#474A54", "#5B606B", "#505050", "#E2E4E8",
+                    "#FFFFFF", "#F9FAFC", "#F2F4F7", "#EBEEF3", "#1F2025", "#474A54", "#5B606B", "#505050", "#E0E2E5",
                     "#BFC6D0", "#2F8F4E", "#B26A00", "#D13B3B"
                 )
         case .eInk:
@@ -747,6 +747,14 @@ struct DockThemePalette {
     var metadataText: Color { resolvedTokens.metadataText }
     var accent: Color { resolvedTokens.accent }
     var selectedFill: Color { resolvedTokens.selectedFill }
+    /// Simple destinations reverse their label to canvas ink. Rich rows keep
+    /// their own inks and use this color only for the contour.
+    var invertedFill: Color {
+        switch theme {
+        case .retro, .pixel, .terminal: accent
+        default: primaryText
+        }
+    }
     var divider: Color { resolvedTokens.divider }
     var success: Color { resolvedTokens.success }
     var warning: Color { resolvedTokens.warning }

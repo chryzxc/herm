@@ -74,51 +74,70 @@ struct DockChipFlow: Layout {
     /// container (a message bubble) hugs its content. An empty flow is zero wide.
     var hugsContent = false
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(width: proposal.width ?? .infinity, subviews)
-        return CGSize(width: hugsContent ? rows.width : proposal.width ?? rows.width, height: rows.height)
+    struct Cache {
+        let ideal: [CGSize]
+        var width: CGFloat?
+        var spacing: CGFloat?
+        var frames: [CGRect] = []
+        var size = CGSize.zero
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (index, origin) in arrange(width: bounds.width, subviews).origins.enumerated() {
+    // SwiftUI replaces the cache when the children change. Reuse one intrinsic
+    // measurement per child across width probes, wrapping and placement.
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache(ideal: subviews.map { $0.sizeThatFits(.unspecified) })
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let width = proposal.width ?? .infinity
+        arrange(width: width, subviews, cache: &cache)
+        return CGSize(width: hugsContent || !width.isFinite ? cache.size.width : width, height: cache.size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        arrange(width: bounds.width, subviews, cache: &cache)
+        for (index, frame) in cache.frames.enumerated() {
             subviews[index].place(
-                at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y),
-                proposal: ProposedViewSize(
-                    width: min(bounds.width, subviews[index].sizeThatFits(.unspecified).width), height: nil))
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                proposal: ProposedViewSize(width: min(bounds.width, cache.ideal[index].width), height: nil))
         }
     }
 
     /// Items in one row share a vertical center, so a 28pt button and shorter
     /// inline links or pills line up instead of hanging from the row's top.
-    private func arrange(width: CGFloat, _ subviews: Subviews) -> (origins: [CGPoint], width: CGFloat, height: CGFloat)
-    {
-        var origins: [CGPoint] = []
-        var heights: [CGFloat] = []
+    private func arrange(width: CGFloat, _ subviews: Subviews, cache: inout Cache) {
+        guard cache.width != width || cache.spacing != spacing else { return }
+        cache.width = width
+        cache.spacing = spacing
+        cache.frames.removeAll(keepingCapacity: true)
         var rowStart = 0
         var x: CGFloat = 0
         var y: CGFloat = 0
         var rowHeight: CGFloat = 0
         var maxX: CGFloat = 0
         func centerRow() {
-            for index in rowStart..<origins.count { origins[index].y += (rowHeight - heights[index]) / 2 }
+            for index in rowStart..<cache.frames.count {
+                let adjustment = (rowHeight - cache.frames[index].height) / 2
+                cache.frames[index].origin.y += adjustment
+            }
         }
-        for subview in subviews {
-            let size = subview.sizeThatFits(
-                ProposedViewSize(width: min(width, subview.sizeThatFits(.unspecified).width), height: nil))
+        for (index, ideal) in cache.ideal.enumerated() {
+            let size =
+                ideal.width <= width
+                ? ideal : subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil))
             if x > 0, x + size.width > width {
                 centerRow()
-                rowStart = origins.count
+                rowStart = cache.frames.count
                 x = 0
                 y += rowHeight + spacing
                 rowHeight = 0
             }
-            origins.append(CGPoint(x: x, y: y))
-            heights.append(size.height)
+            cache.frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
             x += size.width + spacing
             maxX = max(maxX, x - spacing)
             rowHeight = max(rowHeight, size.height)
         }
         centerRow()
-        return (origins, maxX, y + rowHeight)
+        cache.size = CGSize(width: maxX, height: y + rowHeight)
     }
 }

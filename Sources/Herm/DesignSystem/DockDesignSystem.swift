@@ -226,7 +226,8 @@ struct DockSectionLabel: View {
                 .foregroundStyle(Color.dockSectionText)
             if let count {
                 Text("\(count)")
-                    .dockFont(.sectionLabel).monospacedDigit()
+                    .dockFont(.metadata).monospacedDigit()
+                    .fixedSize()
                     .contentTransition(.numericText())
                     .animation(DockMotion.animation(reduceMotion: reduceMotion), value: count)
                     .foregroundStyle(Color.dockMetadataText)
@@ -450,6 +451,7 @@ struct DockIconButton: View {
 /// (links, menus) so every icon in a row looks identical.
 struct DockIconButtonLabel: View {
     @Environment(\.dockWorkspaceScale) private var workspaceScale
+    @Environment(\.isEnabled) private var enabled
     let icon: Ph
     var isProminent = false
     var isBusy = false
@@ -461,17 +463,18 @@ struct DockIconButtonLabel: View {
     @Environment(\.dockActionSize) private var actionSize
 
     var body: some View {
-        let size =
-            self.size ?? (actionSize == .inline ? DockButtonSize.inline.height : DockControlMetrics.compactHeight)
+        let size = self.size ?? actionSize.height
         let style = style ?? DockThemePalette(theme: theme)
         let shape = DockThemeShape.action(theme: style.theme)
+        let hovered = enabled && isHovering
+        let ink =
+            isProminent && hasBackground
+            ? style.onAccent : hovered || isProminent ? style.primaryText : style.secondaryText
         Group {
             if isBusy {
                 DockLoadingIndicator().controlSize(.mini)
             } else {
-                DockIcon(
-                    icon, size: size * 0.5,
-                    color: isProminent ? style.onAccent : isHovering ? style.primaryText : style.secondaryText)
+                DockIcon(icon, size: size * 0.5, color: ink)
             }
         }
         .frame(
@@ -481,10 +484,10 @@ struct DockIconButtonLabel: View {
         .background(
             shape.dockControlFace(
                 !hasBackground
-                    ? Color.clear
+                    ? style.selectedFill.opacity(hovered ? 0.6 : 0)
                     : isProminent
-                        ? style.accent.opacity(isHovering ? 0.9 : 1)
-                        : style.surface4.opacity(isHovering ? 0.9 : 0.6),
+                        ? style.accent.opacity(hovered ? 0.9 : 1)
+                        : style.surface4.opacity(hovered ? 0.9 : 0.6),
                 outlined: hasBackground && !isProminent)
         )
         .contentShape(Rectangle())
@@ -638,10 +641,12 @@ struct DockSectionHeader<Actions: View>: View {
     var tint: Color = .dockAccent
     @ViewBuilder var actions: () -> Actions
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
     @DockChromeTheme private var theme
     @State private var isHovering = false
 
     private func toggle() {
+        guard isEnabled else { return }
         withAnimation(DockMotion.disclosure(reduceMotion: reduceMotion)) {
             isExpanded?.wrappedValue.toggle()
         }
@@ -654,6 +659,11 @@ struct DockSectionHeader<Actions: View>: View {
                 label(isExpanded: isExpanded.wrappedValue)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: toggle)
+                    .focusable(isEnabled)
+                    .onKeyPress(keys: [.space, .return]) { _ in
+                        toggle()
+                        return .handled
+                    }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction(.default, toggle)
@@ -689,15 +699,12 @@ struct DockSectionHeader<Actions: View>: View {
                     isContentHeader || icon != nil
                         ? style.primaryText
                         : (isHovering && isExpanded != nil ? style.secondaryText : style.metadataText))
-            if let count, icon != nil {
+            if let count {
                 Text(count > 99 ? "99+" : "\(count)")
                     .monospacedDigit()
                     .foregroundStyle(style.secondaryText)
-                    .dockPill(tint: tint, compact: true)
-            } else if let count {
-                Text(count > 99 ? "99+" : "\(count)")
-                    .dockFont(.body).monospacedDigit()
-                    .foregroundStyle(style.metadataText)
+                    .dockPill(tint: icon == nil ? nil : tint, compact: true)
+                    .fixedSize()
             }
             if let isExpanded {
                 DockIcon(.caretRight, size: 10, color: style.metadataText)

@@ -6,6 +6,54 @@ import Testing
 
 @MainActor
 struct DockButtonSizingTests {
+    @Test func iconAndSearchControlsKeepTheirGeometryWhenContentChanges() {
+        for scale: CGFloat in [0.96, 1, 1.1, 1.25] {
+            for size in DockButtonSize.allCases {
+                let side = DockWorkspaceScale.points(size.height, scale: scale)
+                for busy in [false, true] {
+                    let icon = DockIconButton(icon: .arrowsClockwise, label: "Refresh", isBusy: busy) {}
+                        .dockButtonSize(size)
+                    #expect(fittingSize(icon, scale: scale) == CGSize(width: side, height: side))
+                }
+            }
+            let heights = ["", "query"].map { query in
+                fittingSize(
+                    DockSearchField(placeholder: "Search", text: .constant(query)).frame(width: 220), scale: scale
+                )
+                .height
+            }
+            #expect(heights.first == heights.last)
+            #expect(heights.first == DockWorkspaceScale.points(32, scale: scale))
+        }
+    }
+
+    @Test func compactPanelHeaderKeepsShortActionsTogether() {
+        func height(_ width: CGFloat) -> CGFloat {
+            let header = DockPageHeader(
+                title: "Sessions", subtitle: "Recent conversations", onRefresh: {},
+                trailing: { DockIconButton(icon: .notePencil, label: "New chat", hasBackground: false) {} })
+            return fittingSize(header.frame(width: width), scale: 1.1).height
+        }
+        #expect(height(260) == height(540))
+        #expect(height(180) > height(260))
+    }
+
+    @Test func mixedChipHeightsReflowAtTheAvailableWidth() {
+        func height(_ width: CGFloat) -> CGFloat {
+            let view = DockChipFlow(spacing: 8) {
+                Color.clear.frame(width: 50, height: 16)
+                Color.clear.frame(width: 60, height: 28)
+                Color.clear.frame(width: 40, height: 20)
+            }
+            .frame(width: width)
+            .fixedSize(horizontal: false, vertical: true)
+            return NSHostingView(rootView: view).fittingSize.height
+        }
+        #expect(height(166) == 28)
+        #expect(height(165) == 56)
+        #expect(height(100) == 80)
+    }
+
     @Test func popoverActionsKeepInlineSizingInsideToolGroups() {
         let host = NSHostingView(
             rootView: DockToolGroup {

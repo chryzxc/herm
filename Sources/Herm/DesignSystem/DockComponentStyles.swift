@@ -463,26 +463,29 @@ private struct DockSelectionSurface<S: Shape>: View {
         Color.clear.background {
             switch mode {
             case .underline:
-                Color.clear
+                if theme.style.finish == .pearl {
+                    shape.fill(fill)
+                }
             case .bar:
                 shape.fill(fill)
                     .overlay(alignment: .leading) {
-                        palette.accent.frame(width: theme.style.finish == .machined ? 3 : 2)
-                            .padding(.vertical, theme.style.geometry == .chamfered ? 6 : 3)
+                        bar(style: theme.style, accent: palette.accent)
                     }
                     .clipShape(shape)
             case .invert where allowsInvert:
-                shape.fill(palette.primaryText)
+                shape.fill(palette.invertedFill)
             case .invert:
                 // Rich rows keep their own text and status inks. Give selection an ink contour.
-                shape.fill(fill).overlay(shape.stroke(palette.primaryText, lineWidth: max(1, theme.style.outlineWidth)))
+                shape.fill(fill)
+                    .overlay(shape.stroke(palette.invertedFill, lineWidth: max(1, theme.style.outlineWidth)))
             case .highlight:
-                // A marker swipe behind the label, set slightly off-level.
-                Color.dockMarker.opacity(0.5)
-                    .frame(height: 12)
-                    .rotationEffect(.degrees(-0.8))
-                    .dockPadding(.bottom, 4)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
+                // Keep the marker behind the text even in multi-line rows.
+                shape.fill(palette.selectedFill)
+                    .overlay(alignment: .bottom) {
+                        Color.dockMarker.opacity(0.44).frame(height: 5)
+                            .rotationEffect(.degrees(-0.6)).padding(.bottom, 3)
+                    }
+                    .clipShape(shape)
             case .neon where !palette.neonHues.isEmpty:
                 shape.fill(
                     LinearGradient(
@@ -495,12 +498,38 @@ private struct DockSelectionSurface<S: Shape>: View {
                     .overlay {
                         if theme.style.emphasizesOutlines {
                             shape.stroke(palette.divider, lineWidth: theme.style.outlineWidth)
+                        } else if theme.style.stickerShadow > 0 {
+                            shape.stroke(palette.primaryText, lineWidth: 1.5)
+                        } else if theme.style.material == .glass {
+                            shape.stroke(palette.primaryText.opacity(0.16), lineWidth: 0.5)
+                        } else {
+                            shape.stroke(palette.accent.opacity(0.34), lineWidth: 1)
                         }
                     }
             }
         }
         .overlay(alignment: .bottom) {
-            if mode == .underline { palette.accent.frame(height: 2) }
+            if mode == .underline {
+                palette.accent.frame(height: 2).padding(.horizontal, theme.style.geometry == .facet ? 5 : 0)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func bar(style: DockThemeStyle, accent: Color) -> some View {
+        switch style.geometry {
+        case .folded, .chamfered:
+            accent.frame(width: 2).padding(.vertical, 6).padding(.leading, 2)
+        case .clipped:
+            accent.frame(width: 3)
+        default:
+            if style.backdrop == .rain {
+                Capsule().fill(accent).frame(width: 3).padding(.vertical, 5).padding(.leading, 2)
+            } else if style.finish == .machined {
+                accent.frame(width: 3).padding(.vertical, 3)
+            } else {
+                accent.frame(width: 2)
+            }
         }
     }
 }
@@ -1433,7 +1462,7 @@ struct DockPageHeader<Trailing: View>: View {
             }
             if !subtitle.isEmpty {
                 Text(subtitle)
-                    .dockFont(.compactStatus, weight: .regular)
+                    .dockFont(.metadata)
                     .foregroundStyle(palette.metadataText)
                     .lineLimit(1)
             }
@@ -1502,12 +1531,15 @@ struct DockPageHeader<Trailing: View>: View {
         // One row when it fits; in the minimized panel the trailing controls
         // drop to their own row instead of truncating.
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: DockSpacing.control) {
                 sidebarToggle
                 titleBlock.frame(maxWidth: 360, alignment: .leading)
-                Spacer(minLength: 12)
-                refreshButton
-                trailing().fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                HStack(spacing: DockSpacing.micro) {
+                    refreshButton
+                    trailing()
+                }
+                .fixedSize(horizontal: true, vertical: false)
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 12) {
@@ -1978,24 +2010,28 @@ struct DockEmptyState<Actions: View>: View {
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DockSpacing.tight) {
-            HStack(alignment: .firstTextBaseline, spacing: DockSpacing.tight) {
-                if let icon {
-                    DockIcon(icon, size: 14, color: .dockSecondaryText).accessibilityHidden(true)
-                }
+        HStack(alignment: .firstTextBaseline, spacing: DockSpacing.control) {
+            if let icon {
+                DockIcon(icon, size: 14, color: .dockSecondaryText)
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: DockSpacing.micro) {
                 Text(title)
                     .dockFont(.body, weight: .semibold)
                     .foregroundStyle(Color.dockPrimaryText)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            if let detail, !detail.isEmpty {
-                Text(detail)
-                    .dockFont(.body)
-                    .foregroundStyle(Color.dockSecondaryText)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-            if Actions.self != EmptyView.self {
-                HStack(spacing: DockSpacing.control, content: actions).dockPadding(.top, 2)
+                    .accessibilityAddTraits(.isHeader)
+                if let detail, !detail.isEmpty {
+                    Text(detail)
+                        .dockFont(.body)
+                        .foregroundStyle(Color.dockSecondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if Actions.self != EmptyView.self {
+                    DockChipFlow(spacing: DockSpacing.control, hugsContent: true) { actions() }
+                        .dockPadding(.top, DockSpacing.micro)
+                }
             }
         }
         .multilineTextAlignment(.leading)
@@ -2173,11 +2209,10 @@ extension Shape {
             if isSelected && theme.style.material == .glass {
                 Color.clear.dockLiquidGlass(shape, interactive: true)
                     .overlay(shape.stroke(Color.dockGlassSelectionEdge, lineWidth: 1))
-            } else if isSelected && theme.style.selection != .fill {
+            } else if isSelected {
                 DockSelectionSurface(shape: shape, fill: fallback, allowsInvert: false, explicit: theme)
             } else {
                 shape.fill(fallback)
-                    .overlay(shape.stroke(isSelected ? Color.dockPrimaryText.opacity(0.75) : .clear, lineWidth: 1))
             }
         }
     }
@@ -2307,6 +2342,7 @@ extension View {
     {
         let shape = DockThemeShape(theme: theme, role: .pane)
         let style = theme.style
+        let edgeWidth = tint == nil && !isActive ? style.outlineWidth : max(style.outlineWidth, 1)
         if style.chrome == .open, !isSolid, tint == nil {
             // Typographic skins: spacing and type group content, not boxes.
             self.dockPadding(padding)
@@ -2326,14 +2362,17 @@ extension View {
             self
                 .dockPadding(padding)
                 .dockLiquidGlass(shape)
-                .overlay(shape.stroke(tint ?? .clear, lineWidth: 1))
+                .overlay(shape.stroke(tint ?? (isActive ? Color.dockGlassSelectionEdge : .clear), lineWidth: 1))
         } else {
             self
                 .dockPadding(padding)
                 .background(
-                    shape.fill(isActive ? Color.dockSurface2 : Color.dockSurface.opacity(style.cardFill))
-                        .overlay(shape.fill(tint?.opacity(0.12) ?? .clear))
-                        .dockHighlight(isActive)
+                    shape.fill(
+                        isActive && style.outlineWidth > 1
+                            ? Color.dockSurface2 : Color.dockSurface.opacity(isActive ? 1 : style.cardFill)
+                    )
+                    .overlay(shape.fill(tint?.opacity(0.12) ?? .clear))
+                    .dockHighlight(isActive)
                 )
                 // A 0-width stroke still draws a hairline, so outline-free skins skip it.
                 .overlay(
@@ -2342,8 +2381,8 @@ extension View {
                             ?? (isActive || style.outlineWidth > 1
                                 ? Color.dockBorderStrong
                                 : style.emphasizesOutlines ? Color.dockBorder : Color.dockBorderLight.opacity(0.55)),
-                        lineWidth: tint == nil ? style.outlineWidth : max(style.outlineWidth, 1)
-                    ).opacity(style.outlineWidth > 0 || tint != nil ? 1 : 0)
+                        lineWidth: edgeWidth
+                    ).opacity(edgeWidth > 0 ? 1 : 0)
                         .dockHighlight(isActive)
                 )
                 .dockStickerShadow(shape, theme: theme)
@@ -2525,7 +2564,7 @@ struct DockTabSegment<Label: View>: View {
                     shape, active: selected,
                     fill: style.material == .glass
                         ? (colorScheme == .light ? Color.white.opacity(0.9) : Color.dockPrimaryText.opacity(0.14))
-                        : style.emphasizesOutlines ? DockThemePalette(theme: theme).selectedFill : Color.dockSurface4,
+                        : DockThemePalette(theme: theme).selectedFill,
                     theme: theme, namespace: selectionNamespace
                 )
                 .overlay(
@@ -2682,14 +2721,17 @@ struct DockSearchField: View {
     var accessibilityDescription: String? = nil
     var accessibilityID: String = ""
     var resultLabel: String? = nil
+    var focus: FocusState<Bool>.Binding? = nil
     @DockChromeTheme private var theme
-    @FocusState private var focused: Bool
+    @Environment(\.dockWorkspaceScale) private var scale
+    @FocusState private var localFocus: Bool
 
     var body: some View {
+        let fieldFocus = focus ?? $localFocus
         HStack(spacing: DockSpacing.tight) {
             DockIcon(.magnifyingGlass, size: 13, color: .dockMetadataText)
             TextField("", text: $text)
-                .focused($focused)
+                .focused(fieldFocus)
                 .textFieldStyle(.plain)
                 // Native prompts dim the supplied color a second time inside the well.
                 .overlay(alignment: .leading) {
@@ -2705,7 +2747,10 @@ struct DockSearchField: View {
                 .foregroundStyle(Color.dockPrimaryText)
                 .accessibilityLabel(accessibilityDescription ?? placeholder)
                 .accessibilityIdentifier(accessibilityID)
-                .onExitCommand { text = "" }
+                .onExitCommand {
+                    text = ""
+                    focus?.wrappedValue = false
+                }
             if !text.isEmpty {
                 if let resultLabel {
                     Text(verbatim: resultLabel)
@@ -2717,13 +2762,13 @@ struct DockSearchField: View {
                     style: DockThemePalette(theme: theme)
                 ) {
                     text = ""
-                    focused = true
+                    fieldFocus.wrappedValue = true
                 }
             }
         }
         .dockPadding(.horizontal, DockSpacing.control)
-        .frame(minHeight: 32)
-        .dockWell(.sunken, stroke: focused ? .dockAccent : nil)
+        .frame(minHeight: DockWorkspaceScale.points(32, scale: scale))
+        .dockWell(.sunken, stroke: fieldFocus.wrappedValue ? .dockAccent : nil)
     }
 }
 

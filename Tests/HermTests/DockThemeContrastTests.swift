@@ -106,6 +106,12 @@ struct DockThemeContrastTests {
                         if r < min { out.append("\(tag) \(name) on \(bn) = \(String(format: "%.2f", r)) < \(min)") }
                     }
                 }
+                if theme.style.selection == .invert {
+                    check("reverse label", p.opaqueBackground, [("inverted", p.invertedFill)], min: 4.5)
+                }
+                if theme.style.selection == .fill {
+                    check("selection", p.selectedFill, [("sidebar", p.sidebarBackground)], min: 1.1)
+                }
                 check("primary", p.primaryText, surfaces, min: 4.5)
                 check("secondary", p.secondaryText, Array(surfaces.prefix(4)), min: 5.0)
                 check("secondary", p.secondaryText, [surfaces[4]], min: 4.5)

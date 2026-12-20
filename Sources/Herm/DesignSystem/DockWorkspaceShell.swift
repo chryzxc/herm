@@ -80,7 +80,9 @@ extension View {
     func dockShellPane() -> some View { background(DockShellFill()) }
 
     /// Chrome that frames the card: icon rail and title rows.
-    func dockShellChrome(_ isActive: Bool = true) -> some View { background(isActive ? Color.dockSidebar : .clear) }
+    func dockShellChrome(_ isActive: Bool = true, palette: DockThemePalette? = nil) -> some View {
+        background(isActive ? (palette?.sidebarBackground ?? Color.dockSidebar) : .clear)
+    }
 }
 
 /// Subscribe at the view that renders a feature instead of forwarding its
