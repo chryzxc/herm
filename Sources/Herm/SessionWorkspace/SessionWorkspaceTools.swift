@@ -2,6 +2,33 @@ import AppKit
 import Combine
 import SwiftUI
 
+struct TerminalMenuActions {
+    var openLink: ((URL) -> Void)?
+    var commands: () -> [WorkspaceAction] = { [] }
+}
+
+private struct SavedTerminalCommands: View {
+    let commands: () -> [WorkspaceAction]
+
+    var body: some View {
+        let items = commands()
+        if !items.isEmpty {
+            DockMenu("Copy saved command", icon: .copy) {
+                ForEach(items) { item in
+                    Button(item.title, icon: .terminal) {
+                        guard commands().contains(item) else { return }
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(item.value, forType: .string)
+                    }
+                    .help("Copy this command without running it.")
+                }
+            }
+            .help("Copy a terminal command from Workspace actions without running it.")
+            Divider()
+        }
+    }
+}
+
 struct SessionTerminalView: View {
     var discoveryActive = true
     let projectPath: String?
@@ -13,11 +40,13 @@ struct SessionTerminalView: View {
     @ObservedObject private var terminalTabs: TerminalTabStore
     @Environment(\.chatContextRouter) private var contextRouter
     @Environment(\.dockHostVisible) private var hostVisible
+    private let menuActions: TerminalMenuActions
 
     init(
         projectPath: String?, recipes: [VerificationRecipe], repositoryID: String?, repositoryFingerprint: String?,
         workspaceKey: String = "local", workspaceOwner: String? = nil, discoveryActive: Bool = true,
-        backend: GatewayConnectionSettings = GatewayConnectionStore.backendSettings, conversation: DockModel? = nil
+        backend: GatewayConnectionSettings = GatewayConnectionStore.backendSettings, conversation: DockModel? = nil,
+        menuActions: TerminalMenuActions = .init()
     ) {
         self.discoveryActive = discoveryActive
         self.projectPath = projectPath
@@ -26,6 +55,7 @@ struct SessionTerminalView: View {
         self.repositoryFingerprint = repositoryFingerprint
         self.backend = backend
         self.conversation = conversation
+        self.menuActions = menuActions
         self.terminalTabs = TerminalWorkspaceStore.shared.workspace(
             key: workspaceKey + ":" + (projectPath ?? "home"), owner: workspaceOwner, backend: backend)
     }
@@ -61,38 +91,38 @@ struct SessionTerminalView: View {
         }
     }
     private func pane(_ session: LocalTerminalSession) -> some View {
-        SessionTerminalCanvas(session: session) { excerpt, start, end in
-            let bytes = Array(excerpt.utf8.prefix(32 * 1024))
-            let content = String(decoding: bytes, as: UTF8.self)
-            let label = "Terminal lines \(start)–\(end)"
-            (conversation ?? contextRouter?.model)?.attachedContexts.append(
-                ChatContext(
-                    id: UUID().uuidString, title: label,
-                    body:
-                        "\(label) (\(session.workingDirectory.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Home"))\n```\n\(content)\n```"
-                        + (bytes.count < excerpt.utf8.count ? "\nExcerpt truncated at 32 KiB." : "")))
-        }.id(session.id)
+        SessionTerminalCanvas(
+            terminalView: session.emulator.view, conversation: conversation ?? contextRouter?.model,
+            sessionOwner: terminalTabs.owner, directory: session.workingDirectory,
+            openLink: backend.mode == .local ? menuActions.openLink : nil
+        )
+        .id(session.id)
     }
 
     private var terminalControls: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Text(directory.isEmpty ? "Remote home" : URL(fileURLWithPath: directory).lastPathComponent)
-                .dockFont(.body)
-                .foregroundStyle(Color.dockMetadataText)
-                .lineLimit(1)
-                .help(directory)
-            if case .failed(let error) = terminal.state {
-                Text(error).dockFont(.body).foregroundStyle(Color.dockWarning)
-                Button("Retry") { terminal.start(directory: directory) }.buttonStyle(.dockCompact)
+        HStack(spacing: DockSpacing.control) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(directory.isEmpty ? "Remote home" : URL(fileURLWithPath: directory).lastPathComponent)
+                    .dockFont(.body, weight: .semibold)
+                    .foregroundStyle(Color.dockPrimaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(directory)
+                if case .failed(let error) = terminal.state {
+                    Text(error).dockFont(.metadata).foregroundStyle(Color.dockWarning)
+                        .lineLimit(1).help(error)
+                }
             }
-            if terminal.state == .closed || terminal.state == .exited {
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if case .failed = terminal.state {
+                Button("Retry") { terminal.start(directory: directory) }.buttonStyle(.dockSecondary)
+            } else if terminal.state == .closed || terminal.state == .exited {
                 Button("Restart") { terminal.start(directory: directory) }
-                    .buttonStyle(.dockCompact)
+                    .buttonStyle(.dockSecondary)
             }
-            Spacer(minLength: 8)
 
             if !recipes.isEmpty {
-                DockMenu {
+                DockMenu(outlined: true) {
                     ForEach(recipes) { recipe in
                         Button(recipe.title, icon: .play) {
                             guard let repositoryID, let repositoryFingerprint else { return }
@@ -105,33 +135,32 @@ struct SessionTerminalView: View {
                         }
                     }
                 } label: {
-                    Label("Run check", icon: .sealCheck)
-                        .dockFont(.metadata, weight: .semibold)
+                    Text("Run check").lineLimit(1)
                 }
-                .foregroundStyle(Color.dockAccent)
                 .help("Run verified repository check")
                 .accessibilityLabel("Run verified repository check")
                 .accessibilityIdentifier(WorkflowAccessibilityIdentifier.terminalRunVerification)
                 .disabled(terminal.state != .ready)
             }
 
-            HStack(spacing: 4) {
+            DockToolGroup {
                 if backend.mode == .local {
                     LocalServersMenu(processIDs: terminalTabs.sessions.map(\.shellProcessID), active: discoveryActive)
                 }
                 DockMenu {
+                    if backend.mode == .local { SavedTerminalCommands(commands: menuActions.commands) }
                     Button("Clear output", icon: .eraser) { terminal.clear() }
                     Button("Interrupt", icon: .stop, action: terminal.interrupt).disabled(!canInterrupt)
                     Button("Restart shell", icon: .arrowClockwise) { terminal.start(directory: directory) }
                 } label: {
-                    DockIcon(.dotsThreeVertical).frame(width: 32, height: 32)
+                    DockIconButtonLabel(icon: .dotsThreeVertical, hasBackground: false)
                 }
+                .help("Terminal options")
                 .accessibilityLabel("Terminal options")
             }
         }
-        .dockPadding(.horizontal, 14)
-        .frame(height: 44)
-        .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
+        .frame(minHeight: DockControlMetrics.hitTarget)
+        .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
     }
 
     private func verificationRunBanner(_ run: VerificationRun) -> some View {
@@ -158,13 +187,11 @@ struct SessionTerminalView: View {
                     terminal.runVerification(
                         recipe, repositoryID: repositoryID, repositoryFingerprint: repositoryFingerprint)
                 }
-                .buttonStyle(.dockCompact)
-                .foregroundStyle(Color.dockAccent)
+                .buttonStyle(.dockSecondary)
                 .accessibilityLabel("Rerun \(recipe.title)")
             }
         }
-        .dockPadding(.horizontal, 14)
-        .dockPadding(.vertical, 5)
+        .dockPadding(.vertical, DockSpacing.tight)
         .accessibilityLabel(accessibilityLabel)
     }
 }

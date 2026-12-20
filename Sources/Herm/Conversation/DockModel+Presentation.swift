@@ -404,6 +404,7 @@ extension DockModel {
         let botID: String
         private(set) var botChatSessionID: String?
         var clarificationRequestID: String?
+        var mood: BotMood?
         var replyText = ""
         private(set) var submissionStarted: Bool
 
@@ -421,6 +422,7 @@ extension DockModel {
 
         func bind(to sessionID: String) -> Bool {
             let ownerChanged = botChatSessionID != sessionID
+            if ownerChanged { mood = nil }
             botChatSessionID = sessionID
             submissionStarted = true
             return ownerChanged

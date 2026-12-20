@@ -105,20 +105,33 @@ struct GatewayPageLayoutTests {
         #expect(linux.summarySnapshot.displayName == "Codex · Home Linux")
     }
 
-    @Test func quotaLayoutReservesColumnsOnlyForActualAccountsAndWindows() {
-        let compact = QuotaWorkspaceLayout(width: 699)
-        let regular = QuotaWorkspaceLayout(width: 700)
-        let wide = QuotaWorkspaceLayout(width: 1076)
-        #expect(compact.stacksOverview)
-        #expect(!regular.stacksOverview)
-        #expect(QuotaWorkspaceLayout(width: 1075).combinedProviderColumns(count: 4) == 1)
-        #expect(compact.combinedProviderColumns(count: 4) == 1)
-        #expect(regular.combinedProviderColumns(count: 4) == 1)
-        #expect(wide.combinedProviderColumns(count: 1) == 1)
-        #expect(wide.combinedProviderColumns(count: 4) == 2)
-        #expect(wide.windowColumns(count: 1, providerColumns: 2) == 1)
-        #expect(wide.windowColumns(count: 3, providerColumns: 2) == 2)
-        #expect(wide.windowColumns(count: 3, providerColumns: 1) == 3)
+    @Test func statusCardSelectsItsOwnKanbanGatewayIncludingMain() throws {
+        let (sources, runtimes) = Self.sources()
+        defer { for runtime in runtimes { runtime.shutdown() } }
+        let main = sources[0]
+        let peer = sources[1]
+        let card = try #require(main.control.globalKanbanTasks.first)
+        var task = EdgeNotchTask(
+            id: card.id, title: card.title, phase: .working, statusLabel: "Running", detail: nil,
+            updatedAt: nil, isCurrent: false, isStatusCurrent: true, session: nil, kanbanTask: card)
+        let owner = try #require(task.kanbanOwner(in: [peer, main], primaryID: main.id))
+        #expect(owner.id == main.id)
+        #expect(owner.control === main.control)
+        task.gatewayID = peer.id
+        #expect(task.kanbanOwner(in: sources, primaryID: main.id)?.control === peer.control)
+        #expect(task.kanbanOwner(in: [main], primaryID: main.id) == nil)
+    }
+
+    @Test func quotaLayoutKeepsReadingsTogetherUntilThereIsRoomForInsights() {
+        #expect(QuotaWorkspaceLayout(width: 699).stacksOverview)
+        #expect(!QuotaWorkspaceLayout(width: 700).stacksOverview)
+        #expect(QuotaWorkspaceLayout(width: 719).stacksAccount)
+        #expect(!QuotaWorkspaceLayout(width: 720).stacksAccount)
+        #expect(!QuotaWorkspaceLayout(width: 999).separatesInsights)
+        #expect(QuotaWorkspaceLayout(width: 1000).separatesInsights)
+        #expect(QuotaWorkspaceLayout(width: 1076).windowColumns(count: 1) == 1)
+        #expect(QuotaWorkspaceLayout(width: 1076).windowColumns(count: 3) == 3)
+        #expect(QuotaWorkspaceLayout(width: 460).windowColumns(count: 3) == 1)
     }
 
     @Test func botProfileActionsKeepDuplicateIDsOnTheirOwnGateway() async throws {
@@ -174,6 +187,10 @@ struct GatewayPageLayoutTests {
             }
             try await Self.capture(kanban, width: width, file: "kanban-\(width)", directory: directory)
         }
+        sources[0].control.providerQuotas.append(
+            ProviderQuotaSnapshot(
+                provider: "unmetered", displayName: "Unmetered account", model: nil, updatedAt: .now,
+                windows: [], safeDetail: nil))
         for width in [460, 860, 1440] {
             let quota = VStack(spacing: 0) {
                 DockPageHeader(title: "Quota", subtitle: "Provider capacity", trailing: { picker })
@@ -185,6 +202,11 @@ struct GatewayPageLayoutTests {
             try await Self.capture(
                 quota, width: width, file: "quota-\(width)", directory: directory,
                 settleFor: .milliseconds(650))
+            if width == 1440 {
+                try await Self.capture(
+                    quota, width: width, file: "quota-light-\(width)", directory: directory,
+                    light: true, settleFor: .milliseconds(650))
+            }
         }
     }
 
@@ -241,6 +263,39 @@ struct GatewayPageLayoutTests {
             .dockPadding(12)
             try await Self.capture(view, width: width, file: "mentions-\(width)", directory: directory)
         }
+    }
+
+    @Test func gatewaySettingsResolveTheEditedConnectionWhenThePageShowsAPeer() async throws {
+        let suite = "GatewaySettingsOwner." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = GatewayConnectionStore(defaults: defaults, environment: [:])
+        let launch = store.launchSettings
+        let main = DockModel(
+            defaults: defaults, loadArchives: false, rpcClient: SettingsLayoutGatewayRPC(),
+            secondaryGatewaySettings: GatewayConnectionSettings())
+        defer { main.shutdown() }
+        // First launch has no stored Local ID.
+        #expect(main.gatewaySettings.id != launch.id)
+        var remote = GatewayConnectionSettings()
+        remote.mode = .ssh
+        remote.name = "Peer"
+        remote.sshHost = "peer.example"
+        let saved = try await store.saveAlongside(remote, token: "")
+        let workspaces = GatewayWorkspaces {
+            SecondaryGatewayWorkspace(settings: $0, client: SettingsLayoutGatewayRPC())
+        }
+        workspaces.start(store: store, primaryModel: main)
+        defer { workspaces.stop() }
+        let peer = try #require(workspaces.workspace(saved.id)?.model)
+        #expect(workspaces.settingsRuntime(for: launch, launch: launch, pageRuntime: peer) === main)
+        #expect(workspaces.settingsRuntime(for: saved, launch: launch, pageRuntime: main) === peer)
+        #expect(GatewayWorkspaces().settingsRuntime(for: launch, launch: launch, pageRuntime: peer) == nil)
+        var unsaved = saved
+        unsaved.sshHost = "replacement.example"
+        #expect(workspaces.settingsRuntime(for: unsaved, launch: launch, pageRuntime: peer) == nil)
+        _ = try store.setEnabled(saved, enabled: false)
+        #expect(workspaces.settingsRuntime(for: saved, launch: launch, pageRuntime: peer) == nil)
     }
 
     @Test func renderGatewaySettingsWithActiveAndInactiveConnections() async throws {
@@ -583,7 +638,8 @@ struct GatewayPageLayoutTests {
             let windows = [
                 ProviderQuotaWindow(
                     id: "week", label: "Weekly", remainingPercent: index == 0 ? 72 : 18,
-                    remainingDisplay: nil, limitDisplay: nil, resetsAt: .now.addingTimeInterval(7200),
+                    remainingDisplay: nil, limitDisplay: nil,
+                    resetsAt: .now.addingTimeInterval(index == 0 ? 7200 : 4 * 86400),
                     resetsDisplay: nil)
             ]
             let sessionWindow = ProviderQuotaWindow(

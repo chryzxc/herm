@@ -130,21 +130,21 @@ struct SessionInspectorConversationMenu<MenuLabel: View>: View {
 
     /// A group chat's name over its members' avatars, side by side.
     private func groupRoomRow(_ room: GroupRoom) -> some View {
-        let members = room.members.compactMap { router?.bots?.botsByID[$0.profile] }
+        let members = room.members
         return VStack(alignment: .leading, spacing: 4) {
             Text(room.name).lineLimit(1)
             if !members.isEmpty {
                 HStack(spacing: 4) {
-                    ForEach(members) { bot in
-                        BotAvatarView(bot: bot, imageData: botAvatars[bot.id], size: 16, animated: false)
-                            .help(bot.name)
+                    ForEach(members, id: \.memberID) { member in
+                        GroupMemberFace(tabMember: member, bots: router?.bots?.botsByID ?? [:], images: botAvatars)
+                            .help(member.displayName)
                     }
                 }
             }
         }
         .dockPadding(.vertical, 4)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(room.name), \(members.map(\.name).joined(separator: ", "))")
+        .accessibilityLabel("\(room.name), \(members.map(\.displayName).joined(separator: ", "))")
     }
 
     /// Bots in a three-column grid; each opens its own recent sessions. The grid scrolls on its own

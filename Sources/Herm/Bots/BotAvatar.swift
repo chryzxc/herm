@@ -23,6 +23,12 @@ enum BotAvatarPresentation {
         hovered && animated && !hidden && status == .idle ? .happy : status
     }
 
+    /// A live dispatch can contain a still portrait or a finished Bot.
+    /// Uploaded images have no idle expression, even under an animated preset.
+    static func needsFaceClock(_ mood: BotMood, animated: Bool, appearance: BotAppearance?) -> Bool {
+        animated && (mood.moves || (mood == .idle && appearance?.idle == true))
+    }
+
     static func hue(for profileID: String) -> Double {
         profileID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? 0.68 : Double(seed(for: profileID) % 360) / 360
@@ -132,30 +138,45 @@ struct BotAvatarView: View {
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.botActivityPresentation) private var activityPresentation
     @Environment(\.botActivity) private var activity
+    @ObservedObject private var appearanceStore = BotAppearanceStore.shared
     @State private var hovering = false
 
     /// Follows the interface scale like text and icons.
     private var points: CGFloat { DockWorkspaceScale.points(size, scale: workspaceScale) }
 
+    private var status: BotMood {
+        if let mood { return mood }
+        if bot.isHidden { return .sleepy }
+        if let orbits { return orbits ? .tool : .idle }
+        // A static tab or picker thumbnail can belong to a different gateway than the surrounding board.
+        if !animated && !animatesToolRing { return .idle }
+        return (activityPresentation?.board ?? activity)?.mood(for: bot.id) ?? (bot.isWorkingNow ? .tool : .idle)
+    }
+
     var body: some View {
         let herm = Self.showsHermFace(imageData, id: bot.id)
-        let status =
-            mood
-            ?? (bot.isHidden
-                ? .sleepy
-                : orbits.map { $0 ? .tool : .idle } ?? (activityPresentation?.board ?? activity)?.mood(for: bot.id)
-                    ?? (bot.isWorkingNow ? .tool : .idle))
-        let face = BotAvatarPresentation.face(for: status, hovered: hovering, animated: animated, hidden: bot.isHidden)
+        let status = status
+        let appearance = appearanceStore[bot.id] ?? appearanceStore.standard
+        let tracks = herm && appearance.tracking
+        let hover = animated && !bot.isHidden && appearanceStore.hoverGestures
+        let face = BotAvatarPresentation.face(
+            for: status, hovered: hovering && !tracks && hover, animated: animated, hidden: bot.isHidden)
         let nativeRing = animatesToolRing && herm && face == .tool
         Group {
             if let indicatorFrame {
-                canvas(herm: herm, mood: face, frame: indicatorFrame, showsToolRing: !nativeRing)
+                canvas(
+                    herm: herm, mood: face, frame: indicatorFrame, showsToolRing: !nativeRing, appearance: appearance)
             } else if indicatorLive {
-                DockBotFrameClock { canvas(herm: herm, mood: face, frame: $0, showsToolRing: !nativeRing) }
+                let ticks = BotAvatarPresentation.needsFaceClock(
+                    face, animated: animated, appearance: herm ? appearance : nil)
+                DockBotFrameClock(isActive: ticks) {
+                    canvas(herm: herm, mood: face, frame: $0, showsToolRing: !nativeRing, appearance: appearance)
+                }
             } else {
-                standalone(herm: herm, mood: face, showsToolRing: !nativeRing)
+                standalone(herm: herm, mood: face, showsToolRing: !nativeRing, appearance: appearance)
                     .botStatusMotion(
-                        statusMotion && animated ? BotStatusMotion(mood: face) : .resting, size: points, live: live)
+                        statusMotion && animated ? BotStatusMotion(mood: face) : .resting, size: points, live: live,
+                        profileID: bot.id, mood: face)
             }
         }
         .overlay {
@@ -168,23 +189,42 @@ struct BotAvatarView: View {
         }
         .modifier(
             BotGreeting(
-                eligible: animated && herm && statusMotion && status == .idle && !bot.isHidden && size >= 28
+                eligible: hover && herm && !tracks && appearance.spins && statusMotion && status == .idle
+                    && size >= 28
                     && indicatorFrame == nil && !indicatorLive,
                 hovered: hovering, id: bot.id)
         )
+        .modifier(
+            BotHoverReaction(
+                id: bot.id, size: points, mood: status, enabled: hover && size >= 20 && (status != .idle || !herm),
+                intensity: appearance.motion, hovered: hovering)
+        )
         .contentShape(Rectangle())
-        .onHover { hovering = animated && $0 }
+        .onHover { hovering = hover && $0 }
         .opacity(bot.isHidden ? 0.45 : 1)
     }
 
-    private func canvas(herm: Bool, mood: BotMood, frame: DockBotIndicatorFrame, showsToolRing: Bool) -> some View {
-        DockBotOrbitCanvas(
+    private func canvas(
+        herm: Bool, mood: BotMood, frame: DockBotIndicatorFrame, showsToolRing: Bool, appearance: BotAppearance
+    ) -> some View {
+        let pose = frame.face(
+            id: bot.id, busy: mood.moves, animated: animated, idle: herm && mood == .idle && appearance.idle)
+        let artwork = DockBotOrbitCanvas(
             id: bot.faceSeed, image: herm ? nil : imageData.flatMap(BotAvatarImages.image), size: points, mood: mood,
-            pose: frame.face(id: bot.id, busy: mood.moves, animated: animated), showsToolRing: showsToolRing,
-            accessory: bot.liveFaceAccessory)
+            pose: pose,
+            showsToolRing: showsToolRing,
+            accessory: appearance.accessory(for: bot), appearance: appearance,
+            tracksPointer: animated && herm && !bot.isHidden && appearanceStore.hoverGestures
+                && indicatorFrame?.moves != false)
+        let motion =
+            statusMotion && appearanceStore.activityGestures && pose.t != 0
+            ? BotStatusMotion(mood: mood) : .resting
+        return motion.pose(at: pose.t).adjusted(appearance.motion).applied(to: artwork, size: points)
     }
 
-    @ViewBuilder private func standalone(herm: Bool, mood: BotMood, showsToolRing: Bool) -> some View {
+    @ViewBuilder private func standalone(herm: Bool, mood: BotMood, showsToolRing: Bool, appearance: BotAppearance)
+        -> some View
+    {
         if !herm, let imageData, let image = BotAvatarImages.image(imageData) {
             BotLiveImage(image: image, id: bot.id, size: points, busy: mood.moves, animated: animated)
                 .frame(width: points, height: points)
@@ -192,7 +232,7 @@ struct BotAvatarView: View {
         } else {
             BotFaceMark(
                 id: bot.faceSeed, size: points, animated: animated, mood: mood, showsToolRing: showsToolRing,
-                accessory: bot.liveFaceAccessory)
+                accessory: appearance.accessory(for: bot), profileID: bot.id)
         }
     }
 
@@ -276,7 +316,7 @@ struct BotWorkingPose {
     static let rest = BotWorkingPose()
     static let stridePeriod: TimeInterval = 2.8
     static let strideDuration: TimeInterval = 1.2
-    static let reactionCount = 4
+    static let reactionCount = BotGesture.allCases.count
     static let reactionDuration: TimeInterval = 1.2
 
     static func stridePhase(at elapsed: TimeInterval) -> Double {
@@ -289,7 +329,7 @@ struct BotWorkingPose {
         let lean = -sin(phase * .pi * 2) * wave
         return BotWorkingPose(
             lift: wave * 0.4, reach: lean * 0.09, rotation: lean * 7,
-            scaleX: 1 - wave * 0.025, scaleY: 1 + wave * 0.025)
+            scaleX: 1 - wave * 0.005, scaleY: 1 + wave * 0.005)
     }
 
     /// A bounded one-shot: adjacent activity changes always choose a different gesture.
@@ -300,26 +340,48 @@ struct BotWorkingPose {
         let flight = min(max((elapsed - 0.16) / 0.68, 0), 1)
         let arc = pow(sin(flight * .pi), 2)
         let landing = pow(sin(min(max((elapsed - 0.84) / 0.36, 0), 1) * .pi), 2)
-        let squash = anticipation * 0.1 + landing * 0.08
+        let squash = anticipation * 0.018 + landing * 0.012
         let sway = sin(flight * .pi * 2) * arc
         var pose: BotWorkingPose
-        switch variation % reactionCount {
-        case 0:
-            pose = BotWorkingPose(
-                lift: arc, reach: -arc * 0.14, rotation: -14 * arc,
-                scaleX: 1 - arc * 0.07, scaleY: 1 + arc * 0.07)
-        case 1:
-            pose = BotWorkingPose(
-                lift: arc * 0.7, reach: sway * 0.15, rotation: sway * 18,
-                scaleX: 1 + arc * 0.06, scaleY: 1 - arc * 0.06)
-        case 2:
-            pose = BotWorkingPose(
-                lift: arc * 0.9, reach: arc * 0.14, rotation: 16 * arc,
-                scaleX: 1 - sway * 0.08, scaleY: 1 + sway * 0.08)
-        default:
-            // A quiet double nod between the larger reaches.
+        switch BotGesture(rawValue: variation % reactionCount) ?? .sway {
+        case .reachLeft:
+            pose = BotWorkingPose(lift: arc, reach: -arc * 0.14, rotation: -14 * arc)
+        case .sway:
+            pose = BotWorkingPose(lift: arc * 0.7, reach: sway * 0.15, rotation: sway * 18)
+        case .reachRight:
+            pose = BotWorkingPose(lift: arc * 0.9, reach: arc * 0.14, rotation: 16 * arc)
+        case .doubleNod:
             let nod = arc * pow(sin(flight * .pi * 2), 2)
-            pose = BotWorkingPose(lift: arc * 0.22, rotation: nod * 6, scaleX: 1 + nod * 0.04, scaleY: 1 - nod * 0.05)
+            pose = BotWorkingPose(lift: arc * 0.22, rotation: nod * 6, scaleX: 1 + nod * 0.01, scaleY: 1 - nod * 0.01)
+        case .peek:
+            // Peek sideways, hold the lean, then ease back.
+            let peek = 1 - pow(cos(flight * .pi), 6)
+            pose = BotWorkingPose(lift: peek * 0.12, reach: peek * 0.13, rotation: -peek * 11)
+        case .skip:
+            // A straight hop followed by a smaller skip.
+            let hop = pow(sin(flight * .pi * 2), 2)
+            pose = BotWorkingPose(lift: hop * (flight < 0.5 ? 0.85 : 0.4), rotation: -sway * 8)
+        case .scan:
+            // Read across the line, banking against the direction of travel.
+            let sweep = -sin(flight * 2 * .pi) * sin(flight * .pi)
+            pose = BotWorkingPose(lift: arc * 0.2, reach: sweep * 0.19, rotation: -sweep * 13)
+        case .type:
+            let taps = pow(sin(flight * 3 * .pi), 2)
+            pose = BotWorkingPose(
+                lift: taps * 0.34, reach: sway * 0.07, rotation: taps * cos(flight * 3 * .pi) * 13,
+                scaleX: 1 - taps * 0.01, scaleY: 1 + taps * 0.01)
+        case .gather:
+            let squeeze = pow(sin(.pi * min(1, flight * 1.5)), 2)
+            let rebound = pow(sin(.pi * max(0, flight * 3 - 2)), 2)
+            pose = BotWorkingPose(
+                lift: rebound * 0.42, rotation: -squeeze * 8,
+                scaleX: 1 - squeeze * 0.02, scaleY: 1 + squeeze * 0.02)
+        case .ponder:
+            let hold = 1 - pow(cos(flight * .pi), 8)
+            pose = BotWorkingPose(lift: arc * 0.44, reach: -hold * 0.065, rotation: -hold * 14)
+        case .wave:
+            pose = BotWorkingPose(
+                lift: arc * 0.6, reach: arc * 0.055, rotation: sin(flight * 4 * .pi) * sin(flight * .pi) * 16)
         }
         pose.scaleX += squash
         pose.scaleY -= squash
@@ -341,31 +403,42 @@ struct BotWorkingAvatarView: View {
     let bot: BotSummary
     let imageData: Data?
     var size: CGFloat = 40
-    var activitySignature: [String] = []
-    var activityIcon: Ph = .brain
+    var activity = BotChatActivity()
+    @ObservedObject private var appearanceStore = BotAppearanceStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
     @Environment(\.dockHostResizing) private var hostResizing
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @State private var reaction: UUID?
+    @State private var activityIcon: Ph = .brain
     @State private var showsActivity = false
+    @State private var hovering = false
 
     private var moves: Bool {
-        hostVisible && !hostResizing && !reduceMotion
+        hostVisible && !hostResizing && !reduceMotion && !bot.isHidden && appearanceStore.activityGestures
     }
 
     var body: some View {
         let points = DockWorkspaceScale.points(size, scale: workspaceScale)
+        let appearance = appearanceStore[bot.id] ?? appearanceStore.standard
+        let working = BotStatusMotion(mood: activity.mood) == .working
         BotWorkingAvatarLayer(
             avatar: BotAvatarView(
-                bot: bot, imageData: imageData, size: size, animated: false, animatesToolRing: true,
-                orbits: true, statusMotion: false),
-            size: points, signature: activitySignature, engaged: moves
+                bot: bot, imageData: imageData, size: size, animated: !bot.isHidden, animatesToolRing: true,
+                mood: activity.mood, statusMotion: false),
+            size: points, activity: activity, engaged: moves
         )
         .id(points)
         .botFaceFrame(points)
+        .modifier(
+            BotHoverReaction(
+                id: bot.id, size: points, mood: activity.mood, enabled: !bot.isHidden && appearanceStore.hoverGestures,
+                intensity: appearance.motion, hovered: hovering)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
         .background {
-            DockLayerMotion(kind: .botStride, color: .dockAccent, paused: !moves || showsActivity)
+            DockLayerMotion(kind: .botStride, color: .dockAccent, paused: !moves || !working || showsActivity)
                 .padding(.bottom, -points * 0.15)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -375,14 +448,18 @@ struct BotWorkingAvatarView: View {
                 .dockPadding(3)
                 .background(Circle().fill(Color.dockSurface).shadow(color: .black.opacity(0.18), radius: 1.5, y: 0.5))
                 .overlay(Circle().stroke(Color.dockBorderStrong, lineWidth: 0.75))
-                .offset(x: size * 0.3, y: -size * 0.3)
-                .opacity(moves && showsActivity ? 1 : 0)
+                .offset(x: points * 0.3, y: -points * 0.3)
+                .opacity(moves && working && showsActivity ? 1 : 0)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
         .environment(\.dockBotIndicatorFrame, nil)
-        .onChange(of: activitySignature) { _, next in
-            guard moves, !next.isEmpty else { return }
+        .onChange(of: activity) { previous, next in
+            guard moves, let change = next.change(since: previous) else {
+                showsActivity = false
+                return
+            }
+            activityIcon = change.icon
             showsActivity = true
             reaction = UUID()
         }
@@ -426,13 +503,15 @@ struct BotFacePose {
     }
 }
 
-/// Drives a pose from the clock while the Bot is busy. Idle faces stay still:
+/// Drives busy faces and optional idle expressions. Idle faces default to still:
 /// one 15fps timeline per visible avatar made every list scroll heavy. Busy
 /// faces take every other tick of the shared clock. Paused under Reduce Motion.
 struct BotMotion<Content: View>: View {
     let id: String
     let animated: Bool
     let busy: Bool
+    var idle = false
+    var allowTurn = true
     @ViewBuilder let content: (BotFacePose, Double) -> Content
     @Environment(\.botTurn) private var turn
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -442,20 +521,20 @@ struct BotMotion<Content: View>: View {
 
     var body: some View {
         let moving = hostVisible && !hostResizing && !reduceMotion
-        if let turn, moving {
+        if let turn, moving, allowTurn {
             BotTurningFace(turn: turn) { angle in
-                expression(moving: animated && busy, angle: angle)
+                expression(moving: animated && (busy || idle), angle: angle)
             }
         } else {
-            expression(moving: moving && animated && busy, angle: 0)
+            expression(moving: moving && animated && (busy || idle), angle: 0)
         }
     }
 
     @ViewBuilder private func expression(moving: Bool, angle: Double) -> some View {
         if moving {
             let phase = Double(BotAvatarPresentation.seed(for: id) % 1000) / 100
-            TimelineView(.dockMotion(rate: 15)) { context in
-                content(.at(context.date.timeIntervalSinceReferenceDate + phase, busy: true), angle)
+            TimelineView(.dockMotion(rate: busy ? 15 : 10)) { context in
+                content(.at(context.date.timeIntervalSinceReferenceDate + phase, busy: busy), angle)
             }
         } else {
             content(.rest, angle)
@@ -518,8 +597,9 @@ struct BotHuddle: View {
     var size: CGFloat = 26
     /// Set while the lead is the one running the turn: it then reacts to
     /// each new step exactly like the solo loading avatar.
-    var leadSignature: [String]? = nil
-    var leadIcon: Ph = .brain
+    var leadActivity: BotChatActivity? = nil
+    var partnerMoods: [String: BotMood] = [:]
+    @ObservedObject private var appearanceStore = BotAppearanceStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// What each Bot is doing, keyed by Bot id, shown in its thought bubble.
@@ -542,7 +622,7 @@ struct BotHuddle: View {
             partnerCount: partners.count, leadDone: leadDone, leadSize: leadSize, partnerSize: size)
         let members = members(layout: layout)
         // Pause the schedule in place so the lead keeps its native view when partners join.
-        let needsClock = !partners.isEmpty || (!leadDone && leadSignature == nil)
+        let needsClock = !partners.isEmpty || (!leadDone && leadActivity == nil)
         DockBotFrameClock(isActive: needsClock) { frame in
             let turn = layout.turn(at: frame)
             members
@@ -614,17 +694,19 @@ struct BotHuddle: View {
         let talking = index == active
         let dimmed = index == 0 && leadDone
         // A quick hop as the bubble appears.
-        let bob = talking && phase < 0.3 ? -3 * sin(.pi * phase / 0.3) : 0
+        let bob = appearanceStore.activityGestures && talking && phase < 0.3 ? -3 * sin(.pi * phase / 0.3) : 0
         let scale = talking ? ThoughtBubbleTiming.scale(phase) : 0
         return Group {
-            if index == 0, !leadDone, let leadSignature {
+            if index == 0, !leadDone, let leadActivity {
                 BotWorkingAvatarView(
                     bot: bot, imageData: avatars[bot.id], size: size,
-                    activitySignature: leadSignature, activityIcon: leadIcon)
+                    activity: leadActivity
+                )
+                .id(bot.id)
             } else {
                 BotAvatarView(
                     bot: bot, imageData: avatars[bot.id], size: size, animated: !dimmed,
-                    mood: dimmed ? .idle : talking ? .replying : .tool, orbits: false)
+                    mood: dimmed ? .idle : partnerMoods[bot.id] ?? (talking ? .replying : .tool), orbits: false)
             }
         }
         .opacity(dimmed ? 0.45 : 1)
@@ -738,24 +820,36 @@ struct BotFaceMark: View {
     var theme: DockThemeID?
     var showsToolRing = true
     var accessory: HermFaceAccessory = .none
+    var profileID: String?
+    var previewAppearance: BotAppearance?
+    @ObservedObject private var appearanceStore = BotAppearanceStore.shared
     @ObservedObject private var themeStore = DockThemeStore.shared
     @DockChromeTheme private var chrome
 
     var body: some View {
+        let appearance = previewAppearance ?? appearanceStore[profileID ?? id] ?? appearanceStore.standard
         // The skin colors the face; the chrome under it inks the outline (a preview's own skin inks itself).
         let ink = theme ?? chrome
         let theme = theme ?? themeStore.selectedThemeID
         let mood = self.mood ?? (busy ? .tool : .idle)
-        BotMotion(id: id, animated: animated, busy: mood.moves) { pose, angle in
-            Canvas { ctx, _ in
-                ctx.translateBy(x: size * 0.2, y: size * 0.2)
-                Self.draw(
-                    in: &ctx, id: id, size: size, mood: mood, pose: pose, theme: theme, ink: ink,
-                    showsToolRing: showsToolRing, accessory: accessory, turnAngle: angle)
+        let genes = HermFaceGenes(id: id)
+        BotPointerTracking(enabled: animated && appearance.tracking && appearanceStore.hoverGestures, size: size) {
+            pointer in
+            BotMotion(
+                id: id, animated: animated, busy: mood.moves, idle: mood == .idle && appearance.idle,
+                allowTurn: appearance.spins
+            ) { pose, angle in
+                Canvas { ctx, _ in
+                    ctx.translateBy(x: size * 0.2, y: size * 0.2)
+                    Self.draw(
+                        in: &ctx, id: id, size: size, mood: mood, pose: pose, theme: theme, ink: ink,
+                        showsToolRing: showsToolRing, accessory: accessory, turnAngle: angle, appearance: appearance,
+                        pointer: pointer, genes: genes)
+                }
+                .frame(width: size * 1.4, height: size * 1.4)
             }
-            .frame(width: size * 1.4, height: size * 1.4)
+            .frame(width: size, height: size)
         }
-        .frame(width: size, height: size)
     }
 
     /// The still, skin-neutral 160px PNG saved to Hermes; `matchesHermFace` recognizes it.

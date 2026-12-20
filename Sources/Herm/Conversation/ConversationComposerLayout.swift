@@ -26,7 +26,7 @@ struct ConversationComposerLayout<Transcript: View, Composer: View>: View {
                 .dockPadding(.bottom, 12)
                 .opacity(showsWelcome ? 1 : 0)
                 .accessibilityHidden(!showsWelcome)
-                .allowsHitTesting(false)
+                .allowsHitTesting(showsWelcome)
 
             transcript
                 .opacity(showsWelcome ? 0 : 1)

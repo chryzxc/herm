@@ -69,8 +69,8 @@ TIMER_WINDOW = 8
 BUDGET = {
     'DockModel @Published': 118,
     'ControlCenterModel @Published': 93,
-    'DockModel whole-model observers': 26,
-    'ControlCenterModel whole-model observers': 25,
+    'DockModel whole-model observers': 21,
+    'ControlCenterModel whole-model observers': 24,
 }
 
 

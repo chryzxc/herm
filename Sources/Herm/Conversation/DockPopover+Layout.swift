@@ -10,22 +10,26 @@ extension DockPopover {
     }
 
     private func observeWorkspaceLifecycle<V: View>(_ view: V) -> some View {
-        view
+        let kanbanSession =
+            hostPresentation.isVisible && controlCenter.capabilityAvailable("kanban")
+            ? model.kanbanSessionID : nil
+        return
+            view
             .onReceive(model.objectWillChange) { _ in
                 conversationPerformance.recordModelPublication()
             }
             .onChange(of: controlCenter.capabilities) { _, capabilities in
                 handleCapabilitiesChange(capabilities)
             }
-            .task(id: "\(model.kanbanSessionID ?? ""):\(hostPresentation.isVisible)") {
-                guard hostPresentation.isVisible else { return }
+            .task(id: kanbanSession) {
+                guard kanbanSession != nil else { return }
                 // Keeps chat kanban handoff notices current while the Activity
                 // panel (which polls on its own) is closed.
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(15))
                     guard !Task.isCancelled, let sessionID = model.kanbanSessionID,
                         controlCenter.capabilityAvailable("kanban")
-                    else { continue }
+                    else { return }
                     controlCenter.refreshSessionKanban(for: sessionID, quiet: true)
                 }
             }

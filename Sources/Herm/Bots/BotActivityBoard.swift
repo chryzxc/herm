@@ -221,6 +221,15 @@ final class CanonicalBotChatActivity {
         states[ProfileScopedID(profileID: chat.profileID, resourceID: chat.sessionID)]
     }
 
+    func mood(for chat: BotChatReference, prompt: SidebarSessionStatus?) -> BotMood {
+        if let state = prompt?.activityState { return state.botMood }
+        switch status(for: chat) {
+        case .running: return .tool
+        case .finished: return .done
+        case nil: return .idle
+        }
+    }
+
     func record(sessionID: String, profileID: String?, state: State?) {
         let matches = chats.filter { $0.resourceID == sessionID && (profileID == nil || $0.profileID == profileID) }
         guard matches.count == 1, let key = matches.first else { return }

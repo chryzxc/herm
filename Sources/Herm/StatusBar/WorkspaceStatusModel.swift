@@ -75,6 +75,8 @@ final class WorkspaceStatusModel: ObservableObject {
         self.model = model
         self.control = control
         let sources = control.taskSuggestionSources
+        let disabledKey = TaskSourcePreferences.storageKey(for: model.gatewaySettings)
+        let hiddenKey = TaskSuggestionMemory.hiddenKey(for: model.gatewaySettings)
         Publishers.MergeMany([
             control.$globalKanbanTasks.map { _ in () }.eraseToAnyPublisher(),
             control.$globalKanbanIsCurrent.map { _ in () }.eraseToAnyPublisher(),
@@ -85,8 +87,7 @@ final class WorkspaceStatusModel: ObservableObject {
             sources.$providers.map { _ in () }.eraseToAnyPublisher(),
             sources.$projectByRepository.map { _ in () }.eraseToAnyPublisher(),
             control.$projectProfileID.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in () }
-                .eraseToAnyPublisher(),
+            HermPreferenceChanges.publisher { [$0.string(forKey: disabledKey), $0.string(forKey: hiddenKey)] },
         ])
         .debounce(for: .milliseconds(150), scheduler: DispatchQueue.main)
         .sink { [weak self] _ in self?.refreshLocalTaskSummary() }

@@ -1,6 +1,7 @@
 import Foundation
 
 struct OfficeSessionActivity {
+    private var titles: [ProfileScopedID: String] = [:]
     private let aliases: [ProfileScopedID: String]
     private(set) var steps: [ProfileScopedID: [LatestActivityItem]] = [:]
 
@@ -10,11 +11,27 @@ struct OfficeSessionActivity {
                 guard let profile = session.profileID, let storedID = session.storedSessionID else { return nil }
                 return (ProfileScopedID(profileID: profile, resourceID: session.id), storedID)
             }, uniquingKeysWith: { first, _ in first })
+        for session in sessions where session.profileID != nil {
+            let key = canonical(ProfileScopedID(profileID: session.profileID, resourceID: session.id))
+            titles[key] = session.title
+        }
         for item in activity {
             let key = ProfileScopedID(profileID: item.profileID, resourceID: item.sessionID)
             guard key.profileID != nil else { continue }
             steps[canonical(key), default: []].append(item)
         }
+    }
+
+    func enriched(_ item: BotLiveWork) -> BotLiveWork {
+        guard let id = item.sessionID else { return item }
+        let key = canonical(ProfileScopedID(profileID: item.profileID, resourceID: id))
+        var work = item
+        work.sessionID = key.resourceID
+        if work.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            work.title = titles[key] ?? steps[key]?.first?.sessionTitle
+        }
+        if work.detail == nil && work.status == .working { work.detail = steps[key]?.first?.activityName }
+        return work
     }
 
     func canonical(_ key: ProfileScopedID) -> ProfileScopedID {
@@ -122,17 +139,15 @@ struct OfficeWorkActions {
     var sendToBot: ((String, BotSummary, @escaping (String?) -> Void) -> Void)?
 }
 
-/// A short, presentation-only gesture a bot plays when Hermes reports a status change
-/// or when it arrives next to a colleague. It never implies work Hermes did not report.
+/// A short, presentation-only gesture a bot plays when Hermes reports a status change. It never implies work Hermes did not report.
 enum OfficeBotReaction: Equatable {
-    case celebrate, alert, nod, wave
+    case celebrate, alert, nod
 
     var duration: Double {
         switch self {
         case .celebrate: 1.8
         case .alert: 2.2
         case .nod: 0.9
-        case .wave: 1.6
         }
     }
 
@@ -164,5 +179,136 @@ extension OfficeAgentStatus {
         case .idle: 0.8
         case .stale: 0.35
         }
+    }
+}
+
+@MainActor
+extension OfficeSessionActivity {
+    static func belongsToMain(
+        profile: String?, session: String, botIDs: Set<String>, botSessions: Set<String>
+    ) -> Bool {
+        // Session IDs can repeat across profiles. Only infer ownership from the ID for legacy rows.
+        if let profile { return !botIDs.contains(profile) }
+        return !botSessions.contains(session)
+    }
+
+    static func mainSessions(
+        model: DockModel, control: ControlCenterModel, botMode: BotModeModel,
+        liveWork: [BotLiveWork], activity: OfficeSessionActivity, canonicalID: (String) -> String
+    ) -> [OfficeMainSession] {
+        let botIDs = Set(botMode.bots.filter { !$0.isDefault }.map(\.id))
+        let namedBotSessionIDs = Set(liveWork.filter { botIDs.contains($0.profileID) }.compactMap(\.sessionID))
+        let currentProfile = model.activeBotProfileID ?? model.sessionProfileID ?? model.profileScopeID
+        let currentID = model.sessionID.map(canonicalID).flatMap {
+            belongsToMain(profile: currentProfile, session: $0, botIDs: botIDs, botSessions: namedBotSessionIDs)
+                ? $0 : nil
+        }
+        let sessionsCurrent: Bool
+        if case .ready = control.projectionState(for: "sessions") {
+            sessionsCurrent = true
+        } else {
+            sessionsCurrent = false
+        }
+        var summaries = control.activeSessions.filter { session in
+            belongsToMain(
+                profile: session.profileID, session: canonicalID(session.id), botIDs: botIDs,
+                botSessions: namedBotSessionIDs)
+        }
+        if let id = currentID, !summaries.contains(where: { canonicalID($0.id) == id }) {
+            summaries.append(
+                .init(
+                    id: id, title: model.sessions.first(where: { $0.id == id })?.displayTitle ?? "Current conversation",
+                    state: "unknown", preview: nil, profileID: currentProfile))
+        }
+        return summaries.map { session in
+            let id = canonicalID(session.id)
+            let current = id == currentID
+            let state: String
+            if current {
+                switch model.status {
+                case .working: state = "working"
+                case .needsApproval: state = "needs_approval"
+                case .needsClarification: state = "needs_clarification"
+                case .idle: state = "idle"
+                case .offline: state = "offline"
+                }
+            } else {
+                state = sessionsCurrent ? session.state : "unknown"
+            }
+            let key = activity.canonical(ProfileScopedID(profileID: session.profileID, resourceID: session.id))
+            let activities = activity.steps[key, default: []].prefix(12).map {
+                OfficeMainSession.Activity(id: $0.id, name: $0.activityName, timestamp: $0.timestamp)
+            }
+            return OfficeMainSession(
+                id: id, title: session.title, state: state, isCurrent: current, activities: activities)
+        }
+    }
+
+    static func liveWork(
+        model: DockModel, control: ControlCenterModel, botMode: BotModeModel, activity: OfficeSessionActivity
+    ) -> [BotLiveWork] {
+        guard model.status != .offline else { return [] }
+        let currentProfile =
+            model.activeBotProfileID ?? model.sessionProfileID ?? model.profileScopeID
+            ?? botMode.bots.first(where: \.isDefault)?.id
+        let current = Set(
+            model.currentSessionIDs.map {
+                activity.canonical(ProfileScopedID(profileID: currentProfile, resourceID: $0))
+            })
+        var work = model.liveBotWork.map(activity.enriched)
+        guard case .ready = control.projectionState(for: "sessions") else { return work }
+        var known = Set(
+            work.compactMap { item in
+                item.sessionID.map { ProfileScopedID(profileID: item.profileID, resourceID: $0) }
+            })
+        for session in control.activeSessions {
+            guard let profile = session.profileID, botMode.botsByID[profile] != nil else { continue }
+            let key = activity.canonical(ProfileScopedID(profileID: profile, resourceID: session.id))
+            let lane = OfficeMainSession.lane(for: session.state)
+            guard !current.contains(key), lane == .running || lane == .blocked, known.insert(key).inserted
+            else { continue }
+            work.append(
+                BotLiveWork(
+                    profileID: profile, sessionID: key.resourceID, status: lane == .blocked ? .blocked : .working,
+                    title: session.title, detail: lane == .running ? activity.steps[key]?.first?.activityName : nil))
+        }
+        return work
+    }
+}
+
+extension OfficePreviewAgentPresentation {
+    var workHeadline: String {
+        let title = liveWork == nil ? mainSession?.title ?? taskData?.title : liveWork?.title
+        return [title, monitorDetail].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? "Activity details unavailable"
+    }
+
+    func matchesOfficeQuery(_ query: String) -> Bool {
+        query.isEmpty || displayName.localizedCaseInsensitiveContains(query)
+            || workHeadline.localizedCaseInsensitiveContains(query)
+            || reportedWork.contains {
+                $0.title?.localizedCaseInsensitiveContains(query) == true
+                    || $0.detail?.localizedCaseInsensitiveContains(query) == true
+            }
+    }
+}
+
+/// Slide a sign sideways before dropping its task, keeping the pointer over the bot.
+enum OfficeLabelLayout {
+    static func place(size: CGSize, above point: CGPoint, bounds: CGRect, flipped: Bool, occupied: [CGRect]) -> CGRect?
+    {
+        let area = bounds.insetBy(dx: 8, dy: 8)
+        guard size.width <= area.width, size.height <= area.height else { return nil }
+        let y = flipped ? point.y - size.height - 2 : point.y + 2
+        let center = point.x - size.width / 2
+        let reach = max(0, size.width / 2 - 12)
+        for offset in [0, -reach, reach] {
+            let frame = CGRect(
+                x: min(area.maxX - size.width, max(area.minX, (center + offset).rounded())),
+                y: min(area.maxY - size.height, max(area.minY, y.rounded())),
+                width: size.width, height: size.height)
+            if !occupied.contains(where: { $0.insetBy(dx: -3, dy: -3).intersects(frame) }) { return frame }
+        }
+        return nil
     }
 }

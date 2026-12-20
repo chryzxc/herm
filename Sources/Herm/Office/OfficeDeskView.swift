@@ -20,6 +20,8 @@ struct OfficeDeskView: View {
     let isKanbanCurrent: Bool
     let isOnline: Bool
     var actions = OfficeWorkActions()
+    var gatewayGroups: [OfficeGatewayGroup] = []
+    var onGateway: (String) -> Void = { _ in }
     /// Kanban tasks that can be dragged onto a bot in the scene to assign them.
     var draggableTaskIDs: Set<String> = []
     /// The wall-board lane last clicked in the scene; the token repeats a click on the same lane.
@@ -27,14 +29,71 @@ struct OfficeDeskView: View {
     var focusToken = 0
     let onFocus: (String) -> Void
     /// Moves the camera to a bot without leaving the desk, for replay.
+    var onLocate: (String) -> Void = { _ in }
     var onReplay: (String) -> Void = { _ in }
 
     @Namespace private var tabs
+    @State private var activeOnly = false
     @State private var hoveredID: String?
     @State private var replayIndex: Int?
     @State private var isReplaying = false
 
     var body: some View {
+        if gatewayGroups.isEmpty { tabsView } else { gatewayRoster }
+    }
+
+    private var gatewayRoster: some View {
+        let query = crewQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let groups = gatewayGroups.compactMap { $0.filtered(query: query, activeOnly: activeOnly) }
+        return VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                ForEach([false, true], id: \.self) { active in
+                    DockTabButton(
+                        title: active ? "Active work" : "All bots", isSelected: active == activeOnly,
+                        selectionNamespace: tabs, fillsWidth: true
+                    ) { activeOnly = active }
+                }
+            }
+            .dockTabTrack()
+            .dockPadding([.top, .horizontal], 14)
+            DockSearchField(
+                placeholder: "Find a bot, gateway or task", text: $crewQuery, accessibilityID: "office.all.search"
+            )
+            .dockPadding(14)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    if groups.isEmpty {
+                        empty(
+                            activeOnly ? "No matching work" : "No matching bots",
+                            detail: "Try a different bot, gateway or task.", icon: .users)
+                    }
+                    ForEach(groups) { group in
+                        let matches = group.agents
+                        DockSectionHeader(
+                            title: group.name, count: matches.count,
+                            style: DockThemePalette(theme: DockThemeRuntime.current), isContentHeader: true,
+                            icon: .globe
+                        ) {
+                            DockIconButton(icon: .arrowUpRight, label: "Open \(group.name) office", size: 28) {
+                                onGateway(group.id)
+                            }
+                        }
+                        if let notice = group.notice ?? (matches.isEmpty ? "No bots reported" : nil) {
+                            Text(notice).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                        }
+                        ForEach(matches) { agent in
+                            let status = OfficeAgentStatus(agent: agent, isDataCurrent: true)
+                            botRow(agent, showsWork: status != .idle && status != .stale, group: group)
+                        }
+                    }
+                }
+                .dockPadding(14)
+            }
+        }
+    }
+
+    private var tabsView: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 2) {
                 ForEach(OfficeDeskTab.allCases, id: \.self) { item in
@@ -91,24 +150,20 @@ struct OfficeDeskView: View {
 
     private func workSection(_ title: String, agents: [OfficePreviewAgentPresentation]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title).dockFont(.body, weight: .semibold)
-                Spacer()
-                Text(agents.count.formatted()).dockFont(.metadata, weight: .medium)
-                    .foregroundStyle(Color.dockMetadataText).monospacedDigit()
-                    .accessibilityLabel("\(agents.count) bots")
-            }
-            .dockPadding(.horizontal, 6)
-            .accessibilityAddTraits(.isHeader)
+            let status = agents.first.map { OfficeAgentStatus(agent: $0, isDataCurrent: isKanbanCurrent) }
+            DockSectionHeader(
+                title: title, count: agents.count, style: DockThemePalette(theme: DockThemeRuntime.current),
+                isContentHeader: true, icon: status?.symbol, tint: status?.color ?? .dockSecondaryText
+            ) { EmptyView() }
             ForEach(agents) { agent in botRow(agent, showsWork: true) }
         }
     }
 
     private var crew: some View {
         let query = crewQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matching = agents.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+        let matching = agents.filter { $0.matchesOfficeQuery(query) }
         return VStack(alignment: .leading, spacing: 0) {
-            DockSearchField(placeholder: "Find a bot", text: $crewQuery, accessibilityID: "office.crew.search")
+            DockSearchField(placeholder: "Find a bot or task", text: $crewQuery, accessibilityID: "office.crew.search")
                 .dockPadding(14)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
@@ -118,7 +173,10 @@ struct OfficeDeskView: View {
                             detail: query.isEmpty ? "Bots appear when Hermes reports the roster." : "Try another name.",
                             icon: .users)
                     }
-                    ForEach(matching) { agent in botRow(agent, showsWork: false) }
+                    ForEach(matching) { agent in
+                        botRow(agent, showsWork: false)
+                        Divider().dockPadding(.leading, 48)
+                    }
                 }
                 .dockPadding(.horizontal, 14)
                 .dockPadding(.bottom, 14)
@@ -126,92 +184,92 @@ struct OfficeDeskView: View {
         }
     }
 
-    private func botRow(_ agent: OfficePreviewAgentPresentation, showsWork: Bool) -> some View {
+    private func botRow(_ agent: OfficePreviewAgentPresentation, showsWork: Bool, group: OfficeGatewayGroup? = nil)
+        -> some View
+    {
         let status = OfficeAgentStatus(agent: agent, isDataCurrent: isKanbanCurrent)
-        let bot = bots.first { $0.id == agent.faceID }
-        let summary = agent.liveWork == nil ? agent.taskData?.title ?? agent.mainSession?.title : agent.liveWork?.title
-        let row = Button {
-            onFocus(agent.id)
-        } label: {
-            HStack(alignment: .center, spacing: 10) {
-                ZStack(alignment: .bottomTrailing) {
-                    if let bot {
-                        BotAvatarView(bot: bot, imageData: avatarImages[bot.id], size: 30)
-                    } else {
-                        DockIcon(.cpu, size: 16, color: .dockSecondaryText).frame(width: 30, height: 30)
-                    }
-                    DockStatusDot(tone: status.tone, size: 8)
-                        .overlay(Circle().stroke(Color.dockCanvas, lineWidth: 1.5))
-                }
-                .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(agent.name).dockFont(.body, weight: .semibold).lineLimit(1)
-                        Spacer(minLength: 4)
-                        DockStatusPill(tone: status.tone, text: status.label, symbol: status.symbol)
-                            .fixedSize()
-                    }
-                    if showsWork {
-                        if agent.reportedWork.count > 1 {
-                            let sessions = agent.reportedWork.filter { $0.sessionID != nil }.count
-                            let count = agent.reportedWork.count
-                            Text(sessions == count ? "\(count) active sessions" : "\(count) active items")
-                                .dockFont(.metadata, weight: .medium)
-                                .foregroundStyle(Color.dockSecondaryText)
-                            ForEach(agent.reportedWork.prefix(2)) { item in
-                                sessionPreview(item)
-                            }
+        let bot = group?.bots[agent.id] ?? bots.first { $0.id == agent.faceID }
+        let active = status != .idle && status != .stale
+        let row = HStack(alignment: .top, spacing: 4) {
+            Button {
+                onFocus(agent.id)
+            } label: {
+                HStack(alignment: .top, spacing: 9) {
+                    ZStack(alignment: .bottomTrailing) {
+                        if let bot {
+                            BotAvatarView(
+                                bot: bot, imageData: avatarImages[group == nil ? bot.id : agent.id], size: 32,
+                                mood: status.botMood)
                         } else {
-                            if let summary {
-                                Text(summary).dockFont(.body).foregroundStyle(Color.dockPrimaryText)
-                                    .lineLimit(2)
-                            }
-                            if let detail = agent.monitorDetail, detail != summary {
-                                Text(detail).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                                    .lineLimit(2)
+                            DockIcon(.cpu, size: 16, color: .dockSecondaryText).frame(width: 32, height: 32)
+                        }
+                        DockStatusDot(tone: status.tone, size: 8)
+                            .overlay(Circle().stroke(Color.dockCanvas, lineWidth: 1.5))
+                    }
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Text(agent.name).dockFont(.body, weight: .semibold).lineLimit(1)
+                            Spacer(minLength: 0)
+                            DockStatusPill(tone: status.tone, text: status.label, symbol: status.symbol).fixedSize()
+                        }
+                        if active {
+                            if showsWork && agent.reportedWork.count > 1 {
+                                ForEach(agent.reportedWork) { item in
+                                    Divider()
+                                    sessionPreview(
+                                        item, mixed: agent.reportedWork.contains { $0.status != item.status })
+                                }
+                            } else {
+                                workText(agent.workHeadline, detail: showsWork ? agent.monitorDetail : nil)
                             }
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                .multilineTextAlignment(.leading)
+                .contentShape(Rectangle())
             }
-            .frame(minHeight: 44)
-            .dockPadding(.leading, 8)
-            .dockPadding(.vertical, showsWork ? 7 : 0)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.dockHover)
-        .accessibilityHint("Shows this bot's work and centers the office camera")
-        let chat = HStack(alignment: showsWork ? .top : .center, spacing: DockSpacing.control) {
-            row
-            if let bot, let openChat = actions.openBotChat {
-                DockIconButton(
-                    icon: .chatCircle, label: "Chat with \(bot.name)", size: 28,
-                    style: DockThemePalette(theme: DockThemeRuntime.current)
-                ) { openChat(bot) }
-                .dockPadding(.top, showsWork ? 8 : 0)
-                .dockPadding(.trailing, 6)
+            .buttonStyle(.dockHover)
+            .accessibilityHint("Shows bot details and centers the office camera")
+            VStack(spacing: 2) {
+                DockIconButton(icon: .crosshair, label: "Locate \(agent.name) in Office", size: 28) {
+                    onLocate(agent.id)
+                }
+                if let bot, let openChat = actions.openBotChat {
+                    DockIconButton(icon: .chatCircle, label: "Chat with \(bot.name)", size: 28) { openChat(bot) }
+                }
             }
         }
+        .dockPadding(showsWork ? 10 : 6)
+        .onHover { hoveredID = $0 ? agent.id : (hoveredID == agent.id ? nil : hoveredID) }
         return Group {
             if showsWork {
-                chat
-                    .dockCard(padding: 0, isActive: hoveredID == agent.id)
-                    .onHover { hoveredID = $0 ? agent.id : (hoveredID == agent.id ? nil : hoveredID) }
+                row.dockSignageCard(tone: status.tone, highlighted: hoveredID == agent.id)
             } else {
-                chat
+                row.dockListRow(isHighlighted: hoveredID == agent.id)
             }
         }
     }
 
-    private func sessionPreview(_ item: BotLiveWork) -> some View {
+    private func sessionPreview(_ item: BotLiveWork, mixed: Bool) -> some View {
         let status: OfficeAgentStatus = item.status == .blocked ? .blocked : .working
-        return HStack(spacing: 6) {
-            Text(item.title ?? "Session details unavailable").lineLimit(1)
-            Spacer(minLength: 4)
-            DockStatusPill(tone: status.tone, text: status.label, symbol: status.symbol).fixedSize()
+        return VStack(alignment: .leading, spacing: 3) {
+            if mixed {
+                Label(status.label, icon: status.symbol).dockFont(.metadata).foregroundStyle(status.color)
+            }
+            workText(item.title ?? item.detail ?? "Session details unavailable", detail: item.detail)
         }
-        .dockFont(.metadata)
-        .foregroundStyle(Color.dockSecondaryText)
+    }
+
+    private func workText(_ title: String, detail: String?) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).dockFont(.body).foregroundStyle(Color.dockPrimaryText).lineLimit(2).help(title)
+            if let detail, !detail.isEmpty, detail != title {
+                Label(detail, icon: .arrowBendUpRight).dockFont(.metadata)
+                    .foregroundStyle(Color.dockSecondaryText).lineLimit(2).help(detail)
+            }
+        }
     }
 
     private var visibleEvents: [OfficeDeskEvent] { events.filter { eventFilter == nil || $0.kind == eventFilter } }
@@ -332,7 +390,16 @@ struct OfficeDeskView: View {
                 .dockWell()
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(event.title).dockFont(.body, weight: .medium)
+                if let id = event.agentID, let bot = agents.first(where: { $0.id == id }) {
+                    Button {
+                        onLocate(id)
+                    } label: {
+                        Label(bot.name, icon: .crosshair)
+                    }
+                    .buttonStyle(.dockLink)
+                    .help("Locate this bot in Office")
+                }
+                Text(event.title).dockFont(.body, weight: .semibold)
                     .foregroundStyle(Color.dockPrimaryText).lineLimit(3)
                 Text(event.context).dockFont(.metadata)
                     .foregroundStyle(Color.dockSecondaryText).lineLimit(2)
@@ -343,18 +410,13 @@ struct OfficeDeskView: View {
                 .help(event.timestamp.formatted(date: .abbreviated, time: .shortened))
         }
         .dockPadding(.vertical, 9)
-        .accessibilityElement(children: .combine)
+        .dockListRow(isHighlighted: event.id == replayedEventID)
+        .accessibilityElement(children: .contain)
     }
 
     private func empty(_ title: String, detail: String, icon: Ph) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            DockIcon(icon, size: 17, color: .dockSecondaryText)
-            Text(title).dockFont(.body, weight: .semibold).foregroundStyle(Color.dockPrimaryText)
-            Text(detail).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .dockPadding(12)
+        DockEmptyState(title: title, detail: detail, icon: icon) { EmptyView() }
+            .dockPadding(12)
     }
 }
 

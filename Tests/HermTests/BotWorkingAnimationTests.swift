@@ -14,6 +14,41 @@ struct BotWorkingAnimationTests {
         #expect(BotAvatarPresentation.face(for: .idle, hovered: false, animated: true, hidden: false) == .idle)
     }
 
+    @Test func thinkingEyesLeadTheTiltAndHold() {
+        func thinking(_ t: Double) -> HermFaceGesture {
+            HermFaceGesture(mood: .thinking, pose: BotFacePose(t: t))
+        }
+        #expect(thinking(0.1).gaze.width < thinking(0).gaze.width)
+        #expect(thinking(0.1).tilt == 0)
+        #expect(thinking(0.5).tilt == -5)
+        #expect(thinking(0.5).gaze == thinking(1.1).gaze)
+        #expect(thinking(3.6).gaze == thinking(0).gaze)
+        #expect(HermFaceGesture(mood: .idle, pose: .rest).gaze == .zero)
+    }
+
+    @Test func eyesLeadTheHeadAcrossBothSides() {
+        func scan(_ t: Double) -> HermFaceGesture {
+            HermFaceGesture(mood: .tool, pose: BotFacePose(t: t))
+        }
+        #expect(scan(0.12).gaze.width > 0 && scan(0.12).yaw == 0)
+        #expect(scan(0.6).yaw > 0.3)
+        #expect(scan(1.8).yaw < -0.3)
+        #expect(abs(scan(2.4).yaw - scan(0).yaw) < 0.0001)
+        for mood in BotMood.allCases {
+            let still = HermFaceGesture(mood: mood, pose: .rest)
+            #expect(still.yaw == 0 && still.pitch == 0)
+        }
+    }
+
+    @Test func peekHoldsAndSkipHasASmallerSecondHop() {
+        let peek = BotWorkingPose.reaction(at: 0.5, variation: 4)
+        #expect(peek.reach > 0.1 && peek.rotation < -9)
+        let first = BotWorkingPose.reaction(at: 0.33, variation: 5)
+        let second = BotWorkingPose.reaction(at: 0.67, variation: 5)
+        #expect(first.lift > second.lift && second.lift > 0.3)
+        #expect(BotWorkingPose.reaction(at: 0.5, variation: 5).lift < 0.001)
+    }
+
     @Test func doubleNodStaysCentered() {
         for time in [0.33, 0.67] {
             let pose = BotWorkingPose.reaction(at: time, variation: 3)
@@ -46,8 +81,8 @@ struct BotWorkingAnimationTests {
                 #expect(pose.lift >= 0 && pose.lift <= 1)
                 #expect(abs(pose.reach) <= 0.3)
                 #expect(abs(pose.rotation) <= 25)
-                #expect((0.9...1.1).contains(pose.scaleX))
-                #expect((0.9...1.1).contains(pose.scaleY))
+                #expect((0.98...1.02).contains(pose.scaleX))
+                #expect((0.98...1.02).contains(pose.scaleY))
             }
         }
     }

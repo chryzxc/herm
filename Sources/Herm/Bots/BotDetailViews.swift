@@ -36,6 +36,8 @@ struct BotProfileEditorSheet: View {
     @State private var avatarPreview: Data?
     @State private var pendingAvatarData: Data?
     @State private var clearsAvatar = false
+    @ObservedObject private var appearanceStore = BotAppearanceStore.shared
+    @State private var appearanceDraft: BotAppearance?
     @State private var faceAccessoryDraft: HermFaceAccessory?
     @State private var showsSoul = false
     @State private var showsSkills = false
@@ -193,13 +195,31 @@ struct BotProfileEditorSheet: View {
             seed: usesHermFace ? preview.faceSeed : bot.id, accessory: selectedAccessory)
         return VStack(spacing: 10) {
             ZStack {
-                BotAvatarView(bot: preview, imageData: displayedAvatar, size: 96, animated: false, mood: .idle)
-                    .id(identity)
-                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                if usesHermFace {
+                    BotFaceMark(
+                        id: preview.faceSeed, size: 96, animated: true, mood: .idle, accessory: selectedAccessory,
+                        previewAppearance: effectiveAppearance)
+                } else {
+                    BotAvatarView(bot: preview, imageData: displayedAvatar, size: 96, animated: false, mood: .idle)
+                }
             }
+            .id(identity)
+            .transition(.opacity.combined(with: .scale(scale: 0.94)))
             .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.24), value: selectedAccessory)
             .accessibilityHidden(true)
-            if usesHermFace { accessoryPicker }
+            if usesHermFace {
+                if effectiveAppearance != .scout { accessoryPicker }
+                Toggle(
+                    "Custom appearance on this Mac",
+                    isOn: Binding(
+                        get: { appearanceDraft != nil },
+                        set: { appearanceDraft = $0 ? appearanceStore.standard : nil }
+                    )
+                ).toggleStyle(.dockSwitch).dockFont(.body)
+                if let draft = Binding($appearanceDraft) {
+                    BotAppearancePicker(selection: draft)
+                }
+            }
             avatarButtons
             if let avatarError { ModalNote(text: avatarError, icon: .warning, tone: .dockWarning) }
             if !usesHermFace, displayedAvatar != nil {
@@ -237,7 +257,11 @@ struct BotProfileEditorSheet: View {
         return !currentBot.hasAvatar
     }
 
-    private var selectedAccessory: HermFaceAccessory { faceAccessoryDraft ?? currentBot.liveFaceAccessory }
+    private var effectiveAppearance: BotAppearance { appearanceDraft ?? appearanceStore.standard }
+
+    private var selectedAccessory: HermFaceAccessory {
+        effectiveAppearance == .scout ? .none : (faceAccessoryDraft ?? currentBot.liveFaceAccessory)
+    }
 
     private var avatarBot: BotSummary {
         var preview = currentBot
@@ -251,7 +275,7 @@ struct BotProfileEditorSheet: View {
 
     private var accessoryPicker: some View {
         HStack(spacing: 12) {
-            Text("Accessory")
+            Text("Profile accessory")
                 .dockFont(.body, weight: .semibold)
             DockMenuPicker(
                 title: selectedAccessory.title,
@@ -471,6 +495,7 @@ struct BotProfileEditorSheet: View {
     }
 
     private func load() async {
+        appearanceDraft = appearanceStore[bot.id]
         async let runtimeConfig = model.runtimeConfig(for: bot)
         detail = await model.profileDetail(for: bot)
         selectedProvider = detail?.provider ?? ""
@@ -600,6 +625,7 @@ struct BotProfileEditorSheet: View {
             return
         }
 
+        if usesHermFace { appearanceStore[bot.id] = appearanceDraft }
         onDone()
         if isEmbedded {
             pendingAvatarData = nil

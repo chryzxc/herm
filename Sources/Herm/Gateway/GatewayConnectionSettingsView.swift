@@ -1,10 +1,25 @@
 import SwiftUI
 
+extension GatewayWorkspaces {
+    /// The Settings page can be scoped to a peer even while the editor shows Main.
+    func settingsRuntime(
+        for connection: GatewayConnectionSettings, launch: GatewayConnectionSettings, pageRuntime: DockModel?
+    ) -> DockModel? {
+        let main = connection.id == launch.id
+        let owner = main ? paneRuntime(nil) ?? pageRuntime : workspace(connection.id)?.model
+        guard let owner, !owner.hasShutDown, owner.gatewaySettings.usesSameTransport(as: connection) else { return nil }
+        // Before Local is first saved, the store and the running model generate independent IDs.
+        guard owner.gatewaySettings.id == connection.id || (main && launch.mode == .local && connection.mode == .local)
+        else { return nil }
+        return owner
+    }
+}
+
 struct GatewayConnectionSettingsView: View {
     @StateObject private var model: GatewayConnectionModel
     @ObservedObject private var store: GatewayConnectionStore
     @ObservedObject private var workspaces: GatewayWorkspaces
-    private let primaryRuntime: DockModel?
+    private let pageRuntime: DockModel?
     @State private var confirmsRestart = false
     @State private var confirmsLocalAlongside = false
     @State private var confirmsRemoval = false
@@ -19,7 +34,7 @@ struct GatewayConnectionSettingsView: View {
     ) {
         self.store = store
         self.workspaces = workspaces
-        self.primaryRuntime = primaryRuntime
+        self.pageRuntime = primaryRuntime
         _model = StateObject(wrappedValue: GatewayConnectionModel(store: store))
         self.onRestart = onRestart
     }
@@ -149,10 +164,10 @@ struct GatewayConnectionSettingsView: View {
     }
 
     private var apiServerTarget: GatewayAPIServerTarget? {
-        let running =
-            model.draft.id == store.launchSettings.id
-            ? primaryRuntime : workspaces.workspace(model.draft.id)?.model
-        guard let running, !running.hasShutDown else { return nil }
+        guard
+            let running = workspaces.settingsRuntime(
+                for: model.draft, launch: store.launchSettings, pageRuntime: pageRuntime)
+        else { return nil }
         return GatewayAPIServerTarget(
             name: running.gatewaySettings.name, client: running.controlRPCClient,
             isCurrent: { [weak running] in running?.hasShutDown == false })
@@ -211,8 +226,14 @@ struct GatewayConnectionSettingsView: View {
     }
 
     @ViewBuilder private func connectionStatus(_ connection: GatewayConnectionSettings) -> some View {
-        if connection.id == store.launchSettings.id, let primaryRuntime {
-            GatewayConnectionStatus(runtime: primaryRuntime)
+        if connection.id == store.launchSettings.id {
+            if let owner = workspaces.settingsRuntime(
+                for: store.launchSettings, launch: store.launchSettings, pageRuntime: pageRuntime)
+            {
+                GatewayConnectionStatus(runtime: owner)
+            } else if pageRuntime != nil {
+                GatewayConnectionStatusLabel(title: "Unavailable")
+            }
         } else if connection.id == store.selected.id, connection.id != store.launchSettings.id {
             GatewayConnectionStatusLabel(title: "Restart required")
         } else if let gateway = workspaces.workspace(connection.id) {

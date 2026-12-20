@@ -52,17 +52,18 @@ struct OfficeHandoffLink: Equatable, Hashable {
     let to: String
 
     static func make(agents: [OfficePreviewAgentPresentation]) -> [OfficeHandoffLink] {
-        var owners: [String: String] = [:]
+        var owners: [String?: [String: String]] = [:]
         for agent in agents {
-            if let session = agent.mainSession { owners[session.id] = agent.id }
+            if let session = agent.mainSession { owners[agent.gatewayID, default: [:]][session.id] = agent.id }
             for work in agent.reportedWork + [agent.liveWork].compactMap({ $0 }) {
-                if let session = work.sessionID { owners[session] = agent.id }
+                if let session = work.sessionID { owners[agent.gatewayID, default: [:]][session] = agent.id }
             }
         }
         var links = Set<OfficeHandoffLink>()
         for agent in agents {
             for work in agent.reportedWork + [agent.liveWork].compactMap({ $0 }) {
-                guard let origin = work.originSessionID, let owner = owners[origin], owner != agent.id else { continue }
+                guard let origin = work.originSessionID, let owner = owners[agent.gatewayID]?[origin], owner != agent.id
+                else { continue }
                 links.insert(OfficeHandoffLink(from: owner, to: agent.id))
             }
         }

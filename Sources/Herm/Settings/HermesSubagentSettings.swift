@@ -36,6 +36,7 @@ struct HermesSubagentSettings: View {
 
 private struct HermesSubagentPage: View {
     @StateObject private var model: HermesSubagentModel
+    @State private var initialLoad = true
     let bots: [BotSummary]
     let avatarImages: [String: Data]
     @State private var choosingBackend: String?
@@ -50,18 +51,11 @@ private struct HermesSubagentPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .top, spacing: 12) {
-                Text(model.notice).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
-                    .lineLimit(3).help(model.notice)
-                Spacer(minLength: 0)
-                DockIconButton(
-                    icon: .arrowsClockwise, label: "Refresh subagents", isBusy: model.busy, hasBackground: false,
-                    size: 24
-                ) {
-                    Task { await model.load() }
-                }
-            }.frame(height: 54, alignment: .top)
+        let loading = initialLoad || model.busy
+        VStack(alignment: .leading, spacing: DockSpacing.page) {
+            SettingsRefreshRow(notice: model.notice, label: "Refresh subagents", busy: loading) {
+                Task { await model.load() }
+            }
             SettingsSection(title: "Routing", subtitle: "How each subagent gets its model", tint: .dockAccent) {
                 if let routing = model.routing {
                     routingOptions(routing)
@@ -103,8 +97,12 @@ private struct HermesSubagentPage: View {
                         .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
                     }
                 } else {
-                    Text("Routing unavailable. Connect a Hermes backend that supports delegation routing.")
-                        .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                    Text(
+                        loading
+                            ? "Checking routing…"
+                            : "Routing unavailable. Connect a Hermes backend that supports delegation routing."
+                    )
+                    .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
                 }
             }
             if let defaults = model.defaults {
@@ -112,13 +110,18 @@ private struct HermesSubagentPage: View {
                     .id(defaults)
             } else {
                 SettingsSection(title: "Subagent defaults", subtitle: "", tint: .dockAccent) {
-                    Text("Subagent defaults unavailable. Refresh to try again.")
-                        .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                    Text(
+                        loading ? "Reading subagent defaults…" : "Subagent defaults unavailable. Refresh to try again."
+                    )
+                    .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
                 }
             }
         }
         .dockButtonSize(.compact)
-        .task { await model.load() }
+        .task {
+            await model.load()
+            initialLoad = false
+        }
         .confirmationDialog(
             "Change subagent routing?",
             isPresented: Binding(get: { choosingBackend != nil }, set: { if !$0 { choosingBackend = nil } })

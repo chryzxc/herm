@@ -5,6 +5,25 @@ import Testing
 @testable import Herm
 
 struct HermFaceTests {
+    @MainActor @Test func presetsRenderDistinctFacesAndHermKeepsTheSeed() throws {
+        let id = "preview"
+        func render(_ preset: BotAppearance) throws -> Data {
+            let renderer = ImageRenderer(
+                content: Canvas { context, _ in
+                    BotFaceMark.draw(
+                        in: &context, id: id, size: 80, mood: .idle, pose: .rest, theme: .clean,
+                        appearance: preset)
+                }.frame(width: 80, height: 80))
+            let image = try #require(renderer.cgImage)
+            return try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        }
+        let renders = try BotAppearance.allCases.map { try render($0) }
+        #expect(Set(renders).count == 3)
+        let genes = HermFaceGenes(id: id)
+        #expect(BotAppearance.herm.eyes(for: genes) == genes.eyes)
+        #expect(HermFaceGenes.Eyes.seeded == [.pill, .dot, .visor, .slit])
+    }
+
     @Test func expandingPickerChoicesDoesNotChangeAutomaticAccessories() {
         let original: [HermFaceAccessory] = [.beret, .roundGlasses, .bowTie, .headphones]
         for id in ["pilot", "rook", "jobfinder", "kite"] {

@@ -19,6 +19,10 @@ struct WorkspaceAction: Identifiable, Codable, Equatable {
         if kind == .prompt, let promptID { return availablePrompts.contains(promptID) }
         return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (kind != .url || url != nil)
     }
+    var canCopyCommand: Bool {
+        kind == .terminal && promptID == nil && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && hasPayload(availablePrompts: [])
+    }
     func visible(in path: String?) -> Bool { project == nil || project == path }
     func conflicts(with actions: [Self]) -> Bool {
         !key.isEmpty && actions.contains { $0.id != id && $0.key == key && (project == nil || $0.visible(in: project)) }

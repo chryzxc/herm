@@ -24,6 +24,10 @@ struct OfficePreviewView: View {
     let subtitle: String
     let onRefresh: () -> Void
     let isRefreshing: Bool
+    let gatewayGroups: [OfficeGatewayGroup]
+    private var agents: [OfficePreviewAgentPresentation] {
+        gatewayGroups.isEmpty ? simulation.agents : gatewayGroups.flatMap(\.agents)
+    }
     let gatewayPicker: GatewayPagePicker?
     let workActions: OfficeWorkActions
     /// A bot's chat shown in place of the desk, so chatting never covers the scene.
@@ -60,7 +64,7 @@ struct OfficePreviewView: View {
         onOpenSession: @escaping (String) -> Void = { _ in }, avatarImages: [String: Data] = [:],
         canAssignTasks: Bool = false, isDataCurrent: Bool = true,
         subtitle: String = "Live bot assignments in a simulated 3D office", onRefresh: @escaping () -> Void = {},
-        isRefreshing: Bool = false, gatewayPicker: GatewayPagePicker? = nil,
+        isRefreshing: Bool = false, gatewayPicker: GatewayPagePicker? = nil, gatewayGroups: [OfficeGatewayGroup] = [],
         workActions: OfficeWorkActions = OfficeWorkActions(), chatPanel: AnyView? = nil,
         onAssignTask: ((KanbanTaskSummary, String) -> Void)? = nil
     ) {
@@ -83,6 +87,7 @@ struct OfficePreviewView: View {
         self.onRefresh = onRefresh
         self.isRefreshing = isRefreshing
         self.gatewayPicker = gatewayPicker
+        self.gatewayGroups = gatewayGroups
         self.workActions = workActions
         self.chatPanel = chatPanel
         self.onAssignTask = onAssignTask
@@ -117,7 +122,7 @@ struct OfficePreviewView: View {
                     if !compact && showsDesk {
                         Group {
                             let maxWidth = max(300, geometry.size.width * 0.7)
-                            desk.frame(width: min(max(deskWidth, 300), maxWidth))
+                            desk(compact: false).frame(width: min(max(deskWidth, 300), maxWidth))
                             deskResizeHandle(maxWidth: maxWidth)
                         }
                         .transition(DockMotion.reveal(from: .leading, reduceMotion: reduceMotion))
@@ -128,7 +133,7 @@ struct OfficePreviewView: View {
                             .opacity(compact && showsDesk ? 0 : 1)
                             .allowsHitTesting(!compact || !showsDesk)
                             .accessibilityHidden(compact && showsDesk)
-                        if compact && showsDesk { desk }
+                        if compact && showsDesk { desk(compact: true) }
                     }
                     .clipped()
                 }
@@ -143,7 +148,7 @@ struct OfficePreviewView: View {
         .onChange(of: liveWork) { _, _ in updateProjection() }
         .onChange(of: botActivity) { _, _ in updateProjection() }
         .onChange(of: isDataCurrent) { _, _ in updateProjection() }
-        .onChange(of: simulation.agents.map(\.id)) { _, ids in
+        .onChange(of: agents.map(\.id)) { _, ids in
             if case .agent(let id) = selection, !ids.contains(id) { selection = nil }
         }
         .onChange(of: statuses) { old, new in
@@ -154,7 +159,7 @@ struct OfficePreviewView: View {
 
     private var statuses: [String: OfficeAgentStatus] {
         Dictionary(
-            simulation.agents.map { ($0.id, OfficeAgentStatus(agent: $0, isDataCurrent: isDataCurrent)) },
+            agents.map { ($0.id, OfficeAgentStatus(agent: $0, isDataCurrent: isDataCurrent)) },
             uniquingKeysWith: { first, _ in first })
     }
 
@@ -162,7 +167,7 @@ struct OfficePreviewView: View {
 
     private var scene: some View {
         OfficePreviewSceneView(
-            agents: simulation.agents, avatarImages: avatarImages, reduceMotion: reduceMotion,
+            agents: agents, avatarImages: avatarImages, reduceMotion: reduceMotion,
             resetToken: cameraResetToken, wholeOffice: wholeOffice, focusAgentID: cameraFocusID,
             onSelectAgent: { select($0) }, onSelectBoard: { openBoard(lane: $0) },
             onDropTask: canDropTasks ? { dropTask($0, on: $1) } : nil, control: control,
@@ -185,11 +190,11 @@ struct OfficePreviewView: View {
 
     @ViewBuilder
     private var blockedToast: some View {
-        if let id = blockedAlert, let agent = simulation.agents.first(where: { $0.id == id }) {
+        if let id = blockedAlert, let agent = agents.first(where: { $0.id == id }) {
             OfficeHUDPanel {
                 HStack(spacing: 10) {
                     DockIcon(.warning, size: 15, color: OfficeAgentStatus.blocked.color)
-                    Text("\(agent.name) is blocked")
+                    Text("\(agent.displayName) is blocked")
                         .dockFont(.body, weight: .semibold)
                         .foregroundStyle(Color.dockPrimaryText)
                         .lineLimit(1)
@@ -242,7 +247,7 @@ struct OfficePreviewView: View {
             }
     }
 
-    private var desk: some View {
+    private func desk(compact: Bool) -> some View {
         VStack(spacing: 0) {
             if let chatPanel {
                 chatPanel
@@ -253,9 +258,13 @@ struct OfficePreviewView: View {
                     tab: $deskTab, crewQuery: $crewQuery, eventFilter: $eventFilter,
                     agents: rosterAgents, bots: bots, avatarImages: avatarImages, events: recentEvents,
                     lanes: simulation.board, isKanbanCurrent: isDataCurrent, isOnline: isOnline,
-                    actions: workActions,
+                    actions: workActions, gatewayGroups: gatewayGroups, onGateway: { gatewayPicker?.selection = $0 },
                     draggableTaskIDs: canDropTasks ? Set(assignableTasks.map(\.id)) : [],
-                    focusLane: boardLane, focusToken: boardLaneToken, onFocus: focus, onReplay: fly
+                    focusLane: boardLane, focusToken: boardLaneToken, onFocus: focus,
+                    onLocate: { id in
+                        fly(id)
+                        if compact { showsDesk = false }
+                    }, onReplay: fly
                 )
             }
         }
@@ -267,10 +276,10 @@ struct OfficePreviewView: View {
     private func inspector(for selection: OfficePreviewSelection) -> some View {
         switch selection {
         case .agent(let id):
-            if let agent = simulation.agents.first(where: { $0.id == id }) {
-                let bot = bots.first(where: { $0.id == id })
+            if let agent = agents.first(where: { $0.id == id }) {
+                let bot = bots.first(where: { $0.id == id }) ?? gatewayGroups.lazy.compactMap { $0.bots[id] }.first
                 OfficeAgentInspector(
-                    agent: agent, bot: bot, avatarData: bot.flatMap { avatarImages[$0.id] },
+                    agent: agent, bot: bot, avatarData: avatarImages[id],
                     status: OfficeAgentStatus(agent: agent, isDataCurrent: isDataCurrent),
                     isDataCurrent: isDataCurrent, canAssignTasks: canAssignTasks,
                     assignableTasks: assignableTasks, activityBySession: activityBySession,
@@ -290,7 +299,7 @@ struct OfficePreviewView: View {
     }
 
     private var rosterAgents: [OfficePreviewAgentPresentation] {
-        simulation.agents.sorted {
+        agents.sorted {
             let left = OfficeAgentStatus(agent: $0, isDataCurrent: isDataCurrent).rawValue
             let right = OfficeAgentStatus(agent: $1, isDataCurrent: isDataCurrent).rawValue
             return left == right ? $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending : left < right
@@ -333,6 +342,7 @@ struct OfficePreviewView: View {
 
     /// Replay moves the camera only, so the desk keeps its place in the timeline.
     private func fly(_ id: String) {
+        control.followID = nil
         showsAgents = true
         cameraFocusID = id
         wholeOffice = false
@@ -340,6 +350,7 @@ struct OfficePreviewView: View {
     }
 
     private func openBoard(lane: OfficePreviewLane? = nil) {
+        guard gatewayGroups.isEmpty else { return }
         boardLane = lane
         boardLaneToken += 1
         deskTab = .kanban
@@ -386,72 +397,53 @@ private struct OfficeToolbar: View {
 
     var body: some View {
         let following = control.followID != nil
-        OfficeHUDPanel {
-            HStack(spacing: 4) {
-                iconButton(
-                    .users, help: showsAgents ? "Hide bots" : "Show bots",
-                    isOn: showsAgents, action: onToggleAgents)
-                iconButton(
-                    .crosshair,
-                    help: following
-                        ? "Stop following" : selectedAgentID == nil ? "Select a bot to follow" : "Follow bot",
-                    isOn: following, action: onFollow
-                )
-                .disabled(!following && selectedAgentID == nil)
-                iconButton(
-                    .mapTrifold, help: control.showsMap ? "Hide map" : "Show map", isOn: control.showsMap
-                ) { control.showsMap.toggle() }
-                iconButton(
-                    .thermometer, help: control.showsHeatmap ? "Hide activity heatmap" : "Show activity heatmap",
-                    isOn: control.showsHeatmap
-                ) { control.showsHeatmap.toggle() }
-                DockMenu {
-                    Button("Copy image", icon: .copy) { control.copySnapshot() }
-                    Button("Save image…", icon: .floppyDisk) { control.saveSnapshot() }
-                } label: {
-                    DockIcon(.camera)
-                        .dockFont(.navigation, weight: .medium)
-                        .foregroundStyle(Color.dockSecondaryText)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .help("Snapshot")
-                .accessibilityLabel("Snapshot")
-                separator
-                iconButton(.arrowCounterClockwise, help: "Reset camera", action: onResetCamera)
+        ViewThatFits(in: .horizontal) {
+            tools(size: 36, following: following)
+            tools(size: 28, following: following)
+        }
+    }
+
+    private func tools(size: CGFloat, following: Bool) -> some View {
+        DockFloatingToolbar {
+            DockIconButton(
+                icon: .users, label: showsAgents ? "Hide bots" : "Show bots",
+                isOn: showsAgents, size: size, action: onToggleAgents)
+            DockIconButton(
+                icon: .crosshair, label: following ? "Stop following" : "Follow selected bot",
+                isOn: following, size: size, action: onFollow
+            )
+            .disabled(!following && selectedAgentID == nil)
+            DockToolDivider()
+            DockIconButton(
+                icon: .mapTrifold, label: control.showsMap ? "Hide map" : "Show map",
+                isOn: control.showsMap, size: size
+            ) { control.showsMap.toggle() }
+            DockIconButton(
+                icon: .thermometer, label: control.showsHeatmap ? "Hide activity heatmap" : "Show activity heatmap",
+                isOn: control.showsHeatmap, size: size
+            ) {
+                control.showsHeatmap.toggle()
+                if control.showsHeatmap { control.showsMap = true }
             }
-            .dockPadding(5)
+            DockToolDivider()
+            DockMenu {
+                Button("Copy image", icon: .copy) { control.copySnapshot() }
+                Button("Save image…", icon: .floppyDisk) { control.saveSnapshot() }
+            } label: {
+                DockIconButtonLabel(icon: .camera, size: size)
+            }
+            .help("Snapshot")
+            .accessibilityLabel("Snapshot")
+            DockIconButton(icon: .arrowCounterClockwise, label: "Reset camera", size: size, action: onResetCamera)
         }
         .fixedSize()
-    }
-
-    private var separator: some View {
-        Rectangle().fill(Color.dockBorder).frame(width: 1, height: 18).dockPadding(.horizontal, 2)
-    }
-
-    private func iconButton(_ symbol: Ph, help: String, isOn: Bool? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            DockIcon(symbol)
-                .dockFont(.navigation, weight: .medium)
-                .foregroundStyle(isOn == true ? Color.dockAccent : Color.dockSecondaryText)
-                .frame(width: 44, height: 44)
-                .background(
-                    RoundedRectangle(cornerRadius: DockLayout.controlRadius).fill(
-                        isOn == true ? Color.dockAccentMuted : .clear)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.dockHover)
-        .dockToggleIndicator(isOn)
-        .help(help)
-        .accessibilityLabel(help)
     }
 }
 
 /// A top-down map of the rooms, bots and camera. Clicking it moves the camera there.
 private struct OfficeMinimap: View {
     let control: OfficeSceneControl
-    private let width: CGFloat = 176
+    private let width: CGFloat = 150
 
     var body: some View {
         let map = control.map
@@ -485,9 +477,13 @@ private struct OfficeMinimap: View {
                         }
                         for dot in map.dots {
                             let center = point(dot.point)
-                            context.fill(
-                                Path(ellipseIn: CGRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6)),
-                                with: .color(dot.status.color))
+                            let quiet = dot.status == .idle || dot.status == .stale
+                            let radius: CGFloat = quiet ? 2 : 4
+                            let box = CGRect(
+                                x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+                            let mark = dot.status == .blocked ? Path(box) : Path(ellipseIn: box)
+                            context.fill(mark, with: .color(quiet ? .dockMetadataText : dot.status.color))
+                            context.stroke(mark, with: .color(.dockCanvas), lineWidth: 1)
                         }
                         let camera = point(map.camera)
                         context.stroke(
@@ -521,6 +517,7 @@ struct OfficeInspectorHeader<Leading: View>: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
+            DockIconButton(icon: .arrowLeft, label: "Back to Office desk", action: onClose)
             leading()
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
@@ -534,11 +531,6 @@ struct OfficeInspectorHeader<Leading: View>: View {
                 }
             }
             Spacer()
-            DockIconButton(
-                icon: .arrowLeft, label: "Back to Office desk",
-                style: DockThemePalette(theme: DockThemeRuntime.current),
-                action: onClose
-            )
         }
         .dockPadding(.horizontal, 14)
         .dockPadding(.vertical, 12)
@@ -565,7 +557,7 @@ private struct OfficeAgentInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             OfficeInspectorHeader(
-                title: agent.name,
+                title: agent.displayName,
                 subtitle: [
                     bot == nil && agent.mainSession != nil ? "Main session" : "Bot",
                     status == .stale ? "Status not current" : agent.availabilityLabel,
@@ -574,7 +566,7 @@ private struct OfficeAgentInspector: View {
             ) {
                 ZStack(alignment: .bottomTrailing) {
                     if let bot {
-                        BotAvatarView(bot: bot, imageData: avatarData, size: 34)
+                        BotAvatarView(bot: bot, imageData: avatarData, size: 34, mood: status.botMood)
                     } else {
                         DockIcon(.cpu)
                             .dockFont(size: 15)
@@ -628,9 +620,8 @@ private struct OfficeAgentInspector: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 Spacer(minLength: 0)
-                Text(work.status == .blocked ? "Blocked" : "Working")
-                    .dockFont(.metadata, weight: .medium)
-                    .foregroundStyle(work.status == .blocked ? OfficeAgentStatus.blocked.color : .dockMetadataText)
+                let state: OfficeAgentStatus = work.status == .blocked ? .blocked : .working
+                DockStatusPill(tone: state.tone, text: state.label, symbol: state.symbol).fixedSize()
             }
             if let detail = work.detail {
                 Text(detail)
@@ -840,15 +831,15 @@ struct OfficeBoardInspector: View {
                 if expanded { expandedLanes.remove(lane.lane) } else { expandedLanes.insert(lane.lane) }
             } label: {
                 HStack(spacing: 8) {
-                    OfficeStatusDot(status: Self.status(for: lane.lane))
+                    let state = Self.status(for: lane.lane)
+                    DockIcon(state.symbol, size: 14, color: state.color)
                     Text(lane.lane.rawValue.capitalized)
                         .dockFont(.body, weight: .semibold)
                         .foregroundStyle(Color.dockPrimaryText)
                     Spacer()
                     Text("\(lane.tasks.count)")
-                        .dockFont(.metadata, weight: .semibold).monospacedDigit()
-                        .foregroundStyle(Color.dockSecondaryText)
-                        .dockPill()
+                        .monospacedDigit()
+                        .dockPill(tint: state.color)
                     DockIcon(.caretRight)
                         .dockFont(.compactStatus, weight: .semibold)
                         .foregroundStyle(Color.dockMetadataText)
@@ -864,7 +855,10 @@ struct OfficeBoardInspector: View {
                     if lane.tasks.isEmpty {
                         Text("No tasks").dockFont(.body).foregroundStyle(Color.dockMetadataText)
                     }
-                    ForEach(lane.tasks) { task in taskRow(task) }
+                    ForEach(lane.tasks) { task in
+                        Divider()
+                        taskRow(task)
+                    }
                 }
                 .dockPadding([.horizontal, .bottom], 10)
             }
@@ -911,8 +905,8 @@ struct OfficeBoardInspector: View {
                 OfficeTaskActionRow(taskID: task.id, actions: actions)
             }
         }
-        .dockPadding(10)
-        .dockCard(padding: 0, isActive: expanded)
+        .dockPadding(6)
+        .dockListRow(isHighlighted: expanded)
     }
 
     static func status(for lane: OfficePreviewLane) -> OfficeAgentStatus {

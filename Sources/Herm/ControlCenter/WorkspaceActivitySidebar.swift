@@ -94,7 +94,7 @@ struct WorkspaceActivitySidebar: View {
     @State var selectedMode: ControlTab = .kanban
     @StateObject var integrationsWorkspace: IntegrationsWorkspaceState
     let integrationGateways: [IntegrationGatewaySource]
-    @Binding private var integrationGatewayID: String?
+    @Binding var integrationGatewayID: String?
     let rosterSources: [BotRosterSource]
 
     struct IntegrationGatewaySource {
@@ -159,6 +159,7 @@ struct WorkspaceActivitySidebar: View {
     @State var taskReviewRoute: TaskReviewRoute?
     @State var isShowingTaskComposer = false
     /// The bot whose chat is open over the Office; the Office never navigates away for it.
+    @State var showsAllOffices = false
     @State var officeChatBot: BotSummary?
     @State var kanbanInspectorTab: KanbanInspectorTab = .overview
     @State var kanbanTimelineExpanded = false
@@ -360,7 +361,11 @@ struct WorkspaceActivitySidebar: View {
     @State private var activityRevision = 0
     @State var sidebarVisibilityID = UUID()
 
-    @ViewBuilder var body: some View {
+    var body: some View {
+        content.environment(\.botActivityPresentation, botMode.activityPresentation)
+    }
+
+    @ViewBuilder private var content: some View {
         let _ = activityRevision
         if let task = inspectedGatewayTask,
             inspectedGatewayBinding == control.clientBindingGeneration,

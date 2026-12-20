@@ -113,6 +113,28 @@ struct BotDeletionTests {
         client.deletionContinuation = nil
         #expect(await deletion.value)
     }
+
+    @Test func cancelledDeletionReconcilesAfterAnOlderRosterRead() async throws {
+        let client = BotDeletionClient()
+        let model = BotModeModel()
+        model.bind(to: client, capabilityAvailable: true)
+        await model.refreshNow(force: true)
+        await model.loadBotDeletionCapability()
+        let bot = try #require(model.botsByID["worker"])
+        client.holdsRoster = true
+        let poll = Task { await model.refreshNow() }
+        while client.rosterContinuation == nil { await Task.yield() }
+        let deletion = Task { await model.deleteBot(bot) }
+        while client.deletions == 0 { await Task.yield() }
+        deletion.cancel()
+        client.holdsRoster = false
+        client.rosterContinuation?.resume()
+        client.rosterContinuation = nil
+        await poll.value
+        #expect(await deletion.value)
+        #expect(model.inventory.availability == .ready)
+        #expect(model.botsByID["worker"] == nil)
+    }
 }
 
 @MainActor
@@ -123,6 +145,8 @@ private final class BotDeletionClient: HermesRPCClientProtocol {
     var deleteExitCode = 0
     var failsShell = false
     var holdsDeletion = false
+    var holdsRoster = false
+    var rosterContinuation: CheckedContinuation<Void, Never>?
     var failsRosterAfterDelete = false
     var deletesBeforeFailure = false
     var deletionContinuation: CheckedContinuation<Void, Never>?
@@ -136,6 +160,7 @@ private final class BotDeletionClient: HermesRPCClientProtocol {
             if deleted && failsRosterAfterDelete { throw URLError(.timedOut) }
             var profiles: [[String: Any]] = [["name": "default", "is_default": true]]
             if !deleted { profiles.append(["name": "worker"]) }
+            if holdsRoster { await withCheckedContinuation { rosterContinuation = $0 } }
             return ["profiles": profiles]
         }
         guard method == "shell.exec" else { return [:] }

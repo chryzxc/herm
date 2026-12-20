@@ -9,6 +9,16 @@ enum DockActivityState: Int, Comparable, CaseIterable, Sendable {
 
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 
+    var botMood: BotMood {
+        switch self {
+        case .approval: .approval
+        case .clarification: .clarify
+        case .failed: .failed
+        case .running: .tool
+        case .done: .done
+        }
+    }
+
     var label: String {
         switch self {
         case .approval: "Needs your approval"

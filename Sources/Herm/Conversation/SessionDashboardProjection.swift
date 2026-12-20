@@ -144,13 +144,14 @@ struct SessionDashboardBoard: Equatable, Sendable {
     private(set) var activity: [String: LatestActivityItem] = [:]
     private(set) var runtimeIDs: [String: [String]] = [:]
     private(set) var live: Set<String> = []
+    private(set) var remoteLive: Set<ProfileScopedID> = []
     private(set) var projectNames: [String] = []
     private(set) var profileScopeID: String?
     private var searchPreviews: [String: String] = [:]
 
     init() {}
 
-    init(snapshot: SessionNavSidebarSnapshot, reusing previous: Self? = nil) {
+    init(snapshot: SessionNavSidebarSnapshot, reusing previous: Self? = nil, tilesOnly: Bool = false) {
         let inputs = snapshot.inputs
         let aliases = SessionDashboardProjection.aliases(in: inputs)
         func canonical(_ id: String) -> String { aliases[id] ?? id }
@@ -161,6 +162,7 @@ struct SessionDashboardBoard: Equatable, Sendable {
         var statuses: [String: SidebarSessionStatus] = [:]
         statuses.reserveCapacity(sessions.count)
         for session in sessions where statuses[session.id] == nil {
+            if Task.isCancelled { return }
             let summary = activeByID[session.id]
             let owner = session.profileID ?? inputs.profileScopeID
             let prompt = inputs.pendingPrompts[ProfileScopedID(profileID: owner ?? "default", resourceID: session.id)]
@@ -175,13 +177,10 @@ struct SessionDashboardBoard: Equatable, Sendable {
         }
         var projects = snapshot.projectNameBySessionID
         for (alias, id) in aliases where projects[id] == nil { projects[id] = projects[alias] }
-        rows = SessionDashboardProjection.rows(sessions: sessions, statuses: statuses, projects: projects)
-        for row in rows where searchPreviews[row.session.preview] == nil {
-            if Task.isCancelled { return }
-            searchPreviews[row.session.preview] =
-                previous?.searchPreviews[row.session.preview]
-                ?? row.session.displayPreview ?? ""
-        }
+        // Settled history belongs to List. Skip sorting, summarizing and searching it in Tiles.
+        let candidates = tilesOnly ? sessions.filter { statuses[$0.id] != SidebarSessionStatus.none } : sessions
+        rows = SessionDashboardProjection.rows(sessions: candidates, statuses: statuses, projects: projects)
+        indexPreviews(previous)
 
         for request in inputs.attention where request.state == .open {
             guard let id = request.reference.sessionID.map(canonical), attention[id] == nil else { continue }
@@ -194,8 +193,24 @@ struct SessionDashboardBoard: Equatable, Sendable {
         for session in inputs.activeSessions where SessionLifecyclePresentation.status(for: session) == .active {
             live.insert(canonical(session.id))
         }
-        projectNames = Set(snapshot.projectNameBySessionID.values).sorted()
+        projectNames = Set(rows.compactMap(\.project)).sorted()
         profileScopeID = inputs.profileScopeID
+    }
+
+    init(remote: SessionDashboardRemoteInput, reusing previous: Self?) {
+        rows = remote.rows()
+        remoteLive = Set(remote.sessions.live.values.lazy.filter(\.isWorking).map(\.scopedID))
+        projectNames = Set(rows.compactMap(\.project)).sorted()
+        indexPreviews(previous)
+    }
+
+    private mutating func indexPreviews(_ previous: Self?) {
+        for row in rows where searchPreviews[row.session.preview] == nil {
+            if Task.isCancelled { return }
+            searchPreviews[row.session.preview] =
+                previous?.searchPreviews[row.session.preview]
+                ?? row.session.displayPreview ?? ""
+        }
     }
 
     func visibleRows(query: String, project: String?) -> SessionDashboardVisibleRows {

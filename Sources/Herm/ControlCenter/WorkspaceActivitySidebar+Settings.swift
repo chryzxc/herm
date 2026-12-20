@@ -43,6 +43,9 @@ extension WorkspaceActivitySidebar {
                     DensitySettings()
                         .dockPadding(.vertical, -8)
                 }
+                SettingsSection(title: "Bot appearance", subtitle: "Live Herm Faces", tint: .dockAccent) {
+                    BotAppearanceSettings()
+                }
                 SettingsSection(title: "Notch", subtitle: "Activity indicator", tint: .dockAccent) {
                     NotchDisplaySettings()
                 }
@@ -831,8 +834,36 @@ extension WorkspaceActivitySidebar {
     }
 
     private func openIntegrationSettings(_ category: IntegrationsCategory) {
-        selectedIntegrationsWorkspace.selectCategory(category)
-        select(.integrations)
+        Self.routeIntegrationSettings(
+            category, model: model, current: selectedIntegrationsWorkspace,
+            primary: integrationsWorkspace, gateways: integrationGateways
+        ) { gatewayID in
+            integrationGatewayID = gatewayID
+            select(.integrations)
+        }
+    }
+
+    /// Settings uses the page gateway. Integrations keeps its own selection
+    /// and represents the primary gateway with nil.
+    static func routeIntegrationSettings(
+        _ category: IntegrationsCategory, model: DockModel, current: IntegrationsWorkspaceState,
+        primary: IntegrationsWorkspaceState, gateways: [IntegrationGatewaySource], open: @escaping (String?) -> Void
+    ) {
+        let owner = gateways.first { $0.option.id == model.gatewaySettings.id }
+        let destination = owner?.workspace() ?? primary
+        guard destination.workflow.client === model.controlRPCClient else {
+            DockActionErrorCenter.shared.report(
+                "Integrations unavailable", message: "Reconnect the selected gateway and try again.")
+            return
+        }
+        let profile = model.profileScopeID
+        current.requestNavigation {
+            destination.requestNavigation {
+                destination.selectProfile(profile)
+                destination.selectCategory(category)
+                open(owner?.option.id)
+            }
+        }
     }
 
     var generalPreferencesSection: some View {
@@ -880,7 +911,7 @@ extension WorkspaceActivitySidebar {
                     SettingsPreferenceRow(
                         title: "Open at login", detail: "Start Herm automatically when you sign in to this Mac."
                     ) {
-                        settingsSwitch(
+                        SettingsPreferenceSwitch(
                             isOn: Binding(
                                 get: { opensAtLogin },
                                 set: { on in
@@ -967,7 +998,7 @@ extension WorkspaceActivitySidebar {
                 SettingsPreferenceRow(
                     title: "Completion alerts", detail: "Notify when a request finishes while Herm is hidden."
                 ) {
-                    settingsSwitch(
+                    SettingsPreferenceSwitch(
                         isOn: Binding(
                             get: { model.completionNotificationsEnabled },
                             set: { model.setCompletionNotificationsEnabled($0) }
@@ -977,7 +1008,7 @@ extension WorkspaceActivitySidebar {
                 SettingsPreferenceRow(
                     title: "Repository watch notifications", detail: "Notify when watched repository state changes."
                 ) {
-                    settingsSwitch(
+                    SettingsPreferenceSwitch(
                         isOn: Binding(
                             get: { commandCenterPreferences.repositoryNotificationsEnabled },
                             set: { enabled in
@@ -998,7 +1029,7 @@ extension WorkspaceActivitySidebar {
                     title: "Hide notch from screen sharing",
                     detail: "Keep the notch and floating panel out of screen shares and recordings."
                 ) {
-                    settingsSwitch(isOn: $hidesFromScreenSharing)
+                    SettingsPreferenceSwitch(isOn: $hidesFromScreenSharing)
                 }
                 Divider().overlay(Color.dockBorderLight)
                 SettingsPreferenceRow(
@@ -1006,7 +1037,7 @@ extension WorkspaceActivitySidebar {
                     detail:
                         "Search session titles and short previews from Spotlight and open them in Herm. Titles and previews are stored in Spotlight's index on this Mac; turning this off removes them."
                 ) {
-                    settingsSwitch(isOn: $showsSessionsInSpotlight)
+                    SettingsPreferenceSwitch(isOn: $showsSessionsInSpotlight)
                 }
             }
             .dockPadding(.vertical, -8)
@@ -1020,7 +1051,7 @@ extension WorkspaceActivitySidebar {
                     title: "Require Touch ID for broad approvals",
                     detail: "Ask for Touch ID or your password before \"for session\" or \"always allow\" approvals."
                 ) {
-                    settingsSwitch(isOn: $requiresAuthForBroadApprovals)
+                    SettingsPreferenceSwitch(isOn: $requiresAuthForBroadApprovals)
                 }
                 Divider().overlay(Color.dockBorderLight)
                 SettingsPreferenceRow(
@@ -1029,7 +1060,7 @@ extension WorkspaceActivitySidebar {
                         ? "Apple Intelligence is available on this Mac. When an approval arrives, its title and details go to Apple's on-device model, which explains the action in the banner and in voice when needed. It runs locally and nothing is sent to Apple or Hermes."
                         : "Unavailable. Needs macOS 26 or later on a Mac with Apple Intelligence turned on in System Settings."
                 ) {
-                    settingsSwitch(isOn: $explainsApprovalsOnDevice)
+                    SettingsPreferenceSwitch(isOn: $explainsApprovalsOnDevice)
                 }
                 OnDeviceAssistNotice(
                     text: "Apple Intelligence runs on this Mac. Generated text may be inaccurate."
@@ -1048,7 +1079,7 @@ extension WorkspaceActivitySidebar {
                         ? "Apple Intelligence is available on this Mac. Replies over 200 characters are summarized by Apple's on-device model into one line in the notch, labeled as Apple Intelligence. The reply itself is unchanged, and nothing is sent to Apple or Hermes."
                         : "Unavailable. Needs macOS 26 or later on a Mac with Apple Intelligence turned on in System Settings."
                 ) {
-                    settingsSwitch(isOn: $summarizesRepliesOnDevice)
+                    SettingsPreferenceSwitch(isOn: $summarizesRepliesOnDevice)
                 }
                 Divider().overlay(Color.dockBorderLight)
                 SettingsPreferenceRow(
@@ -1057,7 +1088,7 @@ extension WorkspaceActivitySidebar {
                         ? "After the first reply, Apple Intelligence can name an untitled chat or replace an automatic title that just describes a slash command. It names the topic using the first request and reply on this Mac. The title is saved to Hermes so other apps show it too. Nothing is sent to Apple."
                         : "Unavailable. Needs macOS 26 or later on a Mac with Apple Intelligence turned on in System Settings."
                 ) {
-                    settingsSwitch(isOn: $namesSessionsOnDevice)
+                    SettingsPreferenceSwitch(isOn: $namesSessionsOnDevice)
                 }
                 OnDeviceAssistNotice(
                     text: "Apple Intelligence runs on this Mac. Generated text may be inaccurate."
@@ -1074,7 +1105,7 @@ extension WorkspaceActivitySidebar {
                     title: "Keep Mac awake while working",
                     detail: "Prevent idle sleep during a running turn. Only affects this Mac."
                 ) {
-                    settingsSwitch(isOn: $keepsAwakeWhileWorking)
+                    SettingsPreferenceSwitch(isOn: $keepsAwakeWhileWorking)
                 }
             }
             .dockPadding(.vertical, -8)
@@ -1089,14 +1120,6 @@ extension WorkspaceActivitySidebar {
                 DockMenuOption(label(option), value: option)
             }
         }
-    }
-
-    func settingsSwitch(isOn: Binding<Bool>) -> some View {
-        Toggle("", isOn: isOn)
-            .labelsHidden()
-            .toggleStyle(.dockSwitch)
-            .controlSize(.small)
-            .tint(Color.dockAccent)
     }
 
     var appearanceSection: some View {
@@ -1173,17 +1196,8 @@ extension WorkspaceActivitySidebar {
                     .lineLimit(1)
                 }
             }
-            .dockPadding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
-                    .fill(selected ? Color.dockSurface4 : Color.dockSurface2.opacity(0.6))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous)
-                    .stroke(
-                        selected ? Color.dockAccent.opacity(0.6) : Color.dockBorderLight, lineWidth: selected ? 1 : 0.5)
-            )
+            .dockCard(padding: 10, isActive: selected, tint: selected ? .dockAccent : nil)
             .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)

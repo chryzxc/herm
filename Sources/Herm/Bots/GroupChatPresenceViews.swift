@@ -11,11 +11,13 @@ struct GroupMemberFace: View {
     /// nil keeps the avatar's own idle/hover behavior.
     var mood: BotMood?
     var statusMotion = true
+    var animated = true
 
     var body: some View {
         if let bot {
             BotAvatarView(
-                bot: bot, imageData: imageData, size: size, mood: mood, orbits: false, statusMotion: statusMotion)
+                bot: bot, imageData: imageData, size: size, animated: animated, mood: mood, orbits: false,
+                statusMotion: statusMotion)
         } else {
             Text(member.displayName.prefix(1).uppercased())
                 .dockFont(size >= 24 ? .body : .metadata, weight: .semibold)
@@ -24,6 +26,20 @@ struct GroupMemberFace: View {
                 .background(Circle().fill(Color.dockSurface4))
                 .opacity(mood == .offline || mood == .queued ? 0.5 : 1)
         }
+    }
+}
+
+extension GroupRoom.Member {
+    func avatar(in bots: [String: BotSummary], images: [String: Data]) -> BotAvatarSource? {
+        guard !isRemote, let bot = bots[profile] else { return nil }
+        return BotAvatarSource(bot: bot, imageData: images[bot.id])
+    }
+}
+
+extension GroupMemberFace {
+    init(tabMember: GroupRoom.Member, bots: [String: BotSummary], images: [String: Data]) {
+        let avatar = tabMember.avatar(in: bots, images: images)
+        self.init(member: tabMember, bot: avatar?.bot, imageData: avatar?.imageData, size: 16, animated: false)
     }
 }
 
@@ -231,9 +247,10 @@ struct GroupHeaderFace: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingCard = false
     @State private var hoverTask: Task<Void, Never>?
+    @ObservedObject private var appearance = BotAppearanceStore.shared
 
     var body: some View {
-        let motion = DockMotion.isEnabled(reduceMotion: reduceMotion)
+        let motion = appearance.activityGestures && DockMotion.isEnabled(reduceMotion: reduceMotion)
         Button {
             hoverTask?.cancel()
             if let lastReply {
@@ -248,7 +265,8 @@ struct GroupHeaderFace: View {
                 member: member, bot: bot, imageData: imageData, size: 24, mood: mood, statusMotion: false
             )
             .frame(width: 26, height: 26)
-            .keyframeAnimator(initialValue: CGFloat(0), trigger: motion ? bounce : 0) { content, lift in
+            .keyframeAnimator(initialValue: CGFloat(0), trigger: bounce) { content, lift in
+                let lift = motion ? lift : 0
                 content.offset(y: -lift).scaleEffect(x: 1 + lift * 0.012, y: 1 - lift * 0.008, anchor: .bottom)
             } keyframes: { _ in
                 SpringKeyframe(7, duration: 0.16, spring: .snappy)
@@ -464,15 +482,17 @@ struct GroupWelcome: View {
     let onMention: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var waves = 0
+    @ObservedObject private var appearance = BotAppearanceStore.shared
 
     var body: some View {
-        let motion = DockMotion.isEnabled(reduceMotion: reduceMotion)
+        let motion = appearance.activityGestures && DockMotion.isEnabled(reduceMotion: reduceMotion)
         VStack(spacing: 14) {
             HStack(spacing: 10) {
                 ForEach(Array(members.prefix(6).enumerated()), id: \.element.memberID) { index, member in
                     let (bot, image) = bot(member)
                     GroupMemberFace(member: member, bot: bot, imageData: image, size: 36, mood: .happy)
-                        .keyframeAnimator(initialValue: Double(0), trigger: motion ? waves : 0) { content, tilt in
+                        .keyframeAnimator(initialValue: Double(0), trigger: waves) { content, tilt in
+                            let tilt = motion ? tilt : 0
                             content.rotationEffect(.degrees(tilt), anchor: .bottom).offset(y: -abs(tilt) * 0.3)
                         } keyframes: { _ in
                             LinearKeyframe(0, duration: 0.12 * Double(index) + 0.01)

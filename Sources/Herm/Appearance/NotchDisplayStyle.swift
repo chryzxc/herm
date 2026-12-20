@@ -359,7 +359,8 @@ struct EdgeNotchStatusIndicator: View {
                 botAvatars?[id]?.imageData, id: botAvatars?[id]?.bot.id ?? id)
         let face = BotNotchFaceMotion(
             face: AnyView(avatar(for: id, size: size, mood: mood)), size: size, mood: mood, cue: activity.finishedCount,
-            turnSlot: turns ? (activity.workingBotIDs.firstIndex(of: id) ?? 0) : nil
+            turnSlot: turns ? (activity.workingBotIDs.firstIndex(of: id) ?? 0) : nil,
+            profileID: botAvatars?[id]?.bot.id ?? id
         )
         .botFaceFrame(size * 1.4)
         .frame(width: size, height: size)

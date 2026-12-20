@@ -246,7 +246,8 @@ extension BotChatsOrdering {
     /// prefix, else the bot whose main chat it is.
     static func itemID(for drag: SessionPaneDrag, bots: [BotSummary]) -> String? {
         if let roomID = drag.destination.groupRoomID { return "room:\(roomID)" }
-        return bots.first { $0.chat?.sessionID == drag.sessionID }.map { "bot:\($0.id)" }
+        return BotChatReference.owner(in: bots, sessionID: drag.sessionID, profileID: drag.profileID)
+            .map { "bot:\($0.id)" }
     }
 }
 

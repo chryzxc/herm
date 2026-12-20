@@ -57,6 +57,9 @@ struct WorkspaceStatusBar: View {
     }
 
     var body: some View {
+        let detailPath =
+            isVisible && hostIsVisible && (preferences.isOn(.verification) || preferences.isOn(.unpushed))
+            ? repositoryDetailPath : nil
         Group {
             if isVisible {
                 let layout = status.layout
@@ -95,13 +98,8 @@ struct WorkspaceStatusBar: View {
                     }
             }
         }
-        .task(
-            id: isVisible && (preferences.isOn(.verification) || preferences.isOn(.unpushed))
-                ? repositoryDetailPath : nil
-        ) {
-            guard isVisible, preferences.isOn(.verification) || preferences.isOn(.unpushed),
-                repositoryDetailPath != nil
-            else { return }
+        .task(id: detailPath) {
+            guard detailPath != nil else { return }
             await requestRepositoryDetails?()
         }
         .onChange(of: isVisible) { _, visible in

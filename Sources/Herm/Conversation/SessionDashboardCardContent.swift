@@ -35,7 +35,9 @@ final class SessionDashboardCardContent: ObservableObject {
     private static let cache = SessionDashboardPreviewCache<String>(limit: 300)
     private static let reads = SessionBackgroundReadQueue(limit: 3)
 
-    func load(session: HermesSession, profileID: String?, client: HermesRPCClientProtocol) async {
+    func load(
+        session: HermesSession, profileID: String?, client: HermesRPCClientProtocol, runtimeID: UUID? = nil
+    ) async {
         let stamp = session.lastUpdatedAt?.timeIntervalSince1970 ?? 0
         let session = HermesSession(
             id: session.id, profileID: session.profileID ?? profileID, title: session.title,
@@ -44,7 +46,7 @@ final class SessionDashboardCardContent: ObservableObject {
         let request = UUID()
         generation = request
         if loading { loading = false }
-        let key = "\(session.scopedID)|\(stamp)"
+        let key = "\(runtimeID?.uuidString ?? "primary")|\(session.scopedID)|\(stamp)|\(session.messageCount)"
         // A tile scrolled out and back reuses its last read instead of calling Hermes again.
         if let cached = Self.cache[key] {
             apply(cached)

@@ -803,7 +803,7 @@ extension DockModel {
         enqueueBotActivityPersistence(for: originSessionID)
     }
 
-    static func botMentionActivityTitle(type: String, payload: [String: Any]) -> String? {
+    static func botMentionActivity(type: String, payload: [String: Any]) -> (title: String, mood: BotMood)? {
         switch type {
         case "tool.call", "tool.start", "tool.use", "tool_use":
             guard
@@ -818,13 +818,15 @@ extension DockModel {
                 payload["context"] as? String
                 ?? ["command", "path", "file_path", "pattern", "query", "url", "goal"]
                 .lazy.compactMap { args[$0] as? String }.first ?? ""
-            return safeUserDiagnostic(AgentActivityPresentation.toolActivityTitle(name: name, context: context))
+            return (
+                safeUserDiagnostic(AgentActivityPresentation.toolActivityTitle(name: name, context: context)), .tool
+            )
         case "reasoning.start", "reasoning.delta", "reasoning.available", "thinking", "thinking.delta":
-            return "Thinking"
-        case "message.start": return "Starting response"
-        case "message.delta", "message.interim": return "Responding"
-        case "approval.request": return "Waiting for approval"
-        case "clarification.request", "clarify.request": return "Waiting for your answer"
+            return ("Thinking", .thinking)
+        case "message.start": return ("Starting response", .replying)
+        case "message.delta", "message.interim": return ("Responding", .replying)
+        case "approval.request": return ("Waiting for approval", .approval)
+        case "clarification.request", "clarify.request": return ("Waiting for your answer", .clarify)
         default: return nil
         }
     }

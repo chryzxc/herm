@@ -429,7 +429,9 @@ extension DockPopover {
     var scopedBotPanes: SessionPaneStore { selectedGatewayWorkspace?.panes ?? sessionPanes }
 
     func startNewChatInCurrentGateway() {
-        if case .gatewayChat = fullscreenSurface {
+        if fullscreenSurface == .chatGrid, let gateway = tilesGateway {
+            openGatewayChat(gateway)
+        } else if case .gatewayChat = fullscreenSurface {
             if let workspace = gatewayChatWorkspace { openGatewayChat(workspace) }
         } else {
             startNewConversation()
@@ -481,9 +483,16 @@ extension DockPopover {
         if isNarrowLayout { isNarrowControlVisible = false }
     }
 
-    var commandPanes: SessionPaneStore { gatewayChatWorkspace?.panes ?? sessionPanes }
+    var commandPanes: SessionPaneStore {
+        if fullscreenSurface == .chatGrid, let gateway = tilesGateway { return gateway.panes }
+        return gatewayChatWorkspace?.panes ?? sessionPanes
+    }
 
     func runDockAction(_ action: DockAction) {
+        if fullscreenSurface == .chatGrid, let gateway = tilesGateway {
+            if action == .newChat { return openGatewayChat(gateway) }
+            if action == .refresh { return gateway.refresh() }
+        }
         let panes = commandPanes
         if action == .stop {
             panes.commandConversation?.stop()
@@ -828,12 +837,36 @@ extension DockPopover {
             })
     }
 
+    private var tilesGateway: SecondaryGatewayWorkspace? {
+        sessionNavNavigation.sidebarConversationGatewayID.flatMap(gatewayWorkspaces.workspace)
+    }
+
+    private var tilesPicker: GatewayPagePicker? {
+        guard let options = gatewayPagePicker?.options else { return nil }
+        return GatewayPagePicker(
+            options: options,
+            selection: Binding(
+                get: { tilesGateway?.id },
+                set: { id in
+                    let primary = workspaceModel.gatewaySettings.id
+                    sessionNavNavigation.selectGatewayScope(id ?? primary, primaryGatewayID: primary)
+                }))
+    }
+
     var fullscreenGlobalSurface: some View {
         Group {
-            if fullscreenSurface == .chatGrid {
+            if fullscreenSurface == .chatGrid, let gateway = tilesGateway {
+                SessionDashboardGateway(
+                    gateway: gateway, bots: gateway.bots, picker: tilesPicker,
+                    attentionVisit: panelPresentation.deepLinkAttentionVisit,
+                    onShowList: { showGatewayChatSurface(gateway, conversation: gateway.activeConversation) },
+                    onNew: { openGatewayChat(gateway) },
+                    onSelect: { openGatewayChat(gateway, session: $0) }
+                ).id(ObjectIdentifier(gateway))
+            } else if fullscreenSurface == .chatGrid {
                 SessionDashboard(
                     model: workspaceModel, bots: botMode, control: controlCenter, store: workspaceStore,
-                    attentionVisit: panelPresentation.deepLinkAttentionVisit,
+                    picker: tilesPicker, attentionVisit: panelPresentation.deepLinkAttentionVisit,
                     onNewConversation: {
                         sessionNavNavigation.beginNewConversation()
                         inspectorScope = .session
@@ -1772,6 +1805,18 @@ extension DockPopover {
     ) -> some View {
         let conversation = conversation ?? model
         let conversationPanes = panes ?? sessionPanes
+        let owner = WorkspaceIdentity.terminalSession(conversation)
+        let canBrowse = {
+            WorkspaceIdentity.terminalSession(conversation) == owner && conversation.sharesMacWorkspace
+                && conversation.secondaryGatewaySettings == nil && conversation.gatewaySettings.mode == .local
+                && conversation.browserSessionKey != nil
+        }
+        let openLink: ((URL) -> Void)? =
+            canBrowse()
+            ? { url in
+                guard canBrowse() else { return }
+                openChatWebsite(url, in: conversation)
+            } : nil
         let onToggle: (() -> Void)? = talkPanel ? nil : { toggleInspectorPanel() }
         let sections: [SessionInspector.Section] =
             talkPanel || !usesWorkspaceFeatures
@@ -1788,6 +1833,14 @@ extension DockPopover {
                 ? activeSessionRepositoryScope?.repositoryPath ?? activeSessionRepositoryPath : nil,
             sessionProjectIsBound: usesWorkspaceFeatures && activeSessionRepositoryPath != nil,
             sessionTerminalPath: conversation.sessionWorkspace?.cwd,
+            terminalMenuActions: TerminalMenuActions(
+                openLink: openLink,
+                commands: {
+                    guard usesWorkspaceFeatures, conversation === model, localActionsAllowed,
+                        WorkspaceIdentity.terminalSession(conversation) == owner
+                    else { return [] }
+                    return visibleActions.filter(\.canCopyCommand)
+                }),
             showsHeader: false,
             onToggle: onToggle,
             headerHeight: usesWindowChrome ? DockWindowChrome.titleRowHeight : conversationMetrics.headerHeight,

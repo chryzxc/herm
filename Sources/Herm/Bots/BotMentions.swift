@@ -68,9 +68,9 @@ enum BotMentions {
     static func avatar(_ botID: String) -> Data? { avatars[botID] }
 
     /// The bot whose main chat `sessionID` is, with its avatar, for previews that only carry a session.
-    static func mainChatBot(_ sessionID: String) -> (bot: BotSummary, avatar: Data?)? {
+    static func mainChatBot(_ sessionID: String, profileID: String?) -> (bot: BotSummary, avatar: Data?)? {
         guard mainChatSessionIDs.contains(sessionID),
-            let bot = botsByID.values.first(where: { $0.chat?.sessionID == sessionID })
+            let bot = BotChatReference.owner(in: botsByID.values, sessionID: sessionID, profileID: profileID)
         else { return nil }
         return (bot, avatars[bot.id])
     }

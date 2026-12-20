@@ -1,11 +1,12 @@
 import SwiftUI
 import WebKit
 
-struct AgentScreen: View {
+struct AgentScreenPanel: View {
     let gateway: HermesGateway
     let profile: String
     let identity: UUID
-    @Binding var presented: Bool
+    @State private var presented = false
+    @State private var expanded = false
     @State private var blocker: String?
     @State private var installCommand: String?
     @State private var stream: URL?
@@ -18,71 +19,89 @@ struct AgentScreen: View {
     @State private var key = ""
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Text(profile).dockFont(.body, weight: .semibold)
-                Text(status).foregroundStyle(Color.dockMetadataText)
-                Spacer()
-                if connected {
-                    Button(controlling ? "Return control" : "Take control") { Task { await changeLease() } }
-                        .disabled(busy)
-                        .help(
-                            controlling
-                                ? "Stop sending mouse and keyboard input and keep watching."
-                                : "Send mouse and keyboard input to the agent’s remote desktop.")
-                } else if !busy && gateway.isCurrentConnection(identity) && gateway.desktopBase != nil {
-                    Button("Reconnect") { Task { await attach() } }
-                        .help("Open a new view-only stream on this connection.")
+        ScreenPresentation(expanded: $expanded) {
+            VStack(spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: profile).dockFont(.metadata, weight: .semibold).lineLimit(1).truncationMode(
+                            .middle)
+                        Text(status).dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
+                    }
+                    Spacer()
+                    if connected {
+                        Button(controlling ? "Return control" : "Take control") { Task { await changeLease() } }
+                            .disabled(busy)
+                            .help(
+                                controlling
+                                    ? "Stop sending mouse and keyboard input and keep watching."
+                                    : "Send mouse and keyboard input to the agent’s remote desktop.")
+                    } else if !busy && gateway.isCurrentConnection(identity) && gateway.desktopBase != nil {
+                        Button("Reconnect") { Task { await attach() } }
+                            .help("Open a new view-only stream on this connection.")
+                    }
+                    Button {
+                        expanded.toggle()
+                    } label: {
+                        DockIcon(expanded ? .arrowsInSimple : .arrowsOutSimple, size: 16).frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.dockHover)
+                    .accessibilityLabel(expanded ? "Exit full screen" : "Full screen")
+                    .help(expanded ? "Return to the side panel (Esc)" : "Show Agent screen in full screen")
+                }.buttonStyle(.dockCompact)
+                if let stream, let base = gateway.desktopBase {
+                    ScreenStream(url: stream, base: base, controlling: controlling) { active in
+                        guard self.stream == stream else { return }
+                        connected = active
+                        status = active ? "Watching" : "Screen disconnected"
+                        if !active { detach() }
+                    }.id(stream)
+                } else if let blocker {
+                    Spacer()
+                    Text(verbatim: blocker).textSelection(.enabled).frame(maxWidth: 600)
+                    Spacer()
+                } else if let installCommand {
+                    Spacer()
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Set up the remote desktop").dockFont(.body, weight: .semibold)
+                        Text(
+                            "Review this command and run it in the gateway server’s terminal, directly or over SSH. Then choose Reconnect."
+                        )
+                        Text(verbatim: installCommand).monospaced().textSelection(.enabled)
+                        DockCopyButton(
+                            installCommand, label: "Copy command", accessibilityLabel: "Copy server setup command"
+                        )
+                        .help("Copy the installation command without running it on this Mac or the server.")
+                    }.frame(maxWidth: 600, alignment: .leading)
+                    Spacer()
+                } else {
+                    Spacer()
                 }
-                Button("Close") { presented = false }
-                    .help("Release control and close the viewer without stopping the remote desktop.")
-            }.buttonStyle(.dockCompact)
-            if let stream, let base = gateway.desktopBase {
-                ScreenStream(url: stream, base: base, controlling: controlling) { active in
-                    guard self.stream == stream else { return }
-                    connected = active
-                    status = active ? "Watching" : "Screen disconnected"
-                    if !active { detach() }
-                }.id(stream)
-            } else if let blocker {
-                Spacer()
-                Text(verbatim: blocker).textSelection(.enabled).frame(maxWidth: 600)
-                Spacer()
-            } else if let installCommand {
-                Spacer()
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Set up the remote desktop").dockFont(.body, weight: .semibold)
-                    Text(
-                        "Review this command and run it in the gateway server’s terminal, directly or over SSH. Then choose Reconnect."
-                    )
-                    Text(verbatim: installCommand).monospaced().textSelection(.enabled)
-                    DockCopyButton(
-                        installCommand, label: "Copy command", accessibilityLabel: "Copy server setup command"
-                    )
-                    .help("Copy the installation command without running it on this Mac or the server.")
-                }.frame(maxWidth: 600, alignment: .leading)
-                Spacer()
-            } else {
-                Spacer()
-            }
-        }.dockFont(.body).foregroundStyle(Color.dockPrimaryText).tint(Color.dockAccent)
-            .dockPadding(12).background(Color.dockCanvas).frame(width: 880, height: 570)
-            .task { await attach() }
-            .onReceive(gateway.screenEvents) { event in
-                guard !key.isEmpty, event["profile_key"] as? String == key else { return }
-                if event["running"] as? Bool == false {
-                    status = "Screen stopped"
-                    detach()
-                } else if let lease = event["lease"] as? [String: Any] {
-                    leaseRevision += 1
-                    update(lease)
-                }
-            }
-            .onReceive(gateway.screenDisconnected) { _ in
-                status = "Gateway disconnected. Close this viewer and reopen it after reconnecting."
+            }.dockFont(.body).foregroundStyle(Color.dockPrimaryText).tint(Color.dockAccent)
+                .dockPadding(10).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.dockCanvas)
+        }
+        .task {
+            presented = true
+            await attach()
+        }
+        .onReceive(gateway.screenEvents) { event in
+            guard !key.isEmpty, event["profile_key"] as? String == key else { return }
+            if event["running"] as? Bool == false {
+                status = "Screen stopped"
                 detach()
+            } else if let lease = event["lease"] as? [String: Any] {
+                leaseRevision += 1
+                update(lease)
             }
-            .onDisappear { detach() }
+        }
+        .onReceive(gateway.screenDisconnected) { _ in
+            status = "Gateway disconnected. Close this viewer and reopen it after reconnecting."
+            detach()
+        }
+        .onDisappear {
+            presented = false
+            expanded = false
+            detach()
+        }
     }
 
     private func attach() async {
@@ -179,6 +198,59 @@ struct AgentScreen: View {
         stream = nil
         controlling = false
         connected = false
+    }
+}
+
+/// Move the same hosted content, not a second viewer with a single-use ticket.
+private struct ScreenPresentation<Content: View>: NSViewRepresentable {
+    @Binding var expanded: Bool
+    @ViewBuilder let content: () -> Content
+
+    final class Container: NSView {
+        let host = NSHostingView(rootView: AnyView(EmptyView()))
+        var escape: Any?
+
+        func collapse() {
+            if let escape { NSEvent.removeMonitor(escape) }
+            escape = nil
+            if host.isInFullScreenMode { host.exitFullScreenMode(options: nil) }
+            host.frame = bounds
+        }
+    }
+
+    func makeNSView(context: Context) -> Container {
+        let view = Container()
+        view.host.sizingOptions = []
+        view.host.autoresizingMask = [.width, .height]
+        view.addSubview(view.host)
+        return view
+    }
+
+    func updateNSView(_ view: Container, context: Context) {
+        let host = view.host
+        host.rootView = AnyView(content().environment(\.self, context.environment))
+        guard expanded != host.isInFullScreenMode else { return }
+        guard expanded else {
+            view.collapse()
+            return
+        }
+        let flag = $expanded
+        guard let screen = view.window?.screen,
+            host.enterFullScreenMode(screen, withOptions: [.fullScreenModeAllScreens: false])
+        else {
+            DispatchQueue.main.async { flag.wrappedValue = false }
+            return
+        }
+        view.escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak host] event in
+            guard event.keyCode == 53, event.window === host?.window else { return event }
+            flag.wrappedValue = false
+            return nil
+        }
+    }
+
+    static func dismantleNSView(_ view: Container, coordinator: ()) {
+        view.collapse()
+        view.host.rootView = AnyView(EmptyView())
     }
 }
 

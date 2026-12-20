@@ -217,7 +217,7 @@ extension EnvironmentValues {
 /// attachment cards) for the shared text annotator over the message text.
 struct SessionMessageTabView: View {
     let message: SessionMessagePreview
-    @ObservedObject var model: DockModel
+    let model: DockModel
     @State private var isAnnotating = false
     @State private var imagePreview: ChatImagePreview?
 

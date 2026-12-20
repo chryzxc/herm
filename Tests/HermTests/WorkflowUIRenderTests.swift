@@ -106,6 +106,10 @@ struct WorkflowUIRenderTests {
             try await capture(
                 RevisionNotePopover(state: noteState, close: {}), root: root, name: "revision-note-\(raw)", width: 340,
                 height: nil)
+            noteState.note = (1...10).map { "Check line \($0) before saving." }.joined(separator: "\n")
+            try await capture(
+                RevisionNotePopover(state: noteState, close: {}), root: root, name: "revision-note-long-\(raw)",
+                width: 340, height: nil)
             try await capture(
                 ReviewGuideView(
                     coordinator: ReviewGuideCoordinator(), model: model,
@@ -128,8 +132,15 @@ struct WorkflowUIRenderTests {
                 .fixedSize(horizontal: false, vertical: height == nil))
         host.frame = NSRect(x: 0, y: 0, width: width, height: height ?? host.fittingSize.height)
         if name.hasPrefix("revision-note-") {
-            #expect(host.frame.height > 260)
-            #expect(host.frame.height < 460)
+            // The editor reserves three lines, then grows to eight and scrolls.
+            #expect(host.frame.width == 340)
+            if name.hasPrefix("revision-note-long-") {
+                #expect(host.frame.height > 260)
+                #expect(host.frame.height < 460)
+            } else {
+                #expect(host.frame.height > 160)
+                #expect(host.frame.height < 260)
+            }
         }
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSApplication.shared.appearance

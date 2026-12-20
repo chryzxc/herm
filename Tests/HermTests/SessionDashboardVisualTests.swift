@@ -8,7 +8,6 @@ import Testing
 struct SessionDashboardVisualTests {
     @Test func toolbarKeepsCompactHeightAcrossTextSizes() {
         _ = NSApplication.shared
-        let bots = BotModeModel()
         let originalTheme = DockThemeRuntime.current
         defer { DockThemeRuntime.current = originalTheme }
         for theme in [DockThemeID.clean, .storm, .glass, .mono] {
@@ -85,15 +84,20 @@ struct SessionDashboardVisualTests {
                     var selection = SessionDashboardSelection()
                     let request = selection.begin(model.sessions[0])
                     if current { selection.finish(request, loaded: true) }
+                    let picker = GatewayPagePicker(
+                        options: [.init(id: nil, name: "Local", isLocal: true), .init(id: "remote", name: "Remote")],
+                        selection: .constant(nil))
                     let root = DockExpandedPage(
-                        title: "Chats", subtitle: "All projects in the selected bot", showsClose: false, close: {}
+                        title: "Chats", subtitle: "All bots and projects", titleAccessory: AnyView(picker),
+                        showsClose: false, close: {}
                     ) {
                         SessionDashboardToolbar(
                             isLoading: !current, isRefreshing: false,
                             onRefresh: {}, onNewConversation: {})
                     } content: {
                         SessionDashboardList(
-                            sidebar: source, selection: selection, isCurrent: current, onSelect: { _ in })
+                            source: .primary(source), selection: selection, isCurrent: current, onSelect: { _ in },
+                            model: model, tileBots: SessionDashboardBot.labels(bots))
                     }
                     .frame(width: width, height: 1000).background(DockWindowBackground()).dockThemedRoot()
                     .environment(\.colorScheme, dark ? .dark : .light)
@@ -134,7 +138,11 @@ private final class DashboardBotVisualRPC: HermesRPCClientProtocol {
     func close() {}
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
         if method == "profiles.list" {
-            return ["profiles": [["name": "default", "display_name": "Pilot"]]]
+            return [
+                "profiles": [
+                    ["name": "default", "display_name": "Pilot"], ["name": "other", "display_name": "Helper"],
+                ]
+            ]
         }
         return [:]
     }

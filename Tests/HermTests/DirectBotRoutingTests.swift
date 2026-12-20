@@ -370,6 +370,7 @@ struct DirectBotRoutingTests {
             ])
         source.refresh()
         #expect(source.snapshot.context.botSteps == [id: "Read README.md"])
+        #expect(source.snapshot.context.mentionMoods == ["default": .tool])
         #expect(model.activeToolCalls.isEmpty)
         model.receiveGatewayEvent(
             "tool.call", params: ["session_id": "unrelated", "payload": ["name": "terminal"]])
@@ -385,6 +386,7 @@ struct DirectBotRoutingTests {
             ])
         source.refresh()
         #expect(source.snapshot.context.botSteps.isEmpty)
+        #expect(source.snapshot.context.mentionMoods.isEmpty)
         #expect(model.messages.isEmpty)
         rpc.resumeResult = ["session_id": "zephyr-chat", "messages": [], "running": false]
         #expect(
@@ -403,17 +405,21 @@ struct DirectBotRoutingTests {
     }
 
     @Test func mentionActivityUsesReportedPhasesWithoutReasoningOrToolOutput() {
+        #expect(DockModel.botMentionActivity(type: "message.delta", payload: [:])?.mood == .replying)
+        #expect(DockModel.botMentionActivity(type: "approval.request", payload: [:])?.mood == .approval)
+        #expect(DockModel.botMentionActivity(type: "clarify.request", payload: [:])?.mood == .clarify)
         for type in ["reasoning.start", "reasoning.delta", "thinking.delta"] {
-            #expect(DockModel.botMentionActivityTitle(type: type, payload: ["text": "Private thought"]) == "Thinking")
+            #expect(DockModel.botMentionActivity(type: type, payload: ["text": "Private thought"])?.title == "Thinking")
         }
-        #expect(DockModel.botMentionActivityTitle(type: "message.delta", payload: [:]) == "Responding")
-        #expect(DockModel.botMentionActivityTitle(type: "approval.request", payload: [:]) == "Waiting for approval")
-        #expect(DockModel.botMentionActivityTitle(type: "clarify.request", payload: [:]) == "Waiting for your answer")
-        #expect(DockModel.botMentionActivityTitle(type: "tool.result", payload: ["output": "Raw output"]) == nil)
+        #expect(DockModel.botMentionActivity(type: "message.delta", payload: [:])?.title == "Responding")
+        #expect(DockModel.botMentionActivity(type: "approval.request", payload: [:])?.title == "Waiting for approval")
+        #expect(DockModel.botMentionActivity(type: "clarify.request", payload: [:])?.title == "Waiting for your answer")
+        #expect(DockModel.botMentionActivity(type: "tool.result", payload: ["output": "Raw output"]) == nil)
         for type in ["tool.call", "tool.start", "tool.use", "tool_use"] {
             #expect(
-                DockModel.botMentionActivityTitle(
-                    type: type, payload: ["name": "read_file", "args": ["path": "README.md"]]) == "Read README.md")
+                DockModel.botMentionActivity(
+                    type: type, payload: ["name": "read_file", "args": ["path": "README.md"]])?.title
+                    == "Read README.md")
         }
     }
 

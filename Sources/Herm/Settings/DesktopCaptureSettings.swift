@@ -14,8 +14,7 @@ struct DesktopCaptureSettings: View {
             title: "Include app text",
             detail: "Include accessible text with window captures. Requires Accessibility access."
         ) {
-            Toggle("Include app text with window captures", isOn: $includeText)
-                .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)
+            SettingsPreferenceSwitch(isOn: $includeText)
         }
         .onChange(of: includeText) { _, enabled in
             if enabled { _ = DesktopCaptureService.requestAppTextPermission() }

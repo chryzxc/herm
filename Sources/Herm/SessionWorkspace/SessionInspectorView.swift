@@ -20,6 +20,7 @@ struct SessionInspector: View {
     let sessionRepositoryPath: String?
     let sessionProjectIsBound: Bool
     var sessionTerminalPath: String? = nil
+    var terminalMenuActions = TerminalMenuActions()
     var showsHeader = true
     /// Collapses the inspector; shown at the right of the tab strip when set.
     var onToggle: (() -> Void)?
@@ -548,7 +549,7 @@ struct SessionInspector: View {
                     displayedSection == .github || displayedSection == .browser || displayedSection == .timeline
                         || displayedSection == .pullRequests || displayedSection == .issues
                         || displayedSection == .iosSimulator || displayedSection == .androidEmulator
-                        || displayedSection == .design
+                        || displayedSection == .design || displayedSection == .agentScreen
                         ? 0 : DockSpacing.inspectorInset
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -585,7 +586,8 @@ struct SessionInspector: View {
                 repositoryFingerprint: matchingRepositoryID == nil ? nil : workflow.repositoryFingerprint,
                 workspaceKey: WorkspaceIdentity.terminalSession(model) + ":extra:" + extra.id.uuidString,
                 workspaceOwner: WorkspaceIdentity.terminalSession(model),
-                backend: model.gatewaySettings, conversation: model
+                backend: model.gatewaySettings, conversation: model,
+                menuActions: terminalMenuActions
             )
         }
     }
@@ -610,7 +612,8 @@ struct SessionInspector: View {
         GatewayTerminalView(
             terminal: TerminalWorkspaceStore.shared.gatewayTerminal(
                 key: key, owner: WorkspaceIdentity.terminalSession(model), gateway: gateway, cwd: path,
-                profileID: model.sessionProfileID ?? model.profileScopeID)
+                profileID: model.sessionProfileID ?? model.profileScopeID),
+            conversation: model
         )
         .id(key)
     }
@@ -704,11 +707,13 @@ struct SessionInspector: View {
             return Section.gatewaySections(
                 hasSession: model.navigationSessionID != nil, files: gatewayDirectory != nil,
                 terminal: isSSHTerminal || model.sharesMacWorkspace
-                    || (folderScope != nil && terminalScope.map { $0 == checkedTerminal } == true))
+                    || (folderScope != nil && terminalScope.map { $0 == checkedTerminal } == true),
+                screen: model.gateway?.desktopBase != nil && model.workflowSession != nil)
         }
         // Source Control needs the session's linked project, like Pull Requests and Issues.
         return Section.allCases.filter {
-            !$0.isWorkspace && $0 != .diff && $0 != .github && ($0 != .changes || sessionProjectIsBound)
+            ($0 != .agentScreen || simulatorSections.contains(Section.agentScreen.rawValue))
+                && !$0.isWorkspace && $0 != .diff && $0 != .github && ($0 != .changes || sessionProjectIsBound)
         }
             + workspaceSections
             + (filePreview.attachmentDiff == nil ? [] : [.diff])
@@ -769,7 +774,9 @@ struct SessionInspector: View {
                 browserTabs: previous?.browserTabs,
                 selectedExtra: selectedExtraID,
                 selectedBrowser: previous?.selectedBrowser,
-                simulatorSections: simulatorSections.filter { $0 != Section.talk.rawValue },
+                simulatorSections: simulatorSections.filter {
+                    $0 != Section.talk.rawValue && $0 != Section.agentScreen.rawValue
+                },
                 browserOwner: previous?.browserOwner),
             identity: WorkspaceIdentity.session(model))
     }
@@ -1185,6 +1192,14 @@ struct SessionInspector: View {
         switch displayedSection {
         case .talk, .pullRequests, .issues:
             workspaceContent(selectedSection)
+        case .agentScreen:
+            if hostVisible, showsBaseContent, openSections.contains(.agentScreen), let gateway = model.gateway,
+                let session = model.workflowSession
+            {
+                let profile = session.profileID ?? model.profileScopeID ?? "default"
+                AgentScreenPanel(gateway: gateway, profile: profile, identity: gateway.connectionIdentity)
+                    .id([WorkspaceIdentity.session(model), profile, gateway.connectionIdentity.uuidString])
+            }
         case .iosSimulator, .androidEmulator:
             SessionSimulatorView(
                 platform: selectedSection == .iosSimulator ? .ios : .android,
@@ -1277,7 +1292,8 @@ struct SessionInspector: View {
                     repositoryFingerprint: matchingRepositoryID == nil ? nil : workflow.repositoryFingerprint,
                     workspaceKey: WorkspaceIdentity.terminalSession(model),
                     workspaceOwner: WorkspaceIdentity.terminalSession(model),
-                    backend: model.gatewaySettings, conversation: model
+                    backend: model.gatewaySettings, conversation: model,
+                    menuActions: terminalMenuActions
                 )
             }
         case .browser:

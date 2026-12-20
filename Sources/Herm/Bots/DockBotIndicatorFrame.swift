@@ -5,8 +5,8 @@ struct DockBotIndicatorFrame {
     let date: Date
     let moves: Bool
 
-    func face(id: String, busy: Bool, animated: Bool = true) -> BotFacePose {
-        guard moves && busy && animated else { return .rest }
+    func face(id: String, busy: Bool, animated: Bool = true, idle: Bool = false) -> BotFacePose {
+        guard moves && (busy || idle) && animated else { return .rest }
         let phase = Double(BotAvatarPresentation.seed(for: id) % 1000) / 100
         return .at(date.timeIntervalSinceReferenceDate + phase, busy: busy)
     }

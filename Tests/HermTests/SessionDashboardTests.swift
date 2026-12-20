@@ -123,6 +123,24 @@ struct SessionDashboardTests {
                 hasStoredTranscript: false, hasCurrentMessages: true))
     }
 
+    @Test @MainActor func tileSearchSkipsSettledHistoryBeforeIndexing() {
+        let model = DockModel()
+        defer { model.shutdown() }
+        var inputs = SessionNavSidebarSnapshot.inputs(model: model, control: ControlCenterModel())
+        inputs.baselinedProfiles = []
+        inputs.sessions = (0..<1_000).map { session("settled-\($0)") }
+        inputs.sessions.append(
+            HermesSession(
+                id: "running", title: "Build", preview: "Checking changes", startedAt: nil, messageCount: 1,
+                source: "conversation", isWorking: true))
+        let snapshot = SessionNavSidebarSnapshot(inputs: inputs)
+        let tiles = SessionDashboardBoard(snapshot: snapshot, tilesOnly: true)
+        #expect(Set(snapshot.unreadInventory.sessions.map(\.id)).count == 1_001)
+        #expect(tiles.rows.map(\.id) == ["running"])
+        #expect(tiles.visibleRows(query: "settled", project: nil).isEmpty)
+        #expect(tiles.visibleRows(query: "Build", project: nil).counts == [.working: 1])
+    }
+
     @Test @MainActor func activeBlockersTakePrecedenceOverWorking() {
         let model = DockModel()
         defer { model.shutdown() }

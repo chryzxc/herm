@@ -30,6 +30,22 @@ private final class DashboardCardRPC: HermesRPCClientProtocol {
 
 @MainActor
 struct SessionDashboardCardContentTests {
+    @Test func previewCacheSeparatesGatewaysAndReusesUnchangedReads() async {
+        let client = DashboardCardRPC()
+        let session = HermesSession(
+            id: "same", title: "Work", preview: "", startedAt: nil, messageCount: 1, source: "conversation")
+        for text in ["First reply", "Second reply"] {
+            let owner = UUID()
+            client.response = ["data": [["role": "assistant", "content": text]]]
+            for _ in 0..<2 {
+                let tile = SessionDashboardCardContent()
+                await tile.load(session: session, profileID: "default", client: client, runtimeID: owner)
+                #expect(tile.text == text)
+            }
+        }
+        #expect(client.paths.count == 2)
+    }
+
     @Test func latestReplyIsPreferredOverFollowingUserOrToolActivity() {
         #expect(
             SessionDashboardCardContent.latestUpdate([

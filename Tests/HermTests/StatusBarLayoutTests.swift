@@ -363,6 +363,33 @@ struct StatusBarLayoutTests {
         #expect(Set(multiple.preview(for: results).rows.map(\.title)) == ["result", "second result"])
     }
 
+    @Test func activityTrayKeepsTheTaskGatewayAndItsOwnStatus() {
+        let local = BotActivityBoardTests.bot("shared")
+        let peer = BotActivityBoardTests.bot("shared", chat: true)
+        let images = [local.id: Data([1])]
+        var request = task("question", .attention)
+        request.profileID = peer.id
+        request.gatewayID = "peer"
+        request.gatewayBot = peer
+        request.gatewayBotImage = Data([2])
+        request.attentionState = .clarification
+        let row = StatusBarLayout.Preview.Row(task: request)
+        #expect(row.avatar(in: [local], images: images) == BotAvatarSource(bot: peer, imageData: Data([2])))
+        #expect(row.botMood == .clarify)
+
+        request.gatewayBotImage = nil
+        #expect(StatusBarLayout.Preview.Row(task: request).avatar(in: [local], images: images)?.imageData == nil)
+        request.gatewayBot = nil
+        #expect(StatusBarLayout.Preview.Row(task: request).avatar(in: [local], images: images) == nil)
+
+        let running = StatusBarLayout.Preview.Row(bot: local)
+        #expect(running.avatar(in: [local], images: images) == BotAvatarSource(bot: local, imageData: Data([1])))
+        #expect(running.botMood == .tool)
+        #expect(StatusBarLayout.Preview.Row(task: task("result", .finished)).botMood == .done)
+        #expect(StatusBarLayout.Preview.Row(task: task("error", .finished, failure: true)).botMood == .failed)
+        #expect(StatusBarLayout.Preview.Row(task: task("stale", .working, current: false)).botMood == .offline)
+    }
+
     @Test func runningPreviewKeepsTheNotchsWorkingBotsAcrossProfileSwitches() throws {
         let domain = "StatusBarWorkingBotsTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: domain))

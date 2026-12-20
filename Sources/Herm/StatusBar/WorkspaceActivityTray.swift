@@ -86,20 +86,28 @@ struct WorkspaceActivityTray: View {
     }
 
     @ViewBuilder private func previewIcon(_ row: StatusBarLayout.Preview.Row) -> some View {
-        if let bot = bot(for: row) {
-            BotAvatarView(bot: bot, imageData: state.avatarImages[bot.id], size: 20, orbits: false, live: false)
-                .accessibilityLabel(bot.name)
+        if let avatar = row.avatar(in: state.bots, images: state.avatarImages) {
+            BotAvatarView(bot: avatar.bot, imageData: avatar.imageData, size: 20, mood: row.botMood)
+                .accessibilityLabel(avatar.bot.name)
         } else {
             DockIcon(row.icon, size: 13, color: .dockSecondaryText)
                 .frame(width: 20, height: 20)
                 .accessibilityHidden(true)
         }
     }
+}
 
-    private func bot(for row: StatusBarLayout.Preview.Row) -> BotSummary? {
-        if let id = row.botID ?? row.task?.botProfileID {
-            return state.bots.first { $0.id == id }
-        }
-        return row.task?.bot(in: state.bots)
+extension StatusBarLayout.Preview.Row {
+    func avatar(in bots: [BotSummary], images: [String: Data]) -> BotAvatarSource? {
+        // Only the extra working Bots from the primary activity board use a bare profile ID.
+        if let task { return task.avatar(in: bots, images: images) }
+        guard let botID, let bot = bots.first(where: { $0.id == botID }) else { return nil }
+        return BotAvatarSource(bot: bot, imageData: images[botID])
+    }
+
+    var botMood: BotMood {
+        guard let task else { return botID == nil ? .idle : .tool }
+        guard let state = task.activityState else { return task.isStatusCurrent ? .idle : .offline }
+        return state == .running && task.isQueued ? .queued : state.botMood
     }
 }

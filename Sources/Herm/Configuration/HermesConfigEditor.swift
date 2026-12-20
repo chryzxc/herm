@@ -65,6 +65,17 @@ enum HermesConfigCatalog {
                     .init("terminal.cwd", "Working Directory", "Default project folder for tool and terminal work.")
                 ]),
             Page(
+                title: "Hermes Desktop project discovery",
+                fields: [
+                    .init(
+                        "desktop.repo_scan_enabled", "Discover Git repositories",
+                        "Applies to the next Hermes Desktop scan. Herm’s project list stays unchanged."),
+                    .init(
+                        "desktop.repo_scan_roots", "Folders to scan",
+                        "Enter one folder per line. An empty list skips scanning."),
+                    .init("desktop.repo_scan_exclude_paths", "Excluded paths", "Enter one path per line."),
+                ]),
+            Page(
                 title: "Terminal backend",
                 fields: [
                     .init("terminal.backend", "Execution Backend", nil),
@@ -201,18 +212,36 @@ enum HermesConfigCatalog {
                     ),
                     .init(
                         "voice.voice_chat_mode", "Hermes Voice Chat Mode",
-                        "Herm uses the chained speech-to-text → Hermes → text-to-speech pipeline with sentence streaming. This setting also configures other Hermes clients; selecting gpt-live does not switch Herm’s voice stage to a full-duplex connection."
+                        "Sets the mode for future calls in Hermes Desktop. Herm uses speech recognition, an agent reply, and speech synthesis in sequence."
                     ),
+                    .init("voice.instructions", "Voice instructions", "Language, tone, or pace for spoken replies."),
+                    .init("voice.concise_responses", "Keep spoken replies concise", nil),
+                    .init("voice.record_key", "Voice Shortcut", nil),
+                    .init("voice.max_recording_seconds", "Max Recording Length", nil),
+                    .init("voice.client_direct", nil, nil),
+                ]),
+            Page(
+                title: "Hermes Desktop live voice",
+                fields: [
+                    .init("voice.greeting", "Greet me when a call connects", nil),
                     .init(
                         "voice.gpt_live.voice", "GPT-Live Voice",
-                        "Voice for GPT-Live mode. Custom voice IDs are accepted."),
+                        "Voice for GPT-Live mode."),
                     .init(
                         "voice.gpt_live.instructions", "GPT-Live Persona",
                         "Extra sentences for the live voice persona (tone, pace, language). Hermes keeps its own system prompt."
                     ),
-                    .init("voice.record_key", "Voice Shortcut", nil),
-                    .init("voice.max_recording_seconds", "Max Recording Length", nil),
-                    .init("voice.client_direct", nil, nil),
+                    .init("voice.grok_live.model", "Grok Voice model", nil),
+                    .init("voice.grok_live.voice", "Grok Voice name", nil),
+                    .init("voice.grok_live.instructions", "Grok Voice instructions", nil),
+                    .init("voice.gemini_live.model", "Gemini Live model", nil),
+                    .init("voice.gemini_live.voice", "Gemini Live voice", nil),
+                    .init("voice.gemini_live.instructions", "Gemini Live instructions", nil),
+                    .init("voice.gemini_live.google_search", "Allow Google Search in Gemini Live", nil),
+                    .init("voice.gemini_live.turn_detection", "Gemini Live turn detection", nil),
+                    .init("voice.elevenlabs_live.model", "ElevenLabs Realtime model", nil),
+                    .init("voice.elevenlabs_live.voice", "ElevenLabs Realtime voice", nil),
+                    .init("voice.elevenlabs_live.instructions", "ElevenLabs Realtime instructions", nil),
                 ]),
             Page(
                 title: "Speech to text",
@@ -222,11 +251,20 @@ enum HermesConfigCatalog {
                         "stt.echo_transcripts", "Echo Transcripts",
                         "Post the raw 🎙️ transcript of voice messages back to the chat."),
                     .init("stt.provider", "Speech-To-Text Provider", nil),
+                    .init(
+                        "stt.language", "Default transcription language",
+                        "Language code for Hermes Agent, such as en or es."),
+                    .init("stt.streaming", "Live dictation", "Show partial text when the provider supports streaming."),
                     .init("stt.local.model", "Local Transcription Model", nil),
-                    .init("stt.local.language", "Transcription Language", nil),
+                    .init("stt.local.language", "Local transcription language", "Leave blank to use the default."),
                     .init("stt.openai.model", "OpenAI STT Model", nil),
+                    .init("stt.openai.streaming_model", "OpenAI live transcription model", nil),
                     .init("stt.groq.model", "Groq STT Model", nil),
                     .init("stt.mistral.model", "Mistral STT Model", nil),
+                    .init("stt.xai.model", "xAI transcription model", nil),
+                    .init("stt.deepinfra.model", "DeepInfra transcription model", nil),
+                    .init("stt.gemini.model", "Gemini transcription model", nil),
+                    .init("stt.gemini.mode", "Gemini transcription mode", nil),
                     .init("stt.elevenlabs.model_id", "ElevenLabs STT Model", nil),
                     .init(
                         "stt.elevenlabs.language_code", "ElevenLabs Language",
@@ -307,7 +345,6 @@ enum HermesConfigCatalog {
         "code_execution.mode": ["project", "strict"],
         "context.engine": ["compressor", "default", "custom"],
         "delegation.reasoning_effort": ["", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
-        "terminal.backend": ["local", "docker", "singularity", "modal", "daytona", "ssh"],
         "stt.elevenlabs.model_id": ["scribe_v2", "scribe_v1"],
         "stt.local.model": ["tiny", "base", "small", "medium", "large-v3"],
         "stt.provider": ["local", "groq", "openai", "mistral", "xai", "elevenlabs"],
@@ -362,7 +399,7 @@ enum HermesConfigCatalog {
     ]
 }
 
-/// Loads the Hermes config + schema over the local backend and saves one
+/// Loads the selected profile's config and schema from its gateway and saves one
 /// field at a time as a partial `PUT /api/config` (the server deep-merges it).
 @MainActor
 final class HermesConfigEditor: ObservableObject {
@@ -382,6 +419,13 @@ final class HermesConfigEditor: ObservableObject {
     private struct Binding: Equatable {
         let client: ObjectIdentifier
         let profile: String?
+
+        func path(_ route: String) -> String {
+            guard let profile, !profile.isEmpty else { return route }
+            var components = URLComponents()
+            components.queryItems = [URLQueryItem(name: "profile", value: profile)]
+            return route + "?" + (components.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        }
     }
     private var loadedClient: Binding?
     private var loadingClient: Binding?
@@ -414,11 +458,7 @@ final class HermesConfigEditor: ObservableObject {
         }
         let client = Binding(client: ObjectIdentifier(rpc), profile: profile())
         let rebound = loadedClient != client
-        if rebound, !savingKeys.isEmpty {
-            savingKeys = []
-            errors = [:]
-        }
-        guard savingKeys.isEmpty, loadingClient != client else { return }
+        guard rebound || savingKeys.isEmpty, loadingClient != client else { return }
         let generation = UUID()
         loadGeneration = generation
         loadingClient = client
@@ -426,20 +466,24 @@ final class HermesConfigEditor: ObservableObject {
         if rebound {
             editGeneration = UUID()
             loadedClient = nil
+            savingKeys = []
+            errors = [:]
             state = .loading
             config = [:]
             schema = [:]
         }
         if state != .ready { state = .loading }
         do {
-            let schemaJSON = forceSchema || rebound ? try await rpc.fetchHTTP("/api/config/schema") : nil
-            let configJSON = try await rpc.fetchHTTP("/api/config")
+            let schemaJSON = forceSchema || rebound ? try await rpc.fetchHTTP(client.path("/api/config/schema")) : nil
+            let configJSON = try await rpc.fetchHTTP(client.path("/api/config"))
             guard generation == loadGeneration, self.rpc().map(ObjectIdentifier.init) == client.client,
                 profile() == client.profile,
                 savingKeys.isEmpty
             else { return }
             if let schemaJSON {
-                let next = schemaJSON["fields"] as? [String: [String: Any]] ?? [:]
+                guard let next = schemaJSON["fields"] as? [String: [String: Any]] else {
+                    throw HermesGateway.GatewayError.malformedResponse
+                }
                 if !NSDictionary(dictionary: schema).isEqual(to: next) { schema = next }
             }
             if !NSDictionary(dictionary: config).isEqual(to: configJSON) { config = configJSON }
@@ -449,7 +493,7 @@ final class HermesConfigEditor: ObservableObject {
             guard generation == loadGeneration, self.rpc().map(ObjectIdentifier.init) == client.client,
                 profile() == client.profile
             else { return }
-            if state != .ready { state = .failed(error.localizedDescription) }
+            state = .failed(HermesDiagnosticsService.safeSummary(error.localizedDescription))
         }
     }
 
@@ -469,14 +513,16 @@ final class HermesConfigEditor: ObservableObject {
     }
 
     func options(for key: String) -> [String]? {
-        var options: [String]?
+        // The gateway discovers installed plugins per profile. Local suggestions
+        // are only for older schemas that offer no choices of their own.
+        let advertised = schema[key]?["options"] as? [String]
+        var options = advertised ?? HermesConfigCatalog.enumOptions[key]
         if key == "display.personality" {
             let custom = (value("agent.personalities") as? [String: Any]).map { Array($0.keys).sorted() } ?? []
-            options = [""] + HermesConfigCatalog.builtinPersonalities + custom
-        } else {
-            options = HermesConfigCatalog.enumOptions[key] ?? schema[key]?["options"] as? [String]
+            options = [""] + (advertised ?? HermesConfigCatalog.builtinPersonalities) + custom
         }
         guard var options else { return nil }
+        if schema[key]?["clearable"] as? Bool == true { options.insert("", at: 0) }
         if let current = value(key) as? String, !current.isEmpty, !options.contains(current) {
             options.append(current)
         }
@@ -487,12 +533,25 @@ final class HermesConfigEditor: ObservableObject {
     /// Desktop `voiceFieldVisible`: provider-specific TTS/STT fields only show
     /// for the selected provider (STT ones only while STT is enabled).
     func isVisible(_ key: String) -> Bool {
+        // Fresh profiles may have transcription enabled without a provider.
+        if key == "stt.provider", schema["stt.enabled"] != nil || value("stt.enabled") != nil { return true }
+        guard schema[key] != nil || value(key) != nil else { return false }
         let parts = key.split(separator: ".")
+        if key == "voice.greeting" || (parts.count == 3 && parts[0] == "voice" && parts[1].hasSuffix("_live")) {
+            let mode = value("voice.voice_chat_mode") as? String ?? "auto"
+            if key == "voice.greeting" { return mode != "chained" }
+            let engine = parts[1].replacingOccurrences(of: "_", with: "-")
+            return mode == engine || (mode == "auto" && engine != "elevenlabs-live")
+        }
         guard parts.count >= 3, parts[0] == "tts" || parts[0] == "stt" else { return true }
         let domain = String(parts[0])
         if domain == "stt", (value("stt.enabled") as? Bool) != true { return false }
-        let selected = (value("\(domain).provider") as? String).flatMap { $0.isEmpty ? nil : $0 }
-        return String(parts[1]) == (selected ?? (domain == "tts" ? "edge" : "local"))
+        let selected = (value("\(domain).provider") as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        // Nous proxies OpenAI audio, but not the realtime socket.
+        if selected == "nous" { return parts[1] == "openai" && key != "stt.openai.streaming_model" }
+        let fallback = domain == "tts" ? "edge" : "local"
+        return parts[1] == (selected.isEmpty ? fallback : selected)
     }
 
     func set(_ key: String, _ newValue: Any) {
@@ -501,25 +560,28 @@ final class HermesConfigEditor: ObservableObject {
             return
         }
         let binding = Binding(client: ObjectIdentifier(rpc), profile: profile())
+        guard state == .ready, loadedClient == binding, !savingKeys.contains(key), isVisible(key) else { return }
         let editGeneration = editGeneration
-        let previous = config
-        config = Self.setting(config, key, newValue)
+        // A refresh that began before this edit must not overwrite its receipt.
+        loadGeneration = UUID()
+        loadingClient = nil
         savingKeys.insert(key)
         errors[key] = nil
         Task {
             do {
-                _ = try await rpc.sendHTTP(
-                    "PUT", path: "/api/config", body: ["config": Self.setting([:], key, newValue)])
+                let result = try await rpc.sendHTTP(
+                    "PUT", path: binding.path("/api/config"), body: ["config": Self.setting([:], key, newValue)])
+                guard result["ok"] as? Bool == true else { throw HermesGateway.GatewayError.malformedResponse }
                 guard self.editGeneration == editGeneration, self.rpc().map(ObjectIdentifier.init) == binding.client,
                     profile() == binding.profile
                 else { return }
+                config = Self.setting(config, key, newValue)
                 onSaved?()
             } catch {
                 guard self.editGeneration == editGeneration, self.rpc().map(ObjectIdentifier.init) == binding.client,
                     profile() == binding.profile
                 else { return }
-                config = Self.setting(config, key, Self.nested(previous, key) ?? NSNull())
-                errors[key] = error.localizedDescription
+                errors[key] = HermesDiagnosticsService.safeSummary(error.localizedDescription)
             }
             savingKeys.remove(key)
         }
@@ -570,18 +632,25 @@ struct HermesConfigCategoryView: View {
                             .foregroundStyle(Color.dockAccent)
                     }
                 case .ready:
-                    ForEach(pages, id: \.self) { page in
+                    let visible = pages.compactMap { page -> HermesConfigCatalog.Page? in
                         let fields = page.fields.filter { editor.isVisible($0.key) }
-                        if !fields.isEmpty {
-                            SettingsSection(title: page.title, subtitle: "", tint: .dockAccent) {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    ForEach(Array(fields.enumerated()), id: \.element) { index, field in
-                                        if index > 0 { Divider().overlay(Color.dockBorderLight) }
-                                        HermesConfigFieldRow(editor: editor, field: field)
-                                    }
+                        return fields.isEmpty ? nil : .init(title: page.title, fields: fields)
+                    }
+                    if visible.isEmpty {
+                        DockEmptyState(
+                            title: "Shared settings unavailable",
+                            detail: "This gateway did not report any settings for this category.")
+                    }
+                    ForEach(visible, id: \.title) { page in
+                        SettingsSection(title: page.title, subtitle: "", tint: .dockAccent) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(page.fields.enumerated()), id: \.element) { index, field in
+                                    if index > 0 { Divider().overlay(Color.dockBorderLight) }
+                                    HermesConfigFieldRow(editor: editor, field: field)
+                                        .disabled(editor.savingKeys.contains(field.key))
                                 }
-                                .dockPadding(.vertical, -8)
                             }
+                            .dockPadding(.vertical, -8)
                         }
                     }
                 }
@@ -611,13 +680,13 @@ private struct HermesConfigFieldRow: View {
         case "list":
             VStack(alignment: .leading, spacing: 6) {
                 SettingsPreferenceRow(title: title, detail: detail) {
-                    if listDraft != listText {
+                    if editor.savingKeys.contains(key) {
+                        DockLoadingIndicator().controlSize(.small)
+                    } else if listDraft != listText {
                         Button("Save") { editor.set(key, listItems(listDraft)) }
                             .buttonStyle(.dockCompact)
                             .dockFont(.body, weight: .semibold)
                             .foregroundStyle(Color.dockAccent)
-                    } else if editor.savingKeys.contains(key) {
-                        DockLoadingIndicator().controlSize(.small)
                     }
                 }
                 TextEditor(text: $listDraft)
@@ -651,18 +720,13 @@ private struct HermesConfigFieldRow: View {
     @ViewBuilder
     private var control: some View {
         if editor.type(of: key) == "boolean" {
-            Toggle(
-                "",
+            SettingsPreferenceSwitch(
                 isOn: Binding(
                     get: { editor.value(key) as? Bool ?? false },
                     set: { editor.set(key, $0) }
                 )
             )
-            .labelsHidden()
-            .toggleStyle(.dockSwitch)
-            .controlSize(.small)
-            .tint(Color.dockAccent)
-        } else if let options = editor.options(for: key) {
+        } else if let options = editor.options(for: key), !options.isEmpty {
             DockMenuPicker(
                 title: stringValue.isEmpty ? "Default" : stringValue,
                 selection: Binding(
@@ -682,6 +746,9 @@ private struct HermesConfigFieldRow: View {
                 }
             }
             .controlSize(.small)
+        } else if key == "terminal.backend" || editor.type(of: key) == "select" {
+            Text(stringValue.isEmpty ? "Choices unavailable" : stringValue)
+                .foregroundStyle(Color.dockSecondaryText)
         } else {
             HStack(spacing: 4) {
                 providerLeading(draft)

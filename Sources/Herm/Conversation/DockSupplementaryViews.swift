@@ -23,16 +23,21 @@ struct StartupAssistantView: View {
                 .frame(width: 300, height: 300)
                 .scaleEffect(0.5)
                 .frame(width: 150, height: 150)
-            if showsBotMainChatEmptyState {
-                DockEmptyState(title: "No messages yet")
-            } else {
-                Text("What can I help with?")
-                    .dockFont(.pageTitle)
-                    .foregroundStyle(Color.dockPrimaryText)
-                Text("Ask a question, give it a task, or attach files and folders.")
-                    .dockFont(.body)
-                    .foregroundStyle(Color.dockSecondaryText)
+                .contentShape(Circle())
+                .allowsHitTesting(isActive && !reduceMotion)
+            Group {
+                if showsBotMainChatEmptyState {
+                    DockEmptyState(title: "No messages yet")
+                } else {
+                    Text("What can I help with?")
+                        .dockFont(.pageTitle)
+                        .foregroundStyle(Color.dockPrimaryText)
+                    Text("Ask a question, give it a task, or attach files and folders.")
+                        .dockFont(.body)
+                        .foregroundStyle(Color.dockSecondaryText)
+                }
             }
+            .allowsHitTesting(false)
             Spacer(minLength: 0)
         }
         .multilineTextAlignment(.center)
@@ -73,6 +78,13 @@ final class VoiceOrbMotion {
     /// Written by hover/tap handlers; read on the next frame.
     var pointer: CGPoint?
     var rippleStart: TimeInterval?
+
+    func clearHover() {
+        pointer = nil
+        frame.hover = 0
+        frame.leanX = 0
+        frame.leanY = 0
+    }
 
     func advance(to time: TimeInterval, mode: VoiceOrbMode, level: Double) -> Frame {
         let dt = min(max(time - (lastTime ?? time), 0), 0.1)
@@ -118,6 +130,9 @@ final class VoiceOrbMotion {
 
 struct VoiceOrbView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dockHostVisible) private var hostVisible
+    @Environment(\.dockHostResizing) private var resizing
+    @ObservedObject private var appearance = BotAppearanceStore.shared
     let mode: VoiceOrbMode
     let audioLevel: CGFloat
     /// The talking Bot's ID when its avatar is a Herm face (see
@@ -128,8 +143,11 @@ struct VoiceOrbView: View {
     @State private var motion = VoiceOrbMotion()
     @State private var isHovering = false
 
+    private var moves: Bool { isActive && hostVisible && !resizing && !reduceMotion }
+
     var body: some View {
-        if reduceMotion || !isActive {
+        let followsPointer = hermFaceID == nil || appearance.hoverGestures
+        if !moves {
             orb(VoiceOrbMotion.target(mode: mode, level: Double(audioLevel), time: 0), time: 0)
         } else {
             // Idle keeps a slow breathing cadence unless the pointer is engaging it.
@@ -140,6 +158,7 @@ struct VoiceOrbView: View {
                     orb(motion.advance(to: time, mode: mode, level: Double(audioLevel)), time: time)
                 }
                 .onContinuousHover { phase in
+                    guard followsPointer else { return }
                     switch phase {
                     case .active(let location):
                         // Normalised -1 ... 1 from the centre, clamped to the orb.
@@ -153,6 +172,17 @@ struct VoiceOrbView: View {
                         motion.pointer = nil
                         isHovering = false
                     }
+                }
+                .onChange(of: followsPointer) { _, enabled in
+                    if !enabled {
+                        motion.clearHover()
+                        isHovering = false
+                    }
+                }
+                .onDisappear {
+                    motion.clearHover()
+                    motion.rippleStart = nil
+                    isHovering = false
                 }
                 .simultaneousGesture(
                     TapGesture().onEnded {
@@ -191,7 +221,7 @@ struct VoiceOrbView: View {
             // The energy-driven scale above carries the syllable envelope, so
             // the face visibly "talks" without its own audio input.
             BotFaceMark(
-                id: hermFaceID, size: 104, animated: !reduceMotion,
+                id: hermFaceID, size: 104, animated: moves,
                 busy: mode != .idle, mood: Self.faceMood(for: mode)
             )
             .shadow(color: Color.dockAccent.opacity(0.15 + frame.glow * 0.35), radius: 14 + frame.glow * 24)

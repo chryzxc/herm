@@ -37,7 +37,10 @@ final class SessionDashboardBoardModel: ObservableObject {
     private var filterTask: Task<Void, Never>?
     private static let synchronousRowLimit = 64
 
-    init(sidebar: SessionNavSidebarModel) {
+    private let tilesOnly: Bool
+
+    init(sidebar: SessionNavSidebarModel, tilesOnly: Bool = false) {
+        self.tilesOnly = tilesOnly
         rebuild(sidebar.snapshot)
         subscription = sidebar.$snapshot.dropFirst().sink { [weak self] in self?.rebuild($0) }
     }
@@ -55,19 +58,41 @@ final class SessionDashboardBoardModel: ObservableObject {
     }
 
     private func rebuild(_ snapshot: SessionNavSidebarSnapshot) {
+        let tilesOnly = tilesOnly
+        rebuild(count: snapshot.unreadInventory.sessions.count) {
+            SessionDashboardBoard(snapshot: snapshot, reusing: $0, tilesOnly: tilesOnly)
+        }
+    }
+
+    init(gateway: SecondaryGatewayWorkspace) {
+        tilesOnly = true
+        rebuild(gateway)
+        subscription = gateway.activityChanges
+            .merge(with: gateway.model.sidebarSessionSeenStore.objectWillChange.map { _ in () })
+            .debounce(for: .milliseconds(40), scheduler: DispatchQueue.main)
+            .sink { [weak self, weak gateway] in
+                if let gateway { self?.rebuild(gateway) }
+            }
+    }
+
+    func rebuild(_ gateway: SecondaryGatewayWorkspace) {
+        let input = SessionDashboardRemoteInput(gateway)
+        rebuild(count: input.sessions.count) { SessionDashboardBoard(remote: input, reusing: $0) }
+    }
+
+    private func rebuild(
+        count: Int, build: @escaping @Sendable (SessionDashboardBoard?) -> SessionDashboardBoard
+    ) {
         boardTask?.cancel()
-        let count =
-            snapshot.inputs.sessions.count + snapshot.inputs.pinnedSessions.count
-            + snapshot.allBotConversations.count + snapshot.inputs.activeSessions.count
         if count <= Self.synchronousRowLimit {
-            latestBoard = SessionDashboardBoard(snapshot: snapshot, reusing: latestBoard)
+            latestBoard = build(latestBoard)
             refilter()
             return
         }
         let previous = latestBoard
         boardTask = Task { [weak self] in
             let worker = Task.detached(priority: .userInitiated) {
-                SessionDashboardBoard(snapshot: snapshot, reusing: previous)
+                build(previous)
             }
             let board = await withTaskCancellationHandler {
                 await worker.value
@@ -113,7 +138,23 @@ final class SessionDashboardBoardModel: ObservableObject {
 
 struct SessionDashboardList: View, Equatable {
     /// Not observed: the board is projected once per snapshot in `rebuild`, not on every render.
-    let sidebar: SessionNavSidebarModel
+    enum Source: Equatable {
+        case primary(SessionNavSidebarModel)
+        case remote(SecondaryGatewayWorkspace)
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            switch (lhs, rhs) {
+            case (.primary(let a), .primary(let b)): a === b
+            case (.remote(let a), .remote(let b)): a === b
+            default: false
+            }
+        }
+    }
+    let source: Source
+    private var gateway: SecondaryGatewayWorkspace? {
+        if case .remote(let gateway) = source { return gateway }
+        return nil
+    }
     let selection: SessionDashboardSelection
     let isCurrent: Bool
     let onSelect: (HermesSession) -> Void
@@ -131,11 +172,12 @@ struct SessionDashboardList: View, Equatable {
     private let displayedSections: [SessionDashboardSection] = [.attention, .review, .working]
 
     init(
-        sidebar: SessionNavSidebarModel, selection: SessionDashboardSelection, isCurrent: Bool,
+        source: Source,
+        selection: SessionDashboardSelection, isCurrent: Bool,
         onSelect: @escaping (HermesSession) -> Void, client: HermesRPCClientProtocol? = nil,
         model: DockModel? = nil, tileBots: [String: SessionDashboardBot] = [:], attentionVisit: UUID? = nil
     ) {
-        self.sidebar = sidebar
+        self.source = source
         self.selection = selection
         self.isCurrent = isCurrent
         self.onSelect = onSelect
@@ -143,11 +185,17 @@ struct SessionDashboardList: View, Equatable {
         self.model = model
         self.tileBots = tileBots
         _section = State(initialValue: attentionVisit == nil ? nil : .attention)
-        _projection = StateObject(wrappedValue: SessionDashboardBoardModel(sidebar: sidebar))
+        switch source {
+        case .remote(let gateway):
+            _projection = StateObject(wrappedValue: SessionDashboardBoardModel(gateway: gateway))
+        case .primary(let sidebar):
+            _projection = StateObject(wrappedValue: SessionDashboardBoardModel(sidebar: sidebar, tilesOnly: true))
+        }
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.sidebar === rhs.sidebar && lhs.selection == rhs.selection && lhs.isCurrent == rhs.isCurrent
+        lhs.source == rhs.source
+            && lhs.selection == rhs.selection && lhs.isCurrent == rhs.isCurrent
             && lhs.tileBots == rhs.tileBots
     }
 
@@ -175,16 +223,12 @@ struct SessionDashboardList: View, Equatable {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .dockPadding(.horizontal, 20)
-            .dockPadding(.vertical, 16)
+            .dockPadding(.vertical, 12)
             HoverPausingScrollView(pausesAllHitTesting: false) {
                 if !projection.hasLoaded {
                     DockLoadingState(title: "Loading sessions…")
                 } else if isEmpty {
-                    emptyState(
-                        query.isEmpty && project == nil ? "No sessions to show" : "No matching sessions",
-                        detail: isCurrent
-                            ? "There are no chats needing attention, review, or in progress."
-                            : "Activity is not current. Refresh to retry.")
+                    emptyState
                 }
                 // One grid keeps every card in the same container. A card that changes
                 // section is re-created in its new slot; a matched-geometry ghost of the
@@ -212,6 +256,8 @@ struct SessionDashboardList: View, Equatable {
                 .dockPadding(.bottom, 20)
             }
         }
+        .onChange(of: gateway?.projects) { _, _ in if let gateway { projection.rebuild(gateway) } }
+        .onChange(of: gateway?.sidebarPrompts) { _, _ in if let gateway { projection.rebuild(gateway) } }
         .onChange(of: query) { _, value in projection.filter(query: value, project: project) }
         .onChange(of: project) { _, value in projection.filter(query: query, project: value) }
     }
@@ -228,11 +274,20 @@ struct SessionDashboardList: View, Equatable {
             if group == .review, let model {
                 DockIconButton(icon: .checks, label: "Mark all as read", size: 24, style: style) {
                     guard projection.resultsMatch(query: query, project: project) else { return }
-                    model.markSessionsRead(members.map(\.session), at: .now)
+                    markRead(members.map(\.session), model: model)
                 }
-                .disabled(!projection.resultsMatch(query: query, project: project))
+                .disabled(!isCurrent || !projection.resultsMatch(query: query, project: project))
                 .help("Mark all as read")
             }
+        }
+    }
+
+    private func markRead(_ sessions: [HermesSession], model: DockModel) {
+        guard isCurrent else { return }
+        if let gateway {
+            gateway.markRead(sessions)
+        } else {
+            model.markSessionsRead(sessions, seenStore: model.sidebarSessionSeenStore, at: .now)
         }
     }
 
@@ -242,8 +297,11 @@ struct SessionDashboardList: View, Equatable {
             request: board.attention[row.id], activity: board.activity[row.id],
             profileID: board.profileScopeID, client: client,
             runtimeIDs: board.runtimeIDs[row.id] ?? [],
-            isGatewayLive: board.live.contains(row.id),
-            model: model, bot: tileBots[row.session.profileID ?? "default"], onRespond: { onSelect(row.session) }
+            isGatewayLive: board.live.contains(row.id) || board.remoteLive.contains(row.session.scopedID),
+            onStopped: gateway?.refresh,
+            model: model, bot: tileBots[row.session.profileID ?? "default"],
+            onMarkRead: model.map { model in { markRead([row.session], model: model) } },
+            onRespond: { onSelect(row.session) }
         )
         .equatable()
         .dockPauseHitTestingWhileScrolling()
@@ -266,15 +324,28 @@ struct SessionDashboardList: View, Equatable {
     private func statusFilter(_ counts: [SessionDashboardSection: Int]) -> some View {
         DockSegmentedPicker(
             selection: $section,
-            options: [(nil, "All")]
+            options: [(nil, "All \(displayedSections.reduce(0) { $0 + counts[$1, default: 0] })")]
                 + displayedSections.map { group in
                     (Optional(group), counts[group].map { "\(group.rawValue) \($0)" } ?? group.rawValue)
                 })
     }
 
-    private func emptyState(_ title: String, detail: String) -> some View {
-        DockEmptyState(title: title, detail: detail)
-            .dockPadding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    private var emptyState: some View {
+        let filtered = !query.isEmpty || project != nil || section != nil
+        return DockEmptyState(
+            title: filtered ? "No matching chats" : "No active chats",
+            detail: !isCurrent
+                ? "Activity is not current. Refresh to retry."
+                : filtered ? "Try another search, project or status." : "Find settled chats in the chat list."
+        ) {
+            if filtered {
+                Button("Clear filters") {
+                    query = ""
+                    project = nil
+                    section = nil
+                }.buttonStyle(.dockSecondary)
+            }
+        }
+        .dockPadding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
-
 }

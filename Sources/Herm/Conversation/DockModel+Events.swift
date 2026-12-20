@@ -539,9 +539,10 @@ extension DockModel {
         let matching = inFlightBotActivities.values.filter {
             $0.botChatSessionID == eventSessionID
         }
-        if !matching.isEmpty, let step = Self.botMentionActivityTitle(type: type, payload: payload) {
+        if !matching.isEmpty, let step = Self.botMentionActivity(type: type, payload: payload) {
             for activity in matching where activity.submissionStarted {
-                if botLiveSteps[activity.activityID] != step { botLiveSteps[activity.activityID] = step }
+                activity.mood = step.mood
+                if botLiveSteps[activity.activityID] != step.title { botLiveSteps[activity.activityID] = step.title }
             }
         }
         switch type {

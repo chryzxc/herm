@@ -25,22 +25,7 @@ final class SessionTerminalEmulator: NSObject, @preconcurrency TerminalViewDeleg
         session?.resize(columns: newCols, rows: newRows)
     }
     func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-        guard let url = WorkspaceAction.webURL(link) else { return }
-        let menu = NSMenu()
-        for (label, action) in [("Open in browser", #selector(openURL)), ("Copy link", #selector(copyURL))] {
-            let item = menu.addItem(withTitle: label, action: action, keyEquivalent: "")
-            item.target = self
-            item.representedObject = url
-        }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-    @objc private func openURL(_ sender: NSMenuItem) {
-        if let url = sender.representedObject as? URL { ExternalOpen.open(url) }
-    }
-    @objc private func copyURL(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        view.showLinkMenu(link)
     }
     func setTerminalTitle(source: TerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
@@ -49,21 +34,19 @@ final class SessionTerminalEmulator: NSObject, @preconcurrency TerminalViewDeleg
 }
 
 struct SessionTerminalCanvas: NSViewRepresentable {
-    final class Coordinator {}
+    final class Coordinator {
+        var openLink: ((URL) -> Void)?
+        var onAttach: ((TerminalSelection) -> Void)?
+        var directory: String?
+    }
 
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.dockHostVisible) private var hostVisible
     let terminalView: ContextTerminalView
-    var onAttach: ((String, Int, Int) -> Void)? = nil
-
-    init(session: LocalTerminalSession, onAttach: ((String, Int, Int) -> Void)? = nil) {
-        terminalView = session.emulator.view
-        self.onAttach = onAttach
-    }
-
-    init(terminalView: ContextTerminalView) {
-        self.terminalView = terminalView
-    }
+    let conversation: DockModel?
+    let sessionOwner: String?
+    let directory: String?
+    var openLink: ((URL) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -78,7 +61,21 @@ struct SessionTerminalCanvas: NSViewRepresentable {
     func updateNSView(_ view: ContextTerminalView, context: Context) {
         let owner = ObjectIdentifier(context.coordinator)
         guard view.presentationOwner == owner else { return }
-        view.onAttach = onAttach
+        let actions = context.coordinator
+        view.actions = nil
+        if hostVisible, let conversation, let sessionOwner,
+            WorkspaceIdentity.terminalSession(conversation) == sessionOwner
+        {
+            actions.openLink = openLink
+            actions.directory = directory
+            actions.onAttach = { [weak conversation] selection in
+                guard let conversation, WorkspaceIdentity.terminalSession(conversation) == sessionOwner else { return }
+                var chip = ChatContext(id: UUID().uuidString, title: selection.title, body: selection.body)
+                chip.kind = .terminal
+                conversation.attachChatContext(chip)
+            }
+            view.actions = actions
+        }
         applyTheme(view)
         view.presentsOutput = hostVisible
         if hostVisible, view.requestsInitialFocus {
@@ -97,7 +94,7 @@ struct SessionTerminalCanvas: NSViewRepresentable {
         guard view.presentationOwner == ObjectIdentifier(coordinator) else { return }
         view.presentationOwner = nil
         view.presentsOutput = false
-        view.onAttach = nil
+        view.actions = nil
         view.requestsInitialFocus = false
     }
 
@@ -130,7 +127,7 @@ struct SessionTerminalCanvas: NSViewRepresentable {
 
 final class ContextTerminalView: TerminalView {
     var paletteRevision: Int?
-    var onAttach: ((String, Int, Int) -> Void)?
+    weak var actions: SessionTerminalCanvas.Coordinator?
     var presentationOwner: ObjectIdentifier?
     var requestsInitialFocus = false
     private var hasPendingDisplay = false
@@ -163,15 +160,62 @@ final class ContextTerminalView: TerminalView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event) ?? NSMenu()
-        let item = NSMenuItem(title: "Attach to chat", action: #selector(attachSelection), keyEquivalent: "")
-        item.target = self
-        item.isEnabled = !selection.getSelectedText().isEmpty && onAttach != nil
-        menu.addItem(item)
-        menu.addItem(
-            withTitle: "Copy terminal context (up to 80 rows)", action: #selector(copyContext), keyEquivalent: ""
-        ).target = self
+        let text = selection.getSelectedText()
+        if let actions, let attach = actions.onAttach,
+            let excerpt = TerminalSelection(
+                text, start: selection.start.row + 1, end: selection.end.row + 1, directory: actions.directory)
+        {
+            addItem(
+                "Attach to chat", to: menu, icon: .paperclip,
+                help: "Add the selection to your draft without sending it."
+            ) {
+                [weak self, weak actions] in
+                guard let actions, self?.actions === actions else { return }
+                attach(excerpt)
+            }
+            if let url = TerminalSelection.webURL(text) { addOpenInHerm(url, to: menu) }
+        }
+        addItem(
+            "Copy terminal context (up to 80 rows)", to: menu, icon: .copy,
+            help: "Copy recent terminal output to the clipboard."
+        ) { [weak self] in self?.copyContext() }
         return menu
     }
+
+    func showLinkMenu(_ link: String) {
+        guard presentsOutput, let url = TerminalSelection.webURL(link) else { return }
+        let menu = NSMenu()
+        if let host = url.host {
+            menu.addItem(withTitle: host, action: nil, keyEquivalent: "").isEnabled = false
+        }
+        addOpenInHerm(url, to: menu)
+        addItem(
+            "Open in default browser", to: menu, icon: .arrowSquareOut, help: "Open this link outside Herm."
+        ) { ExternalOpen.open(url) }
+        addItem("Copy link", to: menu, icon: .copy, help: "Copy the link without opening it.") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    private func addOpenInHerm(_ url: URL, to menu: NSMenu) {
+        guard let actions, let openLink = actions.openLink else { return }
+        addItem("Open in Herm", to: menu, icon: .browser, help: "Open this link in the current chat’s Browser.") {
+            [weak self, weak actions] in
+            guard let actions, self?.actions === actions else { return }
+            openLink(url)
+        }
+    }
+
+    private func addItem(_ title: String, to menu: NSMenu, icon: Ph, help: String, perform: @escaping () -> Void) {
+        let item = CodeMenuItem(title, handler: perform)
+        item.image = icon.appKitMenuImage(color: .labelColor)
+        item.image?.isTemplate = true
+        item.toolTip = help
+        menu.addItem(item)
+    }
+
     @objc private func copyContext() {
         let terminal = getTerminal()
         let text = (max(0, terminal.rows - 80)..<terminal.rows).compactMap {
@@ -180,7 +224,5 @@ final class ContextTerminalView: TerminalView {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(String(text.suffix(16000)), forType: .string)
     }
-    @objc private func attachSelection() {
-        onAttach?(selection.getSelectedText(), selection.start.row + 1, selection.end.row + 1)
-    }
+
 }

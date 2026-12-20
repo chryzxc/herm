@@ -158,6 +158,7 @@ struct SessionNavRail: View {
     @State private var showsDestinations = false
     @State private var showsViewMenu = false
     @State private var showsSkinMenu = false
+    @State private var showsBotAppearanceMenu = false
     @State private var showsDensityMenu = false
     @State private var showsNotchMenu = false
     @State private var showsVoiceMenu = false
@@ -401,6 +402,10 @@ struct SessionNavRail: View {
                 .dockPopover(isPresented: $showsSkinMenu, arrowEdge: .trailing) { skinMenu }
             viewMenuRow("Density", selected: false, hasSubmenu: true) { showsDensityMenu.toggle() }
                 .dockPopover(isPresented: $showsDensityMenu, arrowEdge: .trailing) { densityMenu }
+            viewMenuRow("Bot appearance", selected: false, hasSubmenu: true) { showsBotAppearanceMenu.toggle() }
+                .dockPopover(isPresented: $showsBotAppearanceMenu, arrowEdge: .trailing) {
+                    BotAppearanceSettings(compact: true).dockPadding(8).frame(width: 300)
+                }
             viewMenuRow("Notch", selected: false, hasSubmenu: true) { showsNotchMenu.toggle() }
                 .dockPopover(isPresented: $showsNotchMenu, arrowEdge: .trailing) { NotchQuickMenu() }
             viewMenuRow("Voice", selected: false, hasSubmenu: true) { showsVoiceMenu.toggle() }
@@ -455,10 +460,10 @@ struct SessionNavRail: View {
                             HStack(spacing: 4) {
                                 Text(theme.title).dockFont(.body, weight: .semibold).lineLimit(1)
                                 Spacer(minLength: 0)
-                                if selected { DockIcon(.check, color: .dockAccent) }
+                                DockIcon(.check, color: .dockAccent).opacity(selected ? 1 : 0)
                             }
                         }
-                        .dockPadding(6)
+                        .dockCard(padding: 6, isActive: selected, tint: selected ? .dockAccent : nil)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.dockHover)

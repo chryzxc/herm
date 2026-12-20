@@ -14,11 +14,9 @@ struct MessageReactionsSettings: View {
             title: "Bot reactions",
             detail: "Let Hermes answer with an emoji on a message, like a tapback, when a reply would add nothing."
         ) {
-            Toggle(
-                "Bot reactions",
+            SettingsPreferenceSwitch(
                 isOn: Binding(get: { isOn }, set: { save($0) })
             )
-            .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)
             .disabled(!isLoaded || isSaving)
         }
         .task { await load() }

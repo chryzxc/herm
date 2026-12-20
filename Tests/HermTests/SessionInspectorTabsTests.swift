@@ -6,6 +6,24 @@ import Testing
 
 @MainActor
 struct SessionInspectorTabsTests {
+    @Test func screenIsOnDemandAndReusesOnePanelTab() {
+        typealias Section = SessionInspector.Section
+        let available = Section.gatewaySections(hasSession: true, files: false, terminal: false, screen: true)
+        #expect(available.contains(.agentScreen))
+        #expect(!Section.gatewaySections(hasSession: true, files: false, terminal: false).contains(.agentScreen))
+        let opened = [Section.agentScreen.rawValue]
+        #expect(
+            Section.open(visible: available, closed: "", browserOpen: false, simulators: []).contains(.agentScreen)
+                == false)
+        #expect(
+            Section.open(visible: available, closed: Section.allClosed, browserOpen: false, simulators: opened) == [
+                .agentScreen
+            ])
+        #expect(
+            !SessionInspectorNewTab.menu(visible: available, open: [.agentScreen], canReopen: false).contains(
+                .section(.agentScreen)))
+    }
+
     @Test func newGatewayInspectorOffersSupportedTabsWithoutOpeningThem() {
         typealias Section = SessionInspector.Section
         let available = Section.gatewaySections(hasSession: true, files: true, terminal: true)

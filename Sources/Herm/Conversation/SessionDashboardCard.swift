@@ -12,10 +12,12 @@ struct SessionDashboardCard: View, Equatable {
     var runtimeIDs: [String] = []
     /// Only a gateway-owned turn can be interrupted from Herm.
     var isGatewayLive = false
+    var onStopped: (() -> Void)?
     /// Not observed: tiles take only attention, answer and activity changes.
     var model: DockModel?
     /// Set only when several bots share the board.
     var bot: SessionDashboardBot?
+    var onMarkRead: (() -> Void)?
     let onRespond: () -> Void
     @StateObject private var content = SessionDashboardCardContent()
     @StateObject private var live = SessionDashboardCardLiveState()
@@ -37,7 +39,14 @@ struct SessionDashboardCard: View, Equatable {
         // `client` is omitted: it only appears on connect, which also flips `isCurrent`.
     }
 
-    private var attention: DockModel.SessionAttention? { live.attention }
+    private var attention: DockModel.SessionAttention? {
+        if let owner = live.attention?.responseTarget?.profileID,
+            owner != (row.session.profileID ?? profileID ?? "default")
+        {
+            return nil
+        }
+        return live.attention
+    }
     private var answer: AttentionAnswerState? { live.answer }
     private var liveActivity: String? { live.activity }
     private var ids: [String] { [row.id] + runtimeIDs }
@@ -52,12 +61,16 @@ struct SessionDashboardCard: View, Equatable {
         return model?.quickMessageUnavailableReason(for: row.session)
     }
 
+    private var needsPreview: Bool {
+        isCurrent && hostVisible && request == nil && attention?.responseTarget == nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // The tile opens its chat from anywhere but the reply row. The tap sits on
             // the content itself: behind the card it lost every click to the card fill.
             // Buttons inside (title, request choices) still take their own clicks first.
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
                 header
                 // A fixed four-line slot keeps tiles even without nested scroll bars;
                 // a pending request grows it so its answers are never clipped.
@@ -67,11 +80,11 @@ struct SessionDashboardCard: View, Equatable {
                 )
                 .clipped()
             }
-            .dockPadding(EdgeInsets(top: 16, leading: 16, bottom: 12, trailing: 16))
+            .dockPadding(EdgeInsets(top: 12, leading: 16, bottom: 10, trailing: 16))
             .contentShape(Rectangle())
             .dockTapAction(perform: open)
             footer
-                .dockPadding(EdgeInsets(top: 0, leading: 16, bottom: 16, trailing: 16))
+                .dockPadding(EdgeInsets(top: 0, leading: 16, bottom: 12, trailing: 16))
                 // The field's own surface covers it, so only the margins around it open the chat.
                 .background { Color.clear.contentShape(Rectangle()).dockTapAction(perform: open) }
         }
@@ -81,9 +94,12 @@ struct SessionDashboardCard: View, Equatable {
         .onHover { hovered = $0 }
         .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.16), value: hovered)
         .animation(nil, value: row.status)
-        .task(id: "\(row.session.lastUpdatedAt?.timeIntervalSince1970 ?? 0)-\(isCurrent && hostVisible)") {
-            guard let client, isCurrent, hostVisible else { return }
-            await content.load(session: row.session, profileID: profileID, client: client)
+        .task(
+            id: "\(row.session.lastUpdatedAt?.timeIntervalSince1970 ?? 0)-\(row.session.messageCount)-\(needsPreview)"
+        ) {
+            guard let client, needsPreview else { return }
+            await content.load(
+                session: row.session, profileID: profileID, client: client, runtimeID: model?.notificationInstanceID)
         }
         // Subscribed while on screen only; a lazy grid keeps offscreen tiles around.
         .onAppear { if hostVisible { live.observe(model, ids: ids) } }
@@ -120,35 +136,7 @@ struct SessionDashboardCard: View, Equatable {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Button(action: onRespond) {
-                    Text(row.session.displayTitle)
-                        .dockFont(.navigation, weight: .semibold)
-                        .lineLimit(2, reservesSpace: true)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.dockHover)
-                .disabled(isLoadingSession)
-                .help("Open \(row.session.displayTitle)")
-                if let date = row.session.lastUpdatedAt {
-                    Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                        .dockFont(.metadata).foregroundStyle(Color.dockMetadataText).lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-            }
             HStack(spacing: 6) {
-                if row.status == .unreadComplete {
-                    SessionUnreadReplyBadge(session: row.session, showUnavailable: false)
-                } else if isCurrent, let state = row.status.activityState {
-                    DockActivityIndicator(state: state, unreadDot: true)
-                }
-                if !isCurrent || (row.status != .none && row.status != .unreadComplete) {
-                    Text(statusText).lineLimit(1).layoutPriority(1)
-                }
-                if isWorking, let label = liveActivity ?? activity?.activityName {
-                    Text(label).lineLimit(1)
-                }
                 if let bot {
                     HStack(spacing: 6) {
                         BotAvatarView(bot: bot.summary, imageData: bot.image, size: 16, animated: false)
@@ -161,10 +149,43 @@ struct SessionDashboardCard: View, Equatable {
                     DockIconLabel(project, icon: .folder, iconColor: DockAccentColor.identity(for: project).color)
                         .lineLimit(1)
                 }
+                if row.status == .unreadComplete {
+                    SessionUnreadReplyBadge(
+                        session: row.session, showUnavailable: false,
+                        seenStore: model?.sidebarSessionSeenStore ?? .shared)
+                } else if isCurrent, let state = row.status.activityState {
+                    DockActivityIndicator(state: state, unreadDot: true)
+                }
+                if !isCurrent || (row.status != .none && row.status != .unreadComplete) {
+                    Text(statusText).lineLimit(1).layoutPriority(1)
+                }
+                if isWorking, let label = liveActivity ?? activity?.activityName {
+                    Text(label).lineLimit(1)
+                }
                 Spacer(minLength: 0)
+                if let date = row.session.lastUpdatedAt {
+                    Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                        .dockFont(.metadata).foregroundStyle(Color.dockMetadataText).lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                if row.status == .unreadComplete, let onMarkRead {
+                    DockIconButton(icon: .check, label: "Mark as read", size: 24, style: style, action: onMarkRead)
+                        .disabled(!isCurrent || sending || !draft.isEmpty)
+                        .help("Mark as read")
+                }
             }
             .dockFont(.body).foregroundStyle(Color.dockMetadataText)
-            .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
+            .frame(height: 24)
+            Button(action: onRespond) {
+                Text(row.session.displayTitle)
+                    .dockFont(.navigation, weight: .semibold)
+                    .lineLimit(2, reservesSpace: true)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.dockHover)
+            .disabled(isLoadingSession)
+            .help("Open \(row.session.displayTitle)")
         }
     }
 
@@ -223,9 +244,17 @@ struct SessionDashboardCard: View, Equatable {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                TextField(replyUnavailableReason ?? "Reply…", text: $draft)
+                TextField("", text: $draft)
                     .textFieldStyle(.plain)
                     .dockFont(.body)
+                    .overlay(alignment: .leading) {
+                        if draft.isEmpty {
+                            Text(replyUnavailableReason ?? "Reply…")
+                                .dockFont(.body).foregroundStyle(Color.dockMetadataText).lineLimit(1)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .help(replyUnavailableReason ?? "Press Return to send")
                     .focused($replyFocused)
                     .onSubmit(send)
                     .disabled(replyUnavailableReason != nil || sending)
@@ -253,13 +282,13 @@ struct SessionDashboardCard: View, Equatable {
             // At rest the reply is a quiet field; it takes its surface and border once the tile is engaged.
             .background(
                 DockThemeShape(cornerRadius: DockLayout.controlRadius)
-                    .fill(Color.dockControlSurface.opacity(engaged ? 1 : 0.45))
+                    .fill(Color.dockControlSurface.opacity(engaged ? 1 : 0.75))
             )
             .overlay {
                 DockThemeShape(cornerRadius: DockLayout.controlRadius)
                     .stroke(
                         replyFocused
-                            ? Color.dockBorderStrong : Color.dockBorderLight.opacity(engaged ? 1 : 0),
+                            ? Color.dockBorderStrong : Color.dockBorderLight.opacity(engaged ? 1 : 0.6),
                         lineWidth: DockLayout.hairline)
             }
             if let actionError {
@@ -313,7 +342,7 @@ struct SessionDashboardCard: View, Equatable {
         Task {
             do {
                 try await service.stopSession(session)
-                model.loadSessions()
+                if let onStopped { onStopped() } else { model.loadSessions() }
             } catch {
                 actionError = HermesDiagnosticsService.safeSummary(error.localizedDescription)
             }

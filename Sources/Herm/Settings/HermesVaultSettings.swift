@@ -33,6 +33,7 @@ struct HermesVaultSettings: View {
 private struct HermesVaultPage: View {
     @StateObject private var model: HermesVaultModel
     let profile: String
+    @State private var initialLoad = true
     @State private var showingAdd = false
     @State private var removing: HermesVaultItem?
     @State private var changingSource: HermesVaultSource?
@@ -45,19 +46,11 @@ private struct HermesVaultPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .top, spacing: 12) {
-                Text(model.notice).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
-                    .lineLimit(3).help(model.notice)
-                Spacer(minLength: 0)
-                DockIconButton(
-                    icon: .arrowsClockwise, label: "Refresh saved credentials", isBusy: model.busy,
-                    hasBackground: false, size: 24
-                ) {
-                    Task { await model.load() }
-                }
+        let loading = initialLoad || model.busy
+        VStack(alignment: .leading, spacing: DockSpacing.page) {
+            SettingsRefreshRow(notice: model.notice, label: "Refresh saved credentials", busy: loading) {
+                Task { await model.load() }
             }
-            .frame(height: 54, alignment: .top)
             SettingsSection(title: "Saved credentials", subtitle: "Profile: \(profile)", tint: .dockAccent) {
                 HStack {
                     Text("Logins shared with Hermes Agent Desktop").dockFont(.body)
@@ -66,8 +59,13 @@ private struct HermesVaultPage: View {
                         .buttonStyle(.dockPrimary).disabled(!model.available || model.busy)
                 }
                 if model.items.isEmpty {
-                    Text(model.available ? "No saved credentials in this profile." : "Saved credentials unavailable.")
-                        .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                    Text(
+                        loading
+                            ? "Checking saved credentials…"
+                            : model.available
+                                ? "No saved credentials in this profile." : "Saved credentials unavailable."
+                    )
+                    .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
                 } else {
                     ForEach(model.items, id: \.self) { item in
                         SettingsPreferenceRow(
@@ -102,14 +100,22 @@ private struct HermesVaultPage: View {
                         .disabled(!model.available || model.busy || !source.installed)
                     }
                 }
-                if model.sources.isEmpty {
-                    Text("Password-manager status unavailable.").dockFont(.body).foregroundStyle(
-                        Color.dockSecondaryText)
+                if !model.sources.contains(where: { $0.id != "local" }) {
+                    Text(
+                        loading
+                            ? "Checking password managers…"
+                            : model.available
+                                ? "No external password managers reported." : "Password managers unavailable."
+                    )
+                    .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
                 }
             }
         }
         .dockButtonSize(.compact)
-        .task { await model.load() }
+        .task {
+            await model.load()
+            initialLoad = false
+        }
         .dockSheet(isPresented: $showingAdd) {
             HermesVaultLoginEditor(model: model, profile: profile)
         }

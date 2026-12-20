@@ -128,6 +128,20 @@ struct VoiceConversationStateTests {
         #expect(abs(settled.scan - 1) < 0.01)
     }
 
+    @Test func disablingHoverReleasesTheOrbWithoutInterruptingVoice() {
+        let motion = VoiceOrbMotion()
+        motion.pointer = CGPoint(x: 1, y: -1)
+        _ = motion.advance(to: 0, mode: .speaking, level: 0.5)
+        let hovered = motion.advance(to: 0.1, mode: .speaking, level: 0.5)
+        #expect(hovered.hover > 0 && hovered.leanX > 0 && hovered.leanY < 0)
+
+        motion.clearHover()
+        #expect(motion.pointer == nil)
+        #expect(motion.frame.energy == hovered.energy)
+        let released = motion.advance(to: 0.2, mode: .speaking, level: 0.5)
+        #expect(released.hover == 0 && released.leanX == 0 && released.leanY == 0)
+    }
+
     @Test func hermFaceMoodFollowsVoiceState() {
         #expect(VoiceOrbView.faceMood(for: .idle) == nil)
         #expect(VoiceOrbView.faceMood(for: .listening) == .listening)

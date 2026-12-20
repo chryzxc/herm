@@ -1,11 +1,53 @@
 import Combine
 import SwiftUI
 
+extension SessionPreviewContent {
+    @MainActor
+    static func currentDispatch(_ captured: BotActivityRecord, model: DockModel) -> BotActivityRecord? {
+        let session = captured.originSessionID
+        let origin = ProfileScopedID(profileID: captured.originProfileID, resourceID: session)
+        guard model.botActivitySessionIDs.contains(session),
+            let location = model.botActivityIndex.location(for: captured.id, origin: origin)
+        else { return nil }
+        return model.botActivityBySessionID[session]?[location.index]
+    }
+
+    /// A captured message or output does not follow the active turn. Live
+    /// previews subscribe only to the records they can display.
+    @MainActor
+    func presentationChanges(model: DockModel, botMode: BotModeModel) -> AnyPublisher<Void, Never> {
+        var sources = [
+            DockModel.changed(model.$sessionID), DockModel.changed(model.$sessionStorageID),
+            DockModel.changed(model.$sessionProfileID), DockModel.changed(model.$profileScopeID),
+        ]
+        switch self {
+        case .activity, .tool:
+            sources.append(DockModel.change(model.$messages))
+            sources.append(DockModel.change(model.activityPresentation.$revision))
+            sources.append(
+                model.transcriptPresentationChanges.map { [weak model] in model?.streamingMessageIDForPresentation }
+                    .prepend(model.streamingMessageIDForPresentation).removeDuplicates().dropFirst()
+                    .map { _ in () }.eraseToAnyPublisher())
+        case .dispatch(let record):
+            sources.append(model.kanbanAttributionChanges.eraseToAnyPublisher())
+            sources.append(
+                model.botArchiveChanges.filter { $0 == nil || $0 == record.originSessionID }
+                    .map { _ in () }.eraseToAnyPublisher())
+            fallthrough
+        case .bot, .botSettings:
+            sources.append(botMode.objectWillChange.eraseToAnyPublisher())
+        case .message, .output, .file, .pullRequest, .subagents:
+            break
+        }
+        return Publishers.MergeMany(sources).eraseToAnyPublisher()
+    }
+}
+
 /// Reads current projections when available; captured content survives transcript paging.
 struct SessionDataPreviewView: View {
     let content: SessionPreviewContent
-    @ObservedObject var model: DockModel
-    @ObservedObject var botMode: BotModeModel
+    let model: DockModel
+    let botMode: BotModeModel
     var workspace: String? = nil
     @State private var activityRevision = 0
     let onOpenPullRequestChat: (PullRequestRecord) -> Void
@@ -40,7 +82,7 @@ struct SessionDataPreviewView: View {
                 SessionPullRequestPreview(reference: reference, onOpenChat: onOpenPullRequestChat)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    LazyVStack(alignment: .leading, spacing: 16) {
                         previewContent
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -49,7 +91,10 @@ struct SessionDataPreviewView: View {
             }
         }
         .foregroundStyle(Color.dockPrimaryText)
-        .onReceive(model.activityPresentation.$revision.dropFirst().receive(on: RunLoop.main)) { _ in
+        .onReceive(
+            content.presentationChanges(model: model, botMode: botMode)
+                .debounce(for: .milliseconds(1), scheduler: DispatchQueue.main)
+        ) { _ in
             activityRevision &+= 1
         }
         .environment(\.chatSharesMacFiles, model.sharesMacWorkspace)
@@ -78,10 +123,11 @@ struct SessionDataPreviewView: View {
             }
             prose("Latest chat preview", icon: .chatText, text: bot.preview)
         case .dispatch(let captured):
-            let record = currentDispatch(captured) ?? captured
+            let current = SessionPreviewContent.currentDispatch(captured, model: model)
+            let record = current ?? captured
             let bot = botMode.botsByID[record.botID]
             header(bot?.name ?? record.botName, subtitle: "Dispatched task", icon: .paperPlaneTilt, bot: bot)
-            if currentDispatch(captured) == nil { capturedNotice }
+            if current == nil { capturedNotice }
             DockChipFlow {
                 DockMetadataPill(text: record.state.label)
                 if let id = record.linkedCardID { DockMetadataPill(text: "Kanban " + id) }
@@ -99,7 +145,8 @@ struct SessionDataPreviewView: View {
                 unavailable("No reply has been reported for this dispatch.")
             }
         case .tool(let captured):
-            toolDetail(currentTool(captured.id) ?? captured, captured: currentTool(captured.id) == nil)
+            let current = currentTool(captured.id)
+            toolDetail(current ?? captured, captured: current == nil)
         case .output(let record):
             SessionOutputPreview(record: record, model: model)
         case .activity(let message, let captured):
@@ -141,12 +188,6 @@ struct SessionDataPreviewView: View {
     private func currentTool(_ id: String) -> ActiveToolCall? {
         model.streamingTurnActivity.first { $0.id == id }
             ?? model.messages.lazy.flatMap(\.activity).first { $0.id == id }
-    }
-
-    private func currentDispatch(_ captured: BotActivityRecord) -> BotActivityRecord? {
-        model.botActivitySessionIDs.compactMap { $0 }.lazy
-            .flatMap { model.botActivityBySessionID[$0] ?? [] }
-            .first { $0.id == captured.id && $0.originSessionID == captured.originSessionID }
     }
 
     private func toolDetail(_ call: ActiveToolCall, captured: Bool) -> some View {

@@ -33,6 +33,7 @@ struct SessionNavConversationSessionRow: View, Equatable {
     }
 
     var body: some View {
+        let shape = DockThemeShape(theme: style.theme)
         HStack(spacing: 0) {
             Button(action: onSelect) {
                 sessionDetails
@@ -53,11 +54,7 @@ struct SessionNavConversationSessionRow: View, Equatable {
             .accessibilityLabel(isPinned ? "Unpin \(session.displayTitle)" : "Pin \(session.displayTitle)")
             .help(isPinned ? "Unpin conversation" : "Pin conversation")
         }
-        .background(
-            RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous).dockSelectionFill(
-                isSelected, fallback: isSelected ? style.selectedFill : Color.clear)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
+        .background(shape.dockSelectionFill(isSelected, fallback: isSelected ? style.selectedFill : Color.clear))
     }
 
     private var sessionDetails: some View {
@@ -561,10 +558,11 @@ struct SessionNavBotSessionRow: View, Equatable {
                             .fixedSize()
                     }
                 }
-                if gatewayName != nil || session.displayPreview != nil {
+                let preview = session.displayPreview
+                if gatewayName != nil || preview != nil {
                     HStack(spacing: 6) {
                         if let gatewayName { GatewaySessionPill(name: gatewayName, isLocal: isLocalGateway) }
-                        if let preview = session.displayPreview {
+                        if let preview {
                             Text(preview).dockFont(.body).foregroundStyle(style.metadataText).lineLimit(1)
                         }
                     }
@@ -644,7 +642,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     private static let rowHeight = DockSidebarListMetrics.sessionRowHeight
 
     /// Split view shows several sessions at once; each one on screen reads as selected.
-    private var isSelected: Bool {
+    nonisolated private var isSelected: Bool {
         session.id == selectedSessionID || isShownInPane
     }
 
@@ -670,7 +668,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.session == rhs.session
-            && lhs.selectedSessionID == rhs.selectedSessionID
+            && lhs.isSelected == rhs.isSelected
             && lhs.sessionStatus == rhs.sessionStatus
             && lhs.style.theme == rhs.style.theme
             && lhs.repositoryName == rhs.repositoryName
@@ -686,7 +684,6 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             && lhs.isMovingSession == rhs.isMovingSession
             && lhs.ownerBot == rhs.ownerBot
             && lhs.ownerAvatar == rhs.ownerAvatar
-            && lhs.isShownInPane == rhs.isShownInPane
             && lhs.pinnedDrag == rhs.pinnedDrag
             && lhs.gatewayName == rhs.gatewayName
             && lhs.isLocalGateway == rhs.isLocalGateway
@@ -710,10 +707,11 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         let repository = self.repository
         let preview = isEditingTitle ? nil : self.preview
         let source = session.sourceBadgeTitle
+        let time = session.lastUpdatedAt.map { SidebarSessionTime.short($0) }
         HStack(alignment: .firstTextBaseline, spacing: 2) {
             statusIndicator
             VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
-                titleLine
+                titleLine(time: time)
                 if !isEditingTitle,
                     gatewayName != nil || ownerBot != nil || source != nil || repository != nil
                         || preview != nil
@@ -729,7 +727,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
                         if let repository { repositoryPill(repository) }
                         if let preview {
                             Text(preview)
-                                .dockFont(.metadata)
+                                .dockFont(.body)
                                 .foregroundStyle(style.metadataText)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -772,21 +770,10 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityLabel(accessibilityLabel)
-        .dockHoverTip(
-            tooltip, edge: .trailing, gap: 8,
-            preview: DockHoverTipPreview(
-                // The tooltip text already carries title, gateway, bot, source, repository and preview.
-                contentID: AnyHashable(
-                    [
-                        AnyHashable(tooltip), AnyHashable(sessionStatus.label), AnyHashable(session.lastUpdatedAt),
-                        AnyHashable(session.messageCount), AnyHashable(ownerAvatar), AnyHashable(isLocalGateway),
-                    ]),
-                content: AnyView(
-                    SessionRowHoverCard(
-                        session: session, ownerBot: ownerBot, ownerAvatar: ownerAvatar, gatewayName: gatewayName,
-                        isLocalGateway: isLocalGateway, repositoryName: repositoryName, status: sessionStatus)))
-        )
+        .accessibilityLabel(accessibilityLabel(source: source, time: time))
+        // Use the row's existing hover region. Scrolling past a row never
+        // needs to build its preview or a second hover tracker.
+        .background { if isHovered { hoverAnchor } }
         .disabled(isDeleting)
         .opacity(isDeleting ? 0.5 : 1)
         .onHover { isHovered = $0 }
@@ -812,7 +799,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     }
 
     @ViewBuilder
-    private var titleLine: some View {
+    private func titleLine(time: String?) -> some View {
         HStack(spacing: 6) {
             if isEditingTitle {
                 DockTextField("Session title", text: $titleDraft)
@@ -837,12 +824,17 @@ struct SessionNavSidebarSessionRow: View, Equatable {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if showsActions {
                     actionSurface
-                } else {
-                    trailingDetail
+                } else if let time {
+                    Text(time)
+                        .dockFont(.metadata)
+                        .monospacedDigit()
+                        .foregroundStyle(style.metadataText)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
         }
-        .frame(height: 24)
+        .frame(minHeight: DockButtonSize.inline.height)
     }
 
     private var repository: String? { Self.nonEmpty(repositoryName) }
@@ -880,37 +872,35 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         .help(repositoryPath ?? name)
     }
 
-    private var tooltip: String {
-        [
+    private var hoverAnchor: some View {
+        let tooltip = [
             session.displayTitle, gatewayName, ownerBot?.name, session.sourceBadgeTitle, repositoryName,
             session.displayPreview,
         ]
         .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
         .filter { !$0.isEmpty }
         .joined(separator: "\n")
+        let preview = DockHoverTipPreview(
+            contentID: AnyHashable([
+                AnyHashable(tooltip), AnyHashable(sessionStatus.label), AnyHashable(session.lastUpdatedAt),
+                AnyHashable(session.messageCount), AnyHashable(ownerAvatar), AnyHashable(isLocalGateway),
+            ]),
+            content: AnyView(
+                SessionRowHoverCard(
+                    session: session, ownerBot: ownerBot, ownerAvatar: ownerAvatar, gatewayName: gatewayName,
+                    isLocalGateway: isLocalGateway, repositoryName: repositoryName, status: sessionStatus)))
+        return DockHoverTipAnchor(text: tooltip, edge: .trailing, gap: 8, hovering: true, preview: preview)
     }
 
-    private var accessibilityLabel: String {
+    private func accessibilityLabel(source: String?, time: String?) -> String {
         var parts = [session.displayTitle]
         if let gatewayName { parts.append("Gateway: \(gatewayName)") }
         if let ownerBot { parts.append("Bot: \(ownerBot.name)") }
-        if let source = session.sourceBadgeTitle { parts.append("Source: \(source)") }
+        if let source { parts.append("Source: \(source)") }
         if sessionStatus != .none { parts.append(sessionStatus.label) }
         if let repositoryName, !repositoryName.isEmpty { parts.append(repositoryName) }
-        if let date = session.lastUpdatedAt { parts.append(SidebarSessionTime.short(date)) }
+        if let time { parts.append(time) }
         return parts.joined(separator: ", ")
-    }
-
-    @ViewBuilder
-    private var trailingDetail: some View {
-        if let date = session.lastUpdatedAt {
-            Text(SidebarSessionTime.short(date))
-                .dockFont(.metadata)
-                .monospacedDigit()
-                .foregroundStyle(style.metadataText)
-                .lineLimit(1)
-                .fixedSize()
-        }
     }
 
     /// Leading status slot. Fixed width keeps titles aligned whether or not a

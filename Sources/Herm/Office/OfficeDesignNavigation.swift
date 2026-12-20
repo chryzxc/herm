@@ -3,11 +3,13 @@ import Foundation
 /// Navigation captured from the same authored furniture and walls that are rendered.
 struct OfficeDesignNavigation {
     enum LeisureAction {
-        case coffee, arcade, reading, strolling, socializing, charging, tinkering, browsing
+        case coffee, arcade, reading, strolling, socializing, charging, tinkering, browsing, mail, snack
 
         /// The idle bubble's line for a bot that has arrived at this spot.
         var activityLabel: String {
             switch self {
+            case .mail: "Sorting mail"
+            case .snack: "Getting a snack"
             case .coffee: "Getting coffee"
             case .arcade: "Playing arcade"
             case .reading: "Reading"

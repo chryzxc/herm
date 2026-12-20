@@ -31,6 +31,7 @@ struct ConversationTranscriptSnapshot: Equatable {
         let status: HermesStatus
         let streamingID: UUID?
         let streamingActivity: [ActiveToolCall]
+        let streamingPhase: ConversationActivityPhase
         let streamingStartedAt: Date?
         let activeBotID: String?
         let sessionProfileID: String?
@@ -57,6 +58,7 @@ struct ConversationTranscriptSnapshot: Equatable {
         let dispatches: [String: BotActivityRecord]
         let workingBots: [BotActivityRecord]
         let mentions: [BotActivityRecord]
+        let mentionMoods: [String: BotMood]
         let botSteps: [String: String]
         let rosterRevision: Int
         let selectedProfileID: String?
@@ -75,6 +77,11 @@ struct ConversationTranscriptSnapshot: Equatable {
         let deliveryCheckNote: String?
         let deliveryCheckAvailable: Bool
         let deliveryResendAvailable: Bool
+
+        var dispatchMoods: [String: BotMood] {
+            Dictionary(
+                workingBots.map { ($0.botID, BotMood(activity: $0.state)) }, uniquingKeysWith: { first, _ in first })
+        }
 
         func streamingCrew(botsByID: [String: BotSummary]) -> [BotSummary] {
             var seen = Set<String>()
@@ -392,6 +399,7 @@ final class ConversationTranscriptSource: ObservableObject {
             id == model.streamingMessageIDForPresentation, snapshot.rows.contains(where: { $0.message.id == id })
         else { return false }
         return snapshot.context.streamingStartedAt != model.streamingResponseStartedAt
+            || snapshot.context.streamingPhase != model.conversationActivityPhase
             || snapshot.context.streamingActivity != model.streamingTurnActivity
     }
 
@@ -597,6 +605,11 @@ final class ConversationTranscriptSource: ObservableObject {
         }
         let workingBots = model.workingBotDispatches
         let mentions = model.pendingBotMentions
+        let mentionMoods = Dictionary(
+            mentions.map { record in
+                let mood = model.inFlightBotActivities[record.id]?.mood ?? BotMood(activity: record.state)
+                return (record.botID, mood)
+            }, uniquingKeysWith: { first, _ in first })
         let botRecordIDs = Set(dispatches.values.map(\.id) + workingBots.map(\.id) + mentions.map(\.id))
         let botSteps = Dictionary(
             uniqueKeysWithValues: botRecordIDs.compactMap { id in
@@ -637,6 +650,7 @@ final class ConversationTranscriptSource: ObservableObject {
                 status: model.status, streamingID: streamingID,
                 // The canonical turn keeps accumulating while its row is unmounted.
                 streamingActivity: streamingActivity,
+                streamingPhase: streamingMounted ? model.conversationActivityPhase : .idle,
                 streamingStartedAt: streamingMounted ? model.streamingResponseStartedAt : nil,
                 activeBotID: model.activeBotProfileID, sessionProfileID: model.sessionProfileID,
                 compactingID: model.compactingSessionID, approval: model.approvalDetails,
@@ -656,7 +670,7 @@ final class ConversationTranscriptSource: ObservableObject {
                 respondingToValuePrompt: model.isRespondingToValuePrompt, restoring: model.isRestoringSession,
                 actionsReady: model.sessionActionsReady,
                 dispatches: dispatches, workingBots: workingBots,
-                mentions: mentions, botSteps: botSteps,
+                mentions: mentions, mentionMoods: mentionMoods, botSteps: botSteps,
                 rosterRevision: bots.rosterRevision, selectedProfileID: bots.selectedProfileID,
                 pinSupport: model.messagePinsSupported, pinnedIDs: model.pinnedMessageUIDs,
                 pinnedRows: model.pinnedMessageRowIDs, storedReferences: visibleReferences,

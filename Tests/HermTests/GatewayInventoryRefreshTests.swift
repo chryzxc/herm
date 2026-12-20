@@ -8,6 +8,32 @@ import os
 
 @MainActor
 struct GatewayInventoryRefreshTests {
+    @Test func tilesKeepIdenticalSessionIDsAndReadReceiptsOnTheirGateway() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.manager.stop() }
+        let gateway = fixture.gateway
+        let peer = fixture.peer
+        let session = try #require(gateway.sessions.first)
+        let params = ["session_id": session.id, "profile": session.profileID ?? "default"]
+        let board = SessionDashboardBoardModel(gateway: gateway)
+        let other = SessionDashboardBoardModel(gateway: peer)
+        for owner in [gateway, peer] {
+            owner.model.eventRouter.route(type: "message.start", params: params)
+        }
+        try await waitUntil {
+            [board, other].allSatisfy {
+                $0.visible.members(.working).contains { $0.session.scopedID == session.scopedID }
+            }
+        }
+        #expect(board.board.remoteLive == [session.scopedID])
+        gateway.model.eventRouter.route(type: "message.complete", params: params)
+        try await waitUntil { board.visible.members(.review).contains { $0.session.scopedID == session.scopedID } }
+        gateway.markRead([session])
+        try await waitUntil { !board.board.rows.contains { $0.session.scopedID == session.scopedID } }
+        #expect(other.visible.members(.working).contains { $0.session.scopedID == session.scopedID })
+        #expect(peer.model.sidebarSessionSeenStore.seenAt(profileID: session.profileID, sessionID: session.id) == nil)
+    }
+
     @Test func concurrentTurnChangesUpdateOnlyTheirRowsInALargeInventory() async throws {
         let fixture = try await makeFixture(additionalSessions: 3_500)
         defer { fixture.manager.stop() }

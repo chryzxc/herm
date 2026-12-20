@@ -207,7 +207,7 @@ struct EdgeIslandStatusStrip: View {
                                 statusMotion: false)),
                         size: Self.avatarSize, mood: .tool, cue: 0,
                         turnSlot: BotAvatarView.showsHermFace(image, id: member.bot.id)
-                            ? crew.firstIndex(where: { $0.id == member.id }) : nil
+                            ? crew.firstIndex(where: { $0.id == member.id }) : nil, profileID: member.bot.id
                     )
                     .botFaceFrame(Self.avatarSize)
                     .contentShape(Rectangle())

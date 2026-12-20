@@ -111,7 +111,7 @@ struct DockOnboardingIntelligence: View {
 
     private func assistance(_ title: String, detail: String, value: Binding<Bool>) -> some View {
         SettingsPreferenceRow(title: title, detail: detail) {
-            Toggle(title, isOn: value).toggleStyle(.dockSwitch).labelsHidden().controlSize(.small)
+            SettingsPreferenceSwitch(isOn: value)
         }
         .dockPadding(.vertical, 12)
     }

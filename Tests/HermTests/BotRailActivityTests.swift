@@ -3,6 +3,24 @@ import Testing
 @testable import Herm
 
 struct BotRailActivityTests {
+    @Test @MainActor func mainChatFaceUsesTheScopedTurnAndPrompt() {
+        let first = BotChatReference(sessionID: "shared", profileID: "first")
+        let second = BotChatReference(sessionID: "shared", profileID: "second")
+        let activity = CanonicalBotChatActivity()
+        activity.setChats([first, second])
+        activity.record(sessionID: "ordinary", profileID: first.profileID, state: .running)
+        #expect(activity.mood(for: first, prompt: nil) == .idle)
+        activity.record(sessionID: first.sessionID, profileID: first.profileID, state: .running)
+        #expect(activity.mood(for: first, prompt: nil) == .tool)
+        #expect(activity.mood(for: second, prompt: nil) == .idle)
+        #expect(activity.mood(for: first, prompt: .needsClarification) == .clarify)
+        #expect(activity.mood(for: first, prompt: .needsApproval) == .approval)
+        activity.record(sessionID: first.sessionID, profileID: first.profileID, state: .finished)
+        #expect(activity.mood(for: first, prompt: nil) == .done)
+        activity.reset()
+        #expect(activity.mood(for: first, prompt: nil) == .idle)
+    }
+
     @Test @MainActor func sameIDAcrossProfilesTransitionsIndependently() {
         let bot = BotSummary(
             id: "pilot", name: "pilot", title: nil, description: nil, model: nil, isActive: false,

@@ -16,6 +16,21 @@ struct BotChatReference: Equatable, Sendable {
         self.preview = preview
         self.lastActive = lastActive
     }
+
+    /// Older drag payloads and tabs may omit the profile. Only infer an unambiguous owner.
+    static func owner(in bots: some Sequence<BotSummary>, sessionID: String?, profileID: String?) -> BotSummary? {
+        guard let sessionID else { return nil }
+        var owner: BotSummary?
+        for bot in bots where bot.chat?.sessionID == sessionID {
+            if let profileID {
+                if bot.chat?.profileID == profileID { return bot }
+            } else {
+                guard owner == nil else { return nil }
+                owner = bot
+            }
+        }
+        return owner
+    }
 }
 
 /// The profile-owned worker session Hermes includes in `profiles.list`.

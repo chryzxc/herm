@@ -15,7 +15,7 @@ struct LocalServersMenu: View {
         } label: {
             LocalPreviewsLabel()
         }
-        .buttonStyle(.dockCompact)
+        .buttonStyle(.dockSecondary)
         .help("Open a local development preview")
         .accessibilityLabel("Local previews")
         .dockPopover(isPresented: $isOpen, arrowEdge: .bottom) {
@@ -69,40 +69,26 @@ struct LocalPreviewsPanel: View {
                 Text("Local previews").dockFont(.body, weight: .semibold)
                 if error != nil && !servers.isEmpty {
                     Text("Refresh failed").dockPill(tint: .dockWarning)
-                        .dockFont(.metadata).foregroundStyle(Color.dockWarning)
                 }
                 Spacer(minLength: 0)
                 DockIconButton(
-                    icon: .arrowsClockwise, label: "Refresh local previews", isBusy: isRefreshing, size: 24,
-                    style: DockThemePalette(theme: DockThemeRuntime.current), action: refresh)
+                    icon: .arrowsClockwise, label: "Refresh local previews", isBusy: isRefreshing,
+                    hasBackground: false, size: 24, action: refresh)
             }
             .dockPadding(.horizontal, DockSpacing.group).dockPadding(.vertical, DockSpacing.control)
             Color.dockBorderLight.frame(height: DockLayout.hairline)
             if servers.isEmpty {
-                HStack(alignment: .top, spacing: DockSpacing.group) {
-                    DockIcon(error != nil ? .warning : .globe, size: 16)
-                        .foregroundStyle(error != nil ? Color.dockWarning : Color.dockSecondaryText)
-                        .frame(width: 32, height: 32)
-                        .dockWell(.sunken)
-                    VStack(alignment: .leading, spacing: DockSpacing.micro) {
-                        Text(
-                            error != nil
-                                ? "Couldn’t check for previews"
-                                : isRefreshing ? "Looking for servers…" : "No servers running"
-                        )
-                        .dockFont(.body, weight: .semibold)
-                        Text(
-                            error
-                                ?? (isRefreshing
-                                    ? "Checking ports opened by this session’s terminals."
-                                    : "Start a dev server in a Herm terminal and it appears here.")
-                        )
-                        .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 0)
-                }
+                DockEmptyState(
+                    title: error != nil
+                        ? "Couldn’t check for previews" : isRefreshing ? "Looking for servers…" : "No servers running",
+                    detail: error
+                        ?? (isRefreshing
+                            ? "Checking ports opened by this session’s terminals."
+                            : "Start a development server in a Herm terminal to see it here."),
+                    icon: error == nil ? .globe : .warning
+                )
                 .dockPadding(DockSpacing.group)
+                .frame(maxWidth: .infinity, minHeight: 128, alignment: .topLeading)
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
@@ -116,41 +102,35 @@ struct LocalPreviewsPanel: View {
                                         Text(server.processName ?? "Process \(server.pid)")
                                             .dockFont(.body, weight: .semibold).lineLimit(1).truncationMode(
                                                 .middle)
-                                        Text(server.url.absoluteString).dockFont(
-                                            .metadata, weight: .regular, design: .monospaced
-                                        )
-                                        .fontDesign(.monospaced)
-                                        .foregroundStyle(Color.dockSecondaryText).lineLimit(1)
+                                        Text(server.url.absoluteString)
+                                            .dockFont(.machineMetadata)
+                                            .foregroundStyle(Color.dockSecondaryText).lineLimit(1)
                                     }
                                     Spacer(minLength: 0)
-                                    Text(verbatim: ":\(server.port)")
-                                        .dockFont(.metadata, weight: .regular, design: .monospaced)
-                                        .foregroundStyle(Color.dockSecondaryText).dockPill()
+                                    Text(verbatim: ":\(server.port)").monospacedDigit().dockPill()
                                     DockIcon(.arrowUpRight).foregroundStyle(Color.dockSecondaryText)
                                 }
-                                .dockPadding(DockSpacing.group).frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
+                                .dockListRow()
                             }
                             .buttonStyle(.dockHover)
                             .help("Open \(server.url.absoluteString) in the session browser")
                             .accessibilityLabel("Open \(server.processName ?? "process") on port \(server.port)")
                         }
                     }
-                }.frame(height: min(248, CGFloat(servers.count) * 64))
+                }.frame(height: min(248, CGFloat(servers.count) * 52))
                 if let error {
                     Text(error).dockFont(.metadata).foregroundStyle(Color.dockWarning)
                         .dockPadding(.horizontal, DockSpacing.group).dockPadding(.bottom, DockSpacing.control)
                 }
             }
             if !servers.isEmpty {
-                Color.dockBorderLight.frame(height: DockLayout.hairline)
                 Text("Opens in the session browser.")
                     .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
                     .dockPadding(.horizontal, DockSpacing.group).dockPadding(.vertical, DockSpacing.control)
             }
         }
         .frame(width: 320).foregroundStyle(Color.dockPrimaryText)
-        .background(Color.dockCanvas).dockThemedRoot()
+        .dockMenuSurface()
     }
 }
 

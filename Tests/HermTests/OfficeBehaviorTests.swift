@@ -86,7 +86,7 @@ struct OfficeBehaviorTests {
         let authored = OfficeDesignSceneBuilder().build(in: root)
         #expect(
             Set(authored.leisureSpots.map(\.action)) == [
-                .coffee, .reading, .strolling, .socializing, .charging, .tinkering, .browsing, .arcade,
+                .coffee, .reading, .strolling, .socializing, .charging, .tinkering, .browsing, .arcade, .mail, .snack,
             ])
         #expect(authored.stations[.lounge]?.count == 2)
         var layout = OfficePreviewLayout()

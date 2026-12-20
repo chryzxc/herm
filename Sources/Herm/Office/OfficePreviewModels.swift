@@ -11,12 +11,22 @@ struct OfficePreviewWalkPose {
     let sway: Float
     let footTravel: Float
     let armAngle: Float
+    let armLead: Float
+    let leftReach: Float
+    let rightReach: Float
     let lean: Float
     let twist: Float
     let headBob: Float
+    let gaze: Float
+    let headRoll: Float
 
-    init(distance: Float, amount: Float = 1) {
+    init(distance: Float, amount: Float = 1, acceleration: Float = 0, look: Float = 0, seed: UInt64 = 0) {
         let amount = min(1, max(0, amount))
+        // A springy march or an easy ramble, with the same footfall timing and route.
+        let spring = Float(seed % 11) / 10
+        let bank = look * amount
+        // Push off from the waist and pull back when braking. Fade the effort at a standstill.
+        let drive = min(1, max(-1, acceleration / 2.2)) * min(1, amount * 4)
         let phase = max(0, distance).truncatingRemainder(dividingBy: Self.strideLength) / Self.strideLength * 2 * .pi
         let swing = sin(phase)
         // A slightly sharpened swing keeps feet planted longer at each extreme.
@@ -24,13 +34,21 @@ struct OfficePreviewWalkPose {
         legAngle = planted * 0.50 * amount
         leftLift = max(0, swing) * 0.085 * amount
         rightLift = max(0, -swing) * 0.085 * amount
-        bounce = (1 - cos(phase * 2)) * 0.020 * amount
-        sway = swing * 0.045 * amount
+        let beat = 1 - 2 * swing * swing
+        bounce = (1 - beat) * (0.014 + 0.006 * spring) * amount
+        sway = swing * (0.065 - 0.03 * spring) * amount - bank * 0.16
         footTravel = swing * 0.075 * amount
-        armAngle = -planted * 0.62 * amount
-        lean = 0.07 * amount
+        armAngle = -planted * (0.48 + 0.28 * spring) * amount
+        // The outside arm opens for balance. Both hands come forward to catch a stop.
+        armLead = drive * 0.28
+        let reach = 0.08 + max(0, -drive) * 0.22
+        leftReach = -reach - max(0, bank) * 0.52
+        rightReach = reach + max(0, -bank) * 0.52
+        lean = 0.07 * amount + drive * 0.17
         twist = swing * 0.07 * amount
-        headBob = -cos(phase * 2) * 0.035 * amount
+        headBob = -beat * 0.035 * amount
+        gaze = look * 0.72 - twist * 0.6
+        headRoll = -sway * 0.68
     }
 }
 
@@ -233,7 +251,7 @@ struct OfficePreviewTaskData: Identifiable, Equatable, Sendable {
     let startedAt: Date?
     let skills: [String]
     let workflowTemplateID: String?
-    var lane: OfficePreviewLane { OfficePreviewLane(status) }
+    let lane: OfficePreviewLane
     var work: OfficeWorkClassification { OfficeWorkClassifier.classify(self) }
 
     init(_ task: KanbanTaskSummary) {
@@ -241,6 +259,7 @@ struct OfficePreviewTaskData: Identifiable, Equatable, Sendable {
         boardSlug = task.boardSlug
         title = task.title
         status = task.status
+        lane = OfficePreviewLane(task.status)
         detail = task.detail
         priority = task.priority
         assignee = task.assignee
@@ -296,6 +315,9 @@ struct OfficePreviewAgentPresentation: Identifiable, Equatable, Sendable {
     var mainSession: OfficeMainSession? = nil
     var liveWork: BotLiveWork? = nil
     var reportedWork: [BotLiveWork] = []
+    var gatewayID: String?
+    var gatewayName: String?
+    var displayName: String { gatewayName.map { "\(name) · \($0)" } ?? name }
     var ownsMainOffice = false
     var kanbanCurrent = true
     var avatarID: String? = nil
@@ -308,7 +330,7 @@ struct OfficePreviewAgentPresentation: Identifiable, Equatable, Sendable {
     }
     func isActivityCurrent(kanbanCurrent: Bool) -> Bool {
         if liveWork != nil { return true }
-        return mainSession.map { $0.lane != .unknown } ?? kanbanCurrent
+        return mainSession.map { $0.lane != .unknown } ?? (kanbanCurrent && self.kanbanCurrent)
     }
     var isAtWork: Bool {
         activityLane == .running || reportedWork.contains { $0.status == .working }
@@ -402,6 +424,26 @@ struct OfficePreviewAgentPresentation: Identifiable, Equatable, Sendable {
     var identityHue: Double { mainSession == nil ? Double(identitySeed % 360) / 360 : 0.56 }
 }
 
+/// The frame driver needs only these inputs from the roster. Resolve task lists
+/// and the identity hash once per update, independently of the display rate.
+struct OfficeAvatarMotion {
+    let id: String
+    let identitySeed: UInt64
+    let status: OfficeAgentStatus
+    let phase: OfficePreviewPhase
+    let location: OfficePreviewLocation
+    let canWander: Bool
+
+    init(_ agent: OfficePreviewAgentPresentation, isDataCurrent: Bool) {
+        id = agent.id
+        identitySeed = agent.identitySeed
+        status = OfficeAgentStatus(agent: agent, isDataCurrent: isDataCurrent)
+        phase = agent.phase
+        location = agent.location
+        canWander = agent.canWander
+    }
+}
+
 enum OfficePreviewResolver {
     static func ordered(_ tasks: [OfficePreviewTaskData]) -> [OfficePreviewTaskData] {
         tasks.sorted {
@@ -463,6 +505,26 @@ final class OfficePreviewSimulation: ObservableObject {
         liveWork: [BotLiveWork] = [], botActivity: BotActivityBoard = BotActivityBoard(), kanbanCurrent: Bool = true,
         now: Date = Date()
     ) {
+        var next = Self.presentations(
+            bots: bots, tasks: tasks, sessions: sessions, liveWork: liveWork,
+            botActivity: botActivity, kanbanCurrent: kanbanCurrent)
+        var keys = Set<String>()
+        for index in next.indices {
+            guard let task = next[index].taskData else { continue }
+            let key = "\(next[index].id)|\(task.boardSlug ?? "")|\(task.id)"
+            keys.insert(key)
+            next[index].settledWork = stabilizer.stabilize(key: key, lane: task.lane, proposed: task.work, now: now)
+        }
+        stabilizer.retain(keys: keys)
+        if next != agents { agents = next }
+        let lanes = OfficePreviewResolver.board(tasks: tasks)
+        if lanes != board { board = lanes }
+    }
+
+    static func presentations(
+        bots: [BotSummary], tasks: [KanbanTaskSummary], sessions: [OfficeMainSession] = [],
+        liveWork: [BotLiveWork], botActivity: BotActivityBoard, kanbanCurrent: Bool
+    ) -> [OfficePreviewAgentPresentation] {
         var seen = Set<String>()
         // The default bot's current name; users can rename it in Hermes.
         let defaultBot = bots.first(where: \.isDefault)
@@ -506,18 +568,7 @@ final class OfficePreviewSimulation: ObservableObject {
             }
             return agent
         }
-        var next = unrostered + roster
-        var keys = Set<String>()
-        for index in next.indices {
-            guard let task = next[index].taskData else { continue }
-            let key = "\(next[index].id)|\(task.boardSlug ?? "")|\(task.id)"
-            keys.insert(key)
-            next[index].settledWork = stabilizer.stabilize(key: key, lane: task.lane, proposed: task.work, now: now)
-        }
-        stabilizer.retain(keys: keys)
-        if next != agents { agents = next }
-        let lanes = OfficePreviewResolver.board(tasks: tasks)
-        if lanes != board { board = lanes }
+        return unrostered + roster
     }
 
     private static func distinctWork(_ work: [BotLiveWork]) -> [BotLiveWork] {
@@ -559,7 +610,9 @@ struct OfficePreviewInteractionPlan {
                 plan.stations[first.id] = seat
                 seat += 1
                 guard let board = first.taskData?.boardSlug, !board.isEmpty,
-                    let index = remaining.firstIndex(where: { $0.taskData?.boardSlug == board })
+                    let index = remaining.firstIndex(where: {
+                        $0.gatewayID == first.gatewayID && $0.taskData?.boardSlug == board
+                    })
                 else { continue }
                 let second = remaining.remove(at: index)
                 plan.stations[second.id] = seat

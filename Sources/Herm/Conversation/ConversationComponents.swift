@@ -662,7 +662,7 @@ struct ConversationScrollEventObserver: NSViewRepresentable {
     }
 }
 
-/// The working Bot hops in a fixed slot; unknown profiles use the live step glyph.
+/// Unknown profiles use the live step glyph in place of the working Bot.
 struct SignalTrace: View {
     enum Phase {
         case thinking, tool, compacting
@@ -682,9 +682,6 @@ struct SignalTrace: View {
 
     let phase: Phase
     let activity: [ActiveToolCall]
-    var bot: BotSummary? = nil
-    var botAvatar: Data? = nil
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let size: CGFloat = 56
 
@@ -692,20 +689,9 @@ struct SignalTrace: View {
     private var liveGlyph: Ph { Self.glyph(for: liveStep) }
 
     var body: some View {
-        let color = phase.color
-        ZStack {
-            if let bot {
-                BotWorkingAvatarView(
-                    bot: bot, imageData: botAvatar,
-                    activitySignature: activity.map { "\($0.id):\($0.isComplete)" },
-                    activityIcon: Self.glyph(for: activity.last))
-            } else {
-                SignalGlyph(icon: liveGlyph, color: color)
-            }
-        }
-        // Without a Bot only the 28pt glyph shows; a 56pt frame left a wide gap before the text.
-        .frame(width: bot == nil ? 32 : Self.size, height: bot == nil ? 32 : Self.size)
-        .accessibilityHidden(true)
+        SignalGlyph(icon: liveGlyph, color: phase.color)
+            .frame(width: 32, height: 32)
+            .accessibilityHidden(true)
     }
 
     static func glyph(for step: ActiveToolCall?) -> Ph {
@@ -714,6 +700,27 @@ struct SignalTrace: View {
         case ActiveToolCall.compactionName?: return .arrowsInSimple
         default: return step.map { TurnActivityView.icon(for: $0.name) } ?? .wrench
         }
+    }
+
+    static func botActivity(
+        _ activity: [ActiveToolCall], override: BotMood?, phase: ConversationActivityPhase
+    ) -> BotChatActivity {
+        let current = activity.last { !$0.isComplete }
+        let mood: BotMood
+        if let override {
+            mood = override
+        } else if let current {
+            switch current.name {
+            case ActiveToolCall.thinkingName: mood = .thinking
+            case ActiveToolCall.compactionName: mood = .compressing
+            default: mood = glyph(for: current) == .usersThree ? .subagent : .tool
+            }
+        } else {
+            mood = phase == .responding ? .replying : .thinking
+        }
+        return BotChatActivity(
+            mood: mood,
+            steps: activity.map { .init(id: $0.id, icon: glyph(for: $0), isComplete: $0.isComplete) })
     }
 }
 
@@ -768,6 +775,7 @@ struct BotCrewRow: View {
     var repliesToUser = false
     /// Each Bot's newest step, read from its own session, keyed by Bot id.
     var steps: [String: String] = [:]
+    var moods: [String: BotMood] = [:]
 
     var activitySteps: [(bot: BotSummary, step: String)] {
         (repliesToUser ? [from] + partners : partners).compactMap { bot in
@@ -777,12 +785,23 @@ struct BotCrewRow: View {
 
     var body: some View {
         let stepped = activitySteps
+        let mood = moods[from.id] ?? .replying
+        let icon: Ph =
+            switch mood {
+            case .thinking: .brain
+            case .tool: .wrench
+            case .subagent: .usersThree
+            case .compressing: .arrowsInSimple
+            default: .chatCircleDots
+            }
+        let lead = BotChatActivity(
+            mood: mood, steps: steps[from.id].map { [.init(id: $0, icon: icon)] } ?? [])
         DockLiveActivityDecoration {
             // Activity sits under the huddle so the thought bubbles never cover it.
             VStack(alignment: .leading, spacing: 4) {
                 BotHuddle(
                     lead: from, partners: partners, avatars: avatars, leadDone: !repliesToUser,
-                    leadSignature: repliesToUser ? [] : nil, leadIcon: .chatCircleDots, lines: steps)
+                    leadActivity: repliesToUser ? lead : nil, partnerMoods: moods, lines: steps)
                 VStack(alignment: .leading, spacing: 2) {
                     let names = (repliesToUser ? [from] + partners : partners).map(\.name).formatted(.list(type: .and))
                     (Text(names).foregroundStyle(Color.dockPrimaryText)
@@ -859,8 +878,11 @@ struct BotDispatchCard: View {
                             Text(assignedIDs.contains(record.id) ? "Assigned" : "Messaged")
                                 .foregroundStyle(Color.dockSecondaryText)
                             if let bot {
-                                BotAvatarView(bot: bot, imageData: avatars[bot.id], size: 16)
-                                    .frame(width: 16, height: 16)
+                                BotAvatarView(
+                                    bot: bot, imageData: avatars[bot.id], size: 16,
+                                    mood: BotMood(activity: record.state)
+                                )
+                                .frame(width: 16, height: 16)
                             }
                             (Text(bot?.name ?? record.botName).underline(previewWorkspace != nil).fontWeight(
                                 .semibold
@@ -1027,6 +1049,8 @@ struct TurnActivityView: View, Equatable {
     var expandsByDefault = false
     var bot: BotSummary? = nil
     var botAvatar: Data? = nil
+    var streamingMood: BotMood?
+    var streamingPhase: ConversationActivityPhase = .idle
     /// Bot DMs keyed by the tool call that sent them; those calls render as a card.
     var dispatches: [String: BotActivityRecord] = [:]
     /// What each working DM's Bot is doing, keyed by record id.
@@ -1034,6 +1058,7 @@ struct TurnActivityView: View, Equatable {
     /// Bots this session messaged that are still working, shown in the huddle.
     var crew: [BotSummary] = []
     var crewSteps: [String: String] = [:]
+    var crewMoods: [String: BotMood] = [:]
     var botsByID: [String: BotSummary] = [:]
     var avatars: [String: Data] = [:]
     /// Stands in for `botsByID`, `avatars` and `botAvatar` in `==`.
@@ -1054,6 +1079,8 @@ struct TurnActivityView: View, Equatable {
         lhs.activity == rhs.activity && lhs.runningSince == rhs.runningSince
             && lhs.duration == rhs.duration && lhs.expandsByDefault == rhs.expandsByDefault
             && lhs.bot == rhs.bot && lhs.crew == rhs.crew && lhs.crewSteps == rhs.crewSteps
+            && lhs.streamingMood == rhs.streamingMood && lhs.streamingPhase == rhs.streamingPhase
+            && lhs.crewMoods == rhs.crewMoods
             && lhs.dispatches == rhs.dispatches && lhs.botLiveSteps == rhs.botLiveSteps
             && lhs.rosterRevision == rhs.rosterRevision
     }
@@ -1084,10 +1111,11 @@ struct TurnActivityView: View, Equatable {
                             BotHuddle(
                                 lead: bot, partners: crew,
                                 avatars: avatars.merging(botAvatar.map { [bot.id: $0] } ?? [:]) { a, _ in a },
-                                leadSignature: activity.map { "\($0.id):\($0.isComplete)" },
-                                leadIcon: SignalTrace.glyph(for: activity.last), lines: crewSteps)
+                                leadActivity: SignalTrace.botActivity(
+                                    activity, override: streamingMood, phase: streamingPhase),
+                                partnerMoods: crewMoods, lines: crewSteps)
                         } else {
-                            SignalTrace(phase: phase, activity: activity, bot: bot, botAvatar: botAvatar)
+                            SignalTrace(phase: phase, activity: activity)
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             // Live tool steps have their own row above; live compaction is named here instead.

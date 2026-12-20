@@ -7,6 +7,51 @@ import Testing
 /// Opt-in visual proof for every skin, plus simultaneous gallery specimens.
 @MainActor
 struct SkinRenderSnapshotTests {
+    @Test func renderWorkspaceControls() async throws {
+        guard let path = ProcessInfo.processInfo.environment["SKIN_SNAPSHOT_DIR"] else { return }
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        _ = DockThemeStore.shared
+        let saved = DockThemeRuntime.current
+        defer {
+            DockThemeRuntime.current = saved
+            DockThemeRuntime.revision &+= 1
+        }
+        for (theme, dark) in [(DockThemeID.clean, false), (.clean, true), (.mono, true), (.glass, false)] {
+            DockThemeRuntime.current = theme
+            DockThemeRuntime.revision &+= 1
+            let palette = DockThemePalette(theme: theme)
+            for width: CGFloat in [260, 540] {
+                let view = VStack(alignment: .leading, spacing: DockSpacing.section) {
+                    DockPageHeader(title: "Sessions", subtitle: "Recent conversations", onRefresh: {}) {
+                        DockIconButton(icon: .notePencil, label: "New chat", hasBackground: false) {}
+                    }
+                    VStack(alignment: .leading, spacing: DockSpacing.group) {
+                        DockSearchField(placeholder: "Search sessions", text: .constant("Project"))
+                        DockSectionHeader(title: "Conversations", count: 0, isExpanded: .constant(true), style: palette)
+                        DockEmptyState(
+                            title: "No matching sessions", detail: "Try another search or clear the current filter.",
+                            icon: .magnifyingGlass
+                        ) {
+                            Button("Clear search") {}.buttonStyle(.dockSecondary)
+                            Button("New conversation") {}.buttonStyle(.dockPrimary)
+                        }
+                    }
+                    .dockPadding(.horizontal, DockSpacing.section)
+                }
+                .dockPadding(.bottom, DockSpacing.section)
+                .frame(width: width, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(palette.background.overlay(DockBackdrop()))
+                .background(dark ? Color.black : Color.white)
+                .dockThemedRoot()
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\.dockWorkspaceScale, 1.1)
+                let file = "controls-\(theme.rawValue)-\(dark)-\(Int(width)).png"
+                try await render(view, dark: dark, to: URL(fileURLWithPath: path).appendingPathComponent(file))
+            }
+        }
+    }
+
     @Test func actionCornersStayBoundedAcrossSkins() {
         for theme in DockThemeID.allCases {
             let shape = DockThemeShape.action(theme: theme)

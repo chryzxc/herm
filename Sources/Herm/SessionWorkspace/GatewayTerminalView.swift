@@ -18,7 +18,7 @@ final class GatewayTerminalSession: NSObject, ObservableObject, @preconcurrency 
 
     let owner: String
     private let gateway: HermesGateway
-    private let cwd: String
+    fileprivate let cwd: String
     private let profileID: String?
 
     init(owner: String, gateway: HermesGateway, cwd: String, profileID: String?) {
@@ -158,6 +158,9 @@ final class GatewayTerminalSession: NSObject, ObservableObject, @preconcurrency 
         if isOpen { input?.yield(HermesHostTerminal.resize(columns: columns, rows: rows)) }
     }
 
+    func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        view.showLinkMenu(link)
+    }
     func setTerminalTitle(source: TerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {}
@@ -166,19 +169,21 @@ final class GatewayTerminalSession: NSObject, ObservableObject, @preconcurrency 
 
 struct GatewayTerminalView: View {
     @ObservedObject var terminal: GatewayTerminalSession
+    let conversation: DockModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let issue = terminal.issue {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(issue).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                DockEmptyState(title: "Remote terminal unavailable", detail: issue, icon: .warning) {
                     Button("Retry") { terminal.start() }.buttonStyle(.dockSecondary)
                 }
-                .dockPadding(10)
+                .dockPadding(.vertical, DockSpacing.group)
             } else if !terminal.isOpen {
                 DockLoadingState(title: "Connecting to remote terminal…")
             } else {
-                SessionTerminalCanvas(terminalView: terminal.view)
+                SessionTerminalCanvas(
+                    terminalView: terminal.view, conversation: conversation, sessionOwner: terminal.owner,
+                    directory: terminal.cwd)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

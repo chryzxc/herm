@@ -7,8 +7,7 @@ struct GenerativeUISettings: View {
             title: "Generative UI",
             detail: "Show generated visual previews in Voice mode and Talk. Written chats use Markdown."
         ) {
-            Toggle("Generative UI", isOn: $enabled)
-                .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)
+            SettingsPreferenceSwitch(isOn: $enabled)
         }
         .onChange(of: enabled) { _, value in
             if !value { GeneratedHTMLCoordinator.shared.close() }

@@ -825,6 +825,7 @@ final class BotModeModel: ObservableObject {
     private var polledSessionStatuses: [String: BotLiveSessionStatus] = [:]
     @Published private(set) var isRefreshing = false
     private var isPolling = false
+    private var inventoryWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var lastInventoryAttempt: Date?
     private var isResolvingProfile = false
     private var profileReadyActions: [(String?) -> Void] = []
@@ -947,15 +948,48 @@ final class BotModeModel: ObservableObject {
             ?? inventory.bots.first { $0.isDefault && !$0.isHidden }
     }
 
-    /// The visible roster for a one-off decision. A refresh already in flight (a background
-    /// poll) makes `refreshNow` return at once, so this waits for it, up to `timeout`.
+    /// A voice request can start the shared poll or join one already running.
+    /// Both callers wait only for the roster, with their own deadline.
     func readyRoster(timeout: Duration = .seconds(3)) async -> [BotSummary] {
-        if inventory.availability != .ready { await refreshNow(probeCapability: true) }
         let deadline = ContinuousClock.now + timeout
-        while inventory.availability != .ready, isRefreshing || isPolling, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(50))
+        if inventory.availability != .ready, !Task.isCancelled, timeout > .zero,
+            let service = beginInventoryRead(force: false, probeCapability: true, minimumInterval: 0, now: .now)
+        {
+            Task { await readInventory(from: service) }
+        }
+        while inventory.availability != .ready, isRefreshing || isPolling, !Task.isCancelled,
+            ContinuousClock.now < deadline
+        {
+            await waitForInventoryRead(until: deadline)
         }
         return inventory.availability == .ready ? inventory.bots.filter { !$0.isHidden } : []
+    }
+
+    /// Join the current read without waking the main actor every 20–50 ms. Each waiter owns its
+    /// deadline and cancellation, so a timed-out voice request never cancels the shared poll.
+    private func waitForInventoryRead(until deadline: ContinuousClock.Instant? = nil, cancellable: Bool = true) async {
+        let id = UUID()
+        let timeout = deadline.map { deadline in
+            Task { [weak self] in
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                self?.inventoryWaiters.removeValue(forKey: id)?.resume()
+            }
+        }
+        defer { timeout?.cancel() }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { inventoryWaiters[id] = $0 }
+        } onCancel: {
+            guard cancellable else { return }
+            Task { @MainActor [weak self] in self?.inventoryWaiters.removeValue(forKey: id)?.resume() }
+        }
+    }
+
+    private func finishInventoryRead() {
+        finishProfileResolution()
+        if isRefreshing { isRefreshing = false } else { isPolling = false }
+        let waiting = inventoryWaiters
+        inventoryWaiters.removeAll()
+        for waiter in waiting.values { waiter.resume() }
     }
 
     var canCreateBots: Bool { capabilityAvailable && inventory.availability == .ready }
@@ -1000,18 +1034,39 @@ final class BotModeModel: ObservableObject {
                 onProfileReady(selectedProfileID)
             }
         }
-        guard let service, !isRefreshing, !isPolling else { return }
+        guard
+            let service = beginInventoryRead(
+                force: force, probeCapability: probeCapability, minimumInterval: minimumInterval, now: now)
+        else { return }
+        if let onProfileReady { profileReadyActions.append(onProfileReady) }
+        await readInventory(from: service)
+    }
+
+    // Reserve the read on the main actor before scheduling any asynchronous work.
+    private func beginInventoryRead(
+        force: Bool, probeCapability: Bool, minimumInterval: TimeInterval, now: Date
+    ) -> BotService? {
+        guard let service, !isRefreshing, !isPolling else { return nil }
         // `.unavailable` is a transport failure, so polling keeps retrying it.
         let canProbe = force || probeCapability || capabilityAvailable
         let canRetry = inventory.availability == .ready || inventory.availability == .unavailable
-        guard canProbe || canRetry else { return }
-        if !force, let lastInventoryAttempt, now.timeIntervalSince(lastInventoryAttempt) < minimumInterval { return }
+        guard canProbe || canRetry else { return nil }
+        if !force, let lastInventoryAttempt, now.timeIntervalSince(lastInventoryAttempt) < minimumInterval {
+            return nil
+        }
         lastInventoryAttempt = now
         // Background polls stay unpublished so the sidebar rail does not
         // rebuild twice every 10s; only explicit refreshes show a spinner.
         if force { isRefreshing = true } else { isPolling = true }
         isResolvingProfile = true
-        if let onProfileReady { profileReadyActions.append(onProfileReady) }
+        return service
+    }
+
+    private func readInventory(from service: BotService) async {
+        guard self.service === service else {
+            finishInventoryRead()
+            return
+        }
         let activityGeneration = canonicalChatActivity.generation
         var activityRevision = canonicalChatActivity.revision
         var refreshed = await service.list { [self] roster in
@@ -1022,8 +1077,7 @@ final class BotModeModel: ObservableObject {
             finishProfileResolution()
         }
         guard self.service === service, canonicalChatActivity.generation == activityGeneration else {
-            finishProfileResolution()
-            if force { isRefreshing = false } else { isPolling = false }
+            finishInventoryRead()
             return
         }
         // A timeout while Hermes is busy or a dropped socket must not wipe a
@@ -1036,8 +1090,7 @@ final class BotModeModel: ObservableObject {
                 retained.isPluginEnabled = refreshed.isPluginEnabled
                 inventory = retained
             }
-            finishProfileResolution()
-            if force { isRefreshing = false } else { isPolling = false }
+            finishInventoryRead()
             return
         }
         capabilityAvailable = refreshed.availability == .ready
@@ -1070,8 +1123,7 @@ final class BotModeModel: ObservableObject {
         }
         canonicalChatActivity.applyPoll(
             polledSessionStatuses, succeeded: service.liveSessionReadSucceeded, startedAt: activityRevision)
-        finishProfileResolution()
-        if force { isRefreshing = false } else { isPolling = false }
+        finishInventoryRead()
         await loadAvatars()
     }
 
@@ -1314,7 +1366,7 @@ final class BotModeModel: ObservableObject {
         }
         if saved > 0 || changedAccessories {
             // A poll that started before generation can still carry the old accessory choice.
-            while (isRefreshing || isPolling) && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+            while (isRefreshing || isPolling) && !Task.isCancelled { await waitForInventoryRead() }
             await refreshNow(force: true)
         }
         return "Created \(saved) of \(targets.count) avatars." + (failure.map { " \($0)" } ?? "")
@@ -1389,7 +1441,7 @@ final class BotModeModel: ObservableObject {
         }
         // Reconcile even a failed command: Hermes may have deleted the profile
         // but reported pending routing cleanup. Never remove it optimistically.
-        while isRefreshing || isPolling { try? await Task.sleep(for: .milliseconds(20)) }
+        while isRefreshing || isPolling { await waitForInventoryRead(cancellable: false) }
         await refreshNow(force: true)
         if succeeded, botsByID[bot.id] != nil {
             inventory = BotInventory(
@@ -1556,9 +1608,7 @@ final class BotModeModel: ObservableObject {
             ) {
             case .applied:
                 if displayName != nil {
-                    while (isRefreshing || isPolling) && !Task.isCancelled {
-                        try? await Task.sleep(for: .milliseconds(20))
-                    }
+                    while (isRefreshing || isPolling) && !Task.isCancelled { await waitForInventoryRead() }
                 }
                 await refreshNow(force: faceAccessory != nil || displayName != nil)
                 await loadAvatars()

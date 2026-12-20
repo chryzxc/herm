@@ -649,6 +649,11 @@ struct BotChatSidebarRowLabel: View {
     var source: GatewayBotListSource?
     @State private var prompt: SidebarSessionStatus?
 
+    private var mainChatMood: BotMood {
+        guard let chat = bot.chat, let source, source.profileClient != nil else { return .idle }
+        return source.bots.canonicalChatActivity.mood(for: chat, prompt: prompt)
+    }
+
     private var promptChanges: AnyPublisher<SidebarSessionStatus?, Never> {
         guard let runtime = source?.runtime, let chat = bot.chat else {
             return Just(nil).eraseToAnyPublisher()
@@ -662,7 +667,7 @@ struct BotChatSidebarRowLabel: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            BotAvatarView(bot: bot, imageData: avatar, size: 38)
+            BotAvatarView(bot: bot, imageData: avatar, size: 38, mood: mainChatMood)
                 .overlay(alignment: .bottomTrailing) {
                     if showsUnread, let source, let runtime = source.runtime, source.profileClient != nil,
                         let session = bot.chat?.unreadSession(title: bot.name)

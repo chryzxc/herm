@@ -71,11 +71,16 @@ struct WorkspaceFoundationRenderTests {
                 data: nil, width: image.width * 4, height: image.height * 4, bitsPerComponent: 8, bytesPerRow: 0,
                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         scaled.draw(image, in: CGRect(x: 0, y: 0, width: scaled.width, height: scaled.height))
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.minimumTextHeight = 0.01
-        try VNImageRequestHandler(cgImage: #require(scaled.makeImage())).perform([request])
-        let labels = request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
+        // The scaled fixture has high-contrast, single-line text. Use the fast
+        // recognizer off the main actor to avoid blocking on model startup.
+        let snapshot = try #require(scaled.makeImage())
+        let labels = try await Task.detached {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .fast
+            request.minimumTextHeight = 0.01
+            try VNImageRequestHandler(cgImage: snapshot).perform([request])
+            return request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
+        }.value
         #expect(labels.contains { $0.contains("fixture-model") }, "Missing model from the narrow composer: \(labels)")
         #expect(!labels.contains { $0.contains("36%") || $0.contains("Weekly") || $0.contains("21%") })
 

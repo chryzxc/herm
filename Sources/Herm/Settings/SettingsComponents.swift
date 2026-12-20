@@ -77,7 +77,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         switch self {
         case .general: "Startup, keyboard shortcuts, power, quit, and restart"
         case .gateway: "Connections and the local messaging gateway"
-        case .appearance: "Themes, sidebar, notch, and companion"
+        case .appearance: "Themes, density, bot appearance and gestures, notch, and companion"
         case .statusBar: "Live work, decisions, and context along the window's bottom edge"
         case .notifications: "Completion alerts and repository changes"
         case .updates: "Manage Herm and Hermes Agent, check compatibility, and browse release notes."
@@ -153,10 +153,10 @@ struct SettingsSection<Content: View>: View {
     var body: some View {
         // Grouped-card pattern: the heading sits outside a single quiet card so
         // a page reads as a short list of groups, not a stack of hairlines.
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: DockSpacing.control) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: DockSpacing.control) { heading }
-                VStack(alignment: .leading, spacing: 4) { heading }
+                VStack(alignment: .leading, spacing: DockSpacing.micro) { heading }
             }
             .dockPadding(.horizontal, 2)
             VStack(alignment: .leading, spacing: DockSpacing.group) {
@@ -187,6 +187,20 @@ struct SettingsSection<Content: View>: View {
 
 extension EnvironmentValues {
     @Entry var settingsPreferenceRowVerticalInset: CGFloat = 0
+    @Entry fileprivate var settingsPreferenceTitle: String = ""
+}
+
+/// The custom switch draws its label even with labelsHidden on macOS 14.
+/// Keep one visible title and expose the same name and value to VoiceOver.
+struct SettingsPreferenceSwitch: View {
+    @Environment(\.settingsPreferenceTitle) private var title
+    let isOn: Binding<Bool>
+
+    var body: some View {
+        Toggle(isOn: isOn) { EmptyView() }
+            .toggleStyle(.dockSwitch).controlSize(.small)
+            .accessibilityRepresentation { Toggle(title, isOn: isOn).toggleStyle(.switch) }
+    }
 }
 
 struct SettingsPreferenceRow<Control: View>: View {
@@ -200,13 +214,14 @@ struct SettingsPreferenceRow<Control: View>: View {
             summary
             // A builder may emit zero or several views; the layout owns exactly two slots.
             HStack(spacing: DockSpacing.control) { control() }
+                .environment(\.settingsPreferenceTitle, title)
         }
         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
         .dockPadding(.vertical, verticalInset)
     }
 
     private var summary: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: DockSpacing.micro) {
             Text(title)
                 .dockFont(.navigation, weight: .medium)
                 .foregroundStyle(Color.dockPrimaryText)
@@ -235,9 +250,13 @@ private struct SettingsPreferenceLayout: Layout {
         _ subviews: Subviews, width: CGFloat?, cache: inout Cache
     ) -> (CGSize, CGSize, Bool, CGFloat) {
         if cache.hasValue, cache.width == width, let result = cache.result { return result }
-        let control = subviews[1].sizeThatFits(.unspecified)
+        var control = subviews[1].sizeThatFits(.unspecified)
         let available = width ?? subviews[0].sizeThatFits(.unspecified).width + control.width + DockSpacing.section
         let horizontal = available >= 160 + control.width + DockSpacing.section
+        // A stacked picker or action group must see its actual width to wrap or choose its compact variant.
+        if !horizontal && control.width > available {
+            control = subviews[1].sizeThatFits(ProposedViewSize(width: available, height: nil))
+        }
         let textWidth = horizontal ? available - control.width - DockSpacing.section : available
         let text = subviews[0].sizeThatFits(ProposedViewSize(width: textWidth, height: nil))
         let result = (text, control, horizontal, available)
@@ -265,6 +284,26 @@ private struct SettingsPreferenceLayout: Layout {
                 x: horizontal ? bounds.maxX - control.width : bounds.minX,
                 y: horizontal ? bounds.midY - control.height / 2 : bounds.minY + text.height + DockSpacing.group),
             proposal: ProposedViewSize(control))
+    }
+}
+
+struct SettingsRefreshRow: View {
+    let notice: String
+    let label: String
+    let busy: Bool
+    let refresh: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: DockSpacing.group) {
+            Text(notice)
+                .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+                .lineLimit(3).fixedSize(horizontal: false, vertical: true).help(notice)
+            Spacer(minLength: 0)
+            DockIconButton(
+                icon: .arrowsClockwise, label: label, isBusy: busy, hasBackground: false, size: 24,
+                action: refresh)
+        }
+        .frame(minHeight: 54, alignment: .top)
     }
 }
 

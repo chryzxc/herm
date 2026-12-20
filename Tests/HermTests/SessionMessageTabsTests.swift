@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Observation
 import Testing
@@ -9,6 +10,48 @@ struct SessionMessageTabsTests {
     @MainActor private final class Changes {
         var own = 0
         var other = 0
+    }
+
+    @Test func capturedTabsIgnoreLiveTrafficAndDispatchesFollowOnlyTheirOrigin() {
+        let model = DockModel(initialSessionID: "own", loadArchives: false)
+        defer { model.shutdown() }
+        let bots = BotModeModel(publishesGlobalMentions: false)
+        let message = ChatMessage(role: .hermes, text: "Saved")
+        let record = BotActivityRecord(originSessionID: "own", botID: "worker", botName: "Worker", summary: "Task")
+        let contents: [SessionPreviewContent] = [.message(message), .activity(message, []), .dispatch(record)]
+        var changes = [0, 0, 0]
+        let subscriptions = contents.enumerated().map { index, content in
+            content.presentationChanges(model: model, botMode: bots).sink { changes[index] += 1 }
+        }
+        defer { withExtendedLifetime(subscriptions) {} }
+
+        model.currentSessionTitle = "Renamed"
+        model.botArchiveChanges.send("other")
+        model.transcriptPresentationChanges.send()
+        #expect(changes == [0, 0, 0])
+        model.messages = [message]
+        model.activityPresentation.revision += 1
+        model.streamingMessageID = message.id
+        model.transcriptPresentationChanges.send()
+        #expect(changes == [0, 3, 0])
+        model.appendBotActivityRecord(record)
+        model.botArchiveChanges.send(nil)
+        #expect(changes == [0, 3, 2])
+        model.sessionStorageID = "stored"
+        #expect(changes == [1, 4, 3])
+    }
+
+    @Test func dispatchLookupNeverBorrowsAnotherProfilesRecord() {
+        let model = DockModel(initialSessionID: "shared", loadArchives: false)
+        defer { model.shutdown() }
+        var first = BotActivityRecord(originSessionID: "shared", botID: "worker", botName: "Worker", summary: "Task")
+        first.originProfileID = "a"
+        var second = first
+        second.originProfileID = "b"
+        model.restoreBotActivityArchive(["shared": [first]])
+        #expect(SessionPreviewContent.currentDispatch(second, model: model) == nil)
+        model.appendBotActivityRecord(second)
+        #expect(SessionPreviewContent.currentDispatch(second, model: model) == second)
     }
 
     @Test func previewChangesNotifyOnlyTheirWorkspace() {

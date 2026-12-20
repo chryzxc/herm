@@ -11,7 +11,7 @@ struct DesktopActions: View {
                 if !gateway.isLocal || localScreenSupported {
                     RemoteActions(
                         gateway: gateway, access: gateway.computerAccess, profile: profile, session: id,
-                        machine: model.gatewaySettings.name
+                        machine: model.gatewaySettings.name, openScreen: { model.revealInspector(.agentScreen) }
                     ).id([model.gatewaySettings.id, profile, id])
                 }
             }
@@ -36,35 +36,70 @@ private struct RemoteActions: View {
     let profile: String
     let session: String
     let machine: String
-    private struct Screen: Identifiable { let id: UUID }
-    @State private var screen: Screen?
+    let openScreen: () -> Void
     @State private var confirming = false
     @State private var identity: UUID?
     @State private var enabling: Task<Void, Never>?
 
+    private func tools(labels: Bool) -> some View {
+        DockToolGroup {
+            Button(action: openScreen) {
+                HStack(spacing: DockSpacing.tight) {
+                    DockIcon(.monitor, size: 14)
+                    if labels { Text("Screen") }
+                }.frame(minHeight: ComposerControlLabel.hitSize).dockPadding(.horizontal, DockSpacing.tight)
+            }
+            .buttonStyle(.dockHover)
+            .disabled(gateway.desktopBase == nil)
+            .accessibilityLabel("Agent screen")
+            .help(
+                "Watch the agent’s screen in the side panel. Your mouse and keyboard stay local until you take control."
+            )
+
+            if !gateway.isLocal {
+                if access.scope != nil {
+                    Button("Stop Mac access") { access.disable(gateway) }
+                        .help("Stop accepting command requests from this chat on this Mac.")
+                } else {
+                    Button {
+                        identity = gateway.connectionIdentity
+                        confirming = true
+                    } label: {
+                        HStack(spacing: DockSpacing.tight) {
+                            DockIcon(.laptop, size: 14)
+                            if labels { Text("Use this Mac…") }
+                        }.frame(minHeight: ComposerControlLabel.hitSize).dockPadding(
+                            .horizontal, DockSpacing.tight)
+                    }
+                    .accessibilityLabel("Use this Mac…")
+                    .disabled(access.busy || gateway.desktopBase == nil)
+                    .help("Let this chat request commands on this Mac. Each command needs your approval.")
+                }
+            }
+        }
+        .buttonStyle(.dockHover)
+        .fixedSize()
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(machine).foregroundStyle(Color.dockMetadataText).lineLimit(1)
-                Spacer()
-                Button("Agent screen") {
-                    screen = Screen(id: gateway.connectionIdentity)
+            HStack(spacing: DockSpacing.control) {
+                HStack(spacing: DockSpacing.tight) {
+                    DockIcon(gateway.isLocal ? .laptop : .hardDrives, size: 14)
+                        .accessibilityHidden(true)
+                    Text(verbatim: machine)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-                .disabled(gateway.desktopBase == nil)
-                .help("Watch the agent’s virtual desktop. Your mouse and keyboard stay local until you take control.")
-                if !gateway.isLocal {
-                    if access.scope != nil {
-                        Button("Stop Mac access") { access.disable(gateway) }
-                            .help("Stop accepting command requests from this chat on this Mac.")
-                    } else {
-                        Button("Use this Mac…") {
-                            identity = gateway.connectionIdentity
-                            confirming = true
-                        }.disabled(access.busy || gateway.desktopBase == nil)
-                            .help("Let this chat request commands on this Mac. Each command needs your approval.")
-                    }
+                .foregroundStyle(Color.dockMetadataText)
+                .help(machine)
+                .frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
+
+                ViewThatFits(in: .horizontal) {
+                    tools(labels: true)
+                    tools(labels: false)
                 }
-            }.buttonStyle(.dockCompact)
+            }
             if !access.message.isEmpty { Text(access.message) }
             if let scope = access.scope, scope.session == session, scope.profile == profile {
                 Text("\(profile) on \(machine) → \(ProcessInfo.processInfo.hostName) · Ask every time")
@@ -84,32 +119,30 @@ private struct RemoteActions: View {
                     }.buttonStyle(.dockCompact).id(approval.id)
                 }
             }
-        }.dockFont(.metadata).dockPadding(8)
-            .foregroundStyle(Color.dockPrimaryText).tint(Color.dockAccent).background(Color.dockSurface)
-            .dockSheet(item: $screen) { target in
-                AgentScreen(
-                    gateway: gateway, profile: profile, identity: target.id,
-                    presented: Binding(
-                        get: { screen?.id == target.id }, set: { if !$0 && screen?.id == target.id { screen = nil } }))
-            }
-            .confirmationDialog(
-                "Allow \(profile) on \(machine) to request commands on this Mac?", isPresented: $confirming,
-                titleVisibility: .visible, presenting: identity
-            ) { identity in
-                Button("Ask for each command") {
-                    enabling = Task { [identity] in
-                        guard gateway.isCurrentConnection(identity), !Task.isCancelled else { return }
-                        await access.enable(ComputerScope(profile: profile, session: session), gateway: gateway)
-                    }
+        }
+        .dockFont(.metadata)
+        .dockPadding(.horizontal, DockSpacing.group)
+        .dockPadding(.vertical, DockSpacing.micro)
+        .foregroundStyle(Color.dockPrimaryText)
+        .tint(Color.dockAccent)
+        .confirmationDialog(
+            "Allow \(profile) on \(machine) to request commands on this Mac?", isPresented: $confirming,
+            titleVisibility: .visible, presenting: identity
+        ) { identity in
+            Button("Ask for each command") {
+                enabling = Task { [identity] in
+                    guard gateway.isCurrentConnection(identity), !Task.isCancelled else { return }
+                    await access.enable(ComputerScope(profile: profile, session: session), gateway: gateway)
                 }
-            } message: { _ in
-                Text(
-                    "Shares this Mac’s hostname, user name, paths and system details with this gateway. Approved commands run as you, outside a sandbox, and send output back. Access ends when you leave this chat or disconnect."
-                )
             }
-            .onDisappear {
-                enabling?.cancel()
-                if access.scope?.session == session && access.scope?.profile == profile { access.disable(gateway) }
-            }
+        } message: { _ in
+            Text(
+                "Shares this Mac’s hostname, user name, paths and system details with this gateway. Approved commands run as you, outside a sandbox, and send output back. Access ends when you leave this chat or disconnect."
+            )
+        }
+        .onDisappear {
+            enabling?.cancel()
+            if access.scope?.session == session && access.scope?.profile == profile { access.disable(gateway) }
+        }
     }
 }

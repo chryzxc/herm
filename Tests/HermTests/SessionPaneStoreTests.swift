@@ -5,6 +5,30 @@ import Testing
 @testable import Herm
 
 struct SessionPaneStoreTests {
+    @Test func splitTabResolvesAMainChatOnlyInItsOwnProfile() {
+        let bots = ["first", "second"].map { profile in
+            BotSummary(
+                id: profile, name: profile, title: nil, description: nil, model: nil, isActive: false,
+                chat: BotChatReference(sessionID: "shared", profileID: profile),
+                avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
+        }
+        #expect(BotChatReference.owner(in: bots, sessionID: "shared", profileID: "second") == bots.last)
+        #expect(BotChatReference.owner(in: bots, sessionID: "shared", profileID: "other") == nil)
+        #expect(BotChatReference.owner(in: bots, sessionID: "shared", profileID: nil) == nil)
+        #expect(BotChatReference.owner(in: bots.prefix(1), sessionID: "shared", profileID: nil) == bots.first)
+    }
+
+    @Test func remoteGroupMemberNeverUsesAMatchingLocalAvatar() {
+        let local = GroupRoom.Member(memberID: "one", profile: "same", handle: "one", displayName: nil)
+        let peer = GroupRoom.Member(memberID: "two", profile: "same", handle: "two", displayName: nil, isRemote: true)
+        let bot = BotActivityBoardTests.bot(local.profile)
+        let images = [bot.id: Data([1])]
+        let roster = [bot.id: bot]
+        #expect(local.avatar(in: roster, images: images) == BotAvatarSource(bot: bot, imageData: images[bot.id]))
+        #expect(peer.avatar(in: roster, images: images) == nil)
+        #expect(local.avatar(in: [:], images: images) == nil)
+    }
+
     @Test func dropTargetSplitsASingleColumnBetweenTabAndNewColumn() {
         // One column: the leading half adds a tab, the trailing half opens a second column.
         #expect(SessionPaneStore.dropTarget(x: 100, width: 900, columnCount: 0) == .tab(0))

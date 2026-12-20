@@ -220,7 +220,7 @@ struct SessionTraceCanvas: View {
     @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let rowHeight: CGFloat = 34
+    private let rowHeight = SessionTraceRowViewport.rowHeight
     private let speeds: [Double] = [0.5, 1, 1.5, 2, 4]
     private var showsAll: Bool { selectedTurnID == SessionTraceProjection.allTurnsID }
     private var wantsAllWorker: Bool {
@@ -256,17 +256,14 @@ struct SessionTraceCanvas: View {
                     DockLoadingState(title: "Loading timeline…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 } else {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(connected ? "No activity yet" : "Timeline unavailable")
-                            .dockFont(.body, weight: .semibold)
-                        Text(
-                            connected
-                                ? "Send a message to see agent and tool activity here."
-                                : "Connect to Hermes to load session activity."
-                        )
-                        .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
-                    }
-                    .dockPadding(.vertical, 20)
+                    DockEmptyState(
+                        title: connected ? "No activity yet" : "Timeline unavailable",
+                        detail: connected
+                            ? "Send a message to see agent and tool activity here."
+                            : "Connect to Hermes Agent to load session activity.",
+                        icon: connected ? .pulse : .warning
+                    )
+                    .dockPadding(.vertical, DockSpacing.group)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
@@ -379,8 +376,8 @@ struct SessionTraceCanvas: View {
                 HStack(spacing: 5) {
                     Text(showsAll ? "All activity" : (turn?.title.isEmpty == false ? turn!.title : "Session request"))
                         .lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Color.dockSecondaryText)
+                    DockIcon(.caretDown, size: 10, color: .dockSecondaryText)
+                        .accessibilityHidden(true)
                 }
                 .dockFont(.body, weight: .semibold)
             }
@@ -389,7 +386,7 @@ struct SessionTraceCanvas: View {
             .help("Choose a request")
             Spacer(minLength: 4)
             if coverage == .loading {
-                Label("Loading earlier activity", systemImage: "clock.arrow.circlepath")
+                DockIconLabel("Loading earlier activity", icon: .clockCounterClockwise)
                     .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).lineLimit(1)
             } else if coverage == .partial || coverage == .more {
                 Button(
@@ -399,10 +396,7 @@ struct SessionTraceCanvas: View {
                 .buttonStyle(.dockLink).disabled(!connected)
             }
             if let expand {
-                DockIconButton(
-                    icon: .arrowsOutSimple, label: "Expand timeline", size: 24,
-                    style: DockThemePalette(theme: DockThemeRuntime.current)
-                ) {
+                DockIconButton(icon: .arrowsOutSimple, label: "Expand timeline", hasBackground: false, size: 24) {
                     expand(SessionTraceSelection(turnID: selectedTurnID, laneID: laneFilter, rowID: selectedRowID))
                 }
             }
@@ -413,11 +407,12 @@ struct SessionTraceCanvas: View {
     /// Search, Fit and Live act only on the steps, so they sit on the Steps header.
     private func stepControls(rows: [SessionTraceRow], matches: Int?, slowest: String?) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
+            HStack(spacing: DockSpacing.tight) {
                 searchField(matches: matches)
                 stepActions(rows, slowest: slowest)
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: DockSpacing.tight) {
                 searchField(matches: matches)
                 stepActions(rows, slowest: slowest)
             }
@@ -425,7 +420,7 @@ struct SessionTraceCanvas: View {
     }
 
     private func stepActions(_ rows: [SessionTraceRow], slowest: String?) -> some View {
-        HStack(spacing: 6) {
+        DockChipFlow(hugsContent: true) {
             Button(fitted ? "Zoom in" : "Fit time") {
                 if fitted {
                     if let turn = currentTurn { fittedSpan = extent(turn) }
@@ -437,7 +432,7 @@ struct SessionTraceCanvas: View {
                     fit()
                 }
             }
-            .buttonStyle(.dockCompact).disabled(turns.isEmpty)
+            .buttonStyle(.dockSecondary).disabled(turns.isEmpty)
             .help(fitted ? "Zoom in to individual steps" : "Fit the whole request in view")
             Button {
                 follow.toggle()
@@ -453,7 +448,7 @@ struct SessionTraceCanvas: View {
                     Text("Live")
                 }
             }
-            .buttonStyle(.dockCompact)
+            .buttonStyle(.dockSecondary)
             .dockToggleIndicator(follow)
             .help("Follow new activity as it arrives. Scrolling the timeline turns this off.")
             .accessibilityLabel("Live tracking")
@@ -462,53 +457,28 @@ struct SessionTraceCanvas: View {
                 DockMenu {
                     Button("Show slowest step", icon: .timer) { revealStep(slowest) }
                 } label: {
-                    DockIcon(.dotsThree, size: 15, color: .dockSecondaryText)
-                        .frame(width: 24, height: 24)
+                    DockIconButtonLabel(icon: .dotsThree, hasBackground: false)
                 }
                 .help("Trace navigation")
+                .accessibilityLabel("Trace navigation")
             }
             if let next = SessionTraceNavigation.nextFailure(in: rows, after: selectedRowID) {
                 Button("Next error") {
                     search = ""
                     query = ""
                     select(next)
-                }.buttonStyle(.dockCompact)
+                }.buttonStyle(.dockSecondary)
             }
         }
-        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func searchField(matches: Int?) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Color.dockSecondaryText)
-            TextField("Find steps", text: $search).textFieldStyle(.plain).dockFont(.body)
-                .focused($searchFocused)
-                .onExitCommand {
-                    search = ""
-                    searchFocused = false
-                }
-            if search.isEmpty {
-                Text("⌘F").dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                    .dockPadding(.horizontal, 4).dockPadding(.vertical, 1)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4).stroke(
-                            Color.dockBorderLight, lineWidth: 0.5))
-            } else {
-                if let matches {
-                    Text("\(matches) found").dockFont(.metadata).monospacedDigit()
-                        .foregroundStyle(Color.dockSecondaryText).lineLimit(1).fixedSize()
-                        .help("Matching steps and their parents")
-                }
-                Button {
-                    search = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                }
-                .buttonStyle(.dockHover).accessibilityLabel("Clear search")
-            }
-        }
-        .dockPadding(.horizontal, 8).frame(minWidth: 110, maxWidth: .infinity).frame(height: 26)
-        .dockWell(.raised)
+        DockSearchField(
+            placeholder: "Find steps (⌘F)", text: $search, accessibilityDescription: "Find steps",
+            resultLabel: matches.map { "\($0) found" }, focus: $searchFocused
+        )
+        .frame(minWidth: 152, maxWidth: .infinity)
+        .help("Find steps and their parents (⌘F)")
         .background {
             Button("Search steps") { searchFocused = true }
                 .keyboardShortcut("f", modifiers: .command).hidden()
@@ -685,7 +655,7 @@ struct SessionTraceCanvas: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(filter?.name ?? "Everyone").lineLimit(1).dockFont(.metadata)
+                        Text(filter?.name ?? "Everyone").lineLimit(1).dockFont(.control)
                         DockIcon(.caretDown, size: 10, color: .dockSecondaryText)
                     }
                 }
@@ -918,8 +888,7 @@ struct SessionTraceCanvas: View {
                         if !disclosureOverrides.insert(row.id).inserted { disclosureOverrides.remove(row.id) }
                     }
                 } label: {
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Color.dockSecondaryText)
+                    DockIcon(.caretRight, size: 10, color: .dockSecondaryText)
                         .rotationEffect(
                             .degrees(isCollapsed(row) && query.isEmpty ? 0 : 90)
                         )
@@ -1051,7 +1020,9 @@ struct SessionTraceCanvas: View {
         _ row: SessionTraceRow, frame: Frame, now: Date, plotWidth: CGFloat, owner: SessionTraceRow?
     ) -> some View {
         let timing = barTiming(row, frame: frame, now: now)
-        return Group {
+        // A visible bar has no edge button. Reserve its slot anyway so later
+        // rows with missing timing or offscreen buttons stay beside their label.
+        return ZStack(alignment: .leading) {
             if row.start != nil, let elapsed = timing.visible {
                 let layout = SessionTraceBarLayout(
                     offset: timing.offset, elapsed: elapsed, scale: frame.scale, contentWidth: frame.width)
@@ -1122,8 +1093,7 @@ struct SessionTraceCanvas: View {
             }
             .overlay {
                 if row.failed, width > 18 {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Color.dockOnAccentText)
+                    DockIcon(.x, size: 10, color: .dockOnAccentText).accessibilityHidden(true)
                 }
             }
             .frame(width: width, height: row.kind == .turn ? 16 : 18)
@@ -1282,12 +1252,13 @@ struct SessionTraceCanvas: View {
 
     private func footer(_ turn: SessionTraceTurn) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
+            HStack(spacing: DockSpacing.tight) {
                 replayControls(turn)
+                    .fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 8)
                 footerLegend(turn)
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: DockSpacing.tight) {
                 replayControls(turn)
                 footerLegend(turn)
             }
@@ -1300,7 +1271,7 @@ struct SessionTraceCanvas: View {
     private func replayControls(_ turn: SessionTraceTurn) -> some View {
         let finished = !turn.rows.contains(where: \.active) && turn.rows.contains { $0.start != nil }
         let span = extent(turn)
-        return HStack(spacing: 6) {
+        return DockChipFlow(hugsContent: true) {
             Button {
                 let now = Date()
                 var next = replay ?? SessionTraceReplay(speed: speed)
@@ -1312,24 +1283,20 @@ struct SessionTraceCanvas: View {
                 }
                 replay = next
             } label: {
-                Label(
+                DockIconLabel(
                     replay?.resumedAt != nil ? "Pause" : "Replay",
-                    systemImage: replay?.resumedAt != nil ? "pause.fill" : "play.fill"
+                    icon: replay?.resumedAt != nil ? .pause : .play
                 )
-                .dockFont(.metadata)
             }
-            .buttonStyle(.dockCompact)
+            .buttonStyle(.dockSecondary)
             .disabled(!finished)
             .help(finished ? "Replay this request" : "Replay is available once the request finishes")
             .accessibilityLabel(replay?.resumedAt != nil ? "Pause replay" : "Play replay")
-            Button {
+            DockIconButton(icon: .arrowCounterClockwise, label: "Replay from the start", hasBackground: false) {
                 if replay == nil { fit() }
                 replay = SessionTraceReplay(resumedAt: Date(), speed: speed)
-            } label: {
-                Image(systemName: "arrow.counterclockwise").frame(width: 22, height: 22)
             }
-            .buttonStyle(.dockHover).disabled(!finished)
-            .help("Replay from the start").accessibilityLabel("Replay from the start")
+            .disabled(!finished)
             DockMenu {
                 ForEach(speeds, id: \.self) { value in
                     Button {
@@ -1337,7 +1304,7 @@ struct SessionTraceCanvas: View {
                         replay?.setSpeed(value, at: Date(), span: span)
                     } label: {
                         if value == speed {
-                            Label(speedLabel(value), systemImage: "checkmark")
+                            DockIconLabel(speedLabel(value), icon: .check)
                         } else {
                             Text(speedLabel(value))
                         }
@@ -1346,17 +1313,19 @@ struct SessionTraceCanvas: View {
             } label: {
                 HStack(spacing: 3) {
                     Text(speedLabel(speed)).monospacedDigit()
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                    DockIcon(.caretDown, size: 10, color: .dockSecondaryText).accessibilityHidden(true)
                 }
-                .dockFont(.metadata)
+                .dockFont(.control)
+                .dockToolInset()
             }
             .fixedSize()
             .disabled(!finished).help("Replay speed")
+            .accessibilityLabel("Replay speed")
+            .accessibilityValue(speedLabel(speed))
             if replay != nil {
-                Button("Exit replay") { replay = nil }.buttonStyle(.dockCompact)
+                Button("Exit replay") { replay = nil }.buttonStyle(.dockSecondary)
             }
         }
-        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func footerLegend(_ turn: SessionTraceTurn) -> some View {

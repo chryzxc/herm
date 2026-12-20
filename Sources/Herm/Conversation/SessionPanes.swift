@@ -66,7 +66,9 @@ extension View {
             draggable(drag) {
                 HStack(spacing: 8) {
                     // A bot always shows its avatar beside its name; a group chat its group mark.
-                    if drag.gatewayID == nil, let (bot, avatar) = BotMentions.mainChatBot(drag.sessionID) {
+                    if drag.gatewayID == nil,
+                        let (bot, avatar) = BotMentions.mainChatBot(drag.sessionID, profileID: drag.profileID)
+                    {
                         BotAvatarView(bot: bot, imageData: avatar, size: 22, animated: false, mood: .happy)
                     } else {
                         DockIcon(

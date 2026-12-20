@@ -14,8 +14,7 @@ struct ComposerTypingSettings: View {
                 detail:
                     "Use macOS spelling correction while typing in chat composers. Supports the languages available on this Mac."
             ) {
-                Toggle("Autocorrect in chat", isOn: $autocorrectEnabled)
-                    .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)
+                SettingsPreferenceSwitch(isOn: $autocorrectEnabled)
             }
             Divider().overlay(Color.dockBorderLight)
             SettingsPreferenceRow(
@@ -24,16 +23,14 @@ struct ComposerTypingSettings: View {
                     ? "Use recent messages to suggest a follow-up on this Mac. Press Tab to insert it without sending."
                     : OnDeviceAssist.unavailableMessage
             ) {
-                Toggle("Suggest follow-ups with Apple Intelligence", isOn: $followUpSuggestionsEnabled)
-                    .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)
+                SettingsPreferenceSwitch(isOn: $followUpSuggestionsEnabled)
             }
             Divider().overlay(Color.dockBorderLight)
             SettingsPreferenceRow(
                 title: "Trackpad haptics",
                 detail: "Feel drag alignment and agent updates while using a Force Touch trackpad."
             ) {
-                Toggle("Trackpad haptics", isOn: $hapticsEnabled)
-                    .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)
+                SettingsPreferenceSwitch(isOn: $hapticsEnabled)
             }
         }
     }

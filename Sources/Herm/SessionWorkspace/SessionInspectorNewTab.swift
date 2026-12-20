@@ -9,6 +9,7 @@ extension SessionInspector {
         case design = "Design"
         case changes = "Source Control"
         case browser = "Browser"
+        case agentScreen = "Agent screen"
         case iosSimulator = "iOS Simulator"
         case androidEmulator = "Android Emulator"
         case talk = "Talk"
@@ -18,7 +19,9 @@ extension SessionInspector {
         case github = "GitHub"
 
         /// Opened on demand from the tab picker or a tab request.
-        var isOnDemand: Bool { self == .design || self == .iosSimulator || self == .androidEmulator || isWorkspace }
+        var isOnDemand: Bool {
+            self == .agentScreen || self == .design || self == .iosSimulator || self == .androidEmulator || isWorkspace
+        }
         /// Session surfaces the host renders (Talk, PRs, Issues).
         var isWorkspace: Bool { self == .talk || self == .pullRequests || self == .issues }
 
@@ -45,11 +48,12 @@ extension SessionInspector {
             }
         }
 
-        static func gatewaySections(hasSession: Bool, files: Bool, terminal: Bool) -> [Self] {
-            [.files, .terminal, .timeline, .artifacts].filter {
+        static func gatewaySections(hasSession: Bool, files: Bool, terminal: Bool, screen: Bool = false) -> [Self] {
+            [.files, .terminal, .timeline, .artifacts, .agentScreen].filter {
                 switch $0 {
                 case .files: hasSession && files
                 case .terminal: terminal
+                case .agentScreen: screen
                 default: hasSession
                 }
             }
@@ -112,6 +116,7 @@ extension SessionInspector {
             case .diff: .gitDiff
             case .terminal: .terminal
             case .browser: .globe
+            case .agentScreen: .monitor
             case .github: .gitPullRequest
             case .iosSimulator, .androidEmulator: .deviceMobile
             case .talk: .waveform
@@ -185,6 +190,7 @@ enum SessionInspectorNewTab: Hashable, Identifiable {
         (.section(.github), "Follow the linked pull request or issue"),
         (.section(.artifacts), "Explore this session’s outputs"),
         (.section(.timeline), "Inspect session activity"),
+        (.section(.agentScreen), "Watch the agent’s desktop or take control"),
         (.section(.iosSimulator), "Run the app in an iOS Simulator"),
         (.section(.androidEmulator), "Run the app in an Android Emulator"),
     ]

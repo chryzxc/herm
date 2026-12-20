@@ -10,36 +10,40 @@ struct DockBotOrbitCanvas: View {
     let pose: BotFacePose
     var showsToolRing = true
     var accessory: HermFaceAccessory = .none
+    var appearance = BotAppearance.herm
+    var tracksPointer = false
     @ObservedObject private var themeStore = DockThemeStore.shared
     @DockChromeTheme private var chrome
 
     var body: some View {
         let theme = themeStore.selectedThemeID
         let ink = chrome
-        Canvas { context, box in
-            var avatar = context
-            avatar.translateBy(x: (box.width - size) / 2, y: (box.height - size) / 2)
-            if let image {
-                let rect = CGRect(x: 0, y: 0, width: size, height: size)
-                avatar.clip(to: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).path(in: rect))
-                let zoom = 1.03 + pose.bob
-                let aspect = image.size.width / max(1, image.size.height)
-                let width = max(size, size * aspect) * zoom
-                let height = max(size, size / max(0.001, aspect)) * zoom
-                avatar.draw(
-                    Image(nsImage: image),
-                    in: CGRect(
-                        x: (size - width) / 2, y: (size - height) / 2,
-                        width: width, height: height))
-            } else {
-                BotFaceMark.draw(
-                    in: &avatar, id: id, size: size, mood: mood, pose: pose, theme: theme, ink: ink,
-                    showsToolRing: showsToolRing, accessory: accessory)
+        BotPointerTracking(enabled: tracksPointer && appearance.tracking, size: size) { pointer in
+            Canvas { context, box in
+                var avatar = context
+                avatar.translateBy(x: (box.width - size) / 2, y: (box.height - size) / 2)
+                if let image {
+                    let rect = CGRect(x: 0, y: 0, width: size, height: size)
+                    avatar.clip(to: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).path(in: rect))
+                    let zoom = 1.03 + pose.bob
+                    let aspect = image.size.width / max(1, image.size.height)
+                    let width = max(size, size * aspect) * zoom
+                    let height = max(size, size / max(0.001, aspect)) * zoom
+                    avatar.draw(
+                        Image(nsImage: image),
+                        in: CGRect(
+                            x: (size - width) / 2, y: (size - height) / 2,
+                            width: width, height: height))
+                } else {
+                    BotFaceMark.draw(
+                        in: &avatar, id: id, size: size, mood: mood, pose: pose, theme: theme, ink: ink,
+                        showsToolRing: showsToolRing, accessory: accessory, appearance: appearance, pointer: pointer)
+                }
             }
+            .frame(width: size * 1.4, height: size * 1.4)
+            .frame(width: size, height: size)
+            .allowsHitTesting(false)
         }
-        .frame(width: size * 1.4, height: size * 1.4)
-        .frame(width: size, height: size)
-        .allowsHitTesting(false)
     }
 }
 

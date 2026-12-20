@@ -389,7 +389,8 @@ struct ConversationTranscriptView: View, Equatable {
                         steps: Dictionary(
                             mentions.compactMap { record in
                                 context.botSteps[record.id].map { (record.botID, $0) }
-                            }, uniquingKeysWith: { first, _ in first })
+                            }, uniquingKeysWith: { first, _ in first }),
+                        moods: context.mentionMoods
                     )
                     .transition(
                         .asymmetric(
@@ -402,9 +403,10 @@ struct ConversationTranscriptView: View, Equatable {
                         since: model.workingBotDispatches.map(\.createdAt).min() ?? .now,
                         avatars: botMode.avatarImages,
                         steps: Dictionary(
-                            model.workingBotDispatches.compactMap { record in
+                            context.workingBots.compactMap { record in
                                 context.botSteps[record.id].map { (record.botID, $0) }
-                            }, uniquingKeysWith: { first, _ in first })
+                            }, uniquingKeysWith: { first, _ in first }),
+                        moods: context.dispatchMoods
                     )
                     .transition(.opacity.combined(with: .offset(y: 6)))
                 }
@@ -433,6 +435,12 @@ struct ConversationTranscriptView: View, Equatable {
         let target = MessageNavigatorTarget(sessionID: snapshot.sessionID ?? "", messageID: message.id)
         let context = snapshot.context
         let isStreaming = message.id == context.streamingID
+        let streamingMood =
+            isStreaming
+            ? BotMood(
+                status: context.status,
+                compacting: context.compactingID != nil && context.compactingID == target.sessionID)
+            : nil
         let activity = isStreaming ? context.streamingActivity : message.activity
         let workingBotID =
             message.botProfileID ?? model.activeBotProfileID ?? model.sessionProfileID
@@ -455,14 +463,18 @@ struct ConversationTranscriptView: View, Equatable {
                 expandsByDefault: !message.hasBodyText && !message.hasImages,
                 bot: isStreaming ? workingBot : nil,
                 botAvatar: workingBot.flatMap { botMode.avatarImages[$0.id] },
+                streamingMood: streamingMood,
+                streamingPhase: isStreaming ? context.streamingPhase : .idle,
                 dispatches: rowDispatches,
                 botLiveSteps: rowSteps,
                 crew: isStreaming ? context.streamingCrew(botsByID: botMode.botsByID) : [],
                 crewSteps: isStreaming
                     ? Dictionary(
-                        context.mentions.compactMap { record in
+                        (context.mentions + context.workingBots).compactMap { record in
                             context.botSteps[record.id].map { (record.botID, $0) }
                         }, uniquingKeysWith: { first, _ in first }) : [:],
+                crewMoods: isStreaming
+                    ? context.mentionMoods.merging(context.dispatchMoods) { first, _ in first } : [:],
                 botsByID: botMode.botsByID,
                 avatars: botMode.avatarImages,
                 rosterRevision: botMode.rosterRevision,
@@ -481,11 +493,7 @@ struct ConversationTranscriptView: View, Equatable {
                 message: message,
                 changes: changes,
                 isStreamingMessage: isStreaming,
-                streamingMood: isStreaming
-                    ? BotMood(
-                        status: context.status,
-                        compacting: context.compactingID != nil && context.compactingID == target.sessionID)
-                    : nil,
+                streamingMood: streamingMood,
                 streamingText: model.streamingText,
                 activeBotProfileID: model.activeBotProfileID,
                 botsByID: botMode.botsByID,

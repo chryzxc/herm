@@ -168,14 +168,21 @@ final class IntegrationsWorkspaceState: ObservableObject {
         }
     }
     func useProfile(_ value: String?) async {
-        guard !navigationLocked, value != profileID else { return }
+        if selectProfile(value) { await load() }
+    }
+
+    /// A Settings shortcut selects the owner before the page appears.
+    /// The page's normal load task then reads only its destination category.
+    @discardableResult
+    func selectProfile(_ value: String?) -> Bool {
+        guard !navigationLocked, value != profileID else { return false }
         profileID = value
         browsing = [:]
         discardChanges()
         messaging.invalidate()
         // Switching while Messaging is selected must not refresh all workflow categories.
         workflow.resetProfile(value)
-        await load()
+        return true
     }
     func requestGatewayChange(to destination: IntegrationsWorkspaceState, _ select: @escaping () -> Void) {
         guard destination !== self else { return }

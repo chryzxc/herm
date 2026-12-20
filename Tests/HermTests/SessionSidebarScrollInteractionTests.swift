@@ -7,6 +7,21 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct SessionSidebarScrollInteractionTests {
+    @Test func selectingAnotherSessionOnlyInvalidatesRowsWhoseHighlightChanges() throws {
+        let session = try #require(ScrollPerformanceFixture.standard.sessions.first)
+        let row = { (selection: String?, inPane: Bool) in
+            SessionNavSidebarSessionRow(
+                session: session, selectedSessionID: selection, sessionStatus: .none,
+                style: DockThemePalette(theme: .glass), repositoryName: nil, isPinned: false, isActive: false,
+                isDeleting: false, isUpdatingVisibility: false, isRenaming: false, onSelect: { _ in },
+                onTogglePin: { _ in }, onRename: { _, _ in false }, isShownInPane: inPane)
+        }
+        #expect(row("other", false) == row(nil, false))
+        #expect(row("other", false) != row(session.id, false))
+        #expect(row(session.id, false) == row("other", true))
+        #expect(row("other", true) != row("other", false))
+    }
+
     @Test func pinnedHeaderAcceptsClicksWhileRowHitTestingIsPaused() async throws {
         _ = NSApplication.shared
         var headerClicks = 0

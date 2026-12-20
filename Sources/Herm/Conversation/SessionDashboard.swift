@@ -4,6 +4,7 @@ struct SessionDashboard<Conversation: View>: View {
     let model: DockModel
     @ObservedObject var bots: BotModeModel
     let control: ControlCenterModel
+    let picker: GatewayPagePicker?
     let attentionVisit: UUID?
     @StateObject private var sidebar: SessionNavSidebarModel
     private let seen = SidebarSessionSeenStore.shared
@@ -21,11 +22,12 @@ struct SessionDashboard<Conversation: View>: View {
 
     init(
         model: DockModel, bots: BotModeModel, control: ControlCenterModel, store: WorkspaceStore,
-        attentionVisit: UUID? = nil,
+        picker: GatewayPagePicker? = nil, attentionVisit: UUID? = nil,
         onNewConversation: @escaping () -> Void, onOpenWorkspace: @escaping () -> Void,
         onShowList: @escaping () -> Void, onSelectSession: @escaping (HermesSession) -> Void,
         @ViewBuilder conversation: @escaping () -> Conversation
     ) {
+        self.picker = picker
         self.model = model
         self.bots = bots
         self.control = control
@@ -67,7 +69,7 @@ struct SessionDashboard<Conversation: View>: View {
         let _ = modelRevision
         DockExpandedPage(
             title: "Chats", subtitle: subtitle,
-            onShowList: onShowList,
+            onShowList: onShowList, titleAccessory: picker.map { AnyView($0) },
             showsClose: false, close: {}
         ) {
             SessionDashboardToolbar(
@@ -111,18 +113,10 @@ struct SessionDashboard<Conversation: View>: View {
 
     private var sessionList: some View {
         SessionDashboardList(
-            sidebar: sidebar, selection: selection, isCurrent: isCurrent, onSelect: select,
-            client: model.controlRPCClient, model: model, tileBots: tileBots, attentionVisit: attentionVisit
+            source: .primary(sidebar), selection: selection, isCurrent: isCurrent, onSelect: select,
+            client: model.controlRPCClient, model: model, tileBots: SessionDashboardBot.labels(bots),
+            attentionVisit: attentionVisit
         ).equatable().id(attentionVisit)
-    }
-
-    /// Bots only label tiles when more than one could own them.
-    private var tileBots: [String: SessionDashboardBot] {
-        let visible = bots.bots.filter { !$0.isHidden }
-        guard visible.count > 1 else { return [:] }
-        return Dictionary(
-            visible.map { ($0.id, SessionDashboardBot(summary: $0, image: bots.avatarImages[$0.id])) },
-            uniquingKeysWith: { first, _ in first })
     }
 
     private var conversationPane: some View {
@@ -201,5 +195,16 @@ struct SessionDashboard<Conversation: View>: View {
     private func refresh() {
         model.loadSessions(reconcileHistory: true)
         control.refreshProjectNavigation()
+    }
+}
+
+extension SessionDashboardBot {
+    /// Bots only label tiles when more than one could own them.
+    @MainActor static func labels(_ bots: BotModeModel) -> [String: SessionDashboardBot] {
+        let visible = bots.bots.filter { !$0.isHidden }
+        guard visible.count > 1 else { return [:] }
+        return Dictionary(
+            visible.map { ($0.id, SessionDashboardBot(summary: $0, image: bots.avatarImages[$0.id])) },
+            uniquingKeysWith: { first, _ in first })
     }
 }

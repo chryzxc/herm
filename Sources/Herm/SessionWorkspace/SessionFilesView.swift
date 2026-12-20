@@ -131,13 +131,7 @@ struct SessionFilesView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if isLoading, fileIndex.entries.isEmpty {
-                        HStack(spacing: 7) {
-                            DockLoadingIndicator().controlSize(.small)
-                            Text("Loading files…")
-                        }
-                        .dockFont(.body)
-                        .foregroundStyle(Color.dockMetadataText)
-                        .dockPadding(12)
+                        DockLoadingState(title: "Loading files…")
                     } else if fileIndex.entries.isEmpty {
                         empty(
                             .folder, "No files to show",
@@ -145,13 +139,9 @@ struct SessionFilesView: View {
                                 ? "The selected project folder has no readable files."
                                 : "Generated folders are hidden. Use Explorer options to show them.")
                     } else if let search = largeTreeSearch, searchResult?.0 != search {
-                        DockLoadingIndicator().accessibilityLabel("Searching files")
-                            .dockPadding(12)
+                        DockLoadingState(title: "Searching files…")
                     } else if visibleTreeResult.entries.isEmpty {
-                        Text("No files match “\(filterText)”")
-                            .dockFont(.body)
-                            .foregroundStyle(Color.dockMetadataText)
-                            .dockPadding(12)
+                        empty(.magnifyingGlass, "No matching files", "Try another file name or clear the search.")
                     } else {
                         ForEach(visibleTreeResult.entries) { entry in
                             row(entry)
@@ -289,12 +279,12 @@ struct SessionFilesView: View {
 
     private var explorerHeader: some View {
         HStack(spacing: 4) {
-            Text(projectName.uppercased())
-                .dockFont(.metadata, weight: .bold)
-                .tracking(0.6)
+            Text(projectName)
+                .dockFont(.body, weight: .semibold)
                 .foregroundStyle(Color.dockPrimaryText)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .help(projectPath ?? projectName)
             Spacer(minLength: 4)
             ExplorerToolbarButton(icon: .arrowsInLineVertical, help: "Collapse all folders") {
                 expandedDirectories.removeAll()
@@ -693,13 +683,9 @@ struct SessionFilesView: View {
     }
 
     private func empty(_ icon: Ph, _ title: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            DockIconLabel(title, icon: icon).dockFont(.body, weight: .semibold)
-            Text(detail).dockFont(.body).foregroundStyle(Color.dockMetadataText)
-        }
-        .foregroundStyle(Color.dockPrimaryText)
-        .dockPadding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        DockEmptyState(title: title, detail: detail, icon: icon)
+            .dockPadding(.vertical, DockSpacing.group)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

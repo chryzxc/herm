@@ -59,6 +59,8 @@ struct BotNotchFaceMotion: NSViewRepresentable {
     let mood: BotMood
     let cue: Int
     let turnSlot: Int?
+    var profileID: String?
+    @ObservedObject private var appearanceStore = BotAppearanceStore.shared
 
     func makeNSView(context: Context) -> Host { Host(size: size) }
 
@@ -72,8 +74,11 @@ struct BotNotchFaceMotion: NSViewRepresentable {
         let enabled =
             environment.dockHostVisible && !environment.dockHostResizing
             && !environment.accessibilityReduceMotion
-        let slot = DockMotion.isEnabled(reduceMotion: environment.accessibilityReduceMotion) ? turnSlot : nil
-        view.apply(enabled ? motion : .resting, cue: cue, turnSlot: slot)
+        let appearance = profileID.flatMap { appearanceStore[$0] } ?? appearanceStore.standard
+        let turns = appearance.spins && DockMotion.isEnabled(reduceMotion: environment.accessibilityReduceMotion)
+        view.apply(
+            enabled && appearanceStore.activityGestures ? motion : .resting, cue: cue, turnSlot: turns ? turnSlot : nil,
+            intensity: appearance.motion, accent: profileID.flatMap { BotGesture.beat(for: mood, id: $0) })
         view.face.rootView = AnyView(
             face.environment(\.botTurn, view.turn)
                 .environment(\.dockBotIndicatorFrame, nil)
@@ -90,8 +95,10 @@ struct BotNotchFaceMotion: NSViewRepresentable {
         private var cue = 0
         private(set) var turn: BotTurn?
         private var turnBeat: Int?
-        private var activitySignature: [String]?
-        private var activityVariation = 0
+        private var intensity = BotAppearance.Motion.normal
+        private var accent: BotGesture?
+        private var activity: BotChatActivity?
+        private var alternate = false
         private static let animationKey = "bot.statusMotion"
         private static let reactionKey = "bot.activityReaction"
 
@@ -113,13 +120,22 @@ struct BotNotchFaceMotion: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-        func apply(_ motion: BotStatusMotion, cue: Int, turnSlot: Int? = nil) {
+        func apply(
+            _ motion: BotStatusMotion, cue: Int, turnSlot: Int? = nil, intensity: BotAppearance.Motion = .normal,
+            accent: BotGesture? = nil
+        ) {
             let beat = motion == .working ? turnSlot.map(BotTurn.beat(forSlot:)) : nil
             let newResult = motion == .finished && cue > self.cue
             self.cue = cue
-            guard motion != self.motion || newResult || beat != turnBeat, let layer = face.layer else {
+            guard
+                motion != self.motion || newResult || beat != turnBeat || intensity != self.intensity
+                    || accent != self.accent,
+                let layer = face.layer
+            else {
                 return
             }
+            self.intensity = intensity
+            self.accent = accent
             turnBeat = beat
             turn = beat.map {
                 BotTurn(start: Date.now.addingTimeInterval(Double($0) * BotWorkingPose.stridePeriod), repeats: true)
@@ -127,31 +143,41 @@ struct BotNotchFaceMotion: NSViewRepresentable {
             self.motion = motion
             layer.removeAnimation(forKey: Self.animationKey)
             layer.removeAnimation(forKey: Self.reactionKey)
-            if let animation = Self.loop(motion, size: size, cue: cue, layer: layer, turnBeat: beat) {
+            if let animation = Self.loop(
+                motion, size: size, cue: cue, layer: layer, turnBeat: beat, intensity: intensity, accent: accent)
+            {
                 layer.add(animation, forKey: Self.animationKey)
             }
         }
 
-        func applyWorking(enabled: Bool, signature: [String]) {
-            let changed = activitySignature.map { $0 != signature } ?? false
-            activitySignature = signature
+        func applyWorking(
+            enabled: Bool, activity: BotChatActivity, id: String, intensity: BotAppearance.Motion = .normal
+        ) {
+            let change = self.activity.flatMap { activity.change(since: $0) }
+            if self.activity == nil { alternate = BotAvatarPresentation.seed(for: id).isMultiple(of: 2) }
+            self.activity = activity
             let wasMoving = motion == .working
-            apply(enabled ? .working : .resting, cue: 0)
-            guard enabled, wasMoving, changed, let layer = face.layer,
-                let stride = Self.loop(.working, size: size, cue: 0, layer: layer)
+            let accent = activity.workingBeat(id: id)
+            let start = change == nil ? nil : face.layer?.presentation()?.transform
+            apply(
+                enabled ? BotStatusMotion(mood: activity.mood) : .resting, cue: 0, intensity: intensity, accent: accent)
+            guard enabled, wasMoving, let change, let layer = face.layer,
+                let stride = Self.loop(.working, size: size, cue: 0, layer: layer, intensity: intensity, accent: accent)
             else { return }
 
-            activityVariation = (activityVariation + 1) % BotWorkingPose.reactionCount
+            let gesture = change.gesture(alternate: alternate)
+            alternate.toggle()
             let reaction = CAKeyframeAnimation(keyPath: "transform")
             let duration = BotWorkingPose.reactionDuration
             let steps = Int((duration * 30).rounded())
-            let start = layer.presentation()?.transform ?? layer.transform
             reaction.values =
-                [NSValue(caTransform3D: start)]
+                [NSValue(caTransform3D: start ?? layer.transform)]
                 + (1...steps).map { step in
                     let time = duration * Double(step) / Double(steps)
-                    let pose = BotWorkingPose.reaction(at: time, variation: activityVariation)
-                    return Self.transform(pose, size: size, layer: layer)
+                    let pose = BotWorkingPose.reaction(at: time, variation: gesture.rawValue)
+                    let frame = Self.transform(pose.adjusted(intensity), size: size, layer: layer)
+                    guard let start, time < 0.16 else { return frame }
+                    return NSValue(caTransform3D: Self.blend(start, into: frame.caTransform3DValue, phase: time / 0.16))
                 }
             reaction.duration = duration
             stride.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + duration
@@ -159,8 +185,20 @@ struct BotNotchFaceMotion: NSViewRepresentable {
             layer.add(reaction, forKey: Self.reactionKey)
         }
 
+        /// The face only uses planar transforms. Ease out the interrupted pose over the crouch.
+        static func blend(_ start: CATransform3D, into end: CATransform3D, phase: Double) -> CATransform3D {
+            let weight = phase * phase * (3 - 2 * phase)
+            func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * weight }
+            return CATransform3DMakeAffineTransform(
+                CGAffineTransform(
+                    a: mix(start.m11, end.m11), b: mix(start.m12, end.m12),
+                    c: mix(start.m21, end.m21), d: mix(start.m22, end.m22),
+                    tx: mix(start.m41, end.m41), ty: mix(start.m42, end.m42)))
+        }
+
         static func loop(
-            _ motion: BotStatusMotion, size: CGFloat, cue: Int, layer: CALayer, turnBeat: Int? = nil
+            _ motion: BotStatusMotion, size: CGFloat, cue: Int, layer: CALayer, turnBeat: Int? = nil,
+            intensity: BotAppearance.Motion = .normal, accent: BotGesture? = nil
         ) -> CAKeyframeAnimation? {
             let (period, movingDuration): (TimeInterval, TimeInterval)
             switch motion {
@@ -172,21 +210,25 @@ struct BotNotchFaceMotion: NSViewRepresentable {
             case .resting: return nil
             }
             let steps = Int((movingDuration * 30).rounded())
-            let beats = turnBeat != nil && motion == .working ? BotTurn.beats : 1
+            let beats = motion != .working ? 1 : turnBeat != nil ? BotTurn.beats : accent == nil ? 1 : 2
             let animation = CAKeyframeAnimation(keyPath: "transform")
             animation.duration = Double(beats) * period
             var times: [NSNumber] = []
             var frames: [NSValue] = []
+            let peekBeat = turnBeat == 1 ? 3 : 1
             for beat in 0..<beats where beat != turnBeat {
                 // The shared face renderer owns the turn. Keep the host planted for that beat.
                 for step in 0...steps {
                     let time = movingDuration * Double(step) / Double(steps)
-                    let pose =
-                        beat == 2
-                        ? BotWorkingPose.reaction(at: time, variation: 3)
-                        : motion.pose(at: time, variation: cue, live: true)
+                    let pose: BotWorkingPose
+                    switch beat {
+                    case peekBeat: pose = .reaction(at: time, variation: (accent ?? .peek).rawValue)
+                    case 2: pose = .reaction(at: time, variation: BotGesture.doubleNod.rawValue)
+                    case 4: pose = .reaction(at: time, variation: BotGesture.skip.rawValue)
+                    default: pose = motion.pose(at: time, variation: cue, live: true)
+                    }
                     times.append(NSNumber(value: (Double(beat) * period + time) / animation.duration))
-                    frames.append(transform(step == steps ? .rest : pose, size: size, layer: layer))
+                    frames.append(transform(step == steps ? .rest : pose.adjusted(intensity), size: size, layer: layer))
                 }
             }
             animation.values = frames + [transform(.rest, size: size, layer: layer)]
@@ -217,8 +259,9 @@ struct BotNotchFaceMotion: NSViewRepresentable {
 struct BotWorkingAvatarLayer: NSViewRepresentable {
     let avatar: BotAvatarView
     let size: CGFloat
-    let signature: [String]
+    let activity: BotChatActivity
     let engaged: Bool
+    @ObservedObject private var appearanceStore = BotAppearanceStore.shared
 
     func makeNSView(context: Context) -> BotNotchFaceMotion.Host { .init(size: size) }
 
@@ -233,13 +276,23 @@ struct BotWorkingAvatarLayer: NSViewRepresentable {
                 .environment(\.dockBotIndicatorFrame, nil)
                 .environment(\.dockBotIndicatorLive, false)
                 .environment(\.self, environment))
-        view.applyWorking(enabled: engaged, signature: signature)
+        let appearance = appearanceStore[avatar.bot.id] ?? appearanceStore.standard
+        view.applyWorking(enabled: engaged, activity: activity, id: avatar.bot.id, intensity: appearance.motion)
     }
 
     static func dismantleNSView(_ view: BotNotchFaceMotion.Host, coordinator: ()) { view.apply(.resting, cue: 0) }
 }
 
 extension BotWorkingPose {
+    /// Keep even expressive reactions inside the reserved slot and never amplify squash.
+    func adjusted(_ intensity: BotAppearance.Motion) -> Self {
+        var pose = self
+        pose.reach *= intensity.amplitude
+        pose.rotation *= intensity.amplitude
+        pose.lift = min(1, lift * intensity.amplitude)
+        return pose
+    }
+
     /// The single mapping from a pose to the avatar's transform.
     func applied<Content: View>(to content: Content, size: CGFloat) -> some View {
         content
@@ -259,8 +312,12 @@ extension View {
             .overlay { self }
     }
 
-    func botStatusMotion(_ motion: BotStatusMotion, size: CGFloat, live: Bool = false) -> some View {
-        modifier(BotStatusMotionModifier(motion: motion, size: size, live: live))
+    func botStatusMotion(
+        _ motion: BotStatusMotion, size: CGFloat, live: Bool = false, profileID: String? = nil, mood: BotMood = .tool
+    )
+        -> some View
+    {
+        modifier(BotStatusMotionModifier(motion: motion, size: size, live: live, profileID: profileID, mood: mood))
     }
 }
 
@@ -268,25 +325,32 @@ private struct BotStatusMotionModifier: ViewModifier {
     let motion: BotStatusMotion
     let size: CGFloat
     let live: Bool
+    let profileID: String?
+    let mood: BotMood
+    @ObservedObject private var appearanceStore = BotAppearanceStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
     @Environment(\.dockHostResizing) private var hostResizing
     @State private var hopAt: Date?
 
     private var moves: Bool {
-        hostVisible && !hostResizing && !reduceMotion
+        hostVisible && !hostResizing && !reduceMotion && appearanceStore.activityGestures
     }
 
     func body(content: Content) -> some View {
+        let intensity = (profileID.flatMap { appearanceStore[$0] } ?? appearanceStore.standard).motion
         Group {
             if motion.loops(live: live) {
-                BotStatusArtwork(content: content, size: size, motion: moves ? motion : .resting)
-                    .botFaceFrame(size)
-                    .id(size)
+                BotStatusArtwork(
+                    content: content, size: size, motion: moves ? motion : .resting, intensity: intensity,
+                    accent: profileID.flatMap { BotGesture.beat(for: mood, id: $0) }
+                )
+                .botFaceFrame(size)
+                .id(size)
             } else if let hopAt, moves {
                 TimelineView(.dockMotion(rate: 30)) { context in
                     BotWorkingPose.reaction(at: context.date.timeIntervalSince(hopAt), variation: 0)
-                        .applied(to: content, size: size)
+                        .adjusted(intensity).applied(to: content, size: size)
                 }
             } else {
                 content
@@ -316,6 +380,8 @@ private struct BotStatusArtwork<Artwork: View>: NSViewRepresentable {
     let content: Artwork
     let size: CGFloat
     let motion: BotStatusMotion
+    let intensity: BotAppearance.Motion
+    let accent: BotGesture?
 
     func makeNSView(context: Context) -> BotNotchFaceMotion.Host { .init(size: size) }
 
@@ -325,7 +391,7 @@ private struct BotStatusArtwork<Artwork: View>: NSViewRepresentable {
 
     func updateNSView(_ view: BotNotchFaceMotion.Host, context: Context) {
         view.face.rootView = AnyView(content.environment(\.self, context.environment))
-        view.apply(motion, cue: 0)
+        view.apply(motion, cue: 0, intensity: intensity, accent: accent)
     }
 
     static func dismantleNSView(_ view: BotNotchFaceMotion.Host, coordinator: ()) { view.apply(.resting, cue: 0) }

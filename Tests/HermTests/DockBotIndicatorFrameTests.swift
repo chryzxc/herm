@@ -6,6 +6,21 @@ import Testing
 @testable import Herm
 
 struct DockBotIndicatorFrameTests {
+    @Test func liveDispatchTicksOnlyWhenTheFaceChanges() {
+        let appearances: [BotAppearance?] = [.herm, .puff, .scout, nil]
+        for mood in BotMood.allCases {
+            for appearance in appearances {
+                let idle = mood == .idle && appearance?.idle == true
+                let frame = DockBotIndicatorFrame(date: Date(timeIntervalSinceReferenceDate: 123), moves: true)
+                let pose = frame.face(id: "worker", busy: mood.moves, idle: idle)
+                #expect(
+                    BotAvatarPresentation.needsFaceClock(mood, animated: true, appearance: appearance)
+                        == (pose.t != BotFacePose.rest.t))
+                #expect(!BotAvatarPresentation.needsFaceClock(mood, animated: false, appearance: appearance))
+            }
+        }
+    }
+
     @Test func sameDateIsDeterministicAndMembersAreSeeded() {
         let frame = DockBotIndicatorFrame(date: Date(timeIntervalSinceReferenceDate: 123.25), moves: true)
         let first = frame.face(id: "alpha", busy: true)
@@ -220,14 +235,16 @@ struct DockBotIndicatorFrameTests {
     @MainActor @Test func nativeWorkingPoseLoopsAndReactsOnlyToNewActivity() throws {
         let host = BotNotchFaceMotion.Host(size: 40)
         let layer = try #require(host.face.layer)
-        host.applyWorking(enabled: true, signature: ["one"])
+        let one = BotChatActivity(steps: [.init(id: "one", icon: .terminal)])
+        let two = BotChatActivity(steps: [.init(id: "two", icon: .magnifyingGlass)])
+        host.applyWorking(enabled: true, activity: one, id: "lead")
         #expect(layer.animation(forKey: "bot.statusMotion")?.repeatCount == .infinity)
-        host.applyWorking(enabled: true, signature: ["one"])
+        host.applyWorking(enabled: true, activity: one, id: "lead")
         #expect(layer.animation(forKey: "bot.activityReaction") == nil)
-        host.applyWorking(enabled: true, signature: ["two"])
+        host.applyWorking(enabled: true, activity: two, id: "lead")
         #expect(layer.animation(forKey: "bot.activityReaction")?.repeatCount == 0)
         #expect(layer.animation(forKey: "bot.statusMotion")?.repeatCount == .infinity)
-        host.applyWorking(enabled: false, signature: ["two"])
+        host.applyWorking(enabled: false, activity: two, id: "lead")
         #expect(layer.animation(forKey: "bot.statusMotion") == nil)
         #expect(layer.animation(forKey: "bot.activityReaction") == nil)
     }
@@ -242,7 +259,7 @@ struct DockBotIndicatorFrameTests {
         }
         let lead = bot("lead")
         func huddle(_ partners: [BotSummary]) -> some View {
-            BotHuddle(lead: lead, partners: partners, leadSignature: ["running"])
+            BotHuddle(lead: lead, partners: partners, leadActivity: BotChatActivity(mood: .thinking))
                 .environment(\.dockBotIndicatorLive, true)
         }
         func leadView(in view: NSView) -> BotNotchFaceMotion.Host? {

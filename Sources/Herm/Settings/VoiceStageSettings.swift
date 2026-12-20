@@ -100,13 +100,11 @@ struct VoiceWakeWordSettings: View {
                 detail: wakeActivation.error
                     ?? "Say it from any app to open voice in the notch. The first time you turn this on, macOS may ask for Speech Recognition and Microphone access. Listening stays on this Mac."
             ) {
-                Toggle(
-                    "Wake word",
+                SettingsPreferenceSwitch(
                     isOn: Binding(
                         get: { listensForWakeWord },
                         set: { enabled in Task { await wakeActivation.setEnabled(enabled) } })
                 )
-                .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)
                 .disabled(wakeActivation.isRequesting)
             }
             Divider().overlay(Color.dockBorderLight)
@@ -126,8 +124,7 @@ struct VoiceWakeWordSettings: View {
                     ? "With no call open, your local voice says when Herm needs your approval, has a question, couldn’t finish, or finished, and reads reminders you set. Only notices a banner would show are spoken, never message text. Follows Herm’s Quiet mode, not macOS Focus, and stays silent while the screen is locked."
                     : "Needs the wake word, so Herm only speaks up while it’s already listening for you."
             ) {
-                Toggle("Announce aloud", isOn: $announcesAloud)
-                    .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)
+                SettingsPreferenceSwitch(isOn: $announcesAloud)
                     .disabled(!listensForWakeWord && !announcesAloud)
             }
         }
@@ -162,8 +159,7 @@ struct VoiceStageSettings: View {
                     }
                 }
                 .buttonStyle(.dockSecondary)
-                Toggle("Acknowledge right away", isOn: $acknowledges)
-                    .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)
+                SettingsPreferenceSwitch(isOn: $acknowledges)
             }
             Divider().overlay(Color.dockBorderLight)
             SettingsPreferenceRow(
@@ -171,8 +167,7 @@ struct VoiceStageSettings: View {
                 detail:
                     "Requests like “summarize this page” share the front app’s window title and selected or visible text. A “Seeing …” chip shows what was shared. Text access needs Accessibility permission and skips secure fields and known password managers. To share an image, explicitly ask for a screenshot. That needs Screen Recording permission."
             ) {
-                Toggle("Let voice see the front app", isOn: $seesFrontApp)
-                    .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)
+                SettingsPreferenceSwitch(isOn: $seesFrontApp)
             }
             Divider().overlay(Color.dockBorderLight)
             VoiceOutputSettings()
@@ -181,8 +176,7 @@ struct VoiceStageSettings: View {
                 title: "Activity cards",
                 detail: "Show short-lived cards around the voice orb for tool steps, results, and errors."
             ) {
-                Toggle("Activity cards", isOn: $showsActivityPills)
-                    .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)
+                SettingsPreferenceSwitch(isOn: $showsActivityPills)
             }
             Divider().overlay(Color.dockBorderLight)
             SettingsPreferenceRow(
@@ -191,8 +185,7 @@ struct VoiceStageSettings: View {
                     ? "While voice runs, each tool step's name, inputs and result go to Apple's on-device model, which describes it in plain words on the agent screen. Nothing is sent to Apple or Hermes. Generated text may be inaccurate."
                     : "Unavailable. Needs macOS 26 or later on a Mac with Apple Intelligence turned on in System Settings."
             ) {
-                Toggle("Describe steps with Apple Intelligence", isOn: $narratesStepsOnDevice)
-                    .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)
+                SettingsPreferenceSwitch(isOn: $narratesStepsOnDevice)
             }
             Divider().overlay(Color.dockBorderLight)
             SettingsPreferenceRow(
@@ -201,8 +194,7 @@ struct VoiceStageSettings: View {
                     ? "Short requests to close the preview or show a tab, such as “get rid of that”, are recognized on this Mac instead of being sent to the agent. Anything else goes to the agent as you said it."
                     : "Unavailable. Needs macOS 26 or later on a Mac with Apple Intelligence turned on in System Settings."
             ) {
-                Toggle("Understand commands with Apple Intelligence", isOn: $understandsCommandsOnDevice)
-                    .labelsHidden().toggleStyle(.dockSwitch).controlSize(.small).tint(Color.dockAccent)
+                SettingsPreferenceSwitch(isOn: $understandsCommandsOnDevice)
             }
             Divider().overlay(Color.dockBorderLight)
             AssistantShortcutSettings()

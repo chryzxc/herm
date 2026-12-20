@@ -391,9 +391,9 @@ struct SessionPaneTabStrip: View {
                         // A Bot's main chat shows the Bot's avatar and name instead of the chat glyph.
                         let gateway = tab.gatewayID.flatMap(gateways.workspace)
                         let roster = tab.gatewayID == nil ? router?.primaryBots : gateway?.bots
-                        let mainChatBot = roster?.bots.first {
-                            $0.chat?.sessionID == tab.sessionID && $0.chat != nil
-                        }
+                        let mainChatBot = BotChatReference.owner(
+                            in: roster?.bots ?? [], sessionID: tab.groupRoomID == nil ? tab.sessionID : nil,
+                            profileID: tab.profileID)
                         // Any other session shows the avatar of the Bot it came from.
                         let bot =
                             mainChatBot
@@ -404,16 +404,15 @@ struct SessionPaneTabStrip: View {
                                         bots: $0.bots.filter { !$0.isHidden })
                                 } : nil)
                         // A group chat shows its members' avatars instead of the group glyph.
-                        let members: [BotSummary] =
+                        let members =
                             tab.groupRoomID.flatMap { roomID in
-                                roster?.groupChats.rooms.first { $0.id == roomID }?.members.compactMap {
-                                    roster?.botsByID[$0.profile]
-                                }
+                                roster?.groupChats.rooms.first { $0.id == roomID }?.members
                             } ?? []
                         SessionPaneTab(
                             tab: tab, bot: bot, isMainChat: mainChatBot != nil,
                             avatar: bot.flatMap { roster?.avatarImages[$0.id] },
-                            members: members, avatarImages: roster?.avatarImages ?? [:],
+                            members: members, botsByID: roster?.botsByID ?? [:],
+                            avatarImages: roster?.avatarImages ?? [:],
                             status: statuses[tab.id],
                             gatewayName: gateway?.settings.name
                         )
@@ -482,7 +481,8 @@ private struct SessionPaneTab: View {
     let bot: BotSummary?
     var isMainChat = false
     let avatar: Data?
-    var members: [BotSummary] = []
+    var members: [GroupRoom.Member] = []
+    var botsByID: [String: BotSummary] = [:]
     var avatarImages: [String: Data] = [:]
     let status: SessionPaneTabStatusModel.Entry?
     let gatewayName: String?
@@ -500,11 +500,9 @@ private struct SessionPaneTab: View {
                             BotAvatarView(bot: bot, imageData: avatar, size: 16, animated: false)
                         } else if !members.isEmpty {
                             HStack(spacing: -5) {
-                                ForEach(members.prefix(3)) { member in
-                                    BotAvatarView(
-                                        bot: member, imageData: avatarImages[member.id], size: 16, animated: false
-                                    )
-                                    .overlay(Circle().stroke(Color.dockCanvas, lineWidth: 1))
+                                ForEach(members.prefix(3), id: \.memberID) { member in
+                                    GroupMemberFace(tabMember: member, bots: botsByID, images: avatarImages)
+                                        .overlay(Circle().stroke(Color.dockCanvas, lineWidth: 1))
                                 }
                             }
                         } else {
@@ -842,16 +840,17 @@ struct SessionPaneChat: View {
 
     var body: some View {
         let _ = presentationRevision
+        let face = bots.orbHermFaceID(profileID: model.activeBotProfileID ?? model.sessionProfileID)
         let showsWelcome =
             accessories.centersWelcome && model.displayedTranscriptMessages.isEmpty
             && model.currentConversationApproval?.resolved != false
             && !model.isRestoringSession && (model.sessionTranscriptPreview != nil || model.status != .working)
         return ConversationComposerLayout(
-            showsWelcome: showsWelcome, hermFaceID: nil, trailingContentInset: trailingContentInset
+            showsWelcome: showsWelcome, hermFaceID: face, trailingContentInset: trailingContentInset
         ) {
             ConversationTranscriptView(
                 model: model, controlCenter: control, botMode: bots, messageActionState: actions,
-                voiceOutput: voice, conversationMetrics: metrics, conversationHermFaceID: nil,
+                voiceOutput: voice, conversationMetrics: metrics, conversationHermFaceID: face,
                 isShowingMessageSearch: accessories.messageSearch ?? $searching,
                 pinnedMessageJumpID: accessories.pinnedJump ?? $jumpID, selectedChatImage: $image,
                 trailingContentInset: trailingContentInset,

@@ -126,6 +126,53 @@ struct BotServiceTests {
         #expect(model.inventory.availability == .ready)
     }
 
+    @Test func voiceRosterDeadlineIncludesThePollItStarts() async {
+        let client = BotFixtureClient(result: ["profiles": [["name": "research"]]])
+        let (release, signalRelease) = AsyncStream<Void>.makeStream()
+        client.onProfileRequest = {
+            for await _ in release { break }
+        }
+        let model = BotModeModel()
+        model.bind(to: client, capabilityAvailable: false)
+        // Let a broken implementation finish and fail the expectation instead of hanging the suite.
+        let watchdog = Task {
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            signalRelease.finish()
+        }
+        defer { watchdog.cancel() }
+        #expect(await model.readyRoster(timeout: .milliseconds(10)).isEmpty)
+        #expect(client.methods.contains("profiles.list"))
+        #expect(!model.isRefreshing)
+        signalRelease.finish()
+        #expect(await model.readyRoster().map(\.id) == ["research"])
+        #expect(client.methods.filter { $0 == "profiles.list" }.count == 1)
+    }
+
+    @Test func voiceRosterWaitersTimeOutOrCancelIndependentlyOfThePoll() async {
+        let client = BotFixtureClient(result: ["profiles": [["name": "research"]]])
+        let (started, signalStarted) = AsyncStream<Void>.makeStream()
+        let (release, signalRelease) = AsyncStream<Void>.makeStream()
+        client.onProfileRequest = {
+            signalStarted.yield(())
+            for await _ in release { break }
+        }
+        let model = BotModeModel()
+        model.bind(to: client, capabilityAvailable: true)
+        let poll = Task { await model.refreshNow() }
+        var iterator = started.makeAsyncIterator()
+        await iterator.next()
+        let waiting = Task { await model.readyRoster() }
+        let cancelled = Task { await model.readyRoster() }
+        #expect(await model.readyRoster(timeout: .milliseconds(10)).isEmpty)
+        cancelled.cancel()
+        #expect(await cancelled.value.isEmpty)
+        signalRelease.finish()
+        signalStarted.finish()
+        await poll.value
+        #expect(await waiting.value.map(\.id) == ["research"])
+        #expect(client.methods.filter { $0 == "profiles.list" }.count == 1)
+    }
+
     @Test func sharedRefreshSkipsRecentAttemptAndRetriesFailure() async {
         let client = BotFixtureClient(result: ["profiles": [["name": "research"]]])
         let model = BotModeModel()

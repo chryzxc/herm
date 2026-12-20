@@ -5,6 +5,8 @@ import simd
 /// Original furniture with navigation captured from the rendered geometry.
 @MainActor
 final class OfficeDesignSceneBuilder {
+    private let projectCenter: SIMD3<Float> = [13.1, 0, 2.8]
+
     // Materials follow the Dock theme: see OfficeScenePalette.
     private let palette: OfficeScenePalette
     private let plaster: NSColor, trim: NSColor, floor: NSColor, wood: NSColor, oak: NSColor, cork: NSColor
@@ -93,6 +95,8 @@ final class OfficeDesignSceneBuilder {
         }
         for x: Float in [-23, -17, 11, 17] { cabinet(root, at: [x, 0, x < 0 ? -11.2 : -10.0]) }
         printer(root, at: [-9.5, 0, -10.6])
+        mailStation(root, at: [-20, 0, -11.35])
+        snackStation(root, at: [-13, 0, -11.35])
 
         // West-side focus suites open into a continuous, unobstructed corridor.
         for z: Float in [-3, 2.5, 8] { wall(root, from: [-28, z], to: [-22, z]) }
@@ -319,6 +323,19 @@ final class OfficeDesignSceneBuilder {
             navigation.leisureSpots.append(
                 .init(station: .init(position: [x, 0, 11.4], approach: [x, 0, 12.5], yaw: yaw), action: .reading))
         }
+        spot([-20.6, 0, -10.45], [-20.6, 0, -10.15], .pi, .mail)
+        spot([-12.7, 0, -10.4], [-12.7, 0, -10.1], .pi, .snack)
+        spot(projectCenter - [0, 0, 0.98], projectCenter - [0, 0, 1.35], 0, .socializing)
+        spot(projectCenter + [0, 0, 0.98], projectCenter + [0, 0, 1.32], .pi, .socializing)
+        // The chairs and tabletop form one navigation obstacle. Approach from the aisle.
+        for (x, z) in [(Float(-15.4), Float(2)), (-12.2, 5)] {
+            for side: Float in [-1, 1] {
+                let chair = OfficeDesignNavigation.Station(
+                    position: [x + side * 0.72, 0, z],
+                    approach: [x + side * 0.72, 0, z + 1.12], yaw: -side * .pi / 2)
+                navigation.leisureSpots.append(.init(station: chair, action: .socializing))
+            }
+        }
     }
 
     /// Move intact furnished wings inward, rather than scaling chairs, doors or agents.
@@ -391,8 +408,10 @@ final class OfficeDesignSceneBuilder {
             box(display, "monitor-neck", [0.055, 0.22, 0.06], [0, 0.13, 0], steel)
             box(display, "monitor-bezel", [0.94, 0.52, 0.055], [0, 0.43, 0], trim)
             box(display, "monitor-display", [0.89, 0.47, 0.012], [0, 0.43, 0.034], palette.idleScreen)
-            display.findEntity(named: "monitor-display")?.name =
-                index == 0 ? "work-screen-22" : "main-office-extended-screen"
+            if let panel = display.findEntity(named: "monitor-display") {
+                panel.name = index == 0 ? "work-screen-22" : "main-office-extended-screen"
+                monitorLight(panel, height: 0.30)
+            }
         }
         detailedKeyboard(desk, at: [0, 0.98, 0.32])
         oval(desk, "main-office-mouse", [0.085, 0.045, 0.14], [0.52, 1, 0.32], trim)
@@ -950,7 +969,73 @@ final class OfficeDesignSceneBuilder {
 
     /// Room 9: the planning room. A kanban wall with two stand-up rows, a
     /// sticky-note wall, a roadmap strip and a round huddle table.
+    private func mailStation(_ root: Entity, at position: SIMD3<Float>) {
+        let unit = group(root, "mail-station", position)
+        box(unit, "parcel-cabinet", [3.1, 0.76, 0.72], [0, 0.38, 0], wood, radius: 0.04)
+        box(unit, "sorting-counter", [3.2, 0.07, 0.8], [0, 0.795, 0], paper, radius: 0.02)
+        box(unit, "mail-cubby-back", [1.72, 0.84, 0.06], [-0.63, 1.25, -0.28], trim)
+        for column in 0...4 {
+            let x = -1.47 + Float(column) * 0.42
+            box(unit, "mail-divider", [0.04, 0.84, 0.45], [x, 1.25, -0.06], oak)
+            guard column < 4 else { continue }
+            for row in 0..<3 where (row + column) % 3 != 0 {
+                let y = 0.91 + Float(row) * 0.28
+                box(unit, "envelopes", [0.32, 0.08, 0.39], [x + 0.21, y, 0.03], paper)
+                box(unit, "mail-tab", [0.11, 0.055, 0.01], [x + 0.21, y, 0.23], stickyColors[row])
+            }
+        }
+        for i in 1...3 {
+            box(unit, "sorting-shelf", [1.72, 0.04, 0.46], [-0.63, 0.83 + Float(i) * 0.28, -0.06], oak)
+        }
+        for i in 0..<2 {
+            let parcel = group(unit, "parcel", [0.87, 0.83 + Float(i) * 0.34, 0.03], yaw: i == 0 ? 0 : -0.23)
+            box(parcel, "cardboard", [0.76, 0.34, 0.5], [0, 0.17, 0], cork, radius: 0.02)
+            box(parcel, "packing-tape", [0.11, 0.345, 0.51], [0, 0.17, 0], oak)
+            box(parcel, "shipping-label", [0.21, 0.14, 0.01], [0.2, 0.18, 0.255], paper)
+        }
+    }
+
+    private func snackStation(_ root: Entity, at position: SIMD3<Float>) {
+        let kiosk = group(root, "snack-station", position)
+        box(kiosk, "vending-case", [1.45, 2.1, 0.76], [0, 1.05, 0], palette.coral, radius: 0.07)
+        box(kiosk, "vending-window", [1.02, 1.33, 0.04], [-0.12, 1.22, 0.39], signInk)
+        glowBox(kiosk, "case-light", [1.02, 0.055, 0.07], [-0.12, 1.91, 0.405], glow)
+        for row in 0..<3 {
+            let y = 0.65 + Float(row) * 0.4
+            for i in 0..<4 {
+                let x = -0.48 + Float(i) * 0.24
+                box(
+                    kiosk, "snack", [0.17, 0.26, 0.09], [x, y + 0.15, 0.43],
+                    [orange, green, blue, paper][(i + row) % 4], radius: 0.035)
+                box(kiosk, "wrapper", [0.14, 0.065, 0.01], [x, y + 0.16, 0.48], paper)
+            }
+            box(kiosk, "snack-shelf", [1, 0.03, 0.12], [-0.12, y, 0.44], steel)
+        }
+        box(kiosk, "pickup-slot", [0.81, 0.22, 0.06], [-0.12, 0.32, 0.39], trim, radius: 0.03)
+        box(kiosk, "card-reader", [0.19, 0.36, 0.12], [0.55, 1.23, 0.4], trim, radius: 0.03)
+        glowBox(kiosk, "reader-display", [0.14, 0.12, 0.01], [0.55, 1.3, 0.465], neon)
+        waterCooler(root, at: position + [1.35, 0, 0])
+    }
+
+    private func projectTable(_ root: Entity) {
+        let island = group(root, "project-table", projectCenter)
+        table(island, size: [3.6, 0.1, 1.08], at: .zero, height: 0.91, color: oak)
+        box(island, "cutting-mat", [1.8, 0.02, 0.92], [0, 0.972, 0], green, radius: 0.01)
+        let plans = group(island, "plans", [0, 0.99, 0], yaw: 0.12)
+        box(plans, "drawing", [1.35, 0.015, 0.7], .zero, paper)
+        for x: Float in [-0.38, 0, 0.38] {
+            box(plans, "model-wing", [0.29, 0.12, 0.42], [x, 0.07, 0], plaster, radius: 0.02)
+            box(plans, "model-roof", [0.31, 0.025, 0.44], [x, 0.14, 0], blue)
+        }
+        laptop(island, at: [-1.28, 0.965, 0])
+        penCup(island, at: [1.4, 0.965, -0.25])
+        for i in 0..<3 {
+            box(island, "swatch", [0.18, 0.03, 0.25], [1.04 + Float(i) * 0.23, 0.98, 0.15], stickyColors[i])
+        }
+    }
+
     private func planningRoom(_ root: Entity) {
+        projectTable(root)
         box(root, "planning-floor", [11.8, 0.025, 9.8], [14, 0.014, 3], finish(0.82, 0.78, 0.96))
         box(root, "planning-rug", [7.4, 0.01, 3.4], [14, 0.03, 2.9], finish(0.90, 0.78, 0.66))
         pottedTree(root, at: [8.9, 0, 7.1], height: 1.9)
@@ -1954,7 +2039,7 @@ final class OfficeDesignSceneBuilder {
             "arcade-cabinet", "games-sofa", "visitor-armchair", "coffee-counter", "music-player", "landscape-planter",
             "landscape-shrub", "landscape-light", "entry-directory", "bike-rack", "parked-bicycle", "campus-bench",
             "courtyard-fountain", "campus-planting-bed", "water-cooler", "waste-bin", "cleaning-cart", "staircase",
-            "charging-cradle", "radio-mast", "phone-booth",
+            "charging-cradle", "radio-mast", "phone-booth", "mail-station", "snack-station", "project-table",
         ]
         let parts: Set<String> = [
             "tabletop", "beanbag", "beanbag-back", "stall-partition", "vanity", "toilet-tank", "toilet-bowl",
@@ -2007,13 +2092,13 @@ final class OfficeDesignSceneBuilder {
             // the spine gets a low credenza instead of an empty cubicle.
             let depth: Float = seatCount > 2 ? 2.5 : 1.25
             let centre: Float = seatCount > 2 ? 0 : -0.625
-            box(pod, "cross-divider-z", [0.07, 1.5, depth], [0, 0.75, centre], plaster)
-            box(pod, "panel-cap", [0.11, 0.05, depth], [0, 1.525, centre], trim, radius: 0.02)
+            box(pod, "cross-divider-z", [0.07, 1.0, depth], [0, 0.5, centre], plaster)
+            box(pod, "panel-cap", [0.11, 0.05, depth], [0, 1.025, centre], trim, radius: 0.02)
             if seatCount <= 2 { credenza(pod, at: [0, 0, 0.3]) }
             for side: Float in seatCount > 2 ? [-1, 1] : [-1] {
                 for x: Float in [-1.94, 1.94] {
-                    box(pod, "cross-divider-z", [0.07, 1.2, 0.9], [x, 0.6, side * 0.55], plaster)
-                    box(pod, "panel-cap", [0.11, 0.05, 0.9], [x, 1.225, side * 0.55], trim, radius: 0.02)
+                    box(pod, "cross-divider-z", [0.07, 0.84, 0.9], [x, 0.42, side * 0.55], plaster)
+                    box(pod, "panel-cap", [0.11, 0.05, 0.9], [x, 0.865, side * 0.55], trim, radius: 0.02)
                     box(pod, "panel-foot", [0.3, 0.04, 0.07], [x, 0.02, side * 0.95], steel)
                 }
             }
@@ -2037,8 +2122,11 @@ final class OfficeDesignSceneBuilder {
             }
             let screen = group(station, "angled-monitor", [0.12, 0.94, -0.16], yaw: x * 0.22)
             monitor(screen)
-            screen.findEntity(named: "monitor-display")?.name =
-                "work-screen-\(navigation.stations[.desk, default: []].count)"
+            screen.scale = [1.08, 0.86, 1]
+            if let display = screen.findEntity(named: "monitor-display") {
+                display.name = "work-screen-\(navigation.stations[.desk, default: []].count)"
+                monitorLight(display, height: 0.28)
+            }
             box(station, "keyboard", [0.49, 0.035, 0.20], [0.12, 0.96, 0.25], trim)
             for row in 0..<3 {
                 for key in 0..<9 {
@@ -2453,6 +2541,14 @@ final class OfficeDesignSceneBuilder {
     private func beanbag(_ root: Entity, at p: SIMD3<Float>, color: NSColor) {
         box(root, "beanbag", [1.3, 0.75, 1.2], p + [0, 0.38, 0], color, radius: 0.3)
         box(root, "beanbag-back", [1.05, 0.6, 0.6], p + [0, 0.75, -0.24], color, radius: 0.25)
+    }
+
+    /// A light across the monitor top is visible from behind the workstation too.
+    private func monitorLight(_ display: Entity, height: Float) {
+        let light = glowBox(
+            display, "monitor-work-light", [0.62, 0.075, 0.12], [0, height, -0.04],
+            OfficeAgentStatus.working.nsColor, radius: 0.035)
+        light.isEnabled = false
     }
 
     private func monitor(_ root: Entity) {

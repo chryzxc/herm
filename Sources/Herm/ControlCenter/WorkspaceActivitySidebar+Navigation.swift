@@ -358,13 +358,35 @@ extension WorkspaceActivitySidebar {
         control.globalKanbanIsCurrent
     }
 
-    var officePreviewContent: some View {
+    private var officePicker: GatewayPagePicker? {
+        guard let gatewayPicker, rosterSources.count > 1 else { return gatewayPicker }
+        return GatewayPagePicker(
+            options: [.all] + rosterSources.map(\.option),
+            selection: Binding(
+                get: { showsAllOffices ? nil : model.gatewaySettings.id },
+                set: { id in
+                    officeChatBot = nil
+                    showsAllOffices = id == nil
+                    if let id { gatewayPicker.selection = id == rosterSources.first?.id ? nil : id }
+                }))
+    }
+
+    @ViewBuilder var officePreviewContent: some View {
+        if showsAllOffices, let officePicker, rosterSources.count > 1 {
+            OfficeGatewayOverview(sources: rosterSources, reports: reportSources, picker: officePicker)
+        } else {
+            singleOffice
+        }
+    }
+
+    private var singleOffice: some View {
         let aliases = Dictionary(
             control.activeSessions.compactMap { row in row.storedSessionID.map { (row.id, $0) } },
             uniquingKeysWith: { first, _ in first })
         func canonicalID(_ id: String) -> String { aliases[id] ?? model.rowSessionID(id) }
         let activity = OfficeSessionActivity(control.latestActivities, sessions: control.activeSessions)
-        let liveWork = officeLiveWork(activity: activity)
+        let liveWork = OfficeSessionActivity.liveWork(
+            model: model, control: control, botMode: botMode, activity: activity)
         let routes = officeTimelineRoutes(liveWork)
         let recentOrigins = Set(control.activeSessions.map { canonicalID($0.id) })
             .union(model.sessions.prefix(24).map(\.id))
@@ -376,7 +398,9 @@ extension WorkspaceActivitySidebar {
         return OfficePreviewView(
             kanbanTasks: control.globalKanbanTasks,
             bots: botMode.bots,
-            mainSessions: officeMainSessions(liveWork: liveWork, activity: activity, canonicalID: canonicalID),
+            mainSessions: OfficeSessionActivity.mainSessions(
+                model: model, control: control, botMode: botMode, liveWork: liveWork, activity: activity,
+                canonicalID: canonicalID),
             liveWork: liveWork,
             botActivity: model.status == .offline || botMode.inventory.availability != .ready
                 ? BotActivityBoard() : botMode.activity,
@@ -412,7 +436,7 @@ extension WorkspaceActivitySidebar {
                 control.refresh()
                 botMode.refresh()
             },
-            isRefreshing: control.isKanbanRefreshPending, gatewayPicker: pageGatewayPicker,
+            isRefreshing: control.isKanbanRefreshPending, gatewayPicker: officePicker,
             workActions: officeWorkActions,
             chatPanel: officeChatBot.map { bot in
                 AnyView(
@@ -492,45 +516,6 @@ extension WorkspaceActivitySidebar {
         return titles
     }
 
-    private func officeLiveWork(activity: OfficeSessionActivity) -> [BotLiveWork] {
-        guard model.status != .offline else { return [] }
-        let currentProfile =
-            model.activeBotProfileID ?? model.sessionProfileID ?? model.profileScopeID
-            ?? botMode.bots.first(where: \.isDefault)?.id
-        let current = Set(
-            model.currentSessionIDs.map {
-                activity.canonical(ProfileScopedID(profileID: currentProfile, resourceID: $0))
-            })
-        var work = model.liveBotWork.map { item in
-            var item = item
-            if let id = item.sessionID {
-                let key = activity.canonical(ProfileScopedID(profileID: item.profileID, resourceID: id))
-                item.sessionID = key.resourceID
-                if item.detail == nil, item.status == .working {
-                    item.detail = activity.steps[key]?.first?.activityName
-                }
-            }
-            return item
-        }
-        guard case .ready = control.projectionState(for: "sessions") else { return work }
-        var known = Set(
-            work.compactMap { item in
-                item.sessionID.map { ProfileScopedID(profileID: item.profileID, resourceID: $0) }
-            })
-        for session in control.activeSessions {
-            guard let profile = session.profileID, botMode.botsByID[profile] != nil else { continue }
-            let key = activity.canonical(ProfileScopedID(profileID: profile, resourceID: session.id))
-            let lane = OfficeMainSession.lane(for: session.state)
-            guard !current.contains(key), lane == .running || lane == .blocked, known.insert(key).inserted
-            else { continue }
-            work.append(
-                BotLiveWork(
-                    profileID: profile, sessionID: key.resourceID, status: lane == .blocked ? .blocked : .working,
-                    title: session.title, detail: lane == .running ? activity.steps[key]?.first?.activityName : nil))
-        }
-        return work
-    }
-
     private func officeTimelineRoutes(_ work: [BotLiveWork]) -> [ProfileScopedID: HermesSession] {
         guard onOpenOfficeTimeline != nil else { return [:] }
         let detached = ConversationWindowStore.shared.detachedSessionIDs
@@ -561,57 +546,6 @@ extension WorkspaceActivitySidebar {
                     updatedAt: session.updatedAt, messageCount: 0, source: HermesFeatureIDs.sessionSource)
             })
         return routes
-    }
-
-    private func officeMainSessions(
-        liveWork: [BotLiveWork], activity: OfficeSessionActivity, canonicalID: (String) -> String
-    ) -> [OfficeMainSession] {
-        let botIDs = Set(botMode.bots.filter { !$0.isDefault }.map(\.id))
-        let namedBotSessionIDs = Set(liveWork.filter { botIDs.contains($0.profileID) }.compactMap(\.sessionID))
-        let currentID = model.sessionID.map(canonicalID)
-        let sessionsCurrent: Bool
-        if case .ready = control.projectionState(for: "sessions") {
-            sessionsCurrent = true
-        } else {
-            sessionsCurrent = false
-        }
-        var summaries = control.activeSessions.filter { session in
-            !namedBotSessionIDs.contains(canonicalID(session.id))
-                && (session.profileID.map { !botIDs.contains($0) } ?? true)
-        }
-        if let id = currentID, !summaries.contains(where: { canonicalID($0.id) == id }),
-            !namedBotSessionIDs.contains(id),
-            (model.activeBotProfileID ?? model.sessionProfileID).map({
-                !botIDs.contains($0)
-            }) ?? true
-        {
-            summaries.append(
-                .init(
-                    id: id, title: model.sessions.first(where: { $0.id == id })?.displayTitle ?? "Current conversation",
-                    state: "unknown", preview: nil))
-        }
-        return summaries.map { session in
-            let id = canonicalID(session.id)
-            let current = id == currentID
-            let state: String
-            if current {
-                switch model.status {
-                case .working: state = "working"
-                case .needsApproval: state = "needs_approval"
-                case .needsClarification: state = "needs_clarification"
-                case .idle: state = "idle"
-                case .offline: state = "offline"
-                }
-            } else {
-                state = sessionsCurrent ? session.state : "unknown"
-            }
-            let key = activity.canonical(ProfileScopedID(profileID: session.profileID, resourceID: session.id))
-            let activities = activity.steps[key, default: []].prefix(12).map {
-                OfficeMainSession.Activity(id: $0.id, name: $0.activityName, timestamp: $0.timestamp)
-            }
-            return OfficeMainSession(
-                id: id, title: session.title, state: state, isCurrent: current, activities: activities)
-        }
     }
 
     var pageHeaderSubtitle: String {

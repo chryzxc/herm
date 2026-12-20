@@ -1,6 +1,14 @@
 import AppKit
 import SwiftUI
 
+extension EdgeNotchTask {
+    /// A missing gateway ID means Main on a status item but All in the board picker.
+    func kanbanOwner(in sources: [GatewayReportSource], primaryID: String) -> GatewayReportSource? {
+        let ownerID = gatewayID ?? primaryID
+        return sources.first { $0.id == ownerID }
+    }
+}
+
 extension DockPopover {
     @ViewBuilder var workspaceStatusFooter: some View {
         if let status = panelPresentation.islandStatus {
@@ -108,13 +116,23 @@ extension DockPopover {
 
     /// Opens what a status bar item counts, through the same owners the sidebar uses.
     private func openStatusTask(_ task: EdgeNotchTask) {
+        if let card = task.kanbanTask {
+            leaveIntegrations {
+                guard
+                    let owner = task.kanbanOwner(in: gatewayReportSources, primaryID: workspaceModel.gatewaySettings.id)
+                else { return }
+                gatewayPageSelection = task.gatewayID
+                groupedGatewayID = owner.id
+                owner.control.revealKanbanTask(card)
+                sessionNavNavigation.selectGlobal(.kanban)
+                fullscreenGlobalTab = .kanban
+                fullscreenSurface = .global
+            }
+            return
+        }
         if let id = task.gatewayID {
             guard let gateway = gatewayWorkspaces.workspace(id) else { return }
-            if let card = task.kanbanTask {
-                gateway.control.revealKanbanTask(card)
-                groupedGatewayID = id
-                openWorkspaceGlobal(.kanban)
-            } else if let routine = task.routine {
+            if let routine = task.routine {
                 gateway.control.requestAutomation(routine)
                 gatewayPageSelection = id
                 openWorkspaceGlobal(.automations)
@@ -133,13 +151,7 @@ extension DockPopover {
                 owner: session.id, profileID: session.profileID)
         }
         leaveIntegrations {
-            if let card = task.kanbanTask {
-                gatewayPageSelection = nil
-                controlCenter.revealKanbanTask(card)
-                sessionNavNavigation.selectGlobal(.kanban)
-                fullscreenGlobalTab = .kanban
-                fullscreenSurface = .global
-            } else if let routine = task.routine {
+            if let routine = task.routine {
                 controlCenter.requestAutomation(routine)
             } else if let session = task.session {
                 sessionNavNavigation.selectSession(session.id)

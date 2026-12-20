@@ -51,7 +51,7 @@ struct OfficeHermCharacterTests {
     @MainActor private func accentColor(_ root: Entity) -> NSColor? {
         let band = root.findEntity(named: "headphone-band")
         let part = band as? ModelEntity ?? band?.children.compactMap { $0 as? ModelEntity }.first
-        return (part?.model?.materials.first as? SimpleMaterial)?.color.tint
+        return (part?.model?.materials.first as? PhysicallyBasedMaterial)?.emissiveColor.color
     }
 
 }

@@ -1,0 +1,116 @@
+import SwiftUI
+import Testing
+
+@testable import Herm
+
+struct BotAppearanceTests {
+    @MainActor @Test func preferencesSurviveReloadAndCanReturnToSharedAppearance() throws {
+        let name = "bot-appearance-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = BotAppearanceStore(defaults: defaults)
+        #expect(store.standard == .herm)
+        #expect(BotAppearance.allCases.first == .herm)
+        defaults.set("display", forKey: "herm.botEyeStyle")
+        #expect(BotAppearanceStore(defaults: defaults).standard == .herm)
+        store.standard = .scout
+        store["sample"] = .puff
+        let restored = BotAppearanceStore(defaults: defaults)
+        #expect(restored.standard == .scout)
+        #expect(restored["sample"] == .puff)
+        #expect(restored["other"] == nil)
+        restored["sample"] = nil
+        #expect(BotAppearanceStore(defaults: defaults)["sample"] == nil)
+    }
+
+    @Test func oldDisplayChoicesSelectTheFlatFace() throws {
+        let decoder = JSONDecoder()
+        for json in [#"{"style":"digital"}"#, #"{"style":"classic","eyes":"display"}"#] {
+            let preset = try decoder.decode(BotAppearance.self, from: Data(json.utf8))
+            #expect(preset == .scout)
+        }
+        let old = try decoder.decode(BotAppearance.self, from: Data(#"{"style":"classic"}"#.utf8))
+        #expect(old == .herm)
+    }
+
+    @MainActor @Test func cursorIsBoundedAndHermRetainsItsGreeting() {
+        let point = BotPointerTracking<EmptyView>.direction(CGPoint(x: 90, y: -4), size: 48)
+        #expect(point == CGSize(width: 1, height: -1))
+        let pointer = BotPointer(target: point, head: point, weight: 1)
+        for preset in [BotAppearance.scout, .puff] {
+            let turn = preset.gesture(mood: .idle, pose: .rest, pointer: pointer)
+            #expect(turn.yaw > 0 && turn.pitch < 0 && !preset.spins)
+        }
+        #expect(BotAppearance.herm.gesture(mood: .idle, pose: .rest, pointer: pointer).gaze == .zero)
+    }
+
+    @Test func idleMotionPausesWithHost() {
+        var frame = DockBotIndicatorFrame(date: Date(timeIntervalSinceReferenceDate: 10), moves: true)
+        #expect(frame.face(id: "sample", busy: false).t == 0)
+        #expect(frame.face(id: "sample", busy: false, idle: true).t > 0)
+        frame = DockBotIndicatorFrame(date: frame.date, moves: false)
+        #expect(frame.face(id: "sample", busy: false, idle: true).t == 0)
+        let preferences = BotAppearance.scout
+        #expect(preferences.gesture(mood: .idle, pose: .rest).yaw == 0)
+        #expect(preferences.gesture(mood: .idle, pose: BotFacePose(t: 1)).yaw > 0)
+        #expect(preferences.gesture(mood: .idle, pose: BotFacePose(t: 4)).yaw < 0)
+    }
+
+    @Test func pairedEyesBankTogetherAndStayInsideTheCrown() {
+        var shapes = Set<HermFaceGenes.Body>()
+        for index in 0..<100 {
+            let genes = HermFaceGenes(id: "example-\(index)")
+            let left = BotScoutFace(genes: genes, yaw: -0.4)
+            let right = BotScoutFace(genes: genes, yaw: 0.4)
+            shapes.insert(left.shape)
+            #expect(left.eyeAngle > 0 && right.eyeAngle < 0)
+            for face in [left, right] {
+                #expect(abs(face.eyeAngle) <= 32)
+                if face.shape == .triangle || face.shape == .drop {
+                    #expect(face.centerY > 50 && face.travel < 0.7)
+                }
+            }
+        }
+        #expect(shapes.isSuperset(of: [.orb, .triangle, .tile, .hex, .cloud]))
+    }
+
+    @Test func flatFacesHideAccessoriesWithoutChangingTheProfile() {
+        var bot = BotSummary(
+            id: "sample", name: "Sample", title: nil, description: nil, model: nil,
+            isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
+            isHidden: false, hasAvatar: false, isDefault: false)
+        #expect(BotAppearance.scout.accessory(for: bot) == .none)
+        #expect(BotAppearance.herm.accessory(for: bot) == bot.liveFaceAccessory)
+        bot.faceAccessory = .beanie
+        #expect(BotAppearance.scout.accessory(for: bot) == .none)
+        #expect(BotAppearance.herm.accessory(for: bot) == .beanie)
+        bot.faceAccessoriesDisabled = true
+        #expect(BotAppearance.scout.accessory(for: bot) == .none)
+    }
+
+    @Test func eyesLeadTheHeadAndReturnToRest() {
+        func sample(_ t: Double) -> HermFaceGesture {
+            BotAppearance.scout.gesture(mood: .idle, pose: BotFacePose(t: t))
+        }
+        #expect(sample(0.1).gaze.width > 0 && sample(0.1).yaw == 0)
+        #expect(sample(1.1).yaw == sample(0.7).yaw)
+        #expect(sample(1.1).gaze.height > sample(0.7).gaze.height)
+        #expect(sample(1.9).gaze == .zero && sample(1.9).yaw > 0)
+        #expect(sample(4).gaze.height > 0 && sample(4).yaw < 0)
+        #expect(sample(7).pitch < 0 && sample(7).gaze.height < 0)
+        #expect(sample(9.59).gaze == .zero && sample(9.59).yaw == 0)
+    }
+
+    @Test func flatFaceTurnsQuicklyAndFleeceNods() {
+        let early = BotFacePose(t: 0.5)
+        let glance = BotAppearance.scout.gesture(mood: .idle, pose: early)
+        let soft = BotAppearance.puff.gesture(mood: .idle, pose: early)
+        #expect(glance.yaw > soft.yaw && soft.yaw > 0)
+        let nod = BotFacePose(t: 1.7)
+        #expect(BotAppearance.puff.gesture(mood: .idle, pose: nod).pitch > 3)
+        #expect(BotAppearance.scout.gesture(mood: .idle, pose: nod).pitch == 0)
+        let hop = BotWorkingPose.reaction(at: 0.5, variation: 0)
+        #expect(hop.adjusted(.gentle).lift < hop.adjusted(.subtle).lift)
+        #expect(hop.adjusted(.gentle).scaleY == hop.scaleY)
+    }
+}
