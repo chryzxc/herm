@@ -72,7 +72,8 @@ enum ExternalTranscriptTail {
         let rowIDs: [Int: UUID]
         let references: [UUID: StoredMessageReference]
         let hasStoredReply: Bool
-        let activityChanged: Bool
+        /// nil means unchanged. An empty list signals the end of the external turn.
+        let activityChange: [ActiveToolCall]?
     }
 
     static func prepare(
@@ -101,7 +102,7 @@ enum ExternalTranscriptTail {
         }
         return Prepared(
             merge: merge, rowIDs: acceptedRows, references: acceptedReferences, hasStoredReply: hasStoredReply,
-            activityChanged: !sameActivity(liveActivity, restored.trailingActivity))
+            activityChange: sameActivity(liveActivity, restored.trailingActivity) ? nil : restored.trailingActivity)
     }
 
     /// Ignore timestamps the parser supplies for older tool records that have none.

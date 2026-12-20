@@ -6,6 +6,29 @@ import Testing
 
 @MainActor
 struct ExternalTranscriptTailTests {
+    @Test func toolOnlyUpdatesRefreshTheOpenInspectorOnce() async throws {
+        let model = DockModel(initialSessionID: "fixture", loadArchives: false, rpcClient: ExternalReadClient())
+        defer { model.shutdown() }
+        let live = ChatMessage(role: .hermes, text: "")
+        model.messages = [live]
+        model.streamingMessageID = live.id
+        let call = ActiveToolCall(
+            id: "external", name: "terminal", input: "", context: "", startedAt: .now, isComplete: false)
+        let tail = RestoredTranscript(messages: [], trailingActivity: [call])
+        let initial = model.activityPresentationRevision
+        let messages = model.messagesRevision
+        for _ in 0..<2 {
+            let prepared = ExternalTranscriptTail.prepare(
+                current: model.messages, previousRows: [:], restored: tail, references: [:],
+                liveActivity: model.streamingTurnActivity, liveID: live.id)
+            #expect(model.applyExternalTail(prepared, ifCurrent: model.externalTailVersion))
+            await model.activityPresentationTask?.value
+        }
+        #expect(model.messagesRevision == messages)
+        #expect(model.streamingTurnActivity.map(\.id) == ["external"])
+        #expect(model.activityPresentationRevision == initial + 1)
+    }
+
     @Test func longConcurrentTranscriptsPublishOneReferencePatchPerSession() throws {
         let models = (0..<3).map {
             DockModel(initialSessionID: "chat-\($0)", loadArchives: false, rpcClient: ExternalReadClient())

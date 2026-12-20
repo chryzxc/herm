@@ -325,7 +325,7 @@ extension DockModel {
                 guard self.applyExternalTail(prepared, ifCurrent: version) else { continue }
                 previousTail = tail
                 lastFullRead = .now
-                if tailChanged || prepared.activityChanged || prepared.merge != nil { lastChange = .now }
+                if tailChanged || prepared.activityChange != nil || prepared.merge != nil { lastChange = .now }
                 self.transcriptHistoryCursor = ExternalTranscriptTail.cursor(
                     keeping: self.transcriptHistoryCursor, observing: loaded.cursor)
                 if restored.trailingActivity.isEmpty {
@@ -333,7 +333,6 @@ extension DockModel {
                     self.endExternalTurn(commit: !prepared.hasStoredReply && prepared.merge?.inserted.isEmpty != false)
                     return
                 }
-                if prepared.activityChanged { self.streamingTurnActivity = restored.trailingActivity }
             }
         }
     }
@@ -351,6 +350,12 @@ extension DockModel {
         -> Bool
     {
         guard !Task.isCancelled, !hasShutDown, externalTailVersion == version else { return false }
+        // Tool updates can arrive without a new message. Signal the same
+        // presentation channel used by locally running tools in that case.
+        if let activity = prepared.activityChange, !activity.isEmpty {
+            streamingTurnActivity = activity
+            scheduleActivityPresentation()
+        }
         guard let merge = prepared.merge else { return true }
         mergeTranscriptRowIDs(prepared.rowIDs)
         let changed = prepared.references.filter { storedMessageReferences[$0.key] != $0.value }
