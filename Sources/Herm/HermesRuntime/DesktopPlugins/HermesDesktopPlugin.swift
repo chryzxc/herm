@@ -36,12 +36,13 @@ enum DesktopPluginCompatibility: Equatable, Sendable {
 
     /// Names used from `@hermes/plugin-sdk`, original names (`a as b` yields `a`). A namespace import
     /// (`import * as sdk`) contributes its `sdk.Name` reads; `nil` when that namespace is used any other way
-    /// (`sdk[key]`, passed along), which cannot be checked.
+    /// except as a helper argument on an explicit page or pane. Dynamic indexing stays unchecked.
     static func sdkImports(in source: String) -> Set<String>? {
         let module = #"['"]@hermes/plugin-sdk['"]"#
         let text = source as NSString
         let whole = NSRange(location: 0, length: text.length)
         var names = Set<String>()
+        var passesNamespace = false
         let namespace = try? NSRegularExpression(pattern: #"import\s*\*\s*as\s+([\w$]+)\s*from\s*"# + module)
         for match in namespace?.matches(in: source, range: whole) ?? [] {
             let alias = NSRegularExpression.escapedPattern(for: text.substring(with: match.range(at: 1)))
@@ -51,7 +52,15 @@ enum DesktopPluginCompatibility: Equatable, Sendable {
             else { return nil }
             for use in uses.matches(in: source, range: whole)
             where NSIntersectionRange(use.range, match.range).length == 0 {
-                guard use.range(at: 2).location != NSNotFound else { return nil }
+                if use.range(at: 2).location == NSNotFound {
+                    // Helpers can feature-test optional SDK exports. Keep checking all static imports.
+                    guard let range = Range(use.range, in: source) else { return nil }
+                    let before = source[..<range.lowerBound].last { !$0.isWhitespace }
+                    let after = source[range.upperBound...].first { !$0.isWhitespace }
+                    guard before == "(" || before == ",", after == ")" || after == "," else { return nil }
+                    passesNamespace = true
+                    continue
+                }
                 names.insert(text.substring(with: use.range(at: 2)))
             }
         }
@@ -68,21 +77,35 @@ enum DesktopPluginCompatibility: Equatable, Sendable {
                 if let name = words.first { names.insert(String(name)) }
             }
         }
+        if passesNamespace && !contributesPage(source: source, imports: names)
+            && !contributesPane(source: source, imports: names)
+        {
+            return nil
+        }
         return names
     }
 
-    // shortcut: detect SDK area imports or a literal pane area, use registration discovery if
-    // plugins start computing area names. The host verifies the contribution before rendering.
+    // Bundled plugins may inline the SDK area strings. The host verifies registration at load time.
+    static func contributesPage(source: String, imports: Set<String>?) -> Bool {
+        imports?.contains("ROUTES_AREA") == true || declaresArea("routes", in: source)
+    }
+
     static func contributesPane(source: String, imports: Set<String>?) -> Bool {
-        imports?.contains("PANES_AREA") == true
-            || source.range(of: #"\barea['"]?\s*:\s*['"]panes['"]"#, options: .regularExpression) != nil
+        imports?.contains("PANES_AREA") == true || declaresArea("panes", in: source)
+    }
+
+    private static func declaresArea(_ area: String, in source: String) -> Bool {
+        let pattern = #"[{,]\s*['"]?area['"]?\s*:\s*['"]\#(area)['"]"#
+        return source.range(of: pattern, options: .regularExpression) != nil
     }
 
     static func classify(
-        imports: Set<String>?, supported: Set<String>?, contributesPane: Bool = false
+        imports: Set<String>?, supported: Set<String>?, contributesPage: Bool = false,
+        contributesPane: Bool = false
     ) -> DesktopPluginCompatibility {
         guard let imports else { return .unknown }
-        guard imports.contains("ROUTES_AREA") || contributesPane || imports.contains("PANES_AREA") else {
+        guard contributesPage || imports.contains("ROUTES_AREA") || contributesPane || imports.contains("PANES_AREA")
+        else {
             return .desktopOnly
         }
         guard let supported else { return .hostMissing }

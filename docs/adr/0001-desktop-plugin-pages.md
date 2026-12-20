@@ -33,6 +33,9 @@ provider tree and stylesheet, built from a Hermes checkout rather than re-implem
   fails the whole module at link time. `DesktopPluginCompatibility` therefore compares the plugin's
   named SDK imports with `Resources/DesktopPluginHost/sdk-exports.json`, which yields
   `runsInHerm`, `needs([names])`, `desktopOnly` (no route or pane area) or `unknown`. There is no allowlist.
+  Literal `routes` and `panes` areas count even if a bundler inlines the SDK constants. For explicit
+  surfaces a helper may receive the SDK namespace to probe optional features. Named imports and
+  direct member reads still require matching exports. The isolated host verifies registration at load.
 - **One manifest is the source of truth.** The build writes `sdk-exports.json` from the built
   `sdk.js`'s actual exports, and `make plugin-host-contract` fails on any drift.
 - **A page that cannot start says so.** Errors before the page reports ready (including a module that

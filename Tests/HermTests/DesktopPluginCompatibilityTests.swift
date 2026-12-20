@@ -77,6 +77,46 @@ struct DesktopPluginCompatibilityTests {
         #expect(withoutHost.filter(\.canOpenPane).isEmpty)
     }
 
+    @Test func bundledPluginsWithLiteralAreasAndNamespaceHelpers() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("fixture")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let source = """
+            import * as SDK from "@hermes/plugin-sdk"
+            import { host } from "@hermes/plugin-sdk"
+            const path = '/board', plugin = {
+              name: 'Board', description: 'View boards',
+              register(ctx) {
+                const render = makeRenderer(SDK, SDK.atom)
+                ctx.registerMany([
+                  { id: 'board', "area": "routes", data: { path }, render },
+                  { area: 'sidebar.nav', data: { path, codicon: 'layout' } }
+                ])
+              }
+            }
+            export { path, plugin as default }
+            """
+        let entry = folder.appendingPathComponent("plugin.js")
+        try source.write(to: entry, atomically: true, encoding: .utf8)
+        func scan(_ exports: Set<String>?) throws -> HermesDesktopPlugin {
+            try #require(HermesDesktopPluginCatalog.scan(roots: [root], supported: exports).first)
+        }
+        let page = try scan(supported)
+        #expect(page.canOpenPage && !page.canOpenPane)
+        #expect(page.name == "Board")
+        #expect(page.description == "View boards")
+        #expect(page.codicon == "layout")
+        #expect(try scan(nil).compatibility == .hostMissing)
+        #expect(try scan([]).compatibility == .needs(["atom", "host"]))
+        let pane = source.replacingOccurrences(of: "routes", with: "panes")
+            .replacingOccurrences(of: "export { path, plugin as default }", with: "export default plugin")
+        try pane.write(to: entry, atomically: true, encoding: .utf8)
+        let result = try scan(supported)
+        #expect(result.canOpenPane && !result.canOpenPage)
+        #expect(result.name == "Board")
+    }
+
     @Test func navCodiconIsReadFromTheSidebarEntryOnly() {
         let imports = "import { SIDEBAR_NAV_AREA, ROUTES_AREA } from '@hermes/plugin-sdk'\n"
         let pane = "{ area: PANES_AREA, data: { codicon: 'wrong' } },"

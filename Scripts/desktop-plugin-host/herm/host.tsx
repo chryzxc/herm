@@ -124,15 +124,28 @@ Object.assign(host, {
     window.location.hash = `#${path.startsWith('#') ? path.slice(1) : path}`
   }
 })
+// Both Desktop verbs consume the same user-initiated new chat, once. Herm always stages a draft.
+function takeNewChat(id: string | null, text: string): boolean {
+  if (id !== 'new' || Date.now() >= newChatUntil || !text.trim()) return false
+  newChatUntil = 0
+  return true
+}
+
 Object.assign(host.composer, {
+  setDraft: async (id: string | null, text: string) => {
+    if (!takeNewChat(id, text)) return false
+    return call<boolean>('stageNewChatDraft', { text }).catch(error => {
+      host.notifyError(error, 'Herm could not open this draft')
+      return false
+    })
+  },
   insertText: (id: string | null, text: string, options?: { mode?: string }) =>
     call<boolean>('insertComposerText', { id, text, mode: options?.mode }).catch(() => false),
   focus: (id: string | null = null) => {
     void call('focusComposer', { id }).catch(() => undefined)
   },
   submit: (id: string | null, text: string) => {
-    if (id !== 'new' || Date.now() >= newChatUntil || !text.trim()) return false
-    newChatUntil = 0
+    if (!takeNewChat(id, text)) return false
     void call('stageNewChatDraft', { text }).catch(error => host.notifyError(error, 'Herm could not open this draft'))
     return true
   }

@@ -186,11 +186,13 @@ struct DesktopPluginHostTests {
                 (() => {
                   const action = document.getElementById('action'), tab = document.getElementById('tab')
                   const card = document.getElementById('card')
+                  const draft = getComputedStyle(document.getElementById('draft'))
                   const check = document.getElementById('check'), select = document.getElementById('select')
                   action.click()
                   check.click()
                   return action.dataset.clicked === 'yes' && tab.getAttribute('aria-selected') === 'true' &&
-                    getComputedStyle(tab).backgroundColor === getComputedStyle(document.getElementById('draft')).color &&
+                    getComputedStyle(tab).backgroundColor === draft.borderTopColor &&
+                    getComputedStyle(tab).color !== getComputedStyle(tab).backgroundColor &&
                     getComputedStyle(card).boxShadow !== 'none' && check.checked &&
                     getComputedStyle(check).accentColor !== 'auto' && select.options.length === 2
                 })()
@@ -244,21 +246,25 @@ struct DesktopPluginHostTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try """
-        import { host, ROUTES_AREA } from '@hermes/plugin-sdk'
+        import * as SDK from '@hermes/plugin-sdk'
         import { jsx } from 'react/jsx-runtime'
         export default {
           async register(ctx) {
-            ctx.register({
-              id: 'handoff', area: ROUTES_AREA, data: { path: '/handoff' },
-              render: () => jsx('div', { id: 'fixture', children: 'handoff ready' })
-            })
+            const host = (sdk => sdk.host)(SDK)
+            ctx.registerMany([
+              { id: 'handoff', area: 'routes', data: { path: '/handoff' },
+                render: () => jsx('div', { id: 'fixture', children: 'handoff ready' }) },
+              { id: 'other', area: 'routes', data: { path: '/other' },
+                render: () => jsx('div', { id: 'fixture', children: 'other page' }) }
+            ])
+            window.fixtureNavigate = () => host.navigate('/other?id=123')
             await host.openSession('linked-chat', { profile: 'work', intent: 'tab' })
             if (await host.composer.insertText('other-chat', 'Wrong chat')) throw new Error('Wrong chat accepted')
             if (!await host.composer.insertText('linked-chat', 'Review these notes', { mode: 'block' })) {
               throw new Error('Draft was not staged')
             }
             host.composer.focus('linked-chat')
-            window.fixtureNewChat = () => {
+            window.fixtureNewChat = async () => {
               const activation = { isActive: false }
               Object.defineProperty(navigator, 'userActivation', { value: activation, configurable: true })
               try {
@@ -268,7 +274,12 @@ struct DesktopPluginHostTests {
                 host.newChat()
                 const first = host.composer.submit('new', 'Brief me')
                 const duplicate = host.composer.submit('new', 'Duplicate request')
-                return [background, first, duplicate].join(',')
+                const stale = await host.composer.setDraft('new', 'Stale')
+                host.newChat()
+                const wrong = await host.composer.setDraft('linked-chat', 'Wrong chat')
+                const staged = await host.composer.setDraft('new', 'Review this board')
+                const repeated = host.composer.submit('new', 'Already staged')
+                return [background, first, duplicate, stale, wrong, staged, repeated].join(',')
               } finally {
                 delete navigator.userActivation
               }
@@ -303,14 +314,19 @@ struct DesktopPluginHostTests {
         let web = coordinator.makeWebView()
         defer { coordinator.tearDown() }
         #expect(try await fixtureText(in: web, equals: "handoff ready", state: state))
-        let accepted = try await web.evaluateJavaScript("window.fixtureNewChat()") as? String
-        #expect(accepted == "false,true,false")
+        #expect(plugin.canOpenPage)
+        _ = try await web.evaluateJavaScript("window.fixtureNavigate()")
+        #expect(try await fixtureText(in: web, equals: "other page", state: state))
+        let accepted =
+            try await web.callAsyncJavaScript(
+                "return await window.fixtureNewChat()", arguments: [:], in: nil, contentWorld: .page) as? String
+        #expect(accepted == "false,true,false,false,false,true,false")
         for _ in 0..<100 {
             if (calls.count == 2 && !drafts.isEmpty) || state.phase == .failed { break }
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(calls == [.insertBlock("Review these notes"), .focus])
-        #expect(drafts == ["Brief me"])
+        #expect(drafts == ["Brief me", "Review this board"])
     }
 
     private func context(storedID: String) -> DesktopPluginPaneContext {

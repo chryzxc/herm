@@ -54,22 +54,40 @@ enum HermesDesktopPluginCatalog {
                 return HermesDesktopPlugin(id: id, name: id, description: nil, entryURL: entry, compatibility: .unknown)
             }
             let imports = DesktopPluginCompatibility.sdkImports(in: source)
+            let contributesPage = DesktopPluginCompatibility.contributesPage(source: source, imports: imports)
             let contributesPane = DesktopPluginCompatibility.contributesPane(source: source, imports: imports)
             let compatibility = DesktopPluginCompatibility.classify(
-                imports: imports, supported: supported, contributesPane: contributesPane)
+                imports: imports, supported: supported, contributesPage: contributesPage,
+                contributesPane: contributesPane)
+            let metadata = exportedObject(in: source)
             return HermesDesktopPlugin(
-                id: id, name: literal("name", in: source) ?? id, description: literal("description", in: source),
+                id: id, name: literal("name", in: metadata) ?? id, description: literal("description", in: metadata),
                 codicon: navCodicon(in: source), entryURL: entry, compatibility: compatibility,
-                contributesPage: imports?.contains("ROUTES_AREA") == true, contributesPane: contributesPane)
+                contributesPage: contributesPage, contributesPane: contributesPane)
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    /// A string field of the plugin's `export default { … }` object, read as written. Plugins
-    /// declare `name`/`description` as literals; anything computed falls back to the folder id.
-    static func literal(_ field: String, in source: String) -> String? {
-        guard let start = source.range(of: "export default") else { return nil }
-        let tail = String(source[start.upperBound...]) as NSString
+    /// Resolve both inline default objects and the named bindings emitted by bundlers.
+    private static func exportedObject(in source: String) -> NSString {
+        if let start = source.range(of: #"export\s+default\s*\{"#, options: .regularExpression) {
+            return String(source[start.upperBound...]) as NSString
+        }
+        let binding = #"(?:\bexport\s+default\s+|\bexport\s*\{[^{}]*?\b(?=[\w$]+\s+as\s+default\b))([\w$]+)"#
+        let text = source as NSString
+        guard let regex = try? NSRegularExpression(pattern: binding),
+            let match = regex.firstMatch(in: source, range: NSRange(location: 0, length: text.length))
+        else { return "" }
+        let escaped = NSRegularExpression.escapedPattern(for: text.substring(with: match.range(at: 1)))
+        let declaration = #"(?:\b(?:const|let|var)\s+|,\s*)\#(escaped)\s*=\s*\{"#
+        let prefix = NSRange(location: 0, length: match.range.location)
+        let start = text.range(of: declaration, options: .regularExpression, range: prefix)
+        guard start.location != NSNotFound else { return "" }
+        return text.substring(with: NSRange(location: NSMaxRange(start), length: prefix.length - NSMaxRange(start)))
+            as NSString
+    }
+
+    private static func literal(_ field: String, in tail: NSString) -> String? {
         guard let regex = try? NSRegularExpression(pattern: "\\b\(field)\\s*:\\s*(['\"])((?:(?!\\1).)+)\\1"),
             let match = regex.firstMatch(in: tail as String, range: NSRange(location: 0, length: tail.length))
         else { return nil }
@@ -80,7 +98,8 @@ enum HermesDesktopPluginCatalog {
     /// The codicon of the plugin's sidebar entry, read as written: `{ area: SIDEBAR_NAV_AREA, data: { codicon: 'x' } }`.
     static func navCodicon(in source: String) -> String? {
         let name = #"\bcodicon\s*:\s*['"]([\w-]+)['"]"#
-        let patterns = [#"SIDEBAR_NAV_AREA[^{}]*\{[^{}]*"# + name, name + #"[^{}]*\}[^{}]*SIDEBAR_NAV_AREA"#]
+        let area = #"(?:SIDEBAR_NAV_AREA|['"]sidebar\.nav['"])"#
+        let patterns = [area + #"[^{}]*\{[^{}]*"# + name, name + #"[^{}]*\}[^{}]*"# + area]
         let range = NSRange(source.startIndex..., in: source)
         for pattern in patterns {
             if let match = try? NSRegularExpression(pattern: pattern).firstMatch(in: source, range: range),

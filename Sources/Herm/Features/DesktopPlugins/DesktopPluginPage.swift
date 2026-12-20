@@ -346,15 +346,15 @@ enum DesktopPluginTheme {
             }
         vars["--herm-tab-fill"] =
             switch style.selection {
-            case .invert: text
-            case .highlight: Color.dockMarker.opacity(0.55).cssValue
-            case .underline: "transparent"
+            case .invert: palette.invertedFill.cssValue
+            case .underline where style.finish != .pearl: "transparent"
             default: selected
             }
         vars["--herm-tab-ink"] = style.selection == .invert ? Color.dockOpaqueCanvas.cssValue : text
         vars["--herm-tab-edge"] =
             switch style.selection {
             case .underline: mark
+            case .highlight: "inset 0 -4px 0 \(Color.dockMarker.opacity(0.44).cssValue)"
             case .bar: "inset 2px 0 0 \(accent)"
             default: "none"
             }
