@@ -859,7 +859,7 @@ Canopy pairs a matte evergreen canvas with a fine leaf vein in its lower corner.
 Capiz uses pearl-edged ivory panes and deep teal underlines. Hi-Fi pairs graphite
 faceplates with fine amber tuning marks and a recessed composer. High Contrast
 follows macOS appearance with bold outlines, inverted navigation, a selection
-checkmark, and a stronger focus ring on text actions and the composer. These are centralized skin treatments, the
+checkmark, a thicker keyboard marker on text actions and a stronger composer edge. These are centralized skin treatments, the
 exception to the default flat chrome rules: patterns stay faint and static,
 surface shadows stay local, and semantic status hues retain their meaning.
 
@@ -1281,6 +1281,9 @@ diagnostics, history, and setup guidance follow it.
   example “Agent A, running. Click to expand activity.”
 - Preserve keyboard focus through refreshes and disclosures where SwiftUI
   permits. Textual output that may be copied should use text selection.
+- Disable the system focus ring at themed roots and on custom focusable views.
+  Keep keyboard navigation visible with a title underline, a short marker below
+  an action, or a row fill. Keep text carets and selection visible.
 
 ### Async action feedback
 
@@ -2220,7 +2223,11 @@ The 3D office projects canonical bot identities, live session activity, and Kanb
 assignments. The office reuses the notch's live session and dispatch titles and
 steps, along with the shared Bot activity board when no details are available.
 Live session status does not depend on Kanban freshness. Any bot with
-running work takes its assigned workstation and types while seated. If another
+running work uses its assigned workstation. When the desks fill up, additional
+bots work standing at reachable points inside the office wings. Keep the central
+hall, seats, break spots and their approaches clear. Full planning and review
+rooms send extra participants to their own work positions. Removing a bot from
+the displayed roster frees its slot for reuse. If another
 session is blocked, the attention status stays visible without stopping the
 work pose. A status-only working signal does not replace a current running
 Kanban card's details. Each rostered bot has one character even if it is
@@ -2249,8 +2256,10 @@ Bot animation uses jointed pivots (hips, waist, shoulders, neck) and one
 per-frame pose driver that blends toward each target. Sitting, standing,
 walking and gesturing never pop. Walking eases in and out across corners on
 smoothed routes. The gait has counter-swinging arms, a forward lean, torso
-twist and a speed-scaled stride. Bots yield to a colleague just ahead and
-replan if blocked. Walking routes and leisure reachability checks run off the main
+twist and a speed-scaled stride. Walkers brake before entering another bot’s personal space. After a standstill,
+one bot looks for a clear sidestep or backs up to a passing place. If a queue
+blocks that retreat, the other bot gets a turn to yield. The yielding bot pauses
+briefly before resuming its assignment. These detours respect walls and furniture. Walking routes and leisure reachability checks run off the main
 actor. Drag input accumulates between scene updates so the camera moves once per
 rendered frame. Releasing a moving drag lets the camera glide and ease to a stop
 (grabbing, keys or Reset stop it; Reduce Motion never glides). A mouse wheel zooms;
@@ -2401,10 +2410,13 @@ Crew and Kanban use divider-led rows. The crosshair on a row or an attributed
 Activity entry centers the bot without opening details.
 
 **All gateways** shows one scene and a searchable desk grouped by gateway.
-The desk switches between All bots and Active work without changing the scene.
-Each gateway owns its session, task and profile identities. The scene qualifies
-bot names with the gateway and keeps handoffs and task interactions within that
-gateway. Unavailable sources identify their state and suppress live activity.
+The desk shows matching counts for All bots and Active work. Switching tabs
+leaves the scene intact. Each gateway lists active tasks in divided rows and idle
+bots in an adaptive grid. Groups with more than four idle bots collapse that grid
+by default. Search reveals all matching bots. Each gateway owns its session,
+task and profile identities. Scene labels lead with the gateway picker’s icon.
+The full gateway name remains in help, accessibility text and the roster heading.
+Handoffs and task interactions stay within the originating gateway. Unavailable sources identify their state and suppress live activity.
 The combined desk is read-only. Each group links to its own Office for actions.
 
 Office work goes through the same paths as Kanban and Tasks (`OfficeWorkActions`); a
@@ -2496,7 +2508,8 @@ Feature-local AppKit splits keep their own frame-sized pane hosts and transition
 
 Keep preview text at body size. A timestamp or selection change must not shift
 the row’s title. Use the same hover region for row actions and the full preview.
-Collapsible section labels accept Space and Return when focused. Keep trailing
+Collapsible section labels accept Space and Return when focused. Underline the
+focused title when the pointer is outside the header. Keep trailing
 actions separate so a refresh never collapses its section.
 
 The connection popover shows the main gateway and a compact list of enabled

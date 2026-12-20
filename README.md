@@ -612,7 +612,8 @@ picker lists every visible bot under its gateway name. To start a chat from
 **All gateways**, click **New chat**, choose a gateway, then search for or
 select a bot on that gateway. Changing gateways keeps the
 sidebar header in place and does not switch the open chat. The sidebar stacks enabled session sections below
-search for the current scope.
+search for the current scope. Click a section title or press Space or Return
+when it has focus to expand or collapse it.
 Brief activity banners beside Chats search lead with a status icon, followed by
 the bot's avatar and name. They show running, finished, waiting for input,
 approval, and clarification.
@@ -1568,10 +1569,10 @@ limited to two concurrent requests.
 
 ### Office Preview
 
-- Choose **All gateways** in the Office header to see every gateway’s roster in one 3D office. Choose **Active work** to hide idle bots, or search by gateway, bot or task. The roster groups bots by gateway and flags offline or unavailable sources. Use the arrow beside a gateway to open its Office for chat, assignments and task changes.
+- Choose **All gateways** in the Office header to see every gateway’s roster in one 3D office. Choose **Active work** to hide idle bots, or search by gateway, bot or task. The roster groups bots by gateway and flags offline or unavailable sources. Expand **Idle** to see larger groups of resting bots. Scene labels show a desktop for local bots and a globe for remote bots. Hover for the full gateway name. Use the arrow beside a gateway to open its Office for chat, assignments and task changes.
 - At room scale, labels show the bot, status and reported task when space allows. Zoom in for the latest step and elapsed time. Work lists concurrent sessions together. Use the crosshair beside a bot or its Activity entry to move the camera without opening the inspector.
-- Look for bright helmets, colored headphones and a floor ring that matches the bot’s work status. A light above a monitor shows when a bot is working there. Low dividers keep seated bots visible. The main session wears gold.
-- Each bot has its own mix of bounce, sway and arm swing. Bots lean into a start, balance with their outside arm as they turn, look ahead and bring their hands forward when stopping. Free colleagues can wave and nod back, chat across a café table, or meet at the project table. Other breaks include checking mail, visiting the vending machine and reading an open book.
+- Look for bright helmets, colored headphones and a floor ring that matches the bot’s work status. A light above a monitor shows when a bot is working there. Low dividers keep seated bots visible. The main session wears gold. When desks fill up, additional bots work standing inside the office. Bots on a break can still visit the patio.
+- Each bot has its own mix of bounce, sway and arm swing. Bots lean into a start, balance with their outside arm as they turn, look ahead and bring their hands forward when stopping. When bots meet in an aisle, one can step aside or back up to let the other pass. Free colleagues can wave and nod back, chat across a café table, or meet at the project table. Other breaks include checking mail, visiting the vending machine and reading an open book.
 - Idle bots start at randomly chosen, unoccupied activities around the office. Positions are saved locally every ten seconds and when leaving Office, and restored after app relaunch. Active work still determines working bots’ destinations.
 - Bots react to the status Hermes reports: a raised hand when blocked, arms up when they finish, and a nod when they start. Their visor eyes open wide when blocked and dim when not current, and the bot you select looks toward you. Each bot's antenna light shows its status. Working bots type in bursts, pause to think and reach for the mouse; reviewers read line by line; resting bots stretch, yawn and sometimes doze off at their desks. Reduce Motion keeps them still.
 - Office bots use the same live activity as the notch. A bot can be working or waiting on you without a Kanban assignment, and its bubble and inspector show the reported session or dispatch title and latest step when available. The movement and gestures are only visual.
