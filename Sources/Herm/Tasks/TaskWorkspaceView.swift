@@ -343,18 +343,10 @@ struct TaskWorkspaceView: View {
     }
 
     private func emptyState(title: String, detail: String) -> some View {
-        VStack(spacing: 6) {
-            Text(title)
-                .dockFont(.body, weight: .semibold)
-                .foregroundStyle(Color.dockPrimaryText)
-            Text(detail)
-                .dockFont(.body)
-                .foregroundStyle(Color.dockSecondaryText)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: 360)
-        .dockPadding(.horizontal, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        DockEmptyState(title: title, detail: detail, icon: scope == .inbox ? .tray : .listChecks)
+            .frame(maxWidth: 360)
+            .dockPadding(.horizontal, DockSpacing.page)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: Section panel

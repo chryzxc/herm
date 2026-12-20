@@ -230,23 +230,24 @@ struct GatewayTaskOverview: View {
                 }
             )
             TaskScopeLayout(rail: { sidebar }, compactPicker: { sidebar.compactPicker }) {
-                if visibleCount == 0 && (pending || !failures.isEmpty) {
+                if visibleCount == 0 && pending {
+                    DockLoadingState(title: "Loading tasks…", detail: "Checking the connected gateways.")
+                } else if visibleCount == 0 && !failures.isEmpty {
                     DockEmptyState(
-                        title: pending ? "Loading tasks" : "Some gateways are unavailable",
-                        detail: pending
-                            ? "Checking the connected gateways." : "Refresh or choose an available gateway.",
+                        title: "Some gateways are unavailable",
+                        detail: "Refresh or choose an available gateway.",
                         icon: .listChecks
                     )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .dockPadding(.top, 24)
+                    .dockPadding(.horizontal, DockSpacing.page)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if scope == .inbox && attentionCount == 0 {
                     DockEmptyState(
                         title: "Nothing blocked or in review",
                         detail: "Tasks in these Kanban states appear here.",
                         icon: .tray
                     )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .dockPadding(.top, 24)
+                    .dockPadding(.horizontal, DockSpacing.page)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     TaskCurrentWorkView(
                         sections: sections, selected: nil,

@@ -116,15 +116,8 @@ extension WorkspaceActivitySidebar {
                             .clipShape(RoundedRectangle(cornerRadius: DockLayout.controlRadius, style: .continuous))
                         }
 
-                        if control.kanbanTasks.isEmpty, control.refreshState(for: "kanban.board")?.lastSuccess == nil,
-                            control.isKanbanRefreshPending
-                                || control.refreshState(for: "kanban.board")?.isRefreshing == true
-                        {
-                            DockLoadingState(title: "Loading board…", detail: "Reading Kanban tasks from Hermes.")
-                        } else {
-                            kanbanBoard
-                                .frame(maxHeight: .infinity)
-                        }
+                        kanbanBoard
+                            .frame(maxHeight: .infinity)
                         if let state = control.refreshState(for: "kanban.board"), let error = state.error {
                             HStack(alignment: .top, spacing: 8) {
                                 DockIcon(.warning)
@@ -210,6 +203,8 @@ extension WorkspaceActivitySidebar {
             avatarImages: botMode.avatarImages,
             selectedTaskID: selectedKanbanTask?.id,
             selectedBoardSlug: control.selectedKanbanBoardSlug,
+            isLoadingBoard: control.kanbanTasks.isEmpty && control.refreshState(for: "kanban.board")?.lastSuccess == nil
+                && (control.isKanbanRefreshPending || control.refreshState(for: "kanban.board")?.isRefreshing == true),
             unblockTaskIDs: Set(
                 control.kanbanTasks.filter {
                     control.canMutateKanbanTask(.unblock, task: $0)
