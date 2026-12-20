@@ -30,6 +30,20 @@ struct HermAgentManifest: Codable, Equatable, Sendable {
     var surfaces: [HermAgentSurface]
     /// Hermes session ID → surface ID → reference text that applies only to that session.
     var sessions: [String: [String: String]] = [:]
+
+    /// Defaults notifications also fire for unrelated writes like window geometry.
+    /// Check the inputs before serializing the catalog and session records on the main actor.
+    struct Writer {
+        private var written: HermAgentManifest?
+
+        mutating func publish(_ manifest: HermAgentManifest, write: (Data) throws -> Void) throws {
+            guard manifest != written else { return }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            try write(encoder.encode(manifest))
+            written = manifest
+        }
+    }
 }
 
 /// Whether Hermes reported the `herm` plugin enabled. Until it does, prompts carry the rules inline.
@@ -74,15 +88,15 @@ enum HermAgentSurfaces {
 
     private static var sessions: [String: [String: String]] = [:]
     private static var sessionOrder: [String] = []
-    private static var written: Data?
+    private static var writer = HermAgentManifest.Writer()
     private static var observer: NSObjectProtocol?
 
     /// Keeps the manifest current and returns the environment for a Herm-launched Hermes backend.
     static func startPublishing() -> [String: String] {
         if observer == nil {
-            // Settings are @AppStorage toggles; republishing is a no-op unless the encoded manifest changed.
+            // Settings are @AppStorage toggles.
             observer = NotificationCenter.default.addObserver(
-                forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+                forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
             ) { _ in MainActor.assumeIsolated { publish() } }
         }
         publish()
@@ -93,6 +107,7 @@ enum HermAgentSurfaces {
     static func note(sessionID: String?, surface: String, reference: String?) {
         guard let sessionID, !sessionID.isEmpty, sessions[sessionID]?[surface] != reference else { return }
         sessions[sessionID, default: [:]][surface] = reference
+        if sessions[sessionID]?.isEmpty == true { sessions[sessionID] = nil }
         sessionOrder.removeAll { $0 == sessionID }
         sessionOrder.append(sessionID)
         while sessionOrder.count > sessionLimit { sessions.removeValue(forKey: sessionOrder.removeFirst()) }
@@ -100,18 +115,16 @@ enum HermAgentSurfaces {
     }
 
     static func manifest(defaults: UserDefaults = .standard) -> HermAgentManifest {
-        HermAgentManifest(surfaces: current(defaults: defaults), sessions: sessions.filter { !$0.value.isEmpty })
+        HermAgentManifest(surfaces: current(defaults: defaults), sessions: sessions)
     }
 
     private static func publish() {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(manifest()), data != written else { return }
         do {
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: fileURL, options: .atomic)
-            written = data
+            try writer.publish(manifest()) { data in
+                try FileManager.default.createDirectory(
+                    at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: fileURL, options: .atomic)
+            }
         } catch {
             DebugLog.write(
                 "agent surfaces: write failed: \(HermesDiagnosticsService.safeSummary(error.localizedDescription))")

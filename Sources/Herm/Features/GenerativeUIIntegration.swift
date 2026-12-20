@@ -13,7 +13,7 @@ enum GenerativeUIIntegration {
     static func agentSurface(defaults: UserDefaults = .standard) -> HermAgentSurface? {
         guard defaults.object(forKey: preferenceKey) as? Bool ?? true else { return nil }
         return HermAgentSurface(
-            id: surfaceID, rules: RichFeatureRegistry.rules, reference: RichFeatureRegistry.reference())
+            id: surfaceID, rules: RichFeatureRegistry.rules, reference: RichFeatureRegistry.reference)
     }
 
     /// Publishes the records this chat can reference before its prompt is sent.

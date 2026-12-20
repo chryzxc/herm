@@ -216,7 +216,7 @@ enum RichFeatureRegistry {
         """
 
     /// Envelope, composition rules and the local block catalog. Session records come from `sessionReference`.
-    static func reference() -> String {
+    static let reference = {
         """
         \(markdownGuidance)
         \(mediaGuidance)
@@ -227,7 +227,7 @@ enum RichFeatureRegistry {
         Limits: 1 MiB per surface, 100 blocks, 1000 rows/items/points, 20 table columns. Available blocks:
         \(catalog(descriptors(in: RichGenerationContext())))
         """
-    }
+    }()
 
     static func instructions(
         context: RichGenerationContext = RichGenerationContext(), servedByPlugin: Bool = false
@@ -241,7 +241,7 @@ enum RichFeatureRegistry {
             \(mediaGuidance)
             \(referenceGuidance)
             """
-            : reference() + (sessionReference(context: context).map { "\n" + $0 } ?? "")
+            : reference + (sessionReference(context: context).map { "\n" + $0 } ?? "")
         return "[Herm rendering context v1]\n" + replyGuidance + "\n" + catalog + "\n[/Herm rendering context]"
     }
 

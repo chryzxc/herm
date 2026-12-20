@@ -21,14 +21,12 @@ final class SessionSpotlightIndex {
     init(model: DockModel, gateways: GatewayWorkspaces = .shared) {
         self.model = model
         CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: [Self.legacyDomain])
-        changes.merge(
-            with:
-                model.$sessions.map { _ in () },
-            NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in () }
-        )
-        .debounce(for: .seconds(3), scheduler: DispatchQueue.main)
-        .sink { [weak self] in self?.sync() }
-        .store(in: &observers)
+        let enabledKey = Self.enabledKey
+        let preference = HermPreferenceChanges.publisher { $0.bool(forKey: enabledKey) }
+        changes.merge(with: model.$sessions.map { _ in () }, preference)
+            .debounce(for: .seconds(3), scheduler: DispatchQueue.main)
+            .sink { [weak self] in self?.sync() }
+            .store(in: &observers)
         gateways.$workspaces.sink { [weak self] peers in
             guard let self else { return }
             self.peers = peers
