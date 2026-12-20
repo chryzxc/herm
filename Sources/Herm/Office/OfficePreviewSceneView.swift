@@ -1268,14 +1268,11 @@ struct OfficePreviewSceneView: NSViewRepresentable {
         }
 
         private func destination(for agent: OfficeAvatarMotion, slot: Int) -> OfficePreviewLayout.Node {
-            if let seat = interactionPlan.stations[agent.id] {
-                return roomLayout.node(slot: seat, location: agent.location)
-            }
             if agent.canWander, let target = leisureTargets[agent.id] { return target }
             // Every bot owns a unique home. Shared leisure seats are claimed
             // only when walking there, never used as overlapping spawn points.
             if agent.canWander { return roomLayout.node(slot: slot, location: .desk) }
-            return roomLayout.node(slot: slot, location: agent.location)
+            return roomLayout.workNode(home: slot, location: agent.location, seat: interactionPlan.stations[agent.id])
         }
 
         private func dataCurrent(for agent: OfficePreviewAgentPresentation) -> Bool {
@@ -1302,7 +1299,8 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 return saved
             }
             let point = roomLayout.position(saved)
-            guard roomLayout.isWalkable(point),
+            // Older versions saved walks to overflow rows beyond the east wall.
+            guard point.x < 23, roomLayout.isWalkable(point),
                 !avatarRoots.contains(where: { $0.key != agent.id && simd_distance($0.value.position, point) < 0.8 })
             else { return nil }
             return OfficePreviewLayout.Node(slot: -1, index: 0, isStation: false, connectorPosition: point)
@@ -1593,6 +1591,8 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                 }
                 var remainingRoute: [OfficePreviewLayout.Node] = []
                 var plannedDestination: OfficePreviewLayout.Node?
+                var attempts = 0
+                var passing = false
                 // Speed carries across route corners: bots ease in, cruise
                 // and ease out instead of restarting at every waypoint.
                 var speed: Float = 0
@@ -1634,13 +1634,33 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                     }
                     var occupied = occupiedPositions()
                     func obstructed(_ point: SIMD3<Float>) -> Bool {
-                        occupied.contains { abs($0.x - point.x) < 0.8 && abs($0.z - point.z) < 0.8 }
+                        occupied.contains { OfficeTraffic.overlaps($0, point) }
                     }
                     if plannedDestination != destination || remainingRoute.isEmpty
                         || remainingRoute.first.map({ obstructed(self.roomLayout.position($0)) }) == true
                     {
                         let geometry = self.roomGeometry
-                        let steps = await self.roomLayout.walkingSteps(from: node, to: destination, avoiding: occupied)
+                        var steps: [OfficePreviewLayout.Node] = []
+                        passing = false
+                        if attempts > 0, !node.isStation {
+                            let position = root.position
+                            let nearby = self.avatarRoots.filter { otherID, other in
+                                otherID != id && simd_distance(position, other.position) < 1.6
+                            }.min {
+                                simd_distance(position, $0.value.position) < simd_distance(position, $1.value.position)
+                            }
+                            if let (peer, other) = nearby,
+                                self.movementTasks[peer] == nil
+                                    || OfficeTraffic.shouldYield(id: id, peer: peer, attempts: attempts)
+                            {
+                                steps = await self.roomLayout.passingSteps(
+                                    from: position, peer: other.position, avoiding: occupiedPositions())
+                                passing = !steps.isEmpty
+                            }
+                        }
+                        if !passing {
+                            steps = await self.roomLayout.walkingSteps(from: node, to: destination, avoiding: occupied)
+                        }
                         guard !Task.isCancelled else { return }
                         guard self.roomGeometry === geometry, self.currentNodes[id] == node,
                             let latest = self.motionByID[id], let latestSlot = self.roomLayout.slots[id],
@@ -1653,7 +1673,8 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                     guard let nextNode = remainingRoute.first, !obstructed(self.roomLayout.position(nextNode)) else {
                         self.walkingNow.remove(id)
                         speed = 0
-                        do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+                        attempts += 1
+                        do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
                         continue
                     }
                     remainingRoute.removeFirst()
@@ -1702,25 +1723,22 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                         let ahead = length - traveled + remainingDistance
                         let pace = cruise * corner.pace(distance: length - traveled)
                         var targetSpeed = min(pace, sqrt(2 * 1.5 * max(0, ahead)) + 0.12)
-                        // Personal space: slow and wait for a bot just ahead.
+                        // A smoothed segment can be several metres long. Check the live
+                        // corridor, including braking distance, on every frame.
                         let here = start + direction * traveled
-                        let blocked = self.avatarRoots.contains { key, other in
-                            guard key != id else { return false }
-                            let position = other.position
-                            let offset = SIMD2<Float>(position.x - here.x, position.z - here.z)
-                            let forward = offset.x * direction.x + offset.y * direction.z
-                            let lateral = abs(offset.x * direction.z - offset.y * direction.x)
-                            return forward > 0.1 && forward < 0.95 && lateral < 0.55
+                        var limit = length - traveled
+                        for (key, other) in self.avatarRoots where key != id {
+                            let available = OfficeTraffic.travelLimit(
+                                from: here, direction: direction, peer: other.position)
+                            if available < limit { limit = max(0, available - 0.025) }
                         }
-                        if blocked {
-                            targetSpeed = 0
-                            held += dt
-                        } else {
-                            held = 0
+                        if limit < length - traveled {
+                            targetSpeed = min(targetSpeed, sqrt(2 * 3.2 * limit))
                         }
+                        held = limit < 0.001 && length - traveled > limit ? held + dt : 0
                         let speedChange = max(-3.2 * dt, min(2.2 * dt, targetSpeed - speed))
                         speed += speedChange
-                        let step = min(length - traveled, speed * dt)
+                        let step = min(limit, speed * dt)
                         traveled += step
                         self.walkedDistances[id, default: 0] += step
                         let look = corner.look(distance: length - traveled)
@@ -1734,8 +1752,14 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                         root.position = start + direction * traveled
                         root.orientation = simd_slerp(root.orientation, heading, 1 - exp(-dt * 10))
                         self.layoutLabels()
-                        if held > 1.5 && self.roomLayout.isWalkable(root.position) {
-                            interrupted = true
+                        if held > 0.55 {
+                            if self.roomLayout.isWalkable(root.position) {
+                                interrupted = true
+                                break
+                            }
+                            // A seat approach can cross its own furniture footprint.
+                            // Retrace that short leg rather than planning inside a chair.
+                            if traveled > 0 { remainingRoute = [node] } else { remainingRoute = [] }
                             break
                         }
                         await self.nextFrame()
@@ -1747,9 +1771,27 @@ struct OfficePreviewSceneView: NSViewRepresentable {
                         self.currentNodes[id] = OfficePreviewLayout.Node(
                             slot: -1, index: 0, isStation: false, connectorPosition: root.position)
                         remainingRoute = []
+                        attempts += 1
                         speed = 0
                         self.walkingNow.remove(id)
-                        do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                        await self.nextFrame()
+                        continue
+                    }
+                    if traveled < length {
+                        // The station leg was interrupted. Keep the original node
+                        // until the bot is safely back at its starting point.
+                        self.walkingNow.remove(id)
+                        speed = 0
+                        do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                        continue
+                    }
+                    attempts = 0
+                    if passing && remainingRoute.isEmpty {
+                        self.currentNodes[id] = nextNode
+                        self.walkingNow.remove(id)
+                        speed = 0
+                        passing = false
+                        do { try await Task.sleep(for: .milliseconds(1400)) } catch { return }
                         continue
                     }
                     // Only now read the newest destination: a refresh finishes

@@ -15,11 +15,33 @@ struct OfficeActivityRegressionTests {
         for slot in layout.slots.values {
             let home = layout.node(slot: slot, location: .desk)
             let position = layout.position(home)
-            #expect(position.x > layout.minX && position.x < layout.maxX)
+            let inside = layout.authored!.rooms.contains {
+                ($0.name == "west-wing" || $0.name == "east-wing") && $0.contains([position.x, position.z])
+            }
+            #expect(inside, "Home \(slot) is outside the building")
+            if slot > 22 { #expect(layout.isWalkable(position)) }
             #expect(position.z > layout.back && position.z < layout.front)
             let destination = OfficePreviewLayout.Node(slot: slot, index: 0, isStation: true, leisureIndex: 5)
             #expect(!layout.route(from: home, to: destination).isEmpty, "Home \(slot) cannot reach the central hall")
         }
+    }
+
+    @Test func fullMeetingRoomsUseTheBotsOwnHome() {
+        var layout = OfficePreviewLayout()
+        layout.authored = OfficeDesignSceneBuilder().build(in: Entity(), capacity: 48)
+        let home = layout.node(slot: 31, location: .desk)
+        for location in [OfficePreviewLocation.reviewTable, .kanbanBoard, .waitingArea] {
+            let count = layout.authored!.stations[location]!.count
+            #expect(layout.workNode(home: 31, location: location, seat: count) == home)
+            #expect(layout.workNode(home: 31, location: location, seat: 0) == layout.node(slot: 0, location: location))
+        }
+    }
+
+    @Test func changingGatewayRostersReleasesDesks() {
+        var layout = OfficePreviewLayout()
+        layout.reconcile(ids: (0..<22).map { "first-\($0)" }, reserveMainOffice: true)
+        layout.reconcile(ids: ["second"], reserveMainOffice: true)
+        #expect(layout.slots == ["second": 0])
     }
 
     @Test func everyLeisureActivityCanBeReachedAndExited() {

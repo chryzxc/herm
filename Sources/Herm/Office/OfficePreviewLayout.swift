@@ -56,6 +56,8 @@ struct OfficePreviewLayout {
         let previousCapacity = capacity
         var next = reserveMainOffice ? 0 : (slots.values.max() ?? -1) + 1
         if reserveMainOffice {
+            let active = Set(ids)
+            slots = slots.filter { active.contains($0.key) }
             for id in Array(slots.keys) where slots[id] == 22 && id != mainAgentID {
                 while next == 22 || slots.values.contains(next) { next += 1 }
                 slots[id] = next
@@ -72,6 +74,50 @@ struct OfficePreviewLayout {
         }
         capacity = max(8, (slots.values.max() ?? -1) + 1)
         if capacity != previousCapacity, authored == nil { navigationObstacles = walls + furniture }
+    }
+
+    /// Keep shared-room seat indices separate from the bot's own desk index.
+    func workNode(home: Int, location: OfficePreviewLocation, seat: Int?) -> Node {
+        let slot = seat ?? home
+        if let authored, authored.stations[location]?.indices.contains(slot) != true {
+            return node(slot: home, location: .desk)
+        }
+        return node(slot: slot, location: location)
+    }
+
+    /// Flood the same quarter-unit grid as routing once, rather than planning
+    /// a walk per candidate. Only use interior floor space off the main hall.
+    func indoorWorkPositions(count: Int) -> [OfficeDesignNavigation.Station] {
+        guard let authored, count > 0 else { return [] }
+        let wings = authored.rooms.filter { $0.name == "west-wing" || $0.name == "east-wing" }
+        let stations = authored.stations.values.flatMap { $0 } + authored.leisureSpots.map(\.station)
+        let reserved = stations.flatMap { [$0.position, $0.approach] }
+        var queue = [SIMD2<Int>.zero]
+        var seen = Set(queue)
+        var cursor = 0
+        var positions: [OfficeDesignNavigation.Station] = []
+        let steps: [SIMD2<Int>] = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+        while cursor < queue.count {
+            let cell = queue[cursor]
+            cursor += 1
+            for step in steps {
+                let next = cell &+ step
+                guard !blockedGrid.contains(next), seen.insert(next).inserted else { continue }
+                let x = Float(next.x) / 4
+                let z = Float(next.y) / 4
+                guard x >= minX + 0.6, x <= maxX - 0.6, z >= back + 0.6, z <= front - 0.6 else { continue }
+                queue.append(next)
+                guard next.x.isMultiple(of: 5), next.y.isMultiple(of: 5),
+                    wings.contains(where: { $0.contains([x, z], clearance: -0.9) }),
+                    !reserved.contains(where: { abs($0.x - x) < 1 && abs($0.z - z) < 1 }),
+                    !navigationObstacles.contains(where: { $0.contains([x, z], clearance: 0.55) })
+                else { continue }
+                let p = SIMD3<Float>(x, 0, z)
+                positions.append(.init(position: p, approach: p, yaw: x < 0 ? .pi / 2 : -.pi / 2, seated: false))
+                if positions.count == count { return positions }
+            }
+        }
+        return positions
     }
 
     func station(slot: Int, location: OfficePreviewLocation) -> SIMD3<Float> {
@@ -203,7 +249,7 @@ struct OfficePreviewLayout {
                 for cell in [SIMD2<Int>(x0, z0), [x0 + 1, z0], [x0, z0 + 1], [x0 + 1, z0 + 1]]
                 where blockedGrid.contains(cell) { return false }
             }
-            if occupied.contains(where: { abs($0.x - p.x) < 0.8 && abs($0.z - p.z) < 0.8 }) { return false }
+            if occupied.contains(where: { OfficeTraffic.overlaps($0, p) }) { return false }
         }
         return true
     }
@@ -300,7 +346,7 @@ struct OfficePreviewLayout {
             if blockedGrid.contains(p) || obstacles.contains(where: { $0.contains([x, z], clearance: 0.36) }) {
                 return false
             }
-            return !occupied.contains { abs($0.x - x) < 0.8 && abs($0.z - z) < 0.8 }
+            return !occupied.contains { OfficeTraffic.overlaps($0, [x, 0, z]) }
         }
         // An occupied destination cannot be reached. Don't flood-search the
         // entire office while waiting for the other bot to leave its approach.
@@ -367,7 +413,7 @@ struct OfficePreviewLayout {
                             [Float(0), 0.25, 0.5, 0.75, 1].allSatisfy { fraction in
                                 let p = start + (end - start) * fraction
                                 return isWalkable(p)
-                                    && !occupied.contains { abs($0.x - p.x) < 0.8 && abs($0.z - p.z) < 0.8 }
+                                    && !occupied.contains { OfficeTraffic.overlaps($0, p) }
                             }
                         }
                         if clear {

@@ -46,7 +46,7 @@ final class OfficeDesignSceneBuilder {
         // The building and the two-seat patio have a fixed footprint. Bot
         // count no longer expands the exterior into an empty field.
         navigation.minX = -24
-        navigation.maxX = max(24, 24.5 + Float(max(0, capacity - 1) / 20) * 1.5)
+        navigation.maxX = 24.5
         navigation.back = -14
         navigation.front = 28
         box(root, "exterior-ground", [navigation.maxX + 24, 0.12, 42], [(navigation.maxX - 24) / 2, -0.10, 7], lawn)
@@ -213,6 +213,12 @@ final class OfficeDesignSceneBuilder {
         countryside(root)
         captureObstacles(in: root)
         fillEmptyRooms()
+        let extra = capacity - navigation.stations[.desk, default: []].count
+        if extra > 0 {
+            var layout = OfficePreviewLayout()
+            layout.authored = navigation
+            navigation.standingDesks = layout.indoorWorkPositions(count: extra)
+        }
         return navigation
     }
 

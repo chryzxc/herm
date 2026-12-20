@@ -33,6 +33,7 @@ struct OfficeDesignNavigation {
         var seated = true
     }
     var stations: [OfficePreviewLocation: [Station]] = [:]
+    var standingDesks: [Station] = []
     var obstacles: [OfficePreviewLayout.Footprint] = []
     var front: Float = 18
     var minX: Float = -19
@@ -44,8 +45,11 @@ struct OfficeDesignNavigation {
 
     func station(slot: Int, location: OfficePreviewLocation) -> Station {
         if let candidates = stations[location], candidates.indices.contains(slot) { return candidates[slot] }
-        // Overflow agents stand in distinct garden positions, never share a chair.
-        let p = SIMD3<Float>(23 + Float(slot / 20) * 1.5, 0, -10 + Float(slot % 20) * 1.5)
-        return Station(position: p, approach: p, yaw: -.pi / 2, seated: false)
+        let desks = stations[.desk] ?? []
+        if desks.indices.contains(slot) { return desks[slot] }
+        let index = slot - desks.count
+        if standingDesks.indices.contains(index) { return standingDesks[index] }
+        // Incomplete layouts and obsolete slots must still resolve inside the hall.
+        return Station(position: .zero, approach: .zero, yaw: 0, seated: false)
     }
 }
