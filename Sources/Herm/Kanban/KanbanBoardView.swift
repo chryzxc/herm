@@ -61,6 +61,7 @@ struct KanbanBoardView: View, Equatable {
     let avatarImages: [String: Data]
     let selectedTaskID: String?
     var selectedBoardSlug: String? = nil
+    var isLoadingBoard = false
     var unblockTaskIDs: Set<String> = []
     let actions: KanbanCardActionAvailability
     /// Pending per-task Kanban action IDs (`kanban.<action>:<task>`).
@@ -90,6 +91,8 @@ struct KanbanBoardView: View, Equatable {
             return value
         }
     }
+    @State private var filter = KanbanBoardFilter()
+    @State private var layout = KanbanLayout.board
     @State private var boardCache = BoardCache()
     @State private var expansion = KanbanLaneExpansionState()
     @State private var drag = KanbanDragController()
@@ -98,6 +101,7 @@ struct KanbanBoardView: View, Equatable {
     nonisolated static func == (lhs: KanbanBoardView, rhs: KanbanBoardView) -> Bool {
         lhs.selectedTaskID == rhs.selectedTaskID
             && lhs.selectedBoardSlug == rhs.selectedBoardSlug
+            && lhs.isLoadingBoard == rhs.isLoadingBoard
             && lhs.unblockTaskIDs == rhs.unblockTaskIDs
             && lhs.loadingDetailTaskID == rhs.loadingDetailTaskID
             && lhs.actions == rhs.actions
@@ -112,51 +116,33 @@ struct KanbanBoardView: View, Equatable {
     }
 
     var body: some View {
-        var snapshot = boardCache.resolve(tasks, bots, visibleBots)
-        if let placement = drag.placement {
-            snapshot = snapshot.placing(placement.taskID, in: placement.lane, at: placement.index)
-        }
-        // Relative activity only needs minute resolution; one shared clock
-        // replaces a per-card live timer.
-        return TimelineView(.periodic(from: .now, by: 60)) { context in
-            ScrollView(.horizontal, showsIndicators: true) {
-                HStack(alignment: .top, spacing: 10) {
-                    ForEach(KanbanLane.allCases) { lane in
-                        let laneTasks = snapshot.tasks(in: lane)
-                        Group {
-                            if expansion.isExpanded(lane, hasTasks: !laneTasks.isEmpty) {
-                                expandedLane(lane, tasks: laneTasks, snapshot: snapshot, now: context.date)
-                            } else {
-                                KanbanLaneRail(lane: lane, count: laneTasks.count, isDropTarget: drag.target == lane) {
-                                    expansion.expand(lane, hasTasks: !laneTasks.isEmpty)
-                                }
-                            }
-                        }
-                        .animation(motion, value: drag.target == lane)
-                        .onGeometryChange(for: CGRect.self) {
-                            $0.frame(in: .named(KanbanDragController.space))
-                        } action: { [drag] in
-                            drag.laneFrames[lane] = $0
-                        }
+        let visible = filter.apply(to: tasks, originalIDs: originalTaskIDs) { gateways[$0]?.name }
+        let snapshot = boardCache.resolve(visible, bots, visibleBots)
+        return VStack(spacing: 10) {
+            KanbanBoardTools(filter: $filter, layout: $layout, shown: visible.count, total: tasks.count)
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                if isLoadingBoard {
+                    DockLoadingState(title: "Loading board…", detail: "Reading Kanban tasks from Hermes.")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if visible.isEmpty && filter != KanbanBoardFilter() {
+                    DockEmptyState(
+                        title: "No matching tasks", detail: "Try another search or focus.", icon: .magnifyingGlass
+                    ) {
+                        Button("Reset search and focus") { filter = KanbanBoardFilter() }
+                            .buttonStyle(.dockLink)
                     }
-                }
-                .dockPadding(.bottom, 8)
-                .frame(maxHeight: .infinity, alignment: .top)
-            }
-            .overlay(alignment: .topLeading) {
-                if let session = drag.session {
-                    KanbanDragGhost(controller: drag, session: session) {
-                        card(
-                            session.task, lane: session.source, snapshot: snapshot, now: context.date, draggable: false)
-                    }
-                    .id(session.task.id)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if layout == .list {
+                    taskList(visible, snapshot: snapshot, now: context.date)
+                } else {
+                    lanes(snapshot, now: context.date)
                 }
             }
-            .coordinateSpace(name: KanbanDragController.space)
         }
-        .onAppear(perform: syncDrag)
-        .onChange(of: tasks) { _, tasks in
-            syncDrag()
+        .onChange(of: selectedBoardSlug) { filter = KanbanBoardFilter() }
+        .onAppear { syncDrag(visible) }
+        .onChange(of: visible) { _, tasks in
+            syncDrag(tasks)
             // Hermes answered: the card is in its new lane, or the move failed.
             if let placement = drag.placement,
                 tasks.contains(where: {
@@ -167,7 +153,7 @@ struct KanbanBoardView: View, Equatable {
             }
         }
         .onChange(of: pendingActionIDs) {
-            syncDrag()
+            syncDrag(visible)
             guard let placement = drag.placement, !drag.isPending(placement.taskID) else { return }
             // A failed move may not change the board, so do not wait for a refresh forever.
             Task {
@@ -175,15 +161,74 @@ struct KanbanBoardView: View, Equatable {
                 if drag.placement == placement { withAnimation(motion) { drag.placement = nil } }
             }
         }
-        .onChange(of: verifiedTaskRoutes) { syncDrag() }
-        .onChange(of: reduceMotion) { syncDrag() }
+        .onChange(of: verifiedTaskRoutes) { syncDrag(visible) }
+        .onChange(of: reduceMotion) { syncDrag(visible) }
+    }
+
+    private func taskList(
+        _ tasks: [KanbanTaskSummary], snapshot: KanbanBoardPresentation.Snapshot, now: Date
+    ) -> some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(tasks) { task in
+                    card(
+                        task, lane: KanbanBoardPresentation.lane(for: task.status),
+                        snapshot: snapshot, now: now, draggable: false)
+                    Divider()
+                }
+            }
+        }
+        .overlay {
+            if tasks.isEmpty { DockEmptyState(title: "No tasks to show", icon: .listChecks) }
+        }
+    }
+
+    private func lanes(_ base: KanbanBoardPresentation.Snapshot, now: Date) -> some View {
+        var snapshot = base
+        if let placement = drag.placement {
+            snapshot = snapshot.placing(placement.taskID, in: placement.lane, at: placement.index)
+        }
+        return ScrollView(.horizontal, showsIndicators: true) {
+            HStack(alignment: .top, spacing: 10) {
+                ForEach(KanbanLane.allCases) { lane in
+                    let laneTasks = snapshot.tasks(in: lane)
+                    Group {
+                        if expansion.isExpanded(lane, hasTasks: !laneTasks.isEmpty) {
+                            expandedLane(lane, tasks: laneTasks, snapshot: snapshot, now: now)
+                        } else {
+                            KanbanLaneRail(lane: lane, count: laneTasks.count, isDropTarget: drag.target == lane) {
+                                expansion.expand(lane, hasTasks: !laneTasks.isEmpty)
+                            }
+                        }
+                    }
+                    .animation(motion, value: drag.target == lane)
+                    .onGeometryChange(for: CGRect.self) {
+                        $0.frame(in: .named(KanbanDragController.space))
+                    } action: { [drag] in
+                        drag.laneFrames[lane] = $0
+                    }
+                }
+            }
+            .dockPadding(.bottom, 8)
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+        .overlay(alignment: .topLeading) {
+            if let session = drag.session {
+                KanbanDragGhost(controller: drag, session: session) {
+                    card(
+                        session.task, lane: session.source, snapshot: snapshot, now: now, draggable: false)
+                }
+                .id(session.task.id)
+            }
+        }
+        .coordinateSpace(name: KanbanDragController.space)
     }
 
     private var motion: Animation? {
         reduceMotion || !DockThemeStyle.current.animates ? nil : .dockEase(duration: 0.22)
     }
 
-    private func syncDrag() {
+    private func syncDrag(_ tasks: [KanbanTaskSummary]) {
         drag.tasks = tasks
         drag.pendingActionIDs = pendingActionIDs
         drag.motion = motion
@@ -211,7 +256,7 @@ struct KanbanBoardView: View, Equatable {
             pendingActionIDs: pendingActionIDs.filter { $0.hasSuffix(":\(task.id)") },
             isLoadingDetail: loadingDetailTaskID == task.id,
             assignableBots: bots,
-            isLifted: isLifted,
+            isLifted: isLifted, isList: layout == .list,
             drag: draggable ? drag : nil,
             onSelect: onSelect,
             onAction: onAction,
@@ -230,18 +275,11 @@ struct KanbanBoardView: View, Equatable {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
                 DockStatusIcon(state: lane.statusIconState, size: 13, animates: false)
-                Text(lane.rawValue.uppercased())
-                    .dockFont(.metadata, weight: .semibold)
-                    .tracking(0.8)
-                    .foregroundStyle(Color.dockSecondaryText)
+                Text(lane.rawValue)
+                    .dockFont(.body, weight: .semibold)
+                    .foregroundStyle(Color.dockPrimaryText)
                     .lineLimit(1)
-                Text("\(laneTasks.count)")
-                    .dockFont(.compactStatus, weight: .semibold, design: .monospaced)
-                    .foregroundStyle(lane.color)
-                    .dockPadding(.horizontal, 6)
-                    .dockPadding(.vertical, 2)
-                    .background(lane.color.opacity(0.12))
-                    .clipShape(Capsule())
+                Text("\(laneTasks.count)").dockPill(tint: lane.color)
                 Spacer(minLength: 4)
                 Button {
                     expansion.collapse(lane, hasTasks: !laneTasks.isEmpty)
@@ -418,6 +456,7 @@ private struct KanbanTaskCard: View, Equatable {
     let isLoadingDetail: Bool
     let assignableBots: [BotSummary]
     let isLifted: Bool
+    let isList: Bool
     /// The board's drag controller; `nil` for the lifted copy, which is not interactive.
     let drag: KanbanDragController?
     let onSelect: (KanbanTaskSummary) -> Void
@@ -442,6 +481,7 @@ private struct KanbanTaskCard: View, Equatable {
         lhs.isSelected == rhs.isSelected
             && lhs.isLoadingDetail == rhs.isLoadingDetail
             && lhs.isLifted == rhs.isLifted
+            && lhs.isList == rhs.isList
             && lhs.drag === rhs.drag
             && lhs.activityLabel == rhs.activityLabel
             && lhs.actions == rhs.actions
@@ -461,55 +501,8 @@ private struct KanbanTaskCard: View, Equatable {
         #endif
         let destinations = actions.destinations(for: task.status)
         let isDraggable = drag != nil && !destinations.isEmpty && !isMutationPending
-        VStack(alignment: .leading, spacing: 6) {
-            Text(task.title)
-                .dockFont(.body, weight: .semibold)
-                .foregroundStyle(Color.dockPrimaryText)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .dockPadding(.trailing, 24)
-
-            if let gateway {
-                GatewaySessionPill(name: gateway.name, isLocal: gateway.isLocal)
-            }
-
-            // Format only mounted cards; task bodies can be large on old boards.
-            if let summary = KanbanBoardPresentation.cardDetail(task.detail) ?? nonEmpty(task.detail) {
-                Text(summary)
-                    .dockFont(.metadata)
-                    .foregroundStyle(Color.dockSecondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: 6) {
-                if let priority = nonEmpty(task.priority) {
-                    TaskPriorityBars(priority: priority, showsValue: true)
-                }
-                if let assignee = nonEmpty(task.assignee) {
-                    assigneeLabel(assignee)
-                } else {
-                    Text("Unassigned")
-                        .foregroundStyle(Color.dockMetadataText)
-                }
-                Spacer(minLength: 6)
-                Text(activityLabel)
-                    .foregroundStyle(Color.dockMetadataText)
-                    .layoutPriority(1)
-            }
-            .dockFont(.compactStatus, weight: .medium)
-            .lineLimit(1)
-        }
-        .dockPadding(.horizontal, 10)
-        .dockPadding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .dockCard(padding: 0, isActive: isHovered)
-        .overlay {
-            if isSelected {
-                DockThemeShape(cornerRadius: DockLayout.paneRadius, role: .pane)
-                    .stroke(Color.dockAccent.opacity(0.7), lineWidth: 1)
-            }
+        Group {
+            if isList { listRow } else { boardCard }
         }
         .opacity(isLifted ? 0 : 1)
         .overlay {
@@ -580,6 +573,107 @@ private struct KanbanTaskCard: View, Equatable {
         .accessibilityAction { onSelect(task) }
     }
 
+    private var listRow: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 5) {
+                DockStatusIcon(state: lane.statusIconState, size: 13, animates: false)
+                Text(lane.rawValue).foregroundStyle(lane.color)
+            }
+            .frame(width: 86, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(task.title)
+                    .dockFont(.body, weight: .semibold)
+                    .foregroundStyle(Color.dockPrimaryText)
+                HStack(spacing: 6) {
+                    if let gateway {
+                        GatewaySessionPill(name: gateway.name, isLocal: gateway.isLocal)
+                    }
+                    Text(originalID ?? task.id).truncationMode(.middle)
+                    if task.parentCount > 0 {
+                        DockIconLabel("\(task.parentCount)", icon: .link)
+                            .help("Depends on \(task.parentCount) tasks")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Group {
+                if let priority = nonEmpty(task.priority) {
+                    TaskPriorityBars(priority: priority, showsValue: true)
+                } else {
+                    Text("—").accessibilityLabel("No priority")
+                }
+            }
+            .frame(width: 54, alignment: .leading)
+            Group {
+                if let assignee = nonEmpty(task.assignee) {
+                    assigneeLabel(assignee)
+                } else {
+                    Text("Unassigned")
+                }
+            }
+            .frame(width: 100, alignment: .leading)
+            Text(activityLabel).frame(width: 70, alignment: .trailing)
+        }
+        .lineLimit(1)
+        .dockFont(.metadata)
+        .foregroundStyle(Color.dockMetadataText)
+        .dockPadding(.trailing, 28)
+        .dockListRow(isHighlighted: isSelected || isHovered)
+    }
+
+    private var boardCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(task.title)
+                .dockFont(.body, weight: .semibold)
+                .foregroundStyle(Color.dockPrimaryText)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .dockPadding(.trailing, 24)
+
+            if let gateway {
+                GatewaySessionPill(name: gateway.name, isLocal: gateway.isLocal)
+            }
+
+            // Format only mounted cards; task bodies can be large on old boards.
+            if let summary = KanbanBoardPresentation.cardDetail(task.detail) ?? nonEmpty(task.detail) {
+                Text(summary)
+                    .dockFont(.metadata)
+                    .foregroundStyle(Color.dockSecondaryText)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 6) {
+                if let priority = nonEmpty(task.priority) {
+                    TaskPriorityBars(priority: priority, showsValue: true)
+                }
+                if let assignee = nonEmpty(task.assignee) {
+                    assigneeLabel(assignee)
+                } else {
+                    Text("Unassigned")
+                        .foregroundStyle(Color.dockMetadataText)
+                }
+                Spacer(minLength: 6)
+                Text(activityLabel)
+                    .foregroundStyle(Color.dockMetadataText)
+                    .layoutPriority(1)
+            }
+            .dockFont(.compactStatus, weight: .medium)
+            .lineLimit(1)
+        }
+        .dockPadding(.horizontal, 10)
+        .dockPadding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dockCard(padding: 0, isActive: isHovered)
+        .overlay {
+            if isSelected {
+                DockThemeShape(cornerRadius: DockLayout.paneRadius, role: .pane)
+                    .stroke(Color.dockAccent.opacity(0.7), lineWidth: 1)
+            }
+        }
+    }
+
     private func cancelInterruptedDrag() {
         guard let drag, let session = drag.session, session.task.id == task.id, session.source == lane else { return }
         // Gesture state also resets on a normal release. Give onEnded first claim to settle it.
@@ -607,6 +701,10 @@ private struct KanbanTaskCard: View, Equatable {
         if actions.details {
             Button("Details", icon: .fileText) { onSelect(task) }
                 .disabled(isLoadingDetail)
+        }
+        Button("Copy task ID", icon: .copy) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(originalID ?? task.id, forType: .string)
         }
         if actions.edit {
             Button("Edit task…", icon: .pencilSimple) { onEdit(task) }
