@@ -76,7 +76,7 @@ struct WorkActivitySummaryView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .frame(height: 180)
+            .frame(height: OnDeviceAssist.isAvailable ? 180 : 54)
             .dockFont(.body)
             .foregroundStyle(Color.dockSecondaryText)
             OnDeviceAssistNotice(

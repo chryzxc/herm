@@ -142,19 +142,14 @@ struct WorkActivityView: View, Equatable {
                         }
                     } else {
                         VStack(alignment: .leading, spacing: 16) {
-                            // Pinned: the grid never scrolls away, so another day is always one click off.
-                            gridCard(index, wide: false)
-                            detail(index, includesSummary: true)
+                            if scope != .month { gridCard(index, wide: false) }
+                            detail(index, narrow: true)
                         }
                     }
                 }
-            } else if let error = refreshState?.error {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Activity unavailable").dockFont(.body, weight: .semibold)
-                    Text(error).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
-                }
-                .frame(maxWidth: .infinity, minHeight: 320, alignment: .center)
-                .dockCard(padding: 14)
+            } else if refreshState?.isRefreshing != true, let error = refreshState?.error {
+                unavailable(error)
+                    .frame(minHeight: 320)
             } else {
                 // Also covers the beat before the first fetch is even marked refreshing.
                 DockLoadingState(
@@ -188,13 +183,12 @@ struct WorkActivityView: View, Equatable {
             month: month,
             selected: selected,
             today: calendar.startOfDay(for: Date()),
-            showsMonth: scope != .week,
-            selectable: scope == .day,
+            showsMonth: scope == .month || (wide && scope == .day),
+            marksSelection: scope == .day,
             scopeWeek: scope == .week ? weekBounds.start...weekBounds.end : nil,
-            onSelect: select,
-            onOpenBusiestDay: { date in
-                select(date)
+            onSelect: { date in
                 scopeRaw = CalendarScope.day.rawValue
+                select(date)
             },
             onMove: { _ = moveSelection($0) }
         )
@@ -210,21 +204,17 @@ struct WorkActivityView: View, Equatable {
 
     /// The only scrolling region beside the wide-layout calendar; each scope starts at the top.
     @ViewBuilder
-    private func detail(_ index: WorkCalendarIndex, includesSummary: Bool = false) -> some View {
+    private func detail(_ index: WorkCalendarIndex, narrow: Bool = false) -> some View {
         if loadedIndex == nil {
-            VStack(alignment: .leading, spacing: 6) {
-                if refreshState?.isRefreshing != true, let error = refreshState?.error {
-                    Text("Activity unavailable").dockFont(.body, weight: .semibold)
-                    Text(error).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
-                } else {
-                    DockLoadingIndicator().controlSize(.small)
-                }
+            if refreshState?.isRefreshing != true, let error = refreshState?.error {
+                unavailable(error)
+            } else {
+                DockLoadingState(title: "Loading activity…")
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             HoverPausingScrollView {
                 VStack(spacing: 16) {
-                    if includesSummary { summaryCard }
+                    if narrow && scope == .month { gridCard(index, wide: false) }
                     switch scope {
                     case .day:
                         CalendarDayPane(
@@ -249,6 +239,7 @@ struct WorkActivityView: View, Equatable {
                             activity,
                             title: month.formatted(.dateTime.month(.wide).year()))
                     }
+                    if narrow { summaryCard }
                 }
                 .dockPadding(.bottom, 16)
                 .dockPadding(.trailing, 16)
@@ -279,6 +270,21 @@ struct WorkActivityView: View, Equatable {
     }
 
     // MARK: Toolbar
+
+    private func unavailable(_ message: String) -> some View {
+        DockEmptyState(title: "Activity unavailable", detail: message, icon: .warning) {
+            Button("Retry", action: refresh).buttonStyle(.dockSecondary)
+        }
+        .frame(maxWidth: 360)
+        .dockPadding(DockSpacing.section)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func refresh() {
+        control.refreshGlobalKanban()
+        control.refreshCronRuns()
+        control.refreshWorkCalendar(month: month, repoPaths: repoPaths, force: true)
+    }
 
     private var toolbar: some View {
         let style = DockThemePalette(theme: DockThemeRuntime.current)
@@ -321,11 +327,7 @@ struct WorkActivityView: View, Equatable {
                 label: refreshState?.isRefreshing == true ? "Refreshing calendar" : "Refresh calendar",
                 isBusy: refreshState?.isRefreshing == true, hasBackground: false,
                 style: style
-            ) {
-                control.refreshGlobalKanban()
-                control.refreshCronRuns()
-                control.refreshWorkCalendar(month: month, repoPaths: repoPaths, force: true)
-            }
+            ) { refresh() }
         }
         .frame(minHeight: DockControlMetrics.hitTarget)
         .dockPadding(.bottom, 16)
@@ -409,24 +411,26 @@ private enum CalendarScope: String, CaseIterable {
 /// The week strip or month grid. Equatable so model churn that leaves the
 /// month alone never re-lays out the cells.
 private struct CalendarGridCard: View, Equatable {
+    private let themeRevision = DockThemeRuntime.revision
     let index: WorkCalendarIndex
     let month: Date
     let selected: Date
     let today: Date
     let showsMonth: Bool
     /// Only the Day scope picks a single day.
-    var selectable = true
+    var marksSelection = true
     /// The selected week, tinted when the Week scope is active.
     var scopeWeek: ClosedRange<Date>?
     let onSelect: (Date) -> Void
-    let onOpenBusiestDay: (Date) -> Void
     let onMove: (Int) -> Void
 
     private var calendar: Calendar { .current }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.month == rhs.month && lhs.selected == rhs.selected && lhs.today == rhs.today
-            && lhs.showsMonth == rhs.showsMonth && lhs.selectable == rhs.selectable && lhs.scopeWeek == rhs.scopeWeek
+        lhs.themeRevision == rhs.themeRevision && lhs.month == rhs.month && lhs.selected == rhs.selected
+            && lhs.today == rhs.today
+            && lhs.showsMonth == rhs.showsMonth && lhs.marksSelection == rhs.marksSelection
+            && lhs.scopeWeek == rhs.scopeWeek
             && lhs.index == rhs.index
     }
 
@@ -464,7 +468,7 @@ private struct CalendarGridCard: View, Equatable {
                 Button(
                     "Busiest day: \(date.formatted(.dateTime.month(.abbreviated).day())) (\(day.activityCount) events)"
                 ) {
-                    onOpenBusiestDay(date)
+                    onSelect(date)
                 }
                 .buttonStyle(.dockLink)
                 .help("Open the day with the most recorded sessions, tasks, commits, and automation runs this month")
@@ -487,17 +491,14 @@ private struct CalendarGridCard: View, Equatable {
                                 date: date,
                                 dayNumber: calendar.component(.day, from: date),
                                 day: index.day(date),
-                                isSelected: selectable && date == selected,
+                                isSelected: marksSelection && date == selected,
                                 isInScope: scopeWeek?.contains(date) ?? false,
                                 isToday: date == today,
                                 isFuture: date > today
                             )
                             .equatable()
-                            if selectable {
-                                cell.dockHoverable().dockTapAction { onSelect(date) }
-                            } else {
-                                cell
-                            }
+                            cell.dockHoverable().dockTapAction { onSelect(date) }
+                                .accessibilityHint("Open day details")
                         } else {
                             Color.clear.frame(maxWidth: .infinity, minHeight: 56)
                         }
@@ -613,6 +614,7 @@ private struct CalendarGridCard: View, Equatable {
 
 /// A week's or month's totals and records, with the same detail sections as Day.
 private struct CalendarRangePane: View, Equatable {
+    private let themeRevision = DockThemeRuntime.revision
     let title: String
     let range: WorkRange
     let jobNames: [String: String]
@@ -623,37 +625,45 @@ private struct CalendarRangePane: View, Equatable {
     let onOpenSession: (SessionSummary) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.title == rhs.title && lhs.range == rhs.range && lhs.jobNames == rhs.jobNames
+        lhs.themeRevision == rhs.themeRevision && lhs.title == rhs.title && lhs.range == rhs.range
+            && lhs.jobNames == rhs.jobNames
             && lhs.botsByID == rhs.botsByID && lhs.avatarImages == rhs.avatarImages
     }
 
+    private enum Rhythm: String, CaseIterable {
+        case days = "Daily"
+        case hours = "Hourly"
+    }
+    @State private var rhythm = Rhythm.days
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                DockSectionLabel(title: title).dockPadding(.leading, 2)
-                Spacer(minLength: 8)
-            }
             if range.isEmpty {
-                HStack(spacing: 8) {
-                    DockIcon(.calendarBlank).dockFont(.conversation).foregroundStyle(Color.dockMetadataText)
-                    Text("Nothing was recorded in this range.").dockFont(.body).foregroundStyle(Color.dockMetadataText)
-                }
-                .frame(maxWidth: .infinity, minHeight: 80)
-                .dockCard(padding: 0)
-            } else {
-                overview
-                CalendarHourlyRhythm(hours: range.hours)
-                    .dockPadding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Nothing was recorded for \(title).")
+                    .dockFont(.body).foregroundStyle(Color.dockMetadataText)
+                    .frame(maxWidth: .infinity, minHeight: 80)
                     .dockCard(padding: 0)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        DockSectionLabel(title: title)
+                        Spacer(minLength: 8)
+                        DockTabBar(options: Rhythm.allCases, selection: $rhythm, title: \.rawValue)
+                    }
+                    if rhythm == .days {
+                        CalendarDayBars(points: range.points, onOpenDay: onOpenDay)
+                    } else {
+                        CalendarHourlyRhythm(hours: range.hours)
+                    }
+                    Text(periodStats)
+                        .dockFont(.metadata).monospacedDigit().foregroundStyle(Color.dockSecondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .dockCard(padding: 14)
                 CalendarActivityDetails(
                     activity: range, showsDates: true, jobNames: jobNames, botsByID: botsByID,
                     avatarImages: avatarImages, onOpenTask: onOpenTask, onOpenSession: onOpenSession
                 )
-                CalendarDayBars(points: range.points, onOpenDay: onOpenDay)
-                    .dockPadding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .dockCard(padding: 0)
                 if range.weekdayMeans.contains(where: { $0 > 0 }) { weekdayPattern }
                 if !range.assignees.isEmpty {
                     CalendarLeaderboard(title: "Assignees", rows: range.assignees, unit: "tasks") { id in
@@ -700,54 +710,25 @@ private struct CalendarRangePane: View, Equatable {
         .dockCard(padding: 0)
     }
 
-    /// Measured figures in the metric role; zero-value figures are left out so the page fits any kind of work.
-    private var overview: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 150), spacing: 0, alignment: .topLeading)], alignment: .leading,
-            spacing: 0
-        ) {
-            if !range.pullRequests.isEmpty {
-                metric(
-                    "PRs merged", "\(range.pullRequests.count)",
-                    detail: !range.commits.isEmpty ? "\(range.commits.count) commits" : nil)
-            } else if !range.commits.isEmpty {
-                metric("Commits", "\(range.commits.count)", detail: nil)
-            }
-            if !range.tasks.isEmpty { metric("Tasks done", "\(range.tasks.count)", detail: nil) }
-            if !range.sessions.isEmpty {
-                metric("Sessions", "\(range.sessions.count)", detail: "\(range.activeDays) active days")
-            }
-            if range.activeHours > 0 {
-                metric(
-                    "Hours with events", "\(range.activeHours)h",
-                    detail: range.vsUsual.map { "\($0 > 0 ? "↑" : "↓") \(abs($0))% vs usual" })
-            }
-            if range.longestStretch > 1 {
-                metric("Consecutive hours", "\(range.longestStretch)h", detail: "within a day")
-            }
-            if !range.runs.isEmpty { metric("Automation runs", "\(range.runs.count)", detail: nil) }
-            if range.streak > 0 { metric("Streak", "\(range.streak)", detail: range.streak == 1 ? "day" : "days") }
-            if range.cost > 0 {
-                metric(
-                    "Spent", UsageWorkspaceView.cost(range.cost),
-                    detail: range.shippedItems > 0
-                        ? "\(UsageWorkspaceView.cost(range.cost / Double(range.shippedItems))) per item" : nil)
-            } else if range.tokens > 0 {
-                metric("Tokens", UsageWorkspaceView.tokens(range.tokens), detail: nil)
-            }
+    private var periodStats: String {
+        var stats = [
+            range.activeDays == 1 ? "1 active day" : "\(range.activeDays) active days",
+            range.activeHours == 1 ? "1 hour with events" : "\(range.activeHours) hours with events",
+        ]
+        if let change = range.vsUsual {
+            stats.append("\(change.formatted(.number.sign(strategy: .always())))% events per active day vs usual")
         }
-        .dockCard(padding: 0)
-    }
-
-    private func metric(_ title: String, _ value: String, detail: String?) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            DockSectionLabel(title: title)
-            Text(value).dockFont(.metric).foregroundStyle(Color.dockPrimaryText).lineLimit(1)
-            Text(detail ?? " ").dockFont(.metadata).foregroundStyle(Color.dockMetadataText).lineLimit(1)
+        if range.longestStretch > 1 { stats.append("\(range.longestStretch) consecutive hours in a day") }
+        if range.streak > 0 { stats.append("\(range.streak)-day streak") }
+        if range.cost > 0 {
+            stats.append("\(UsageWorkspaceView.cost(range.cost)) estimated")
+            if range.shippedItems > 0 {
+                stats.append("\(UsageWorkspaceView.cost(range.cost / Double(range.shippedItems))) per shipped item")
+            }
+        } else if range.tokens > 0 {
+            stats.append("\(UsageWorkspaceView.tokens(range.tokens)) tokens")
         }
-        .dockPadding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        return stats.joined(separator: "  ·  ")
     }
 }
 
@@ -865,6 +846,7 @@ private struct CalendarLeaderboard<Label: View>: View {
 
 /// The selected day: header, hourly rhythm, then shipped and worked-on columns.
 private struct CalendarDayPane: View, Equatable {
+    private let themeRevision = DockThemeRuntime.revision
     let date: Date
     let day: WorkDay
     /// Mean activity on the month's other active days, for the comparison chip.
@@ -880,7 +862,8 @@ private struct CalendarDayPane: View, Equatable {
     private var calendar: Calendar { .current }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.date == rhs.date && lhs.day == rhs.day && lhs.usualActivity == rhs.usualActivity
+        lhs.themeRevision == rhs.themeRevision && lhs.date == rhs.date && lhs.day == rhs.day
+            && lhs.usualActivity == rhs.usualActivity
             && lhs.activity == rhs.activity && lhs.jobNames == rhs.jobNames
             && lhs.botsByID == rhs.botsByID && lhs.avatarImages == rhs.avatarImages
     }
@@ -980,11 +963,19 @@ private struct CalendarDayPane: View, Equatable {
 
     private var subtitle: String {
         var parts: [String] = []
-        if !day.pullRequests.isEmpty { parts.append("\(day.pullRequests.count) PRs merged") }
-        if !day.doneTasks.isEmpty { parts.append("\(day.doneTasks.count) tasks done") }
-        if !day.commits.isEmpty { parts.append("\(day.commits.count) commits") }
-        if !day.sessions.isEmpty { parts.append("\(day.sessions.count) sessions") }
-        if !day.cronRuns.isEmpty { parts.append("\(day.cronRuns.count) automation runs") }
+        if !day.pullRequests.isEmpty {
+            parts.append(day.pullRequests.count == 1 ? "1 PR merged" : "\(day.pullRequests.count) PRs merged")
+        }
+        if !day.doneTasks.isEmpty {
+            parts.append(day.doneTasks.count == 1 ? "1 task done" : "\(day.doneTasks.count) tasks done")
+        }
+        if !day.commits.isEmpty { parts.append(day.commits.count == 1 ? "1 commit" : "\(day.commits.count) commits") }
+        if !day.sessions.isEmpty {
+            parts.append(day.sessions.count == 1 ? "1 session" : "\(day.sessions.count) sessions")
+        }
+        if !day.cronRuns.isEmpty {
+            parts.append(day.cronRuns.count == 1 ? "1 automation run" : "\(day.cronRuns.count) automation runs")
+        }
         if parts.isEmpty, day.usage != nil { parts.append("Usage recorded") }
         if let first = day.firstAt, let last = day.lastAt, last > first {
             let span = Duration.seconds(last.timeIntervalSince(first)).formatted(
@@ -1006,7 +997,7 @@ private struct CalendarDayPane: View, Equatable {
             ) {
                 if day.activeHours > 0 {
                     calendarStat(
-                        "\(day.activeHours) hours with events",
+                        day.activeHours == 1 ? "1 hour with events" : "\(day.activeHours) hours with events",
                         day.longestStretch > 1 ? "\(day.longestStretch) consecutive hours" : "recorded timestamps")
                 }
                 if let change { calendarStat("\(change > 0 ? "↑" : "↓") \(abs(change))%", "vs your usual day") }
@@ -1028,12 +1019,29 @@ private struct CalendarActivityDetails: View {
     @State private var expanded: Set<String> = []
     private let rowCap = 8
 
+    @State private var filter = WorkRecordFilter()
+
     var body: some View {
+        let records = filter.records(in: activity, jobNames: jobNames)
         LazyVStack(spacing: 12) {
-            if !activity.isEmpty { WorkActivityBreakdown(activity: activity) }
-            if !activity.tasks.isEmpty || !activity.commits.isEmpty || !activity.pullRequests.isEmpty { shippedColumn }
-            if !activity.sessions.isEmpty || !activity.runs.isEmpty || activity.hasUsage { workedColumn }
+            if !activity.isEmpty {
+                if activity.hasRecords {
+                    WorkActivityBreakdown(activity: activity, filter: $filter)
+                    if !records.hasRecords {
+                        DockEmptyState(title: "No matching records", icon: .magnifyingGlass) {
+                            Button("Clear filters") { filter = WorkRecordFilter() }.buttonStyle(.dockLink)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 60)
+                    }
+                    if records.hasShippedRecords {
+                        shippedColumn(records)
+                    }
+                    if !records.sessions.isEmpty || !records.runs.isEmpty { workedColumn(records) }
+                }
+                WorkActivityUsageView(activity: activity).dockCard(padding: 14)
+            }
         }
+        .onChange(of: filter) { expanded.removeAll() }
     }
 
     private func timestamp(_ date: Date) -> String {
@@ -1045,7 +1053,7 @@ private struct CalendarActivityDetails: View {
     // MARK: Columns
 
     @ViewBuilder
-    private var shippedColumn: some View {
+    private func shippedColumn(_ activity: WorkRange) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             if !activity.pullRequests.isEmpty {
                 section("Pull requests merged", count: activity.pullRequests.count) {
@@ -1090,7 +1098,7 @@ private struct CalendarActivityDetails: View {
     }
 
     @ViewBuilder
-    private var workedColumn: some View {
+    private func workedColumn(_ activity: WorkRange) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             if !activity.sessions.isEmpty {
                 section("Sessions", count: activity.sessions.count) {
@@ -1115,7 +1123,8 @@ private struct CalendarActivityDetails: View {
                             tint: job.failed > 0 ? CalendarInk.failed : CalendarInk.automation,
                             title: jobNames[job.id] ?? job.id,
                             meta: [
-                                "\(job.runs) runs", job.failed > 0 ? "\(job.failed) failed" : nil,
+                                job.runs == 1 ? "1 run" : "\(job.runs) runs",
+                                job.failed > 0 ? "\(job.failed) failed" : nil,
                                 job.last.map { "last \(timestamp($0))" },
                             ]
                             .compactMap { $0 }.joined(separator: " · "),
@@ -1123,7 +1132,6 @@ private struct CalendarActivityDetails: View {
                     }
                 }
             }
-            WorkActivityUsageView(activity: activity)
         }
         .dockPadding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1314,6 +1322,7 @@ private struct CalendarRowButtonStyle: ButtonStyle {
 
 /// Equatable so a cell only redraws when its own day changes.
 private struct CalendarDayCell: View, Equatable {
+    private let themeRevision = DockThemeRuntime.revision
     let date: Date
     let dayNumber: Int
     let day: WorkDay?
@@ -1326,7 +1335,8 @@ private struct CalendarDayCell: View, Equatable {
 
     // Explicit because the @State properties above are not Equatable.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.date == rhs.date && lhs.day == rhs.day && lhs.isSelected == rhs.isSelected && lhs.isInScope == rhs.isInScope
+        lhs.themeRevision == rhs.themeRevision && lhs.date == rhs.date && lhs.day == rhs.day
+            && lhs.isSelected == rhs.isSelected && lhs.isInScope == rhs.isInScope
             && lhs.isToday == rhs.isToday && lhs.isFuture == rhs.isFuture
     }
 
@@ -1378,7 +1388,7 @@ private struct CalendarDayCell: View, Equatable {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "\(isToday ? "Today, " : "")Day \(dayNumber), \(shipped) shipped, \(day?.sessions.count ?? 0) sessions"
+            "\(isToday ? "Today, " : "")Day \(dayNumber), \(shipped) shipped, \(day?.sessions.count ?? 0) sessions, \(day?.cronRuns.count ?? 0) runs\(day?.hasFailedRun == true ? ", includes failures" : "")"
         )
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }

@@ -5,6 +5,33 @@ import Testing
 
 @MainActor
 struct YearActivityTests {
+    @Test func narrowHeatmapKeepsMonthLabelsWithinTheChartAndApart() {
+        func position(_ day: Int, _ week: Int, previousEnd: CGFloat? = nil) -> CGFloat? {
+            UsageHeatmap.monthLabelX(
+                day: day, columnX: CGFloat(week * 6), labelWidth: 24, canvasWidth: 318, previousEnd: previousEnd)
+        }
+        #expect(position(21, 0) == nil)
+        #expect(position(28, 1) == nil)
+        #expect(position(4, 2) == 12)
+        #expect(position(1, 6, previousEnd: 36) == nil)
+        #expect(position(6, 52, previousEnd: 284) == 294)
+    }
+
+    @Test func heatmapHoverSkipsTheLabelBandAtEveryWidth() {
+        for pitch: CGFloat in [6, 10, 24] {
+            let labelHeight: CGFloat = 21
+            func day(_ x: CGFloat, _ y: CGFloat) -> Int? {
+                UsageHeatmap.dayIndex(at: CGPoint(x: x, y: y), pitch: pitch, labelHeight: labelHeight)
+            }
+            #expect(day(0, labelHeight - 1) == nil)
+            #expect(day(0, labelHeight) == 0)
+            #expect(day(pitch, labelHeight + pitch * 2) == 9)
+            #expect(day(pitch * 53 - 1, labelHeight + pitch * 7 - 1) == 370)
+            #expect(day(0, labelHeight + pitch * 7) == nil)
+            #expect(day(pitch * 53, labelHeight) == nil)
+        }
+    }
+
     @Test func spendLoadsRecentReportFirstAndSharesRequestsAcrossTabChanges() async {
         let client = YearActivityClient()
         let control = ControlCenterModel(rpc: HermesControlRPC(client: client))

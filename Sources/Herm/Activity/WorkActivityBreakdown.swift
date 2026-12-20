@@ -1,41 +1,77 @@
 import SwiftUI
 
-/// Counts remain separate: a merged PR may contain commits already listed here.
 struct WorkActivityBreakdown: View {
     let activity: WorkRange
+    @Binding var filter: WorkRecordFilter
+
+    init(activity: WorkRange, filter: Binding<WorkRecordFilter> = .constant(.init())) {
+        self.activity = activity
+        _filter = filter
+    }
+
+    private func tint(_ kind: WorkRecordFilter.Kind) -> Color {
+        switch kind {
+        case .merges, .runs: .dockMergedFill
+        case .tasks, .commits: .dockReviewFill
+        case .sessions: .dockInfoFill
+        case .failures: .dockWarningFill
+        }
+    }
 
     var body: some View {
-        let rows: [(String, Int, Color)] = [
-            ("Merged PRs", activity.pullRequests.count, .dockMergedFill),
-            ("Completed tasks", activity.tasks.count, .dockReviewFill),
-            ("Commits", activity.commits.count, .dockReviewFill),
-            ("Sessions", activity.sessions.count, .dockInfoFill),
-            ("Automation runs", activity.runs.count, .dockMergedFill),
-        ]
-        let peak = max(1, rows.map { $0.1 }.max() ?? 1)
+        let kinds = WorkRecordFilter.Kind.allCases.dropLast()
+        let peak = max(1, kinds.map { $0.count(in: activity) }.max() ?? 0)
+        let failed = WorkRecordFilter.Kind.failures.count(in: activity)
         VStack(alignment: .leading, spacing: 12) {
-            DockSectionLabel(title: "Recorded work")
-            ForEach(rows.indices, id: \.self) { index in
-                let row = rows[index]
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(row.0).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
-                        Spacer(minLength: 12)
-                        Text(row.1.formatted()).dockFont(.body, weight: .semibold)
-                            .monospacedDigit().foregroundStyle(Color.dockPrimaryText)
-                    }
-                    DockProgressBar(fraction: Double(row.1) / Double(peak), tint: row.2)
+            HStack(spacing: 12) {
+                DockSectionLabel(title: "Recorded work")
+                Spacer(minLength: 0)
+                if failed > 0 {
+                    Button("\(failed) failed \(failed == 1 ? "run" : "runs")") { filter.toggle(.failures) }
+                        .buttonStyle(.dockLink)
+                        .foregroundStyle(Color.dockWarning)
+                        .accessibilityAddTraits(filter.kind == .failures ? .isSelected : [])
                 }
-                .accessibilityElement(children: .combine)
             }
-            Text("Counts overlap; sessions are dated by latest activity. Hours show events, not time worked.")
+            LazyVGrid(
+                columns: Array(
+                    repeating: GridItem(.flexible(), spacing: 12, alignment: .topLeading), count: kinds.count),
+                spacing: 12
+            ) {
+                ForEach(kinds, id: \.self) { kind in
+                    let count = kind.count(in: activity)
+                    let selected = filter.kind == kind
+                    Button {
+                        filter.toggle(kind)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 4) {
+                                Text(count.formatted()).dockFont(.metric).monospacedDigit()
+                                Spacer(minLength: 0)
+                                if selected { DockIcon(.checkCircle).dockFont(.body) }
+                            }
+                            Text(kind.rawValue).dockFont(.body).underline(count > 0)
+                                .foregroundStyle(Color.dockSecondaryText)
+                            DockProgressBar(fraction: Double(count) / Double(peak), tint: tint(kind), minFill: 3)
+                        }
+                        .foregroundStyle(Color.dockPrimaryText)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.dockHover)
+                    .disabled(count == 0)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .help("Filter recorded work by \(kind.rawValue.lowercased())")
+                }
+            }
+            Text("Categories overlap. Sessions appear on the date of their latest activity.")
                 .dockFont(.metadata).foregroundStyle(Color.dockMetadataText)
-                .fixedSize(horizontal: false, vertical: true)
-            if !activity.runs.isEmpty {
-                let failed = activity.runs.filter(\.isFailure).count
-                Text("\(failed) of \(activity.runs.count) automation runs reported a failure.")
-                    .dockFont(.body)
-                    .foregroundStyle(failed > 0 ? Color.dockWarning : Color.dockSecondaryText)
+            Divider().overlay(Color.dockBorderLight)
+            HStack {
+                DockSearchField(placeholder: "Search records", text: $filter.query)
+                if let kind = filter.kind {
+                    Button("Clear \(kind.rawValue.lowercased())") { filter.kind = nil }
+                        .buttonStyle(.dockSecondary)
+                }
             }
         }
         .dockCard(padding: 14)

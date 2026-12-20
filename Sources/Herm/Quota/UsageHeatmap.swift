@@ -10,11 +10,13 @@ struct UsageHeatmap: View, Equatable {
         self.daily = daily
         values = Dictionary(daily.map { (Calendar.current.startOfDay(for: $0.day), $0) }, uniquingKeysWith: { $1 })
     }
+    private let themeRevision = DockThemeRuntime.revision
     private let today = Calendar.current.startOfDay(for: Date())
     @State private var metric: Metric = .tokens
-    @State private var selected: Date?
 
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.daily == rhs.daily && lhs.today == rhs.today }
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.themeRevision == rhs.themeRevision && lhs.daily == rhs.daily && lhs.today == rhs.today
+    }
 
     enum Metric: String, CaseIterable, Identifiable {
         case tokens = "Tokens"
@@ -32,7 +34,20 @@ struct UsageHeatmap: View, Equatable {
 
     private static let weeks = 53
     private static let gap = 0.2  // fraction of a cell left as spacing
-    private static let labelRows = 1.4
+    private var labelHeight: CGFloat {
+        ceil(DockTypography.size(.machineMetadata, scale: workspaceScale) * 1.5) + DockSpacing.micro
+    }
+
+    /// Only the first week starting in a month is a label candidate. A partial opening month
+    /// must not shift its label into the next week, too close to the next month's name.
+    nonisolated static func monthLabelX(
+        day: Int, columnX: CGFloat, labelWidth: CGFloat, canvasWidth: CGFloat, previousEnd: CGFloat?
+    ) -> CGFloat? {
+        guard day <= 7 else { return nil }
+        let x = min(columnX, canvasWidth - labelWidth)
+        guard x >= 0, previousEnd.map({ x >= $0 + DockSpacing.micro }) ?? true else { return nil }
+        return x
+    }
 
     private var calendar: Calendar { .current }
 
@@ -59,15 +74,10 @@ struct UsageHeatmap: View, Equatable {
             }
 
             Color.clear
-                .aspectRatio(Double(Self.weeks) / (7 + Self.labelRows), contentMode: .fit)
+                .aspectRatio(Double(Self.weeks) / 7, contentMode: .fit)
+                .padding(.top, labelHeight)
                 .overlay { canvas(start: start, values: values, peak: peak) }
-                .overlay(alignment: .bottomTrailing) {
-                    if let selected {
-                        stats(selected, values[selected])
-                            .dockHUDPanel()
-                            .allowsHitTesting(false)
-                    }
-                }
+                .overlay { Hover(start: start, labelHeight: labelHeight, values: values) }
 
             Text("Main conversation only · days bucketed by session start · hover a square for details")
                 .dockFont(.metadata)
@@ -80,63 +90,82 @@ struct UsageHeatmap: View, Equatable {
         Canvas { context, size in
             let pitch = size.width / Double(Self.weeks)
             let cell = pitch * (1 - Self.gap)
-            let top = pitch * Self.labelRows
+            let top = labelHeight
+            let calendar = self.calendar
             let today = calendar.startOfDay(for: Date())
-            var lastMonth = -1
+            var previousEnd: CGFloat?
             for week in 0..<Self.weeks {
                 for row in 0..<7 {
                     guard let date = calendar.date(byAdding: .day, value: week * 7 + row, to: start), date <= today
                     else { continue }
-                    if row == 0, calendar.component(.month, from: date) != lastMonth,
-                        week > 0 || calendar.component(.day, from: date) <= 7
-                    {
-                        lastMonth = calendar.component(.month, from: date)
-                        context.draw(
+                    let day = row == 0 ? calendar.component(.day, from: date) : nil
+                    if let day, day <= 7 {
+                        let label = context.resolve(
                             Text(date, format: .dateTime.month(.abbreviated)).font(
                                 DockTypography.font(.machineMetadata, scale: workspaceScale)
-                            ).foregroundStyle(Color.dockMetadataText),
-                            at: CGPoint(x: Double(week) * pitch, y: 0), anchor: .topLeading)
+                            ).foregroundStyle(Color.dockMetadataText))
+                        let width = label.measure(in: size).width
+                        if let x = Self.monthLabelX(
+                            day: day, columnX: Double(week) * pitch,
+                            labelWidth: width, canvasWidth: size.width, previousEnd: previousEnd)
+                        {
+                            context.draw(label, at: CGPoint(x: x, y: 0), anchor: .topLeading)
+                            previousEnd = x + width
+                        }
                     }
                     let rect = CGRect(x: Double(week) * pitch, y: top + Double(row) * pitch, width: cell, height: cell)
                     context.fill(
                         Path(roundedRect: rect, cornerRadius: cell * 0.25),
                         with: .color(color(values[date].map(metric.value) ?? 0, peak: peak)))
-                    if date == selected {
-                        context.stroke(
-                            Path(roundedRect: rect, cornerRadius: cell * 0.25), with: .color(Color.dockPrimaryText),
-                            lineWidth: 1)
-                    }
                 }
-            }
-        }
-        .onContinuousHover { phase in
-            switch phase {
-            case .active(let point):
-                let day = day(at: point)
-                if day != selected { selected = day }
-            case .ended: selected = nil
-            }
-        }
-        .overlay {
-            GeometryReader { geo in
-                Color.clear.onAppear { width = geo.size.width }.onChange(of: geo.size.width) { _, new in width = new }
             }
         }
     }
 
-    @State private var width: Double = 0
+    static func dayIndex(at point: CGPoint, pitch: CGFloat, labelHeight: CGFloat) -> Int? {
+        let y = point.y - labelHeight
+        guard pitch > 0, point.x >= 0, point.x < CGFloat(weeks) * pitch, y >= 0, y < 7 * pitch else { return nil }
+        return Int(point.x / pitch) * 7 + Int(y / pitch)
+    }
 
-    private func day(at point: CGPoint) -> Date? {
-        guard width > 0 else { return nil }
-        let pitch = width / Double(Self.weeks)
-        let week = Int(point.x / pitch)
-        guard point.x >= 0, point.y >= pitch * Self.labelRows else { return nil }
-        let row = Int((point.y - pitch * Self.labelRows) / pitch)
-        guard (0..<Self.weeks).contains(week), (0..<7).contains(row),
-            let date = calendar.date(byAdding: .day, value: week * 7 + row, to: start),
-            date <= calendar.startOfDay(for: Date())
-        else { return nil }
-        return date
+    /// Hover belongs to the overlay. Changing the highlighted day must not repaint a year's cells.
+    private struct Hover: View {
+        let start: Date
+        let labelHeight: CGFloat
+        let values: [Date: TokenUsageReport.Day]
+        @State private var index: Int?
+
+        var body: some View {
+            GeometryReader { geometry in
+                let pitch = geometry.size.width / CGFloat(UsageHeatmap.weeks)
+                let cell = pitch * (1 - UsageHeatmap.gap)
+                Color.clear
+                    .overlay(alignment: .topLeading) {
+                        if let index, let day = Calendar.current.date(byAdding: .day, value: index, to: start),
+                            day <= Date()
+                        {
+                            RoundedRectangle(cornerRadius: cell * 0.25)
+                                .stroke(Color.dockPrimaryText, lineWidth: 1)
+                                .frame(width: cell, height: cell)
+                                .offset(x: CGFloat(index / 7) * pitch, y: labelHeight + CGFloat(index % 7) * pitch)
+                            UsageHeatmap.stats(day, values[day])
+                                .dockHUDPanel()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        let next: Int? =
+                            switch phase {
+                            case .active(let point):
+                                UsageHeatmap.dayIndex(at: point, pitch: pitch, labelHeight: labelHeight)
+                            case .ended: nil
+                            }
+                        if next != index { index = next }
+                    }
+            }
+        }
     }
 
     private func color(_ value: Double, peak: Double) -> Color {
@@ -151,7 +180,7 @@ struct UsageHeatmap: View, Equatable {
         return tint.opacity(0.3 + 0.23 * Double(level))
     }
 
-    private func stats(_ date: Date, _ day: TokenUsageReport.Day?) -> some View {
+    private static func stats(_ date: Date, _ day: TokenUsageReport.Day?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(date, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
                 .dockFont(.metadata, weight: .semibold)

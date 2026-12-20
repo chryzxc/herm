@@ -9,22 +9,19 @@ struct QuotaWorkspaceLayout: Equatable, Sendable {
     private static let minimumWindowWidth: CGFloat = 240
 
     let stacksOverview: Bool
-    private let singleCardCapacity: Int
-    private let pairedCardCapacity: Int
+    let stacksAccount: Bool
+    let separatesInsights: Bool
+    private let windowCapacity: Int
 
     init(width: CGFloat) {
         stacksOverview = width < 700
-        singleCardCapacity = Self.windowCapacity(cardWidth: width)
-        pairedCardCapacity = Self.windowCapacity(cardWidth: (width - DockSpacing.group) / 2)
+        stacksAccount = width < 720
+        separatesInsights = width >= 1000
+        windowCapacity = Self.windowCapacity(cardWidth: width)
     }
 
-    func combinedProviderColumns(count: Int) -> Int {
-        // Pair cards only when each can still fit two of its own windows.
-        pairedCardCapacity >= 2 && count > 1 ? 2 : 1
-    }
-
-    func windowColumns(count: Int, providerColumns: Int) -> Int {
-        min(count, providerColumns == 2 ? pairedCardCapacity : singleCardCapacity)
+    func windowColumns(count: Int) -> Int {
+        min(count, windowCapacity)
     }
 
     private static func windowCapacity(cardWidth: CGFloat) -> Int {
@@ -518,7 +515,7 @@ struct QuotaWorkspaceView: View {
             help: "Providers with a window at or below 20% remaining."
         ) {
             if attention.isEmpty {
-                Text("Every connected provider has headroom")
+                Text("No low or exhausted windows reported")
             } else {
                 DockChipFlow(spacing: 8, hugsContent: true) {
                     ForEach(Array(attention.enumerated()), id: \.offset) { _, snapshot in overviewProvider(snapshot) }
@@ -595,20 +592,20 @@ struct QuotaWorkspaceView: View {
 
     private func providerList(_ snapshots: [ProviderQuotaSnapshot], now: Date) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            DockSectionLabel(title: "Connected", count: snapshots.count)
-                .dockPadding(.top, 4)
             if combined {
-                let columns = layout.combinedProviderColumns(count: snapshots.count)
-                LazyVGrid(
-                    columns: Array(
-                        repeating: GridItem(.flexible(), spacing: DockSpacing.group, alignment: .top), count: columns),
-                    spacing: DockSpacing.group
-                ) {
-                    ForEach(rows) { row in
-                        providerCard(row.snapshot, now: now, gateway: row, providerColumns: columns)
+                let accounts = rows
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(accounts) { account in
+                        if account.id != accounts.first?.id { Divider() }
+                        accountRow(account, now: now)
+                            .dockPadding(.vertical, DockSpacing.group)
                     }
                 }
+                .dockPadding(.horizontal, QuotaWorkspaceLayout.cardInset)
+                .dockCard(padding: 0)
             } else {
+                DockSectionLabel(title: "Connected", count: snapshots.count)
+                    .dockPadding(.top, 4)
                 ForEach(snapshots, id: \.provider) { snapshot in
                     providerCard(snapshot, now: now)
                         .onDrop(
@@ -626,28 +623,83 @@ struct QuotaWorkspaceView: View {
         .animation(reduceMotion ? nil : .dockEase(duration: 0.2), value: snapshots.map(\.provider))
     }
 
-    private func providerCard(
-        _ snapshot: ProviderQuotaSnapshot, now: Date, gateway: QuotaGatewayReading? = nil, providerColumns: Int = 1
-    ) -> some View {
+    private func accountRow(_ account: QuotaGatewayReading, now: Date) -> some View {
+        let snapshot = account.snapshot
+        let identity = HStack(spacing: 10) {
+            ProviderMarkBadge(mark: Self.mark(for: snapshot), size: 26)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(snapshot.displayName)
+                    .dockFont(.navigation, weight: .semibold)
+                    .foregroundStyle(Color.dockPrimaryText)
+                    .lineLimit(2)
+                    .help(snapshot.displayName)
+                GatewaySessionPill(name: account.gatewayName, isLocal: account.isLocalGateway)
+                if let label = QuotaWorkspacePresentation.healthLabel(snapshot) {
+                    QuotaHealthPill(
+                        text: label, color: Self.color(for: QuotaWorkspacePresentation.worstThreshold(snapshot)))
+                }
+            }
+        }
+        let manage = Button("Manage") { onSelectGateway(account.gatewayID) }
+            .buttonStyle(.dockSecondary)
+            .fixedSize()
+            .accessibilityLabel("Manage \(snapshot.displayName) on \(account.gatewayName)")
+        let readings = VStack(alignment: .leading, spacing: DockSpacing.group) {
+            if snapshot.windows.isEmpty {
+                missingWindows(snapshot)
+            } else {
+                ForEach(snapshot.windows) { window in
+                    QuotaWindowCell(
+                        window: window, now: now, isCompact: true, accountLayout: layout)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        return Group {
+            if layout.stacksAccount {
+                VStack(alignment: .leading, spacing: DockSpacing.group) {
+                    HStack {
+                        identity
+                        Spacer()
+                        manage
+                    }
+                    readings
+                }
+            } else {
+                HStack(spacing: QuotaWorkspaceLayout.windowGap) {
+                    identity.frame(width: layout.separatesInsights ? 280 : 220, alignment: .leading)
+                    readings
+                    manage
+                }
+            }
+        }
+    }
+
+    private func missingWindows(_ snapshot: ProviderQuotaSnapshot) -> some View {
+        Text(
+            snapshot.hermesCredential != nil && snapshot.provider.hasPrefix("hermes-pool-")
+                ? "In rotation · No usage windows reported"
+                : "No quota windows reported"
+        )
+        .dockFont(.body)
+        .foregroundStyle(Color.dockMetadataText)
+    }
+
+    private func providerCard(_ snapshot: ProviderQuotaSnapshot, now: Date) -> some View {
         let health = QuotaWorkspacePresentation.worstThreshold(snapshot)
 
         return VStack(alignment: .leading, spacing: 14) {
-            providerHeader(snapshot, health: health, gateway: gateway)
-            if gateway == nil { peakStatusLine(snapshot.provider, now: now) }
+            providerHeader(snapshot, health: health)
+            peakStatusLine(snapshot.provider, now: now)
 
             if snapshot.windows.isEmpty {
-                Text(
-                    snapshot.hermesCredential != nil && snapshot.provider.hasPrefix("hermes-pool-")
-                        ? "Hermes rotates through this account. Its provider reports no usage windows."
-                        : "No quota windows were reported."
-                )
-                .dockFont(.body)
-                .foregroundStyle(Color.dockSecondaryText)
+                missingWindows(snapshot)
             } else {
                 LazyVGrid(
                     columns: Array(
                         repeating: GridItem(.flexible(), spacing: QuotaWorkspaceLayout.windowGap, alignment: .top),
-                        count: layout.windowColumns(count: snapshot.windows.count, providerColumns: providerColumns)),
+                        count: layout.windowColumns(count: snapshot.windows.count)),
                     alignment: .leading,
                     spacing: 16
                 ) {
@@ -658,11 +710,11 @@ struct QuotaWorkspaceView: View {
             }
         }
         .dockCard(padding: QuotaWorkspaceLayout.cardInset)
-        .contextMenu { if gateway == nil { providerActions(snapshot) } }
+        .contextMenu { providerActions(snapshot) }
     }
 
     private func providerHeader(
-        _ snapshot: ProviderQuotaSnapshot, health: ProviderQuotaThreshold, gateway: QuotaGatewayReading?
+        _ snapshot: ProviderQuotaSnapshot, health: ProviderQuotaThreshold
     ) -> some View {
         HStack(spacing: 10) {
             if canReorder {
@@ -672,13 +724,7 @@ struct QuotaWorkspaceView: View {
             ProviderMarkBadge(mark: Self.mark(for: snapshot), size: 26)
 
             VStack(alignment: .leading, spacing: 2) {
-                if let gateway {
-                    Text(snapshot.displayName)
-                        .dockFont(.navigation, weight: .semibold)
-                        .foregroundStyle(Color.dockPrimaryText)
-                        .lineLimit(1)
-                    GatewaySessionPill(name: gateway.gatewayName, isLocal: gateway.isLocalGateway)
-                } else if renamingProviderID == snapshot.provider {
+                if renamingProviderID == snapshot.provider {
                     renameField(snapshot)
                 } else {
                     Text(snapshot.displayName)
@@ -688,14 +734,14 @@ struct QuotaWorkspaceView: View {
                         .onTapGesture(count: 2) { beginRename(snapshot) }
                         .help("Double-click to rename")
                 }
-                if gateway == nil, let error = control.providerQuotaActionErrors[snapshot.provider] {
+                if let error = control.providerQuotaActionErrors[snapshot.provider] {
                     Text(error)
                         .dockFont(.metadata)
                         .foregroundStyle(Color.dockWarning)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .help(error)
-                } else if gateway == nil, let metadata = metadataLine(snapshot) {
+                } else if let metadata = metadataLine(snapshot) {
                     Text(metadata)
                         .dockFont(.metadata)
                         .foregroundStyle(Color.dockMetadataText)
@@ -706,13 +752,12 @@ struct QuotaWorkspaceView: View {
 
             Spacer(minLength: 8)
 
-            if gateway == nil, let credential = snapshot.hermesCredential, control.isHermesActiveCredential(credential)
-            {
+            if let credential = snapshot.hermesCredential, control.isHermesActiveCredential(credential) {
                 QuotaHealthPill(text: "Active", color: .dockAccent)
                     .help("Hermes picks this account for the next request (hermes auth list marks it ←).")
             }
 
-            if gateway == nil && control.isQuotaOnly(snapshot) {
+            if control.isQuotaOnly(snapshot) {
                 QuotaHealthPill(text: "Quota only", color: .dockMetadataText)
                     .help(
                         snapshot.usesExternalCredentials
@@ -725,11 +770,7 @@ struct QuotaWorkspaceView: View {
                 QuotaHealthPill(text: label, color: Self.color(for: health))
             }
 
-            if let gateway {
-                Button("Manage") { onSelectGateway(gateway.gatewayID) }
-                    .buttonStyle(.dockSecondary)
-                    .accessibilityLabel("Manage \(snapshot.displayName) on \(gateway.gatewayName)")
-            } else if control.isActionPending(ControlCenterModel.hermesCredentialRemovalActionID(snapshot.provider))
+            if control.isActionPending(ControlCenterModel.hermesCredentialRemovalActionID(snapshot.provider))
                 || control.isActionPending(ControlCenterModel.hermesCredentialPrimaryActionID(snapshot.provider))
             {
                 DockLoadingIndicator()
@@ -1305,56 +1346,95 @@ struct QuotaWorkspacePresentation {
 struct QuotaWindowCell: View {
     let window: ProviderQuotaWindow
     let now: Date
-    /// The rail popover's smaller type: a 13pt figure and 11pt labels instead of the page's metric.
+    /// Smaller figures for the rail popover and combined account list.
     var isCompact = false
+    var accountLayout: QuotaWorkspaceLayout?
 
     var body: some View {
-        let color = QuotaWorkspaceView.color(for: window.threshold)
-
-        return VStack(alignment: .leading, spacing: isCompact ? 6 : 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(window.label)
-                    .dockFont(isCompact ? .metadata : .control, weight: isCompact ? .medium : nil)
-                    .foregroundStyle(Color.dockSecondaryText)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                if let reset = window.resetsAt, reset > now {
-                    Text("Resets in \(QuotaWorkspacePresentation.compactDuration(from: now, to: reset))")
-                        .dockFont(.machineMetadata)
-                        .foregroundStyle(Color.dockMetadataText)
-                        .lineLimit(1)
-                        .help(reset.formatted(date: .complete, time: .shortened))
-                } else if let reset = window.resetsDisplay {
-                    Text(reset)
-                        .dockFont(.machineMetadata)
-                        .foregroundStyle(Color.dockMetadataText)
-                        .lineLimit(1)
+        Group {
+            if accountLayout?.separatesInsights == true {
+                HStack(spacing: QuotaWorkspaceLayout.windowGap) {
+                    reading
+                    VStack(alignment: .leading, spacing: 4) { insights }
+                        .frame(width: 250, alignment: .leading)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: isCompact ? 6 : 8) {
+                    reading
+                    insights
                 }
             }
+        }
+        .accessibilityElement(children: .combine)
+    }
 
+    private func heading(remaining: Double? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(window.label)
+                .dockFont(isCompact ? .metadata : .control, weight: isCompact ? .medium : nil)
+                .foregroundStyle(Color.dockSecondaryText)
+                .lineLimit(1)
+            if let remaining { percentage(remaining) }
+            Spacer(minLength: 8)
+            if let reset = window.resetsAt, reset > now {
+                Text("Resets in \(QuotaWorkspacePresentation.compactDuration(from: now, to: reset))")
+                    .dockFont(.machineMetadata)
+                    .foregroundStyle(Color.dockMetadataText)
+                    .lineLimit(1)
+                    .help(reset.formatted(date: .complete, time: .shortened))
+            } else if let reset = window.resetsDisplay {
+                Text(reset)
+                    .dockFont(.machineMetadata)
+                    .foregroundStyle(Color.dockMetadataText)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func percentage(_ remaining: Double) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text("\(Int(remaining.rounded()))%")
+                .dockFont(isCompact ? .navigation : .metric, weight: isCompact ? .semibold : nil)
+                .foregroundStyle(QuotaWorkspaceView.figureColor(for: window.threshold))
+            Text("left")
+                .dockFont(.metadata)
+                .foregroundStyle(Color.dockMetadataText)
+        }
+        .monospacedDigit()
+    }
+
+    private var reading: some View {
+        VStack(alignment: .leading, spacing: isCompact ? 6 : 8) {
             if let remaining = window.remainingPercent {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text("\(Int(remaining.rounded()))%")
-                        .dockFont(isCompact ? .navigation : .metric, weight: isCompact ? .semibold : nil)
-                        .foregroundStyle(QuotaWorkspaceView.figureColor(for: window.threshold))
-                    Text("left")
-                        .dockFont(.metadata)
-                        .foregroundStyle(Color.dockMetadataText)
-                    Spacer(minLength: 8)
-                    if let limit = window.limitDisplay {
-                        Text(limit)
-                            .dockFont(.machineMetadata)
-                            .foregroundStyle(Color.dockSecondaryText)
-                            .lineLimit(1)
+                if accountLayout != nil && window.limitDisplay == nil {
+                    ViewThatFits(in: .horizontal) {
+                        heading(remaining: remaining)
+                        VStack(alignment: .leading, spacing: 4) {
+                            heading()
+                            percentage(remaining)
+                        }
+                    }
+                } else {
+                    heading()
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        percentage(remaining)
+                        Spacer(minLength: 8)
+                        if let limit = window.limitDisplay {
+                            Text(limit)
+                                .dockFont(.machineMetadata)
+                                .foregroundStyle(Color.dockSecondaryText)
+                                .lineLimit(1)
+                        }
                     }
                 }
                 QuotaMeter(
                     remaining: remaining,
-                    color: color,
+                    color: QuotaWorkspaceView.color(for: window.threshold),
                     budgetMarker: QuotaForecasting.visibleDailyBudgetMarker(for: window, now: now)
                 )
                 .accessibilityLabel("\(window.label), \(Int(remaining.rounded())) percent remaining")
             } else {
+                heading()
                 Text(window.remainingDisplay ?? "No percentage reported")
                     .dockFont(.body)
                     .foregroundStyle(Color.dockSecondaryText)
@@ -1364,10 +1444,7 @@ struct QuotaWindowCell: View {
                         .foregroundStyle(Color.dockSecondaryText)
                 }
             }
-
-            insights
         }
-        .accessibilityElement(children: .combine)
     }
 
     /// At most two lines explaining what the figure means for today.
@@ -1378,7 +1455,7 @@ struct QuotaWindowCell: View {
                 insight(
                     "Exhausted until \(reset.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()))",
                     color: .dockDestructive)
-            } else {
+            } else if accountLayout == nil {
                 insight("Exhausted", color: .dockDestructive)
             }
         } else {

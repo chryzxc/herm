@@ -55,7 +55,7 @@ struct ProvidersSettingsView: View {
     private enum Filter: Hashable { case all, connected, available }
 
     private var rows: [HermesProviderRow] { control.hermesProviderRows ?? [] }
-    @State private var isLoading = false
+    @State private var isLoading = true
     @State private var loadError: String?
     @State private var query = ""
     @State private var filter = Filter.all
@@ -76,33 +76,45 @@ struct ProvidersSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 10) {
-                DockSearchField(placeholder: "Search providers", text: $query)
-                DockSegmentedPicker(
-                    selection: $filter, options: [(.all, "All"), (.connected, "Connected"), (.available, "Available")])
-                DockIconButton(
-                    icon: .arrowsClockwise, label: "Reload providers from Hermes", isBusy: isLoading,
-                    hasBackground: false
-                ) { load() }
+        let matches = visible
+        let connected = matches.filter(\.authenticated)
+        let available = matches.filter { !$0.authenticated }
+        VStack(alignment: .leading, spacing: DockSpacing.page) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DockSpacing.control) {
+                    providerSearch.frame(minWidth: 160, idealWidth: 160, maxWidth: .infinity)
+                    filterActions.fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: DockSpacing.control) {
+                    providerSearch
+                    filterActions
+                }
             }
-
-            if let loadError {
-                ModalNote(text: loadError, icon: .warning, tone: .dockWarning)
-            }
-
-            let connected = visible.filter(\.authenticated)
-            let available = visible.filter { !$0.authenticated }
             if !connected.isEmpty {
                 section("Connected", count: connected.count, rows: connected)
             }
             if !available.isEmpty {
                 section("Available", count: available.count, rows: available)
             }
-            if visible.isEmpty && !isLoading && loadError == nil {
-                Text(rows.isEmpty ? "Hermes hasn't reported any providers yet." : "No providers match.")
-                    .dockFont(.body)
-                    .foregroundStyle(Color.dockMetadataText)
+            if matches.isEmpty {
+                if isLoading {
+                    DockLoadingState(title: "Loading providers…")
+                } else if let loadError {
+                    DockEmptyState(title: "Providers unavailable", detail: loadError, icon: .warning) {
+                        Button("Retry", action: load).buttonStyle(.dockSecondary)
+                    }
+                } else if rows.isEmpty {
+                    DockEmptyState(title: "No providers reported", detail: "Refresh to check Hermes Agent again.")
+                } else {
+                    DockEmptyState(title: "No matching providers", icon: .magnifyingGlass) {
+                        Button("Clear filters") {
+                            query = ""
+                            filter = .all
+                        }.buttonStyle(.dockLink)
+                    }
+                }
+            } else if let loadError, !isLoading {
+                ModalNote(text: "Showing the last provider list. " + loadError, icon: .warning, tone: .dockWarning)
             }
         }
         .task { load() }
@@ -119,6 +131,21 @@ struct ProvidersSettingsView: View {
             Button("Disconnect", role: .destructive) { disconnect(target) }
         } message: { _ in
             Text("Hermes removes this provider's saved key and signed-in accounts for this profile.")
+        }
+    }
+
+    private var providerSearch: some View {
+        DockSearchField(placeholder: "Search providers", text: $query)
+    }
+
+    private var filterActions: some View {
+        HStack(spacing: DockSpacing.control) {
+            DockSegmentedPicker(
+                selection: $filter, options: [(.all, "All"), (.connected, "Connected"), (.available, "Available")])
+            Spacer(minLength: 0)
+            DockIconButton(
+                icon: .arrowsClockwise, label: "Reload providers from Hermes", isBusy: isLoading, hasBackground: false,
+                action: load)
         }
     }
 
@@ -294,7 +321,7 @@ struct ProvidersSettingsView: View {
                 control.refreshProviderQuota(quiet: true)
                 loadError = nil
             } catch {
-                loadError = "Couldn't load providers from Hermes: \(error.localizedDescription)"
+                loadError = HermesDiagnosticsService.safeSummary(error.localizedDescription)
             }
             isLoading = false
         }

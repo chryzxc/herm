@@ -157,22 +157,15 @@ struct UsageWorkspaceView: View, Equatable {
     }
 
     private func message(title: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .dockFont(.body, weight: .semibold)
-                .foregroundStyle(Color.dockPrimaryText)
-            Text(detail)
-                .dockFont(.body)
-                .foregroundStyle(Color.dockSecondaryText)
-        }
-        .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+        DockEmptyState(title: title, detail: detail)
+            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
     }
 
     static func tokens(_ value: Int) -> String {
         value.formatted(.number.notation(.compactName).precision(.fractionLength(0...1)))
     }
 
-    static func cost(_ value: Double) -> String {
+    nonisolated static func cost(_ value: Double) -> String {
         // A literal "$": the USD currency style prints "US$" outside the US locale.
         "$" + value.formatted(.number.precision(.fractionLength(2)))
     }
@@ -188,36 +181,56 @@ struct UsageWorkspaceView: View, Equatable {
 
 /// Only analytics inputs cross this boundary; unrelated control-center publications cannot rebuild charts.
 struct UsageReportContent: View, Equatable {
+    private let themeRevision = DockThemeRuntime.revision
     let report: TokenUsageReport
     let isWide: Bool
     var providersRefreshing = false
+    private enum Detail: String, CaseIterable {
+        case trends = "Cost & tokens"
+        case models = "Models"
+        case tools = "Tools & skills"
+    }
+    @State private var detail = Detail.trends
+    @State private var ranking = UsageModelRanking.tokens
+    @State private var modelQuery = ""
     @State private var expandedModels: Set<String> = []
     @State private var grouping: UsageCostGrouping = .models
     @State private var expandedShares: Set<String> = []
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.report == rhs.report && lhs.isWide == rhs.isWide && lhs.providersRefreshing == rhs.providersRefreshing
+        lhs.themeRevision == rhs.themeRevision && lhs.report == rhs.report && lhs.isWide == rhs.isWide
+            && lhs.providersRefreshing == rhs.providersRefreshing
     }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 16) {
-            spendOverview(report)
-            UsageDailyInsights(daily: report.daily)
-            UsageSpendTotals(report: report, isWide: isWide)
-            modelsSection(report)
-            if !report.tasks.isEmpty { tasksSection(report) }
-            let layout =
-                isWide
-                ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
-                : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
-            layout {
-                shareSection(
-                    title: "Tools", detail: "\(report.tools.reduce(0) { $0 + $1.count }.formatted()) calls",
-                    rows: report.tools, tint: .dockInfo)
-                shareSection(
-                    title: "Skills",
-                    detail: "\(report.skillLoads.formatted()) loads · \(report.distinctSkills) distinct",
-                    rows: report.skills, tint: .dockMerged)
+            HStack {
+                DockSectionLabel(title: "Past 30 days")
+                Spacer(minLength: 8)
+                DockTabBar(options: Detail.allCases, selection: $detail, title: \.rawValue)
+            }
+            switch detail {
+            case .trends:
+                spendOverview(report)
+                UsageDailyInsights(daily: report.daily)
+                UsageSpendTotals(report: report, isWide: isWide)
+            case .models:
+                modelsSection(report)
+                if !report.tasks.isEmpty { tasksSection(report) }
+            case .tools:
+                let layout =
+                    isWide
+                    ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                    : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+                layout {
+                    shareSection(
+                        title: "Tools", detail: "\(report.tools.reduce(0) { $0 + $1.count }.formatted()) calls",
+                        rows: report.tools, tint: .dockInfo)
+                    shareSection(
+                        title: "Skills",
+                        detail: "\(report.skillLoads.formatted()) loads · \(report.distinctSkills) distinct",
+                        rows: report.skills, tint: .dockMerged)
+                }
             }
         }
     }
@@ -243,11 +256,31 @@ struct UsageReportContent: View, Equatable {
 
     // MARK: Models & tasks
 
+    private func rankedValue(_ model: TokenUsageReport.Model) -> String {
+        switch ranking {
+        case .tokens: UsageWorkspaceView.tokens(model.totalTokens)
+        case .cost: model.estimatedCost > 0 ? UsageWorkspaceView.cost(model.estimatedCost) : "No per-token cost"
+        case .calls: model.apiCalls.formatted()
+        case .sessions: model.sessions.formatted()
+        }
+    }
+
     private func modelsSection(_ report: TokenUsageReport) -> some View {
-        let maxTokens = max(1, report.models.map(\.totalTokens).max() ?? 1)
-        return LazyVStack(alignment: .leading, spacing: 10) {
-            DockSectionLabel(title: "By model", count: report.models.count)
-            ForEach(report.models) { model in
+        let models = ranking.rows(report.models, query: modelQuery)
+        let peak = models.first.map(ranking.value) ?? 0
+        let layout =
+            isWide ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+        return LazyVStack(alignment: .leading, spacing: 12) {
+            layout {
+                DockSearchField(placeholder: "Search models or providers", text: $modelQuery)
+                DockTabBar(options: UsageModelRanking.allCases, selection: $ranking, title: \.rawValue)
+            }
+            DockSectionLabel(title: "Models by \(ranking.rawValue.lowercased())", count: models.count)
+            if models.isEmpty {
+                Text(report.models.isEmpty ? "No models reported" : "No matching models")
+                    .dockFont(.body).foregroundStyle(Color.dockMetadataText)
+            }
+            ForEach(models) { model in
                 VStack(alignment: .leading, spacing: 6) {
                     Button {
                         if expandedModels.contains(model.id) {
@@ -266,17 +299,9 @@ struct UsageReportContent: View, Equatable {
                                 .dockFont(.rowTitle)
                                 .foregroundStyle(Color.dockPrimaryText)
                                 .lineLimit(1)
-                            ForEach(model.providers, id: \.self) { provider in
-                                ProviderLabel(provider)
-                                    .dockFont(.metadata)
-                                    .foregroundStyle(Color.dockSecondaryText)
-                                    .lineLimit(1)
-                                    .dockPill()
-                                    .overlay(Capsule().stroke(Color.dockBorderLight, lineWidth: 1))
-                                    .fixedSize()
-                            }
                             Spacer(minLength: 8)
-                            Text(UsageWorkspaceView.tokens(model.totalTokens))
+                            Text(rankedValue(model))
+                                .fixedSize()
                                 .dockFont(.machineMetadata)
                                 .foregroundStyle(Color.dockPrimaryText)
                         }
@@ -285,15 +310,24 @@ struct UsageReportContent: View, Equatable {
                     .buttonStyle(.dockHover)
                     .disabled(model.tasks.isEmpty)
 
-                    meter(Double(model.totalTokens) / Double(maxTokens), tint: .dockInfoFill)
-                        .dockPadding(.leading, modelInset)
+                    ForEach(model.providers, id: \.self) { provider in
+                        ProviderLabel(provider)
+                            .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .dockPadding(.leading, modelInset)
+                    }
+                    meter(
+                        peak > 0 ? ranking.value(model) / peak : 0,
+                        tint: ranking == .cost ? .dockReviewFill : .dockInfoFill
+                    )
+                    .dockPadding(.leading, modelInset)
 
                     Text(
                         "\(UsageWorkspaceView.tokens(model.inputTokens)) in · \(UsageWorkspaceView.tokens(model.outputTokens)) out · \(model.sessions) sessions · \(model.apiCalls.formatted()) calls · \(model.estimatedCost > 0 ? UsageWorkspaceView.cost(model.estimatedCost) : "no per-token cost")"
                     )
                     .dockFont(.metadata)
                     .foregroundStyle(Color.dockMetadataText)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                     .dockPadding(.leading, modelInset)
 
                     if expandedModels.contains(model.id) {
@@ -405,12 +439,15 @@ struct UsageReportContent: View, Equatable {
 /// Its own view so hover selection redraws only the chart, and SwiftUI skips
 /// it entirely when unrelated control-center state changes.
 private struct DailyUsageChart: View, Equatable {
+    private let themeRevision = DockThemeRuntime.revision
     let daily: [TokenUsageReport.Day]
     @State private var metric: DailyMetric = .cost
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedDay: Date?
 
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.daily == rhs.daily }
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.themeRevision == rhs.themeRevision && lhs.daily == rhs.daily
+    }
 
     enum DailyMetric: String, CaseIterable, Identifiable {
         case tokens = "Tokens"

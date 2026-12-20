@@ -311,9 +311,9 @@ struct WorkRange: Equatable {
     var repos: [WorkCount] = []
     var assignees: [WorkCount] = []
 
-    var isEmpty: Bool {
-        pullRequests.isEmpty && tasks.isEmpty && commits.isEmpty && sessions.isEmpty && runs.isEmpty && !hasUsage
-    }
+    var hasShippedRecords: Bool { !pullRequests.isEmpty || !tasks.isEmpty || !commits.isEmpty }
+    var hasRecords: Bool { hasShippedRecords || !sessions.isEmpty || !runs.isEmpty }
+    var isEmpty: Bool { !hasRecords && !hasUsage }
 }
 
 extension WorkCalendarIndex {

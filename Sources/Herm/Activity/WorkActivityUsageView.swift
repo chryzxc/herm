@@ -6,7 +6,6 @@ struct WorkActivityUsageView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Divider().overlay(Color.dockBorderLight)
             DockSectionLabel(title: "Usage")
             if activity.hasUsage {
                 LazyVGrid(
