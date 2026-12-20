@@ -1284,10 +1284,11 @@ final class HermesGateway: NSObject {
     private func scheduleReconnect(immediately: Bool = false) {
         guard !hasShutDown else { return }
         reconnectTask?.cancel()
-        reconnectTask = Task { @MainActor [weak self] in
+        reconnectTask = Task { @MainActor [weak self, connectionSettings] in
             var delay = immediately ? 0.0 : 1.0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(delay))
+                do { try await Task.sleep(for: .seconds(delay)) } catch { break }
+                await HermNetworkPath.shared.waitForPath(to: connectionSettings)
                 guard !Task.isCancelled, let self, !self.hasEstablishedSocket else { break }
                 delay = max(1, min(delay * 2, 30))
                 do {

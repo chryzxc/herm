@@ -40,6 +40,12 @@ final class HermNetworkPath: ObservableObject {
         status == .offline && Self.requiresNetwork(gateway)
     }
 
+    /// An automatic retry would fail the same check in connect(). Let the path monitor wake it.
+    func waitForPath(to gateway: GatewayConnectionSettings) async {
+        guard blocks(gateway) else { return }
+        for await next in $status.values where next != .offline { return }
+    }
+
     static func requiresNetwork(_ gateway: GatewayConnectionSettings) -> Bool {
         switch gateway.endpoint {
         case .local: return false
