@@ -719,8 +719,18 @@ final class AgentBrowser: ObservableObject {
 
     func resize(to size: CGSize, scale: CGFloat) {
         guard size.width > 10, size.height > 10, size != panelSize || scale != backingScale else { return }
+        let previous = screencastViewport
         panelSize = size
         backingScale = scale
+        let next = screencastViewport
+        guard previous != next else { return }
+        // Scaling an already laid-out device changes only the raster. Avoid two CDP round trips.
+        if viewportTask == nil, previous.hasSameLayout(as: next), let sid = sessionID,
+            let cdp, viewers > 0, screencast?.sessionID == sid, screencast?.viewport == previous
+        {
+            startCapture(next, session: sid, on: cdp)
+            return
+        }
         scheduleViewport()
     }
 
@@ -739,10 +749,9 @@ final class AgentBrowser: ObservableObject {
     }
 
     var captureViewportSize: CGSize {
-        let width = presetWidth > 0 ? CGFloat(presetWidth) : panelSize.width.rounded(.down)
-        // Wider than the panel scales down; narrower keeps the panel's height at 1:1.
-        let height = (panelSize.height * max(1, width / panelSize.width)).rounded(.down)
-        return CGSize(width: width, height: height)
+        let preset = BrowserViewport(rawValue: presetWidth) ?? .fit
+        let size = preset.previewSize(in: panelSize)
+        return CGSize(width: size.width.rounded(.down), height: size.height.rounded(.down))
     }
 
     func screencastPixelSize(for viewport: CGSize) -> CGSize {
@@ -755,11 +764,11 @@ final class AgentBrowser: ObservableObject {
             height: max(1, (viewport.height * scale).rounded(.down)))
     }
 
-    private var screencastViewport: BrowserScreencast.Viewport {
+    var screencastViewport: BrowserScreencast.Viewport {
         let size = captureViewportSize
         return BrowserScreencast.Viewport(
             cssSize: size, pixelSize: screencastPixelSize(for: size), backingScale: backingScale,
-            isMobile: presetWidth > 0 && presetWidth < 800)
+            isMobile: BrowserViewport(rawValue: presetWidth)?.deviceSize != nil)
     }
 
     private func applyViewport() async throws {
@@ -781,6 +790,10 @@ final class AgentBrowser: ObservableObject {
         guard sessionID == sid, viewers > 0, viewport == screencastViewport,
             screencast?.sessionID != sid || screencast?.viewport != viewport
         else { return }
+        startCapture(viewport, session: sid, on: cdp)
+    }
+
+    private func startCapture(_ viewport: BrowserScreencast.Viewport, session sid: String, on cdp: CDPConnection) {
         let next = BrowserScreencast(sessionID: sid, viewport: viewport)
         screencast = next
         restartScreencast(next, on: cdp)
@@ -1402,10 +1415,24 @@ final class AgentBrowserCanvas: NSView {
         pointerPosition = pointer?.point
         cursorGeneration += 1
         let generation = cursorGeneration
+        // A hidden window can defer AppKit animation completions indefinitely.
+        // Keep its logical pointer current without scheduling a fade or ripple.
+        let animate =
+            window?.isVisible == true && window?.occlusionState.contains(.visible) == true
+            && !isHiddenOrHasHiddenAncestor && !reduceMotion
+        guard animate else {
+            cursor.isHidden = pointer == nil
+            cursor.alphaValue = pointer == nil ? 0 : 1
+            if pointer != nil {
+                positionCursor()
+                cursor.needsDisplay = true
+            }
+            return
+        }
         guard let pointer else {
             guard !cursor.isHidden else { return }
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = reduceMotion ? 0 : 0.3
+                context.duration = 0.3
                 cursor.animator().alphaValue = 0
             } completionHandler: { [weak self] in
                 MainActor.assumeIsolated {
@@ -1423,12 +1450,12 @@ final class AgentBrowserCanvas: NSView {
             cursor.needsDisplay = true  // Picks up a theme change since it was last shown.
         }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = reduceMotion ? 0 : pointer.kind == .move ? 0.14 : 0.24
+            context.duration = pointer.kind == .move ? 0.14 : 0.24
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             cursor.animator().setFrameOrigin(origin)
             cursor.animator().alphaValue = 1
         }
-        if pointer.kind == .down, !reduceMotion {
+        if pointer.kind == .down {
             ripple(at: point)
             pulse(from: point)
         }

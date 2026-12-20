@@ -111,30 +111,6 @@ extension DockModel {
 }
 
 /// Responsive-mode widths for the page.
-enum BrowserViewport: Int, CaseIterable, Identifiable {
-    case fit = 0
-    case phone = 390
-    case tablet = 768
-    case desktop = 1280
-    var id: Int { rawValue }
-    var title: String {
-        switch self {
-        case .fit: "Auto · Fit Panel"
-        case .phone: "Phone · 390"
-        case .tablet: "Tablet · 768"
-        case .desktop: "Desktop · 1280"
-        }
-    }
-    var icon: Ph {
-        switch self {
-        case .fit: .arrowsOutSimple
-        case .phone: .deviceMobile
-        case .tablet: .deviceTablet
-        case .desktop: .desktop
-        }
-    }
-}
-
 /// Annotate mode's payload (Resources/BrowserAnnotate.js) and how it lands in the composer.
 struct BrowserAnnotation: Decodable {
     struct Rect: Decodable { let x, y, width, height: Double }
@@ -263,13 +239,19 @@ struct SessionBrowserView: View {
     @ObservedObject private var browser: BrowserController
     private let agent: AgentBrowser
     @ObservedObject private var signOut = BrowserSignOutState.shared
+    @StateObject private var fullscreen = BrowserFullscreen()
+    private let exitFullscreen: (() -> Void)?
     @State private var field = ""
     @State private var sendingPage = false
     @State private var consoleHostID = UUID()
     @State private var consoleErrorCount = 0
     @FocusState private var isEditingAddress: Bool
 
-    init(model: DockModel, workspace: SessionBrowserWorkspace, browser: BrowserController? = nil) {
+    init(
+        model: DockModel, workspace: SessionBrowserWorkspace, browser: BrowserController? = nil,
+        exitFullscreen: (() -> Void)? = nil
+    ) {
+        self.exitFullscreen = exitFullscreen
         self.model = model
         self.workspace = workspace
         isPrimary = browser == nil
@@ -316,11 +298,28 @@ struct SessionBrowserView: View {
     }
 
     var body: some View {
-        if isPrimary {
-            ObservedAgentBrowser(browser: agent) { browserContent }
-        } else {
-            browserContent
+        ZStack {
+            if fullscreen.isPresented {
+                Button("Return Browser to Tab") { fullscreen.close() }
+                    .buttonStyle(.dockSecondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.dockCanvas)
+            } else if isPrimary {
+                ObservedAgentBrowser(browser: agent) { browserContent }
+            } else {
+                browserContent
+            }
         }
+        .task(id: hostVisible) {
+            guard hostVisible, !fullscreen.isPresented, exitFullscreen == nil, !Task.isCancelled else { return }
+            if isPrimary {
+                agent.model = model
+                if agent.presetWidth != viewport.rawValue { agent.presetWidth = viewport.rawValue }
+                if !agent.isActive { agent.start() }
+            }
+            if !showsAgent && !browser.navigation.isLoading { browser.loadAddressIfNeeded() }
+        }
+        .onDisappear { fullscreen.close() }
     }
 
     private var browserContent: some View {
@@ -371,15 +370,6 @@ struct SessionBrowserView: View {
             }
             field = displayAddress(pageURL.isEmpty ? browser.address : pageURL)
         }
-        .task(id: hostVisible) {
-            guard hostVisible, !Task.isCancelled else { return }
-            if isPrimary {
-                agent.model = model
-                agent.presetWidth = viewport.rawValue
-                if !agent.isActive { agent.start() }
-            }
-            if !showsAgent && !browser.navigation.isLoading { browser.loadAddressIfNeeded() }
-        }
         .onReceive(browser.$currentURL) { url in
             guard let url, !showsAgent else { return }
             if !isEditingAddress { field = displayAddress(url) }
@@ -424,6 +414,7 @@ struct SessionBrowserView: View {
                 annotationButton
                 attachPageButton(compact: false)
                 viewportMenu(compact: false)
+                fullscreenButton
                 moreMenu
             }
             HStack(spacing: 6) {
@@ -530,8 +521,9 @@ struct SessionBrowserView: View {
         } label: {
             HStack(spacing: 5) {
                 DockIcon(viewport.icon, size: 14)
+                    .rotationEffect(viewport == .phoneLandscape || viewport == .tabletLandscape ? .degrees(90) : .zero)
                 if !compact {
-                    Text(viewport == .fit ? "Auto" : "\(viewport.rawValue)").dockFont(.control)
+                    Text(viewport.label).dockFont(.control)
                     DockIcon(.caretDown, size: 10)
                 }
             }
@@ -541,7 +533,7 @@ struct SessionBrowserView: View {
             .background(DockThemeShape(cornerRadius: 7).fill(Color.dockControlSurface))
         }
         .fixedSize()
-        .help(viewport == .fit ? "Auto: page follows the panel width" : "\(viewport.title): fixed preview width")
+        .help(viewport == .fit ? "Auto: page follows the panel width" : viewport.title)
         .accessibilityLabel("Viewport: \(viewport.title)")
     }
 
@@ -549,8 +541,37 @@ struct SessionBrowserView: View {
         if showsAgent { agent.annotating.toggle() } else { browser.annotating.toggle() }
     }
 
+    private var fullscreenTitle: String {
+        exitFullscreen == nil ? "Enter Full Screen" : "Exit Full Screen"
+    }
+
+    private var fullscreenButton: some View {
+        DockIconButton(
+            icon: exitFullscreen == nil ? .arrowsOutSimple : .arrowsInSimple,
+            label: fullscreenTitle, style: palette
+        ) { toggleFullscreen() }
+    }
+
+    private func toggleFullscreen() {
+        if let exitFullscreen {
+            exitFullscreen()
+            return
+        }
+        fullscreen.present { close in
+            SessionBrowserView(
+                model: model, workspace: workspace, browser: isPrimary ? nil : browser, exitFullscreen: close
+            )
+            .environment(\.dockWorkspaceScale, workspaceScale)
+            .background(Color.dockCanvas)
+            .dockThemedRoot()
+        }
+    }
+
     private var moreMenu: some View {
         DockMenu {
+            Button(fullscreenTitle, icon: exitFullscreen == nil ? .arrowsOutSimple : .arrowsInSimple) {
+                toggleFullscreen()
+            }
             Button("Copy Address", icon: .copy) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(pageURL, forType: .string)
@@ -997,11 +1018,14 @@ final class BrowserPageContainer: NSView {
     }
 
     private func layoutPage() {
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        let width = viewport == .fit ? bounds.width : min(bounds.width, CGFloat(viewport.rawValue))
-        let zoom = viewport == .fit ? 1 : min(1, width / CGFloat(viewport.rawValue))
+        guard web.superview === self, bounds.width > 0, bounds.height > 0 else { return }
+        let size = viewport.previewSize(in: bounds.size)
+        let zoom = min(1, bounds.width / size.width, bounds.height / size.height)
         if web.pageZoom != zoom { web.pageZoom = zoom }
-        let frame = CGRect(x: (bounds.width - width) / 2, y: 0, width: width, height: bounds.height)
+        let width = size.width * zoom
+        let height = size.height * zoom
+        let frame = CGRect(
+            x: (bounds.width - width) / 2, y: bounds.height - height, width: width, height: height)
         if web.frame != frame { web.frame = frame }
     }
 }

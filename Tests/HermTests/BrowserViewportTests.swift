@@ -114,6 +114,66 @@ struct BrowserViewportTests {
         #expect(web.frame.size == NSSize(width: 1100, height: 600))
     }
 
+    @Test func deviceOrientationsMatchAcrossEnginesAndFitBothAxes() {
+        let browser = AgentBrowser(profileID: "device-preview")
+        let web = WKWebView()
+        let container = BrowserPageContainer(web: web, viewport: .fit)
+        for (preset, width, height) in [
+            (BrowserViewport.phone, 390.0, 844.0), (.phoneLandscape, 844, 390),
+            (.tablet, 768, 1024), (.tabletLandscape, 1024, 768),
+        ] {
+            browser.presetWidth = preset.rawValue
+            container.viewport = preset
+            for panel in [CGSize(width: 320, height: 600), CGSize(width: 1600, height: 1100)] {
+                browser.resize(to: panel, scale: 2)
+                container.setFrameSize(panel)
+                #expect(browser.captureViewportSize == CGSize(width: width, height: height))
+                #expect(browser.screencastViewport.isMobile)
+                #expect(abs(web.frame.width / web.pageZoom - width) < 0.1)
+                #expect(abs(web.frame.height / web.pageZoom - height) < 0.1)
+                #expect(web.frame.width <= panel.width + 0.1)
+                #expect(web.frame.height <= panel.height + 0.1)
+            }
+        }
+    }
+
+    @Test func unusedPanelSpaceDoesNotChangeCaptureOrRequireNewMetrics() {
+        let browser = AgentBrowser(profileID: "stable-preview")
+        browser.presetWidth = BrowserViewport.phone.rawValue
+        browser.resize(to: CGSize(width: 500, height: 900), scale: 2)
+        let initial = browser.screencastViewport
+        for width in 501...600 {
+            browser.resize(to: CGSize(width: width, height: 900), scale: 2)
+            #expect(browser.screencastViewport == initial)
+        }
+        browser.resize(to: CGSize(width: 300, height: 900), scale: 2)
+        #expect(browser.screencastViewport.pixelSize != initial.pixelSize)
+        #expect(browser.screencastViewport.hasSameLayout(as: initial))
+        browser.resize(to: CGSize(width: 300, height: 900), scale: 1)
+        #expect(!browser.screencastViewport.hasSameLayout(as: initial))
+        browser.presetWidth = BrowserViewport.wide.rawValue
+        #expect(browser.captureViewportSize.width == 1440)
+        #expect(!browser.screencastViewport.isMobile)
+    }
+
+    @Test func movingWebKitIntoFullscreenIgnoresLateInspectorLayout() {
+        let web = WKWebView()
+        let inspector = BrowserPageContainer(web: web, viewport: .phone)
+        inspector.setFrameSize(CGSize(width: 320, height: 500))
+        let fullscreen = BrowserPageContainer(web: web, viewport: .tabletLandscape)
+        fullscreen.setFrameSize(CGSize(width: 1440, height: 900))
+        inspector.setFrameSize(CGSize(width: 300, height: 400))
+        BrowserWebView.dismantleNSView(inspector, coordinator: ())
+        #expect(web.superview === fullscreen)
+        #expect(web.pageZoom == 1)
+        #expect(web.frame.size == CGSize(width: 1024, height: 768))
+        let restored = BrowserPageContainer(web: web, viewport: .fit)
+        restored.setFrameSize(CGSize(width: 320, height: 500))
+        BrowserWebView.dismantleNSView(fullscreen, coordinator: ())
+        #expect(web.superview === restored)
+        #expect(web.frame == restored.bounds)
+    }
+
     @Test func reusedCanvasMovesItsViewerToTheNewSessionBrowser() throws {
         let image = try framePixel()
         let first = AgentBrowser(profileID: "canvas-first")
@@ -218,7 +278,7 @@ struct BrowserViewportTests {
         #expect(AgentPointer(json: "not json") == nil)
     }
 
-    @Test func agentCursorFollowsHermesWhileInputStaysWithTheCanvas() async throws {
+    @Test func agentCursorFollowsHermesWhileInputStaysWithTheCanvas() throws {
         let image = try framePixel()
         let browser = AgentBrowser(profileID: "agent-cursor")
         let canvas = AgentBrowserCanvas(frame: .zero)
@@ -251,8 +311,10 @@ struct BrowserViewportTests {
         #expect(restored.frame.origin == CGPoint(x: 160 - AgentCursorView.tip.x, y: 100 - AgentCursorView.tip.y))
         browser.takeOver()
         #expect(browser.lastPointer == nil)
-        for _ in 0..<40 where !restored.isHidden { try await Task.sleep(for: .milliseconds(25)) }
+        // This window was never ordered on screen. No animation callback is required.
+        #expect(!window.isVisible)
         #expect(restored.isHidden)
+        #expect(restored.alphaValue == 0)
     }
 
     @Test func userInputAndBrowserShutdownClearTheObservedAgentPointer() {

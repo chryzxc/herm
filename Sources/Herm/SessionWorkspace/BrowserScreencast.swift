@@ -6,6 +6,10 @@ struct BrowserScreencast {
         let pixelSize: CGSize
         let backingScale: CGFloat
         let isMobile: Bool
+
+        func hasSameLayout(as other: Self) -> Bool {
+            cssSize == other.cssSize && backingScale == other.backingScale && isMobile == other.isMobile
+        }
     }
 
     enum FrameDisposition: Equatable {
