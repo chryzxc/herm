@@ -160,7 +160,8 @@ struct BotGestureTests {
         let suite = "BotGestureTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let data = Data(#"{"standard":"puff","overrides":{"sample":"scout"}}"#.utf8)
+        let override = BotAppearance.scout.rawValue
+        let data = Data(#"{"standard":"puff","overrides":{"sample":"\#(override)"}}"#.utf8)
         defaults.set(data, forKey: "herm.botAppearance")
         let store = BotAppearanceStore(defaults: defaults)
         #expect(store.activityGestures && store.hoverGestures)
