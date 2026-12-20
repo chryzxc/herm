@@ -1631,7 +1631,17 @@ extension ControlCenterModel {
         )
     }
 
-    static func parseProjects(_ result: [String: Any]) -> [ProjectSummary] {
+    static func parseProjectsOffMain(_ result: [String: Any]) async -> [ProjectSummary] {
+        let payload = UncheckedTranscriptValue(value: result)
+        return await Task.detached(priority: .utility) { parseProjects(payload.value) }.value
+    }
+
+    static func parseProjectSessionsOffMain(_ result: [String: Any]) async -> [SessionSummary] {
+        let payload = UncheckedTranscriptValue(value: result)
+        return await Task.detached(priority: .utility) { parseProjectSessions(payload.value) }.value
+    }
+
+    nonisolated static func parseProjects(_ result: [String: Any]) -> [ProjectSummary] {
         let activeID = result["active_id"] as? String
         let rows = (result["projects"] as? [[String: Any]]) ?? []
         return rows.compactMap { row in
@@ -1663,7 +1673,7 @@ extension ControlCenterModel {
     /// The sidebar treats `ProjectSummary.name` as the repository path, but projects
     /// created through `projects.create` carry a display name. Prefer the first
     /// repository's path whenever the declared name is not already a path.
-    static func projectPath(_ row: [String: Any], repos: [[String: Any]]) -> String? {
+    nonisolated static func projectPath(_ row: [String: Any], repos: [[String: Any]]) -> String? {
         if let name = row["name"] as? String, name.hasPrefix("/") { return name }
         if let path = row["path"] as? String, path.hasPrefix("/") { return path }
         for repo in repos {

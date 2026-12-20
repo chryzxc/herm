@@ -454,15 +454,25 @@ extension ControlCenterModel {
         do {
             if !projectProfileScopeUnavailable {
                 let tree = try await rpc.projectsTree(profileID: profile)
+                let parsed = await Self.parseProjectsOffMain(tree)
                 guard !Task.isCancelled, isCurrentRefresh(generation, clientIdentity: identity),
                     projectProfileID == profile
                 else { return }
-                let refreshed = Self.reconcileProjectRefresh(current: projects, incoming: Self.parseProjects(tree))
+                let refreshed = Self.reconcileProjectRefresh(current: projects, incoming: parsed)
                 var projectsToRead = applyProjectTree(refreshed)
                 if profile != nil {
                     // Profile-scoped rows still need metadata updates even when membership is unchanged.
                     let hydrated = refreshed.lazy.map(\.id).filter { self.projectSessionsByProjectID[$0] != nil }
                     projectsToRead.formUnion(hydrated)
+                }
+                // Resolve once, including on partial failure, without refetching the rows we just read.
+                var checked = Set<String>()
+                defer {
+                    if !Task.isCancelled, isCurrentRefresh(generation, clientIdentity: identity),
+                        projectProfileID == profile
+                    {
+                        resolveProjectMembership(for: currentFocus?.sessionID, excluding: checked)
+                    }
                 }
                 for projectID in projectsToRead {
                     let rows = try await readProjectSessions(projectID, profileID: profile)
@@ -474,7 +484,8 @@ extension ControlCenterModel {
                         if selectedProjectID == projectID { projectSessions = rows }
                     }
                     invalidatedProjectSessionIDs.remove(projectID)
-                    applyProjectMembership(projectID: projectID, sessionIDs: Set(rows.map(\.id)))
+                    updateProjectMemberships([projectID: Set(rows.map(\.id))])
+                    checked.insert(projectID)
                 }
                 let state = refreshState(for: "projects")
                 if state?.lastSuccess == nil || state?.error != nil || state?.isRefreshing == true
@@ -662,11 +673,11 @@ extension ControlCenterModel {
     }
 
     func project(forSessionID sessionID: String) -> ProjectSummary? {
-        if let project = projects.first(where: { $0.isRenderableProject && $0.sessionIDs.contains(sessionID) }) {
+        if let project = projects.first(where: { $0.sessionIDs.contains(sessionID) && $0.isRenderableProject }) {
             return project
         }
         guard let projectID = projectIDBySessionID[sessionID] else { return nil }
-        if let project = projects.first(where: { $0.isRenderableProject && $0.id == projectID }) {
+        if let project = projects.first(where: { $0.id == projectID && $0.isRenderableProject }) {
             return project
         }
 
@@ -693,20 +704,20 @@ extension ControlCenterModel {
     /// The project tree sometimes reports counts without embedding session
     /// rows. Resolve the active session through the supported per-project
     /// projection so session UI can always display its real owner.
-    func resolveProjectMembership(for sessionID: String?) {
+    func resolveProjectMembership(for sessionID: String?, excluding checked: Set<String> = []) {
         guard let sessionID, !sessionID.isEmpty,
             project(forSessionID: sessionID) == nil, !projectProfileScopeUnavailable,
             rpc != nil, !projects.isEmpty
         else { return }
         if let path = dockModel?.createdSessionProjectPaths[sessionID],
-            let project = projects.first(where: { $0.isRenderableProject && $0.name == path })
+            let project = projects.first(where: { $0.name == path && $0.isRenderableProject })
         {
             projectIDBySessionID[sessionID] = project.id
             resolvedProjectIDBySessionID[sessionID] = project.id
             return
         }
         if let project = projects.first(where: {
-            $0.isRenderableProject && projectSessionsByProjectID[$0.id]?.contains(where: { $0.id == sessionID }) == true
+            projectSessionsByProjectID[$0.id]?.contains(where: { $0.id == sessionID }) == true && $0.isRenderableProject
         }) {
             projectIDBySessionID[sessionID] = project.id
             resolvedProjectIDBySessionID[sessionID] = project.id
@@ -716,7 +727,8 @@ extension ControlCenterModel {
         let bindingGeneration = clientBindingGeneration
         let clientIdentity = dockModel.map { ObjectIdentifier($0.controlRPCClient) }
         projectMembershipGeneration = generation
-        let candidates = projects.filter(\.isRenderableProject)
+        let candidates = projects.filter { !checked.contains($0.id) && $0.isRenderableProject }
+        guard !candidates.isEmpty else { return }
         let profile = projectProfileID
         Task { @MainActor [weak self] in
             guard let self else { return }

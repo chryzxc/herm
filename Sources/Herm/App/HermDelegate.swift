@@ -174,10 +174,12 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
         let connection = gateway.connectionIdentity
         let generation = model.sessionResumeGeneration
         let payload = try await rpc.projectsTree(profileID: scope.profileID)
+        let projects = await ControlCenterModel.parseProjectsOffMain(payload)
+        try Task.checkCancellation()
         guard model.sessionResumeGeneration == generation, gateway.isCurrentConnection(connection),
             !model.profileScopeUnavailable, model.voiceRecorderSessionID == nil,
             !model.voiceState.isNativeConversationActive,
-            let project = ControlCenterModel.parseProjects(payload).first(where: { $0.id == scope.resourceID }),
+            let project = projects.first(where: { $0.id == scope.resourceID }),
             project.isRenderableProject, project.name.hasPrefix("/"),
             (try? URL(fileURLWithPath: project.name).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
         else { throw HermIntentError.projectUnavailable }
@@ -241,7 +243,9 @@ final class HermDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCen
             let profile = model.profileScopeID
             let payload = try await rpc.projectsTree(profileID: profile)
             guard payload["projects"] is [[String: Any]] else { throw HermIntentError.unavailable }
-            return try ControlCenterModel.parseProjects(payload).filter(\.isRenderableProject).map {
+            let projects = await ControlCenterModel.parseProjectsOffMain(payload)
+            guard !Task.isCancelled, profile == model.profileScopeID else { throw HermIntentError.unavailable }
+            return try projects.filter(\.isRenderableProject).map {
                 HermProjectEntity(id: try intentScopedID(profile: profile, id: $0.id), name: $0.name)
             }
         } catch { throw HermIntentError.unavailable }

@@ -732,7 +732,9 @@ final class SecondaryGatewayWorkspace: Identifiable {
                     else { return nil }
                     return (id, owner)
                 }, uniquingKeysWith: { first, _ in first })
-            let next = ControlCenterModel.parseProjects(payload).filter(\.isRenderableProject).map {
+            let parsed = await ControlCenterModel.parseProjectsOffMain(payload)
+            guard acceptsRead(generation), scope == projectScopeGeneration else { return }
+            let next = parsed.filter(\.isRenderableProject).map {
                 GatewayProject(summary: $0, profileID: profiles[$0.id] ?? profileID)
             }
             let membership = Dictionary(
@@ -771,7 +773,9 @@ final class SecondaryGatewayWorkspace: Identifiable {
                 guard let confirmed = payload["project"] as? [String: Any],
                     confirmed["id"] as? String == project.summary.id
                 else { throw HermesGateway.GatewayError.malformedResponse }
-                let rows = ControlCenterModel.parseProjectSessions(payload).map { session($0, in: project) }
+                let parsed = await ControlCenterModel.parseProjectSessionsOffMain(payload)
+                guard acceptsRead(generation), projectReads[project.id]?.token == token else { return }
+                let rows = parsed.map { session($0, in: project) }
                 projectSessions[project.id] = rows.isEmpty ? .empty : .ready(rows)
             } catch {
                 guard acceptsRead(generation) else { return }

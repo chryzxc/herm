@@ -25,17 +25,25 @@ extension ControlCenterModel {
     }
 
     func applyProjectMembership(projectID: String, sessionIDs: Set<String>) {
-        resolvedProjectIDBySessionID = resolvedProjectIDBySessionID.filter {
-            $0.value != projectID || sessionIDs.contains($0.key)
+        updateProjectMemberships([projectID: sessionIDs])
+        resolveProjectMembership(for: currentFocus?.sessionID, excluding: [projectID])
+    }
+
+    /// Only successful reads can disprove prior ownership. Publish the final map, not each row.
+    func updateProjectMemberships(_ updates: [String: Set<String>]) {
+        func updated(_ current: [String: String]) -> [String: String] {
+            var result = current
+            for (id, owner) in current where updates[owner]?.contains(id) == false {
+                result[id] = nil
+            }
+            for (owner, ids) in updates {
+                for id in ids where result[id] != owner { result[id] = owner }
+            }
+            return result
         }
-        projectIDBySessionID = projectIDBySessionID.filter {
-            $0.value != projectID || sessionIDs.contains($0.key)
-        }
-        for id in sessionIDs {
-            resolvedProjectIDBySessionID[id] = projectID
-            projectIDBySessionID[id] = projectID
-        }
-        resolveProjectMembership(for: currentFocus?.sessionID)
+        resolvedProjectIDBySessionID = updated(resolvedProjectIDBySessionID)
+        let memberships = updated(projectIDBySessionID)
+        if projectIDBySessionID != memberships { projectIDBySessionID = memberships }
     }
 
     @discardableResult
@@ -64,11 +72,10 @@ extension ControlCenterModel {
         if resolvedProjectIDBySessionID != memberships { resolvedProjectIDBySessionID = memberships }
         if projectIDBySessionID != memberships { projectIDBySessionID = memberships }
         if let selectedProjectID,
-            let selection = refreshedProjects.first(where: { $0.id == selectedProjectID })
+            let selection = refreshedProjects.first(where: { $0.id == selectedProjectID }), selectedProject != selection
         {
             selectedProject = selection
         }
-        resolveProjectMembership(for: currentFocus?.sessionID)
         return invalidatedProjectSessionIDs
     }
 
@@ -85,9 +92,7 @@ extension ControlCenterModel {
         let task = Task {
             let response = try await rpc.projectSessions(projectID: projectID, profileID: profileID)
             guard !(response["project"] is NSNull) else { throw HermesGateway.GatewayError.malformedResponse }
-            let payload = UncheckedTranscriptValue(value: response)
-            let worker = Task.detached(priority: .utility) { Self.parseProjectSessions(payload.value) }
-            let rows = await worker.value
+            let rows = await Self.parseProjectSessionsOffMain(response)
             try Task.checkCancellation()
             return rows
         }
@@ -329,14 +334,15 @@ extension ControlCenterModel {
 
         // Publish one complete snapshot after every request has finished. This
         // prevents the visible list from being rebuilt once per project.
-        projectSessionsByProjectID = projectSessionsByProjectID.merging(pendingProjectNavigationSessions) { _, new in
-            new
-        }
-        for (projectID, rows) in pendingProjectNavigationSessions {
-            applyProjectMembership(projectID: projectID, sessionIDs: Set(rows.map(\.id)))
+        if !pendingProjectNavigationSessions.isEmpty {
+            let sessions = projectSessionsByProjectID.merging(pendingProjectNavigationSessions) { _, new in new }
+            if projectSessionsByProjectID != sessions { projectSessionsByProjectID = sessions }
+            updateProjectMemberships(pendingProjectNavigationSessions.mapValues { Set($0.map(\.id)) })
+            resolveProjectMembership(
+                for: currentFocus?.sessionID, excluding: Set(pendingProjectNavigationSessions.keys))
         }
         if let selectedProjectID,
-            let refreshedSessions = projectSessionsByProjectID[selectedProjectID]
+            let refreshedSessions = projectSessionsByProjectID[selectedProjectID], projectSessions != refreshedSessions
         {
             projectSessions = refreshedSessions
         }

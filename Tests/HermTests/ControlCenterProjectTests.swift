@@ -678,8 +678,8 @@ struct ControlCenterProjectTests {
         #expect(projects.map(\.isRenderableProject) == [false, false, true])
     }
 
-    @Test func projectCountsNestedSessionsWhenTheDeclaredCountIsStale() {
-        let projects = ControlCenterModel.parseProjects([
+    @Test func projectCountsNestedSessionsWhenTheDeclaredCountIsStale() async {
+        let projects = await ControlCenterModel.parseProjectsOffMain([
             "projects": [
                 [
                     "id": "dock",

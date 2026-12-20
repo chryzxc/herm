@@ -508,12 +508,13 @@ extension ControlCenterModel {
                     } else {
                         do {
                             let result = try await rpc.projectsTree(profileID: projectProfileID)
-                            let parsedProjects = Self.parseProjects(result)
-                            let refreshedProjects = Self.reconcileProjectRefresh(
-                                current: projects, incoming: parsedProjects)
+                            let parsedProjects = await Self.parseProjectsOffMain(result)
                             guard !Task.isCancelled, self.isCurrentRefresh(generation, clientIdentity: clientIdentity)
                             else { return }
+                            let refreshedProjects = Self.reconcileProjectRefresh(
+                                current: projects, incoming: parsedProjects)
                             let changedHydratedIDs = applyProjectTree(refreshedProjects)
+                            resolveProjectMembership(for: currentFocus?.sessionID)
                             recordProjectionSuccess("projects")
                             for projectID in changedHydratedIDs { loadProjectNavigationSessions(projectID) }
                         } catch {

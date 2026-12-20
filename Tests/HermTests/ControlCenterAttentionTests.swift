@@ -333,6 +333,45 @@ struct ControlCenterAttentionTests {
         #expect(model.projectIDBySessionID == model.resolvedProjectIDBySessionID)
     }
 
+    @Test func membershipPublishesOnlyTheCompleteChange() {
+        let model = ControlCenterModel()
+        model.resolvedProjectIDBySessionID = ["old": "a", "resolved": "b"]
+        model.projectIDBySessionID = ["old": "a", "tree": "c"]
+        let ids = Set((0..<1000).map { "chat-\($0)" })
+        var publications = 0
+        let subscription = model.$projectIDBySessionID.dropFirst().sink { _ in publications += 1 }
+        defer { subscription.cancel() }
+
+        model.applyProjectMembership(projectID: "a", sessionIDs: ids)
+        #expect(publications == 1)
+        #expect(model.projectIDBySessionID.filter { $0.value != "a" } == ["tree": "c"])
+        #expect(model.resolvedProjectIDBySessionID.filter { $0.value != "a" } == ["resolved": "b"])
+        #expect(Set(model.projectIDBySessionID.filter { $0.value == "a" }.keys) == ids)
+        model.applyProjectMembership(projectID: "a", sessionIDs: ids)
+        #expect(publications == 1)
+    }
+
+    @Test func navigationRefreshPublishesOneMembershipSnapshotAndSkipsReplays() {
+        let model = ControlCenterModel()
+        model.projectIDBySessionID = ["moved": "a", "unread": "c"]
+        model.resolvedProjectIDBySessionID = model.projectIDBySessionID
+        var snapshots: [[String: String]] = []
+        let subscription = model.$projectIDBySessionID.dropFirst().sink { snapshots.append($0) }
+        defer { subscription.cancel() }
+        for _ in 0..<2 {
+            let generation = UUID()
+            model.projectNavigationRefreshGeneration = generation
+            model.projectNavigationRefreshIDs = ["a", "b", "c"]
+            model.pendingProjectNavigationSessions = [
+                "a": [],
+                "b": [SessionSummary(id: "moved", title: "Chat", state: "active", preview: nil, updatedAt: nil)],
+            ]
+            for id in ["a", "b", "c"] { model.completeProjectNavigationRefresh(id, generation: generation) }
+        }
+        #expect(snapshots == [["moved": "b", "unread": "c"]])
+        #expect(model.resolvedProjectIDBySessionID == model.projectIDBySessionID)
+    }
+
     @Test func profileProjectRefreshReadsEachHydratedProjectOnlyOnce() async {
         let client = ClarificationResponseRPCClient()
         let model = ControlCenterModel(rpc: HermesControlRPC(client: client), capabilities: [])
@@ -347,9 +386,17 @@ struct ControlCenterAttentionTests {
         ]
         await model.refreshEventActivity()
         model.projectSessionsByProjectID = ["changed": [], "unchanged": []]
+        model.currentFocus = ControlReference(source: .hermesSession, sourceID: "loose", sessionID: "loose")
+        model.selectedProjectID = "unchanged"
+        model.selectedProject = model.projects.first { $0.id == "unchanged" }
+        var selections = 0
+        let subscription = model.$selectedProject.dropFirst().sink { _ in selections += 1 }
+        defer { subscription.cancel() }
         client.projects[0]["sessionCount"] = 2
         await model.refreshEventActivity()
+        for _ in 0..<20 { await Task.yield() }
 
+        #expect(selections == 0)
         let reads = client.calls.filter { $0.method == "projects.project_sessions" }
         #expect(reads.compactMap { $0.params["project_id"] as? String }.sorted() == ["changed", "unchanged"])
         #expect(reads.allSatisfy { $0.params["profile"] as? String == "test-profile" })
