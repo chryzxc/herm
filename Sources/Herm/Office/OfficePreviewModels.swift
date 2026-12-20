@@ -317,6 +317,7 @@ struct OfficePreviewAgentPresentation: Identifiable, Equatable, Sendable {
     var reportedWork: [BotLiveWork] = []
     var gatewayID: String?
     var gatewayName: String?
+    var gatewayIcon: Ph?
     var displayName: String { gatewayName.map { "\(name) · \($0)" } ?? name }
     var ownsMainOffice = false
     var kanbanCurrent = true

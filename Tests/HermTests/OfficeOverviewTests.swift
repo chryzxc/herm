@@ -97,6 +97,29 @@ struct OfficeOverviewTests {
         #expect(agent.workHeadline == "Activity details unavailable")
     }
 
+    @MainActor @Test func gatewayIconLeadsTheNameAndPreservesGatewayInHelp() throws {
+        let agent = OfficePreviewAgentPresentation(id: "worker", name: "Worker", tasks: [])
+        let label = OfficePreviewTaskBubble(frame: .zero)
+        for icon in [Ph.desktop, .globe] {
+            let group = OfficeGatewayGroup(id: "one", name: "North", notice: nil, icon: icon, presentations: [agent])
+            let member = try #require(group.agents.first)
+            label.update(agent: member, reduceMotion: true, isDataCurrent: true)
+            label.setActivity("Reading")
+            label.setTier(.compact)
+            label.setFrameSize(label.size(for: .compact))
+            label.layoutSubtreeIfNeeded()
+            let image = try #require(label.subviews.compactMap { $0 as? NSImageView }.first)
+            let name = try #require(label.subviews.compactMap { $0 as? NSTextField }.first)
+            #expect(label.content?.gatewayIcon == icon)
+            #expect(image.image != nil && !image.isHidden)
+            #expect(image.frame.maxX < name.frame.minX)
+            #expect(name.stringValue == "Worker · Reading")
+            #expect(label.toolTip?.contains("North") == true)
+            label.setTier(.dot)
+            #expect(image.isHidden)
+        }
+    }
+
     @Test func labelsSlideBeforeCollapsingAndRespectEdges() throws {
         let size = CGSize(width: 150, height: 50)
         let area = CGRect(x: 0, y: 0, width: 420, height: 200)
@@ -138,7 +161,8 @@ extension OfficeOverviewTests {
         let agents = OfficePreviewSimulation(bots: bots, liveWork: work).agents
         let groups = ["North", "South"].map {
             OfficeGatewayGroup(
-                id: $0, name: $0, notice: $0 == "South" ? "Offline" : nil, roster: bots, presentations: agents)
+                id: $0, name: $0, notice: $0 == "South" ? "Offline" : nil, icon: $0 == "North" ? .desktop : .globe,
+                roster: bots, presentations: agents)
         }
         for combined in [false, true] {
             let width: CGFloat = combined ? 364 : 300

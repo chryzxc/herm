@@ -34,6 +34,7 @@ struct OfficeDeskView: View {
 
     @Namespace private var tabs
     @State private var activeOnly = false
+    @State private var expandedIdle: Set<String> = []
     @State private var hoveredID: String?
     @State private var replayIndex: Int?
     @State private var isReplaying = false
@@ -44,53 +45,132 @@ struct OfficeDeskView: View {
 
     private var gatewayRoster: some View {
         let query = crewQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let groups = gatewayGroups.compactMap { $0.filtered(query: query, activeOnly: activeOnly) }
+        let all = gatewayGroups.compactMap { $0.filtered(query: query, activeOnly: false) }
+        let working = gatewayGroups.compactMap { $0.filtered(query: query, activeOnly: true) }
+        let groups = activeOnly ? working : all
+        let total = all.reduce(0) { $0 + $1.agents.count }
+        let activeCount = working.reduce(0) { $0 + $1.agents.count }
         return VStack(spacing: 0) {
             HStack(spacing: 2) {
                 ForEach([false, true], id: \.self) { active in
                     DockTabButton(
-                        title: active ? "Active work" : "All bots", isSelected: active == activeOnly,
+                        title: active ? "Active work · \(activeCount)" : "All bots · \(total)",
+                        icon: active ? .lightning : .users, isSelected: active == activeOnly,
                         selectionNamespace: tabs, fillsWidth: true
                     ) { activeOnly = active }
                 }
             }
             .dockTabTrack()
-            .dockPadding([.top, .horizontal], 14)
+            .dockPadding([.top, .horizontal], 10)
             DockSearchField(
                 placeholder: "Find a bot, gateway or task", text: $crewQuery, accessibilityID: "office.all.search"
             )
-            .dockPadding(14)
+            .dockPadding(10)
             Divider()
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     if groups.isEmpty {
                         empty(
                             activeOnly ? "No matching work" : "No matching bots",
                             detail: "Try a different bot, gateway or task.", icon: .users)
                     }
                     ForEach(groups) { group in
-                        let matches = group.agents
-                        DockSectionHeader(
-                            title: group.name, count: matches.count,
-                            style: DockThemePalette(theme: DockThemeRuntime.current), isContentHeader: true,
-                            icon: .globe
-                        ) {
-                            DockIconButton(icon: .arrowUpRight, label: "Open \(group.name) office", size: 28) {
-                                onGateway(group.id)
+                        gatewaySection(group, searching: !query.isEmpty)
+                    }
+                }
+                .dockPadding(.horizontal, 10)
+                .dockPadding(.bottom, 12)
+            }
+        }
+    }
+
+    private func gatewaySection(_ group: OfficeGatewayGroup, searching: Bool) -> some View {
+        let idle = group.agents.filter { OfficeAgentStatus(agent: $0, isDataCurrent: true) == .idle }
+        let expanded = searching || idle.count <= 4 || expandedIdle.contains(group.id)
+        return VStack(alignment: .leading, spacing: 0) {
+            DockSectionHeader(
+                title: group.name, count: group.agents.count,
+                style: DockThemePalette(theme: DockThemeRuntime.current), isContentHeader: true, icon: group.icon
+            ) {
+                DockIconButton(icon: .arrowUpRight, label: "Open \(group.name) office", size: 28) {
+                    onGateway(group.id)
+                }
+            }
+            .dockPadding(.horizontal, 4)
+            .dockPadding(.vertical, 6)
+            if let notice = group.notice ?? (group.agents.isEmpty ? "No bots reported" : nil) {
+                Text(notice).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).dockPadding(.horizontal, 6)
+            }
+            ForEach(group.agents) { agent in
+                let status = OfficeAgentStatus(agent: agent, isDataCurrent: true)
+                if status != .idle {
+                    botRow(agent, showsWork: status != .stale, group: group)
+                }
+            }
+            if !idle.isEmpty {
+                if !searching && idle.count > 4 {
+                    Button {
+                        if expanded { expandedIdle.remove(group.id) } else { expandedIdle.insert(group.id) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            DockIcon(expanded ? .caretDown : .caretRight, size: 11)
+                            Text("Idle · \(idle.count)").dockFont(.metadata, weight: .semibold)
+                            Spacer()
+                            if !expanded {
+                                HStack(spacing: -3) {
+                                    ForEach(idle.prefix(5)) { agent in
+                                        if let bot = group.bots[agent.id] {
+                                            BotAvatarView(
+                                                bot: bot, imageData: avatarImages[agent.id], size: 21, mood: .idle)
+                                        }
+                                    }
+                                }.accessibilityHidden(true)
                             }
                         }
-                        if let notice = group.notice ?? (matches.isEmpty ? "No bots reported" : nil) {
-                            Text(notice).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
-                        }
-                        ForEach(matches) { agent in
-                            let status = OfficeAgentStatus(agent: agent, isDataCurrent: true)
-                            botRow(agent, showsWork: status != .idle && status != .stale, group: group)
+                        .frame(minHeight: 28)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.dockHover)
+                    .dockListRow()
+                    .accessibilityLabel("\(expanded ? "Hide" : "Show") \(idle.count) idle bots on \(group.name)")
+                }
+                if searching || idle.count <= 4 {
+                    Text("Idle · \(idle.count)").dockFont(.metadata, weight: .semibold)
+                        .foregroundStyle(Color.dockSecondaryText).dockPadding(.horizontal, 10).dockPadding(.top, 8)
+                }
+                if expanded {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), spacing: 4)], spacing: 0) {
+                        ForEach(idle) { agent in
+                            idleBot(agent, group: group)
                         }
                     }
                 }
-                .dockPadding(14)
             }
         }
+        .dockPadding(.top, 6)
+    }
+
+    private func idleBot(_ agent: OfficePreviewAgentPresentation, group: OfficeGatewayGroup) -> some View {
+        HStack(spacing: 3) {
+            Button {
+                onFocus(agent.id)
+            } label: {
+                HStack(spacing: 6) {
+                    if let bot = group.bots[agent.id] {
+                        BotAvatarView(bot: bot, imageData: avatarImages[agent.id], size: 24, mood: .idle)
+                    }
+                    Text(agent.name).dockFont(.body).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.dockHover)
+            .help("\(agent.displayName) · Idle")
+            .accessibilityLabel("\(agent.displayName), idle")
+            DockIconButton(icon: .crosshair, label: "Locate \(agent.displayName)", size: 26) { onLocate(agent.id) }
+        }
+        .dockListRow(isHighlighted: hoveredID == agent.id)
+        .onHover { hoveredID = $0 ? agent.id : (hoveredID == agent.id ? nil : hoveredID) }
     }
 
     private var tabsView: some View {
@@ -241,10 +321,10 @@ struct OfficeDeskView: View {
                 }
             }
         }
-        .dockPadding(showsWork ? 10 : 6)
+        .dockPadding(group == nil ? (showsWork ? 10 : 6) : 0)
         .onHover { hoveredID = $0 ? agent.id : (hoveredID == agent.id ? nil : hoveredID) }
         return Group {
-            if showsWork {
+            if showsWork && group == nil {
                 row.dockSignageCard(tone: status.tone, highlighted: hoveredID == agent.id)
             } else {
                 row.dockListRow(isHighlighted: hoveredID == agent.id)

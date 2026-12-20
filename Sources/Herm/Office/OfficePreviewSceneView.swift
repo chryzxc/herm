@@ -116,6 +116,8 @@ final class OfficePreviewTaskBubble: NSView {
 
     struct Content: Equatable {
         var name: String
+        var gatewayIcon: Ph?
+        var gatewayName: String?
         var status: String
         var shortStatus: String
         var title: String
@@ -141,6 +143,8 @@ final class OfficePreviewTaskBubble: NSView {
     private let card = CALayer()
     private let tail = CAShapeLayer()
     private let dot = CALayer()
+    private let gatewayImage = NSImageView()
+    private var gatewayInset: CGFloat { content?.gatewayIcon == nil ? 0 : 18 }
     private let shimmerTrack = CALayer()
     private let shimmer = CAGradientLayer()
     private let nameLabel = OfficePreviewTaskBubble.makeLabel(.systemFont(ofSize: 12, weight: .semibold), alpha: 1)
@@ -170,6 +174,7 @@ final class OfficePreviewTaskBubble: NSView {
         layer?.addSublayer(card)
         card.addSublayer(dot)
         card.addSublayer(shimmerTrack)
+        addSubview(gatewayImage)
         for label in [nameLabel, statusLabel, titleLabel, detailLabel] { addSubview(label) }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -210,7 +215,7 @@ final class OfficePreviewTaskBubble: NSView {
         let tint = status.nsColor
         let running = agent.isAtWork
         let next = Content(
-            name: agent.displayName,
+            name: agent.name, gatewayIcon: agent.gatewayIcon, gatewayName: agent.gatewayName,
             status: !current
                 ? "Status not current"
                 : agent.reportedWork.count > 1
@@ -235,6 +240,9 @@ final class OfficePreviewTaskBubble: NSView {
             .compactMap { $0 }.joined(separator: "\n")
         setAccessibilityLabel(toolTip)
         let changedState = content.map { $0.status != next.status || $0.title != next.title } ?? false
+        if content?.gatewayIcon != next.gatewayIcon {
+            gatewayImage.image = next.gatewayIcon?.appKitMenuImage(size: 14, color: .white)
+        }
         content = next
         measuredSizes.removeAll(keepingCapacity: true)
         apply()
@@ -291,14 +299,14 @@ final class OfficePreviewTaskBubble: NSView {
         case .dot: size = CGSize(width: 14, height: 14)
         case .compact:
             let text = width(nameLabel, compactName)
-            size = CGSize(width: min(200, max(62, 36 + text)), height: 22 + Self.tailHeight)
+            size = CGSize(width: min(200, max(62, 36 + gatewayInset + text)), height: 22 + Self.tailHeight)
         case .overview:
-            let header = width(nameLabel, content.name) + width(statusLabel, content.shortStatus) + 60
+            let header = width(nameLabel, content.name) + width(statusLabel, content.shortStatus) + 60 + gatewayInset
             let title = width(titleLabel, content.title) + 24
             size = CGSize(width: min(236, max(146, header, title)), height: 44 + Self.tailHeight)
         case .full:
             let rows = [
-                width(nameLabel, content.name) + 15, width(statusLabel, statusText(now: Date())),
+                width(nameLabel, content.name) + 15 + gatewayInset, width(statusLabel, statusText(now: Date())),
                 width(titleLabel, content.title), shownDetail.map { width(detailLabel, $0) } ?? 0,
             ]
             let height: CGFloat = 8 + 15 + 14 + 14 + (shownDetail == nil ? 0 : 14) + (content.isWorking ? 6 : 0) + 7
@@ -379,6 +387,7 @@ final class OfficePreviewTaskBubble: NSView {
             content.tint.withAlphaComponent(content.needsAttention || content.isEmphasized ? 0.9 : 0.35).cgColor
         card.borderWidth = content.isEmphasized ? 1.5 : 1
         let showsText = tier != .dot
+        gatewayImage.isHidden = !showsText || content.gatewayIcon == nil
         nameLabel.isHidden = !showsText
         statusLabel.isHidden = tier < .overview
         titleLabel.isHidden = tier < .overview
@@ -462,21 +471,25 @@ final class OfficePreviewTaskBubble: NSView {
         path.closeSubpath()
         tail.path = path
         dot.cornerRadius = 3.5
+        let inset = gatewayInset
+        let centerY: CGFloat = tier == .compact ? body.midY : tier == .overview ? 13.5 : 15.5
+        gatewayImage.frame = CGRect(x: 8, y: centerY - 7, width: 14, height: 14)
         if tier == .compact {
-            dot.frame = CGRect(x: 9, y: (body.height - 7) / 2, width: 7, height: 7)
-            nameLabel.frame = CGRect(x: 21, y: (body.height - 15) / 2, width: body.width - 30, height: 15)
+            dot.frame = CGRect(x: 9 + inset, y: (body.height - 7) / 2, width: 7, height: 7)
+            nameLabel.frame = CGRect(
+                x: 21 + inset, y: (body.height - 15) / 2, width: body.width - 30 - inset, height: 15)
             return
         }
         if tier == .overview {
             let statusWidth = ceil(statusLabel.intrinsicContentSize.width) + 12
-            dot.frame = CGRect(x: 10, y: 10, width: 7, height: 7)
-            nameLabel.frame = CGRect(x: 22, y: 5, width: body.width - statusWidth - 37, height: 17)
+            dot.frame = CGRect(x: 10 + inset, y: 10, width: 7, height: 7)
+            nameLabel.frame = CGRect(x: 22 + inset, y: 5, width: body.width - statusWidth - 37 - inset, height: 17)
             statusLabel.frame = CGRect(x: body.width - statusWidth - 9, y: 6, width: statusWidth, height: 16)
             titleLabel.frame = CGRect(x: 9, y: 23, width: body.width - 18, height: 16)
             return
         }
-        dot.frame = CGRect(x: 10, y: 12, width: 7, height: 7)
-        nameLabel.frame = CGRect(x: 23, y: 8, width: body.width - 33, height: 15)
+        dot.frame = CGRect(x: 10 + inset, y: 12, width: 7, height: 7)
+        nameLabel.frame = CGRect(x: 23 + inset, y: 8, width: body.width - 33 - inset, height: 15)
         statusLabel.frame = CGRect(x: 10, y: 23, width: body.width - 20, height: 14)
         titleLabel.frame = CGRect(x: 10, y: 37, width: body.width - 20, height: 14)
         var y: CGFloat = 51

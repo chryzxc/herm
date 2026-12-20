@@ -5,6 +5,7 @@ import SwiftUI
 struct OfficeGatewayGroup: Identifiable, Equatable {
     let id: String
     let name: String
+    let icon: Ph
     let notice: String?
     var agents: [OfficePreviewAgentPresentation] = []
     var bots: [String: BotSummary] = [:]
@@ -23,11 +24,12 @@ struct OfficeGatewayGroup: Identifiable, Equatable {
     }
 
     init(
-        id: String, name: String, notice: String?, roster: [BotSummary] = [],
+        id: String, name: String, notice: String?, icon: Ph = .globe, roster: [BotSummary] = [],
         presentations: [OfficePreviewAgentPresentation] = [], avatars: [String: Data] = [:]
     ) {
         self.id = id
         self.name = name
+        self.icon = icon
         self.notice = notice
         let profiles = Dictionary(roster.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for original in presentations {
@@ -41,6 +43,7 @@ struct OfficeGatewayGroup: Identifiable, Equatable {
                     id: key, name: original.name, tasks: [], gatewayID: id, gatewayName: name,
                     kanbanCurrent: false, avatarID: original.id)
             }
+            agent.gatewayIcon = icon
             agents.append(agent)
             bots[key] = profiles[original.id]
             images[key] = avatars[original.id]
@@ -62,7 +65,8 @@ struct OfficeGatewayOverview: View {
     var body: some View {
         let groups = sources.map { source in
             snapshots[ObjectIdentifier(source.runtime)]
-                ?? OfficeGatewayGroup(id: source.id, name: source.option.name, notice: "Loading roster…")
+                ?? OfficeGatewayGroup(
+                    id: source.id, name: source.option.name, notice: "Loading roster…", icon: source.option.icon)
         }
         let count = groups.reduce(0) { $0 + $1.agents.count }
         return OfficePreviewView(
@@ -163,7 +167,7 @@ private struct OfficeGatewayObserver: View {
             sessions: sessions, liveWork: work,
             botActivity: bots.activity, kanbanCurrent: control.globalKanbanIsCurrent)
         var group = OfficeGatewayGroup(
-            id: source.id, name: source.option.name, notice: notice,
+            id: source.id, name: source.option.name, notice: notice, icon: source.option.icon,
             roster: bots.bots, presentations: agents, avatars: bots.avatarImages)
         group.refreshing = control.isKanbanRefreshPending
         return group
