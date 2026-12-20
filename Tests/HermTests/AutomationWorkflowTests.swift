@@ -26,4 +26,33 @@ struct AutomationWorkflowTests {
         }
         #expect(AutomationWorkflow(actions: ["Collect", "Publish"]).isGrounded(in: "Collect then Publish"))
     }
+
+    @Test func readsListsAndProseInSourceOrder() {
+        for request in ["1. Fetch notes\n2. Publish", "- Fetch notes\n- Publish", "Fetch notes then Publish"] {
+            let plan = AutomationWorkflow.instructionPlan(request)
+            #expect(plan?.actions == ["Fetch notes", "Publish"])
+            #expect(plan?.fromInstructions == true)
+        }
+    }
+
+    @Test func readsOnlyExplicitTerminalBranches() {
+        let plan = AutomationWorkflow.instructionPlan("Read files. If empty, stop. Otherwise save.")
+        #expect(plan?.actions == ["Read files"])
+        #expect(plan?.condition == "If empty")
+        #expect(plan?.yes == "stop")
+        #expect(plan?.no == "save.")
+        for request in [
+            "If empty, stop. Save.", "If empty, stop. Otherwise save. Notify me.", "Run this:\n```\na; b\n```",
+        ] {
+            #expect(AutomationWorkflow.instructionPlan(request)?.actions == [request])
+        }
+        #expect(AutomationWorkflow.instructionPlan("  \n") == nil)
+    }
+
+    @Test func longRequestsKeepInstructionsBeyondModelLimit() async {
+        let first = String(repeating: "a", count: 6001)
+        let plan = await AutomationWorkflow.interpret("1. " + first + "\n2. Archive")
+        #expect(plan?.actions == [first, "Archive"])
+        #expect(plan?.fromInstructions == true)
+    }
 }

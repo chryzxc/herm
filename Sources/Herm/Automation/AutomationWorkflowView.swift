@@ -52,7 +52,7 @@ struct AutomationWorkflowView: View {
         .task(id: source) {
             outline = nil
             selected = nil
-            guard !source.isEmpty, OnDeviceAssist.isAvailable else {
+            guard !source.isEmpty else {
                 loading = false
                 return
             }
@@ -94,14 +94,13 @@ struct AutomationWorkflowView: View {
         } else if loading {
             DockLoadingIndicator().controlSize(.small)
             Text("Reading instructions on this Mac…")
+        } else if let outline, outline.fromInstructions {
+            Text("From schedule instructions")
         } else if outline != nil {
             DockIcon(.flowArrow, size: 14, color: accent)
             Text("Suggested steps by " + OnDeviceAssist.attribution).help(OnDeviceAssist.generatedTextHelp)
-        } else if source.isEmpty {
-            Text("Schedule configuration only")
         } else {
-            Text("Configuration only. Apple Intelligence couldn’t extract steps.")
-                .help(OnDeviceAssist.unavailableMessage)
+            Text("Schedule configuration only")
         }
     }
 
@@ -221,9 +220,11 @@ struct AutomationWorkflowView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(step.value).dockFont(.body).textSelection(.enabled)
-                    if !latest, outline != nil {
-                        Text(OnDeviceAssist.generatedTextHelp).dockFont(.metadata).foregroundStyle(
-                            Color.dockMetadataText)
+                    if !latest, let outline, step.value != source {
+                        if !outline.fromInstructions {
+                            Text(OnDeviceAssist.generatedTextHelp).dockFont(.metadata).foregroundStyle(
+                                Color.dockMetadataText)
+                        }
                         Divider().overlay(Color.dockBorderLight)
                         Text("Original instructions").dockFont(.body, weight: .semibold)
                         Text(source).dockFont(.body).textSelection(.enabled)

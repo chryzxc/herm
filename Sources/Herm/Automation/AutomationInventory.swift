@@ -200,9 +200,8 @@ private struct AutomationBoard: View {
     }
     var body: some View {
         let all = items
-        let scoped = all.filter {
-            scope.includes($0.id.profile) && $0.matches(query.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scoped = all.filter { scope.includes($0.id.profile) && $0.matches(term) }
         let rows = scoped.filter { status.includes($0) }.sorted { lhs, rhs in
             if !sortByName && lhs.next != rhs.next {
                 return (lhs.next ?? .distantFuture) < (rhs.next ?? .distantFuture)
@@ -226,10 +225,13 @@ private struct AutomationBoard: View {
                 if let workflow {
                     if let item = all.first(where: { $0.id == workflow }) {
                         AutomationWorkflowView(item: item).id(workflow)
+                    } else if inventory.loading || control.isRefreshing {
+                        DockLoadingState(title: "Loading workflow…")
                     } else {
-                        DockEmptyState(
-                            title: inventory.loading ? "Loading workflow…" : "Automation unavailable",
-                            detail: "Use the toolbar to return to Automations.", icon: .flowArrow)
+                        DockEmptyState(title: "Automation unavailable", icon: .flowArrow) {
+                            Button("All automations") { visitAutomation(nil) }.buttonStyle(.dockLink)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 } else if let current = rows.first(where: { $0.id == selection }) {
                     if AutomationWorkspaceLayout.usesPersistentInspector(width: geo.size.width) {
@@ -286,10 +288,10 @@ private struct AutomationBoard: View {
         _ rows: [ScheduleItem], scoped: [ScheduleItem], all: [ScheduleItem], width: CGFloat, current: ScheduleKey?
     ) -> some View {
         VStack(spacing: 0) {
-            VStack(spacing: 8) {
-                HStack {
+            VStack(spacing: DockSpacing.control) {
+                HStack(spacing: DockSpacing.control) {
                     if width >= 1000 {
-                        Text("Schedules · \(rows.count)").dockFont(.pageTitle)
+                        DockSectionLabel(title: "Schedules", count: rows.count)
                         filters(scoped)
                         Spacer()
                     }
@@ -299,29 +301,19 @@ private struct AutomationBoard: View {
                 if width < 1000 {
                     ScrollView(.horizontal) { filters(scoped) }.fixedSize(horizontal: false, vertical: true)
                 }
-                if !failures.isEmpty {
-                    HStack {
-                        Text("Not current: " + failures.map(name).joined(separator: ", ")).lineLimit(1).foregroundStyle(
-                            Color.dockWarning)
+                if !failures.isEmpty && !rows.isEmpty {
+                    let warning = "Couldn’t refresh " + failures.map(name).joined(separator: ", ")
+                    HStack(spacing: DockSpacing.control) {
+                        Text(warning).dockFont(.metadata).lineLimit(1).foregroundStyle(Color.dockWarning).help(warning)
                         Button("Retry", action: refresh).buttonStyle(.dockLink)
-                    }.dockFont(.metadata)
-                }
-            }.dockPadding(.horizontal, 16).dockPadding(.vertical, 10)
-            if rows.isEmpty {
-                VStack {
-                    Text(
-                        inventory.loading || control.isRefreshing
-                            ? "Loading schedules…"
-                            : !failures.isEmpty
-                                ? "Schedules unavailable" : all.isEmpty ? "No automations" : "No matching schedules")
-                    if !all.isEmpty {
-                        Button("Clear filters") {
-                            query = ""
-                            scope = .everyone
-                            status = .all
-                        }.buttonStyle(.dockLink)
+                            .disabled(inventory.loading || control.isRefreshing)
                     }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }.dockPadding(.horizontal, DockSpacing.section).dockPadding(.vertical, DockSpacing.group)
+            if rows.isEmpty {
+                emptySchedules(hasSchedules: !all.isEmpty)
+                    .dockPadding(.horizontal, DockSpacing.section)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 if width >= 860 { AutomationColumns(width: width, sortByName: $sortByName) }
                 ScrollViewReader { proxy in
@@ -352,6 +344,36 @@ private struct AutomationBoard: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private func emptySchedules(hasSchedules: Bool) -> some View {
+        if inventory.loading || control.isRefreshing {
+            DockLoadingState(title: "Loading schedules…")
+        } else if !failures.isEmpty {
+            DockEmptyState(
+                title: "Schedules unavailable",
+                detail: "Couldn’t refresh " + failures.map(name).joined(separator: ", "),
+                icon: .warning
+            ) {
+                Button("Retry", action: refresh).buttonStyle(.dockSecondary)
+                if hasSchedules { clearFilters }
+            }
+        } else if hasSchedules {
+            DockEmptyState(title: "No matching schedules", icon: .magnifyingGlass) { clearFilters }
+        } else {
+            DockEmptyState(
+                title: "No automations",
+                detail: control.cronControlAvailable ? "Choose New automation to schedule recurring work." : nil,
+                icon: .flowArrow)
+        }
+    }
+
+    private var clearFilters: some View {
+        Button("Clear filters") {
+            query = ""
+            scope = .everyone
+            status = .all
+        }.buttonStyle(.dockLink)
     }
     private func filters(_ rows: [ScheduleItem]) -> some View {
         DockTabBar(
