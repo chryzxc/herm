@@ -14,8 +14,6 @@ enum MarkdownInlineParser {
     static let safeLinkSchemes: Set<String> = ["http", "https", "mailto"]
 
     static func parse(_ value: String) -> AttributedString {
-        let value = value.replacingOccurrences(
-            of: #"\*\*(https?://[^\s*<>]+)\*\*"#, with: "**<$1>**", options: .regularExpression)
         var parsed =
             (try? AttributedString(
                 markdown: value, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
@@ -122,7 +120,7 @@ extension MarkdownRenderDocumentBuilder {
         for (index, line) in lines.enumerated() {
             if index < skippedJSONLines { continue }
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if fence == nil, let json = Self.unmarkedJSONObject(in: lines, startingAt: index) {
+            if fence == nil, trimmed.hasPrefix("{"), let json = Self.unmarkedJSONObject(in: lines, startingAt: index) {
                 flushParagraph()
                 result.append(.code(json.text, language: "json"))
                 skippedJSONLines = json.nextLineIndex
@@ -143,14 +141,15 @@ extension MarkdownRenderDocumentBuilder {
                 language = opening.language
                 continue
             }
-            let cells = NativeMarkdownAttributedTextBuilder.tableCells(trimmed)
-            if (inTable && cells.count > 1) || NativeMarkdownAttributedTextBuilder.isTableStart(lines, at: index) {
-                inTable = true
-                flushParagraph()
-                if !NativeMarkdownAttributedTextBuilder.isSeparatorRow(cells) {
-                    result.append(.tableRow(cells))
+            // A live tail is parsed on every flush. Skip cell construction for ordinary prose.
+            if trimmed.utf8.contains(0x7C) {
+                let cells = MarkdownTableSyntax.tableCells(trimmed)
+                if (inTable && cells.count > 1) || MarkdownTableSyntax.isTableStart(lines, at: index) {
+                    inTable = true
+                    flushParagraph()
+                    if !MarkdownTableSyntax.isSeparatorRow(cells) { result.append(.tableRow(cells)) }
+                    continue
                 }
-                continue
             }
             inTable = false
             if let level = Self.headingLevel(trimmed) {
@@ -196,10 +195,6 @@ extension MarkdownRenderDocumentBuilder {
     nonisolated private static func unmarkedJSONObject(
         in lines: [String], startingAt start: Int
     ) -> (text: String, nextLineIndex: Int)? {
-        guard lines[start].trimmingCharacters(in: .whitespaces).hasPrefix("{") else {
-            return nil
-        }
-
         // A JSON object can only parse where braces balance outside string
         // literals, so track depth in a single pass and attempt the validating
         // JSONSerialization call only at those boundaries instead of re-parsing

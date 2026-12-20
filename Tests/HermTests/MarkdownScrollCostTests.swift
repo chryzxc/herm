@@ -180,6 +180,34 @@ import Testing
         }
     }
 
+    @Test func passiveCodeCannotMoveTheTranscriptButSelectionCan() throws {
+        let source = "```swift\n" + String(repeating: "let value = 42\n", count: 300) + "```"
+        let fixture = makeFixture(source)
+        let controller = ConversationScrollController()
+        fixture.container.scrollController = controller
+        let text = try #require(descendants(of: fixture.container, as: NativeMarkdownTextSectionView.self).first)
+        let clip = fixture.scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 1_000))
+        let position = clip.bounds.origin
+        #expect(position.y == 1_000)
+        let start = NSRect(x: 0, y: 0, width: 8, height: 18)
+        #expect(!text.scrollToVisible(start))
+        text.scroll(.zero)
+        #expect(clip.bounds.origin == position)
+
+        text.setSelectedRange(NSRange(location: 0, length: 3))
+        text.scrollRangeToVisible(text.selectedRange())
+        #expect(clip.bounds.minY < position.y)
+        #expect(text.selectedRange() == NSRange(location: 0, length: 3))
+
+        text.setSelectedRange(NSRange(location: 0, length: 0))
+        fixture.container.keepsAccessibilitySectionsMounted = true
+        clip.scroll(to: position)
+        text.scroll(.zero)
+        #expect(clip.bounds.minY < position.y)
+        withExtendedLifetime(controller) {}
+    }
+
     @Test func fencedBlockLayerColorsFollowItsEffectiveAppearance() throws {
         let previousTheme = DockThemeRuntime.current
         DockThemeRuntime.current = .clean
@@ -255,6 +283,34 @@ import Testing
         text.update(markdown: "Plain text with no links.", kind: .prose)
         text.resetCursorRects()
         #expect(text.linkRectComputationCount == computed + 1)
+    }
+
+    @Test func partialLinkSectionReusesGlyphsForSmallScrollStepsAndUpdatesAfterJump() throws {
+        let source = String(repeating: "A long answer with a [link](https://example.org) to read. ", count: 200)
+        let fixture = makeFixture(source)
+        let text = try #require(fixture.container.mountedSectionViews.first as? NativeMarkdownTextSectionView)
+        let clip = fixture.scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 200))
+        text.resetCursorRects()
+        let reads = text.linkRectGlyphRangeReads
+        let computations = text.linkRectComputationCount
+        let start = text.visibleRect
+        #expect(reads > 0)
+        #expect(start.height > 80)
+
+        for offset in 1...30 {
+            clip.scroll(to: NSPoint(x: 0, y: 200 + offset))
+            text.resetCursorRects()
+        }
+        #expect(text.visibleRect.minY > start.minY)
+        #expect(text.linkRectGlyphRangeReads == reads)
+        #expect(text.linkRectComputationCount == computations)
+
+        clip.scroll(to: NSPoint(x: 0, y: fixture.height * 0.75))
+        text.resetCursorRects()
+        #expect(!text.visibleRect.intersects(start))
+        #expect(text.linkRectGlyphRangeReads > reads)
+        #expect(text.linkRectComputationCount > computations)
     }
 
     /// Mounting a section lays out only what it draws, so a long section's

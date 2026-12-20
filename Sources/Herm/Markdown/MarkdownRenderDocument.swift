@@ -1636,6 +1636,25 @@ extension NSTextView {
 }
 
 final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableSection {
+    // TextKit tries to reveal its insertion point when a tall section first
+    // lays out. A passive, read-only section must leave the enclosing
+    // transcript in charge of scrolling. Keep native selection and focus
+    // navigation, including accessibility requests.
+    private var canRevealText: Bool {
+        guard let host = quoteHost, host.scrollController != nil, !host.keepsAccessibilitySectionsMounted else {
+            return true
+        }
+        return window?.firstResponder === self || selectedRange().length > 0
+    }
+
+    override func scrollToVisible(_ rect: NSRect) -> Bool {
+        canRevealText && super.scrollToVisible(rect)
+    }
+
+    override func scroll(_ point: NSPoint) {
+        if canRevealText { super.scroll(point) }
+    }
+
     private var quoteHost: NativeMarkdownDocumentContainerView? {
         var parent = superview
         while let view = parent {
@@ -1775,31 +1794,31 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
     /// NSTextView's own link cursor is lost when hosted in SwiftUI, so the
     /// pointing hand is registered explicitly over each link's line rects.
     /// AppKit resets cursor rects whenever an ancestor moves, which is every
-    /// transcript scroll tick. Layout is non-contiguous, so only links in the
-    /// visible text are measured; measuring all of them would lay out the
-    /// whole section. The rects are kept until the text, geometry or visible
-    /// text changes.
+    /// transcript scroll tick. A small band around the viewport lets partially
+    /// visible sections reuse the same glyphs as they move. Keep non-contiguous
+    /// layout for the rest of the section and register only visible links.
     override func resetCursorRects() {
         super.resetCursorRects()
         guard hasLinks else { return }
         let start = HermPerformanceRecorder.active ? CACurrentMediaTime() : 0
         defer { if start > 0 { HermPerformanceRecorder.recordWork("markdown.linkCursorRects", since: start) } }
-        let visible = visibleRect
+        // An unclipped AppKit ancestor may report a viewport wider or taller
+        // than this text view. Compare the same local area we can measure.
+        let visible = visibleRect.intersection(bounds)
         guard !visible.isEmpty, let layoutManager, let textContainer else { return }
         let origin = textContainerOrigin
         let layout = LinkRectLayout(textRevision: textRevision, containerSize: textContainer.size, origin: origin)
-        if linkRects?.layout != layout || linkRects?.visible != visible {
-            // A fully visible row keeps the same local rect while its ancestors move.
-            // Register the cursor again without asking TextKit to lay out glyphs again.
+        if linkRects?.layout != layout || linkRects?.coverage.contains(visible) != true {
+            let coverage = visible.insetBy(dx: 0, dy: -min(80, visible.height)).intersection(bounds)
             linkRectGlyphRangeReads += 1
             let glyphs = layoutManager.glyphRange(
-                forBoundingRect: visible.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
+                forBoundingRect: coverage.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
             let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
             if linkRects?.layout != layout || linkRects?.characters != characters {
                 linkRectComputationCount += 1
-                linkRects = (layout, visible, characters, markdownLinkRects(in: characters))
+                linkRects = (layout, coverage, characters, markdownLinkRects(in: characters))
             } else {
-                linkRects?.visible = visible
+                linkRects?.coverage = coverage
             }
         }
         for rect in linkRects?.rects ?? [] where rect.intersects(visible) {
@@ -1814,7 +1833,7 @@ final class NativeMarkdownTextSectionView: NSTextView, NativeMarkdownMeasurableS
     }
     private var textRevision = 0
     private var hasLinks = false
-    private var linkRects: (layout: LinkRectLayout, visible: NSRect, characters: NSRange, rects: [CGRect])?
+    private var linkRects: (layout: LinkRectLayout, coverage: NSRect, characters: NSRange, rects: [CGRect])?
     private(set) var linkRectComputationCount = 0
     private(set) var linkRectGlyphRangeReads = 0
 

@@ -5,6 +5,37 @@ import Testing
 
 @MainActor
 struct MarkdownTablePreparationTests {
+    @Test func boldURLSyntaxInsideCodeStaysLiteral() {
+        let text = MarkdownInlineParser.parse(
+            "`**https://example.org**` and [**https://example.org**](https://example.com)")
+        #expect(String(text.characters) == "**https://example.org** and https://example.org")
+        #expect(text.runs.compactMap { $0.link?.absoluteString } == ["https://example.com"])
+    }
+
+    @Test func mixedReplyEndsTableBeforeOrdinaryLinesAndKeepsLinkDestinations() {
+        let prose = String(repeating: "Another paragraph with no columns.\n", count: 80)
+        #expect(!MarkdownTableSyntax.isPureTable(prose))
+        let source = """
+            Name | Notes
+            --- | ---
+            A | B
+            \(prose)
+            **https://example.org** and [a link](https://example.com)
+            """
+        let blocks = MarkdownRenderDocumentBuilder.preparedBlocks(for: source)
+        var rows = 0
+        var links: [String] = []
+        for block in blocks {
+            switch block {
+            case .tableRow: rows += 1
+            case .paragraph(let text): links += text.runs.compactMap { $0.link?.absoluteString }
+            default: break
+            }
+        }
+        #expect(rows == 2)
+        #expect(links == ["https://example.org", "https://example.com"])
+    }
+
     @Test(arguments: [40, 100]) func tableStylingAdvancesInBoundedSteps(rows: Int) async throws {
         let source =
             "| Head | Link | Empty | D | E | F |\n|---|---|---|---|---|---|\n"

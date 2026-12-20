@@ -323,7 +323,7 @@ enum MarkdownRenderDocumentBuilder {
     }
 
     static func orderedListItem(_ line: String) -> (marker: String, content: String)? {
-        guard let dot = line.firstIndex(of: "."), dot > line.startIndex,
+        guard line.first?.isNumber == true, let dot = line.firstIndex(of: "."),
             line[..<dot].allSatisfy(\.isNumber), line.index(after: dot) < line.endIndex,
             line[line.index(after: dot)] == " "
         else { return nil }
@@ -345,6 +345,7 @@ enum MarkdownTableSyntax {
     }
 
     static func isPureTable(_ markdown: String) -> Bool {
+        guard markdown.utf8.contains(0x7C) else { return false }
         let lines = markdown.split(separator: "\n").map(String.init).filter {
             !$0.trimmingCharacters(in: .whitespaces).isEmpty
         }
