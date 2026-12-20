@@ -143,11 +143,10 @@ struct DesignNavigation: View {
                 Button("Next artboard", icon: .arrowRight) { step(1) }
                 Divider()
             }
-            let groups = Dictionary(grouping: scene.nodes, by: \.board)
             ForEach(scene.boards) { board in
                 Section {
                     choice(board)
-                    ForEach((groups[board.id] ?? []).reversed()) { node in choice(node) }
+                    ForEach(scene.layers(on: board.id).reversed()) { node in choice(node) }
                 }
             }
         } label: {

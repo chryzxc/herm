@@ -7,7 +7,6 @@ extension DesignArtwork {
         guard !scene.boards.isEmpty, let consumer = CGDataConsumer(data: data),
             let context = CGContext(consumer: consumer, mediaBox: nil, nil)
         else { throw CocoaError(.fileWriteUnknown) }
-        let layers = Dictionary(grouping: scene.nodes, by: \.board)
         for board in scene.boards {
             var page = CGRect(origin: .zero, size: board.frame.size)
             context.beginPage(mediaBox: &page)
@@ -15,7 +14,7 @@ extension DesignArtwork {
             context.translateBy(x: 0, y: page.height)
             context.scaleBy(x: 1, y: -1)
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-            draw(board, layers: layers[board.id] ?? [])
+            draw(board, layers: scene.layers(on: board.id))
             NSGraphicsContext.restoreGraphicsState()
             context.endPage()
         }

@@ -3,6 +3,8 @@ import SwiftUI
 
 struct DesignCanvas: NSViewRepresentable {
     @ObservedObject var workspace: DesignWorkspace
+    @Environment(\.dockHostVisible) private var hostVisible
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var preview: DesignNode?
     let pinPlaced: () -> Void
     let ask: () -> Void
@@ -19,32 +21,60 @@ struct DesignCanvas: NSViewRepresentable {
 
     func updateNSView(_ view: DesignCanvasView, context: Context) {
         view.workspace = workspace
-        view.preview = preview
+        view.updatePreview(preview)
         view.ask = ask
         view.pinPlaced = pinPlaced
-        view.present(preview == nil && workspace.editor == nil ? workspace.reveal : nil)
+        if hostVisible {
+            view.present(!reduceMotion && preview == nil && workspace.editor == nil ? workspace.reveal : nil)
+        } else {
+            view.suspendPresentation()
+        }
         view.window?.invalidateCursorRects(for: view)
         view.needsDisplay = true
+    }
+
+    static func dismantleNSView(_ view: DesignCanvasView, coordinator: ()) {
+        view.present(nil)
     }
 }
 
 @MainActor
 final class DesignCanvasView: NSView {
     weak var workspace: DesignWorkspace?
-    var preview: DesignNode?
+    private var preview: (source: DesignScene, node: DesignNode, scene: DesignScene)?
+
+    /// Panning and zooming a draft reuse the same layer index as the previous frame.
+    func updatePreview(_ node: DesignNode?) {
+        guard let node, let source = workspace?.scene else {
+            preview = nil
+            return
+        }
+        guard preview?.node != node || preview?.source != source else { return }
+        preview = (source, node, source.previewing(node))
+    }
     var ask: (() -> Void)?
     var pinPlaced: (() -> Void)?
     override var isFlipped: Bool { true }
     override var preservesContentDuringLiveResize: Bool { false }
     override var acceptsFirstResponder: Bool { true }
     private var animation: Task<Void, Never>?
-    private var reveal: DesignReveal?
+    private(set) var reveal: DesignReveal?
     private var agentCursor: DesignAgentCursor?
     private var presentedRevision: Int?
+    private let textCache = DesignArtwork.TextCache()
+
+    /// A hidden canvas can rejoin an unfinished reveal on its original timeline.
+    /// A user who interrupted it by panning or editing has already dismissed it.
+    func suspendPresentation() {
+        guard reveal != nil else { return }
+        presentedRevision = nil
+        present(nil)
+    }
 
     func present(_ next: DesignReveal?) {
         guard next?.revision != presentedRevision || next == nil else { return }
         animation?.cancel()
+        animation = nil
         reveal = nil
         agentCursor = nil
         guard let scene = workspace?.scene, let next, next.end > ProcessInfo.processInfo.systemUptime,
@@ -113,20 +143,15 @@ final class DesignCanvasView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let workspace, var scene = workspace.scene, let context = NSGraphicsContext.current?.cgContext else {
+        guard let workspace, let scene = preview?.scene ?? workspace.scene,
+            let context = NSGraphicsContext.current?.cgContext
+        else {
             return
         }
-        if let preview {
-            if let index = scene.nodes.firstIndex(where: { $0.id == preview.id }) {
-                scene.nodes[index] = preview
-            } else {
-                scene.nodes.append(preview)
-            }
-        }
-        let selected = preview?.id ?? workspace.selection
+        textCache.prepare(revision: scene.revision, previewID: preview?.node.id)
+        let selected = preview?.node.id ?? workspace.selection
         let view = camera
         drawGrid(dirtyRect.insetBy(dx: -1, dy: -1), view: view, context: context)
-        let layers = Dictionary(grouping: scene.nodes, by: \.board)
         let translation = drag?.revision == scene.revision ? offset : .zero
         let now = ProcessInfo.processInfo.systemUptime
         for board in scene.boards {
@@ -153,8 +178,8 @@ final class DesignCanvasView: NSView {
             context.translateBy(x: rect.minX, y: rect.minY)
             context.scaleBy(x: view.scale, y: view.scale)
             DesignArtwork.draw(
-                board, layers: layers[board.id] ?? [], selection: selected,
-                offset: translation, scale: view.scale, reveal: reveal, now: now)
+                board, layers: scene.layers(on: board.id), selection: selected,
+                offset: translation, scale: view.scale, reveal: reveal, now: now, textCache: textCache)
             context.restoreGState()
             if selected == board.id {
                 NSColor(Color.dockAccent).setStroke()

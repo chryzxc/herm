@@ -37,6 +37,36 @@ struct DesignCamera: Equatable {
 /// A single flipped drawing space for hit testing, the inspector, clipboard and draft attachments.
 @MainActor
 enum DesignArtwork {
+    /// Only a live canvas retains measured text. Exports draw once and
+    /// property previews can change the text without changing the revision.
+    @MainActor
+    final class TextCache {
+        private struct Key: Hashable {
+            let id: String
+            let previous: Bool
+        }
+        private var revision: Int?
+        private var previewID: String?
+        private var labels: [Key: (node: DesignNode, value: NSAttributedString, size: CGSize)] = [:]
+
+        func prepare(revision: Int, previewID: String? = nil) {
+            if let old = self.previewID, old != previewID { labels[Key(id: old, previous: false)] = nil }
+            self.previewID = previewID
+            guard revision != self.revision else { return }
+            self.revision = revision
+            labels.removeAll(keepingCapacity: true)
+        }
+
+        func label(_ node: DesignNode, previous: Bool = false) -> (NSAttributedString, CGSize) {
+            let key = Key(id: node.id, previous: previous)
+            if let saved = labels[key], saved.node == node { return (saved.value, saved.size) }
+            let value = attributed(node)
+            let size = value.size()
+            labels[key] = (node, value, size)
+            return (value, size)
+        }
+    }
+
     static func attributed(_ node: DesignNode) -> NSAttributedString {
         let size = node.size ?? 32
         let weight: NSFont.Weight = node.bold == true ? .bold : .regular
@@ -59,15 +89,15 @@ enum DesignArtwork {
     static func hit(_ point: CGPoint, in scene: DesignScene) -> DesignNode? {
         guard let board = scene.boards.last(where: { $0.frame.contains(point) }) else { return nil }
         let local = CGPoint(x: point.x - board.x, y: point.y - board.y)
-        return scene.nodes.last {
-            guard $0.board == board.id else { return false }
+        return scene.layers(on: board.id).last {
             return $0.kind == .ellipse ? NSBezierPath(ovalIn: $0.frame).contains(local) : frame($0).contains(local)
         } ?? board
     }
 
     static func draw(
         _ board: DesignNode, layers: [DesignNode], selection: String? = nil,
-        offset: CGSize = .zero, scale: CGFloat = 1, reveal: DesignReveal? = nil, now: TimeInterval = 0
+        offset: CGSize = .zero, scale: CGFloat = 1, reveal: DesignReveal? = nil, now: TimeInterval = 0,
+        textCache: TextCache? = nil
     ) {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
@@ -80,13 +110,16 @@ enum DesignArtwork {
             let step = reveal?.steps[node.id]
             let progress = step?.progress(at: now) ?? 1
             if progress == 0 && step?.previous == nil { continue }
-            var rect = frame(node)
+            let label = node.kind == .text ? textCache?.label(node) : nil
+            var rect = label.map { CGRect(origin: node.frame.origin, size: $0.1) } ?? frame(node)
             if selection == node.id {
                 rect = rect.offsetBy(dx: offset.width, dy: offset.height)
                 outline = rect
             }
+            var priorLabel: (NSAttributedString, CGSize)?
             if progress < 1, let previous = step?.previous {
-                let old = frame(previous)
+                if previous.kind == .text { priorLabel = textCache?.label(previous, previous: true) }
+                let old = priorLabel.map { CGRect(origin: previous.frame.origin, size: $0.1) } ?? frame(previous)
                 rect.origin.x = old.minX + (rect.minX - old.minX) * progress
                 rect.origin.y = old.minY + (rect.minY - old.minY) * progress
                 if node.kind != .text {
@@ -101,17 +134,14 @@ enum DesignArtwork {
                     if previous.kind == .text {
                         NSGraphicsContext.current?.cgContext.setAlpha(1 - progress)
                     }
-                    drawLayer(
-                        previous,
-                        in: CGRect(origin: rect.origin, size: previous.kind == .text ? frame(previous).size : rect.size)
-                    )
+                    drawLayer(previous, in: rect, label: priorLabel?.0)
                 }
                 NSGraphicsContext.current?.cgContext.setAlpha(progress)
                 if node.kind == .text && step?.previous == nil {
                     CGRect(x: rect.minX, y: rect.minY, width: rect.width * progress, height: rect.height).clip()
                 }
             }
-            drawLayer(node, in: rect)
+            if progress > 0 { drawLayer(node, in: rect, label: label?.0) }
             if progress < 1 { NSGraphicsContext.restoreGraphicsState() }
         }
         if let outline {
@@ -120,12 +150,14 @@ enum DesignArtwork {
         }
     }
 
-    private static func drawLayer(_ node: DesignNode, in rect: CGRect) {
-        node.fill.color.setFill()
+    private static func drawLayer(_ node: DesignNode, in rect: CGRect, label: NSAttributedString? = nil) {
         switch node.kind {
-        case .text: attributed(node).draw(at: rect.origin)
-        case .ellipse: NSBezierPath(ovalIn: rect).fill()
+        case .text: (label ?? attributed(node)).draw(at: rect.origin)
+        case .ellipse:
+            node.fill.color.setFill()
+            NSBezierPath(ovalIn: rect).fill()
         case .rect:
+            node.fill.color.setFill()
             let radius = node.radius ?? 0
             NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
         case .board: break
@@ -149,7 +181,7 @@ enum DesignArtwork {
         context.translateBy(x: 0, y: output.height)
         context.scaleBy(x: ratio, y: -ratio)
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        draw(board, layers: scene.nodes.filter { $0.board == board.id })
+        draw(board, layers: scene.layers(on: board.id))
         let image = NSImage(size: output)
         image.addRepresentation(bitmap)
         return image

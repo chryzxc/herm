@@ -13,9 +13,8 @@ struct DesignAgentCursor {
 
     @MainActor
     init(scene: DesignScene, reveal: DesignReveal) {
-        let boards = Dictionary(uniqueKeysWithValues: scene.boards.map { ($0.id, $0) })
         let ordered = scene.nodes.compactMap { node -> Target? in
-            guard let step = reveal.steps[node.id], let board = boards[node.board ?? node.id] else { return nil }
+            guard let step = reveal.steps[node.id], let board = scene.node(node.board ?? node.id) else { return nil }
             let rect = DesignArtwork.frame(node)
             let point: CGPoint
             if node.kind == .board {

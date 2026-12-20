@@ -40,6 +40,40 @@ private final class DesignFixtureClient: HermesRPCClientProtocol {
 
 @MainActor
 struct DesignWorkspaceTests {
+    @Test func sceneLookupsPreserveOrderAndPreviewChangesStayLocal() throws {
+        let client = DesignFixtureClient()
+        try client.seed()
+        let scene = try client.file.read()
+        let encoded = try JSONEncoder().encode(scene)
+        let fields = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(Set(fields.keys) == ["revision", "nodes", "canUndo", "canRedo"])
+        let restored = try DesignScene.decode(encoded)
+        #expect(restored.layers(on: "cover").map(\.id) == ["sun", "title"])
+        #expect(restored.bounds == restored.boards.first?.frame)
+        #expect(restored.layers(on: "missing").isEmpty)
+        var title = try #require(restored.node("title"))
+        let cache = DesignArtwork.TextCache()
+        cache.prepare(revision: restored.revision)
+        let original = cache.label(title)
+        #expect(cache.label(title).0 === original.0)
+        title.text = "A"
+        let preview = restored.previewing(title)
+        #expect(preview.layers(on: "cover").last == title)
+        #expect(preview.node("title") == title)
+        #expect(restored.node("title") != title)
+        let updated = cache.label(title)
+        #expect(updated.0.string == "A")
+        #expect(updated.1.width < original.1.width)
+        let previous = try #require(restored.node("title"))
+        let prior = cache.label(previous, previous: true)
+        #expect(cache.label(title).0 === updated.0)
+        #expect(cache.label(previous, previous: true).0 === prior.0)
+        cache.prepare(revision: restored.revision + 1)
+        #expect(cache.label(title).0 !== updated.0)
+        let duplicate = DesignScene(revision: 1, nodes: scene.nodes + [title], canUndo: nil, canRedo: nil)
+        #expect(throws: CocoaError.self) { try DesignScene.decode(JSONEncoder().encode(duplicate)) }
+    }
+
     @Test func newChatEditsWithoutConnectingAndBindsOnlyToItsCreatedChat() async throws {
         let client = DesignFixtureClient()
         let model = DockModel(loadArchives: false, rpcClient: client)
@@ -405,6 +439,29 @@ struct DesignWorkspaceTests {
         _ = try client.file.apply(.move("sun", CGPoint(x: 220, y: 205)), revision: 2)
         await workspace.refresh()
         #expect(workspace.reveal == nil && workspace.scene?.revision == 3)
+    }
+
+    @Test func hiddenCanvasRejoinsAnActiveRevealUnlessTheUserDismissedIt() async throws {
+        let client = DesignFixtureClient()
+        try client.seed()
+        let model = DockModel(initialSessionID: "design-chat", loadArchives: false, rpcClient: client)
+        let owner = try #require(DesignOwner(model))
+        let workspace = DesignWorkspace(model: model, owner: owner, file: client.file)
+        await workspace.refresh()
+        let scene = try #require(workspace.scene)
+        let reveal = DesignReveal(from: nil, to: scene, continuing: nil, now: ProcessInfo.processInfo.systemUptime)
+        let view = DesignCanvasView(frame: .zero)
+        view.workspace = workspace
+        view.present(reveal)
+        #expect(view.reveal?.revision == scene.revision)
+        view.suspendPresentation()
+        #expect(view.reveal == nil)
+        view.present(reveal)
+        #expect(view.reveal?.end == reveal.end)
+        view.present(nil)
+        view.suspendPresentation()
+        view.present(reveal)
+        #expect(view.reveal == nil)
     }
 
     @Test func agentCursorTracksBoardRelativeLayersAndFadesAfterTheSave() throws {

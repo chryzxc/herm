@@ -35,18 +35,65 @@ struct DesignNode: Codable, Equatable, Identifiable, Sendable {
 
 struct DesignScene: Codable, Equatable, Sendable {
     let revision: Int
-    var nodes: [DesignNode]
+    let nodes: [DesignNode]
     let canUndo: Bool?
     let canRedo: Bool?
-    var boards: [DesignNode] { nodes.filter { $0.kind == .board } }
-    var bounds: CGRect { boards.reduce(.null) { $0.union($1.frame) } }
-    func node(_ id: String?) -> DesignNode? { nodes.first { $0.id == id } }
+
+    // Keep drawing, selection, export and animation on the same ordered
+    // snapshot. Only the original document fields cross the file boundary.
+    private enum CodingKeys: CodingKey { case revision, nodes, canUndo, canRedo }
+    let boards: [DesignNode]
+    let bounds: CGRect
+    private let positions: [String: Int]
+    private let layersByBoard: [String: [DesignNode]]
+
+    init(revision: Int, nodes: [DesignNode], canUndo: Bool?, canRedo: Bool?) {
+        self.revision = revision
+        self.nodes = nodes
+        self.canUndo = canUndo
+        self.canRedo = canRedo
+        var positions: [String: Int] = [:]
+        var layers: [String: [DesignNode]] = [:]
+        var boards: [DesignNode] = []
+        for (index, node) in nodes.enumerated() {
+            positions[node.id] = index
+            if node.kind == .board { boards.append(node) }
+            if let parent = node.board { layers[parent, default: []].append(node) }
+        }
+        self.boards = boards
+        self.bounds = boards.reduce(.null) { $0.union($1.frame) }
+        self.positions = positions
+        layersByBoard = layers
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let nodes = try fields.decode([DesignNode].self, forKey: .nodes)
+        guard nodes.count <= 1000 else { throw CocoaError(.coderReadCorrupt) }
+        try self.init(
+            revision: fields.decode(Int.self, forKey: .revision), nodes: nodes,
+            canUndo: fields.decodeIfPresent(Bool.self, forKey: .canUndo),
+            canRedo: fields.decodeIfPresent(Bool.self, forKey: .canRedo))
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.revision == rhs.revision && lhs.canUndo == rhs.canUndo && lhs.canRedo == rhs.canRedo
+            && lhs.nodes == rhs.nodes
+    }
+
+    func node(_ id: String?) -> DesignNode? { id.flatMap { positions[$0] }.map { nodes[$0] } }
+    func layers(on board: String) -> [DesignNode] { layersByBoard[board] ?? [] }
+
+    func previewing(_ node: DesignNode) -> Self {
+        var next = nodes
+        if let index = positions[node.id] { next[index] = node } else { next.append(node) }
+        return Self(revision: revision, nodes: next, canUndo: canUndo, canRedo: canRedo)
+    }
 
     static func decode(_ data: Data) throws -> Self {
         let scene = try JSONDecoder().decode(Self.self, from: data)
         let parents = Set(scene.boards.map(\.id))
-        guard scene.revision >= 0, scene.nodes.count <= 1000,
-            Set(scene.nodes.map(\.id)).count == scene.nodes.count,
+        guard scene.revision >= 0, scene.positions.count == scene.nodes.count,
             scene.nodes.allSatisfy({
                 $0.valid && ($0.kind == .board ? $0.board == nil : parents.contains($0.board ?? ""))
             })

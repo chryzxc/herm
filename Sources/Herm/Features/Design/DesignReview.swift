@@ -17,11 +17,9 @@ struct DesignReview {
     init(before: DesignScene, after: DesignScene) {
         from = before.revision
         to = after.revision
-        let old = Dictionary(uniqueKeysWithValues: before.nodes.map { ($0.id, $0) })
-        let current = Set(after.nodes.map(\.id))
         var result: [Change] = []
         for node in after.nodes {
-            guard let previous = old[node.id] else {
+            guard let previous = before.node(node.id) else {
                 result.append(Change(node: node, detail: "Added", removed: false))
                 continue
             }
@@ -38,7 +36,7 @@ struct DesignReview {
             result.append(
                 Change(node: node, detail: fields.isEmpty ? "Edited" : fields.joined(separator: ", "), removed: false))
         }
-        for node in before.nodes where !current.contains(node.id) {
+        for node in before.nodes where after.node(node.id) == nil {
             result.append(Change(node: node, detail: "Removed", removed: true))
         }
         changes = result
