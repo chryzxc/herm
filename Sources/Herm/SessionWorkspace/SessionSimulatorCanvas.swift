@@ -10,7 +10,7 @@ struct SessionSimulatorCanvas: NSViewRepresentable {
 
     func makeNSView(context: Context) -> SimulatorCanvas {
         let view = SimulatorCanvas(frame: .zero)
-        view.focusRingType = .exterior
+        view.focusRingType = .none
         view.setAccessibilityElement(true)
         view.setAccessibilityLabel("Simulator display. Click to focus, then type or drag to interact.")
         return view
@@ -164,9 +164,6 @@ struct SessionSimulatorCanvas: NSViewRepresentable {
             path.lineWidth = 2
             path.stroke()
         }
-
-        override var focusRingMaskBounds: NSRect { imageRect }
-        override func drawFocusRingMask() { screenPath.fill() }
 
         override func resignFirstResponder() -> Bool {
             capture?.releaseInput()

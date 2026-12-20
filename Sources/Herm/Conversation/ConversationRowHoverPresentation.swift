@@ -109,11 +109,8 @@ struct MessageActionButtonStyle: ButtonStyle {
                 shape.fill(
                     configuration.isPressed
                         ? Color.dockSurface6
-                        : enabled && hovered ? Color.dockSurface4 : .clear
+                        : enabled && (hovered || focused) ? Color.dockSurface4 : .clear
                 ).padding(.vertical, 3)
-            }
-            .overlay {
-                if focused { shape.stroke(Color.dockAccent, lineWidth: 1).allowsHitTesting(false) }
             }
             .opacity(enabled ? 1 : 0.42)
             .onHover { hovered = $0 }

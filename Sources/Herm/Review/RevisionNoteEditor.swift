@@ -17,7 +17,7 @@ struct RevisionNotePopover: View {
             TextField("What should change here?", text: $state.note, axis: .vertical)
                 .textFieldStyle(.plain).dockFont(.body).foregroundStyle(Color.dockPrimaryText)
                 .lineLimit(3...8).focused($isFocused).dockPadding(10)
-                .dockWell(stroke: isFocused ? Color.dockAccent.opacity(0.45) : nil)
+                .dockWell(stroke: isFocused ? Color.dockBorderStrong : nil)
                 .accessibilityLabel("Revision note")
             if let error = state.noteError {
                 Text(error).dockFont(.body).foregroundStyle(Color.dockWarning)

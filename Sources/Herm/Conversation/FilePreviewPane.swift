@@ -1221,7 +1221,7 @@ private struct AnnotationEditor: View {
             .lineLimit(3...8)
             .focused($isFocused)
             .dockPadding(10)
-            .dockWell(stroke: isFocused ? Color.dockAccent.opacity(0.45) : nil)
+            .dockWell(stroke: isFocused ? Color.dockBorderStrong : nil)
     }
 
     private var footer: some View {

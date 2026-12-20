@@ -560,6 +560,16 @@ extension View {
         frame(minWidth: 44, minHeight: 44)
     }
 
+    fileprivate func dockActionFocus(_ active: Bool, theme: DockThemeID) -> some View {
+        overlay(alignment: .bottom) {
+            if active {
+                Capsule().fill(DockThemePalette(theme: theme).primaryText)
+                    .frame(width: 12, height: theme.style.strongFocus ? 3 : 2)
+                    .offset(y: 3).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+
     /// Applies the selected Dock theme at a hosting root. Nested
     /// `NSHostingView`s do not inherit the parent SwiftUI environment, so each
     /// root sets the themed default text and control tint itself; unstyled
@@ -568,6 +578,7 @@ extension View {
     /// shared component inside in Onyx chrome (see `DockThemeSurface`).
     func dockThemedRoot(surface: DockThemeSurface = .app) -> some View {
         foregroundStyle(Color.dockPrimaryText)
+            .focusEffectDisabled()
             .tint(Color.dockAccent)
             .buttonStyle(.dockCompact)
             .toggleStyle(.dockCheckbox)
@@ -1146,11 +1157,7 @@ struct DockPrimaryButtonStyle: ButtonStyle {
             .dockStickerShadow(shape, pressed: configuration.isPressed)
             .dockEmboss(shape, pressed: configuration.isPressed)
             .dockBevel(pressed: configuration.isPressed)
-            .overlay {
-                if isFocused && theme.style.strongFocus {
-                    shape.stroke(palette.accent, lineWidth: 3).padding(-2).allowsHitTesting(false)
-                }
-            }
+            .dockActionFocus(isFocused && !isHovering, theme: theme)
             .contentShape(shape)
             .opacity(isEnabled || !dimsWhenDisabled ? 1 : 0.42)
             .scaleEffect(
@@ -1213,11 +1220,7 @@ struct DockSecondaryButtonStyle: ButtonStyle {
             .dockStickerShadow(shape, pressed: configuration.isPressed)
             .dockEmboss(shape, pressed: configuration.isPressed)
             .dockBevel(pressed: configuration.isPressed)
-            .overlay {
-                if isFocused && theme.style.strongFocus {
-                    shape.stroke(palette.accent, lineWidth: 3).padding(-2).allowsHitTesting(false)
-                }
-            }
+            .dockActionFocus(isFocused && !isHovering, theme: theme)
             .contentShape(shape)
             .opacity(isEnabled ? 1 : 0.42)
             .scaleEffect(
@@ -2768,7 +2771,7 @@ struct DockSearchField: View {
         }
         .dockPadding(.horizontal, DockSpacing.control)
         .frame(minHeight: DockWorkspaceScale.points(32, scale: scale))
-        .dockWell(.sunken, stroke: fieldFocus.wrappedValue ? .dockAccent : nil)
+        .dockWell(.sunken, stroke: fieldFocus.wrappedValue ? .dockBorderStrong : nil)
     }
 }
 

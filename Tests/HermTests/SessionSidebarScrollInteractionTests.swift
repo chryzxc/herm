@@ -133,7 +133,7 @@ struct SessionSidebarScrollInteractionTests {
                         } header: {
                             DockSectionHeader(
                                 title: item.rawValue.capitalized, isExpanded: expanded,
-                                style: DockThemePalette(theme: .clean), isSidebarHeader: true)
+                                style: DockThemePalette(theme: .clean))
                         }
                     }
                 }

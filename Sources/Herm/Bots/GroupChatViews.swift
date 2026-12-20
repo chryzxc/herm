@@ -3,6 +3,7 @@ import SwiftUI
 /// Mirrors the session row: stacked member avatars, title with its last
 /// activity time, and the newest message underneath.
 struct GroupChatSidebarRow: View {
+    @FocusState private var rowFocused: Bool
     let room: GroupRoom
     let store: GroupChatStore
     @ObservedObject var botMode: BotModeModel
@@ -35,6 +36,7 @@ struct GroupChatSidebarRow: View {
             VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
                 HStack(spacing: 6) {
                     Text(room.name)
+                        .underline(rowFocused)
                         .dockFont(.navigation, weight: isSelected || isUnread ? .medium : .regular)
                         .foregroundStyle(isSelected ? style.primaryText : style.primaryText.opacity(0.88))
                         .lineLimit(1)
@@ -112,8 +114,10 @@ struct GroupChatSidebarRow: View {
                 .dockHighlight(isHovered)
         )
         .contentShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
-        .dockHoverable().onTapGesture(perform: onOpen)
+        .dockHoverable()
         .focusable()
+        .focusEffectDisabled()
+        .focused($rowFocused)
         .onKeyPress(.return) {
             onOpen()
             return .handled
@@ -122,11 +126,11 @@ struct GroupChatSidebarRow: View {
             onOpen()
             return .handled
         }
-        .accessibilityAction { onOpen() }
         .onReceive(store.sidebarRowChanges(room.id)) { _ in roomRevision &+= 1 }
         .onHover { isHovered = $0 }
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .dockTapAction(perform: onOpen)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .dockContextMenu { actions }
         .sheet(isPresented: $isEditing) {
             EditGroupChatSheet(store: store, botMode: botMode, room: room)

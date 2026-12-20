@@ -141,7 +141,7 @@ struct ComposerInputSurface: ViewModifier {
                 let style = theme.style
                 let isGlass = style.material == .glass
                 let showsNeutralOutline = theme.style.outlineWidth > 0 && !isGlass
-                let focusInk = Color.dockAccent.opacity(isGlass ? 0.2 : style.emphasizesOutlines ? 0.72 : 0.42)
+                let focusInk = Color.dockBorderStrong
                 let activeWidth = max(theme.style.outlineWidth, isFocused && style.emphasizesOutlines ? 1.5 : 1)
                 shape.dockInputFill()
                     .overlay {
@@ -167,7 +167,7 @@ struct ComposerInputSurface: ViewModifier {
                         if theme.style.finish == .machined {
                             shape.stroke(Color.dockBorderStrong, lineWidth: 1).padding(2)
                         } else if isFocused && theme.style.strongFocus {
-                            shape.stroke(isRecording ? Color.dockDestructive : Color.dockAccent, lineWidth: 3)
+                            shape.stroke(isRecording ? Color.dockDestructive : Color.dockPrimaryText, lineWidth: 3)
                                 .padding(-2)
                         }
                     }

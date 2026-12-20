@@ -210,7 +210,7 @@ struct SessionNavProjectList: View {
         } header: {
             DockSectionHeader(
                 title: "Projects", count: additionalProjects == nil ? groups.count : nil,
-                isExpanded: $isExpanded, style: style, isSidebarHeader: true
+                isExpanded: $isExpanded, style: style
             ) {
                 HStack(spacing: DockSpacing.tight) {
                     if allowsAddingProject {
@@ -509,6 +509,7 @@ struct SidebarProjectTarget: Identifiable, Equatable, Sendable {
 /// A conversation that belongs to a Bot: avatar on the left and a tinted card
 /// so it reads differently from the selected Bot's own conversations.
 struct SessionNavBotSessionRow: View, Equatable {
+    @FocusState private var rowFocused: Bool
     let session: HermesSession
     let bot: BotSummary
     let imageData: Data?
@@ -541,6 +542,7 @@ struct SessionNavBotSessionRow: View, Equatable {
             VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
                 HStack(spacing: 6) {
                     Text(bot.name)
+                        .underline(rowFocused)
                         .dockFont(.navigation)
                         .foregroundStyle(style.primaryText)
                         .lineLimit(1)
@@ -581,6 +583,8 @@ struct SessionNavBotSessionRow: View, Equatable {
         .contentShape(DockThemeShape(theme: style.theme))
         .dockHoverable()
         .focusable()
+        .focusEffectDisabled()
+        .focused($rowFocused)
         .onKeyPress(.return) {
             onOpen()
             return .handled
