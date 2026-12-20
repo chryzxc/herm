@@ -520,6 +520,9 @@ struct ConversationManualScrollTests {
             try await Task.sleep(for: .milliseconds(25))
         }
         let mounted = containers.reduce(0) { $0 + $1.mountedSectionViews.count }
+        #expect(
+            abs((controller.geometry?.visibleTop ?? 0) - top) < 1,
+            "Mounting a section at the requested offset must not scroll the transcript")
         #expect(containers.count == 12)
         let setupMS = Double(DispatchTime.now().uptimeNanoseconds - setupStarted) / 1_000_000
         let readsBefore = metrics.geometryReads

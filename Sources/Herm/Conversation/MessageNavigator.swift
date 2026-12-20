@@ -919,6 +919,7 @@ struct RailPointerStrip: NSViewRepresentable {
         private weak var observedWindow: NSWindow?
         private var previousMouseMovedEvents = false
         private var pointerTrackingArea: NSTrackingArea?
+        private weak var monitoredMove: NSEvent?
         private var refreshQueued = false
         private var lastY: CGFloat?
         var callbacksReady = false
@@ -929,7 +930,8 @@ struct RailPointerStrip: NSViewRepresentable {
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
-            if let pointerTrackingArea { removeTrackingArea(pointerTrackingArea) }
+            // AppKit keeps an inVisibleRect area aligned as the rail moves or resizes.
+            guard pointerTrackingArea == nil else { return }
             let area = NSTrackingArea(
                 rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
             addTrackingArea(area)
@@ -937,7 +939,11 @@ struct RailPointerStrip: NSViewRepresentable {
         }
 
         override func mouseEntered(with event: NSEvent) { refreshPointer() }
-        override func mouseMoved(with event: NSEvent) { refreshPointer() }
+        override func mouseMoved(with event: NSEvent) {
+            // The local monitor normally sees this very event first.
+            defer { monitoredMove = nil }
+            if event !== monitoredMove { refreshPointer() }
+        }
         override func mouseExited(with event: NSEvent) { refreshPointer() }
         override func layout() {
             super.layout()
@@ -973,8 +979,13 @@ struct RailPointerStrip: NSViewRepresentable {
 
         func handlePointerEvent(_ event: NSEvent) -> NSEvent {
             if event.type == .leftMouseDown {
-                if event.window === window, let y = pointerY() { onClick(y) }
-            } else {
+                if event.window === window, let sample = pointerInStrip(),
+                    windowNumberAtPoint(sample.point) == sample.windowNumber
+                {
+                    onClick(sample.y)
+                }
+            } else if event.window === window || timer != nil {
+                if event.type == .mouseMoved { monitoredMove = event }
                 refreshPointer()
             }
             return event
@@ -999,6 +1010,7 @@ struct RailPointerStrip: NSViewRepresentable {
         private func cleanup() {
             if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
             clickMonitor = nil
+            monitoredMove = nil
             for observer in observers { NotificationCenter.default.removeObserver(observer) }
             observers.removeAll()
             if let observedWindow, observedWindow.acceptsMouseMovedEvents {
@@ -1019,22 +1031,26 @@ struct RailPointerStrip: NSViewRepresentable {
         }
 
         func refreshPointer() {
-            updatePolling()
-            if timer != nil, callbacksReady { poll() }
-        }
-
-        private func updatePolling() {
-            guard let window, window.isVisible, window.occlusionState.contains(.visible),
-                bounds.contains(convert(window.convertPoint(fromScreen: pointerLocation()), from: nil))
-            else {
+            guard let sample = pointerInStrip() else {
                 stopPolling()
                 return
             }
-            guard timer == nil else { return }
-            timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshPointer() }
+            if timer == nil {
+                // Tracking, drag and window events drive the hover wave immediately.
+                // Only missed exits and a window covering the parked pointer need polling.
+                timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.refreshPointer() }
+                }
+                timer?.tolerance = 0.04
             }
-            timer?.tolerance = 1.0 / 120
+            guard callbacksReady else { return }
+            let y = windowNumberAtPoint(sample.point) == sample.windowNumber ? sample.y : nil
+            defer { lastY = y }
+            switch RailPointerSample.next(previous: lastY, current: y) {
+            case .move(let y): onMove(y)
+            case .exit: onExit()
+            case nil: break
+            }
         }
 
         isolated deinit {
@@ -1046,33 +1062,19 @@ struct RailPointerStrip: NSViewRepresentable {
             }
         }
 
-        /// The pointer's y in this view, or nil when it is outside the strip.
-        private func pointerY() -> CGFloat? {
-            guard let window, window.isVisible else { return nil }
+        private func pointerInStrip() -> (point: NSPoint, windowNumber: Int, y: CGFloat)? {
+            guard let window, window.isVisible, window.occlusionState.contains(.visible) else { return nil }
             let pointer = pointerLocation()
             let inWindow = window.convertPoint(fromScreen: pointer)
             let local = convert(inWindow, from: nil)
-            // Most timer ticks are outside the rail; avoid a WindowServer query there.
-            guard bounds.contains(local),
-                windowNumberAtPoint(pointer) == window.windowNumber
-            else { return nil }
-            return local.y
-        }
-
-        private func poll() {
-            let y = pointerY()
-            defer { lastY = y }
-            switch RailPointerSample.next(previous: lastY, current: y) {
-            case .move(let y): onMove(y)
-            case .exit: onExit()
-            case nil: break
-            }
+            guard bounds.contains(local) else { return nil }
+            return (pointer, window.windowNumber, local.y)
         }
     }
 }
 
 /// What one pointer sample means for the rail: a new position or leaving it.
-/// A stationary pointer reports nothing, so hover state isn't rewritten 30 times a second.
+/// A stationary pointer reports nothing, so hover state isn't rewritten on fallback polls.
 enum RailPointerSample: Equatable {
     case move(CGFloat)
     case exit
