@@ -27,7 +27,7 @@ In-chat approvals, questions, and input requests keep their actions compact; err
 
 When Hermes supplies edit previews, completed replies show a changes card with expandable file diffs. These previews can omit files or lines and are not a complete working-tree diff.
 
-While browsing chat history, prepared messages appear in order as they become ready, keeping the current reading position stable.
+While browsing chat history, prepared messages appear in order as they become ready. Your reading position stays in place as long code blocks come into view.
 Split and detached chats share one main-thread budget for preparing Markdown history.
 Completed replies reuse attachment splits prepared for nearby history.
 
@@ -415,6 +415,9 @@ Herm uses one shared workspace design across every custom skin: consistent navig
 content hierarchy, spacing, actions, and macOS system font. Skins apply their colors,
 geometry, materials, and motion on top. Liquid Glass is the default presentation;
 its light appearance lets more of the backdrop show through while retaining readable text.
+The Skins gallery previews the sidebar, selected destination, primary action,
+switch, and Bot faces together. Retro uses navy selections, Pixel uses pink,
+and Phosphor uses green. Chat rows keep status colors visible inside a matching outline.
 Action buttons keep distinct corners even on rounded skins. In GitHub, repository
 facts and pull request checks wrap when you narrow the pane.
 See [the design specification](DESIGN.md) and [UI refinement audit](docs/ui-foundation-audit.md).
@@ -578,6 +581,9 @@ visible as you resize them. Session rows stay visible while scrolling, and live 
 keep their place above the composer. The session title uses the available header space,
 with actions inside the conversation pane; the inspector's tabs extend to the top of its own pane.
 Visible status and loading animations continue during scrolling.
+Use Space or Return to toggle a focused collapsible section header. In Timeline,
+clear the search inline and continue typing in the same field.
+In a narrow plan preview, look for **Remove from rail** in the file menu.
 With several chats open side by side, ongoing replies collect text while you
 scroll and show the latest text when the gesture settles. Other windows keep updating.
 Focusing an open column keeps each chat’s reading position. Open tabs keep their
@@ -687,6 +693,11 @@ Voice runs while the Talk tab shows. Choose **Conversation** from the inspector�
 Opening the inspector in the floating desktop panel keeps the conversation visible beside it, with the inspector tab row matching the chat header. The three panes default to roughly 25% list, 40% conversation, and 35% inspector, with adjustable dividers and minimum readable widths.
 
 Each Terminal inspector tab owns one shell; open another Terminal tab for a separate shell. Terminal options use a vertical-dots menu beside Previews.
+In a local terminal, choose **Copy saved command** from that menu to copy a
+terminal command from Workspace actions without running it. To open a web link
+in the current chat’s Browser, select the URL, right-click and choose **Open in Herm**.
+In a local, SSH or gateway terminal, select output and choose **Attach to chat**
+to add it to your draft without sending it.
 
 The session rail shows beside the transcript and composer by default; use the
 stacked-cards **Hide session rail** button beside Conversation actions to hide it. The rail and its toggle hide
@@ -698,6 +709,13 @@ The card is titled **Session overview** when no repository is selected.
 Its sections summarize pending questions and approvals, the session task plan,
 delegated subagents, workspace checkpoints (with diff and a confirmed restore),
 outputs, pinned messages, and the current workspace alongside Changes and PRs.
+Expand **Changes** to see staged edits labelled alongside working tree edits.
+With eight or more rows, filter by path or a renamed file’s previous name. Press Escape to clear the filter.
+Collapsed sections flag missing plan files, failed output or pin refreshes, and unavailable PR details.
+**Needs attention** stays first. Automatic order puts active tasks and running subagents next.
+Open the rail’s **…** menu to **Collapse all** or **Reorder sections**. Use the arrows and
+choose **Done** to save your order for all chats on this Mac. **Restore automatic order**
+returns to activity-based ordering. Expand **Workspace** to copy the full path or branch name.
 Subagents show identity and status in the rail. Live status wins, and nonterminal
 history without live evidence is shown as status not current. Click a worker or
 **Open work journal** to open the on-demand **Subagents** tab. It does not appear in
@@ -792,7 +810,7 @@ unavailable items, and links to anchors or subpages retain the browser fallback.
 - Visible reply text stays on screen when the final streaming batch is still being prepared at completion.
 - **Image previews** preserve their original proportions without square padding, so wide and tall screenshots fill their intended thumbnail size. Click a local image to open the full preview. Remote images from other than known static hosts ask you to load the preview.
 - **Website links** show an inline favicon beside their underlined label. GitHub links use a bundled, theme-aware mark; bare PR and issue URLs display as `PR #123` or `Issue #123`. Other public sites load `/favicon.ico` over HTTPS with a globe fallback.
-- **Working bot**: three diamond tiles light in sequence beneath the avatar as it leans into a hop. Core Animation moves the avatar inside a fixed footprint. Activity changes trigger reaches, tilts, and hops from the current pose and show the current activity icon. New activity rows appear immediately. Bot activity animates in every skin, including E-Ink. Reduce Motion keeps it still.
+- **Working bot**. In chat, the bot looks up while thinking, scans as it searches, taps as it edits, and nods while replying. Its face follows the current step, including approvals, questions and context compression. A completed step gets a brief acknowledgment beside its own icon. The bot moves inside a fixed space so the transcript stays put. Hover over a working bot to see it react without losing its status. Reduce Motion keeps the artwork still.
 - **Running activity** keeps duration text free of shimmer. Approximate elapsed labels update when their displayed second, minute, or hour changes. New tool rows fade in without animating the transcript's layout. The native highlight keeps moving while scrolling and is hidden under Reduce Motion or motion-free themes. Running and completed tool durations align at the right end of each chat activity row.
 - **Workspace resizing** moves pane bounds with the pointer and reflows content at a lower rate during the drag. Chat history prepares larger batches ahead of the scroll so a read position needs fewer mount and anchor corrections. Long Markdown replies reuse their ready-to-display sections across nearby scroll positions, and cached history frames are assembled in small slices. File review and GitHub refreshes stay in the panes that show them.
 - **Completed activity** starts expanded when the response has no text or images; the activity disclosure can still be toggled.
@@ -868,6 +886,10 @@ or **Show chat list** in the Tiles header to return to List. **Settings → Chat
 view** chooses which layout the Chats rail button opens. Tiles cover every bot's
 loaded sessions that need attention or review or are in progress, with no bot picker;
 with several bots each tile shows its bot avatar and name. It is not a complete historical archive.
+With multiple gateways, use the picker beside **Chats** to switch boards.
+Tiles follows the sidebar gateway selection and defaults to the primary gateway
+when the sidebar shows all. Remote tiles and **New chat** open directly in the
+selected gateway’s workspace. The sheet controls below apply to the primary gateway.
 Opening a tile from another bot switches to that bot.
 Opening a tile shows its cached transcript when available, including the currently open
 conversation while it refreshes; actions become available after the session resumes.
@@ -880,7 +902,10 @@ by project or search titles and previews. Settled chats remain available in the 
 Large boards prepare updates and search results
 in the background, keeping the previous tiles available while results load.
 
-Tiles lead with the chat title and age, followed by a compact line for status, bot and project;
+Use the single check on a review tile to mark just that chat as read. If no
+chats match, **Clear filters** resets the search, project and status together.
+
+Tiles show the bot, project, status and age above a full-width title;
 project folder icons use the same colors as the session list. Each tile shows
 a readable preview of the most recent saved reply (read from the latest eight
 messages without activating the session). Click anywhere on a tile to open its chat.
@@ -981,6 +1006,7 @@ The voice stage keeps worktree details out of the conversation view.
 - **Quick voice settings:** Open **Voice** from the rail’s gear menu to switch conversation voices, choose and preview a local voice, or adjust speaking speed. Install Kokoro or download Smart turn detection from the same menu. Natural suggests Kokoro for conversational English on supported Macs. Recognizer, language, wake word, acknowledgments, announcements, and activity cards are available there too.
 - **Liquid Glass voice notch:** The open voice stage is translucent below the black camera housing, with one grouped set of call controls. It uses native Liquid Glass on macOS 26 and honors Reduce Transparency.
 - **Voice settings layout:** Preference rows have extra space around their dividers to keep longer descriptions readable.
+- **Shared voice settings**. Settings → Voice shows the engines and transcription options available on the selected gateway. Live voice settings, including greetings and provider instructions, apply to Hermes Desktop. Herm continues to use speech recognition, the agent’s reply and speech synthesis in sequence.
 - **Voice model controls:** Settings → Voice exposes Hermes’ voice conversation provider, model, and reasoning effort. These affect subsequent spoken turns without replacing the main chat model. A faster configured model or lower reasoning effort can reduce model latency; provider audio latency still applies.
 - **Smart turn detection:** Herm downloads the local model automatically at launch. Settings → Voice shows progress, and Cancel or Remove keeps it off until you choose Download.
 - **Continuous conversation** with local speech recognition, voice activity detection, and Hermes-configured speech synthesis. Local recognition starts without waiting for backend recorder checks; Hermes' session recorder is used when local transcription is unavailable. Recognized requests submit after speech stops, including in a noisy room. Herm waits about two seconds after you stop speaking before committing a conversation turn and waits longer when your words trail off. This does not shorten Hermes model or synthesis latency.
@@ -1321,7 +1347,7 @@ The shared Browser console shows page errors and exceptions without queuing ordi
   For a repeatable disposable scroll and navigation check, see [browser scroll performance QA](docs/browser-scroll-performance.md).
 - **Browser activity icon.** The Browser tab uses a pointer icon in place of the horse marker in the agent page title.
 - **Navigation feedback.** A spinner and slim loading track appear while pages load; Reload becomes Stop. Failed navigation offers Retry without shifting the page. Back and Forward reflect the active page’s history.
-- **Responsive browser controls.** The toolbar keeps navigation and the address on one row when space permits; phone-width panels give the address its own full-width row. **Auto** follows the panel’s live width without reloading the page. Phone, Tablet, and Desktop keep a fixed preview width. Annotate and Attach Page stay in the toolbar at every width, without duplicate entries in More; Local Previews is removed from Browser. Use ⌘L for the address and ⌘R to reload. Local addresses such as `localhost:5173` open directly; the actions menu includes Copy Address and Open in Default Browser.
+- **Responsive browser controls.** The toolbar keeps navigation and the address on one row when space permits; phone-width panels give the address its own full-width row. **Auto** follows the panel’s live width without reloading the page. Choose Phone (390 × 844) or Tablet (768 × 1024) in portrait or landscape, or Desktop at 1280 or 1440 pixels wide. Use the expand button or **More → Enter Full Screen** to move the current page into its own macOS Space. Exit Full Screen returns it to the tab. Annotate and Attach Page stay in the toolbar at every width, without duplicate entries in More; Local Previews is removed from Browser. Use ⌘L for the address and ⌘R to reload. Local addresses such as `localhost:5173` open directly; the actions menu includes Copy Address and Open in Default Browser.
 - **Offline notice.** If the agent browser can't start or keeps closing, a notice says Herm can't browse, and the tab falls back to a regular web view. Browser notices overlay the page below the toolbar so failures do not shift the page layout. Use **Retry**, reopen the tab, or reconnect Hermes to try again.
 - **Remote backends.** Hermes is pointed at the agent browser only in Local mode; with a remote backend its loopback address would reach the remote host instead.
 - **Dev servers over SSH.** In SSH mode, opening `http://localhost:<port>` (or `127.0.0.1`, `[::1]`, `*.localhost`) forwards that port from the SSH host with `ssh -L`, then loads the page. Ports 1024 and up are forwarded; tunnels last until Herm quits. If this Mac already uses the port, the tab says so instead of showing the Mac's server.
@@ -1409,7 +1435,10 @@ When multiple gateways are registered, bot rail hover cards identify the owning 
   - A reply that lands while its room is off screen posts a notification with the member's face; clicking it opens the room at that message.
 - **Routines** for each bot, backed by Hermes cron jobs.
 - The welcome screen shares the voice orb’s animated Herm face and pointer reactions for the selected Bot, only when Hermes reports the `hermes-bots` plugin enabled. Disabled or unconfirmed plugin status keeps the plain orb.
-- **Herm Faces**: Open ⋮ beside the Bots search field and choose **Generate Herm Faces**. **Fill Missing** saves faces for bots without an avatar on the named gateway. **Regenerate All…** asks before replacing every avatar on that gateway, including uploads. Bots without uploaded art get a face seeded from their profile ID, with nine silhouettes including a capsule, rounded triangle, and rounded hexagon. If a bot has no saved accessory choice, its live Herm Face gets one automatically. Existing Herm Faces don’t need regeneration. Use **Edit Profile → Name** to change how a bot is named in Herm without changing its Hermes profile ID or chats. The large avatar preview updates as you type, and the saved name shapes the live Herm Face in chat and the notch. Uploaded artwork stays unchanged. Clear the field to restore the Hermes name and face. In **Edit Profile**, choose **None**, **Beret**, **Round glasses**, **Bow tie**, **Headphones**, **Beanie**, **Sunglasses**, or **Scarf** and preview it before saving. Herm saves the accessory choice on the bot’s Hermes profile and applies it to live Herm Faces. The **Include Accessories** checkbox in **Generate Herm Faces** includes each bot’s saved choice in its PNG and assigns an accessory to bots without a saved choice. A bot explicitly set to **None** stays plain. Turn it off when generating to remove accessories from the affected live faces and their PNGs. Generate with it on again to restore saved choices. Uploaded artwork keeps its original appearance. Herm Face accessories are black with neutral shading. When a face moves, its body squashes and stretches, and each accessory has its own motion. Reduce Motion keeps these effects still. The Clay skin gives live faces a soft fleece finish. Live full-color faces use an approved fill from the seeded face palette, stable by ID and shared with Office. The face shows what Hermes reports: thinking, running a tool, replying, done, failed, stopped, waiting on you, needs your approval, needs your answer, compressing context, queued, and voice listening. Existing faces update immediately when you switch skins. It follows your skin: hued on most skins, gray on E-Ink and Monochrome, accent-tinted on Phosphor and HUD, with ink outlines on Cartoon, Brutalist and E-Ink. Older glossy faces and pre-Herm Faces blobs saved to Hermes are recognized and drawn live; Regenerate All re-saves every Bot's face.
+- **Bot appearance** — Open the gear menu → **Bot appearance** or **Settings → Appearance**. Hover over a face to preview it, then click to select its look and motion together. **Herm** is the default and keeps each bot’s original face. **Grok style** pairs a solid shape with two white eyes that glance ahead of each head turn. It hides profile accessories while keeping your choices saved. **Muse style** has a fluffy cloud shape and gentle nods. Grok and Muse both follow the pointer over the face. Reduce Motion keeps them still.
+- **Bot gestures**. The gear menu’s **Bot appearance** panel and **Settings → Appearance** have separate switches for **Activity gestures** and **Hover gestures**. Both start on and apply to all avatars on this Mac, including bots with individual looks and uploaded portraits. Turn off activity gestures to keep expressions and status marks without the hops and tilts. macOS Reduce Motion takes priority.
+- **Individual looks** — In **Edit Profile**, enable **Custom appearance on this Mac**, choose a preset and save. Turn it off and save to use the shared preset again. Local choices follow the profile ID across gateways. Uploaded images and saved PNGs stay unchanged.
+- **Herm Faces**: Open ⋮ beside the Bots search field and choose **Generate Herm Faces**. **Fill Missing** saves faces for bots without an avatar on the named gateway. **Regenerate All…** asks before replacing every avatar on that gateway, including uploads. Bots without uploaded art get a face seeded from their profile ID, with nine silhouettes including a capsule, rounded triangle, and rounded hexagon. If a bot has no saved accessory choice, its live Herm Face gets one automatically. Existing Herm Faces don’t need regeneration. Use **Edit Profile → Name** to change how a bot is named in Herm without changing its Hermes profile ID or chats. The large avatar preview updates as you type, and the saved name shapes the live Herm Face in chat and the notch. Uploaded artwork stays unchanged. Clear the field to restore the Hermes name and face. In **Edit Profile**, choose **None**, **Beret**, **Round glasses**, **Bow tie**, **Headphones**, **Beanie**, **Sunglasses**, or **Scarf** and preview it before saving. Herm saves the accessory choice on the bot’s Hermes profile and applies it to live Herm Faces. The **Include Accessories** checkbox in **Generate Herm Faces** includes each bot’s saved choice in its PNG and assigns an accessory to bots without a saved choice. A bot explicitly set to **None** stays plain. Turn it off when generating to remove accessories from the affected live faces and their PNGs. Generate with it on again to restore saved choices. Uploaded artwork keeps its original appearance. Herm Face accessories are black with neutral shading. Eyes move first and the head turns to follow. Faces glance up while thinking, look side to side during tool use, tilt to listen and nod while replying. Working bots also peek sideways and skip, with very little stretch. Each accessory has its own motion. Reduce Motion keeps these effects still. The Clay skin gives live faces a soft fleece finish. Live full-color faces use an approved fill from the seeded face palette, stable by ID and shared with Office. The face shows what Hermes reports: thinking, running a tool, replying, done, failed, stopped, waiting on you, needs your approval, needs your answer, compressing context, queued, and voice listening. Existing faces update immediately when you switch skins. It follows your skin: hued on most skins, gray on E-Ink and Monochrome, accent-tinted on Phosphor and HUD, with ink outlines on Cartoon, Brutalist and E-Ink. Older glossy faces and pre-Herm Faces blobs saved to Hermes are recognized and drawn live; Regenerate All re-saves every Bot's face.
 - Choosing a bot in the navigation header limits conversations, projects, and new chats to that bot.
 
 Centered bot dispatch pills have vertical spacing above and below to separate them from conversation activity rows. Live bot steps appear only in the bottom activity area.
@@ -1418,6 +1447,10 @@ Click a **Messaged** pill to read its reply, including after reopening the conve
 Bot availability follows the Hermes roster API and honors an explicit `hermes-bots` disabled status from `plugins.manage`. Missing bot APIs fall back to the ordinary chat activity indicator. Custom avatars remain uploaded images and are never replaced by Populate avatars. Hermes Desktop currently stores its own Bots toggle in local storage; that desktop-only preference is not exposed to Herm by the gateway.
 
 ### Kanban
+
+Switch between **Board** for dragging cards and **List** for scanning tasks in sort order. The list shows task IDs and dependency counts alongside status, priority, assignee, and activity. Use **Copy task ID** in either view to get the original Hermes ID, even in **All gateways**.
+
+Search the loaded tasks by title, description, ID, assignee, board slug, gateway name in All gateways, or current step. Words can match different fields. Use the **All tasks** menu to narrow results to open, review or blocked, unassigned, high priority (80+), or tasks with dependencies. Reset clears this search and menu while keeping your Hermes filters.
 
 Tasks and Kanban share the same inspector. Overview shows the reason a card is blocked when Hermes provides one and links to Activity. Activity opens the event and comment timeline above worker runs. Run dates, steps, and errors appear when Hermes reports them.
 On wide windows, details open in a compact pane with an adjustable divider. Click anywhere on a disclosure header to expand or collapse it.
@@ -1483,7 +1516,17 @@ Activity navigation uses a pulse waveform icon.
 
 ![The Herm activity calendar with a week summary](docs/media/page-activity.webp)
 
-Activity Work uses full-width count bars with aligned totals and wrapping day metadata.
+In Activity → Work, switch between Daily and Hourly charts for a week or month.
+Select a calendar date or daily bar to open Day. Select a count under Recorded work to filter
+by category, or select failed runs to see only failures. Search across titles,
+repositories, PR numbers, commit hashes, task assignees, and automation names.
+Select the category again to clear it. Charts and usage retain the full period.
+
+In Spend, the 30-day report has Cost & tokens, Models, and Tools & skills tabs.
+Search Models by model or provider name and rank matches by tokens, estimated cost,
+API calls, or sessions. Bars compare the selected measure against the largest match.
+
+Work shows wrapping day metadata.
 Its adaptive Usage grid shows reported input, output, cache-read and reasoning tokens,
 API calls, usage sessions, estimated cost, and the number of days with usage reports.
 Missing usage is explicit; reasoning tokens are not added to output totals.
@@ -1509,6 +1552,7 @@ limited to two concurrent requests.
 - Day, Week, and Month share the same PR, task, commit, session, automation, and usage details. Week and Month show records and repository counts for their selected range, with dates on each row and Show more for longer lists; usage-only periods remain visible.
 - **Spend** shows token usage and cost by model and day, plus a yearly activity heatmap with Tokens, Cost, and API calls. The yearly heatmap appears first, followed by a 30-day cost summary and a **Models / Providers** ranking toggle beside an interactive daily cost area chart. Provider rankings use the actual billing-route records, including background work, and keep unknown providers separate. Hermes currently exposes daily cost only as a combined total, so the daily chart cannot split cost into model/provider lines. Token totals, cache hit rate, token mix, and conversation/background cost bars follow. Switch the daily chart to tokens, cache reads, or API calls; hover for exact daily figures. The layout stacks in narrow windows. Cost is an API estimate; speed-tier costs and cache savings are not reported by Hermes. Tools and skills share the available width and stack in compact windows. There is no date-range picker; hover a heatmap day for details.
 - Spend keeps one chart across wide/narrow layouts, isolates chart rendering from unrelated background updates, and uses an in-page heatmap tooltip to avoid opening native popovers during scrolling.
+- The yearly heatmap leaves space between month names as the window narrows. Every day remains available for inspection.
 - Spend loads the 30-day report before the yearly heatmap, shares ongoing requests across tab changes, and reuses successful reports for one minute. Refresh reloads both; failed refreshes retain the previous figures with a stale indicator.
 - **Work summaries with Apple Intelligence** turn recorded activity for the selected day, week, or month into a short overview and bullets. Inputs contain counts and bounded title samples; generated summaries are labeled and can be retried when unavailable. See [Apple Intelligence](#apple-intelligence).
 
@@ -1524,16 +1568,19 @@ limited to two concurrent requests.
 
 ### Office Preview
 
-- A 3D office where each bot has its own character. Every bot is a little 3D robot; bots using Herm Faces wear their face color as the robot's accent, and the main session wears gold. Avatar changes update the character in place. Bots with running work sit at computers, bots in review go to Mission Control, and bots that are planning use the Kanban room. Idle bots take coffee breaks and walk around the garden.
+- Choose **All gateways** in the Office header to see every gateway’s roster in one 3D office. Choose **Active work** to hide idle bots, or search by gateway, bot or task. The roster groups bots by gateway and flags offline or unavailable sources. Use the arrow beside a gateway to open its Office for chat, assignments and task changes.
+- At room scale, labels show the bot, status and reported task when space allows. Zoom in for the latest step and elapsed time. Work lists concurrent sessions together. Use the crosshair beside a bot or its Activity entry to move the camera without opening the inspector.
+- Look for bright helmets, colored headphones and a floor ring that matches the bot’s work status. A light above a monitor shows when a bot is working there. Low dividers keep seated bots visible. The main session wears gold.
+- Each bot has its own mix of bounce, sway and arm swing. Bots lean into a start, balance with their outside arm as they turn, look ahead and bring their hands forward when stopping. Free colleagues can wave and nod back, chat across a café table, or meet at the project table. Other breaks include checking mail, visiting the vending machine and reading an open book.
 - Idle bots start at randomly chosen, unoccupied activities around the office. Positions are saved locally every ten seconds and when leaving Office, and restored after app relaunch. Active work still determines working bots’ destinations.
-- Bots react to the status Hermes reports: a raised hand when blocked, arms up when they finish, a nod when they start, and a wave when they arrive next to a colleague. Their visor eyes open wide when blocked and dim when not current, and the bot you select looks toward you. Each bot's antenna light shows its status. Working bots type in bursts, pause to think and reach for the mouse; reviewers read line by line; resting bots stretch, yawn and sometimes doze off at their desks. Reduce Motion keeps them still.
+- Bots react to the status Hermes reports: a raised hand when blocked, arms up when they finish, and a nod when they start. Their visor eyes open wide when blocked and dim when not current, and the bot you select looks toward you. Each bot's antenna light shows its status. Working bots type in bursts, pause to think and reach for the mouse; reviewers read line by line; resting bots stretch, yawn and sometimes doze off at their desks. Reduce Motion keeps them still.
 - Office bots use the same live activity as the notch. A bot can be working or waiting on you without a Kanban assignment, and its bubble and inspector show the reported session or dispatch title and latest step when available. The movement and gestures are only visual.
 - The Office desk sits beside the scene. Work puts blocked and running bots first, with each bot's concurrent sessions kept together. Activity combines reported session steps, handoffs, and Kanban events in a filterable chronological feed. Crew is searchable, and Kanban keeps the board out of the scene. Drag the desk’s edge to resize it (double-click resets it), or use the sidebar button in the header to collapse the desk and give the scene the full width. You can work without leaving Office: start a **New task** from the header, chat with a bot in the side panel, send it a quick message (which starts a new session), and use **Task actions** on any task card to mark it done, block or retry it, comment, assign, or reassign. These use the same confirmations as Kanban and appear only when your Hermes supports them.
 - Select a bot to see its sessions and focus the camera. Open the existing Timeline for a known stored session. Any bot with running work goes to its assigned workstation and types there, even if another session is blocked.
 - Pan or orbit by dragging; the camera glides briefly when you let go. On a trackpad, scroll with two fingers to pan, pinch to zoom, and twist to rotate; with a mouse, scroll to zoom (or hold Command or Option to zoom on any device). Use the keyboard to navigate, or choose a camera preset. Bots plan their walks in the background while you move around the office. The camera and bots support Reduce Motion.
 - Office's warm lighting finish keeps the whole scene sharp (no tilt-shift blur) and uses reusable GPU buffers to reduce the rendering cost during longer visits.
 - Use the toolbar under the scene to follow the selected bot, show a minimap (click it to move the camera), shade rooms by active work with the heatmap, and copy or save a snapshot. A toast tells you when a bot becomes blocked, with **Show** to jump to it. Dotted arcs link a bot to the bot it handed work to. Drag an unassigned task from the desk's Kanban tab onto a bot to assign it, click a lane on the Kanban wall to open it, and use the replay bar in Activity to step through recent events in the scene.
-- Idle bots spread across every room instead of gathering in one. A small floating bubble over each idle bot says what it is up to, such as getting coffee, reading, recharging or napping.
+- Idle bots spread across every room instead of gathering in one. Zoom in to see break activities beside bot names where space allows.
 - Hover the lounge record player to see what's playing in the Spotify app, play or pause, and skip tracks. macOS asks once for permission to control Spotify; no Spotify login is needed.
 
 ### Control center
@@ -1574,6 +1621,8 @@ to jump to a preset, focus the selected layer, bookmark a view or **Follow
 Herm’s edits**. Follow fits the artboard of the last changed layer on each
 agent save. Pan or zoom to take control. The bookmark lasts while the canvas
 is open. Navigate boards with the arrows or the **Layers** menu.
+When Design is hidden, Herm stops drawing the animation. Reopen it to see the
+current edit without replaying changes that finished while you were away.
 
 Option-click an artboard or choose **Pin feedback** and click a spot to
 add its coordinates, layer and revision to the current chat draft. Add your
@@ -1604,9 +1653,11 @@ Use **Copy** to put a board image on the clipboard or drag the icon into another
 This version supports text, rectangles and ellipses. The canvas belongs to the
 local Hermes profile and session ID. A new session ID starts a separate canvas.
 
-Open **Agent screen** over SSH, through a direct gateway or Cloud, or on a local gateway with a supported sandbox. Viewing starts without keyboard or mouse input. If packages are missing on the gateway, review its setup command, run it in the server terminal, then choose **Reconnect**. Take control only when needed. In remote sessions, **Use this Mac…** lets the session request local commands. Review the working directory, command, and input each time: approved commands run with your Mac account’s permissions.
+Choose **Screen** (the monitor icon in narrow chats) beside the gateway name to open **Agent screen** in the side panel. Use the expand button for full screen and press **Esc** to return to chat. You can watch over SSH, through a direct gateway or Cloud, or on a local gateway with a supported sandbox. Viewing starts without keyboard or mouse input. If packages are missing on the gateway, review its setup command, run it in the server terminal, then choose **Reconnect**. Take control only when needed. In remote sessions, **Use this Mac…** lets the session request local commands. Review the working directory, command, and input each time: approved commands run with your Mac account’s permissions.
 
 **Hermes Desktop plugin pages and panes.** Compatible full-page plugins such as [hermes-whiteboard](https://github.com/Adolanium/hermes-whiteboard) appear in the **…** destinations menu and can be pinned to the side rail. Pane plugins such as **Memory** open from the **+** menu or the empty tab picker in a local chat’s inspector. Pane tabs are scoped to the chat, can be reordered and closed like other inspector tabs, and don’t create side-rail destinations on their own. Integrations → Plugins shows which surfaces Herm can open. The host uses Hermes Desktop’s SDK and components in an isolated web view with Herm’s skin. Plugins reach Hermes through Herm’s connection and their own `/api/plugins/<id>` routes, with no direct network access. Themes and composer slots aren’t hosted. A surface that fails to load offers Reload. Release builds bundle the host from a Hermes checkout using `Scripts/build-desktop-plugin-host.sh` (requires `bun`). See [the ADR](docs/adr/0001-desktop-plugin-pages.md).
+
+Herm recognizes pages and panes registered with SDK constants or literal area names, including Home Dashboard’s Home and Boards pages. A plugin can open a new chat with a draft after you click its action. You review and send the draft in Herm.
 
 Plugin pages and panes follow Herm’s skin live wherever they use Desktop’s theme variables. Hard-coded plugin styles keep their original look. Plugins can open a linked local chat in Herm without leaving the plugin. Whiteboard’s linked-chat handoff adds text to that chat’s draft for review. A fresh-chat action such as OSINT Map’s **Brief me** opens a draft that you can review and send in Herm.
 
@@ -1616,6 +1667,8 @@ Full-page plugin content starts directly below Herm’s title bar.
 Standard controls and Desktop UI slots in plugin pages and panes follow Herm’s component styling. This includes buttons, cards, tabs, fields, selectors, menus, dialogs, and progress controls. Herm also maps known custom plugin surfaces, including OSINT Map. See the [plugin component coverage and CSS tokens](docs/desktop-plugin-styles.md).
 
 Settings groups navigation into **App**, **Agent**, **Tools & access**, and **Activity & maintenance**. Find startup and keyboard shortcuts in **General**; backend connections in **Gateway**; themes, sidebar visibility, notch display, and the companion in **Appearance**; alerts in **Notifications**; and app/agent updates in **Updates**. **Files & terminal** brings the working directory, execution backend, and shell settings together. Each page includes a short description, and compact windows use the same grouped category menu.
+
+Shared settings follow the selected gateway and profile. **Manage skills** and **Manage MCP servers** open Integrations for that same profile. Gateway connection status and API controls stay with the connection being edited. Activity previews, group tabs and Office keep bots from different gateways distinct even when their profile IDs match.
 
 Settings shows each configured MCP server once, with its connection details and status when Hermes provides them. Dropdown settings align with the right edge of their preference rows.
 Agent updates share one service across the panel and window. Installation progress and failure appear in the notch and companion without creating session tasks or session completion announcements; recovery remains in Settings → Updates.
@@ -1654,7 +1707,7 @@ If your current main gateway is already remote, choose **Use Local and keep this
 
 Select a saved connection and open **Manage gateway** to enable, disable, make it main, or remove it. Saving edits to an inactive connection keeps it inactive. **Make main** restarts Herm with that gateway as the main one and keeps the previous main gateway enabled alongside it.
 
-The gateway picker on Activity, Quota, Bots, Kanban, Projects, Automations, Calendar, and Search changes which gateway supplies their Hermes data without disconnecting anything. **All** in Quota and Kanban shows one account list or task board, with a gateway pill on each entry. Remote Activity does not substitute this Mac's Git or GitHub history, and remote Quota does not substitute this Mac's provider accounts. Bot folders and recent selection stay separate per gateway. Mac calendar events and reminders appear only in the local workspace. Remote calendars use their gateway’s tasks and automations. Agent Settings and Office have a gateway picker. Edits and Office actions stay on the gateway shown. This Mac's source control, file pickers, and system integrations are not remote tools. The Mac messaging-service controls appear only when a local gateway is enabled.
+The gateway picker on Activity, Quota, Bots, Kanban, Projects, Automations, Calendar, and Search changes which gateway supplies their Hermes data without disconnecting anything. **All** in Quota and Kanban shows one account list or task board, with a gateway pill on each entry. Remote Activity does not substitute this Mac's Git or GitHub history, and remote Quota does not substitute this Mac's provider accounts. Bot folders and recent selection stay separate per gateway. Mac calendar events and reminders appear only in the local workspace. Remote calendars use their gateway’s tasks and automations. Agent Settings and Office have a gateway picker. Office also has a read-only **All gateways** view. Edits and Office actions stay on the gateway shown. This Mac's source control, file pickers, and system integrations are not remote tools. The Mac messaging-service controls appear only when a local gateway is enabled.
 
 In **Bots → New Group Chat**, select members under their gateway names. The selected gateway hosts the room and supplies at least one bot. Other bots join through Hermes RoomLink and run on their own gateways. Each lending gateway needs to advertise a RoomLink endpoint that the host gateway can reach. If a gateway is missing a RoomLink prerequisite, the member picker names the setup step. For a missing API server, select **Configure API server** in the warning or in **Settings → Gateway** after selecting the connection. Herm enables the authenticated HTTP API on that gateway only and asks separately before starting or restarting its messaging service. Its existing bind address and port stay unchanged. If a join fails after the room is created, **Retry Setup** retries the remaining joins.
 
@@ -1830,10 +1883,14 @@ visible through More. Connection and window-switch actions stay directly accessi
 - **General:** startup, global keyboard shortcuts, keep-awake behavior, and app restart.
 - **Gateway:** backend connections and the local messaging gateway service.
 - **Chat:** autocorrect, suggested follow-ups, visual replies, reply summaries, session naming, quota display, personality, and attachments.
-- **Appearance:** themes, sidebar visibility, notch style, and companion.
+- **Appearance** includes themes, density, bot looks and gestures, notch style, and the companion.
 - **Notifications:** completion and repository alerts.
 - **Privacy & safety:** screen-sharing privacy, window capture, Spotlight indexing, approvals, and checkpoints.
-- **Providers:** accounts, credentials, and a separate rotation strategy for each Hermes credential pool. **Files & terminal** includes output limits; **Advanced** contains agent and subagent limits.
+- **Providers** manages accounts, credentials and rotation. **Models & tools** holds defaults and links to skills and MCP servers. **Subagents** controls delegation routes and limits.
+- **Files & terminal** includes execution backends reported by the gateway, output limits and, when available, Hermes Desktop’s project discovery folders and exclusions. Discovery settings affect the next scan in Hermes Desktop. Herm’s project list stays unchanged.
+- **Memory & Context** controls memory and compression. **Advanced** covers agent limits and retries. **Voice** groups speech input, output and call settings.
+- **Browser** controls browser access. **Passwords & Logins** manages saved logins. **Integrations** covers connected services and permissions.
+- **Status bar** controls the workspace footer. **Active session** shows session controls and context. **Diagnostics** shows health and storage.
 
 ### Native macOS integration
 
@@ -1882,9 +1939,9 @@ Generated summaries carry an Apple Intelligence badge with the info icon centere
 
 Confirmed automation runs show Starting immediately, then Running only when Hermes reports an active execution. The selected automation refreshes its status and history automatically; uncertain submissions require review before another run.
 
-- **Automations**: view, create, edit, pause, resume, run, and remove Hermes cron jobs. The schedule table defaults to Everyone on the selected gateway. Filter by Main agent, All bots, or a specific owner; search by owner, name, or job ID. Select a schedule to open a resizable right panel with details and run history. **View workflow** maps the schedule, request and delivery. Apple Intelligence can outline steps and an explicit yes/no branch on this Mac. **Last run** shows recorded data, not inferred steps. Short history marks include unconfirmed runs and do not imply success. Violet schedule accents complement green successes, amber warnings, and red failures, with theme-aware colors in every skin. Creation and editing include delivery, working directory, and model/provider overrides. Run history uses Hermes-recorded session identities; agent reports and script-only output previews stay attached to their owning job and profile. Failed reads and rejected changes remain visible.
+- **Automations**: view, create, edit, pause, resume, run, and remove Hermes cron jobs. The schedule table defaults to Everyone on the selected gateway. Filter by Main agent, All bots, or a specific owner; search by owner, name, or job ID. Select a schedule to open a resizable right panel with details and run history. **View workflow** maps the schedule, request and delivery. Apple Intelligence can outline steps and an explicit yes/no branch on this Mac. If no verified outline is available, Herm shows steps directly from the instructions and keeps ambiguous requests together. **Last run** shows recorded data, not inferred steps. Short history marks include unconfirmed runs and do not imply success. Violet schedule accents complement green successes, amber warnings, and red failures, with theme-aware colors in every skin. Creation and editing include delivery, working directory, and model/provider overrides. Run history uses Hermes-recorded session identities; agent reports and script-only output previews stay attached to their owning job and profile. Failed reads and rejected changes remain visible.
 - The Quota page, chat composer, and notch Quota tab share one quota inventory, including provider names, readings, and reset times. The composer uses the active provider’s short window when available, then another specific window, then overall quota. For pooled accounts, compact session readings use the account marked Active by Hermes; if its reading is unavailable, they do not substitute another account. Session model responses do not supply a separate quota reading.
-- **Quota**: remaining allowance for Codex, OpenCode Go, GLM Coding Plan, Claude, and Antigravity. All gateways shows one account inventory in two columns on wide windows and one on narrow windows. Its toolbar keeps the last update time visible and offers Refresh, Sync peak hours, and Add account. Controls stack in narrow windows. The toolbar’s options menu contains **Show in sidebar**, **Quota in chat**, **Auto-refresh**, and **Account rotation**. In Account rotation, choose a strategy per provider and hover its picker for an explanation. **Show in sidebar**, **Show quota beside the composer**, and **Quota drop banner** are on by default and can be toggled independently. The sidebar pins provider icons for reported limits and credit balances above Connection. Percentage windows have rings, and a short tick marks the daily budget when available. An accent dot marks the account Hermes is using. Hover an icon to see quota or credit details. Drag icons to reorder them and their matching Quota cards. The Add account dialog keeps provider names readable, shows readable sign-in instructions in a stable layout, and offers Done after Hermes confirms success.
+- **Quota**: remaining allowance for Codex, OpenCode Go, GLM Coding Plan, Claude, and Antigravity. In **All gateways**, compare remaining quota and reset times in aligned account rows. Wide windows show forecasts and daily budgets beside the meters. In narrow windows, readings move below the account name. Choose **Manage** to open the account’s gateway. Its toolbar keeps the last update time visible and offers Refresh, Sync peak hours, and Add account. Controls stack in narrow windows. The toolbar’s options menu contains **Show in sidebar**, **Quota in chat**, **Auto-refresh**, and **Account rotation**. In Account rotation, choose a strategy per provider and hover its picker for an explanation. **Show in sidebar**, **Show quota beside the composer**, and **Quota drop banner** are on by default and can be toggled independently. The sidebar pins provider icons for reported limits and credit balances above Connection. Percentage windows have rings, and a short tick marks the daily budget when available. An accent dot marks the account Hermes is using. Hover an icon to see quota or credit details. Drag icons to reorder them and their matching Quota cards. The Add account dialog keeps provider names readable, shows readable sign-in instructions in a stable layout, and offers Done after Hermes confirms success.
   When enabled, the composer’s quota control opens the provider list in regular and group chats. A regular chat shows its provider icon inside a compact quota ring. The arc turns amber at 20% remaining and red at 10% remaining. The tooltip and VoiceOver label include the exact percentage.
   The Quota page and sidebar hover popover show an orange warning with the amount over today's estimated budget when usage passes the daily marker.
 - To disconnect a local provider, select its Hermes profile and open **Settings → Providers**. Remote Quota cards also offer **Disconnect** when the reading belongs to the selected profile, including over SSH. If you change the gateway or profile after opening Disconnect, reopen it to confirm. Herm clears the affected readings after Hermes confirms the disconnect. Use **Remove Saved Quota Key** to remove a separate key saved in Herm on this Mac.

@@ -451,7 +451,7 @@ controls do not compress. Existing skin-specific feedback curves remain in use.
   or task change may pop once.
 - Live loops are the status pulse and the shimmer sweep (1.6s). GitHub loading skeletons use one slow opacity breath (1.2s) instead of a sweep. The running
   chat indicator draws a borderless 40pt Bot in a fixed 56pt slot. Real activity starts
-  and completions trigger alternating reaches, tilts, double nods, and hops, with a short
+  and completions trigger reaches, tilts, double nods, sideways peeks and skips, with a short
   crouch, soft landing, and an echo of the current activity glyph. Rapid updates
   blend from the current pose. New tool rows fade in within their own bounds.
   Changes in live activity do not animate the transcript's height.
@@ -604,6 +604,13 @@ monochrome skins. Expanded details lead with the project name and secondary path
 followed by labelled Branch and Latest commit rows with their existing Git icons.
 These are disclosures with the same bounded inline scroll area as Changes and PRs.
 Rail sections expand and collapse immediately so the scroll areas and neighboring headers settle together.
+Keep Needs attention first, including while editing the order. Automatic order moves active
+Tasks and running Subagents ahead of the remaining sections, in that order. The header menu
+offers Collapse all and Reorder sections. Collapse all closes every disclosure in this session.
+The inline editor lists all movable sections with labelled up and down actions. Done saves
+a changed order across chats on this Mac. Restore automatic order clears the preference.
+Section identity preserves expansion across moves. Workspace uses DockCopyButton beside
+the path and branch. Copy the full path even when its display uses a tilde.
 Rail disclosures align their caret and 14pt icon to the first title row, keeping
 wrapped titles, task summaries, and secondary metadata below that shared line.
 Pull requests uses the same section disclosure, icon, count, and 280pt list cap;
@@ -655,6 +662,10 @@ opens its session preview tab. PR rows show branch, author, readiness, and line 
 inline and open closable session-scoped tabs. Expanded Changes and PR details use the
 same 280pt maximum scroll height, shrinking to fit shorter content.
 Keep View all changes below the bounded file list so it stays available during scrolling.
+At eight change rows, show a DockSearchField above the list. Match current and previous
+paths and count unique matching files. Keep an active filter visible if the list shrinks.
+Label staged rows in metadata ink. Keep the warning for unavailable plans, outputs,
+pins and PR details visible in the disclosure label even when collapsed.
 View all changes selects Source Control; activating a PR opens its own full detail tab
 without changing the fixed GitHub selection. These actions never change the center's Chat mode. Inspector requests
 are scoped to session identity and consumed after tab restoration. Clean repositories
@@ -852,6 +863,13 @@ checkmark, and a stronger focus ring on text actions and the composer. These are
 exception to the default flat chrome rules: patterns stay faint and static,
 surface shadows stay local, and semantic status hues retain their meaning.
 
+Retro reverses navigation labels on navy, Pixel on pink, and Phosphor on green.
+Rows with independent status colors use the same ink as a contour instead.
+Capiz places its teal rule inside the facets on a pearl-green wash. Swiss keeps
+the rule alone. Notebook marks the full row with a darker lower stroke.
+Storm insets its rounded bar. HUD and Origami keep bars clear of cut corners.
+Active cards retain a visible edge even on outline-free skins.
+
 Navigation and tabs honor the skin's selection treatment (inverted ink,
 underline, marker, bar, or tonal fill). Composers use the skin's panel radius,
 outline and material details without changing their footprint. Patterned skins
@@ -1039,7 +1057,9 @@ New Git revisions and terminal verification events recheck test evidence without
   in the background and combine with the newest peer counts as they arrive.
   Needs attention has a dedicated preview of approvals, questions, blocked cards, failures, and
   failing checks on the user's pull requests. The Activity snapshot uses the same attention inventory.
-  Queued Bot work does not count as running.
+  Queued Bot work does not count as running. Each Activity preview uses its task’s
+  gateway, bot artwork and reported status. Missing peer identities keep the task glyph.
+  A Kanban card opens the board on its own gateway, including the main gateway.
 - Gateway resources is on by default with the bar and has its own switch. One pill shows the
   highest current CPU, RAM, or storage usage across the connected gateways. Its hover or pinned
   preview names the peak resource and percentage in the header badge. List the active
@@ -1173,7 +1193,7 @@ and provider revalidation. All segments share primary-button ink across skins.
 
 ### Desktop session controls
 
-Keep screen viewing, interactive control, and local command approval separate. Open local sandbox and remote screens in view-only mode and ask for each local command individually. Show the gateway’s setup command only for missing desktop packages. Copying it never runs it. Keep learning history read-only. Pass theme changes and turn events to installed plugins rather than duplicating their Memory and Git Review interfaces.
+Keep the gateway name and compact Screen and Mac actions in one composer row. Collapse action labels before hiding the gateway. Open Agent screen in a single session panel tab; expand the same viewer to full screen and return with Escape. Keep screen viewing, interactive control, and local command approval separate. Open local sandbox and remote screens in view-only mode and ask for each local command individually. Show the gateway’s setup command only for missing desktop packages. Copying it never runs it. Keep learning history read-only. Pass theme changes and turn events to installed plugins rather than duplicating their Memory and Git Review interfaces.
 
 ### Layout and information hierarchy
 
@@ -1627,8 +1647,9 @@ and resyncs at most once per main-actor turn. Each face plays the shared
 `BotStatusMotion` and keeps moving while Herm is in
 the background because the notch carries status. Working blinks, scans and
 loops the reach, tilt and hop with its tool ring turning. In animated skins,
-working Herm faces take the shared upright turn on beats two, four and six by slot
-on the side rail and top island. Badges stay anchored and uploaded portraits
+working faces using the Herm preset take the shared upright turn on beats two, four and six by slot
+on the side rail and top island. Between turns they peek, nod and skip.
+Badges stay anchored and uploaded portraits
 skip the turn. Blocked shakes every
 2s and carries the compact activity mark. Finished hops once per new result
 and shows a success count badge of live finished tasks (9+ caps it), which pops
@@ -2237,7 +2258,14 @@ two-finger trackpad scrolling pans like a map, pinch zooms, a two-finger twist o
 and Command- or Option-scroll zooms on any device. Reduce Motion snaps bots to their destination pose and
 disables leisure and chats.
 
-Workstations are real cubicles. Floor-standing panels with trim caps, end
+Bots look toward the next path segment and slow at tight bends. The mail station
+has parcels and cubbies, and the snack area has a vending machine and water cooler.
+Bots reach for mail and snacks, carry coffee and hold an open book when reading.
+Paired chat locations include facing café seats and the shared project table.
+
+Lower cubicle panels and shorter displays keep heads visible. A light above each
+monitor switches on when its worker reaches the desk and switches off on departure.
+Floor-standing panels with trim caps, end
 panels that stay clear of seat approaches, and a cork tackboard frame each desk.
 Six desk personas rotate so neighbouring cubicles never match: plant lover,
 gamer, organizer, traveler, maker and reader. Their static props include
@@ -2311,7 +2339,7 @@ in both appearances. The Glass skin follows the system appearance. Changing the 
 rebuilds the room materials, lights and background in place. Rooms are
 identified by numbered hanging signs with a title and a short subtitle that
 names the room's work (for example, QA Lab: Tests & verification). Every bot is the same
-white robot with a dark visor (with a soft glint), glowing eyes, accent-colored headphones, a
+robot with a luminous white shell, dark visor, glowing eyes, broad colored headphones, a
 back battery pack and an antenna whose bulb shows the status color; the face
 silhouette is never extruded into a body. Bots with a Herm Face (including missing
 avatars) use their skin-aware face color as the accent, custom artwork uses a seeded
@@ -2319,7 +2347,8 @@ accent, and a main-session robot wears gold with a compass badge. Main sessions 
 skin changes replace the visual in place, preserving travel, placement, and selection.
 A single status vocabulary (`OfficeAgentStatus`, mapped onto `DockStatusTone`: Blocked,
 Working, Review, Queued, Idle, Not current) drives robot eye color, bubble tint, HUD
-dots and roster order. Selecting a bot shows a floor selection ring, and the
+dots and roster order. A matching floor ring marks current work and clears when
+the bot is idle or its data goes stale. Selecting a bot shows a floor selection ring, and the
 selected bot turns its head toward the camera (within ±0.9 rad) unless it is chatting.
 Between blinks the visor eyes open to the status (`OfficeAgentStatus.eyeOpenness`):
 wide and pulsing when blocked, relaxed when idle or queued, dim when not current.
@@ -2330,19 +2359,27 @@ by line with a head sweep, scroll, chin rub and nod; planning points, ponders an
 off; resting bots look around and sometimes stretch and yawn. Seated idle bots nod off
 about once a minute (eyes closed, head drooping, rising sleep bubbles) and jolt awake;
 charging bots sleep the same way. Strolling bots check a phone and look around the room.
+While walking, the profile seed varies arm swing, torso sway and bounce.
+Distance sets footfalls. Acceleration tips the torso forward on push-off and
+brings the hands forward when braking. On bends the outside arm opens and the
+visor counter-tilts. The support foot stays grounded while the torso rises.
+The desk and inspector use each agent’s own status, including queued and stale work.
 A status change Hermes reports plays one short reaction (`OfficeBotReaction`) layered
 over the routine and faded out: entering Blocked raises a hand, finishing work
 (Working to Idle or Review, Review to Idle) raises both arms with a hop (a chair
 bounce when seated) and a squint, and starting work nods. The first sighting and any
 change into or out of Not current never react. A bot that stops walking within 3 m of
-a colleague waves hello unless a scripted chat already does. Reactions never play
+a free colleague with a clear path can wave and receive a delayed nod. Both
+participants must be free, with a twelve-second cooldown between greetings. Reactions never play
 while walking. Head motion, blinking and reactions stop under Reduce Motion.
 
 Each bot carries an AppKit task bubble instead of an icon. The full tier shows
 a status dot, bot name, reported status with time elapsed since the task
 started, task title, and the latest reported step. Running work shows an
-indeterminate shimmer, never a percentage. Wide views and selected idle bots
-show name pills. Other idle and not-current bots have no floating labels, and
+indeterminate shimmer, never a percentage. At room scale the two-line sign pairs the bot name and
+status with the reported title or step. Signs slide horizontally with the pointer
+anchored to the bot before collapsing to name pills. Selected idle bots use a name pill. At close range, idle bots with an activity can show a compact name and action
+in remaining space. Other unselected idle and stale bots have no labels, and
 crowded bubbles step down to a dot instead of overlapping. Bubbles rise in when
 they appear and pop when status or task changes. Those animations stop under
 Reduce Motion.
@@ -2354,13 +2391,21 @@ selection, or camera state. The page header's leading sidebar toggle, beside the
 back and forward buttons, collapses the desk with a slide so the scene takes the full width; selecting
 a bot or the board reopens it. When Hermes can create tasks, a `.dockSecondary`
 **New task** button follows the gateway picker and opens the shared task composer sheet.
-Only show/hide bots and camera reset float over the scene.
+The floating toolbar groups bot visibility and follow, map and heat,
+then snapshot and reset. The minimap uses small neutral marks for idle or stale
+bots, larger circles for active work and squares for blockers.
 
-Desk content uses `.dockCard` sections with sentence-case 12pt semibold titles and an
-optional metadata count, never uppercase tracking labels. Work rows are hover cards
-(`.dockCard(isActive:)`) with a status dot on the avatar; the status label stays
-neutral except Blocked. Every bot row has a chat icon button when the host can open
-bot chats.
+Work uses status-tinted signage cards with a named status, task and latest step.
+Concurrent sessions share one avatar and show individual states when mixed.
+Crew and Kanban use divider-led rows. The crosshair on a row or an attributed
+Activity entry centers the bot without opening details.
+
+**All gateways** shows one scene and a searchable desk grouped by gateway.
+The desk switches between All bots and Active work without changing the scene.
+Each gateway owns its session, task and profile identities. The scene qualifies
+bot names with the gateway and keeps handoffs and task interactions within that
+gateway. Unavailable sources identify their state and suppress live activity.
+The combined desk is read-only. Each group links to its own Office for actions.
 
 Office work goes through the same paths as Kanban and Tasks (`OfficeWorkActions`); a
 command the connected Hermes cannot run is hidden, never shown disabled without reason:
@@ -2448,6 +2493,11 @@ changes. The narrow divider has a wider grab area and can be adjusted with Voice
 While dragging, the Chats list follows the divider as layout time allows and keeps
 its scroll position. Open chat columns reflow during the drag on separate ticks.
 Feature-local AppKit splits keep their own frame-sized pane hosts and transitions.
+
+Keep preview text at body size. A timestamp or selection change must not shift
+the row’s title. Use the same hover region for row actions and the full preview.
+Collapsible section labels accept Space and Return when focused. Keep trailing
+actions separate so a refresh never collapses its section.
 
 The connection popover shows the main gateway and a compact list of enabled
 additional gateways. Each row pairs the gateway name with a status pill and
@@ -2757,6 +2807,34 @@ Older Hermes runtimes must show support as unavailable, never local-only pins.
 
 ### Settings workspace
 
+**Bot appearance** follows Density in the rail’s gear menu and in
+Settings → Appearance. Both show three labeled previews in one row.
+Herm comes first and is the default. A checkmark marks the saved choice. Hovering previews another preset without
+changing the selection. A click selects the artwork and motion together.
+Grok style draws paired white eyes directly on a solid seeded silhouette.
+The pair tilts together and follows the head around the contour. Narrow crowns
+keep the eyes lower and closer to center. Eyes lead each turn and occasionally shift
+while the head holds still. This preset hides accessories and their picker
+without changing the saved profile accessory.
+Muse style uses a fleecy cloud with slower glances and a gentle nod. Herm
+keeps the original seeded shape, eyes and hover spin. Both new presets
+follow the pointer over the face and glance around while idle. Reduce Motion,
+hidden hosts and live resizing pause motion. Saved PNGs and uploads stay intact.
+The quick menu and Appearance share two independent, initially enabled switches.
+The Activity gestures switch controls whole-avatar movement and stride tiles.
+The Hover gestures switch controls greetings, pointer tracking and acknowledgments. These preferences apply
+across gateways on this Mac and preserve per-profile appearance choices. Status
+expressions and indicators remain available with either switch off.
+
+Shared configuration reads and saves use the selected gateway and profile.
+Show the gateway’s supported choices, including plugin terminal backends.
+Only show confirmed values after a successful save. Skills and MCP shortcuts
+carry the selected profile to Integrations and respect unsaved edits there.
+Gateway status and API setup use the connection being edited, even when Settings
+opened on another gateway. Live voice fields follow the selected engine and
+transcription provider. Identify Hermes Desktop voice and project discovery
+preferences separately from Herm’s own voice pipeline and project list.
+
 The macOS Settings command opens the existing Settings workspace in the active Herm surface.
 General offers Quit Herm with a confirmation. Command-W closes the focused
 workspace or hides the floating workspace. The menu bar, notch, and
@@ -2797,14 +2875,13 @@ Updates uses a leading-aligned column up to 920pt wide. A Software updates card 
 Settings groups destinations by purpose:
 
 - **App:** General, Gateway, Appearance, Status bar, Notifications.
-- **Agent:** Models & tools, Providers, Chat, Memory & Context, Voice, Advanced.
-- **Tools & access:** Files & terminal, Browser, Privacy & safety, Integrations.
+- **Agent:** Models & tools, Subagents, Providers, Chat, Memory & Context, Voice, Advanced.
+- **Tools & access:** Files & terminal, Browser, Passwords & Logins, Privacy & safety, Integrations.
 - **Activity & maintenance:** Active session, Diagnostics, Updates.
 
-General is selected when the surface is mounted; selection is local presentation
-state and is not persisted. Skin changes preserve the mounted surface and its
+Settings remembers the last category locally. A missing or unknown choice opens General. Skin changes preserve the mounted surface and its
 selected category, including Appearance, while updating colors and native controls.
-At 760pt and wider, a 184pt rail of `DockNavRow`s
+At 760pt and wider, a 240pt rail of `DockNavRow`s
 scrolls independently from the detail page. Group labels separate destinations;
 narrow layouts use the same groups in a category menu below the Settings header.
 The detail stays mounted across that layout change so its editing and scroll state can survive resizing.
@@ -2822,8 +2899,9 @@ opens at the top when the category changes.
   automatic session titles, quota display, personality, timezone, and attachments.
   Privacy & safety owns screen-sharing privacy, Spotlight indexing, window
   capture permissions, approval assistance and authentication, and checkpoints.
-  Providers owns credentials and account rotation; Advanced owns agent and subagent limits.
-  Appearance exposes Theme, Sidebar, Notch, and Hermes companion directly.
+  Providers owns credentials and account rotation. Advanced owns agent limits.
+  Subagents owns routing and delegation limits. Appearance exposes Theme, Density,
+  Bot appearance, Notch and Herm companion directly.
   The theme gallery uses adaptive columns with a 224pt minimum card width;
   specimen avatar spacing compresses to keep previews within their cards.
   Notifications contains completion and repository alerts. Updates contains
@@ -2921,7 +2999,9 @@ opens at the top when the category changes.
   skin name, a short material signature, and one line for
   the mode plus "Active in Hermes" when it applies. Specimens use the target
   palette and geometry independently of the active skin; they contain no
-  invented activity or metrics. Each specimen also shows four sample Herm
+  invented activity or metrics. A miniature primary action sits beside the type
+  sample. The switch sits at the foot of the rail and the number sample yields
+  first on narrow tiles. Each specimen also shows four sample Herm
   Faces (idle, tool, needs approval, done) drawn in that skin, so tone,
   outline and badge colors are previewed before switching. The selected tile gets an accent stroke and
   checkmark in a fixed slot; the description is a tooltip. Selecting a
@@ -2997,9 +3077,13 @@ windows the actions wrap below the status.
   window, else Next reset). Figures use `DockTypography.metric`. A figure with
   no reported data shows an em dash and says why. The figures sit side by side
   from 700pt of content width and stack below it.
-- **Provider cards.** All gateways uses a single list that becomes a two-column
-  grid when two cards can fit two quota windows apiece. Scoped
-  views keep the reorderable list. One signage card per connected provider: drag handle,
+- **All gateways accounts.** Use one shared card with inset dividers between
+  accounts. Align provider names and gateway pills on the left, quota windows
+  in the middle and Manage on the right. Stack multiple windows within their
+  account. At 1000pt of content width, move forecasts and budget details beside
+  the meters. Below 720pt, put readings below the account and Manage button.
+  Accounts without readings show a short explanation in place of the meter.
+- **Provider cards.** Scoped views keep the reorderable list. One signage card per connected provider: drag handle,
   provider mark, name, a metadata line (reported name when renamed, model,
   plan detail), a health pill only for Low, Critical, or Exhausted, and an
   actions menu (Rename, Restore reported name, Move up/down, website, and
@@ -3096,7 +3180,9 @@ other schedules. Creation starts with the selected owner and reveals the created
 The selected schedule header carries the owner, Active, Overdue, or Paused, cadence and
 the name, and one compact action row for Edit, Run now, and More. View workflow opens a zoomable plan with selectable nodes and a right-hand step inspector.
 Apple Intelligence may extract ordered phrases and one explicit branch from the request on device.
-Label suggestions and show the original; fall back to configuration when unavailable. Last run uses
+Label suggestions and show the original. When suggestions are unavailable or fail validation,
+show ordered instructions locally with the caption “From schedule instructions”. Keep unclear
+branches together and reserve configuration alone for schedules without an agent request. Last run uses
 recorded data only, never inferred execution. Run output replaces history until closed. Operation
 feedback occupies a fixed single-line slot with the full error in its tooltip.
 A shared inset summary groups Next run, Last run, and success among confirmed
@@ -3144,6 +3230,15 @@ targets and retains the gateway and profile of its sidebar row. Split columns ke
 instead of replacing a tool tab. The focused chat determines which gateway
 and session the inspector uses. A gateway that cannot be resolved does not
 borrow the host workspace's data or tools.
+
+In Timeline, use the shared search field with inline clearing, match count and
+keyboard focus. Keep the search and view controls available as the pane narrows.
+Reserve one aligned slot per step in the waterfall. Missing timing and offscreen
+controls belong to their own rows even when adjacent bars are visible.
+File previews put plan progress below the filename. At compact widths shorten
+Open in to its icon and keep Remove from rail in the file menu when space is tight.
+Keep the same file and plan selection across these layout changes.
+
 Remote Files uses the same Explorer tree with directory data from the session’s
 gateway. Files appears after the gateway confirms access to the session folder. An SSH file preview reads the session gateway even when a file exists at the same path on the Mac. Finder actions and Mac repository probes require a local workspace. Local and SSH use their native terminal. HTTPS adds Terminal only after
 the gateway issues a host-terminal ticket. The shell opens only when selected
@@ -3205,6 +3300,10 @@ at a constant screen size, hide it during direct interaction and omit it from
 exports and Reduce Motion presentations. Keep manual edits immediate. Clicking the canvas skips
 to the latest committed revision. Respect Reduce Motion. Exports and copies
 always use the complete artwork without the grid.
+Stop drawing the reveal while the canvas is hidden. On return, show the current
+point in the original animation or the finished artwork if the reveal ended.
+Direct manipulation dismisses the reveal for that revision.
+
 Fit Artboards starts on, with a visible indicator, and follows the full
 composition until the user pans or zooms. Click Fit or press ⌘0 to resume. Artwork colors and
 type sizes come from the artwork. Chrome and selection use Herm roles.
@@ -3738,6 +3837,15 @@ routes, images, and locations; the offline HTML host does not gain network or
 device privileges for them.
 
 ### Kanban
+
+A fixed search row below the board controls shows matches out of loaded tasks,
+a focus menu, reset, and a Board/List segmented track. Both layouts share
+local filters and the task inspector. Reset leaves server filters intact.
+Switching boards clears the local search and focus. No matches offers a reset
+in the content area. The list uses lazy, divider-separated rows in source
+order with a status icon and label, title, original ID, known dependency count
+when positive, priority, assignee and activity. Both layouts keep the same
+More menu, including Copy task ID. Dragging is confined to Board.
 
 Lane headers use the shared status icon vocabulary for work states.
 Task cards show the exact priority next to the same ascending bars as the Tasks
@@ -4275,6 +4383,15 @@ folders so no match hides in a collapsed one. Deleting a folder returns its
 items to the top level. In All Gateways, every gateway uses these folder
 headers, row menus, and within-gateway drag targets.
 
+On an animated avatar at least 20pt wide, a 180ms hover acknowledges the pointer
+with a gesture matched to the current status. A busy bot peeks, a thinking bot
+tilts and a bot awaiting approval nods. The response ends on its own while the
+status artwork keeps running. Uploaded portraits share the motion. Sleepy,
+offline and hidden bots skip it. Preserve the original hover target throughout.
+Static tabs and pickers keep neutral thumbnails unless given an explicit status.
+Group tabs resolve members on their owning gateway and use initials when a
+remote member’s art is unavailable. Main chat tabs resolve by session and profile.
+
 A deliberate 550ms hover on an idle, animated Herm face of at least 28pt
 can trigger one slow turn in place. A started greeting finishes even if the pointer leaves. Hover greetings and both notch layouts
 share one 2.2s vertical-axis turn. The body narrows slightly in profile,
@@ -4407,14 +4524,23 @@ palettes, four eye styles, and a resting lean. In Edit Profile, the Herm Face
 accessory picker previews None, Beret, Round glasses, Bow tie, Headphones,
 Beanie, Sunglasses, or Scarf. All accessories use black with neutral shading
 across skins. Adding choices does not change seeded defaults.
-Save Changes stores the choice in the profile’s roster metadata. The Name field
+Save Changes stores the choice in the profile’s roster metadata.
+Custom appearance on this Mac starts from the shared settings and saves an
+independent copy by profile ID after a successful edit. Turning it off and
+saving restores the shared appearance. An explicit profile accessory applies to all three presets. The Name field
 sets the display name in Herm without changing the Hermes profile ID or existing
 chats. The centered avatar and accessory preview is the first control in Identity.
 Typing a name reshapes the live Herm Face preview. Saving uses the same seed in
 the conversation list and notch. Clearing the field restores the Hermes name and
 original face seed. A custom
 image keeps its existing artwork and hides the Herm Face accessory picker.
-Live faces squash and stretch at the base. On the shared face clock, berets
+Live faces keep their silhouette. Eyes move first. The head follows after a short delay,
+turning the face and glasses around the body while headwear shifts slightly.
+Thinking looks up, tools scan sideways and listening leans in. Replying gives
+two nods with a softer second beat. Approval looks toward the badge, clarification
+tilts from side to side, handoffs follow the passing dot and compression squints
+and rebounds with the chevrons. Working gestures change each axis by at most 2% for a soft
+landing. On the shared face clock, berets
 rock, beanie poms rebound, round glasses nudge up, shades dip and catch light,
 bow ties flutter, headphone pads pulse, and scarf tails swing. The preview
 crossfades and scales when its choice changes. Reduce Motion suppresses these
@@ -4674,6 +4800,11 @@ while subsequent tool activity and new reply text continue below the answer.
 When a chat reopens, the saved clarification result supplies its question and
 answer rows in order. A question already present in the transcript keeps its row.
 
+Desktop controls share the composer tray background. Keep the gateway name on
+one line with middle truncation and the full name in its tooltip. The monitor
+button opens Agent screen. Keep Use this Mac… and Stop Mac access labeled
+in remote chats, with command details and approval actions below.
+
 The composer background-process tray uses a shared disclosure with a terminal icon,
 separate running count or neutral Finished label, and the last running process's
 output as a collapsed preview when available. Expanded rows keep state, command,
@@ -4756,6 +4887,8 @@ row with Cancel, a live microphone-level waveform, Stop, and Send. Cancel discar
 only the current dictation and preserves the prior draft; Stop keeps the transcript
 for editing; Send submits through the normal composer. The waveform reflects actual
 input levels and the controls retain accessible labels and the active skin.
+Sample the visible waveform ten times per second. Hiding the pane suspends
+waveform drawing and leaves the microphone and transcription under user control.
 
 On a return to a recently viewed conversation, select it with its cached transcript
 in the same update, including across bots, split tabs, and detached windows. These
@@ -4904,7 +5037,9 @@ ready prefix can mount while the rest prepare. The initial window stays at 12 me
 and the mounting backstop stays at 36. A larger visible span is protected from eviction.
 There are no show-more buttons, and the reader's position is held while a page
 mounts. The reading anchor also holds through later Markdown measurements until the reader
-moves again. Page anchors track reader movement during layout and repair native origin clamps;
+moves again. Mounting a tall code block must keep the viewport still. Focused text,
+selections and accessibility navigation can reveal text in the native scroller.
+Page anchors track reader movement during layout and repair native origin clamps;
 programmatic corrections and resize events do not trigger edge paging. One session-scoped
 coordinator owns mounting, anchors, navigation, and deferred scroll work. A page remains
 pending until its session, generation, range, and anchor match the measured row batch;
@@ -5294,7 +5429,16 @@ The running indicator uses the responding Bot's stored avatar or generated
 face, falling back to the session profile and selected Bot for ordinary chats.
 The work ring around a Herm face spins independently of the avatar's pose.
 Reduce Motion keeps the ring visible but still in every skin.
-Between activity changes the avatar leans into a short hop as three diamond tiles light from left to right beneath it. Core Animation drives the transform and tiles inside the indicator's fixed footprint. An activity change shows the corresponding glyph while the avatar reacts. Reduce Motion keeps the avatar still and hides the tiles.
+The lead’s live face follows the latest unfinished call and response phase.
+A question, approval or compaction takes precedence. Mentioned bots follow their
+own reported activity. Search and read steps scan, command and edit steps tap,
+and completion can nod or skip. Concurrent steps echo the glyph of the changed
+call. Partial output never restarts a gesture. Each waiting stride alternates
+with a status gesture. Core Animation keeps movement and the three diamond tiles
+within the existing footprint. A new event blends out the visible pose during
+the crouch. Reduce Motion keeps the avatar still and hides the tiles.
+Welcome faces use the same roster check in split panes, floating chats and
+Office. Only the visible orb accepts pointer input.
 Activity rows appear immediately; their insertion and the Bot's movement share
 one short spring transition. Disclosure and completion transitions use the same
 motion preference, with no delayed or queued row reveals.
@@ -5587,6 +5731,12 @@ events, and main-agent tool activity.
   Interrupt discards a blocked paste and signals the foreground job. Verification
   waits for a complete exit receipt before reporting a result.
   User-entered commands never create verification evidence.
+- **Attach to chat** adds only the selected terminal output to the owning chat’s
+  draft. Local, SSH and gateway terminals share a 32 KiB excerpt limit and mark
+  truncated output. In local terminals, **Open in Herm** sends an HTTP(S) link
+  to that chat’s Browser only on request. **Copy saved command** appears in
+  terminal options when the workspace has eligible terminal actions. It copies
+  the command without writing to the shell or changing the run confirmation.
 - Verification recipes are presented only when repository facts produce an
   allow-listed command. A missing project root or unsupported command is shown
   as unavailable and cannot be executed.
@@ -6014,10 +6164,10 @@ Capture failures retain the draft. Saved prompts restore for editing without sen
 PR watching stores stable references, respects notification preferences and quiet
 mode, and performs provider reads only.
 
-New preference switches use `SettingsPreferenceRow` with the same small, accent-tinted
-native switch as adjacent settings, aligned to the trailing edge. The label and
-explanation occupy the leading column. Appearance → Replies contains Generative UI;
-optional capture text belongs to General → Window capture. Do not place capture
+Preference rows put the title and explanation in the leading column. A trailing
+`SettingsPreferenceSwitch` uses the row title for VoiceOver and shows it only once.
+Chat → Replies contains Generative UI. Optional capture text belongs to
+Privacy & safety → Window capture. Do not place capture
 permissions in the reply-presentation group. Compact diff controls wrap using the
 shared flow layout, and long revision notes put editing actions below their text.
 Terminal panes retain their preferred split axis but stack vertically when a horizontal
@@ -6058,8 +6208,13 @@ The Browser toolbar uses 28pt controls and a compact themed address field. It
 first collapses viewport labels; phone-width
 panels give the address a full-width row above navigation and viewport actions.
 Browser has no Local Previews control or discovery polling. Auto follows native
-page bounds on every resize without reloading; device presets retain their CSS
-width and scale to fit. WebKit sizing belongs to its native page container;
+page bounds on every resize without reloading. Phone (390 × 844) and Tablet
+(768 × 1024) offer portrait and landscape CSS dimensions scaled to fit both axes.
+Desktop keeps a 1280 or 1440 CSS pixel width and follows available height.
+The wide toolbar offers a full-screen toggle, also available in More at every
+width. A native full-screen window hosts the same page until exit or close.
+Panel changes that leave CSS and capture geometry unchanged skip Chromium
+metrics updates. WebKit sizing belongs to its native page container;
 Chromium’s canvas reports frame changes directly rather than waiting for a
 subview layout pass. Chromium keeps the emulated viewport and device scale while
 streaming high-quality JPEG frames sized for the visible page. Large previews
@@ -6183,6 +6338,9 @@ Tokens, Cost, and API calls select the measured intensity; hovering a day shows
 its reported usage. The year loads independently of the spend report
 and reloads with Refresh. No date-range picker is shown. Missing reports show an unavailable state; failed
 refreshes retain the last successful heatmap with a stale diagnostic.
+Space month labels according to the available width and text scale. Skip
+crowded labels while retaining all daily cells. Draw hover feedback over the
+grid so the calendar and its labels stay in place as the pointer moves.
 
 Issues follows the PR overview hierarchy: repository/number and a labeled state,
 16pt page title, author, then assignment/freshness separated by a hairline. Open
@@ -6214,14 +6372,24 @@ Opening an Activity tab refreshes the data the tab uses. Recent activity history
 refreshes while Office or the Chats dashboard is visible.
 Activity Work retains source data for the three most recently visited months.
 
-Activity Work uses full-width count bars with aligned totals and wrapping day metadata.
+In Activity → Work, switch between Daily and Hourly charts for a week or month.
+Select a daily bar to open that date. Select a count under Recorded work to filter
+by category, or select failed runs to see only failures. Search across titles,
+repositories, PR numbers, commit hashes, task assignees, and automation names.
+Select the category again to clear it. Charts and usage retain the full period.
+
+In Spend, the 30-day report has Cost & tokens, Models, and Tools & skills tabs.
+Search Models by model or provider name and rank matches by tokens, estimated cost,
+API calls, or sessions. Bars compare the selected measure against the largest match.
+
+Work shows wrapping day metadata.
 Its adaptive Usage grid shows reported input, output, cache-read and reasoning tokens,
 API calls, usage sessions, estimated cost, and the number of days with usage reports.
 Missing usage is explicit; reasoning tokens are not added to output totals.
 
-Work's Recorded work comparison uses labelled count bars for PRs, tasks, commits,
+Work's Recorded work comparison uses labelled buttons with count bars for PRs, tasks, commits,
 sessions, and automation runs. Do not sum overlapping categories or describe event-hour
-buckets as focus time. Failure counts include only reported failures. Titles and metadata
+buckets as focus time. A checkmark and a labelled Clear action identify the active category across themes. Failure counts include only reported failures. Titles and metadata
 use separate wrapping lines in record rows. Empty hourly charts announce no events.
 A failed month switch settles in the existing detail container rather than leaving a spinner.
 
@@ -6253,7 +6421,10 @@ Work's scrolling content reserves 16pt of trailing space; Spend is opened from
 the top Activity tab rather than a duplicate link inside Work.
 
 A summary card sits below the Activity calendar in the left scrolling column on
-wide windows, and before the detail sections in the narrow scrolling pane.
+wide windows, and after the detail sections in the narrow scrolling pane.
+On narrow windows Day and Week pin a single week. Month scrolls the full calendar
+with the report so the details remain accessible in short windows. Selecting any
+calendar date opens Day.
 The wide calendar column scrolls within its viewport below the Activity header.
 The wide calendar column retains 16pt of bottom content padding so the summary
 card clears the viewport edge when scrolled to the end. It
@@ -6386,6 +6557,10 @@ Plugin cards with a Hermes Desktop half carry a plain tag: **Page in Herm**,
 **Not checked** or, in a build without the plugin host, **Desktop UI unavailable**
 (no plugin surfaces are offered). The pane detail points to the local chat inspector’s + menu. The inspector lists any Desktop
 SDK names that Herm lacks. Desktop plugins without an agent plugin still get a card.
+Recognize literal routes and panes alongside SDK area constants. Use the plugin’s
+exported name and sidebar icon for bundled plugins when available. Multiple pages
+share one destination and navigate inside the plugin. A user-initiated new chat
+can accept one draft for review through either Desktop composer verb.
 Installed and Discover plugins share one card: a one-line name, a two-line description, then
 a footer with status, a neutral category pill, source marks (Official, Built-in), the Desktop
 tag and the update label, with GitHub stars at the trailing edge. Installed cards take their
@@ -6459,7 +6634,14 @@ restores the default. One Chats rail destination is selected for either layout.
 Explicit session links and sidebar New chat open the conversation workspace
 without overwriting the preferred layout. The grid's page title is Chats, with New chat
 control and no modal Close action. There is no bot picker: tiles show every bot's chats at once. Use `DockExpandedPage`
-for the title row and a full-width adaptive grid (320pt minimum card width, no maximum so
+for the title row. When multiple gateways are available, the title accessory
+selects one gateway and follows the Chats sidebar scope, defaulting to the primary
+gateway when the sidebar shows all. Switching gateways resets the grid identity.
+Secondary gateways use their existing session index, live events, projects, bots,
+unread store and conversation workspace. Opening a remote tile or starting a
+remote chat enters that gateway’s workspace directly. Preview reads are cached
+per runtime, profile, session, update time and message count.
+Use a full-width adaptive grid (320pt minimum card width, no maximum so
 columns always fill the row; 16pt gaps) under collapsible `DockSectionHeader` groups with counts.
 The toolbar aligns search and project selection on the left and status filters on the right.
 At narrower widths, the status filters move below search. Status filters scroll horizontally when the full set cannot fit.
@@ -6475,9 +6657,11 @@ During a scroll gesture, tiles pause pointer hit testing so hover effects do not
 replay on every card that passes under the pointer. Section headers and keyboard
 navigation remain available. Other windows retain their own pointer feedback.
 
-Cards lead with a two-line semibold conversation title and a trailing relative age.
-A compact metadata row groups the unread badge or activity indicator, actionable status,
-current tool, bot and project. Project folder icons use the same name-based identity color as the session list.
+Cards lead with a compact metadata row for bot, project, unread badge or
+activity indicator, actionable status, current tool and relative age. A single
+check marks one review tile as read and is unavailable while it holds a draft.
+The two-line semibold title gets the full width below this row. All counts only
+displayed groups. Clear filters resets search, project and status after an empty result. Project folder icons use the same name-based identity color as the session list.
 Recent sessions omit passive idle labels. A fixed 64pt update slot shows up to four lines of the latest
 reply as inline Markdown (links kept), with full text on hover and no nested scroll.
 A pending `DockModel.sessionAttention` request grows this area so answer buttons
@@ -6498,7 +6682,7 @@ keeping the tiles visible behind it. The focused sheet uses a single expanded-pa
 with Open workspace and Close actions, and renders the regular composer and transcript;
 Open workspace switches to the full conversation workspace. Closing the sheet does
 not send a message or discard its unsent draft. Profile changes dismiss the sheet.
-Cards use shared surface and border tokens, skin-owned pane geometry, and 16pt insets. Hover
+Cards use shared surface and border tokens, skin-owned pane geometry, 16pt horizontal and 12pt vertical insets. Hover
 gently changes the surface and border over 160ms; cards do not lift. Status
 changes appear immediately without a fade. Card positions use stable profile/session
 identities and update immediately when refreshes reorder them. Running
@@ -6762,6 +6946,8 @@ navigation keys. A delivered action never becomes an invented success indicator.
 The connected tab shows the device's real pixels; no external desktop window or
 extra placeholder controls are added. Browser navigation and tab destruction
 clear the previous page's agent cursor, while subframe navigation preserves it.
+Keep the pointer position current while hidden or under Reduce Motion. Apply
+takeover immediately in these cases and skip glides, fades and click ripples.
 
 Generated HTML defaults inherit the selected skin's font family, light/dark control
 appearance, and motion preference, with font and corner-radius CSS variables for
@@ -6953,6 +7139,10 @@ Removal and manager enable/disable require confirmation naming the selected prof
 impact. Status stays below the existing page header. Loading, empty, unavailable, and loaded states retain
 the same section containers. Failed reads disable mutations; errors use fixed safe recovery copy. External
 password-manager entries remain managed by their source application.
+
+Passwords & Logins and Subagents share a notice area and refresh target.
+Show progress in that target while an initial read is pending. Reserve
+unavailable and recovery messages for a completed read or a known failure.
 
 Settings → Subagents lives alongside Models & tools in the Agent group. Its profile selector uses the same
 native preference-row layout as Passwords & Logins. Routing is a single group of descriptive rows with a

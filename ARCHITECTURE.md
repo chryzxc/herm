@@ -328,6 +328,11 @@ terminal receipt for that chat reveals the inspector and refreshes its document.
 Manual changes and agent updates never require a plugin. The legacy importer
 only reads the prior database when the native artwork is missing.
 
+`DesignScene` indexes layer positions, ordered boards, board contents and bounds
+once per document snapshot. Only the original document fields are serialized.
+The canvas owns its draft snapshot and measured text, including the previous
+label during a reveal. Export and hit testing use the committed scene.
+
 The optional `herm` integration still handles rules, guards and MCP Apps.
 On local connections Herm compares the shipped files with the installed Git
 checkout, including when the manifest version is unchanged. Both the native
