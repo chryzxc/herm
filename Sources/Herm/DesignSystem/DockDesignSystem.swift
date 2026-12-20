@@ -634,6 +634,8 @@ struct DockSectionHeader<Actions: View>: View {
     var count: Int?
     var isExpanded: Binding<Bool>?
     let style: DockThemePalette
+    var isSidebarHeader = false
+    @FocusState private var labelFocused: Bool
     var isContentHeader = false
     var titleRole: DockTypography.Role = .body
     /// A tinted lead icon marks a prominent, scannable group title.
@@ -660,6 +662,8 @@ struct DockSectionHeader<Actions: View>: View {
                     .contentShape(Rectangle())
                     .onTapGesture(perform: toggle)
                     .focusable(isEnabled)
+                    .focusEffectDisabled(isSidebarHeader)
+                    .focused($labelFocused)
                     .onKeyPress(keys: [.space, .return]) { _ in
                         toggle()
                         return .handled
@@ -690,6 +694,7 @@ struct DockSectionHeader<Actions: View>: View {
             // Sentence case, quiet weight: a label, not a banner.
             Text(title)
                 .dockFont(titleRole, weight: isContentHeader || icon != nil ? .semibold : .medium)
+                .underline(isSidebarHeader && labelFocused && !isHovering)
                 .textCase(capsLabel ? .uppercase : nil)
                 .tracking(capsLabel ? 1 : 0)
                 .lineLimit(1)
@@ -721,11 +726,11 @@ struct DockSectionHeader<Actions: View>: View {
 extension DockSectionHeader where Actions == EmptyView {
     init(
         title: String, count: Int? = nil, isExpanded: Binding<Bool>? = nil, style: DockThemePalette,
-        isContentHeader: Bool = false, icon: Ph? = nil, tint: Color = .dockAccent
+        isSidebarHeader: Bool = false, isContentHeader: Bool = false, icon: Ph? = nil, tint: Color = .dockAccent
     ) {
         self.init(
-            title: title, count: count, isExpanded: isExpanded, style: style, isContentHeader: isContentHeader,
-            icon: icon, tint: tint
+            title: title, count: count, isExpanded: isExpanded, style: style, isSidebarHeader: isSidebarHeader,
+            isContentHeader: isContentHeader, icon: icon, tint: tint
         ) { EmptyView() }
     }
 }

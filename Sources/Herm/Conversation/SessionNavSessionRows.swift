@@ -210,7 +210,7 @@ struct SessionNavProjectList: View {
         } header: {
             DockSectionHeader(
                 title: "Projects", count: additionalProjects == nil ? groups.count : nil,
-                isExpanded: $isExpanded, style: style
+                isExpanded: $isExpanded, style: style, isSidebarHeader: true
             ) {
                 HStack(spacing: DockSpacing.tight) {
                     if allowsAddingProject {

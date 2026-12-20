@@ -1778,7 +1778,7 @@ struct SessionNavQueue: View, Equatable {
                     && (count > 0
                         || (message == nil && unavailablePeers.isEmpty && !archiveLoading && !attentionLoading))
                     ? count : nil,
-                isExpanded: expanded, style: style
+                isExpanded: expanded, style: style, isSidebarHeader: true
             )
             .sessionRailReorder(section, state: navigationState)
             .frame(maxWidth: .infinity)
@@ -2233,7 +2233,7 @@ struct SessionNavQueue: View, Equatable {
                 title: "Pinned",
                 count: count,
                 isExpanded: expanded,
-                style: style
+                style: style, isSidebarHeader: true
             )
             .sessionRailReorder(.pinned, state: navigationState)
             .frame(maxWidth: .infinity)
@@ -2416,7 +2416,7 @@ struct SessionNavQueue: View, Equatable {
                 title: type == .automation ? "Automations" : "Recents",
                 count: count,
                 isExpanded: expanded,
-                style: style
+                style: style, isSidebarHeader: true
             ) {
                 HStack(spacing: DockSpacing.tight) {
                     if canMarkRead {
