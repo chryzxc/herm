@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// File types Herm previews in-app. Anything not mapped here opens in its
@@ -100,12 +101,134 @@ private struct FilePreviewImage: View {
     }
 }
 
+/// Reserve the same header slot while a document loads, gains a plan or changes progress.
+struct FilePreviewHeader: View {
+    typealias Progress = (done: Int, total: Int, blocked: Int, fromTaskList: Bool)
+
+    let url: URL
+    let zoom: Binding<FilePreviewZoom>?
+    let progress: Progress?
+    let isLinked: Bool
+    let trackProgress: (() -> Void)?
+    let toggleLink: (() -> Void)?
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(compact: false)
+            row(compact: true)
+            if toggleLink != nil { row(compact: true, more: true) }
+        }
+        .dockPadding(.horizontal, DockSpacing.inspectorInset)
+        .frame(minHeight: 48)
+        .dockButtonSize(.compact)
+        .dockPaneTint(Color.dockSurface2)
+        .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: DockLayout.hairline) }
+    }
+
+    private func row(compact: Bool, more: Bool = false) -> some View {
+        let name = url.scheme == "data" ? "Image" : url.lastPathComponent
+        return HStack(spacing: DockSpacing.control) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .dockFont(.body, weight: .semibold)
+                    .foregroundStyle(Color.dockPrimaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(idealWidth: 116, alignment: .leading)
+                    .help(name)
+                if let progress { progressSummary(progress) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let trackProgress {
+                Button("Track progress", action: trackProgress)
+                    .buttonStyle(.dockSecondary)
+                    .fixedSize()
+                    .help("Ask Hermes to track these steps in the task list. This adds a request to the composer.")
+            }
+            if !more, let toggleLink {
+                Button(linkLabel, action: toggleLink)
+                    .buttonStyle(.dockSecondary)
+                    .fixedSize()
+                    .help(
+                        isLinked
+                            ? "Remove this plan from the session rail. The file stays unchanged."
+                            : "Show this plan and its progress in the session rail.")
+            }
+            if let zoom {
+                DockToolGroup {
+                    DockIconButton(icon: .minus, label: "Zoom out") { zoom.wrappedValue.decrease() }
+                        .disabled(zoom.wrappedValue.scale <= FilePreviewZoom.minimum)
+                    Text("\(Int(zoom.wrappedValue.scale * 100))%").dockFont(.body).monospacedDigit()
+                        .fixedSize().accessibilityLabel("Zoom relative to fit")
+                        .accessibilityValue("\(Int(zoom.wrappedValue.scale * 100)) percent")
+                    DockIconButton(icon: .plus, label: "Zoom in") { zoom.wrappedValue.increase() }
+                        .disabled(zoom.wrappedValue.scale >= FilePreviewZoom.maximum)
+                }
+                .fixedSize()
+            }
+            if url.isFileURL {
+                openInMenu(compact: compact, more: more).fixedSize()
+            }
+        }
+    }
+
+    private var linkLabel: String { isLinked ? "Remove from rail" : "Add to rail" }
+
+    private func openInMenu(compact: Bool, more: Bool) -> some View {
+        let label = more ? "More file actions" : "Open \(url.lastPathComponent) in another app"
+        return DockMenu(outlined: !compact) {
+            if more, let toggleLink {
+                Button(linkLabel, action: toggleLink)
+                Divider()
+            }
+            FileOpenWithItems(url: url)
+        } label: {
+            if compact {
+                DockIconButtonLabel(icon: more ? .dotsThree : .arrowSquareOut)
+            } else {
+                HStack(spacing: DockSpacing.tight) {
+                    DockIcon(.arrowSquareOut, size: 13)
+                    Text("Open in")
+                    DockIcon(.caretDown, size: 10)
+                }
+            }
+        }
+        .dockFont(.body)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    /// The plan's state in both views.
+    private func progressSummary(_ progress: Progress) -> some View {
+        HStack(spacing: 6) {
+            Text("\(progress.done)/\(progress.total) done").foregroundStyle(Color.dockMetadataText)
+            if progress.blocked > 0 {
+                Text("\(progress.blocked) blocked").foregroundStyle(DockStatusTone.attention.color)
+            }
+            if progress.fromTaskList {
+                Text("from task list").foregroundStyle(Color.dockMetadataText)
+            }
+        }
+        .help(
+            progress.fromTaskList
+                ? "The plan has no checkboxes, so this counts the session’s Hermes task list where tasks name the plan’s steps."
+                : "Counted from the plan’s own checkboxes."
+        )
+        .dockFont(.metadata)
+        .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// Inline file preview for a session inspector tab: Markdown rendered, other
 /// text monospaced, images scaled. Text files carry the shared `TextAnnotator`
 /// and reload live, so sent notes show as addressed once Hermes edits the file.
 struct FilePreviewPane: View {
     let url: URL
-    @ObservedObject var model: DockModel
+    let model: DockModel
+    @State private var planRevision = 0
     @Environment(\.chatContextRouter) private var contextRouter
 
     @ObservedObject private var center = FilePreviewCenter.shared
@@ -142,13 +265,25 @@ struct FilePreviewPane: View {
     private var isShowingMap: Bool { showsMap && usefulMap != nil }
 
     var body: some View {
+        let _ = planRevision
+        let localPath = url.isFileURL ? path : nil
         VStack(spacing: 0) {
             header
             bodyContent
         }
         .background(Color.dockCanvas)
+        .onReceive(
+            Publishers.MergeMany(
+                DockModel.change(model.$todoPlan), model.latestPlanPromptChanges,
+                DockModel.changed(model.$sessionID), DockModel.changed(model.$sessionStorageID),
+                model.kanbanAttributionChanges.eraseToAnyPublisher()
+            ).debounce(for: .milliseconds(1), scheduler: DispatchQueue.main)
+        ) { planRevision &+= 1 }
         .onAppear { isAnnotating = center.hasDrafts(path) }
-        .onChange(of: path, initial: true) { _, path in isLinked = model.isPlanLinked(path) }
+        .onChange(of: [model.navigationSessionID, localPath], initial: true) { _, _ in
+            isLinked = localPath.map { model.isPlanLinked($0) } ?? false
+        }
+        .onReceive(LinkedPlans.changes(sessionID: model.navigationSessionID, path: localPath)) { isLinked = $0 }
         .onChange(of: center.planRequest, initial: true) { _, request in
             guard request == path else { return }
             center.planRequest = nil
@@ -160,90 +295,25 @@ struct FilePreviewPane: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Text(url.scheme == "data" ? "Image" : url.lastPathComponent)
-                .dockFont(.body, weight: .semibold)
-                .foregroundStyle(Color.dockPrimaryText)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            let progress = headerProgress
-            if let progress {
-                progressSummary(progress)
-            }
-            Spacer(minLength: 8)
-            if let map = usefulMap {
-                let isHermesPlan = path.contains("/.hermes/plans/")
-                if progress == nil, isHermesPlan || isLinked {
-                    Button("Track progress") {
-                        model.attachChatContext(SessionPlans.trackProgressContext(path: path, title: map.title))
-                    }
-                    .buttonStyle(.dockSecondary)
-                    .help(
-                        "Add a request to the chat composer asking Hermes to name its task list after this plan’s steps, so Herm can show progress here and in the session rail. Herm never edits the plan."
-                    )
-                }
-                if !isHermesPlan, model.navigationSessionID != nil {
-                    Button(isLinked ? "Remove from rail" : "Add to rail") {
-                        isLinked = model.setPlan(path, linked: !isLinked)
-                    }
-                    .buttonStyle(.dockSecondary)
-                    .help(
-                        isLinked
-                            ? "Stop showing this plan in this session’s rail. The file is not changed."
-                            : "Show this plan in this session’s rail with its progress, so you can follow it without keeping this tab open."
-                    )
-                }
-            }
-            if kind == .image {
-                DockToolGroup {
-                    DockIconButton(icon: .minus, label: "Zoom out") { zoom.decrease() }
-                        .disabled(zoom.scale <= FilePreviewZoom.minimum)
-                    Text("\(Int(zoom.scale * 100))%").dockFont(.body).monospacedDigit()
-                        .fixedSize().accessibilityLabel("Zoom relative to fit")
-                        .accessibilityValue("\(Int(zoom.scale * 100)) percent")
-                    DockIconButton(icon: .plus, label: "Zoom in") { zoom.increase() }
-                        .disabled(zoom.scale >= FilePreviewZoom.maximum)
-                }
-            }
-            if url.isFileURL { openInMenu }
-        }
-        .dockPadding(.horizontal, 16)
-        .frame(height: 48)
-        .dockButtonSize(.compact)
-        .dockPaneTint(Color.dockSurface2)
-        .overlay(alignment: .bottom) { Color.dockBorderLight.frame(height: 0.5) }
+        let progress = headerProgress
+        let isHermesPlan = usefulMap != nil && path.contains("/.hermes/plans/")
+        let canLink = usefulMap != nil && !isHermesPlan && model.navigationSessionID != nil
+        let trackTitle = progress == nil && (isHermesPlan || isLinked) ? usefulMap?.title : nil
+        return FilePreviewHeader(
+            url: url, zoom: kind == .image ? $zoom : nil, progress: progress, isLinked: isLinked,
+            trackProgress: trackTitle.map { title in
+                { model.attachChatContext(SessionPlans.trackProgressContext(path: path, title: title)) }
+            },
+            toggleLink: canLink ? { isLinked = model.setPlan(path, linked: !isLinked) } : nil)
     }
 
     /// The file's own checkboxes, else the session's task list where it names plan steps.
-    private var headerProgress: (done: Int, total: Int, blocked: Int, fromTaskList: Bool)? {
+    private var headerProgress: FilePreviewHeader.Progress? {
         guard let map = usefulMap else { return nil }
         if let progress = map.progress { return (progress.done, progress.total, progress.blocked, false) }
         return map.taskListProgress(model.planTasks.map { ($0.content, $0.status) }).map {
             ($0.done, $0.total, 0, true)
         }
-    }
-
-    /// The plan's state in both views.
-    private func progressSummary(_ progress: (done: Int, total: Int, blocked: Int, fromTaskList: Bool)) -> some View {
-        HStack(spacing: 6) {
-            Text("\(progress.done)/\(progress.total) done").foregroundStyle(Color.dockMetadataText)
-            if progress.blocked > 0 {
-                Text("\(progress.blocked) blocked").foregroundStyle(DockStatusTone.attention.color)
-            }
-            if progress.fromTaskList {
-                Text("from task list").foregroundStyle(Color.dockMetadataText)
-            }
-        }
-        .help(
-            progress.fromTaskList
-                ? "The plan has no checkboxes, so this counts the session’s Hermes task list where tasks name the plan’s steps."
-                : "Counted from the plan’s own checkboxes."
-        )
-        .dockFont(.metadata)
-        .monospacedDigit()
-        .lineLimit(1)
-        .fixedSize()
-        .accessibilityElement(children: .combine)
     }
 
     private var canAnnotate: Bool { kind != .image && text != nil }
@@ -312,21 +382,6 @@ struct FilePreviewPane: View {
             focus = .reveal(node.title)
         }
         withAnimation(.dockEase(duration: 0.2)) { showsMap = toMap }
-    }
-
-    private var openInMenu: some View {
-        DockMenu(outlined: true) {
-            FileOpenWithItems(url: url)
-        } label: {
-            HStack(spacing: 6) {
-                DockIcon(.arrowSquareOut, size: 13)
-                Text("Open in")
-                DockIcon(.caretDown, size: 10)
-            }
-        }
-        .dockFont(.body)
-        .dockButtonSize(.compact)
-        .accessibilityLabel("Open \(url.lastPathComponent) in another app")
     }
 
     @ViewBuilder

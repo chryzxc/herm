@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// A plan this session owns: a Hermes `/plan` file it named, or a Markdown file someone
@@ -201,18 +202,28 @@ enum SessionPlans {
 /// Markdown files linked to a session's rail as plans, a local preference keyed by session.
 enum LinkedPlans {
     private static let key = "herm.linkedPlans.v1"
+    @MainActor private static let updates = PassthroughSubject<(sessionID: String, path: String, linked: Bool), Never>()
 
-    static func paths(sessionID: String) -> [String] {
-        (UserDefaults.standard.dictionary(forKey: key) as? [String: [String]])?[sessionID] ?? []
+    /// The rail and detached previews can change the same link independently.
+    @MainActor
+    static func changes(sessionID: String?, path: String?) -> AnyPublisher<Bool, Never> {
+        updates.filter { $0.sessionID == sessionID && $0.path == path }.map(\.linked).eraseToAnyPublisher()
     }
 
-    static func set(_ path: String, linked: Bool, sessionID: String) {
-        var all = UserDefaults.standard.dictionary(forKey: key) as? [String: [String]] ?? [:]
+    static func paths(sessionID: String, defaults: UserDefaults = .standard) -> [String] {
+        (defaults.dictionary(forKey: key) as? [String: [String]])?[sessionID] ?? []
+    }
+
+    @MainActor
+    static func set(_ path: String, linked: Bool, sessionID: String, defaults: UserDefaults = .standard) {
+        var all = defaults.dictionary(forKey: key) as? [String: [String]] ?? [:]
         var paths = all[sessionID] ?? []
+        guard paths.contains(path) != linked else { return }
         paths.removeAll { $0 == path }
         if linked { paths.append(path) }
         all[sessionID] = paths.isEmpty ? nil : paths
-        UserDefaults.standard.set(all, forKey: key)
+        defaults.set(all, forKey: key)
+        updates.send((sessionID, path, linked))
     }
 }
 

@@ -9,13 +9,21 @@ struct GatewayFilePreviewView: View {
 
     var body: some View {
         Group {
-            if let text {
+            if let text, !text.isEmpty {
                 ScrollView {
-                    Text(verbatim: text).font(.system(.body, design: .monospaced))
-                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).dockPadding(10)
+                    Text(verbatim: text)
+                        .dockFont(.body, design: .monospaced)
+                        .foregroundStyle(Color.dockPrimaryText)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .dockPadding(DockSpacing.inspectorInset)
                 }
             } else if let issue {
-                Text(issue).dockFont(.body).foregroundStyle(Color.dockSecondaryText).dockPadding(10)
+                DockEmptyState(title: "Remote file unavailable", detail: issue, icon: .warning)
+                    .dockPadding(DockSpacing.inspectorInset)
+            } else if text != nil {
+                DockEmptyState(title: "This file is empty", icon: .fileText)
+                    .dockPadding(DockSpacing.inspectorInset)
             } else {
                 DockLoadingState(title: "Loading remote file…")
             }

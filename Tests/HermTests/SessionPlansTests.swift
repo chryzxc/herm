@@ -1,9 +1,52 @@
+import Combine
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Herm
 
 struct SessionPlansTests {
+    @MainActor
+    @Test func railAndPreviewObserveOnlyTheirOwnLink() throws {
+        let name = "Herm.LinkedPlans.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let path = "/work/release.md"
+        var changes: [Bool] = []
+        let observer = LinkedPlans.changes(sessionID: name, path: path).sink { linked in
+            #expect(LinkedPlans.paths(sessionID: name, defaults: defaults).contains(path) == linked)
+            changes.append(linked)
+        }
+        defer { observer.cancel() }
+        LinkedPlans.set(path, linked: true, sessionID: name, defaults: defaults)
+        LinkedPlans.set(path, linked: true, sessionID: name, defaults: defaults)
+        LinkedPlans.set("/work/other.md", linked: true, sessionID: name, defaults: defaults)
+        LinkedPlans.set(path, linked: true, sessionID: "other", defaults: defaults)
+        LinkedPlans.set(path, linked: false, sessionID: name, defaults: defaults)
+        #expect(changes == [true, false])
+        #expect(LinkedPlans.paths(sessionID: name, defaults: defaults) == ["/work/other.md"])
+    }
+
+    @MainActor
+    @Test func fileHeaderFitsInspectorAndPopoutThroughPlanUpdates() {
+        let url = URL(fileURLWithPath: "/work/Project launch and verification checklist.md")
+        let states: [FilePreviewHeader.Progress?] = [nil, (18, 24, 0, true), (135, 256, 12, false)]
+        for scale: CGFloat in [0.96, 1.1] {
+            for progress in states {
+                let header = FilePreviewHeader(
+                    url: url, zoom: nil, progress: progress, isLinked: true,
+                    trackProgress: progress == nil ? {} : nil, toggleLink: {}
+                ).environment(\.dockWorkspaceScale, scale)
+                let host = NSHostingController(rootView: header)
+                for width: CGFloat in [360, 380, 650] {
+                    let size = host.sizeThatFits(in: CGSize(width: width, height: 120))
+                    #expect(size.width <= width)
+                    #expect(size.height == 48)
+                }
+            }
+        }
+    }
+
     private func summary(_ path: String) -> PlanArtifactSummary {
         PlanArtifactSummary(
             relativePath: path, title: path, modifiedAt: nil, byteCount: 0, sha256: nil, state: .available)
