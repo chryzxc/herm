@@ -566,10 +566,19 @@ struct DiffReviewStateTests {
         let selection = (text.string as NSString).range(of: "new")
         #expect(selection.location != NSNotFound)
         text.setSelectedRange(selection)
+        let ruler = try #require(text.enclosingScrollView?.verticalRulerView)
+        let initialWidth = ruler.ruleThickness
+        ruler.needsDisplay = false
+        canvas.update(
+            document, split: false, wraps: false, wordDiffs: false, findRequest: 0,
+            reveal: nil, viewport: nil, onNote: nil, onComment: nil)
+        #expect(!ruler.needsDisplay)
         canvas.update(
             document, split: false, wraps: false, wordDiffs: false, findRequest: 0,
             reveal: nil, viewport: nil, onNote: { _ in callbacks.append("new revision") },
             onComment: { _ in commented = true })
+        // AppKit may have consumed the redraw during the scroll adjustment.
+        #expect(ruler.ruleThickness == initialWidth + 24)
         #expect(textView(in: canvas) === text)
         #expect(text.selectedRange() == selection)
         let event = try #require(

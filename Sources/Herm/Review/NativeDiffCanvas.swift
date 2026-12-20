@@ -287,24 +287,22 @@ final class DiffCanvasContainer: NSView {
                 guard let scroll = view as? NSScrollView, gutterWidths.indices.contains(index) else { continue }
                 let gutterWidth = gutterWidths[index]
                 guard let text = scroll.documentView as? DiffSelectableTextView else { continue }
-                text.blame = blame
+                // A blame change replaces the fingerprint. Note changes
+                // invalidate their own gutter through applyNoteMarks().
                 text.onNote = onNote
                 text.noteEditor = noteEditor
                 text.onEditNote = onEditNote
                 text.noteMarks = noteMarks
                 text.onComment = onComment
-                if let ruler = scroll.verticalRulerView {
+                if let ruler = scroll.verticalRulerView, ruler.ruleThickness != gutterWidth {
                     let wasAtStart = scroll.contentView.bounds.minX <= -ruler.ruleThickness + 0.5
-                    let changed = ruler.ruleThickness != gutterWidth
                     ruler.ruleThickness = gutterWidth
                     ruler.needsDisplay = true
-                    if changed {
-                        resetAlignment()
-                        if wasAtStart {
-                            scroll.contentView.scroll(to: NSPoint(x: -gutterWidth, y: scroll.contentView.bounds.minY))
-                        }
-                        needsLayout = true
+                    resetAlignment()
+                    if wasAtStart {
+                        scroll.contentView.scroll(to: NSPoint(x: -gutterWidth, y: scroll.contentView.bounds.minY))
                     }
+                    needsLayout = true
                 }
             }
         }
