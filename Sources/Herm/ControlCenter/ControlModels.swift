@@ -746,7 +746,8 @@ struct KanbanTaskSummary: Identifiable, Equatable {
     func forCombinedBoard(id: String) -> Self {
         Self(
             id: id, boardSlug: boardSlug, title: title, status: status, detail: detail, priority: priority,
-            assignee: assignee, startedAt: startedAt, latestEventAt: latestEventAt, createdAt: createdAt)
+            assignee: assignee, startedAt: startedAt, currentStepKey: currentStepKey,
+            latestEventAt: latestEventAt, createdAt: createdAt, parentCount: knownParentCount)
     }
 
 }
