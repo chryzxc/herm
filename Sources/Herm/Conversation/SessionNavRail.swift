@@ -846,7 +846,7 @@ struct GatewayConnectionHeading<Action: View>: View {
                 Circle().fill(tone).frame(width: 6, height: 6).accessibilityHidden(true)
                 Text(status).lineLimit(1)
             }
-            .dockPill(tint: tone)
+            .dockStatusPill(tint: tone)
             .fixedSize()
             action().fixedSize()
         }

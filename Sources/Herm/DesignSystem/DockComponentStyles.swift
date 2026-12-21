@@ -928,8 +928,28 @@ struct DockHoverModifier: ViewModifier {
     }
 }
 
-/// Drop-in for `.plain`/`.borderless` with hover feedback and press dimming.
+/// Highlight the card surface without changing the contrast of its contents.
+struct DockCardButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isFocused) private var isFocused
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let active = isEnabled && (hovering || isFocused || configuration.isPressed)
+        let edge = Color.dockAccent.opacity(configuration.isPressed ? 1 : 0.65)
+        configuration.label
+            .dockCard(isActive: active, tint: active ? edge : nil)
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? 1 : 0.42)
+            .dockHighlight(active)
+            .onHover { hovering = $0 }
+            .dockPointerCursor(isEnabled)
+    }
+}
+
+/// Keep label, badge and artwork colors intact when the pointer moves over a control.
 struct DockHoverButtonStyle: ButtonStyle {
+    @DockChromeTheme private var theme
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
@@ -940,7 +960,14 @@ struct DockHoverButtonStyle: ButtonStyle {
         configuration.label
             .dockFont(.control)
             .foregroundStyle(configuration.role == .destructive ? Color.dockDestructive : Color.dockPrimaryText)
-            .brightness(configuration.isPressed ? -0.06 : isHovering && isEnabled ? 0.12 : 0)
+            .background {
+                if isEnabled && (isHovering || configuration.isPressed) {
+                    DockThemeShape(theme: theme, delta: -1)
+                        .fill(Color.dockAccent.opacity(configuration.isPressed ? 0.16 : 0.09))
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
             .opacity(isEnabled ? 1 : 0.42)
             // Squash on press, spring back on release.
             .scaleEffect(
@@ -1820,8 +1847,7 @@ struct DockCallout<Content: View>: View {
             Circle().fill(tint).frame(width: 5, height: 5)
             Text(badge)
         }
-        .foregroundStyle(tint)
-        .dockPill(tint: tint)
+        .dockStatusPill(tint: tint)
         .fixedSize()
     }
 }
@@ -2422,17 +2448,23 @@ extension View {
         }
     }
 
+    /// Use reference fills for the wash and reserve contrast-adjusted accent ink for symbols.
+    @MainActor
+    func dockStatusPill(tint: Color?, compact: Bool = false) -> some View {
+        foregroundStyle(Color.dockPrimaryText)
+            .dockPill(tint: tint, compact: compact, outline: tint?.opacity(DockPillPalette.outlineOpacity))
+    }
+
     /// Compact label capsule: neutral by default, or washed with `tint` for status and identity.
     /// On Glass a wash reads as a muddy stain over the translucent canvas, so pills
     /// become frosted chips: white lift, light wash, and a tinted (or neutral) rim.
     @MainActor
-    /// `outline` rims a solid pill drawn in another skin's colors (an appearance specimen).
     func dockPill(
-        tint: Color? = nil, solid: Bool = false, compact: Bool = false, outline: Color? = nil, emphasized: Bool = false
+        tint: Color? = nil, solid: Bool = false, compact: Bool = false, outline: Color? = nil
     ) -> some View {
         dockChrome { view, theme in
             view.dockPill(
-                tint: tint, solid: solid, compact: compact, outline: outline, emphasized: emphasized, theme: theme)
+                tint: tint, solid: solid, compact: compact, outline: outline, theme: theme)
         }
     }
 
@@ -2441,13 +2473,13 @@ extension View {
     func dockIconBadge(size: CGFloat) -> some View {
         frame(width: size, height: size).dockChrome { view, theme in
             view.dockPill(
-                tint: nil, solid: false, compact: true, outline: nil, emphasized: false, theme: theme, circular: true)
+                tint: nil, solid: false, compact: true, outline: nil, theme: theme, circular: true)
         }
     }
 
     @MainActor
     private func dockPill(
-        tint: Color?, solid: Bool, compact: Bool, outline: Color?, emphasized: Bool, theme: DockThemeID,
+        tint: Color?, solid: Bool, compact: Bool, outline: Color?, theme: DockThemeID,
         circular: Bool = false
     ) -> some View {
         let glassChip = !solid && theme.usesNativeMaterial
@@ -2461,12 +2493,13 @@ extension View {
                     // Neutral pills share the chip so tinted and neutral pills match side by side.
                     let rim = tint ?? Color.dockSecondaryText
                     Capsule().fill(Color.dockLightGlassLift)
-                        .overlay(Capsule().fill(rim.opacity(tint == nil ? 0.05 : emphasized ? 0.24 : 0.10)))
+                        .overlay(Capsule().fill(rim.opacity(tint == nil ? 0.05 : DockPillPalette.washOpacity)))
                         .overlay(
                             Capsule().strokeBorder(
-                                rim.opacity(tint == nil ? 0.16 : emphasized ? 0.42 : 0.22), lineWidth: 0.75))
+                                rim.opacity(tint == nil ? 0.16 : 0.22), lineWidth: 0.75))
                 } else {
-                    Capsule().fill(tint.map { solid ? $0 : $0.opacity(emphasized ? 0.28 : 0.14) } ?? Color.dockSurface4)
+                    let fill = tint.map { solid ? $0 : $0.opacity(DockPillPalette.washOpacity) }
+                    Capsule().fill(fill ?? Color.dockSurface4)
                         .overlay {
                             if let outline { Capsule().strokeBorder(outline, lineWidth: DockLayout.hairline) }
                         }

@@ -146,6 +146,7 @@ enum DockStatusTone: CaseIterable, Hashable {
         let palette = DockThemePalette(theme: theme)
         return accent.map { palette.color($0) } ?? palette.metadataText
     }
+    var pillTint: Color? { accent?.fill }
     var fill: Color { accent?.fill ?? .dockMetadataText }
 
     /// Live states breathe; attention breathes faster. Settled states hold still.
@@ -209,7 +210,7 @@ struct DockStatusPill: View {
                 .contentTransition(.opacity)
                 .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.16), value: text)
         }
-        .dockPill(tint: tone.color, outline: tone.color.opacity(0.45))
+        .dockStatusPill(tint: tone.pillTint)
     }
 }
 

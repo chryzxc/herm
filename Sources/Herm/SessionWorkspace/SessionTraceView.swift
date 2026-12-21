@@ -989,10 +989,8 @@ struct SessionTraceCanvas: View {
                             Text(barLabel(row, elapsed: elapsed)).dockFont(.metadata).monospacedDigit()
                                 .foregroundStyle(Color.dockSecondaryText)
                             if slowest, frame.replayTime.map({ $0 >= timing.offset + (timing.full ?? 0) }) ?? true {
-                                Text("Slowest").dockFont(.metadata, weight: .medium)
-                                    .foregroundStyle(DockAccentColor.amber.color)
-                                    .dockPill(tint: DockAccentColor.amber.fill)
-                                    .overlay(Capsule().stroke(DockAccentColor.amber.fill.opacity(0.4)))
+                                Text("Slowest")
+                                    .dockStatusPill(tint: DockAccentColor.amber.fill)
                             }
                         }
                         .fixedSize()
@@ -1173,10 +1171,8 @@ struct SessionTraceCanvas: View {
 
     private func statusPill(_ row: SessionTraceRow) -> some View {
         let color = statusColor(row)
-        return Text(row.status).dockFont(.metadata, weight: .medium)
-            .foregroundStyle(color)
-            .dockPill(tint: color)
-            .overlay(Capsule().stroke(color.opacity(0.3), lineWidth: 0.5))
+        return Text(row.status)
+            .dockStatusPill(tint: color)
             .lineLimit(1).fixedSize()
             .accessibilityLabel(row.status)
     }

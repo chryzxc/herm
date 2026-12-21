@@ -267,7 +267,7 @@ struct SessionInspector: View {
                                 allowsConversation: conversationPanes != nil)
                                 + closedPluginEntries,
                             onOpen: reopen, onOpenPlugin: openPlugin
-                        ) { entry in conversationMenu { SessionInspectorTabCard(entry: entry) } }
+                        ) { entry in conversationMenu(isCard: true) { SessionInspectorTabCard(entry: entry) } }
                     }
                 }
                 .opacity(showsBaseContent ? 1 : 0)
@@ -972,7 +972,9 @@ struct SessionInspector: View {
     }
 
     @ViewBuilder
-    private func conversationMenu<Label: View>(@ViewBuilder label: @escaping () -> Label) -> some View {
+    private func conversationMenu<Label: View>(isCard: Bool = false, @ViewBuilder label: @escaping () -> Label)
+        -> some View
+    {
         if let conversationPanes {
             RecentSessionBots(
                 model: conversationPanes.owner(
@@ -980,6 +982,7 @@ struct SessionInspector: View {
                         gatewayID: model.secondaryGatewaySettings?.id)) ?? model, roster: botMode.bots
             ) { sessionBots, sessionsByBot in
                 SessionInspectorConversationMenu(
+                    isCard: isCard,
                     bots: botMode.bots.filter {
                         !$0.isHidden && $0.chat != nil && $0.chat?.sessionID != model.navigationSessionID
                     },

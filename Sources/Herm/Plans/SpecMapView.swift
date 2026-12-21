@@ -1190,7 +1190,7 @@ struct SpecMapView: View, Equatable {
                             }
                             .dockFont(.compactStatus, weight: .medium)
                             .lineLimit(1)
-                            .dockPill(tint: source.status == .done ? DockStatusTone.complete.color : Color.dockAccent)
+                            .dockStatusPill(tint: source.status == .done ? .dockSuccessFill : .dockAccent)
                         }
                         .buttonStyle(.dockHover)
                         .dockPointerCursor()
@@ -1200,7 +1200,7 @@ struct SpecMapView: View, Equatable {
                         Text(reference)
                             .dockFont(.compactStatus, weight: .medium)
                             .lineLimit(1)
-                            .dockPill(tint: Color.dockWarning)
+                            .dockStatusPill(tint: .dockWarningFill)
                             .help("Not found in this document")
                     }
                 }

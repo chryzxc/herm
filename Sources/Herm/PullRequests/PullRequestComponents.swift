@@ -44,18 +44,14 @@ struct PullRequestRowView: View {
                 }
                 DockChipFlow(spacing: 6) {
                     Text(pullRequest.readinessLabel)
-                        .dockFont(.metadata)
-                        .foregroundStyle(pullRequest.readinessColor)
-                        .dockPill(tint: pullRequest.readinessColor)
+                        .dockStatusPill(tint: pullRequest.readinessColor)
                     if let progress = pullRequest.checkProgress, let icon = pullRequest.checkStatus.progressIcon {
                         HStack(spacing: 4) {
                             DockIcon(icon, size: 12, color: pullRequest.checkColor)
                                 .accessibilityHidden(true)
                             Text(progress).monospacedDigit()
                         }
-                        .dockFont(.metadata, weight: .medium)
-                        .foregroundStyle(pullRequest.checkColor)
-                        .dockPill(tint: pullRequest.checkColor)
+                        .dockStatusPill(tint: pullRequest.checkColor)
                         .help(pullRequest.checksSummary)
                         .accessibilityLabel(pullRequest.checksSummary)
                     } else if pullRequest.checkStatus == .empty {

@@ -1072,8 +1072,8 @@ New Git revisions and terminal verification events recheck test evidence without
   preview names the peak resource and percentage in the header badge. List the active
   gateway first. Separate gateways with inset hairlines. Pair each semibold gateway name
   with a server glyph and align its connection badge to the trailing edge.
-  A compact status pill uses success ink for Connected, warning ink for Not current or
-  Stats unavailable, and destructive ink for Disconnected.
+  A compact status pill uses a success tint for Connected, a warning tint for Not current or
+  Stats unavailable, and a destructive tint for Disconnected.
   Show CPU, RAM, and storage in that order. Each row pairs a resource glyph and label
   with a trailing percentage above a full-width meter. Show used / total capacity beside
   RAM and storage labels. Storage measures the volume that holds Hermes data.
@@ -1139,6 +1139,11 @@ container-inherited styles in settings and connection management, must use
 `.dockPrimary` or `.dockSecondary` so they inherit the shared size.
 
 ### Component color semantics
+
+Use `.dockStatusPill(tint:)` for state labels. Keep the skin’s primary text on a
+10% wash with a subtle rim. Pass the status fill for the wash and use readable
+accent ink for small symbols. Triage and other neutral states use the standard
+metadata surface. Solid urgent counts pair their fill with its own on-fill ink.
 
 `DockCategoryTone` in `DockAccentPalette.swift` supplies category identity without
 implying health or urgency. Calendar reminders are amber rather than warning
@@ -6136,6 +6141,8 @@ provider colors retain the neutral theme treatment. Other metadata stays neutral
 Session PRs and Issues tabs appear only after Git is verified for the session's local repository or worktree. If that context becomes unavailable, the conversation returns to Chat.
 
 ### Empty session inspector
+
+Use the shared card button style for tool, plugin, and Conversation cards. Hover and keyboard focus highlight the surface and edge while titles, details, and symbols retain their skin colors.
 
 The third panel allows closing every tab, including the final tab. No closed section
 is rendered or forced back into the strip. With no tabs open, show a compact

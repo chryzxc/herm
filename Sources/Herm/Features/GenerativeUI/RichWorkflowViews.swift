@@ -134,7 +134,7 @@ struct RichWorkflowView: View {
                             Text(item.title).fontWeight(.semibold)
                             Spacer(minLength: 8)
                             Text(item.status.rawValue.capitalized)
-                                .dockPill(tint: item.status.color, compact: true).fixedSize()
+                                .dockStatusPill(tint: item.status.color, compact: true).fixedSize()
                         }
                         if let detail = item.detail { Text(detail).foregroundStyle(Color.dockSecondaryText) }
                         if let evidence = item.evidence {

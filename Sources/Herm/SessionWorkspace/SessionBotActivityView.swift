@@ -129,10 +129,10 @@ private struct BotActivityRow: View {
     private var working: Bool { record.state == .working }
     private var stateColor: Color {
         switch record.state {
-        case .working: DockStatusTone.working.color
-        case .waiting: .dockWarning
-        case .completed: .dockSuccess
-        case .failed: .dockDestructive
+        case .working: .dockInfoFill
+        case .waiting: .dockWarningFill
+        case .completed: .dockSuccessFill
+        case .failed: .dockDestructiveFill
         case .queued, .canceled: .dockMetadataText
         }
     }
@@ -217,8 +217,7 @@ private struct BotActivityRow: View {
                 .dockFont(.metadata, weight: .semibold)
                 .contentTransition(.interpolate)
         }
-        .foregroundStyle(stateColor)
-        .dockPill(tint: stateColor)
+        .dockStatusPill(tint: stateColor)
     }
 }
 

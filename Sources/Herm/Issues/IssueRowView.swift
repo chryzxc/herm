@@ -55,8 +55,7 @@ struct IssueRowView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 8) {
                     Text(issue.state.capitalized)
-                        .foregroundStyle(issue.presentationColor)
-                        .dockPill(tint: issue.presentationColor)
+                        .dockStatusPill(tint: issue.presentationColor)
                     if let updated = metadata.updated { Text(updated).foregroundStyle(Color.dockMetadataText) }
                     Spacer(minLength: 0)
                     ForEach(Array(issue.assignees.prefix(3).enumerated()), id: \.offset) { _, login in

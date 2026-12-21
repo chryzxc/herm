@@ -569,13 +569,7 @@ struct TaskPlanLineRow: View, Equatable {
                         .layoutPriority(1)
                     if line.lane != .done, line.lane != .todo, line.lane != .ready {
                         Text(statusTitle)
-                            .dockFont(.compactStatus, weight: .semibold)
-                            .foregroundStyle(
-                                isParked ? Color.dockMetadataText : Color.dockPrimaryText
-                            )
-                            .dockPill(
-                                tint: isParked ? nil : line.lane.color, emphasized: !isParked && line.lane != .triage
-                            )
+                            .dockStatusPill(tint: isParked ? nil : line.lane.tone.pillTint)
                             .fixedSize()
                             .help(
                                 isParked
@@ -594,9 +588,8 @@ struct TaskPlanLineRow: View, Equatable {
                     }
                     if let kind = source?.kind, let status = sourceStatus {
                         Text("\(status.title) · saved")
-                            .dockFont(.compactStatus, weight: .medium)
                             .lineLimit(1)
-                            .dockPill(tint: status.category.tint, emphasized: status.category != .todo)
+                            .dockStatusPill(tint: status.category.tone.pillTint)
                             .fixedSize()
                             .help("Saved status from \(kind.title). It isn't updated automatically.")
                             .accessibilityLabel("Saved \(kind.title) status: \(status.title)")
@@ -782,13 +775,13 @@ struct TaskPriorityBars: View {
 
 extension TaskSourceStatus.Category {
     /// Board lane colors, so a tool's In Review reads like Hermes' Review.
-    var tint: Color {
+    var tone: DockStatusTone {
         switch self {
-        case .todo: Color.dockMetadataText
-        case .inProgress: KanbanLane.running.color
-        case .review: KanbanLane.review.color
-        case .blocked: KanbanLane.blocked.color
-        case .done: KanbanLane.done.color
+        case .todo: .inactive
+        case .inProgress: .working
+        case .review: .review
+        case .blocked: .attention
+        case .done: .complete
         }
     }
 }

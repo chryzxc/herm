@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 
+/// Soft backgrounds keep status labels readable with the skin's primary ink.
+enum DockPillPalette {
+    static let washOpacity = 0.10
+    static let outlineOpacity = 0.26
+}
+
 /// Approved solid reference palette. Change color families here, never in feature views.
 enum DockAccentColor: Int, CaseIterable {
     case teal, amber, violet, coral, blue, orange, pink, green, cyan, indigo, tangerine

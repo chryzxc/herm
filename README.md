@@ -471,6 +471,9 @@ Floating and springy skins lift actions subtly on hover and settle on press;
 surface reveals follow each skin’s motion style. Reduce Motion disables these
 effects, and Retro, Pixel, High Contrast, and E-Ink keep their controls still.
 
+Status badges in Tasks, chats, and reviews use soft tints with the skin’s primary text color.
+Urgent sidebar counts use a solid warning color with a contrasting number.
+
 Choose from the skin gallery in **Settings → Appearance**. Each card is labeled **Built-in** or **Imported** and previews
 its own material, geometry, and selection treatment. Switching skins
 keeps the Appearance page selected while the new skin applies immediately. The gallery
@@ -711,7 +714,7 @@ Chats groups and sorts background session activity off the main thread.
 Focusing an already-loaded split column keeps both conversations live while
 the inspector follows the selected column.
 
-The inspector’s **Open a new tab** grid puts **Canvas** among its primary tools where available. Use **Show more** for **Source Control** and the remaining tools, including Pull requests and Issues.
+The inspector’s **Open a new tab** grid puts **Canvas** among its primary tools where available. Hovering or focusing a card highlights its edge while keeping the text and icons at their usual contrast. Use **Show more** for **Source Control** and the remaining tools, including Pull requests and Issues.
 Voice runs while the Talk tab shows. Choose **Conversation** from the inspector’s
 **+** menu or empty grid to open another session, Bot chat, or group chat in split view.
 Opening the inspector in the floating desktop panel keeps the conversation visible beside it, with the inspector tab row matching the chat header. The three panes default to roughly 25% list, 40% conversation, and 35% inspector, with adjustable dividers and minimum readable widths.

@@ -129,7 +129,7 @@ struct RichSurfaceView: View {
                         if metadata.fictional == true {
                             Text("Fictional data").dockFont(.metadata, weight: .semibold).foregroundStyle(
                                 Color.dockWarning
-                            ).dockPill(tint: .dockWarning, compact: true)
+                            ).dockStatusPill(tint: .dockWarningFill, compact: true)
                         }
                         if !facts.isEmpty {
                             Text(facts.joined(separator: " · ")).foregroundStyle(Color.dockMetadataText)

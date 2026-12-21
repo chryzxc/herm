@@ -298,9 +298,7 @@ struct TaskCurrentWorkView: View {
                 DockIcon(section.lane.icon, size: 14, color: section.lane.color)
                     .accessibilityHidden(true)
                 Text(section.title)
-                    .dockFont(.metadata, weight: .semibold)
-                    .dockPill(
-                        tint: section.lane.color, emphasized: section.lane != .triage && section.lane != .todo)
+                    .dockStatusPill(tint: section.lane.tone.pillTint)
                 Text("\(section.tasks.count)")
                     .dockFont(.compactStatus, weight: .semibold)
                     .monospacedDigit()

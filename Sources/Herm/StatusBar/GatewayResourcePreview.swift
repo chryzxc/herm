@@ -25,8 +25,7 @@ struct GatewayResourcePreview: View {
             if let peak = Self.peakSummary(in: readings) {
                 Text(peak.title)
                     .monospacedDigit()
-                    .foregroundStyle(peak.metric.level.tint)
-                    .dockPill(tint: peak.metric.level == .normal ? nil : peak.metric.level.tint)
+                    .dockStatusPill(tint: peak.metric.level.pillTint)
             }
         }
         .dockPadding(.horizontal, DockSpacing.section)
@@ -68,13 +67,13 @@ struct GatewayResourcePreview: View {
                     .help(reading.name)
                 Spacer(minLength: DockSpacing.control)
                 if !reading.isConnected {
-                    connectionStatus("Disconnected", tint: .dockDestructive)
+                    connectionStatus("Disconnected", tint: .dockDestructiveFill)
                 } else if reading.isStale {
-                    connectionStatus("Not current", tint: .dockWarning)
+                    connectionStatus("Not current", tint: .dockWarningFill)
                 } else if reading.resources == nil {
-                    connectionStatus("Stats unavailable", tint: .dockWarning)
+                    connectionStatus("Stats unavailable", tint: .dockWarningFill)
                 } else {
-                    connectionStatus("Connected", tint: .dockSuccess)
+                    connectionStatus("Connected", tint: .dockSuccessFill)
                 }
             }
             if let resources = reading.resources {
@@ -87,8 +86,7 @@ struct GatewayResourcePreview: View {
 
     private func connectionStatus(_ title: String, tint: Color) -> some View {
         Text(title)
-            .foregroundStyle(tint)
-            .dockPill(tint: tint, compact: true)
+            .dockStatusPill(tint: tint, compact: true)
             .fixedSize()
     }
 
@@ -111,8 +109,7 @@ struct GatewayResourcePreview: View {
                     Spacer(minLength: 0)
                     if !stale, metric.level != .normal {
                         Text(metric.level.title)
-                            .foregroundStyle(metric.level.tint)
-                            .dockPill(tint: metric.level.tint, compact: true)
+                            .dockStatusPill(tint: metric.level.pillTint, compact: true)
                             .fixedSize()
                     }
                     Text(metric.percentLabel)
@@ -144,6 +141,14 @@ extension HermesGatewayResources.Metric {
 }
 
 extension HermesGatewayResources.Metric.Level {
+    var pillTint: Color? {
+        switch self {
+        case .normal: nil
+        case .high: .dockWarningFill
+        case .critical, .full: .dockDestructiveFill
+        }
+    }
+
     var tint: Color {
         switch self {
         case .normal: .dockSecondaryText

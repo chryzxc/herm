@@ -340,7 +340,7 @@ struct WorkspaceStatusBar: View {
             }
             Group {
                 if isAttention {
-                    label.dockPill(tint: .dockWarning, outline: Color.dockWarning.opacity(0.34))
+                    label.dockStatusPill(tint: .dockWarningFill)
                 } else {
                     label.dockPadding(.horizontal, 6)
                 }

@@ -466,17 +466,13 @@ struct TaskSourceRow: View {
                     .help("From \(item.kind.title): \(item.reference)")
                     if let status = item.providerStatus {
                         Text(verbatim: status.title)
-                            .dockFont(.compactStatus, weight: .semibold)
-                            .foregroundStyle(Color.dockPrimaryText)
-                            .dockPill(tint: status.category.tint, emphasized: status.category != .todo)
+                            .dockStatusPill(tint: status.category.tone.pillTint)
                             .help(
                                 item.kind == .asana
                                     ? "Asana section or completion state" : "Status in \(item.kind.title)")
                     }
                     Text(item.reason.title)
-                        .dockFont(.compactStatus, weight: .semibold)
-                        .foregroundStyle(TaskAccent.reason(item.reason).color)
-                        .dockPill(tint: TaskAccent.reason(item.reason).color)
+                        .dockStatusPill(tint: TaskAccent.reason(item.reason).fill)
                         .help("\(item.reason.help) in \(item.kind.title)")
 
                     if let updated = item.updatedAt {

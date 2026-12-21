@@ -839,7 +839,7 @@ struct OfficeBoardInspector: View {
                     Spacer()
                     Text("\(lane.tasks.count)")
                         .monospacedDigit()
-                        .dockPill(tint: state.color)
+                        .dockStatusPill(tint: state.tone.pillTint)
                     DockIcon(.caretRight)
                         .dockFont(.compactStatus, weight: .semibold)
                         .foregroundStyle(Color.dockMetadataText)

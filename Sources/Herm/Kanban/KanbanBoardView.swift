@@ -279,7 +279,7 @@ struct KanbanBoardView: View, Equatable {
                     .dockFont(.body, weight: .semibold)
                     .foregroundStyle(Color.dockPrimaryText)
                     .lineLimit(1)
-                Text("\(laneTasks.count)").dockPill(tint: lane.color)
+                Text("\(laneTasks.count)").dockStatusPill(tint: lane.tone.pillTint)
                 Spacer(minLength: 4)
                 Button {
                     expansion.collapse(lane, hasTasks: !laneTasks.isEmpty)

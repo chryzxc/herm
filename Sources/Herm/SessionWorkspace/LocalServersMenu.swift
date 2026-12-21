@@ -68,7 +68,7 @@ struct LocalPreviewsPanel: View {
             HStack(spacing: DockSpacing.group) {
                 Text("Local previews").dockFont(.body, weight: .semibold)
                 if error != nil && !servers.isEmpty {
-                    Text("Refresh failed").dockPill(tint: .dockWarning)
+                    Text("Refresh failed").dockStatusPill(tint: .dockWarningFill)
                 }
                 Spacer(minLength: 0)
                 DockIconButton(

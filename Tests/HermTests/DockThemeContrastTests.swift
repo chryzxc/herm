@@ -64,21 +64,32 @@ struct DockThemeContrastTests {
         }
     }
 
-    @Test func buildBadgeTextContrastsWithTintedToolbar() {
+    @Test func pillTextContrastsWithSkinSurfaces() {
+        let wash = CGFloat(DockPillPalette.washOpacity)
         for theme in DockThemeID.allCases {
             let palette = DockThemePalette(theme: theme)
+            let surfaces = [palette.opaqueBackground, palette.surface, palette.surface2, palette.sidebarBackground]
             for dark in [false, true] {
-                let background = resolve(palette.sidebarBackground, dark: dark)
-                for accent in [DockAccentColor.violet, .blue] {
-                    let tint = resolve(palette.fill(accent), dark: dark)
-                    let pill = NSColor(
-                        srgbRed: background.redComponent * 0.86 + tint.redComponent * 0.14,
-                        green: background.greenComponent * 0.86 + tint.greenComponent * 0.14,
-                        blue: background.blueComponent * 0.86 + tint.blueComponent * 0.14, alpha: 1)
-                    #expect(ratio(resolve(palette.primaryText, dark: dark), pill) >= 4.5, "\(theme) \(accent)")
+                let ink = resolve(palette.primaryText, dark: dark)
+                #expect(ratio(ink, resolve(palette.surface4, dark: dark)) >= 4.5, "\(theme) neutral")
+                for surface in surfaces {
+                    let background = resolve(surface, dark: dark)
+                    for accent in DockAccentColor.allCases {
+                        let tint = resolve(palette.fill(accent), dark: dark)
+                        let pill = NSColor(
+                            srgbRed: background.redComponent * (1 - wash) + tint.redComponent * wash,
+                            green: background.greenComponent * (1 - wash) + tint.greenComponent * wash,
+                            blue: background.blueComponent * (1 - wash) + tint.blueComponent * wash, alpha: 1)
+                        #expect(ratio(ink, pill) >= 4.5, "\(theme) \(accent) dark=\(dark)")
+                    }
                 }
             }
         }
+    }
+
+    @Test func urgentCountContrastsWithWarningFill() {
+        let accent = DockAccentColor.orange
+        #expect(ratio(resolve(accent.onFill, dark: false), resolve(accent.fill, dark: false)) >= 4.5)
     }
 
     static func failures() -> [String] { MainActor.assumeIsolated { DockThemeContrastTests().audit() } }

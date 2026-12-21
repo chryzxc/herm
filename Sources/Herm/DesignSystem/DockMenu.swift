@@ -22,7 +22,7 @@ struct DockMenu<Label: View, Content: View>: View {
     @Environment(\.isEnabled) private var isEnabled
 
     /// `anchor` pins where the popover attaches; a label whose width changes should pass a fixed edge so the popover stays put.
-    /// `tile` draws a nested menu as a grid cell (no disclosure caret), for pickers laid out in a grid.
+    /// `tile` draws a card at the root or a grid cell without a disclosure caret in a submenu.
     init(
         outlined: Bool = false, primary: Bool = false, tile: Bool = false,
         anchor: PopoverAttachmentAnchor = .rect(.bounds),
@@ -76,6 +76,8 @@ struct DockMenu<Label: View, Content: View>: View {
             actionButton.buttonStyle(.dockPrimary)
         } else if outlined {
             actionButton.buttonStyle(.dockSecondary)
+        } else if tile {
+            actionButton.buttonStyle(DockCardButtonStyle())
         } else {
             actionButton.buttonStyle(.dockHover)
         }

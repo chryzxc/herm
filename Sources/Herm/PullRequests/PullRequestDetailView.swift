@@ -631,7 +631,7 @@ struct PullRequestDetailView: View {
             } icon: {
                 DockIcon(pr.presentationIcon, size: 12, color: pr.presentationColor)
             }
-            .dockFont(.body).dockPill(tint: pr.presentationColor)
+            .dockStatusPill(tint: pr.presentationColor)
         } else {
             DockMenu {
                 ForEach(pr.availableStatusActions) { status in

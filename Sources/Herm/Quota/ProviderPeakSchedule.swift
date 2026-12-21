@@ -210,10 +210,9 @@ struct PeakNoticeBadge: View {
                 HStack(spacing: 5) {
                     DockIcon(notice.isPeak ? .warning : .checkCircle, size: compact ? 10 : 12, color: color)
                     Text(notice.text)
-                        .foregroundStyle(color)
                         .lineLimit(1)
                 }
-                .dockPill(tint: color, compact: compact)
+                .dockStatusPill(tint: notice.isPeak ? .dockWarningFill : .dockSuccessFill, compact: compact)
                 .help(notice.help)
             }
         }

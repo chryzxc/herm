@@ -972,8 +972,8 @@ extension WorkspaceActivitySidebar {
     func badgeView(count: Int, isUrgent: Bool) -> some View {
         Text(count > 99 ? "99+" : "\(count)")
             .monospacedDigit()
-            .foregroundStyle(isUrgent ? Color.dockOnAccentText : Color.dockPrimaryText)
-            .dockPill(tint: isUrgent ? .dockWarningFill : Color.dockAccent.opacity(0.85), solid: true, compact: true)
+            .foregroundStyle(isUrgent ? DockAccentColor.orange.onFill : Color.dockPrimaryText)
+            .dockPill(tint: isUrgent ? DockAccentColor.orange.fill : nil, solid: isUrgent, compact: true)
     }
 
     func select(_ mode: ControlTab) {

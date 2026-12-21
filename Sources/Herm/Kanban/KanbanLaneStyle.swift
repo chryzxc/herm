@@ -51,15 +51,16 @@ extension KanbanLane {
         }
     }
 
-    var color: Color {
+    var tone: DockStatusTone {
         switch self {
-        case .triage: Color.dockSecondaryText
-        case .todo: Color.dockSecondaryText
-        case .review: DockStatusTone.review.color
-        case .ready, .scheduled: DockStatusTone.queued.color
-        case .running: DockStatusTone.working.color
-        case .blocked: Color.dockWarning
-        case .done: Color.dockSuccess
+        case .triage, .todo: .inactive
+        case .review: .review
+        case .ready, .scheduled: .queued
+        case .running: .working
+        case .blocked: .attention
+        case .done: .complete
         }
     }
+
+    var color: Color { tone == .inactive ? .dockSecondaryText : tone.color }
 }

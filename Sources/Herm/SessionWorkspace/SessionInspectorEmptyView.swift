@@ -38,7 +38,7 @@ struct SessionInspectorEmptyView<ConversationCard: View>: View {
 
     private func card(_ entry: SessionInspectorNewTab, action: @escaping () -> Void) -> some View {
         Button(action: action) { SessionInspectorTabCard(entry: entry) }
-            .buttonStyle(.dockHover)
+            .buttonStyle(DockCardButtonStyle())
             .accessibilityLabel("Open \(entry.title) tab")
     }
 }
@@ -67,12 +67,11 @@ struct SessionInspectorTabCard: View {
         .foregroundStyle(Color.dockPrimaryText)
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .dockCard(padding: 12)
-        .contentShape(Rectangle())
     }
 }
 
 struct SessionInspectorConversationMenu<MenuLabel: View>: View {
+    var isCard = false
     let bots: [BotSummary]
     let botAvatars: [String: Data]
     let sessions: [HermesSession]
@@ -87,7 +86,7 @@ struct SessionInspectorConversationMenu<MenuLabel: View>: View {
         let rooms = gatewayID == nil ? router?.bots?.groupChats.rooms ?? [] : []
         let hasBots = !bots.isEmpty || router?.botChoices.contains { $0.bot.chat != nil } == true
         if hasBots || !sessions.isEmpty || !sessionBots.isEmpty || !rooms.isEmpty {
-            DockMenu {
+            DockMenu(tile: isCard) {
                 if hasBots {
                     DockMenu("Bot chat", icon: .robot) { botRows }
                 }
