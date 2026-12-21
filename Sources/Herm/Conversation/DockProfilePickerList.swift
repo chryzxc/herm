@@ -5,6 +5,7 @@ enum DockBotRailMetrics {
     static let width: CGFloat = 72
     static let rowSize: CGFloat = 52
     static let avatarSize: CGFloat = 38
+    static let horizontalItemWidth: CGFloat = 64
 }
 
 /// Lets gateway groups share the menu's scroll viewport while keeping their own row order.
@@ -33,7 +34,9 @@ struct DockProfilePickerList<Header: View, Row: View>: View {
     let bots: [BotSummary]
     @ObservedObject var order: DockProfilePickerOrder
     let style: DockThemePalette
+    var sort: ChatListSort = .manual
     var isRail = false
+    var axis: Axis = .vertical
     /// A fixed row above the reorderable bots, such as "All profiles".
     var showsHeader = false
     var containingViewport: CGRect?
@@ -82,35 +85,51 @@ struct DockProfilePickerList<Header: View, Row: View>: View {
     }
 
     private var pickerScroll: some View {
-        ScrollView(.vertical, showsIndicators: !isRail) {
+        ScrollView(axis == .horizontal ? .horizontal : .vertical, showsIndicators: !isRail) {
             pickerRows
         }
     }
 
     private var pickerRows: some View {
-        let ordered = order.ordered(bots)
-        return LazyVStack(alignment: isRail ? .center : .leading, spacing: rowSpacing) {
-            if showsHeader { header() }
-            ForEach(Array(ordered.enumerated()), id: \.element.id) { index, bot in
-                reorderableRow(bot, index: index, count: ordered.count)
-                    .modifier(
-                        LiftedRow(
-                            isLifted: drag?.id == bot.id,
-                            scales: DockMotion.isEnabled(reduceMotion: reduceMotion),
-                            offset: liftOffset(for: bot.id, at: index), style: style))
+        Group {
+            if axis == .horizontal {
+                HStack(spacing: rowSpacing) { items }
+            } else {
+                LazyVStack(alignment: isRail ? .center : .leading, spacing: rowSpacing) { items }
             }
         }
         .dockPadding(containingViewport == nil ? 6 : 0)
-        .frame(maxWidth: isRail ? .infinity : nil)
+        .frame(maxWidth: isRail && axis == .vertical ? .infinity : nil)
         .background(
             DockScrollViewProbe(target: scrollTarget, onAttach: clipDidAttach, onDetach: clipDidDetach))
     }
 
+    @ViewBuilder private var items: some View {
+        let ordered = sort.agents(order.ordered(bots))
+        if showsHeader { header() }
+        ForEach(Array(ordered.enumerated()), id: \.element.id) { index, bot in
+            reorderableRow(bot, index: index, count: ordered.count)
+                .modifier(
+                    LiftedRow(
+                        isLifted: drag?.id == bot.id,
+                        scales: DockMotion.isEnabled(reduceMotion: reduceMotion),
+                        axis: axis, offset: liftOffset(for: bot.id, at: index), style: style))
+        }
+    }
+
     @ViewBuilder
     private func reorderableRow(_ bot: BotSummary, index: Int, count: Int) -> some View {
-        if isRail {
+        if sort == .date {
             row(bot)
-                .frame(height: rowHeight)
+                .frame(
+                    width: axis == .horizontal ? DockBotRailMetrics.horizontalItemWidth : nil,
+                    height: axis == .vertical ? rowHeight : nil)
+        } else if isRail {
+            row(bot)
+                .frame(
+                    width: axis == .horizontal ? DockBotRailMetrics.horizontalItemWidth : nil,
+                    height: axis == .vertical ? rowHeight : nil
+                )
                 .modifier(DockDragCursor(isEnabled: count > 1, isDragging: drag?.id == bot.id))
                 // A click selects the bot. Once the drag starts, it owns the rest of the press.
                 .highPriorityGesture(reorderGesture(for: bot.id, at: index))
@@ -144,7 +163,9 @@ struct DockProfilePickerList<Header: View, Row: View>: View {
 
     private var rowSpacing: CGFloat { isRail ? DockWorkspaceScale.spacing(6, scale: workspaceScale) : 2 }
     private var rowHeight: CGFloat { isRail ? DockBotRailMetrics.rowSize : 38 }
-    private var rowPitch: CGFloat { rowHeight + rowSpacing }
+    private var rowPitch: CGFloat {
+        (axis == .horizontal ? DockBotRailMetrics.horizontalItemWidth : rowHeight) + rowSpacing
+    }
 
     /// Keeps the lifted row under the pointer while the list reflows around it.
     private func liftOffset(for id: String, at index: Int) -> CGFloat {
@@ -167,7 +188,8 @@ struct DockProfilePickerList<Header: View, Row: View>: View {
                 guard !isRail || bots.count > 1 else { return }
                 sample = DragSample(
                     token: sample?.token ?? UUID(), id: id, start: sample?.start ?? index,
-                    location: value.location, translation: value.translation.height)
+                    location: value.location,
+                    translation: axis == .horizontal ? value.translation.width : value.translation.height)
             }
     }
 
@@ -189,9 +211,9 @@ struct DockProfilePickerList<Header: View, Row: View>: View {
 
     private func trackCurrentClip() {
         guard let clip = scrollTarget.scrollView?.contentView else { return }
-        let origin = clip.bounds.minY
+        let origin = axis == .horizontal ? clip.bounds.minX : clip.bounds.minY
         if drag?.attachment == nil { drag?.bindClip(origin: origin, attachment: scrollTarget.attachment) }
-        drag?.trackClip(origin: origin, isFlipped: clip.isFlipped)
+        drag?.trackClip(origin: origin, isFlipped: axis == .horizontal || clip.isFlipped)
     }
 
     private func updateOrder() {
@@ -202,12 +224,12 @@ struct DockProfilePickerList<Header: View, Row: View>: View {
         }
     }
 
-    /// Scrolls the list while the pointer is held near or past a vertical edge. One step at a time, so the
+    /// Scrolls the list while the pointer is held near or past an edge. One step at a time, so the
     /// slot update always sees the rows the scroll revealed.
     private func updateEdgeScroll() {
         guard let token = drag?.token,
             drag?.isCurrent(token: token, attachment: scrollTarget.attachment) == true,
-            DockEdgeAutoscroll.direction(pointer: pointer, viewport: viewport) != nil
+            DockEdgeAutoscroll.direction(pointer: pointer, viewport: viewport, axis: axis) != nil
         else { return stopEdgeScroll() }
         guard edgeScroll == nil else { return }
         edgeScroll = Task { @MainActor in
@@ -223,15 +245,14 @@ struct DockProfilePickerList<Header: View, Row: View>: View {
         guard drag?.isCurrent(token: token, attachment: scrollTarget.attachment) == true,
             let scrollView = scrollTarget.scrollView
         else { return endDrag(token) }
-        guard let direction = DockEdgeAutoscroll.direction(pointer: pointer, viewport: viewport)
+        guard let direction = DockEdgeAutoscroll.direction(pointer: pointer, viewport: viewport, axis: axis)
         else { return stopEdgeScroll() }
-        let delta = DockEdgeAutoscroll.scrollStep(in: scrollView, toward: direction)
+        let delta = DockEdgeAutoscroll.scrollStep(in: scrollView, toward: direction, axis: axis)
         // Scrolling may synchronously change the AppKit view hierarchy.
         guard drag?.isCurrent(token: token, attachment: scrollTarget.attachment) == true else { return endDrag(token) }
         guard delta != 0 else { return stopEdgeScroll() }
-        let clip = scrollView.contentView
         // Publish actual travel even on ticks that don't cross a row boundary.
-        drag?.trackClip(origin: clip.bounds.minY, isFlipped: clip.isFlipped)
+        trackCurrentClip()
         updateOrder()
     }
 
@@ -352,6 +373,7 @@ struct DockProfilePickerDrag {
 private struct LiftedRow: ViewModifier {
     let isLifted: Bool
     let scales: Bool
+    let axis: Axis
     let offset: CGFloat
     let style: DockThemePalette
 
@@ -363,7 +385,7 @@ private struct LiftedRow: ViewModifier {
                     .opacity(isLifted ? 1 : 0)
             )
             .scaleEffect(isLifted && scales ? 1.012 : 1)
-            .offset(y: offset)
+            .offset(x: axis == .horizontal ? offset : 0, y: axis == .vertical ? offset : 0)
             .zIndex(isLifted ? 1 : 0)
     }
 }
@@ -378,12 +400,14 @@ enum DockProfilePickerReorder {
 
 extension DockProfilePickerList where Header == EmptyView {
     init(
-        bots: [BotSummary], order: DockProfilePickerOrder, style: DockThemePalette, isRail: Bool = false,
-        containingViewport: CGRect? = nil,
+        bots: [BotSummary], order: DockProfilePickerOrder, style: DockThemePalette, sort: ChatListSort = .manual,
+        isRail: Bool = false,
+        axis: Axis = .vertical, containingViewport: CGRect? = nil,
         @ViewBuilder row: @escaping (BotSummary) -> Row
     ) {
         self.init(
-            bots: bots, order: order, style: style, isRail: isRail, containingViewport: containingViewport,
+            bots: bots, order: order, style: style, sort: sort, isRail: isRail, axis: axis,
+            containingViewport: containingViewport,
             header: { EmptyView() }, row: row)
     }
 }

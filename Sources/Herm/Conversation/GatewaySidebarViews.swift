@@ -83,7 +83,8 @@ struct GatewayBotKey<Gateway> {
                 Self(
                     key: BotSummary(
                         id: Self.id(gatewayID: id, botID: bot.id), name: bot.name, title: nil, description: nil,
-                        model: nil, isActive: false, chat: nil, avatarURL: nil, preview: nil, lastActive: nil,
+                        model: nil, isActive: false, chat: nil, avatarURL: nil, preview: nil,
+                        lastActive: bot.sidebarActivity(),
                         isHidden: false, hasAvatar: false, isDefault: false),
                     bot: bot, roster: roster, gateway: gateway)
             }
@@ -114,7 +115,8 @@ struct GatewaySessionPill: View {
 
 struct GatewaySidebarRows: View {
     enum Contents {
-        case gateway, pinned, projects
+        case gateway, pinned
+        case projects(Binding<ChatListSort>)
         case session(HermesSession, SidebarSessionStatus? = nil)
     }
 
@@ -128,7 +130,10 @@ struct GatewaySidebarRows: View {
     var showsGatewayBadge = true
     var profileScope = GatewaySidebarProfileScope(profileID: nil)
     @State private var isExpanded = true
-    @State private var visibleSessionLimit = 10
+    @State private var visibleSessionLimit = SidebarPage.size
+    @State private var expandedProjects = Set<ProfileScopedID>()
+    @Environment(\.accessibilityReduceMotion) private var reduceProjectMotion
+    @State private var projectLimits: [ProfileScopedID: Int] = [:]
     @State private var isLoadingOlderSessions = false
     @State private var activeStatus: HermesStatus = .idle
     @State private var pinningID: String?
@@ -153,14 +158,15 @@ struct GatewaySidebarRows: View {
                     style: style, icon: gateway.settings.mode == .local ? .desktop : .globe
                 ) {
                     DockIconButton(
-                        icon: .notePencil, label: "New chat on \(gateway.settings.name)", size: 24, style: style
+                        icon: .notePencil, label: "New chat on \(gateway.settings.name)", hasBackground: false,
+                        size: 24, style: style
                     ) {
                         onNew(gateway, nil)
                     }
                     .disabled(!gateway.canStartChat)
                     DockIconButton(
                         icon: .arrowsClockwise, label: "Refresh \(gateway.settings.name)", isBusy: gateway.isRefreshing,
-                        size: 24, style: style, action: gateway.refresh
+                        hasBackground: false, size: 24, style: style, action: gateway.refresh
                     )
                     .opacity(gateway.issue == nil ? 1 : 0)
                     .disabled(gateway.issue != nil)
@@ -173,8 +179,8 @@ struct GatewaySidebarRows: View {
             }
         case .pinned:
             sessionRows(gateway.sidebarPins.filter { profileScope.includes($0.profileID) })
-        case .projects:
-            if gateway.reachability == .connected { projectRows }
+        case .projects(let sort):
+            if gateway.reachability == .connected { projectRows(sort: sort) }
         case .session(let session, let status):
             if gateway.reachability == .connected { sessionRows([session], statusOverride: status) }
         }
@@ -190,7 +196,9 @@ struct GatewaySidebarRows: View {
     ) -> some View {
         Group {
             if showEmpty, sessions.isEmpty, gateway.issue == nil {
-                statusText(gateway.isRefreshing ? "Loading sessions…" : "No saved conversations")
+                statusText(
+                    gateway.isRefreshing ? "Loading sessions…" : "No saved conversations", loading: gateway.isRefreshing
+                )
             }
             ForEach(Array(sessions.prefix(visibleSessionLimit)), id: \.[sidebarSection: rowSection]) { session in
                 sessionRow(session, statusOverride: statusOverride)
@@ -203,7 +211,7 @@ struct GatewaySidebarRows: View {
                         visibleSessionLimit = 10
                         return
                     }
-                    visibleSessionLimit = max(10, min(visibleSessionLimit, sessions.count)) + 10
+                    visibleSessionLimit = min(visibleSessionLimit, sessions.count) + SidebarPage.size
                     guard canLoad, sessions.count < visibleSessionLimit else { return }
                     isLoadingOlderSessions = true
                     Task {
@@ -211,7 +219,7 @@ struct GatewaySidebarRows: View {
                         await gateway.loadOlderSidebarSessions(profileID: nil)
                     }
                 }
-                .buttonStyle(.dockSecondary)
+                .buttonStyle(.dockPaginationLink)
                 .disabled(isLoadingOlderSessions)
                 .dockPadding(.leading, 12)
             }
@@ -222,68 +230,102 @@ struct GatewaySidebarRows: View {
         .onReceive(gateway.panes.$detachedSessionIDs.removeDuplicates()) { detachedIDs = $0 }
     }
 
-    private var projectRows: some View {
+    private func projectRows(sort: Binding<ChatListSort>) -> some View {
         let projects = gateway.sidebarProjects.filter { profileScope.includes($0.profileID) }
         return Group {
             if let issue = gateway.projectsIssue {
                 statusText("\(gateway.settings.name) · \(issue)")
             } else if projects.isEmpty, !showsGatewayBadge {
                 if gateway.isRefreshing {
-                    statusText("Loading projects…")
+                    statusText("Loading projects…", loading: true)
                 } else {
                     statusText(
                         profileScope.profileID == nil
-                            ? "No projects on \(gateway.settings.name)" : "No projects for this bot")
+                            ? "No projects on \(gateway.settings.name)" : "No projects for this agent")
                 }
             }
-            ForEach(projects) { project in projectRow(project) }
+            let order = gateway.workspaceStore.chatProjectOrder
+            let ordered = order.ordered(
+                projects, sort: sort.wrappedValue, id: { $0.id }, activity: gateway.lastProjectActivity)
+            let visible = ordered.map(\.id)
+            ForEach(ordered) { project in projectRow(project, order: order, visible: visible, sort: sort) }
         }
         .dockPadding(.leading, 12)
     }
 
-    private func projectRow(_ project: GatewayProject) -> some View {
-        DisclosureGroup {
-            Group {
-                let sessions = gateway.sessions(in: project).filter { gateway.sidebarBotChats.includes($0) }
-                ForEach(sessions, id: \.scopedID) { sessionRow($0) }
-                switch gateway.projectSessions[project.id] {
-                case .stale(_, let message), .failed(let message), .unavailable(let message):
-                    HStack(spacing: DockSpacing.control) {
-                        statusText(message)
-                        Button("Retry") { Task { await gateway.loadSessions(in: project) } }
-                            .buttonStyle(.dockSecondary)
-                            .disabled(!gateway.canStartChat)
-                    }
-                    .dockButtonSize(.compact)
-                case .empty: statusText("No conversations")
-                case .loading, nil:
-                    if sessions.isEmpty { statusText("Loading conversations…") }
-                default: EmptyView()
-                }
+    private func projectRow(
+        _ project: GatewayProject, order: ChatProjectOrder, visible: [ProfileScopedID], sort: Binding<ChatListSort>
+    ) -> some View {
+        let expanded = expandedProjects.contains(project.id)
+        let title = SessionNavSidebarSnapshot.projectDisplayName(project.name)
+        let toggle: () -> Void = {
+            withAnimation(DockMotion.disclosure(reduceMotion: reduceProjectMotion)) {
+                if expanded { expandedProjects.remove(project.id) } else { expandedProjects.insert(project.id) }
             }
-            .task(id: gateway.canStartChat ? project.summary.sessionIDs : nil) {
-                await gateway.loadSessions(in: project)
-            }
-        } label: {
+        }
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                DockIcon(.folder, size: 14, color: .dockSecondaryText)
-                Text(SessionNavSidebarSnapshot.projectDisplayName(project.name))
-                    .dockFont(.navigation, weight: .medium).lineLimit(1)
-                if showsGatewayBadge {
-                    GatewaySessionPill(name: gateway.settings.name, isLocal: gateway.settings.mode == .local)
+                HStack(spacing: 6) {
+                    DockIcon(expanded ? .caretDown : .caretRight, size: 10, color: .dockSecondaryText)
+                    DockIcon(.folder, size: 14, color: .dockSecondaryText)
+                    Text(title)
+                        .dockFont(.navigation, weight: .medium).lineLimit(1)
+                    if showsGatewayBadge {
+                        GatewaySessionPill(name: gateway.settings.name, isLocal: gateway.settings.mode == .local)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .chatProjectDisclosure(title: title, expanded: expanded, toggle: toggle)
                 if project.name.hasPrefix("/") {
                     DockIconButton(
-                        icon: .notePencil, label: "New project chat on \(gateway.settings.name)", size: 24, style: style
+                        icon: .notePencil, label: "New project chat on \(gateway.settings.name)", hasBackground: false,
+                        size: 24, style: style
                     ) {
                         onNew(gateway, project)
                     }
                     .disabled(!gateway.canStartChat || gateway.projectsIssue != nil)
                 }
             }
+            .modifier(
+                ChatProjectReorder(
+                    order: order, sort: sort, gateway: gateway.id, id: project.id,
+                    title: title, visible: visible, trailingActions: project.name.hasPrefix("/") ? 30 : 0,
+                    toggle: toggle))
+            DockRetainedDisclosureContent(isExpanded: expanded) {
+                Group {
+                    let botChats = gateway.sidebarBotChats
+                    let sessions = gateway.sessions(in: project).filter { botChats.includes($0) }
+                    let visible = projectLimits[project.id] ?? SidebarPage.size
+                    ForEach(sessions.prefix(visible), id: \.scopedID) { sessionRow($0) }
+                    if sessions.count > SidebarPage.size {
+                        let more = SidebarPage.additional(visible: visible, total: sessions.count)
+                        Button(more == 0 ? "Show fewer" : "Show \(more) more") {
+                            projectLimits[project.id] = SidebarPage.next(visible: visible, total: sessions.count)
+                        }.buttonStyle(.dockPaginationLink)
+                    }
+                    switch gateway.projectSessions[project.id] {
+                    case .stale(_, let message), .failed(let message), .unavailable(let message):
+                        HStack(spacing: DockSpacing.control) {
+                            statusText(message)
+                            Button("Retry") { Task { await gateway.loadSessions(in: project) } }
+                                .buttonStyle(.dockSecondary)
+                                .disabled(!gateway.canStartChat)
+                        }
+                        .dockButtonSize(.compact)
+                    case .empty: statusText("No conversations")
+                    case .loading, nil:
+                        if sessions.isEmpty { statusText("Loading conversations…", loading: true) }
+                    default: EmptyView()
+                    }
+                }
+                .task(id: gateway.canStartChat ? project.summary.sessionIDs : nil) {
+                    await gateway.loadSessions(in: project)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .dockPadding(.leading, 16)
+            }
         }
-        .disclosureGroupStyle(DockDisclosureGroupStyle())
     }
 
     private func sessionRow(_ session: HermesSession, statusOverride: SidebarSessionStatus? = nil) -> some View {
@@ -301,9 +343,10 @@ struct GatewaySidebarRows: View {
                     seenAt: model.sidebarSessionSeenStore.seenAt(profileID: session.profileID, sessionID: session.id),
                     isProfileBaselined: false
                 ) : .none
+        let profile = session.profileID ?? profileScope.profileID
         let owner =
-            profileScope.profileID == nil
-            ? SidebarAgentGrouping.ownerBot(session, scopeProfileID: nil, bots: bots.bots) : nil
+            profile.flatMap { bots.botsByID[$0] }
+            ?? ((profile ?? "default").lowercased() == "default" ? bots.bots.first(where: \.isDefault) : nil)
         return SessionNavSidebarSessionRow(
             session: session, selectedSessionID: selected ? session.id : nil, sessionStatus: status,
             style: style, repositoryName: gateway.projectName(for: session), isPinned: session.isPinned,
@@ -316,7 +359,7 @@ struct GatewaySidebarRows: View {
             ownerBot: owner, ownerAvatar: owner.flatMap { bots.avatarImages[$0.id] },
             isShownInPane: detachedIDs.contains(
                 SessionPaneDrag(session: session, gatewayID: gateway.id).destination.paneID ?? ""),
-            gatewayName: showsGatewayBadge ? gateway.settings.name : nil,
+            gatewayName: gateway.settings.name,
             isLocalGateway: gateway.settings.mode == .local, gatewayID: gateway.id,
             onOpenSplit: { drag in
                 gateway.panes.open(drag)
@@ -326,9 +369,9 @@ struct GatewaySidebarRows: View {
         .equatable()
     }
 
-    private func statusText(_ text: String) -> some View {
-        Text(text)
-            .dockFont(.body).foregroundStyle(Color.dockSecondaryText)
+    private func statusText(_ text: String, loading: Bool = false) -> some View {
+        ChatSidebarNotice(text: text, loading: loading)
+            .foregroundStyle(Color.dockSecondaryText)
             .dockPadding(.horizontal, 12).dockPadding(.vertical, 6)
     }
 }

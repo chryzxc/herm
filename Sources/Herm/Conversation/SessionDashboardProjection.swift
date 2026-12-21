@@ -32,6 +32,19 @@ struct SessionDashboardRow: Identifiable, Equatable, Sendable {
 }
 
 enum SessionDashboardProjection {
+    /// Sidebar-only changes such as renaming or refreshing should not start a board rebuild.
+    static func sameBoardInputs(_ lhs: SessionNavSidebarSnapshot, _ rhs: SessionNavSidebarSnapshot) -> Bool {
+        let a = lhs.inputs
+        let b = rhs.inputs
+        return a.activeSessionID == b.activeSessionID && a.activeStatus == b.activeStatus
+            && a.profileScopeID == b.profileScopeID && a.activeSessions == b.activeSessions
+            && a.attention == b.attention && a.latestActivities == b.latestActivities
+            && a.pendingPrompts == b.pendingPrompts && a.seenAtByKey == b.seenAtByKey
+            && a.baselinedProfiles == b.baselinedProfiles && lhs.attentionDots == rhs.attentionDots
+            && lhs.projectNameBySessionID == rhs.projectNameBySessionID
+            && lhs.unreadInventory.sessions == rhs.unreadInventory.sessions
+    }
+
     static func aliases(in inputs: SessionNavSidebarSnapshot.Inputs) -> [String: String] {
         Dictionary(
             inputs.activeSessions.filter {
@@ -51,19 +64,21 @@ enum SessionDashboardProjection {
         let aliases = aliases(in: inputs)
         // Saved records own identity and visibility; a live runtime alias is not another chat.
         // Every bot's chats share one board; the all-bot scan covers the unselected bots.
-        let saved = inputs.sessions + inputs.pinnedSessions + allBotConversations
+        let saved = [inputs.sessions, inputs.pinnedSessions, allBotConversations].joined()
         let scanned: [HermesSession]
         switch inputs.allBotSessionsState {
         case .ready(let rows), .stale(let rows, _): scanned = rows
         default: scanned = []
         }
         let internalSessions = Set(
-            (saved + scanned).lazy.filter { !$0.appearsInSessionList }.map {
+            [inputs.sessions, inputs.pinnedSessions, allBotConversations, scanned].joined().lazy.filter {
+                !$0.appearsInSessionList
+            }.map {
                 ProfileScopedID(
                     profileID: $0.profileID ?? inputs.profileScopeID ?? "default", resourceID: aliases[$0.id] ?? $0.id)
             })
-        let savedIDs = Set(saved.map(\.id))
-        let known = saved.filter { session in
+        let savedIDs = Set(saved.lazy.map(\.id))
+        let known = saved.lazy.filter { session in
             guard let storedID = aliases[session.id], storedID != session.id else { return true }
             return !savedIDs.contains(storedID)
         }.map { session in
@@ -75,7 +90,8 @@ enum SessionDashboardProjection {
                 hasUnreadUpdate: session.hasUnreadUpdate, isPinned: session.isPinned, modelName: session.modelName)
         }
 
-        let knownIDs = Set(known.map(\.id))
+        let knownRows = Array(known)
+        let knownIDs = Set(knownRows.lazy.map(\.id))
         let active = inputs.activeSessions.filter {
             let profile = $0.profileID ?? inputs.profileScopeID ?? "default"
             let storedID = $0.storedSessionID ?? aliases[$0.id] ?? $0.id
@@ -90,7 +106,7 @@ enum SessionDashboardProjection {
                 isWorking: SessionLifecyclePresentation.status(for: summary) == .active)
         }
         // A runtime alias can omit the source of its saved execution transcript.
-        return (known + active).filter {
+        return [knownRows, active].joined().filter {
             $0.appearsInSessionList
                 && !internalSessions.contains(
                     .init(

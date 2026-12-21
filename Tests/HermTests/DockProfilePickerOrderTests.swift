@@ -6,6 +6,70 @@ import Testing
 
 @MainActor
 struct DockProfilePickerOrderTests {
+    @Test func agentGatewayDisclosuresAreIndependent() {
+        var collapsed = Set<String>()
+        let state = Binding(get: { collapsed }, set: { collapsed = $0 })
+        let first = state.agentGatewayExpanded("first")
+        let second = state.agentGatewayExpanded("second")
+        #expect(first.wrappedValue && second.wrappedValue)
+        first.wrappedValue.toggle()
+        #expect(!state.agentGatewayExpanded("first").wrappedValue && second.wrappedValue)
+        second.wrappedValue.toggle()
+        first.wrappedValue.toggle()
+        #expect(first.wrappedValue && !second.wrappedValue)
+    }
+
+    @Test func mixedDirectoryRestoresManualOrderAfterSortingAndReloading() throws {
+        let suite = "mixed-order-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let bots = profiles(["one", "two"])
+        let store = BotFolderStore(defaults: defaults)
+        let folder = store.create(name: "Work")
+        let room = GroupRoom(id: "room", name: "Team", members: [], updatedAt: Date(timeIntervalSince1970: 10))
+        let latest = HermesSession(
+            id: "child", profileID: "one", title: "Review", preview: "", startedAt: nil,
+            updatedAt: Date(timeIntervalSince1970: 30), messageCount: 1, source: "desktop")
+        func outline(_ sort: ChatListSort) -> BotDirectoryOrder {
+            let order = DockProfilePickerOrder(defaults: defaults)
+            let items = [BotChatsItem.room(room, room.updatedAt)] + order.ordered(bots).map(BotChatsItem.bot)
+            return BotDirectoryOrder(
+                sections: BotChatsOrdering.sections(items, folders: store.folders, isSearching: false),
+                order: order, gateway: "local", sort: sort, sessions: ["one": [latest]])
+        }
+        let key = "folder:" + folder
+        outline(.manual).move(key, beside: "room:room", after: true, parent: nil, store: store, bots: bots)
+        outline(.manual).move("bot:two", beside: key, after: false, parent: nil, store: store, bots: bots)
+        let manual = ["room:room", "bot:two", key, "bot:one"]
+        #expect(outline(.manual).root.map(\.id) == manual)
+        let byDate = outline(.date)
+        #expect(byDate.root.map(\.id) == ["bot:one", "room:room", key, "bot:two"])
+        byDate.move("room:room", beside: nil, after: true, parent: folder, store: store, bots: bots)
+        #expect(outline(.manual).root.map(\.id) == manual)
+        #expect(DockProfilePickerOrder(defaults: defaults).ids == ["two", "one"])
+        outline(.manual).move("room:room", beside: nil, after: true, parent: folder, store: store, bots: bots)
+        #expect(outline(.manual).siblings[folder] == ["room:room"])
+        #expect(outline(.date).root.map(\.id) == ["bot:one", key, "bot:two"])
+        outline(.manual).move("room:room", beside: key, after: true, parent: nil, store: store, bots: bots)
+        #expect(outline(.manual).root.map(\.id) == ["bot:two", key, "room:room", "bot:one"])
+    }
+
+    @Test func agentDirectoryDropsPersistWithinTheirGateway() throws {
+        let suite = "agent-directory-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let bots = profiles(["one", "two", "three"])
+        let order = DockProfilePickerOrder(defaults: defaults)
+        let drag = SessionAgentDrag(gateway: "local", id: "one")
+        #expect(!drag.drop(on: "two", gateway: "peer", bots: bots, order: order))
+        #expect(!drag.drop(on: "one", gateway: "local", bots: bots, order: order))
+        #expect(order.ids.isEmpty)
+        #expect(drag.drop(on: "three", gateway: "local", bots: bots, order: order))
+        #expect(DockProfilePickerOrder(defaults: defaults).ids == ["two", "three", "one"])
+        #expect(drag.drop(on: "two", gateway: "local", bots: bots, order: order))
+        #expect(order.ids == ["one", "two", "three"])
+    }
+
     /// A held pointer past the top of an overflow list walks the last profile to slot zero
     /// inside one drag, using the real clip's travel rather than repeated pointer events.
     @Test(arguments: [CGFloat(40), CGFloat(50)])
@@ -334,7 +398,9 @@ struct DockProfilePickerOrderTests {
         #expect(selections == 1)
     }
 
-    @Test func railKeepsReorderingWhilePointerIsHeldBelowItsClip() async throws {
+    @Test(arguments: [Axis.vertical, .horizontal])
+    func railKeepsReorderingWhilePointerIsHeldBeyondItsClip(axis: Axis) async throws {
+        let horizontal = axis == .horizontal
         _ = NSApplication.shared
         let suite = "profile-rail-drag-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -343,7 +409,7 @@ struct DockProfilePickerOrderTests {
         let order = DockProfilePickerOrder(defaults: defaults)
         var selections = 0
         let rail = DockProfilePickerList(
-            bots: bots, order: order, style: DockThemePalette(theme: .clean), isRail: true
+            bots: bots, order: order, style: DockThemePalette(theme: .clean), isRail: true, axis: axis
         ) { bot in
             Button {
                 selections += 1
@@ -354,7 +420,7 @@ struct DockProfilePickerOrderTests {
             }
             .buttonStyle(.dockHover)
         }
-        .frame(width: DockBotRailMetrics.width, height: 180)
+        .frame(width: horizontal ? 180 : DockBotRailMetrics.width, height: horizontal ? 72 : 180)
         let host = NSHostingView(rootView: rail.frame(width: 200, height: 300))
         let window = NSWindow(
             contentRect: CGRect(x: 100, y: 100, width: 200, height: 300),
@@ -368,8 +434,14 @@ struct DockProfilePickerOrderTests {
         let scroll = try #require(scrollView(in: host))
         let clip = scroll.contentView
         let viewport = clip.convert(clip.bounds, to: nil)
-        let start = NSPoint(x: viewport.midX, y: viewport.maxY - 6 - DockBotRailMetrics.rowSize / 2)
-        let outside = NSPoint(x: viewport.midX, y: viewport.minY - 20)
+        let start =
+            horizontal
+            ? NSPoint(x: viewport.minX + 6 + DockBotRailMetrics.horizontalItemWidth / 2, y: viewport.midY)
+            : NSPoint(x: viewport.midX, y: viewport.maxY - 6 - DockBotRailMetrics.rowSize / 2)
+        let outside =
+            horizontal
+            ? NSPoint(x: viewport.maxX + 20, y: viewport.midY)
+            : NSPoint(x: viewport.midX, y: viewport.minY - 20)
         func send(_ type: NSEvent.EventType, at location: NSPoint) throws {
             let event = try #require(
                 NSEvent.mouseEvent(
@@ -382,15 +454,22 @@ struct DockProfilePickerOrderTests {
         try send(.leftMouseUp, at: start)
         #expect(selections == 1)
         try send(.leftMouseDown, at: start)
-        try send(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y - 12))
+        try send(
+            .leftMouseDragged,
+            at: horizontal ? NSPoint(x: start.x + 12, y: start.y) : NSPoint(x: start.x, y: start.y - 12))
         try await Task.sleep(for: .milliseconds(80))
         try send(.leftMouseDragged, at: outside)
 
-        for _ in 0..<60 where order.ordered(bots).last?.id != bots.first?.id {
+        for _ in 0..<90 where order.ordered(bots).last?.id != bots.first?.id {
             try await Task.sleep(for: .milliseconds(50))
         }
         try send(.leftMouseUp, at: outside)
         #expect(order.ordered(bots).last?.id == bots.first?.id)
+        #expect(DockProfilePickerOrder(defaults: defaults).ordered(bots).last?.id == bots.first?.id)
+        if horizontal {
+            #expect(clip.bounds.minX > 0)
+            #expect(DockEdgeAutoscroll.scrollStep(in: scroll, toward: .towardStart, axis: axis) < 0)
+        }
         #expect(selections == 1)
     }
 

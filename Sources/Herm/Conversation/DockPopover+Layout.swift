@@ -108,12 +108,13 @@ extension DockPopover {
             }
             .onReceive(NotificationCenter.default.publisher(for: .hermRevealInspector)) { notification in
                 guard let section = notification.object as? SessionInspector.Section,
-                    notification.userInfo?["conversation"] as? ObjectIdentifier == ObjectIdentifier(model)
+                    let conversation = section.revealTarget(
+                        for: notification, primary: model, gatewayChat: gatewayChatWorkspace?.activeConversation)
                 else { return }
                 if section == .browser {
-                    SessionBrowserStore.shared.present(nil, model: model)
+                    SessionBrowserStore.shared.present(nil, model: conversation)
                 }
-                showSessionRailInspector(section)
+                showSessionRailInspector(section, conversation: conversation)
             }
             .onReceive(SessionMessageTabs.shared.workspace(WorkspaceIdentity.session(model)).openRequests) { _ in
                 inspectorScope = .session
@@ -495,7 +496,7 @@ extension DockPopover {
     /// Sessions in Chats; every bot and group room on the Bots page.
     var desktopLeadingPanel: DesktopNavigationPane {
         DesktopNavigationPane(
-            content: fullscreenSurface == .bots ? .bots(botsListPanel) : .sessions(sessionNavQueue),
+            content: sessionNavQueue,
             history: navigationHistoryControls,
             visible: hostPresentation.isVisible && showsChatsPanel && !isNarrowLayout && !hidesChatList)
     }
@@ -547,7 +548,7 @@ extension DockPopover {
             agentUpdateService: agentUpdateService,
             navigationState: sessionNavNavigation,
             dockThemeStore: dockThemeStore,
-            isChatsActive: !isBotsActive && (showsChatsPanel || fullscreenSurface == .chatGrid),
+            isChatsActive: isBotsActive || showsChatsPanel || fullscreenSurface == .chatGrid,
             isBotsActive: isBotsActive,
             isGitHubActive: fullscreenSurface == .pullRequests || fullscreenSurface == .issues,
             onOpenChats: {
@@ -579,7 +580,10 @@ extension DockPopover {
             isHermesConnected: workspaceModel.isHermesConnected,
             hermesConnectionIssue: workspaceModel.hermesConnectionIssue,
             // A failure lands in `hermesConnectionIssue` through the gateway.
-            onReconnect: { try await workspaceModel.controlRPCClient.connect() },
+            onReconnect: {
+                workspaceModel.prepareForManualReconnect()
+                try await workspaceModel.controlRPCClient.connect()
+            },
             isDockedWindow: usesWindowChrome,
             onFullscreenToggle: toggleFullscreen,
             onOpenWindow: onOpenWindow
@@ -767,7 +771,7 @@ extension DockPopover {
             if gateway == nil, fullscreenSurface == .bots, isCreatingBot {
                 conversationToolbar(
                     identity: AnyView(
-                        Text("New Bot")
+                        Text("New Agent")
                             .dockFont(.navigation, weight: .semibold)
                             .dockPadding(.horizontal, 8)),
                     groupActions: nil)
@@ -1039,6 +1043,12 @@ extension DockPopover {
                 )
             }
         }
+        .environment(
+            \.sidebarPickerProfileID,
+            sessionNavNavigation.pickerAgent?.profile(
+                on: ownerID ?? workspaceModel.gatewaySettings.id,
+                sidebarVisible: showsChatsPanel && !isNarrowLayout && !hidesChatList)
+        )
         .environment(\.showsBotMainChatEmptyState, showsBotMainChatEmptyState)
     }
 

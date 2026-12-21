@@ -1,5 +1,7 @@
+import AppKit
 import Combine
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Herm
@@ -265,6 +267,101 @@ struct GroupChatPreviewTests {
         #expect(store.lastMessages["r"]?.text == "You: message 2")
     }
 
+    @Test func emptyLaunchProfileFindsDefaultRoomsAndRoutesTheirActions() async throws {
+        let client = PreviewRoomClient()
+        client.roomName = nil
+        client.defaultRoomName = "Shared discussion"
+        let store = GroupChatStore()
+        store.bind(to: client)
+        #expect(await store.refreshRooms())
+        #expect(store.rooms.map(\.name) == ["Shared discussion"])
+        #expect(client.defaultRequests.contains("groups.log"))
+        await store.poll("root-room")
+        #expect(client.defaultRequests.contains("groups.state"))
+        #expect(await store.rename("root-room", to: "Updated discussion"))
+        #expect(client.defaultRequests.contains("groups.rename"))
+        client.roomName = "New discussion"
+        #expect(await store.refreshRooms())
+        #expect(Set(store.rooms.map(\.id)) == ["r", "root-room"])
+        client.failDefaultList = true
+        #expect(await store.refreshRooms() == false)
+        #expect(store.rooms.count == 2)
+        client.failDefaultList = false
+        client.defaultRoomName = nil
+        #expect(await store.refreshRooms())
+        #expect(store.rooms.map(\.id) == ["r"])
+    }
+
+    @Test func mergedDirectoryRefreshesRoomsEvenWithoutAgents() async throws {
+        let app = NSApplication.shared
+        let previous = app.value(forKey: "accessibilityEnhancedUserInterface")
+        app.setValue(true, forKey: "accessibilityEnhancedUserInterface")
+        defer { app.setValue(previous, forKey: "accessibilityEnhancedUserInterface") }
+        let primary = BotModeModel()
+        let peer = BotModeModel()
+        let localClient = PreviewRoomClient()
+        let remoteClient = PreviewRoomClient()
+        localClient.roomName = "Local discussion"
+        remoteClient.roomName = nil
+        let runtime = DockModel(loadArchives: false, rpcClient: remoteClient)
+        defer { runtime.shutdown() }
+        runtime.isHermesConnected = true
+        primary.groupChats.bind(to: localClient)
+        peer.groupChats.bind(to: remoteClient)
+        // The first inventory can be empty before the sidebar becomes visible.
+        _ = await peer.groupChats.refreshRooms()
+        #expect(peer.groupChats.rooms.isEmpty)
+        remoteClient.roomName = "Peer discussion"
+        let style = DockThemePalette(theme: .clean)
+        let sources = [
+            GatewayBotListSource(gatewayID: nil, name: "Primary", isLocal: true, bots: primary),
+            GatewayBotListSource(gatewayID: "peer", name: "Secondary", isLocal: false, bots: peer, runtime: runtime),
+        ]
+        let directory = VStack {
+            ForEach(sources) { source in
+                SessionAgentDirectory(
+                    order: DockProfilePickerOrder(), sort: .manual, gateway: nil, runtime: runtime, roster: source.bots,
+                    bots: [], sessions: [],
+                    scope: nil, showsGatewayHeader: true, prefix: source.id, source: source,
+                    folders: source.bots.folders,
+                    query: "", renameRequest: .constant(nil), selectedRoomID: nil, panes: SessionPaneStore(),
+                    openRoom: { _ in }, selectedID: nil, style: style, isExpanded: .constant(true),
+                    collapsed: .constant([]), limits: .constant([:]), open: { _ in }, create: { _ in },
+                    row: { _ in EmptyView() })
+            }
+        }
+        let host = NSHostingView(
+            rootView: directory.frame(width: 340, height: 520).environment(\.dockHostVisible, true))
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 340, height: 520), styleMask: .borderless,
+            backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+
+        func labels(_ view: AnyObject) -> [String] {
+            [view.accessibilityLabel?() ?? "", String(describing: view.accessibilityValue?() ?? "")]
+                + (view.accessibilityChildren?() ?? []).flatMap { labels($0 as AnyObject) }
+        }
+        func waitFor(_ text: String) async throws {
+            for _ in 0..<60 {
+                host.layoutSubtreeIfNeeded()
+                if labels(host).contains(where: { $0.contains(text) }) { return }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            Issue.record("Missing group sidebar label: \(text)")
+        }
+        try await waitFor("Local discussion")
+        try await waitFor("Peer discussion")
+        #expect(primary.groupChats.rooms.first?.id == peer.groupChats.rooms.first?.id)
+        runtime.isHermesConnected = false
+        try await waitFor("Showing saved group chats")
+        remoteClient.roomName = "Reconnected discussion"
+        runtime.isHermesConnected = true
+        try await waitFor("Reconnected discussion")
+        #expect(primary.groupChats.rooms.first?.name == "Local discussion")
+    }
+
     private func boundStore(_ client: PreviewRoomClient) async -> GroupChatStore? {
         let store = GroupChatStore()
         let (started, didStart) = AsyncStream<Void>.makeStream()
@@ -303,6 +400,10 @@ struct GroupChatPreviewTests {
 @MainActor
 private final class PreviewRoomClient: HermesRPCClientProtocol {
     var onEvent: ((String, [String: Any]) -> Void)?
+    var roomName: String? = "r"
+    var defaultRoomName: String?
+    var failDefaultList = false
+    var defaultRequests: [String] = []
     var revision = 1
     var stateRevision: Int?
     var logRevision: Int?
@@ -324,9 +425,21 @@ private final class PreviewRoomClient: HermesRPCClientProtocol {
     func close() {}
 
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
+        let root = params["profile"] as? String == "default"
+        if root { defaultRequests.append(method) }
+        if let id = params["room_id"] as? String { #expect(root == (id == "root-room")) }
         switch method {
         case "groups.capabilities": return ["driver": true]
-        case "groups.list": return ["rooms": [["room_id": "r", "latest_seq": revision, "members": []]]]
+        case "groups.list":
+            if root && failDefaultList { throw HermesGateway.GatewayError.disconnected }
+            if root {
+                guard let defaultRoomName else { return ["rooms": []] }
+                return [
+                    "rooms": [["room_id": "root-room", "name": defaultRoomName, "latest_seq": revision, "members": []]]
+                ]
+            }
+            guard let roomName else { return ["rooms": []] }
+            return ["rooms": [["room_id": "r", "name": roomName, "latest_seq": revision, "members": []]]]
         case "groups.state":
             let result: [String: Any] =
                 malformedState

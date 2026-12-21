@@ -5,6 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SessionNavQueue: View, Equatable {
+    let chatSections: BotChatsPage?
     /// Command-only references. Render state for the rail comes from the
     /// deduplicated sidebar snapshot so streaming publications cannot rebuild
     /// the navigation hierarchy.
@@ -39,7 +40,7 @@ struct SessionNavQueue: View, Equatable {
     let onOpenPullRequests: () -> Void
     let onOpenIssues: () -> Void
     let onOpenTiles: (() -> Void)?
-    let onCreateBot: (() -> Void)?
+    let onCreateBot: ((String?) -> Void)?
     let showsFullscreenToggle: Bool
     let isFullscreen: Bool
     let onFullscreenToggle: () -> Void
@@ -48,6 +49,10 @@ struct SessionNavQueue: View, Equatable {
     let isDockedWindow: Bool
     let showsWindowTitleRow: Bool
     @Binding var isSidebarCollapsed: Bool
+    private enum AgentLayout: String {
+        case horizontal, picker, rail
+    }
+    @AppStorage("herm.chats.inlineAgentLayout") private var inlineAgentLayout = AgentLayout.horizontal
     @AppStorage("herm.chats.usesBotRail") private var usesBotRail = false
     @AppStorage("herm.sessions.hiddenSidebarOptions") private var hiddenSidebarOptions =
         SessionRailSection.defaultHiddenOptions
@@ -56,6 +61,51 @@ struct SessionNavQueue: View, Equatable {
     @State private var remoteArchiveUnavailable = Set<String>()
     @State private var archiveMutationRevision: UInt64 = 0
     @State private var sidebarLiveResults: [String: SidebarLiveResult] = [:]
+    @AppStorage("herm.chatSort.projects") private var projectSort = ChatListSort.manual
+    @AppStorage("herm.chatSort.directory") private var directorySort = ChatListSort.manual
+    @AppStorage("herm.chatSort.pins") private var pinSort = ChatListSort.manual
+    @AppStorage("herm.chatSort.switcher") private var switcherSort = ChatListSort.manual
+
+    private enum ChatLayout: String, CaseIterable {
+        case overview = "Overview"
+        case all = "All"
+        case agents = "Agents only"
+        case sessions = "Sessions only"
+        case projects = "By project"
+        case automations = "Runs"
+
+        // Display names can change independently of the saved layout keys.
+        var title: String {
+            switch self {
+            case .overview: "All"
+            case .all: "Inbox"
+            case .agents: "Agents & Groups"
+            case .projects: "Projects only"
+            case .sessions, .automations: rawValue
+            }
+        }
+
+        var icon: Ph {
+            switch self {
+            case .overview: .squaresFour
+            case .all: .tray
+            case .agents: .usersThree
+            case .sessions: .chatCircleText
+            case .projects: .folder
+            case .automations: .clock
+            }
+        }
+    }
+    @AppStorage("herm.chatLayout") private var savedChatLayout = ChatLayout.all.rawValue
+    private var chatLayout: ChatLayout {
+        get { savedChatLayout == "Groups" ? .agents : ChatLayout(rawValue: savedChatLayout) ?? .all }
+        nonmutating set { savedChatLayout = newValue.rawValue }
+    }
+    @State private var pinnedOnly = false
+    @State private var collapsedAgentGateways = Set<String>()
+    @State private var collapsedAgents = Set<String>()
+    @State private var agentLimits: [String: Int] = [:]
+    @State private var folderRenames: [String: String] = [:]
     @State private var sessionSearchQuery = ""
     @State private var loadingOlderRecents: SessionRecentsType?
     private struct Search: Equatable, Sendable {
@@ -80,12 +130,13 @@ struct SessionNavQueue: View, Equatable {
 
     @State private var sessionSearchResults: SearchResult?
     @State private var isProfileSelectorPresented = false
-    @State private var isProfileHovering = false
     @State private var botRailViewport: CGRect = .zero
     @State private var creatingProjectPath: String?
     @State private var isShowingProjectSheet = false
     private let sidebarSessionSeenStore = SidebarSessionSeenStore.shared
     @State private var botUnreadCounts: [String: Int] = [:]
+    @State private var projectRows = SidebarProjectRows()
+    @State private var scopedRecents = SidebarScopedRecents()
     private let reminders = SidebarReminders.shared
     private var reminderScope: SidebarReminderScope {
         SidebarReminderScope(
@@ -176,6 +227,7 @@ struct SessionNavQueue: View, Equatable {
     @Environment(\.dockHostVisible) private var hostVisible
 
     init(
+        chatSections: BotChatsPage? = nil,
         model: DockModel,
         botMode: BotModeModel,
         workspaceStore: WorkspaceStore,
@@ -203,7 +255,7 @@ struct SessionNavQueue: View, Equatable {
         onOpenPullRequests: @escaping () -> Void,
         onOpenIssues: @escaping () -> Void,
         onOpenTiles: (() -> Void)? = nil,
-        onCreateBot: (() -> Void)? = nil,
+        onCreateBot: ((String?) -> Void)? = nil,
         showsFullscreenToggle: Bool,
         isFullscreen: Bool,
         onFullscreenToggle: @escaping () -> Void,
@@ -240,6 +292,7 @@ struct SessionNavQueue: View, Equatable {
         self.onSelectTask = onSelectTask
         self.onOpenGlobal = onOpenGlobal
         self.onOpenArtifacts = onOpenArtifacts
+        self.chatSections = chatSections
         self.onOpenBotChat = onOpenBotChat
         self.onOpenPullRequests = onOpenPullRequests
         self.onOpenIssues = onOpenIssues
@@ -260,7 +313,8 @@ struct SessionNavQueue: View, Equatable {
     /// objects and sidebar snapshot still drive its updates.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         MainActor.assumeIsolated {
-            lhs.activeSessionID == rhs.activeSessionID
+            lhs.chatSections == rhs.chatSections
+                && lhs.activeSessionID == rhs.activeSessionID
                 && lhs.gatewaySession == rhs.gatewaySession
                 && lhs.activeGlobalTab == rhs.activeGlobalTab
                 && lhs.isArtifactsActive == rhs.isArtifactsActive
@@ -282,7 +336,7 @@ struct SessionNavQueue: View, Equatable {
     }
 
     private var primaryGatewayName: String? {
-        showsGatewayBadges ? model.gatewaySettings.name : nil
+        model.gatewaySettings.name
     }
 
     private var isPrimaryGatewayLocal: Bool { GatewayConnectionStore.isLocalBackend }
@@ -336,8 +390,7 @@ struct SessionNavQueue: View, Equatable {
 
     /// The owning bot's pill, only when the rail mixes profiles.
     private func ownerBot(_ session: HermesSession) -> BotSummary? {
-        guard showsAllProfiles,
-            let owner = SidebarAgentGrouping.owner(session, scopeProfileID: sidebarSnapshot.inputs.profileScopeID),
+        guard let owner = SidebarAgentGrouping.owner(session, scopeProfileID: sidebarSnapshot.inputs.profileScopeID),
             let bot = botMode.botsByID[owner], !bot.isHidden
         else { return nil }
         return bot
@@ -397,7 +450,12 @@ struct SessionNavQueue: View, Equatable {
         let archiveRequest = archiveRequest
         let liveRequest = sidebarLiveRequest
         let peerArchives = remoteArchiveRequests
+        let pickerAgent = visiblePickerAgent
         listPanel(style: style)
+            .environment(\.sidebarPickerProfileID, pickerAgent?.profileID)
+            .onChange(of: pickerAgent, initial: true) { _, agent in
+                if navigationState.pickerAgent != agent { navigationState.pickerAgent = agent }
+            }
             .environment(\.reminderScope, reminderScope)
             .onChange(of: primaryGatewayID) { _, _ in sidebarUndo = nil }
             .onChange(of: model.profileScopeID) { _, _ in sidebarUndo = nil }
@@ -498,16 +556,15 @@ struct SessionNavQueue: View, Equatable {
         }
 
         DockMenu {
-            DockMenu {
-                DockMenuChoices(selection: $usesBotRail) {
-                    DockMenuOption("Bot rail", value: true, leading: AnyView(DockIcon(.sidebarSimple, size: 14)))
-                    DockMenuOption("Bot menu", value: false, leading: AnyView(DockIcon(.caretUpDown, size: 14)))
+            if showsAgentLayoutOptions {
+                DockMenu {
+                    agentLayoutChoices
+                } label: {
+                    Text("Agent switcher layout")
                 }
-            } label: {
-                Text("Bot switcher layout")
             }
             DockMenu {
-                ForEach(SessionRailSection.filterOptions, id: \.self) { option in
+                ForEach([SessionRailSection.unread, .running, .archived], id: \.self) { option in
                     Toggle(
                         option.title,
                         isOn: Binding(
@@ -547,10 +604,7 @@ struct SessionNavQueue: View, Equatable {
                 .frame(height: DockWindowChrome.titleRowHeight)
                 .dockShellChrome()
             }
-            if !gatewayWorkspaces.workspaces.isEmpty && !showsBotRail {
-                GatewaySidebarScopeBar(picker: sidebarGatewayPicker, style: style)
-                    .dockPadding(.top, 8)
-            }
+
             HStack(alignment: .top, spacing: 0) {
                 if showsBotRail {
                     botRail(style: style)
@@ -563,28 +617,228 @@ struct SessionNavQueue: View, Equatable {
         .frame(maxWidth: .infinity)
     }
 
+    private var chatViewMenu: some View {
+        let selection = Binding(
+            get: { chatLayout },
+            set: { layout in
+                chatLayout = layout
+                pinnedOnly = false
+                sessionSearchQuery = ""
+            })
+        return DockMenu {
+            DockMenuSection("Chat view") {
+                DockMenuChoices(selection: selection) {
+                    ForEach(ChatLayout.allCases, id: \.self) { layout in
+                        DockMenuOption(layout.title, value: layout, leading: AnyView(DockIcon(layout.icon, size: 14)))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                DockIcon(.slidersHorizontal, size: 14, color: .dockSecondaryText)
+                Text(chatLayout.title).dockFont(.body, weight: .medium).lineLimit(1)
+                DockIcon(.caretDown, size: 10, color: .dockSecondaryText)
+            }
+            .foregroundStyle(Color.dockPrimaryText)
+            .frame(minHeight: DockLayout.iconControlSize)
+            .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("sidebar.view")
+        .accessibilityLabel("Chat view")
+        .accessibilityValue(chatLayout.title)
+        .help("Change chat view")
+    }
+
+    private var showsPinnedFilter: Bool { chatLayout == .all || chatLayout == .sessions || chatLayout == .projects }
+
+    private var showsAgentLayoutOptions: Bool {
+        (chatLayout == .all || chatLayout == .sessions || chatLayout == .projects) && !pinnedOnly
+            && !isSearchingSessions
+    }
+
+    private func sortChoices(_ selection: Binding<ChatListSort>) -> some View {
+        DockMenuChoices(selection: selection) {
+            DockMenuOption("Newest first", value: ChatListSort.date, leading: AnyView(DockIcon(.clock, size: 14)))
+            DockMenuOption(
+                "Manual order", value: ChatListSort.manual, leading: AnyView(DockIcon(.dotsSixVertical, size: 14)))
+        }
+    }
+
+    private func sortMenu(_ selection: Binding<ChatListSort>, name: String) -> some View {
+        DockMenu {
+            sortChoices(selection)
+        } label: {
+            DockIconButtonLabel(icon: .arrowsDownUp, hasBackground: false, size: DockLayout.iconControlSize)
+        }
+        .help("Sort \(name) · \(selection.wrappedValue.rawValue)")
+        .accessibilityLabel("Sort \(name)")
+        .accessibilityValue(selection.wrappedValue.rawValue)
+    }
+
+    @ViewBuilder private var agentLayoutChoices: some View {
+        let selection = Binding<AgentLayout>(
+            get: { usesBotRail ? .rail : inlineAgentLayout },
+            set: { layout in
+                isProfileSelectorPresented = false
+                if layout != .rail { inlineAgentLayout = layout }
+                usesBotRail = layout == .rail
+            })
+        DockMenuSection("Agent layout") {
+            DockMenuChoices(selection: selection) {
+                DockMenuOption(
+                    "Horizontal list", value: AgentLayout.horizontal, leading: AnyView(DockIcon(.usersThree, size: 14)))
+                DockMenuOption(
+                    "Agent picker", value: AgentLayout.picker, leading: AnyView(DockIcon(.caretUpDown, size: 14)))
+                DockMenuOption(
+                    "Agent rail", value: AgentLayout.rail, leading: AnyView(DockIcon(.sidebarSimple, size: 14)))
+            }
+        }
+        DockMenuSection("Agent order") { sortChoices($switcherSort) }
+    }
+
+    @ViewBuilder private func newAgentAction(_ style: DockThemePalette) -> some View {
+        if let onCreateBot {
+            if gatewayWorkspaces.workspaces.isEmpty {
+                DockIconButton(icon: .plus, label: "New Agent", hasBackground: false, style: style) { onCreateBot(nil) }
+                    .disabled(!botMode.canCreateBots)
+            } else {
+                DockMenu {
+                    DockMenuSection("Choose a gateway") {
+                        Button(model.gatewaySettings.name, icon: isPrimaryGatewayLocal ? .desktop : .globe) {
+                            onCreateBot(nil)
+                        }
+                        .disabled(!botMode.canCreateBots)
+                        ForEach(gatewayWorkspaces.workspaces) { gateway in
+                            Button(gateway.settings.name, icon: gateway.settings.mode == .local ? .desktop : .globe) {
+                                onCreateBot(gateway.id)
+                            }
+                            .disabled(gateway.reachability != .connected || !gateway.bots.canCreateBots)
+                        }
+                    }
+                } label: {
+                    DockIconButtonLabel(icon: .plus, hasBackground: false, size: 28, style: style)
+                }
+                .fixedSize()
+                .help("New Agent")
+                .accessibilityLabel("New Agent")
+            }
+        }
+    }
+
+    private var showsProjectActions: Bool {
+        chatLayout == .projects && !pinnedOnly && !isSearchingSessions && selectedGatewayIsReady
+    }
+
+    private func projectToolbarActions(_ style: DockThemePalette) -> some View {
+        let refreshing =
+            (includesPrimaryGateway && sidebarSnapshot.inputs.isRefreshingProjectNavigation)
+            || scopedGateways.contains(where: \.isRefreshing)
+        return DockToolGroup {
+            if includesPrimaryGateway && showsProjectsForSelectedBot {
+                DockIconButton(
+                    icon: .plus, label: "New project or add folder", hasBackground: false,
+                    size: DockLayout.iconControlSize, style: style
+                ) {
+                    isShowingProjectSheet = true
+                }
+            }
+            DockIconButton(
+                icon: .arrowsClockwise, label: refreshing ? "Refreshing projects…" : "Refresh projects",
+                isBusy: refreshing, hasBackground: false, size: DockLayout.iconControlSize, style: style
+            ) {
+                if includesPrimaryGateway { controlCenter.refreshProjectNavigation() }
+                for gateway in scopedGateways { gateway.refresh() }
+            }
+        }
+    }
+
+    private func directoryActions(_ page: BotChatsPage, style: DockThemePalette) -> some View {
+        AgentDirectoryActions(page: page, style: style, createAgent: onCreateBot) { source in
+            sessionSearchQuery = ""
+            let id = source.gatewayID ?? primaryGatewayID
+            collapsedAgentGateways.remove(id)
+            folderRenames[id] = source.bots.folders.create()
+        }
+    }
+
+    private func chatToolbar(_ style: DockThemePalette, inbox: ConversationList?, runs: ConversationList?) -> some View
+    {
+        HStack(spacing: 2) {
+            chatViewMenu
+            Spacer(minLength: 0)
+            if chatLayout == .agents {
+                sortMenu($directorySort, name: "agents and groups")
+            } else if showsProjectActions {
+                sortMenu($projectSort, name: "projects")
+            } else if pinnedOnly, includesPrimaryGateway, pinnedSessionPresentation.sessions.count > 1 {
+                sortMenu($pinSort, name: "pinned chats")
+            }
+            if chatLayout == .agents, let page = chatSections {
+                directoryActions(page, style: style)
+            } else if let inbox {
+                conversationActions(inbox, type: .conversations, style: style)
+            } else if let runs {
+                conversationActions(runs, type: .automation, style: style)
+            }
+            if showsPinnedFilter {
+                Button {
+                    sessionSearchQuery = ""
+                    pinnedOnly.toggle()
+                } label: {
+                    DockIconButtonLabel(
+                        icon: .pushPin, weight: pinnedOnly ? .fill : .regular, isProminent: pinnedOnly,
+                        hasBackground: false, size: DockLayout.iconControlSize, style: style)
+                }
+                .buttonStyle(.dockHover)
+                .accessibilityAddTraits(pinnedOnly ? .isSelected : [])
+                .accessibilityLabel("Pinned")
+                .help(pinnedOnly ? "Clear pinned filter" : "Show pinned only")
+            }
+            if showsProjectActions { projectToolbarActions(style) }
+            if showsAgentLayoutOptions {
+                DockMenu {
+                    agentLayoutChoices
+                } label: {
+                    DockIconButtonLabel(
+                        icon: .dotsThree, hasBackground: false, size: DockLayout.iconControlSize, style: style)
+                }
+                .accessibilityLabel("Agent switcher layout")
+                .help("Agent switcher layout")
+            }
+        }.dockPadding(.horizontal, 12).frame(minHeight: 34)
+            .onChange(of: chatLayout) { _, _ in
+                pinnedOnly = false
+            }
+    }
+
     private func sessionList(style: DockThemePalette) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !isDockedWindow || !showsBotRail {
+            if !isDockedWindow {
                 HStack(spacing: 2) {
-                    if !isDockedWindow {
-                        DockSidebarToggle(isCollapsed: $isSidebarCollapsed)
-                        titleActions(style: style)
-                    }
-                    if !showsBotRail { sidebarBotPicker(style: style) }
+                    DockSidebarToggle(isCollapsed: $isSidebarCollapsed)
+                    Spacer(minLength: 0)
+                    titleActions(style: style)
                 }
-                .dockPadding(.leading, isDockedWindow ? 12 : 6)
+                .dockPadding(.leading, 6)
                 .dockPadding(.trailing, 12)
             }
 
             HStack(spacing: 6) {
-                sessionSearchField
-                sidebarNewChat(style: style)
+                sessionSearchField.disabled(!selectedGatewayIsReady)
+                DockToolGroup {
+                    sidebarNewChat(style: style)
+                        .disabled(!selectedGatewayIsReady)
+                        .accessibilityIdentifier("sidebar.newChat")
+                    if !showsBotRail && !gatewayWorkspaces.workspaces.isEmpty {
+                        sidebarGatewayPicker.compactScope(style: style)
+                            .accessibilityIdentifier("sidebar.gateway")
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
             }
-            .disabled(!selectedGatewayIsReady)
             .dockPadding(.horizontal, 12)
-            .dockPadding(.top, 12)
-            .dockPadding(.bottom, 2)
+            .dockPadding(.top, 4)
+            .dockPadding(.bottom, DockSpacing.tight)
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 4) {
                     if includesPrimaryGateway, selectedGatewayIsReady { BotActivityBanner(roster: botMode) }
@@ -597,10 +851,113 @@ struct SessionNavQueue: View, Equatable {
             }
             .zIndex(1)
 
+            attentionSection(style: style)
             globalRailBar(style: style)
                 .dockButtonSize(.standard)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private func groupedChats(
+        _ conversations: [HermesSession], statuses: [String: SidebarSessionStatus], style: DockThemePalette
+    ) -> some View {
+        let list = conversationList(conversations, type: .conversations, statuses: statuses)
+        let rows = GatewaySidebarSession.merge(
+            primary: list.primary, additional: list.additional,
+            limit: navigationState.recentSessionLimits[.conversations] ?? SidebarPage.size)
+        let calendar = Calendar.current
+        let groups = Dictionary(grouping: rows) { calendar.startOfDay(for: $0.session.lastUpdatedAt ?? .distantPast) }
+        if rows.isEmpty {
+            queueEmpty(
+                list.refreshing ? "Loading sessions…" : "No recent sessions", style: style, loading: list.refreshing)
+        }
+        ForEach(groups.keys.sorted(by: >), id: \.self) { day in
+            let title =
+                calendar.isDateInToday(day)
+                ? "Today"
+                : calendar.isDateInYesterday(day)
+                    ? "Yesterday"
+                    : day == calendar.startOfDay(for: .distantPast)
+                        ? "Earlier" : day.formatted(date: .abbreviated, time: .omitted)
+            Text(title).dockFont(.metadata).foregroundStyle(style.secondaryText).padding(.leading, 12).padding(.top, 8)
+            combinedRows(groups[day] ?? [], statuses: statuses, style: style)
+        }
+        if hasConversationOverflow(list.count) {
+            conversationExpansionButton(
+                type: .conversations, count: list.count, primaryCount: list.primary.count
+            )
+            .dockPadding(.leading, 12)
+        }
+    }
+
+    @ViewBuilder private func horizontalAgents(style: DockThemePalette) -> some View {
+        if showsRailGatewayBadges {
+            allGatewaysRailRows(style: style, axis: .horizontal)
+        } else if let gateway = selectedRemoteGateway {
+            GatewaySidebarBotRoster(bots: gateway.bots) { roster in
+                botRailRows(roster: roster, gateway: gateway, style: style, axis: .horizontal)
+            }
+        } else if !visibleBots.isEmpty {
+            botRailRows(roster: botMode, gateway: nil, style: style, axis: .horizontal)
+        }
+    }
+
+    @ViewBuilder private func agentDirectory(
+        _ conversations: [HermesSession], statuses: [String: SidebarSessionStatus], style: DockThemePalette
+    ) -> some View {
+        if includesPrimaryGateway {
+            agentRows(
+                botMode, gateway: nil, sessions: conversations, statuses: statuses, style: style)
+        }
+        ForEach(scopedGateways) { gateway in
+            GatewaySidebarBotRoster(bots: gateway.bots) { roster in
+                agentRows(
+                    roster, gateway: gateway,
+                    sessions: gateway.sidebarRecents(.conversations, profileID: profileScope(for: gateway).profileID),
+                    statuses: statuses, style: style)
+            }
+        }
+    }
+
+    @ViewBuilder private func agentRows(
+        _ roster: BotModeModel, gateway: SecondaryGatewayWorkspace?, sessions: [HermesSession],
+        statuses: [String: SidebarSessionStatus], style: DockThemePalette
+    ) -> some View {
+        let order = (gateway?.workspaceStore ?? workspaceStore).profilePickerOrder
+        let runtime = gateway?.model ?? model
+        let gatewayID = gateway?.id ?? primaryGatewayID
+        let bots = roster.bots.filter { !$0.isHidden }
+        let source = GatewayBotListSource(
+            gatewayID: gateway?.id, name: runtime.gatewaySettings.name,
+            isLocal: runtime.gatewaySettings.mode == .local, bots: roster, runtime: runtime)
+        let page = chatSections
+        let active = page?.activeGateway?.gatewayID == source.gatewayID
+        SessionAgentDirectory(
+            order: order, sort: directorySort, gateway: gateway, runtime: runtime, roster: roster, bots: bots,
+            sessions: sessions,
+            scope: chatProfile, showsGatewayHeader: chatLayout != .overview,
+            prefix: gatewayID + ":",
+            source: source, folders: roster.folders, query: sessionSearchQuery,
+            renameRequest: Binding(get: { folderRenames[gatewayID] }, set: { folderRenames[gatewayID] = $0 }),
+            selectedRoomID: active ? page?.openRoomID : nil,
+            panes: gateway?.panes ?? sessionPanes,
+            openRoom: { id in
+                if active { page?.openRoom(id) } else { page?.onOpenPeerRoom(source, id) }
+            },
+            selectedID: chatSections?.activeGateway?.gatewayID == gateway?.id ? chatSections?.activeBotID : nil,
+            style: style, isExpanded: $collapsedAgentGateways.agentGatewayExpanded(gatewayID),
+            collapsed: $collapsedAgents, limits: $agentLimits,
+            open: { openAgentChat($0, gateway: gateway) },
+            create: { bot in
+                if let gateway { onNewGatewayChat(gateway, nil, bot.id) } else { onNewConversation(bot.id) }
+            },
+            row: { session in
+                combinedRows(
+                    [GatewaySidebarSession(gatewayID: gateway?.id, session: session)],
+                    statuses: statuses, style: style)
+            }
+        )
+        .id(gatewayID)
     }
 
     private var canCreateBot: Bool { botMode.canCreateBots && onCreateBot != nil }
@@ -624,11 +981,11 @@ struct SessionNavQueue: View, Equatable {
                 )
             } else {
                 botRailButton(
-                    "All bots", isSelected: navigationState.showsAllProfiles, style: style, action: selectAllProfiles
+                    "All agents", isSelected: navigationState.showsAllProfiles, style: style, action: selectAllProfiles
                 ) {
                     Text("All").dockFont(.compactStatus, weight: .semibold).foregroundStyle(style.primaryText)
                 }
-                .dockHoverTip("All bots", edge: .trailing)
+                .dockHoverTip("All agents", edge: .trailing)
                 .accessibilityLabel("Show conversations from all profiles")
             }
 
@@ -654,32 +1011,34 @@ struct SessionNavQueue: View, Equatable {
                 botRailViewport = $0
             }
 
-            if railGatewayID == nil || railGatewayID == primaryGatewayID, canCreateBot, let onCreateBot {
-                DockIconButton(icon: .plus, label: "New Bot", style: style, action: onCreateBot)
+            if chatLayout != .agents {
+                newAgentAction(style)
                     .dockPadding(.bottom, 6)
             }
         }
         .frame(width: DockBotRailMetrics.width)
         .dockShellChrome()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Bot rail")
+        .accessibilityLabel("Agent rail")
     }
 
     private func botRailRows(
-        roster: BotModeModel, gateway: SecondaryGatewayWorkspace?, style: DockThemePalette
+        roster: BotModeModel, gateway: SecondaryGatewayWorkspace?, style: DockThemePalette, axis: Axis = .vertical
     ) -> some View {
         DockProfilePickerList(
             bots: roster.bots.filter { !$0.isHidden },
             order: (gateway?.workspaceStore ?? workspaceStore).profilePickerOrder,
-            style: style, isRail: true, containingViewport: botRailViewport
-        ) { bot in
-            botRailRow(bot, roster: roster, gateway: gateway, style: style)
-        }
+            style: style, sort: switcherSort, isRail: true, axis: axis, showsHeader: axis == .horizontal,
+            containingViewport: axis == .vertical ? botRailViewport : nil,
+            header: { horizontalAllAgents(style: style) },
+            row: { bot in
+                agentTile(bot, roster: roster, gateway: gateway, style: style, axis: axis)
+            })
     }
 
     /// "All gateways" is one list, so a bot can be dragged above or below bots of any gateway.
-    private func allGatewaysRailRows(style: DockThemePalette) -> some View {
-        let gateways = gatewayWorkspaces.workspaces
+    private func allGatewaysRailRows(style: DockThemePalette, axis: Axis = .vertical) -> some View {
+        let gateways = gatewayWorkspaces.workspaces.filter { axis == .vertical || $0.reachability == .connected }
         return GatewayRostersObserver(rosters: gateways.map(\.bots)) {
             let entries = GatewayBotKey.entries(
                 primaryID: primaryGatewayID,
@@ -690,13 +1049,15 @@ struct SessionNavQueue: View, Equatable {
             let byKey = Dictionary(entries.map { ($0.key.id, $0) }, uniquingKeysWith: { first, _ in first })
             DockProfilePickerList(
                 bots: entries.map(\.key), order: workspaceStore.allGatewaysBotOrder,
-                style: style, isRail: true, containingViewport: botRailViewport
-            ) { key in
-                if let entry = byKey[key.id] {
-                    botRailRow(entry.bot, roster: entry.roster, gateway: entry.gateway, style: style)
-                        .environment(\.botActivityPresentation, entry.roster.activityPresentation)
-                }
-            }
+                style: style, sort: switcherSort, isRail: true, axis: axis, showsHeader: axis == .horizontal,
+                containingViewport: axis == .vertical ? botRailViewport : nil,
+                header: { horizontalAllAgents(style: style) },
+                row: { key in
+                    if let entry = byKey[key.id] {
+                        agentTile(entry.bot, roster: entry.roster, gateway: entry.gateway, style: style, axis: axis)
+                            .environment(\.botActivityPresentation, entry.roster.activityPresentation)
+                    }
+                })
         }
         // Remote rosters refresh themselves while their roster view is on screen.
         .background {
@@ -706,22 +1067,159 @@ struct SessionNavQueue: View, Equatable {
         }
     }
 
+    private func openAgentChat(_ bot: BotSummary, gateway: SecondaryGatewayWorkspace?) {
+        guard let gateway else {
+            onOpenBotChat(bot, nil)
+            return
+        }
+        if let page = chatSections,
+            let source = (page.peerGateways + page.groupPeerGateways).first(where: { $0.gatewayID == gateway.id })
+        {
+            page.onOpenPeer(source, bot)
+        } else if chatSections?.activeGateway?.gatewayID == gateway.id {
+            chatSections?.onOpen(bot)
+        }
+    }
+
+    private func agentGatewayBadge(_ gateway: SecondaryGatewayWorkspace?) -> some View {
+        DockIcon(
+            gateway?.settings.mode == .local || (gateway == nil && isPrimaryGatewayLocal)
+                ? .desktop : .globe,
+            size: 10, color: .dockSecondaryText
+        )
+        .dockPadding(2)
+        .background(Circle().fill(Color.dockSurface))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func horizontalAgentTile<Avatar: View>(
+        _ title: String, selected: Bool, style: DockThemePalette, action: @escaping () -> Void,
+        @ViewBuilder avatar: () -> Avatar
+    ) -> some View {
+        Button(action: action) {
+            VStack {
+                avatar()
+                Text(title).lineLimit(1).dockFont(.metadata, weight: selected ? .semibold : .regular)
+            }
+            .dockPadding(.vertical, 4)
+            .frame(width: DockBotRailMetrics.horizontalItemWidth)
+            .dockSelectionBackground(
+                DockThemeShape(cornerRadius: DockControlMetrics.cornerRadius), active: selected,
+                fill: style.selectedFill, allowsInvert: false, theme: style.theme
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.dockHover)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var selectedAgentID: String? {
+        if let gateway = selectedRemoteGateway { return profileScope(for: gateway).profileID }
+        guard !showsGatewayBadges, !navigationState.showsAllProfiles else { return nil }
+        return selectedBot?.id
+    }
+
+    private var visiblePickerAgent: SidebarPickerAgent? {
+        guard let id = selectedAgentID else { return nil }
+        let remote = selectedRemoteGateway
+        let canFilter = showsRailGatewayBadges || remote != nil || visibleBots.count > 1
+        let horizontal = showsAgentLayoutOptions && inlineAgentLayout == .horizontal && selectedGatewayIsReady
+        guard showsBotRail || horizontal || canFilter else { return nil }
+        return SidebarPickerAgent(gatewayID: remote?.id ?? primaryGatewayID, profileID: id)
+    }
+
+    private func horizontalAllAgents(style: DockThemePalette) -> some View {
+        horizontalAgentTile("All", selected: selectedAgentID == nil, style: style, action: clearAgentFilter) {
+            DockIcon(.usersThree, size: 24).frame(width: 32, height: 32)
+        }
+        .accessibilityLabel("All agents")
+        .help("Show all agents")
+    }
+
+    @ViewBuilder private func selectedMainChat(style: DockThemePalette) -> some View {
+        if let id = selectedAgentID {
+            if let gateway = selectedRemoteGateway {
+                GatewaySidebarBotRoster(bots: gateway.bots) { roster in
+                    mainChat(id, roster: roster, gateway: gateway, style: style)
+                }
+            } else {
+                mainChat(id, roster: botMode, gateway: nil, style: style)
+            }
+        }
+    }
+
+    @ViewBuilder private func mainChat(
+        _ id: String, roster: BotModeModel, gateway: SecondaryGatewayWorkspace?, style: DockThemePalette
+    ) -> some View {
+        if let bot = roster.bots.first(where: { $0.id == id && !$0.isHidden }) {
+            let source = GatewayBotListSource(
+                gatewayID: gateway?.id, name: gateway?.settings.name ?? model.gatewaySettings.name,
+                isLocal: gateway.map { $0.settings.mode == .local } ?? isPrimaryGatewayLocal,
+                bots: roster, runtime: gateway?.model ?? model)
+            let active = chatSections?.activeGateway?.gatewayID == gateway?.id && chatSections?.activeBotID == id
+            Button {
+                openAgentChat(bot, gateway: gateway)
+            } label: {
+                BotChatSidebarRowLabel(
+                    bot: bot, avatar: roster.avatarImages[id], style: style, showsUnread: !active,
+                    source: source, isScoped: true
+                )
+                .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                .dockCard(padding: 10, isActive: active)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.dockHover)
+            .dockPadding(.vertical, 6)
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .help("Open main chat with \(bot.name)")
+            .id((gateway?.id ?? primaryGatewayID) + ":" + id)
+        }
+    }
+
+    @ViewBuilder private func agentTile(
+        _ bot: BotSummary, roster: BotModeModel, gateway: SecondaryGatewayWorkspace?, style: DockThemePalette,
+        axis: Axis
+    ) -> some View {
+        if axis == .horizontal {
+            let multiple = !gatewayWorkspaces.workspaces.isEmpty
+            let name = multiple ? "\(bot.name) · \(gateway?.settings.name ?? model.gatewaySettings.name)" : bot.name
+            let selected = isAgentSelected(bot, gateway: gateway)
+            horizontalAgentTile(
+                bot.name, selected: selected, style: style,
+                action: { toggleAgentFilter(bot, gateway: gateway) }
+            ) {
+                BotAvatarView(bot: bot, imageData: roster.avatarImages[bot.id], size: 32)
+                    .overlay(alignment: .bottomTrailing) {
+                        if multiple { agentGatewayBadge(gateway).offset(x: 2, y: 2) }
+                    }
+            }
+            .accessibilityLabel(name)
+            .help(
+                selected
+                    ? "Clear filter for \(name)"
+                    : switcherSort == .manual ? "Filter by \(name) or drag to reorder" : "Filter by \(name)"
+            )
+            .dockContextMenu {
+                Button("Open main chat", icon: .chatCircle) { openAgentChat(bot, gateway: gateway) }
+            }
+        } else {
+            botRailRow(bot, roster: roster, gateway: gateway, style: style)
+        }
+    }
+
     @ViewBuilder
     private func botRailRow(
         _ bot: BotSummary, roster: BotModeModel, gateway: SecondaryGatewayWorkspace?, style: DockThemePalette
     ) -> some View {
-        let selected =
-            if let gateway { profileScope(for: gateway).profileID == bot.id } else {
-                includesPrimaryGateway && !showsGatewayBadges && !navigationState.showsAllProfiles
-                    && bot.id == selectedBot?.id
-            }
+        let selected = isAgentSelected(bot, gateway: gateway)
         let imageData = roster.avatarImages[bot.id]
         let title = gateway.map { "\(bot.name) · \($0.settings.name)" } ?? bot.name
         let gatewayName =
             gatewayWorkspaces.workspaces.isEmpty ? nil : (gateway?.settings.name ?? model.gatewaySettings.name)
         botRailButton(
             title, isSelected: selected, style: style,
-            action: { selectPickerBot(bot, gateway: gateway, keepsGatewayFilter: true) }
+            action: { toggleAgentFilter(bot, gateway: gateway) }
         ) {
             if roster.isAvatarPending(bot) {
                 DockLoadingIndicator().controlSize(.small)
@@ -733,16 +1231,7 @@ struct SessionNavQueue: View, Equatable {
         }
         .overlay(alignment: .leading) {
             if showsRailGatewayBadges {
-                DockIcon(
-                    gateway?.settings.mode == .local || (gateway == nil && isPrimaryGatewayLocal)
-                        ? .desktop : .globe,
-                    size: 10, color: .dockSecondaryText
-                )
-                .dockPadding(2)
-                .background(Circle().fill(Color.dockSurface))
-                .offset(x: -4)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+                agentGatewayBadge(gateway).offset(x: -4)
             }
         }
         .overlay(alignment: .trailing) {
@@ -786,22 +1275,19 @@ struct SessionNavQueue: View, Equatable {
     }
 
     private var selectedBot: BotSummary? {
-        let visible = botMode.bots.filter { !$0.isHidden }
-        if let id = botMode.selectedProfileID,
-            let selected = visible.first(where: { $0.id == id })
-        {
+        if let id = botMode.selectedProfileID, let selected = botMode.botsByID[id], !selected.isHidden {
             return selected
         }
+        let visible = botMode.bots.lazy.filter { !$0.isHidden }
         return visible.first(where: \.isDefault) ?? visible.first
     }
 
     private var visibleBots: [BotSummary] { botMode.bots.filter { !$0.isHidden } }
 
-    /// Projects belong to the primary Hermes profile. Keep the legacy
-    /// single-profile/unsupported behavior intact, but do not expose project
-    /// navigation while another visible Bot is selected.
+    /// Avoid showing the previous profile's folders while the project snapshot catches up.
     private var showsProjectsForSelectedBot: Bool {
-        visibleBots.count <= 1 || selectedBot?.isDefault == true
+        guard let selectedAgentID, visibleBots.count > 1 else { return true }
+        return GatewaySidebarProfileScope(profileID: selectedAgentID).includes(sidebarSnapshot.inputs.projectProfileID)
     }
 
     @ViewBuilder
@@ -833,75 +1319,51 @@ struct SessionNavQueue: View, Equatable {
             } else {
                 showsAllProfiles || showsGatewayBadges ? nil : selectedBot
             }
-        let allProfiles = gateway == nil ? showsGatewayBadges || showsAllProfiles : bot == nil
-        let name = bot?.name ?? (allProfiles ? "All bots" : "Herm")
-        let subtitle = bot?.title
-        let isSwitchable = showsGatewayBadges || gateway != nil || bots.count > 1
-        let label = subtitle.map { "\(name) — \($0)" } ?? name
-        let identity = HStack(spacing: 9) {
-            if allProfiles {
-                allProfilesMark(roster: roster, size: 28, style: style)
-            } else if let bot, roster.isAvatarPending(bot) {
-                // Startup: the avatar is still loading, so hold its slot instead of a stand-in face.
-                DockLoadingIndicator().controlSize(.small).frame(width: 28, height: 28)
-                    .accessibilityLabel("Loading \(bot.name)'s avatar")
-            } else if let bot {
-                BotAvatarView(bot: bot, imageData: roster.avatarImages[bot.id], size: 28)
-            } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: DockLayout.controlRadius - 1, style: .continuous).fill(
-                        style.selectedFill)
-                    DockIcon(.robot, size: 15, color: style.secondaryText)
-                }
-                .frame(width: 28, height: 28)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name)
-                    .dockFont(.navigation, weight: .semibold)
-                    .foregroundStyle(style.theme == .hermesClassic ? style.accent : style.primaryText)
-                    .lineLimit(1)
-                if let subtitle {
-                    Text(subtitle)
-                        .dockFont(.metadata)
-                        .foregroundStyle(style.metadataText)
-                        .lineLimit(1)
-                }
-            }
-            Spacer(minLength: 0)
-            if isSwitchable {
-                // Other Bots' activity, so it is visible without opening the switcher.
-                if gateway == nil, !allProfiles {
-                    botActivityBadge(for: bots.filter { $0.id != bot?.id }, style: style)
-                }
-                DockIcon(.caretUpDown, size: 12, color: style.metadataText)
-            }
-        }
-        .dockPadding(.horizontal, 6)
-        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
-                .fill(
-                    isSwitchable && (isProfileHovering || isProfileSelectorPresented)
-                        ? style.surface4.opacity(0.6) : .clear)
-        )
-        .contentShape(Rectangle())
-
+        let canFilter = showsRailGatewayBadges || gateway != nil || bots.count > 1
+        let showPicker =
+            inlineAgentLayout == .picker && showsAgentLayoutOptions
         return Group {
-            if isSwitchable {
-                Button {
-                    isProfileSelectorPresented.toggle()
-                } label: {
-                    identity
+            if canFilter && (showPicker || (bot != nil && !showsAgentLayoutOptions)) {
+                HStack(spacing: 4) {
+                    Button {
+                        isProfileSelectorPresented.toggle()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if let bot {
+                                if roster.isAvatarPending(bot) {
+                                    DockLoadingIndicator().controlSize(.small).frame(width: 22, height: 22)
+                                } else {
+                                    BotAvatarView(bot: bot, imageData: roster.avatarImages[bot.id], size: 22)
+                                }
+                            } else {
+                                allProfilesMark(roster: roster, size: 22, style: style)
+                            }
+                            Text(bot?.name ?? "All agents").dockFont(.body, weight: .medium).lineLimit(1)
+                            DockIcon(.caretDown, size: 10, color: style.secondaryText)
+                            Spacer(minLength: 0)
+                            if gateway == nil, let bot {
+                                botActivityBadge(for: bots.filter { $0.id != bot.id }, style: style)
+                            }
+                        }
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.dockHover)
+                    .dockPopover(isPresented: $isProfileSelectorPresented, arrowEdge: .top) {
+                        profileSelectorPopover(roster: roster, gateway: gateway, selectedBot: bot, style: style)
+                    }
+                    .help("Filter by agent")
+                    .accessibilityLabel("Filter by agent")
+                    .accessibilityValue(bot?.name ?? "All agents")
+                    if bot != nil {
+                        DockIconButton(
+                            icon: .x, label: "Clear agent filter", hasBackground: false, size: 24, style: style
+                        ) {
+                            clearAgentFilter()
+                        }
+                    }
                 }
-                .buttonStyle(.dockHover)
-                .onHover { isProfileHovering = $0 }
-                .dockPopover(isPresented: $isProfileSelectorPresented, arrowEdge: .top) {
-                    profileSelectorPopover(roster: roster, gateway: gateway, selectedBot: bot, style: style)
-                }
-                .help("Switch Bot")
-                .accessibilityLabel("Select Bot, currently \(label)")
-            } else {
-                identity.accessibilityLabel("Current Bot: \(label)")
+                .dockPadding(.horizontal, 12)
             }
         }
     }
@@ -976,21 +1438,27 @@ struct SessionNavQueue: View, Equatable {
     private func profileSelectorPopover(
         roster: BotModeModel, gateway: SecondaryGatewayWorkspace?, selectedBot: BotSummary?, style: DockThemePalette
     ) -> some View {
-        if showsGatewayBadges {
+        if showsRailGatewayBadges {
             DockGroupedProfilePicker(style: style) { viewport in
-                allProfilesPickerRow(isSelected: true, roster: roster, gateway: nil, style: style)
+                allProfilesPickerRow(isSelected: selectedBot == nil, roster: roster, gateway: nil, style: style)
                 profilePickerGroup(roster: botMode, gateway: nil, style: style, viewport: viewport)
-                ForEach(scopedGateways) { gateway in
+                ForEach(gatewayWorkspaces.workspaces) { gateway in
                     GatewaySidebarBotRoster(bots: gateway.bots) { roster in
                         profilePickerGroup(roster: roster, gateway: gateway, style: style, viewport: viewport)
                     }
                 }
             }
         } else if let gateway, !roster.bots.contains(where: { !$0.isHidden }) {
-            DockEmptyState(
-                title: roster.isRefreshing ? "Loading bots…" : "No bots to show",
-                detail: gateway.issue != nil ? "Reconnect to load the bot list." : roster.inventory.diagnostic
-            )
+            Group {
+                if roster.isRefreshing {
+                    ChatSidebarNotice(text: "Loading agents…", loading: true)
+                } else {
+                    DockEmptyState(
+                        title: "No agents to show",
+                        detail: gateway.issue != nil ? "Reconnect to load the agent list." : roster.inventory.diagnostic
+                    )
+                }
+            }
             .dockPadding(12)
             .frame(width: 300, alignment: .leading)
         } else {
@@ -1007,14 +1475,16 @@ struct SessionNavQueue: View, Equatable {
             if bots.isEmpty {
                 queueEmpty(
                     roster.isRefreshing
-                        ? "Loading bots…"
-                        : (roster.inventory.diagnostic.isEmpty ? "No bots" : roster.inventory.diagnostic),
-                    style: style)
+                        ? "Loading agents…"
+                        : (roster.inventory.diagnostic.isEmpty ? "No agents" : roster.inventory.diagnostic),
+                    style: style, loading: roster.isRefreshing)
             } else {
                 DockProfilePickerList(
-                    bots: bots, order: order, style: style, containingViewport: viewport
+                    bots: bots, order: order, style: style, sort: switcherSort, containingViewport: viewport
                 ) { bot in
-                    profilePickerRow(bot, roster: roster, gateway: gateway, isSelected: false, style: style)
+                    profilePickerRow(
+                        bot, roster: roster, gateway: gateway, isSelected: isAgentSelected(bot, gateway: gateway),
+                        style: style)
                 }
             }
         } header: {
@@ -1032,7 +1502,7 @@ struct SessionNavQueue: View, Equatable {
         return DockProfilePickerList(
             bots: roster.bots.filter { !$0.isHidden },
             order: (gateway?.workspaceStore ?? workspaceStore).profilePickerOrder,
-            style: style, showsHeader: true,
+            style: style, sort: switcherSort, showsHeader: true,
             header: { allProfilesPickerRow(isSelected: allProfiles, roster: roster, gateway: gateway, style: style) },
             row: { option in
                 profilePickerRow(
@@ -1041,15 +1511,26 @@ struct SessionNavQueue: View, Equatable {
             })
     }
 
-    private func selectPickerBot(
-        _ bot: BotSummary, gateway: SecondaryGatewayWorkspace?, keepsGatewayFilter: Bool = false
-    ) {
-        let gatewayID = gateway?.id ?? primaryGatewayID
-        if keepsGatewayFilter {
-            if showsRailGatewayBadges { navigationState.selectSidebarBotGateway(gatewayID) }
-        } else if showsGatewayBadges {
-            navigationState.sidebarGatewayID = gatewayID
+    private func isAgentSelected(_ bot: BotSummary, gateway: SecondaryGatewayWorkspace?) -> Bool {
+        selectedRemoteGateway?.id == gateway?.id && selectedAgentID == bot.id
+    }
+
+    private func clearAgentFilter() {
+        navigationState.selectGatewayScope(railGatewayID, primaryGatewayID: primaryGatewayID)
+        if includesPrimaryGateway { model.loadAllBotSessions(force: true) }
+        isProfileSelectorPresented = false
+    }
+
+    private func toggleAgentFilter(_ bot: BotSummary, gateway: SecondaryGatewayWorkspace?) {
+        if isAgentSelected(bot, gateway: gateway) {
+            clearAgentFilter()
+        } else {
+            selectPickerBot(bot, gateway: gateway)
         }
+    }
+
+    private func selectPickerBot(_ bot: BotSummary, gateway: SecondaryGatewayWorkspace?) {
+        if showsRailGatewayBadges { navigationState.selectSidebarBotGateway(gateway?.id ?? primaryGatewayID) }
         if let gateway {
             navigationState.sidebarGatewayProfiles[gateway.id] = bot.id
         } else {
@@ -1112,18 +1593,11 @@ struct SessionNavQueue: View, Equatable {
         isSelected: Bool, roster: BotModeModel, gateway: SecondaryGatewayWorkspace?, style: DockThemePalette
     ) -> some View {
         Button {
-            if showsGatewayBadges {
-                isProfileSelectorPresented = false
-            } else if let gateway {
-                navigationState.sidebarGatewayProfiles[gateway.id] = nil
-                isProfileSelectorPresented = false
-            } else {
-                selectAllProfiles()
-            }
+            clearAgentFilter()
         } label: {
             HStack(spacing: 9) {
                 allProfilesMark(roster: roster, size: 22, style: style)
-                Text("All bots")
+                Text("All agents")
                     .dockFont(.body, weight: .semibold)
                     .foregroundStyle(style.primaryText)
                     .lineLimit(1)
@@ -1140,64 +1614,47 @@ struct SessionNavQueue: View, Equatable {
             .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)
-        .accessibilityLabel("Show conversations from all bots")
+        .accessibilityLabel("Show conversations from all agents")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     @ViewBuilder
     private func sidebarNewChat(style: DockThemePalette) -> some View {
         if let gateway = selectedRemoteGateway {
-            DockIconButton(icon: .notePencil, label: "New chat on \(gateway.settings.name)", size: 24, style: style) {
-                onNewGatewayChat(gateway, nil, navigationState.sidebarProfile(on: gateway.id))
+            DockMenu {
+                GatewaySidebarBotRoster(bots: gateway.bots) { roster in
+                    newChatDestinations.agents(roster: roster, gateway: gateway) { onNewConversation($0) }
+                }
+            } label: {
+                DockIconButtonLabel(icon: .notePencil, hasBackground: false, size: 32, style: style)
             }
             .disabled(!gateway.canStartChat)
+            .help("New chat").accessibilityLabel("New chat")
+        } else if showsAllProfiles && (gatewayWorkspaces.workspaces.isEmpty || selectedSidebarGatewayID != nil) {
+            DockMenu {
+                newChatDestinations.agents(roster: botMode, gateway: nil) { onNewConversation($0) }
+            } label: {
+                DockIconButtonLabel(icon: .notePencil, hasBackground: false, size: 32, style: style)
+            }
+            .help("New chat").accessibilityLabel("New chat")
         } else if gatewayWorkspaces.workspaces.isEmpty || selectedSidebarGatewayID != nil {
-            DockIconButton(icon: .notePencil, label: "New chat", size: 24, style: style) {
-                onNewConversation(nil)
+            DockIconButton(icon: .notePencil, label: "New chat", size: 32, style: style) {
+                onNewConversation(chatProfile)
             }
         } else {
             DockMenu {
-                DockMenu(model.gatewaySettings.name, icon: isPrimaryGatewayLocal ? .desktop : .globe) {
-                    newChatBotPicker(roster: botMode, gateway: nil)
-                }
-                ForEach(gatewayWorkspaces.workspaces) { gateway in
-                    DockMenu(gateway.settings.name, icon: gateway.settings.mode == .local ? .desktop : .globe) {
-                        GatewaySidebarBotRoster(bots: gateway.bots) { roster in
-                            newChatBotPicker(roster: roster, gateway: gateway)
-                        }
-                    }
-                    .disabled(!gateway.canStartChat)
-                }
+                newChatDestinations.menu { onNewConversation($0) }
             } label: {
-                DockIconButtonLabel(icon: .notePencil, size: 24, style: style)
+                DockIconButtonLabel(icon: .notePencil, hasBackground: false, size: 32, style: style)
             }
             .help("New chat")
             .accessibilityLabel("New chat on a gateway")
         }
     }
 
-    @ViewBuilder
-    private func newChatBotPicker(roster: BotModeModel, gateway: SecondaryGatewayWorkspace?) -> some View {
-        let order = (gateway?.workspaceStore ?? workspaceStore).profilePickerOrder
-        let choices = BotChatChoice.newChatChoices(
-            bots: order.ordered(roster.bots), avatars: roster.avatarImages, gatewayID: gateway?.id)
-        if choices.isEmpty {
-            DockEmptyState(
-                title: roster.isRefreshing ? "Loading bots…" : "No bots to show",
-                detail: roster.inventory.diagnostic
-            )
-            .dockPadding(12)
-            .frame(width: 240)
-        } else {
-            BotChatPickerRows(choices: choices) { choice in
-                guard roster.bots.contains(where: { $0.id == choice.bot.id && !$0.isHidden }) else { return }
-                if let gateway {
-                    onNewGatewayChat(gateway, nil, choice.bot.id)
-                } else {
-                    onNewConversation(choice.bot.id)
-                }
-            }
-            .frame(width: 190)
+    private var newChatDestinations: SessionNewChatDestinations {
+        SessionNewChatDestinations(primary: model, bots: botMode, store: workspaceStore, gateways: gatewayWorkspaces) {
+            onNewGatewayChat($0, nil, $1)
         }
     }
 
@@ -1212,7 +1669,12 @@ struct SessionNavQueue: View, Equatable {
             }
         return GatewayPagePicker(
             options: options,
-            selection: Binding(get: { selectedSidebarGatewayID }, set: { navigationState.sidebarGatewayID = $0 })
+            selection: Binding(
+                get: { railGatewayID },
+                set: { id in
+                    navigationState.selectGatewayScope(id, primaryGatewayID: primaryGatewayID)
+                    if includesPrimaryGateway { model.loadAllBotSessions(force: true) }
+                })
         )
     }
 
@@ -1226,18 +1688,73 @@ struct SessionNavQueue: View, Equatable {
         return "\(prefix), \(count) unread \(count == 1 ? "session" : "sessions")"
     }
 
-    /// A one-line horizontal rail keeps global navigation compact and makes
-    /// selection independent from every neighbouring destination.
+    private func snoozed(_ conversations: [HermesSession], _ automations: [HermesSession]) -> [HermesSession] {
+        let scope = reminderScope
+        let markers = reminders.markers
+        return [conversations, automations].joined().filter { markers[scope.key($0)]?.until != nil }
+    }
+
+    private struct HistoryScope: Equatable {
+        let workspace: ObjectIdentifier
+        let revision: Int
+        let profile: String?
+        let type: SessionRecentsType
+    }
+
+    private func overviewSection(
+        _ section: SessionRailSection, expanded: Binding<Bool>,
+        conversations: [HermesSession], automations: [HermesSession],
+        statuses: [String: SidebarSessionStatus], style: DockThemePalette
+    ) -> some View {
+        let open = expanded.wrappedValue
+        let type: SessionRecentsType = section == .automations ? .automation : .conversations
+        let list =
+            open && (section == .recents || section == .automations)
+            ? conversationList(type == .automation ? automations : conversations, type: type, statuses: statuses) : nil
+        return Section {
+            Group {
+                if open {
+                    if let list {
+                        conversationListRows(list, type: type, statuses: statuses, style: style)
+                            .dockPauseHitTestingWhileScrolling()
+                    } else if section == .pinned {
+                        pinnedContent(pinnedSessionPresentation, statuses: statuses, style: style)
+                    } else if section == .agents {
+                        agentDirectory(conversations, statuses: statuses, style: style)
+                    } else if section == .projects {
+                        projectsOutline(sidebarSnapshot.linkedProjectGroups, statuses: statuses, style: style)
+                    }
+                }
+            }
+            .sessionSidebarRowsUnderStickyHeader()
+        } header: {
+            DockSectionHeader(title: section.title, count: list?.count, isExpanded: expanded, style: style) {
+                if let list {
+                    conversationActions(list, type: type, style: style)
+                } else if open && section == .projects {
+                    sortMenu($projectSort, name: "projects")
+                    projectToolbarActions(style)
+                } else if open && section == .agents {
+                    sortMenu($directorySort, name: "agents and groups")
+                    if let page = chatSections { directoryActions(page, style: style) }
+                } else if open && section == .pinned && includesPrimaryGateway
+                    && pinnedSessionPresentation.sessions.count > 1
+                {
+                    sortMenu($pinSort, name: "pinned chats")
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .dockPadding(.top, style.sectionSpacing)
+            .dockPadding(.bottom, open ? 2 : 0)
+            .sessionRailReorder(section, state: navigationState)
+            .sessionSidebarStickyBackground()
+            .accessibilityAddTraits(.isHeader)
+        }
+    }
+
     private func globalRailBar(style: DockThemePalette) -> some View {
         let projects = sidebarSnapshot.linkedProjectGroups
-        let pinned = pinnedSessionPresentation
-        let pinnedCount = scopedGateways.reduce(includesPrimaryGateway ? pinned.count : 0) { count, gateway in
-            let scope = profileScope(for: gateway)
-            return count + gateway.sidebarPins.count { scope.includes($0.profileID) }
-        }
         let statuses = sidebarSnapshot.sessionStatuses
-        let bookmarks = visibleBookmarks()
-        let bookmarkCount = bookmarks.reduce(0) { $0 + $1.records.count }
         // A lazy section can reuse a closure that captures only the observable reference.
         // Capture the rendered values so both its rows and header follow each toggle.
         let expandedSections = disclosure.expandedSections
@@ -1247,82 +1764,134 @@ struct SessionNavQueue: View, Equatable {
                 .dockPadding(.horizontal, 12)
         }
 
-        return Group {
-            if !selectedGatewayIsReady || isSearchingSessions {
-                // Search results read as one list, so they keep a single scroll.
-                SessionSidebarSectionScroll {
-                    connectionStatuses.dockPadding(.horizontal, 6)
-                    // Without a ready gateway keep the status visible, without mounting stale sections.
-                    if selectedGatewayIsReady {
-                        searchResultRows(pinned: pinned, statuses: statuses, style: style)
-                            .dockPauseHitTestingWhileScrolling()
-                        if SessionRailSection.archived.isVisible(in: hiddenSidebarOptions) {
-                            let expanded = disclosure.binding(
-                                for: .archived, rendered: expandedSections.contains(.archived))
-                            filterOutline(.archived, expanded: expanded, style: style)
+        let listing = !pinnedOnly && !isSearchingSessions
+        let overview = listing && chatLayout == .overview
+        let showsHistory = listing && (chatLayout == .all || chatLayout == .sessions || chatLayout == .overview)
+        let showsRuns = listing && chatLayout == .automations
+        let checkSnoozed = showsHistory && !overview && includesPrimaryGateway && !reminders.markers.isEmpty
+        let needsRows = includesPrimaryGateway && (showsHistory || showsRuns || chatLayout == .agents)
+        let scope = needsRows ? sessionSearchScope : nil
+        let recents = showsAllProfiles ? sidebarSnapshot.allBotRecents : sidebarSnapshot.scopedRecents
+        let conversations =
+            scope.flatMap { scope in
+                showsRuns ? nil : scopedRecents.rows(.conversations, in: recents, scope: scope)
+            } ?? []
+        let automations =
+            scope.flatMap { scope in
+                showsRuns || checkSnoozed || (overview && expandedSections.contains(.automations))
+                    ? scopedRecents.rows(.automation, in: recents, scope: scope) : nil
+            } ?? []
+        let sections = navigationState.sectionOrder.filter {
+            [.unread, .running, .archived].contains($0) && $0.isVisible(in: hiddenSidebarOptions)
+        }
+        let sleeping = checkSnoozed ? snoozed(conversations, automations) : []
+        let inbox =
+            listing && chatLayout == .all && selectedGatewayIsReady
+            ? conversationList(conversations, type: .conversations, statuses: statuses) : nil
+        let runs = showsRuns ? conversationList(automations, type: .automation, statuses: statuses) : nil
+        return VStack(spacing: 0) {
+            chatToolbar(style, inbox: inbox, runs: runs)
+            if !showsBotRail {
+                sidebarBotPicker(style: style)
+            }
+            if overview {
+                connectionStatuses
+                if selectedGatewayIsReady {
+                    SessionSidebarSectionStack {
+                        ForEach(navigationState.sectionOrder.filter(\.isOverviewSection), id: \.self) { section in
+                            SessionSidebarSectionScroll(holdsOneSection: true) {
+                                overviewSection(
+                                    section,
+                                    expanded: disclosure.binding(
+                                        for: section, rendered: expandedSections.contains(section)),
+                                    conversations: conversations, automations: automations, statuses: statuses,
+                                    style: style
+                                )
+                            }
                         }
                     }
                 }
             } else {
-                let recents = showsAllProfiles ? sidebarSnapshot.allBotRecents : sidebarSnapshot.scopedRecents
-                let scope = sessionSearchScope
-                let conversations = includesPrimaryGateway ? recents.conversations.filter(scope.includes) : []
-                let automations =
-                    includesPrimaryGateway && SessionRailSection.automations.isVisible(in: hiddenSidebarOptions)
-                    ? recents.automations.filter(scope.includes) : []
-                let sections = navigationState.sectionOrder.filter { $0.isVisible(in: hiddenSidebarOptions) }
-                let sleeping = (conversations + automations).filter {
-                    reminders.markers[reminderScope.key($0)]?.until != nil
-                }
-                SessionSidebarSectionStack {
-                    if !sleeping.isEmpty {
-                        DockMenu {
-                            ForEach(sleeping) { session in
-                                Button("Wake " + session.displayTitle, icon: .bellRinging) {
-                                    reminders.snooze(reminderScope.key(session), until: nil)
+                SessionSidebarSectionScroll {
+                    connectionStatuses
+                    if selectedGatewayIsReady || chatLayout == .agents {
+                        if showsAgentLayoutOptions && !showsBotRail && inlineAgentLayout == .horizontal {
+                            horizontalAgents(style: style)
+                        }
+                        if chatLayout == .agents && !pinnedOnly {
+                            agentDirectory(conversations, statuses: statuses, style: style)
+                        } else if isSearchingSessions {
+                            chatSections?.scoped(to: chatProfile, search: sessionSearchQuery, style: style)
+                            searchResultRows(pinned: pinnedSessionPresentation, statuses: statuses, style: style)
+                                .dockPauseHitTestingWhileScrolling()
+                            if SessionRailSection.archived.isVisible(in: hiddenSidebarOptions) {
+                                let expanded = disclosure.binding(
+                                    for: .archived, rendered: expandedSections.contains(.archived))
+                                filterOutline(.archived, expanded: expanded, style: style)
+                            }
+                        } else if pinnedOnly {
+                            pinnedContent(pinnedSessionPresentation, statuses: statuses, style: style)
+                        } else if let runs {
+                            conversationListRows(runs, type: .automation, statuses: statuses, style: style)
+                                .dockPauseHitTestingWhileScrolling()
+                        } else if chatLayout == .projects {
+                            projectsOutline(projects, statuses: statuses, style: style)
+                        } else {
+                            if !sleeping.isEmpty {
+                                DockMenu {
+                                    ForEach(sleeping) { session in
+                                        Button("Wake " + session.displayTitle, icon: .bellRinging) {
+                                            reminders.snooze(reminderScope.key(session), until: nil)
+                                        }
+                                    }
+                                } label: {
+                                    Text("Snoozed · \(sleeping.count)").dockFont(.metadata).foregroundStyle(
+                                        style.secondaryText)
                                 }
                             }
-                        } label: {
-                            Text("Snoozed · \(sleeping.count)").dockFont(.metadata).foregroundStyle(style.secondaryText)
-                        }
-                    }
-                    connectionStatuses.dockPadding(.horizontal, 6)
-                    ForEach(sections, id: \.self) { section in
-                        let expanded = disclosure.binding(for: section, rendered: expandedSections.contains(section))
-                        SessionSidebarSectionScroll(holdsOneSection: true) {
-                            switch section {
-                            case .pinned:
-                                if pinnedCount + bookmarkCount > 0
-                                    || (includesPrimaryGateway && pinned.status != .empty)
-                                {
-                                    pinnedOutline(
-                                        pinned, count: pinnedCount + bookmarkCount, expanded: expanded,
-                                        statuses: statuses,
-                                        bookmarks: bookmarks, style: style)
+                            if let inbox {
+                                if selectedAgentID != nil {
+                                    selectedMainChat(style: style)
+                                        .dockContextMenu {
+                                            Button(
+                                                "Refresh conversations", icon: .arrowsClockwise, action: inbox.refresh
+                                            )
+                                            .disabled(inbox.refreshing)
+                                            Button("Mark all as read", icon: .checks, action: inbox.markRead)
+                                                .disabled(!inbox.canMarkRead)
+                                        }
                                 }
-                            case .recents:
-                                conversationOutline(
-                                    conversations, type: .conversations, expanded: expanded, statuses: statuses,
-                                    style: style)
-                            case .projects:
-                                projectsOutline(projects, statuses: statuses, style: style)
-                            case .automations:
-                                conversationOutline(
-                                    automations, type: .automation, expanded: expanded, statuses: statuses, style: style
-                                )
-                            case .unread, .needsYou, .running, .archived:
-                                filterOutline(section, expanded: expanded, style: style)
+                                conversationListRows(inbox, type: .conversations, statuses: statuses, style: style)
+                                    .dockPauseHitTestingWhileScrolling()
+                                ForEach(sections, id: \.self) { section in
+                                    let expanded = disclosure.binding(
+                                        for: section, rendered: expandedSections.contains(section))
+                                    filterOutline(section, expanded: expanded, style: style)
+                                }
+                            } else {
+                                selectedMainChat(style: style)
+                                groupedChats(conversations, statuses: statuses, style: style)
                             }
                         }
                     }
-                    SessionRailEndDropZone(state: navigationState).dockPadding(.horizontal, 6)
-                }
+                }.id(pinnedOnly ? "Pinned" : chatLayout.rawValue)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onChange(of: usesBotRail) { _, enabled in
-            if !enabled, navigationState.sidebarBotGatewayID != nil {
-                navigationState.selectGatewayScope(nil, primaryGatewayID: primaryGatewayID)
+        .background {
+            if hostVisible && !isSidebarCollapsed && (showsHistory || showsRuns || chatLayout == .agents) {
+                ForEach(readySidebarGateways) { gateway in
+                    if !gateway.isRefreshing {
+                        let scope = HistoryScope(
+                            workspace: ObjectIdentifier(gateway), revision: gateway.sidebarHistoryRevision,
+                            profile: profileScope(for: gateway).profileID,
+                            type: showsRuns ? .automation : .conversations)
+                        Color.clear.task(id: scope) {
+                            await gateway.prepareSidebarHistory(profileID: scope.profile, type: scope.type)
+                        }
+                    }
+                }
+                .allowsHitTesting(false)
             }
         }
         .onChange(of: gatewayWorkspaces.workspaces.map(\.id)) { _, _ in
@@ -1412,26 +1981,21 @@ struct SessionNavQueue: View, Equatable {
         _ projects: [SessionNavConversationGroup], statuses: [String: SidebarSessionStatus], style: DockThemePalette
     ) -> some View {
         if (includesPrimaryGateway && showsProjectsForSelectedBot) || !readySidebarGateways.isEmpty {
-            let botChats = SessionSidebarBotChats(botMode.bots)
-            let groups = projects.map { group in
-                let sessions = group.sessions.filter {
-                    botChats.includes($0, fallbackProfileID: sidebarSnapshot.inputs.projectProfileID)
-                }
-                return SessionNavConversationGroup(
-                    id: group.id, title: group.title, sessions: sessions,
-                    declaredSessionCount: max(0, group.declaredSessionCount - (group.sessions.count - sessions.count)),
-                    projectID: group.projectID, projectPath: group.projectPath, isLinked: group.isLinked)
-            }
+            let groups =
+                includesPrimaryGateway && showsProjectsForSelectedBot
+                ? projectRows.groups(
+                    projects, botChats: SessionSidebarBotChats(botMode.bots),
+                    profile: sidebarSnapshot.inputs.projectProfileID) : []
             SessionNavProjectList(
-                groups: includesPrimaryGateway && showsProjectsForSelectedBot ? groups : [],
+                groups: groups, order: workspaceStore.chatProjectOrder, sort: $projectSort,
+                gatewayID: primaryGatewayID,
+                profileID: sidebarSnapshot.inputs.projectProfileID ?? sidebarSnapshot.inputs.profileScopeID,
                 selectedSessionID: navigationState.selectedProjectSessionID,
                 shownSessionIDs: sessionPanes.shownSessionIDs,
                 activeSessionID: sidebarSnapshot.inputs.activeSessionID,
                 attentionDots: sidebarSnapshot.attentionDots,
                 sessionStatuses: statuses,
                 isLoadingProjects: includesPrimaryGateway && sidebarSnapshot.inputs.isLoadingProjects,
-                isRefreshing: (includesPrimaryGateway && sidebarSnapshot.inputs.isRefreshingProjectNavigation)
-                    || scopedGateways.contains(where: \.isRefreshing),
                 isCreatingChat: sidebarSnapshot.inputs.isCreatingSession,
                 style: style,
                 isPinned: isPinned,
@@ -1454,12 +2018,6 @@ struct SessionNavQueue: View, Equatable {
                 renamingSessionID: sidebarSnapshot.inputs.renamingSessionID,
                 creatingProjectPath: creatingProjectPath,
                 onSelectSession: openSession,
-                onRefresh: {
-                    if includesPrimaryGateway { controlCenter.refreshProjectNavigation() }
-                    for gateway in scopedGateways { gateway.refresh() }
-                },
-                navigationState: navigationState,
-                onAddProject: { isShowingProjectSheet = true },
                 onArchiveProject: { id in
                     guard let project = controlCenter.projects.first(where: { $0.id == id }) else { return }
                     Task { _ = await controlCenter.archiveProject(project) }
@@ -1475,6 +2033,7 @@ struct SessionNavQueue: View, Equatable {
                 onAddToProject: moveToProject,
                 loadSessions: { controlCenter.loadProjectNavigationSessions($0) },
                 failedProjectSessionIDs: sidebarSnapshot.inputs.failedProjectSessionIDs,
+                sessionOwner: ownerBot, avatar: { botMode.avatarImages[$0.id] },
                 gatewayName: primaryGatewayName,
                 isLocalGateway: isPrimaryGatewayLocal,
                 // Gateways with nothing to list draw no rows, so the list's own empty state takes over.
@@ -1482,9 +2041,10 @@ struct SessionNavQueue: View, Equatable {
                     !showsGatewayBadges || gateway.projectsIssue != nil
                         || gateway.sidebarProjects.contains { profileScope(for: gateway).includes($0.profileID) }
                 })
-                    ? AnyView(secondaryGatewayRows(.projects, style: style)) : nil,
-                allowsAddingProject: includesPrimaryGateway && showsProjectsForSelectedBot
+                    ? AnyView(secondaryGatewayRows(.projects($projectSort), style: style)) : nil
             )
+        } else if includesPrimaryGateway {
+            queueEmpty("Projects unavailable for this agent", style: style).dockPadding(.leading, 12)
         }
     }
 
@@ -1493,8 +2053,12 @@ struct SessionNavQueue: View, Equatable {
         let revision: UInt64
     }
 
+    private var showsArchiveSection: Bool {
+        chatLayout != .agents && (isSearchingSessions || (chatLayout == .all && !pinnedOnly))
+    }
+
     private var archiveRequest: ArchiveRequest? {
-        guard includesPrimaryGateway, hostVisible, !isSidebarCollapsed,
+        guard showsArchiveSection, includesPrimaryGateway, hostVisible, !isSidebarCollapsed,
             SessionRailSection.archived.isVisible(in: hiddenSidebarOptions),
             disclosure.expandedSections.contains(.archived)
         else { return nil }
@@ -1523,7 +2087,7 @@ struct SessionNavQueue: View, Equatable {
     }
 
     private var remoteArchiveRequests: [RemoteArchiveRequest] {
-        guard hostVisible, !isSidebarCollapsed, disclosure.expandedSections.contains(.archived),
+        guard showsArchiveSection, hostVisible, !isSidebarCollapsed, disclosure.expandedSections.contains(.archived),
             SessionRailSection.archived.isVisible(in: hiddenSidebarOptions)
         else { return [] }
         return readySidebarGateways.map { gateway in
@@ -1559,7 +2123,7 @@ struct SessionNavQueue: View, Equatable {
         -> [HermesSession]
     {
         let scope = profileScope(for: gateway)
-        let query = sessionSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = section == .needsYou ? "" : sessionSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let rows =
             section == .archived
             ? remoteArchive[gateway.id]?.sessions ?? []
@@ -1567,7 +2131,7 @@ struct SessionNavQueue: View, Equatable {
                 ? gateway.activitySessions.filter { !$0.isHidden && $0.appearsInSessionList }
                 : gateway.sidebarSessions
         return rows.filter { session in
-            guard scope.includes(session.profileID),
+            guard section == .needsYou || scope.includes(session.profileID),
                 query.isEmpty || session.displayTitle.localizedCaseInsensitiveContains(query)
                     || session.preview.localizedCaseInsensitiveContains(query)
             else { return false }
@@ -1610,26 +2174,94 @@ struct SessionNavQueue: View, Equatable {
         let statuses: [SessionRailSection: SessionSidebarLiveStatus]
     }
 
+    @State private var attentionExpanded = true
+
+    private var chatProfile: String? {
+        if let gateway = selectedRemoteGateway { return profileScope(for: gateway).profileID }
+        if showsGatewayBadges || showsAllProfiles { return nil }
+        return selectedBot?.id ?? sidebarSnapshot.inputs.profileScopeID ?? "default"
+    }
+
+    @ViewBuilder private func attentionSection(style: DockThemePalette) -> some View {
+        let snapshot = sidebarSnapshot
+        let request = sidebarLiveRequest
+        let active = liveSidebarStatus(.needsYou, gatewayID: primaryGatewayID, request: request)
+        let inventory = SessionSidebarFilterInventory(
+            inputs: snapshot.inputs, unreadSessions: [],
+            confirmedAttention: active?.attention ?? [:], confirmedRunning: nil, activeProfileID: model.sessionProfileID
+        )
+        let scope = SessionSidebarSearch.Scope(
+            mainChatIDs: [], showsAllProfiles: true, selectedBotID: nil,
+            visibleBots: visibleBots, profileScopeID: snapshot.inputs.profileScopeID,
+            botChats: SessionSidebarBotChats(botMode.bots))
+        let local = inventory.results(
+            snapshot.unreadInventory.sessions,
+            section: .needsYou, query: "", scope: scope, projectNames: [:])
+        let peers = connectedAttentionGateways.map { gateway in
+            let live = liveSidebarStatus(.needsYou, gatewayID: gateway.id, request: request)
+            let prompts = (live?.attention ?? [:]).merging(gateway.sidebarPrompts) { _, new in new }
+            return (gateway, remoteFilterRows(.needsYou, gateway: gateway, attention: prompts), prompts)
+        }
+        let count = local.count + peers.reduce(0) { $0 + $1.1.count }
+        if count > 0 {
+            SessionAttentionSection(count: count, expanded: $attentionExpanded, style: style) {
+                ForEach(local, id: \.[sidebarSection: "attention"]) { session in
+                    attentionRow(
+                        session, status: inventory.status(for: session), gateway: nil, style: style)
+                }
+                ForEach(peers, id: \.0.id) { gateway, rows, prompts in
+                    ForEach(rows, id: \.[sidebarSection: "attention"]) { session in
+                        attentionRow(
+                            session, status: prompts[sidebarOwner(of: session)] ?? .needsInput,
+                            gateway: gateway, style: style)
+                    }
+                }
+            }
+        }
+    }
+
+    private var connectedAttentionGateways: [SecondaryGatewayWorkspace] {
+        gatewayWorkspaces.workspaces.filter { $0.reachability == .connected }
+    }
+
+    private func attentionRow(
+        _ session: HermesSession, status: SidebarSessionStatus,
+        gateway: SecondaryGatewayWorkspace?, style: DockThemePalette
+    ) -> some View {
+        let roster = gateway?.bots ?? botMode
+        let owner = session.profileID ?? gateway?.model.profileScopeID ?? model.profileScopeID ?? "default"
+        let bot = roster.botsByID[owner]
+        let reason = status == .needsApproval ? "Approval required" : status.label
+        return SessionAttentionRow(
+            title: session.displayTitle, reason: reason, owner: bot?.name ?? owner,
+            bot: bot, avatar: bot.flatMap { roster.avatarImages[$0.id] }, style: style
+        ) {
+            if let gateway { onSelectGatewaySession(gateway, session) } else { onSelectSession(session) }
+        }
+    }
+
     private var sidebarLiveRequest: SidebarLiveRequest? {
-        guard hostVisible, !isSidebarCollapsed, !isSearchingSessions else { return nil }
-        let sections = disclosure.expandedSections.intersection([.needsYou, .running])
-            .filter { $0.isVisible(in: hiddenSidebarOptions) }
-        guard !sections.isEmpty else { return nil }
+        guard hostVisible, !isSidebarCollapsed else { return nil }
+        var sections: Set<SessionRailSection> = [.needsYou]
+        if chatLayout == .all, !pinnedOnly, !isSearchingSessions, disclosure.expandedSections.contains(.running),
+            SessionRailSection.running.isVisible(in: hiddenSidebarOptions)
+        {
+            sections.insert(.running)
+        }
         var sources: [String: SidebarLiveSource] = [:]
-        if includesPrimaryGateway {
+        do {
             let current = selectedBot?.id ?? sidebarSnapshot.inputs.profileScopeID ?? "default"
-            let profiles = showsAllProfiles && !visibleBots.isEmpty ? visibleBots.map(\.id).sorted() : [current]
+            let profiles = !visibleBots.isEmpty ? visibleBots.map(\.id).sorted() : [current]
             sources[primaryGatewayID] = SidebarLiveSource(
                 transport: ObjectIdentifier(model), profiles: profiles,
                 connectionEpoch: model.botSelectionConnectionEpoch,
                 promptRevision: model.sidebarPromptRevision)
         }
         if sections.contains(.needsYou) {
-            for gateway in readySidebarGateways {
+            for gateway in connectedAttentionGateways {
                 let roster = gateway.bots.bots.filter { !$0.isHidden }.map(\.id)
                 let profiles =
-                    profileScope(for: gateway).profileID.map { [$0] }
-                    ?? (roster.isEmpty
+                    (roster.isEmpty
                         ? Set(gateway.sessions.compactMap(\.profileID)).union(["default"]).sorted() : roster.sorted())
                 sources[gateway.id] = SidebarLiveSource(
                     transport: ObjectIdentifier(gateway.model), profiles: profiles,
@@ -1753,13 +2385,16 @@ struct SessionNavQueue: View, Equatable {
                         GatewaySidebarSession.merge(primary: [], additional: peers, limit: nil),
                         statuses: [:], style: style, remoteAttention: section == .needsYou ? remoteAttention : [:])
                     if let message {
-                        queueEmpty(message, style: style).dockPadding(.leading, 12)
+                        queueEmpty(
+                            message, style: style,
+                            loading: section == .archived ? archive == nil : section != .unread && live == nil
+                        ).dockPadding(.leading, 12)
                     }
                     if archiveLoading {
-                        queueEmpty("Loading archived sessions…", style: style).dockPadding(.leading, 12)
+                        queueEmpty("Loading archived sessions…", style: style, loading: true).dockPadding(.leading, 12)
                     }
                     if attentionLoading && message == nil {
-                        queueEmpty("Loading session status…", style: style).dockPadding(.leading, 12)
+                        queueEmpty("Loading session status…", style: style, loading: true).dockPadding(.leading, 12)
                     }
                     ForEach(unavailablePeers) { gateway in
                         queueEmpty("Some sessions on \(gateway.settings.name) are unavailable", style: style)
@@ -1780,10 +2415,10 @@ struct SessionNavQueue: View, Equatable {
                     ? count : nil,
                 isExpanded: expanded, style: style
             )
-            .sessionRailReorder(section, state: navigationState)
             .frame(maxWidth: .infinity)
             .dockPadding(.top, style.sectionSpacing)
             .dockPadding(.bottom, expanded.wrappedValue ? 2 : 0)
+            .sessionRailReorder(section, state: navigationState)
             .sessionSidebarStickyBackground()
             .accessibilityAddTraits(.isHeader)
         }
@@ -1826,7 +2461,7 @@ struct SessionNavQueue: View, Equatable {
     }
 
     private var sessionSearchRequest: Search? {
-        guard isSearchingSessions else { return nil }
+        guard chatLayout != .agents, isSearchingSessions else { return nil }
         return Search(
             query: sessionSearchQuery, primary: primarySearchRequest,
             peers: readySidebarGateways.compactMap { $0.searchInput(profileID: profileScope(for: $0).profileID) })
@@ -1843,7 +2478,8 @@ struct SessionNavQueue: View, Equatable {
 
     private var sessionSearchField: some View {
         DockSearchField(
-            placeholder: "Search sessions", text: $sessionSearchQuery,
+            placeholder: chatLayout == .agents && !pinnedOnly ? "Search agents and groups" : "Search chats",
+            text: $sessionSearchQuery,
             accessibilityDescription: "Search sidebar sessions", accessibilityID: "sidebar-session-search")
     }
 
@@ -1867,9 +2503,9 @@ struct SessionNavQueue: View, Equatable {
             DockLoadingIndicator()
                 .controlSize(.mini)
                 .frame(width: 12, height: 12)
-                .opacity(sidebarSnapshot.inputs.isLoadingSessions ? 1 : 0)
+                .opacity(result == nil || sidebarSnapshot.inputs.isLoadingSessions ? 1 : 0)
                 .accessibilityLabel("Refreshing sessions")
-                .accessibilityHidden(!sidebarSnapshot.inputs.isLoadingSessions)
+                .accessibilityHidden(result != nil && !sidebarSnapshot.inputs.isLoadingSessions)
         }
         .dockPadding(8)
         if result != nil, count == 0 {
@@ -1915,34 +2551,25 @@ struct SessionNavQueue: View, Equatable {
         }
     }
 
-    private func queueEmpty(_ text: String, style: DockThemePalette) -> some View {
-        Text(text)
-            .dockFont(.body)
+    private func queueEmpty(_ text: String, style: DockThemePalette, loading: Bool = false) -> some View {
+        ChatSidebarNotice(text: text, loading: loading)
             .foregroundStyle(style.metadataText)
             .dockPadding(.horizontal, 8)
             .dockPadding(.vertical, 7)
     }
 
-    @ViewBuilder
-    private func queueOverflowButton(total: Int, visible: Int, title: String, action: @escaping () -> Void) -> some View
-    {
-        if total > visible {
-            Button(action: action) {
-                HStack(spacing: 6) {
-                    Text("Showing \(visible) of \(compactCount(total))")
-                    Text(title)
-                }
-                .dockFont(.control)
-                .foregroundStyle(Color.dockAccent)
-                .frame(minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
+    private func hasConversationOverflow(_ count: Int) -> Bool {
+        count > SidebarPage.size
+            || (includesPrimaryGateway
+                && (showsAllProfiles
+                    ? sidebarSnapshot.inputs.hasOlderAllBotSessions : sidebarSnapshot.inputs.hasOlderSessions))
+            || readySidebarGateways.contains {
+                $0.hasOlderSidebarSessions(profileID: profileScope(for: $0).profileID)
             }
-            .buttonStyle(.dockLink)
-        }
     }
 
     private func conversationExpansionButton(
-        type: SessionRecentsType, count: Int, primaryCount: Int, style: DockThemePalette
+        type: SessionRecentsType, count: Int, primaryCount: Int
     ) -> some View {
         let limit = navigationState.recentSessionLimits[type] ?? 10
         let hasPrimaryHistory =
@@ -1952,13 +2579,18 @@ struct SessionNavQueue: View, Equatable {
         let peers = readySidebarGateways.filter {
             $0.hasOlderSidebarSessions(profileID: profileScope(for: $0).profileID)
         }
+        let loading =
+            loadingOlderRecents == type
+            || peers.contains {
+                $0.loadingSidebarHistory(profileID: profileScope(for: $0).profileID)
+            }
         let showsMore = count > limit || hasPrimaryHistory || !peers.isEmpty
         return Button {
             guard showsMore else {
                 navigationState.recentSessionLimits[type] = 10
                 return
             }
-            let next = max(10, min(limit, count)) + 10
+            let next = min(limit, count) + SidebarPage.size
             navigationState.recentSessionLimits[type] = next
             guard count < next else { return }
             let olderPeers = peers.filter {
@@ -1985,19 +2617,20 @@ struct SessionNavQueue: View, Equatable {
         } label: {
             HStack(spacing: 6) {
                 Text(
-                    loadingOlderRecents == type
+                    loading
                         ? "Loading more \(type.rowName)…"
                         : showsMore ? "Show more \(type.rowName)" : "Show recent \(type.rowName)")
-                DockIcon(showsMore ? .caretDown : .caretUp)
-                    .dockFont(.metadata, weight: .bold)
+                if loading {
+                    DockLoadingIndicator(size: 12).accessibilityHidden(true)
+                } else {
+                    DockIcon(showsMore ? .caretDown : .caretUp, size: 10)
+                }
             }
-            .dockFont(.control)
-            .foregroundStyle(style.secondaryText)
             .frame(minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.dockLink)
-        .disabled(loadingOlderRecents != nil)
+        .buttonStyle(.dockPaginationLink)
+        .disabled(loading || loadingOlderRecents != nil)
         .opacity(showsMore || limit > 10 ? 1 : 0)
         .accessibilityHidden(!showsMore && limit <= 10)
     }
@@ -2021,10 +2654,12 @@ struct SessionNavQueue: View, Equatable {
     private func hasUnread(
         _ conversations: [HermesSession], _ statuses: [String: SidebarSessionStatus], type: SessionRecentsType
     ) -> Bool {
-        conversations.contains {
-            statuses[$0.id] == .unreadComplete || reminders.markers[reminderScope.key($0)]?.unread == true
+        if type == .conversations && botUnreadCounts.values.contains(where: { $0 > 0 }) { return true }
+        let markers = reminders.markers
+        let scope = reminderScope
+        return conversations.contains {
+            statuses[$0.id] == .unreadComplete || (!markers.isEmpty && markers[scope.key($0)]?.unread == true)
         }
-            || (type == .conversations && botUnreadCounts.values.contains { $0 > 0 })
     }
 
     private func botForSession(_ session: HermesSession) -> BotSummary? {
@@ -2211,60 +2846,34 @@ struct SessionNavQueue: View, Equatable {
         }
     }
 
-    /// Section rows remain lazy; only the header is pinned by the rail.
     @ViewBuilder
-    private func pinnedOutline(
-        _ pinned: PinnedSessionPresentation, count: Int, expanded: Binding<Bool>,
-        statuses: [String: SidebarSessionStatus], bookmarks: [SidebarBookmarkGroup], style: DockThemePalette
-    ) -> some View {
-        Section {
-            Group {
-                if expanded.wrappedValue {
-                    if includesPrimaryGateway, bookmarks.isEmpty || pinned.status != .empty {
-                        pinnedRows(pinned, statuses: statuses, style: style)
-                    }
-                    secondaryGatewayRows(.pinned, style: style)
-                    if !bookmarks.isEmpty { sidebarBookmarkRows(bookmarks, style: style) }
-                }
-            }
-            .sessionSidebarRowsUnderStickyHeader()
-        } header: {
-            DockSectionHeader(
-                title: "Pinned",
-                count: count,
-                isExpanded: expanded,
-                style: style
-            )
-            .sessionRailReorder(.pinned, state: navigationState)
-            .frame(maxWidth: .infinity)
-            .dockPadding(.top, style.sectionSpacing)
-            .dockPadding(.bottom, expanded.wrappedValue ? 2 : 0)
-            .sessionSidebarStickyBackground()
-            .accessibilityAddTraits(.isHeader)
-        }
-    }
-
-    @ViewBuilder
-    private func pinnedRows(
+    private func pinnedContent(
         _ pinned: PinnedSessionPresentation, statuses: [String: SidebarSessionStatus], style: DockThemePalette
     ) -> some View {
-        if pinned.sessions.isEmpty {
-            if primaryGatewayName == nil || pinned.status != .empty {
-                queueEmpty(pinnedStatusText(pinned.status), style: style)
-                    .dockPadding(.leading, 12)
-                    .dockPadding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        } else {
+        let bookmarks = visibleBookmarks()
+        let hasRemotePins = readySidebarGateways.contains { gateway in
+            let scope = profileScope(for: gateway)
+            return gateway.sidebarPins.contains { scope.includes($0.profileID) }
+        }
+        let hasLocalPins = includesPrimaryGateway && !pinned.sessions.isEmpty
+        let notice = includesPrimaryGateway ? pinnedStatusText(pinned.status) : nil
+        if let notice {
+            queueEmpty(notice, style: style, loading: pinned.status == .loading).dockPadding(.leading, 12)
+        }
+        if hasLocalPins {
             let scope = pinnedOrderScope
-            let sessions = pinnedOrder.ordered(pinned.sessions, in: scope)
+            let manual = pinSort == .manual
+            let sessions =
+                manual
+                ? pinnedOrder.ordered(pinned.sessions, in: scope)
+                : SidebarAgentGrouping.sortedNewestFirst(pinned.sessions, tieBreakByID: false)
             ForEach(sessions, id: \.[sidebarSection: "pinned"]) { session in
                 pinnedSessionRow(
                     session, statuses: statuses, style: style,
-                    drag: PinnedSessionDrag(session: SessionPaneDrag(session: session), scope: scope)
+                    drag: manual ? PinnedSessionDrag(session: SessionPaneDrag(session: session), scope: scope) : nil
                 )
                 .modifier(
-                    PinnedSessionReorderTarget(enabled: sessions.count > 1) { source, after in
+                    PinnedSessionReorderTarget(enabled: manual && sessions.count > 1) { source, after in
                         guard source.scope == scope, scope == pinnedOrderScope else { return }
                         pinnedOrder.move(
                             source.id, relativeTo: session.scopedID, after: after,
@@ -2272,19 +2881,24 @@ struct SessionNavQueue: View, Equatable {
                     })
             }
         }
+        if hasRemotePins { secondaryGatewayRows(.pinned, style: style) }
+        if !bookmarks.isEmpty { sidebarBookmarkRows(bookmarks, style: style) }
+        if !hasLocalPins && !hasRemotePins && bookmarks.isEmpty && notice == nil {
+            queueEmpty("No pinned chats or messages", style: style).dockPadding(.leading, 12)
+        }
     }
 
-    private func pinnedStatusText(_ status: PinnedSessionPresentationStatus) -> String {
+    private func pinnedStatusText(_ status: PinnedSessionPresentationStatus) -> String? {
         switch status {
         case .loading: "Loading pinned conversations…"
         case .stale(let message), .unavailable(let message), .failed(let message): message
-        case .ready, .empty: "No pinned conversations"
+        case .ready, .empty: nil
         }
     }
 
     private func pinnedSessionRow(
         _ session: HermesSession, statuses: [String: SidebarSessionStatus], style: DockThemePalette,
-        drag: PinnedSessionDrag
+        drag: PinnedSessionDrag?
     ) -> some View {
         let owner = ownerBot(session)
         let shown = isPinnedSessionShown(session)
@@ -2354,11 +2968,19 @@ struct SessionNavQueue: View, Equatable {
         }
     }
 
-    /// Section rows remain lazy; only the header is pinned by the rail.
-    private func conversationOutline(
-        _ conversations: [HermesSession], type: SessionRecentsType, expanded: Binding<Bool>,
-        statuses: [String: SidebarSessionStatus], style: DockThemePalette
-    ) -> some View {
+    private struct ConversationList {
+        let primary: [HermesSession]
+        let additional: [(gatewayID: String, sessions: [HermesSession])]
+        let count: Int
+        let canMarkRead: Bool
+        let markRead: () -> Void
+        let refresh: () -> Void
+        let refreshing: Bool
+    }
+
+    private func conversationList(
+        _ conversations: [HermesSession], type: SessionRecentsType, statuses: [String: SidebarSessionStatus]
+    ) -> ConversationList {
         let primary = includesPrimaryGateway ? conversations : []
         let additional = readySidebarGateways.map { gateway in
             let scope = profileScope(for: gateway)
@@ -2368,115 +2990,106 @@ struct SessionNavQueue: View, Equatable {
             )
         }
         let count = primary.count + additional.reduce(0) { $0 + $1.sessions.count }
-        let limit = navigationState.recentSessionLimits[type] ?? 10
         let canMarkRead =
-            (includesPrimaryGateway && hasUnread(conversations, statuses, type: type))
-            || additional.contains { $0.sessions.contains(where: \.hasUnreadUpdate) }
+            chatLayout != .sessions
+            && ((includesPrimaryGateway && hasUnread(conversations, statuses, type: type))
+                || additional.contains { $0.sessions.contains(where: \.hasUnreadUpdate) })
         let markRead = {
             if includesPrimaryGateway { markAllSessionsRead(conversations, type: type) }
             for source in additional {
                 gatewayWorkspaces.workspace(source.gatewayID)?.markRead(source.sessions.filter(\.hasUnreadUpdate))
             }
         }
-        return Section {
-            Group {
-                if !includesPrimaryGateway, expanded.wrappedValue, count == 0 {
-                    queueEmpty(
-                        scopedGateways.contains(where: \.isRefreshing)
-                            ? "Loading \(type.rowName)…" : "No loaded \(type.rowName)",
-                        style: style
-                    )
-                    .dockPadding(.leading, 12)
-                } else if additional.isEmpty || count == 0 {
-                    conversationRows(
-                        primary, type: type, isExpanded: expanded.wrappedValue, statuses: statuses, style: style)
-                } else if expanded.wrappedValue {
-                    combinedRows(
-                        GatewaySidebarSession.merge(
-                            primary: primary, additional: additional, limit: limit),
-                        statuses: statuses, style: style)
-                }
-                if expanded.wrappedValue,
-                    count > 10
-                        || (includesPrimaryGateway
-                            && (showsAllProfiles
-                                ? sidebarSnapshot.inputs.hasOlderAllBotSessions
-                                : sidebarSnapshot.inputs.hasOlderSessions))
-                        || readySidebarGateways.contains(where: {
-                            $0.hasOlderSidebarSessions(profileID: profileScope(for: $0).profileID)
-                        })
-                {
-                    conversationExpansionButton(type: type, count: count, primaryCount: primary.count, style: style)
-                        .dockPadding(.leading, 12)
+        let refresh = {
+            if includesPrimaryGateway {
+                if showsAllProfiles { model.loadAllBotSessions(force: true) }
+                model.loadSessions(reconcileHistory: true)
+                controlCenter.refreshProjectNavigation()
+            }
+            for gateway in scopedGateways { gateway.refresh() }
+        }
+        let refreshing =
+            (includesPrimaryGateway && sidebarSnapshot.inputs.isLoadingSessions)
+            || scopedGateways.contains(where: \.isRefreshing)
+        return ConversationList(
+            primary: primary, additional: additional, count: count, canMarkRead: canMarkRead,
+            markRead: markRead, refresh: refresh, refreshing: refreshing)
+    }
+
+    private func conversationActions(_ list: ConversationList, type: SessionRecentsType, style: DockThemePalette)
+        -> some View
+    {
+        DockToolGroup {
+            if list.canMarkRead {
+                DockIconButton(
+                    icon: .checks, label: "Mark all as read",
+                    hasBackground: false, size: DockLayout.iconControlSize, style: style
+                ) {
+                    list.markRead()
                 }
             }
-            .sessionSidebarRowsUnderStickyHeader()
-        } header: {
-            DockSectionHeader(
-                title: type == .automation ? "Automations" : "Recents",
-                count: count,
-                isExpanded: expanded,
+            DockIconButton(
+                icon: .arrowsClockwise,
+                label: sidebarSnapshot.inputs.isLoadingSessions
+                    ? "Refreshing \(type.rowName)…" : "Refresh \(type.rowName)",
+                isBusy: list.refreshing,
+                hasBackground: false, size: DockLayout.iconControlSize,
                 style: style
             ) {
-                HStack(spacing: DockSpacing.tight) {
-                    if canMarkRead {
-                        DockIconButton(
-                            icon: .checks, label: "Mark all as read",
-                            size: 24, style: style
-                        ) {
-                            markRead()
-                        }
-                    }
-                    DockIconButton(
-                        icon: .arrowsClockwise,
-                        label: sidebarSnapshot.inputs.isLoadingSessions
-                            ? "Refreshing \(type.rowName)…" : "Refresh \(type.rowName)",
-                        isBusy: (includesPrimaryGateway && sidebarSnapshot.inputs.isLoadingSessions)
-                            || scopedGateways.contains(where: \.isRefreshing),
-                        size: 24,
-                        style: style
-                    ) {
-                        if includesPrimaryGateway {
-                            if showsAllProfiles { model.loadAllBotSessions(force: true) }
-                            model.loadSessions(reconcileHistory: true)
-                            controlCenter.refreshProjectNavigation()
-                        }
-                        for gateway in scopedGateways { gateway.refresh() }
-                    }
-                }
+                list.refresh()
             }
-            .sessionRailReorder(type == .automation ? .automations : .recents, state: navigationState)
-            .frame(maxWidth: .infinity)
-            .dockPadding(.top, style.sectionSpacing)
-            .dockPadding(.bottom, expanded.wrappedValue ? 2 : 0)
-            .contextMenu {
-                Button("Mark all as read", icon: .checks, action: markRead).disabled(!canMarkRead)
+        }
+    }
+
+    private func conversationListRows(
+        _ list: ConversationList, type: SessionRecentsType,
+        statuses: [String: SidebarSessionStatus], style: DockThemePalette
+    ) -> some View {
+        let primary = list.primary
+        let additional = list.additional
+        let count = list.count
+        let limit = navigationState.recentSessionLimits[type] ?? 10
+        return Group {
+            if !includesPrimaryGateway, count == 0 {
+                queueEmpty(
+                    list.refreshing ? "Loading \(type.rowName)…" : "No loaded \(type.rowName)",
+                    style: style, loading: list.refreshing
+                )
+                .dockPadding(.leading, 12)
+            } else if additional.isEmpty || count == 0 {
+                conversationRows(
+                    primary, type: type, statuses: statuses, style: style)
+            } else {
+                combinedRows(
+                    GatewaySidebarSession.merge(
+                        primary: primary, additional: additional, limit: limit),
+                    statuses: statuses, style: style)
             }
-            .sessionSidebarStickyBackground()
-            .accessibilityAddTraits(.isHeader)
+            if hasConversationOverflow(count) {
+                conversationExpansionButton(type: type, count: count, primaryCount: primary.count)
+                    .dockPadding(.leading, 12)
+            }
         }
     }
 
     @ViewBuilder
     private func conversationRows(
-        _ conversations: [HermesSession], type: SessionRecentsType, isExpanded: Bool,
+        _ conversations: [HermesSession], type: SessionRecentsType,
         statuses: [String: SidebarSessionStatus], style: DockThemePalette
     ) -> some View {
-        if isExpanded {
-            if conversations.isEmpty {
-                queueEmpty(
-                    sidebarSnapshot.inputs.isLoadingSessions
-                        ? "Loading \(type.rowName)…"
-                        : (type == .automation
-                            ? "No automation sessions" : "No saved conversations"),
-                    style: style
-                )
-                .dockPadding(.leading, 20)
-            } else {
-                let visibleSessions = Array(conversations.prefix(navigationState.recentSessionLimits[type] ?? 10))
-                ForEach(visibleSessions, id: \.[sidebarSection: "conversations"]) { session in
-                    conversationSessionRow(session, statuses: statuses, style: style)
-                }
+        if conversations.isEmpty {
+            queueEmpty(
+                sidebarSnapshot.inputs.isLoadingSessions
+                    ? "Loading \(type.rowName)…"
+                    : (type == .automation
+                        ? "No automation sessions" : "No saved conversations"),
+                style: style, loading: sidebarSnapshot.inputs.isLoadingSessions
+            )
+            .dockPadding(.leading, 20)
+        } else {
+            let visibleSessions = Array(conversations.prefix(navigationState.recentSessionLimits[type] ?? 10))
+            ForEach(visibleSessions, id: \.[sidebarSection: "conversations"]) { session in
+                conversationSessionRow(session, statuses: statuses, style: style)
             }
         }
     }

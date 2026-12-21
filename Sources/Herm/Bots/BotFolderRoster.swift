@@ -7,15 +7,16 @@ struct BotFolderRoster<Row: View>: View {
     let visibleBots: [BotSummary]
     let style: DockThemePalette
     let sections: (folders: [BotFolderSection], loose: [BotChatsItem])
+    var directory: BotDirectoryOrder? = nil
     @Binding var renameRequest: String?
     @ViewBuilder let row: (BotChatsItem) -> Row
     @State private var hoveredFolderID: String?
     /// The folder header (by id) or "loose" area a drag is over.
     @State private var dropTarget: String?
-    /// The folder a dragged folder is hovering; it opens a gap so the dragged one lands there.
-    @State private var folderGapID: String?
+    /// Mark the insertion edge without moving the folder under the pointer.
+    @State private var folderInsertionID: String?
     /// A dragged folder is over the area below the folders, so it would land last.
-    @State private var endGap = false
+    @State private var insertingLast = false
     /// The row that just landed in a folder, flashed once so the eye follows it.
     @State private var landedItemID: String?
     /// Per-folder drop count: each drop replays the folder's squash-and-bounce.
@@ -27,45 +28,48 @@ struct BotFolderRoster<Row: View>: View {
     @State private var renameClickMonitor: Any?
 
     var body: some View {
-        LazyVStack(spacing: 12) {
-            ForEach(sections.folders) { section in
-                folderSection(section)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-            LazyVStack(spacing: DockSidebarListMetrics.rowSpacing) {
-                if endGap {
-                    RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
-                        .fill(style.selectedFill)
-                        .overlay { Ph.folderSimple.image(size: 14, color: NSColor(Color.dockMetadataText)) }
-                        .frame(height: 28)
-                        .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .top)))
+        LazyVStack(spacing: directory == nil ? 12 : DockSidebarListMetrics.rowSpacing) {
+            if let directory {
+                ForEach(directory.root) { entry in
+                    switch entry {
+                    case .folder(let section): folderSection(section)
+                    case .item(let item): itemCell(item)
+                    }
                 }
-                // Unfiled rows get their own header once folders exist.
-                if !sections.folders.isEmpty, !sections.loose.isEmpty {
-                    sectionHeader("Other")
+                if !sections.folders.isEmpty {
+                    Color.clear.frame(height: 28).contentShape(Rectangle())
+                        .modifier(destination(nil))
                 }
-                ForEach(sections.loose) { item in
-                    itemCell(item)
+            } else {
+                ForEach(sections.folders) { section in
+                    folderSection(section)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
-                // Room to drop below the last row: back to the top level, or a folder to the end.
-                Color.clear.frame(height: folders.folders.isEmpty ? 0 : 44)
+                LazyVStack(spacing: DockSidebarListMetrics.rowSpacing) {
+                    ForEach(sections.loose) { item in
+                        itemCell(item)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                    // Room to drop below the last row: back to the top level, or a folder to the end.
+                    Color.clear.frame(height: folders.folders.isEmpty ? 0 : 44)
+                }
+                .sidebarInsertionMarker(active: insertingLast)
+                .background {
+                    RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
+                        .fill(dropTarget == "loose" && !insertingLast ? style.selectedFill.opacity(0.4) : .clear)
+                }
+                .onDrop(
+                    of: [
+                        SessionPaneDrag.pasteboardType.rawValue, BotRoomFolderDrag.pasteboardType,
+                        BotFolderDrag.pasteboardType.rawValue,
+                    ],
+                    delegate: SidebarListDropDelegate(
+                        isTargeted: dropBinding("loose"),
+                        onItem: { item, _ in moveItem(item, to: nil) },
+                        additionalItemTypes: [BotRoomFolderDrag.pasteboardType],
+                        onFolder: { $0.move(in: folders, before: nil, gatewayID: gatewayID) },
+                        onFolderHover: { insertingLast = $0 }))
             }
-            .background {
-                RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
-                    .fill(dropTarget == "loose" && !endGap ? style.selectedFill.opacity(0.4) : .clear)
-            }
-            .onDrop(
-                of: [
-                    SessionPaneDrag.pasteboardType.rawValue, BotRoomFolderDrag.pasteboardType,
-                    BotFolderDrag.pasteboardType.rawValue,
-                ],
-                delegate: SidebarListDropDelegate(
-                    isTargeted: dropBinding("loose"),
-                    onItem: { item, _ in moveItem(item, to: nil) },
-                    additionalItemTypes: [BotRoomFolderDrag.pasteboardType],
-                    onFolder: { $0.move(in: folders, before: nil, gatewayID: gatewayID) },
-                    onFolderHover: { endGap = $0 }))
         }
         .animation(reduceMotion ? nil : BotFolderMotion.spring, value: folders.folders)
         .task(id: dropTarget) { await springLoadTargetFolder() }
@@ -92,8 +96,15 @@ struct BotFolderRoster<Row: View>: View {
         renameClickMonitor = nil
     }
 
-    private func itemCell(_ item: BotChatsItem) -> some View {
+    private func destination(_ target: String?, parent: String? = nil, folder: String? = nil) -> DirectoryDropTarget {
+        DirectoryDropTarget(
+            directory: directory, gatewayID: gatewayID, store: folders, bots: visibleBots,
+            target: target, parent: parent, folder: folder, hover: $dropTarget)
+    }
+
+    private func itemCell(_ item: BotChatsItem, parent: String? = nil) -> some View {
         row(item)
+            .modifier(destination(item.id, parent: parent))
             .background {
                 if landedItemID == item.id {
                     RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
@@ -107,25 +118,20 @@ struct BotFolderRoster<Row: View>: View {
     /// indented children. Only a drag over it paints a fill.
     private func folderSection(_ section: BotFolderSection) -> some View {
         let folder = section.folder
-        let hasGap = folderGapID == folder.id
-        let isTarget = dropTarget == folder.id && !hasGap
+        let insertingBefore = folderInsertionID == folder.id
+        let isTarget = dropTarget == folder.id && !insertingBefore
         return LazyVStack(spacing: DockSidebarListMetrics.rowSpacing) {
             folderHeader(folder, count: section.items.count)
+                .modifier(destination("folder:" + folder.id, folder: folder.id))
             if !folder.isCollapsed {
                 ForEach(section.items) { item in
-                    itemCell(item)
+                    itemCell(item, parent: folder.id)
+                        .dockPadding(.leading, directory == nil ? 0 : 14)
                         // Lands by growing out of the header rather than sliding in.
                         .transition(
                             .asymmetric(
                                 insertion: .scale(scale: 0.6, anchor: .topLeading).combined(with: .opacity),
                                 removal: .opacity.combined(with: .scale(scale: 0.9, anchor: .topLeading))))
-                }
-                if section.items.isEmpty, isTarget {
-                    Text("Drop to add")
-                        .dockFont(.metadata)
-                        .foregroundStyle(style.metadataText)
-                        .frame(maxWidth: .infinity, minHeight: 28)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
                 }
             }
         }
@@ -133,45 +139,23 @@ struct BotFolderRoster<Row: View>: View {
             RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
                 .fill(isTarget ? style.selectedFill.opacity(0.45) : .clear)
         }
-        .scaleEffect(isTarget && !reduceMotion ? 1.02 : 1)
-        .animation(BotFolderMotion.hover, value: isTarget)
-        // A dragged folder pushes this one down and leaves a slot marked by an accent bar.
-        .dockPadding(.top, hasGap ? 34 : 0)
-        .overlay(alignment: .top) {
-            if hasGap {
-                RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
-                    .fill(style.selectedFill)
-                    .overlay { Ph.folderSimple.image(size: 14, color: NSColor(Color.dockMetadataText)) }
-                    .frame(height: 28)
-                    .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottom)))
-            }
-        }
-        .animation(reduceMotion ? nil : BotFolderMotion.spring, value: hasGap)
+        .animation(reduceMotion ? nil : BotFolderMotion.hover, value: isTarget)
+        .sidebarInsertionMarker(active: insertingBefore)
         .modifier(BotFolderLandingMotion(dropCount: folderDrops[folder.id] ?? 0))
         .onDrop(
-            of: [
-                SessionPaneDrag.pasteboardType.rawValue, BotRoomFolderDrag.pasteboardType,
-                BotFolderDrag.pasteboardType.rawValue,
-            ],
+            of: directory == nil
+                ? [
+                    SessionPaneDrag.pasteboardType.rawValue, BotRoomFolderDrag.pasteboardType,
+                    BotFolderDrag.pasteboardType.rawValue,
+                ] : [SessionPaneDrag.pasteboardType.rawValue],
             delegate: SidebarListDropDelegate(
                 isTargeted: dropBinding(folder.id),
                 onItem: { item, _ in moveItem(item, to: folder.id) },
                 additionalItemTypes: [BotRoomFolderDrag.pasteboardType],
                 onFolder: { $0.move(in: folders, before: folder.id, gatewayID: gatewayID) },
-                onFolderHover: { folderGapID = $0 ? folder.id : (folderGapID == folder.id ? nil : folderGapID) }))
-    }
-
-    private func sectionHeader(_ title: String) -> some View {
-        HStack {
-            Text(title)
-                .dockFont(.metadata, weight: .semibold)
-                .foregroundStyle(style.secondaryText)
-            Spacer(minLength: 0)
-        }
-        .frame(height: 24)
-        .dockPadding(.horizontal, 8)
-        .dockPadding(.top, 4)
-        .accessibilityAddTraits(.isHeader)
+                onFolderHover: {
+                    folderInsertionID = $0 ? folder.id : (folderInsertionID == folder.id ? nil : folderInsertionID)
+                }))
     }
 
     /// A section header like a sidebar group: the name on the left, a folder mark
@@ -246,10 +230,11 @@ struct BotFolderRoster<Row: View>: View {
             guard renamingFolderID != folder.id else { return }
             withAnimation(reduceMotion ? nil : BotFolderMotion.spring) { folders.toggleCollapsed(folder.id) }
         }
-        .draggable(BotFolderDrag(folderID: folder.id, gatewayID: gatewayID)) {
-            SidebarReorderDragPreview(title: folder.name, icon: .folderSimple)
-        }
-        .modifier(DockDragCursor(isEnabled: renamingFolderID != folder.id, isDragging: false))
+        .modifier(
+            FolderReorderSource(
+                folder: folder, gatewayID: gatewayID,
+                enabled: directory?.canReorder != false && renamingFolderID != folder.id)
+        )
         .dockContextMenu { folderActions(folder) }
     }
 
@@ -287,7 +272,7 @@ struct BotFolderRoster<Row: View>: View {
             let folder = folders.folders.first(where: { $0.id == key }), folder.isCollapsed
         else { return }
         try? await Task.sleep(for: BotFolderMotion.springLoadDelay)
-        guard !Task.isCancelled, dropTarget == key else { return }
+        guard !Task.isCancelled, dropTarget == key, folderInsertionID != key else { return }
         withAnimation(BotFolderMotion.spring) { folders.toggleCollapsed(folder.id) }
     }
 
@@ -321,6 +306,23 @@ private struct BotFolderLandingMotion: ViewModifier {
             SpringKeyframe(0.94, duration: 0.1, spring: .snappy)
             SpringKeyframe(1.03, duration: 0.16, spring: .bouncy)
             SpringKeyframe(1, duration: 0.3, spring: .smooth)
+        }
+    }
+}
+
+private struct FolderReorderSource: ViewModifier {
+    let folder: BotFolder
+    let gatewayID: String?
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.draggable(BotFolderDrag(folderID: folder.id, gatewayID: gatewayID)) {
+                SidebarReorderDragPreview(title: folder.name, icon: .folderSimple)
+            }
+            .modifier(DockDragCursor(isEnabled: true, isDragging: false))
+        } else {
+            content
         }
     }
 }

@@ -1,0 +1,337 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct SessionAgentDrag: Codable, Transferable {
+    let gateway: String
+    let id: String
+
+    static let pasteboardType = "io.github.chryzxc.Herm.sidebar-agent"
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(
+            contentType: UTType(exportedAs: pasteboardType, conformingTo: .data))
+    }
+
+    @MainActor func drop(on target: String, gateway: String, bots: [BotSummary], order: DockProfilePickerOrder) -> Bool
+    {
+        guard self.gateway == gateway, id != target else { return false }
+        let visible = order.ordered(bots)
+        guard let from = visible.firstIndex(where: { $0.id == id }),
+            let to = visible.firstIndex(where: { $0.id == target })
+        else { return false }
+        order.move(id, relativeTo: target, after: from < to, in: visible)
+        return true
+    }
+}
+
+struct SessionAgentDetail: Equatable {
+    let preview: String?
+    let date: Date?
+
+    init(bot: BotSummary, status: BotActivityStatus, work: [BotLiveWork], latest: HermesSession?) {
+        let live = work.first { $0.profileID == bot.id && $0.status == status }
+        date = [bot.lastActive, bot.chat?.lastActive, latest?.lastUpdatedAt].compactMap { $0 }.max()
+        let candidates: [String?]
+        switch status {
+        case .blocked: candidates = [live?.detail, live?.title]
+        case .working: candidates = [live?.detail, live?.title, "Working"]
+        case .idle, .finished: candidates = [bot.chat?.preview, bot.preview, bot.title]
+        }
+        preview = candidates.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+    }
+}
+
+extension Binding where Value == Set<String> {
+    func agentGatewayExpanded(_ id: String) -> Binding<Bool> {
+        Binding<Bool>(
+            get: { !wrappedValue.contains(id) },
+            set: { expanded in
+                if expanded { wrappedValue.remove(id) } else { wrappedValue.insert(id) }
+            })
+    }
+}
+
+/// One gateway per directory. Profile and session IDs are local to that gateway.
+struct SessionAgentDirectory<SessionRow: View>: View {
+    @ObservedObject var order: DockProfilePickerOrder
+    let sort: ChatListSort
+    let gateway: SecondaryGatewayWorkspace?
+    let runtime: DockModel
+    let roster: BotModeModel
+    let bots: [BotSummary]
+    let sessions: [HermesSession]
+    let scope: String?
+    let showsGatewayHeader: Bool
+    let prefix: String
+    let source: GatewayBotListSource
+    @ObservedObject var folders: BotFolderStore
+    let query: String
+    @Binding var renameRequest: String?
+    let selectedRoomID: String?
+    let panes: SessionPaneStore
+    let openRoom: (String) -> Void
+    @State private var roomStatus = GatewayRoomStatus.loading
+    @State private var revision = 0
+    let selectedID: String?
+    let style: DockThemePalette
+    @Binding var isExpanded: Bool
+    @Binding var collapsed: Set<String>
+    @Binding var limits: [String: Int]
+    let open: (BotSummary) -> Void
+    let create: (BotSummary) -> Void
+    @ViewBuilder let row: (HermesSession) -> SessionRow
+    @State private var work: [String: [BotLiveWork]] = [:]
+    @State private var grouping = SidebarAgentSessions()
+
+    private func updateWork() {
+        work = Dictionary(grouping: runtime.liveBotWork, by: \.profileID)
+    }
+
+    var body: some View {
+        let _ = revision
+        let store = roster.groupChats
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let visible = order.ordered(bots).filter {
+            (scope == nil || $0.id == scope) && (needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle))
+        }
+        let rooms = store.rooms.filter {
+            BotChatsOrdering.includes($0, profile: scope)
+                && (needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle))
+        }
+        let board = roster.activity
+        VStack(spacing: 0) {
+            if showsGatewayHeader {
+                let working = visible.filter { board.status(of: $0.id) == .working }.count
+                DockSectionHeader(
+                    title: source.name, count: rooms.count + visible.count,
+                    isExpanded: needle.isEmpty ? $isExpanded : nil,
+                    style: style
+                ) {
+                    if roomStatus == .loading && rooms.isEmpty && (isExpanded || !needle.isEmpty) {
+                        DockLoadingIndicator().controlSize(.mini)
+                            .help("Loading group chats…").accessibilityLabel("Loading group chats")
+                    }
+                    if working > 0 {
+                        DockActivityIndicator(state: .running, role: .compact)
+                        Text("\(working) working").dockFont(.metadata).foregroundStyle(style.secondaryText)
+                    }
+                }
+                .dockPadding(.trailing, 8)
+            } else if roomStatus == .loading && rooms.isEmpty && visible.isEmpty {
+                DockLoadingIndicator().controlSize(.mini).accessibilityLabel("Loading group chats")
+            }
+        }
+        .onAppear { updateWork() }
+        .onReceive(runtime.liveBotWorkUpdates) { updateWork() }
+        .modifier(GatewayRoomRefresh(source: source, store: store, status: $roomStatus))
+        .onReceive(store.sidebarInventoryChanges) { _ in revision &+= 1 }
+        .onChange(of: roster.bots, initial: true) { _, value in folders.sync(value, model: roster) }
+        if !showsGatewayHeader || isExpanded || !needle.isEmpty {
+            let items =
+                BotChatsOrdering.items([], rooms: rooms.map { ($0, store.lastMessages[$0.id]?.date ?? $0.updatedAt) })
+                + visible.map(BotChatsItem.bot)
+            let groups = grouping.groups(
+                sessions, scopeProfileID: runtime.profileScopeID, bots: bots)
+            if items.isEmpty && roomStatus == .ready && (folders.folders.isEmpty || !needle.isEmpty) {
+                Text(needle.isEmpty ? "No agents or group chats" : "No matching agents or groups")
+                    .dockFont(.metadata).foregroundStyle(style.secondaryText)
+            } else if roomStatus != .ready && roomStatus != .loading {
+                roomStatus.notice(empty: rooms.isEmpty, searching: !needle.isEmpty)
+            }
+            let sections = BotChatsOrdering.sections(
+                items, folders: folders.folders, botSections: folders.botSections, isSearching: !needle.isEmpty)
+            let directory = BotDirectoryOrder(
+                sections: sections, order: order, gateway: prefix, sort: sort, sessions: groups)
+            if !needle.isEmpty {
+                ForEach(directory.root) { result in
+                    if case .item(let item) = result { entry(item, groups: groups, board: board) }
+                }
+            } else {
+                BotFolderRoster(
+                    folders: folders, gatewayID: source.gatewayID, visibleBots: bots, style: style,
+                    sections: sections, directory: directory, renameRequest: $renameRequest
+                ) { item in
+                    entry(item, groups: groups, board: board)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func entry(
+        _ item: BotChatsItem, groups: [String: [HermesSession]], board: BotActivityBoard
+    ) -> some View {
+        switch item {
+        case .room(let room, let date):
+            GroupChatSidebarRow(
+                room: room, store: roster.groupChats, botMode: roster, style: style,
+                isSelected: selectedRoomID == room.id
+                    || panes.shownSessionIDs.contains(QuickDestination.groupRoomTabID(room.id)),
+                date: date, onOpen: { openRoom(room.id) }, isConnected: roomStatus != .offline,
+                onSplit: source.gatewayID == nil ? { panes.open(SessionPaneDrag(room: room)) } : nil,
+                onPopOut: source.gatewayID == nil
+                    ? { ConversationWindowStore.shared.open(SessionPaneDrag(room: room).destination) } : nil
+            )
+            .botRoomFolderDraggable(room, gatewayID: source.gatewayID)
+        case .bot(let bot):
+            let key = prefix + bot.id
+            let children = groups[bot.id] ?? []
+            let hasHistory = gateway?.hasOlderSidebarSessions(profileID: bot.id) == true
+            let loading = gateway?.loadingSidebarHistory(profileID: bot.id) == true
+            let expanded = !collapsed.contains(key) && (!children.isEmpty || loading)
+            VStack(alignment: .leading, spacing: 0) {
+                agent(bot, board: board, latest: children.first, expanded: expanded, hasHistory: hasHistory)
+                if expanded {
+                    let shown = Array(children.prefix(limits[key] ?? 2))
+                    ForEach(shown) { session in
+                        row(session)
+                            .dockPadding(.leading, 40)
+                            .background(alignment: .leading) {
+                                SessionAgentBranch(last: session.id == shown.last?.id)
+                                    .stroke(style.secondaryText.opacity(0.45), lineWidth: 1)
+                                    .frame(width: 12)
+                                    .dockPadding(.leading, 28)
+                                    .allowsHitTesting(false)
+                            }
+                    }
+                    if children.count > 2 || hasHistory {
+                        let more = SidebarPage.additional(visible: shown.count, total: children.count)
+                        let fetch = more == 0 && hasHistory
+                        Button {
+                            if fetch, let gateway {
+                                limits[key] = shown.count + SidebarPage.size
+                                Task { await gateway.loadOlderSidebarSessions(profileID: bot.id) }
+                            } else {
+                                limits[key] = SidebarPage.next(visible: shown.count, total: children.count)
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if loading {
+                                    DockLoadingIndicator(size: 12).accessibilityHidden(true)
+                                    Text("Loading sessions…")
+                                } else {
+                                    Text(fetch ? "Show more" : more == 0 ? "Show fewer" : "Show \(more) more")
+                                }
+                            }
+                        }
+                        .buttonStyle(.dockPaginationLink)
+                        .disabled(loading)
+                        .dockPadding(.leading, 52)
+                    }
+                }
+            }
+            .dockPadding(.bottom, 6)
+            .contentShape(Rectangle())
+            .dockContextMenu {
+                BotFolderMoveMenu(itemID: item.id, folders: folders) { renameRequest = $0 }
+            }
+        }
+    }
+
+    private func agent(
+        _ bot: BotSummary, board: BotActivityBoard, latest: HermesSession?, expanded: Bool, hasHistory: Bool
+    ) -> some View {
+        let status = board.status(of: bot.id)
+        let detail = SessionAgentDetail(bot: bot, status: status, work: work[bot.id] ?? [], latest: latest)
+        let selected = selectedID == bot.id
+        return HStack(spacing: 2) {
+            let canMove = sort == .manual && query.isEmpty
+            Button {
+                open(bot)
+            } label: {
+                HStack(spacing: 10) {
+                    BotAvatarView(
+                        bot: bot, imageData: roster.avatarImages[bot.id], size: 36,
+                        animatesToolRing: true, mood: board.mood(for: bot.id))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(bot.name).dockFont(.body, weight: .semibold)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let preview = detail.preview,
+                            !expanded || preview != latest?.displayTitle || status == .working || status == .blocked
+                        {
+                            Text(preview).dockFont(.body).foregroundStyle(style.secondaryText)
+                        }
+                    }.lineLimit(1)
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(.dockHover)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .help(canMove ? "Open \(bot.name) or drag to reorder" : "Open \(bot.name)")
+            .modifier(DockDragCursor(isEnabled: canMove, isDragging: false))
+            .modifier(
+                AgentReorderSource(enabled: canMove, drag: SessionAgentDrag(gateway: prefix, id: bot.id)))
+            VStack(alignment: .trailing, spacing: 0) {
+                Group {
+                    if status == .blocked {
+                        Text("Waiting").foregroundStyle(style.warning)
+                    } else if let date = detail.date {
+                        Text(SidebarSessionTime.short(date)).monospacedDigit().foregroundStyle(style.metadataText)
+                    }
+                }
+                .dockFont(.metadata)
+                .fixedSize()
+                DockToolGroup {
+                    DockIconButton(
+                        icon: .notePencil, label: "New chat with " + bot.name, hasBackground: false, size: 26,
+                        style: style
+                    ) {
+                        create(bot)
+                    }
+                    if latest != nil || hasHistory {
+                        DockIconButton(
+                            icon: expanded ? .caretDown : .caretRight,
+                            label: (expanded ? "Collapse " : "Expand ") + bot.name + " sessions",
+                            hasBackground: false, size: 26, style: style
+                        ) {
+                            let key = prefix + bot.id
+                            if expanded {
+                                collapsed.insert(key)
+                            } else {
+                                collapsed.remove(key)
+                                if latest == nil, let gateway {
+                                    Task { await gateway.loadOlderSidebarSessions(profileID: bot.id) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .dockPadding(.leading, 10)
+        .dockPadding(.trailing, DockSidebarListMetrics.sessionInset)
+        .dockPadding(.vertical, 4)
+        .dockSelectionBackground(
+            DockThemeShape(cornerRadius: DockControlMetrics.cornerRadius), active: selected,
+            fill: style.selectedFill, allowsInvert: false, theme: style.theme)
+    }
+}
+
+private struct AgentReorderSource: ViewModifier {
+    let enabled: Bool
+    let drag: SessionAgentDrag
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.draggable(drag)
+        } else {
+            content
+        }
+    }
+}
+
+private struct SessionAgentBranch: Shape {
+    let last: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let y = rect.height * 0.33
+        var path = Path()
+        path.move(to: .zero)
+        path.addLine(to: CGPoint(x: 0, y: max(0, y - 6)))
+        path.addQuadCurve(to: CGPoint(x: 6, y: y), control: CGPoint(x: 0, y: y))
+        path.addLine(to: CGPoint(x: rect.width, y: y))
+        if !last {
+            path.move(to: .zero)
+            path.addLine(to: CGPoint(x: 0, y: rect.height))
+        }
+        return path
+    }
+}

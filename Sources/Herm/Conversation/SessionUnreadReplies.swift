@@ -493,7 +493,7 @@ struct SessionUnreadReplyBadge: View {
     var showUnavailable = true
     var hasKnownFailure = false
     enum Layout {
-        case inline, leadingSlot
+        case inline, statusSlot
 
         func showsCount(hasFailure: Bool) -> Bool {
             self == .inline || !hasFailure
@@ -617,7 +617,7 @@ struct SidebarSessionStatusIndicator: View {
     var body: some View {
         if status.allowsUnreadCount {
             SessionUnreadReplyBadge(
-                session: session, showUnavailable: status == .unreadComplete, layout: .leadingSlot)
+                session: session, showUnavailable: status == .unreadComplete, layout: .statusSlot)
         } else if let state = status.activityState {
             DockActivityIndicator(state: state, role: .status, unreadDot: true)
                 .accessibilityLabel(status.label)

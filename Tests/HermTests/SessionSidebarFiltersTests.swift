@@ -4,6 +4,13 @@ import Testing
 @testable import Herm
 
 struct SessionSidebarFiltersTests {
+    @Test func pickerIdentityOnlyAppliesToVisibleMatchingGateway() {
+        let agent = SidebarPickerAgent(gatewayID: "local", profileID: "editor")
+        #expect(agent.profile(on: "local", sidebarVisible: true) == "editor")
+        #expect(agent.profile(on: "remote", sidebarVisible: true) == nil)
+        #expect(agent.profile(on: "local", sidebarVisible: false) == nil)
+    }
+
     @Test func onlyPinnedAndProjectsAreEnabledByDefault() {
         let enabled = SessionRailSection.filterOptions.filter {
             $0.isVisible(in: SessionRailSection.defaultHiddenOptions)

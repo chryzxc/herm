@@ -46,7 +46,9 @@ struct SessionSourcePill: View {
         }
     }
 
-    var body: some View {
+    var body: some View { label.dockPill(compact: true).fixedSize() }
+
+    private var label: some View {
         Group {
             if let name = brandMark, let image = ProviderMark.image(named: name) {
                 // Messaging platforms are recognizable by their mark alone; an icon-only pill keeps the row's width for the preview.
@@ -64,13 +66,12 @@ struct SessionSourcePill: View {
             } else {
                 HStack(spacing: 4) {
                     DockIcon(Self.icon(for: title), size: 12)
-                    Text(title).dockFont(.metadata, weight: .medium)
+                    Text(title)
                 }
                 .foregroundStyle(Color.dockSecondaryText)
             }
         }
-        .dockPill(compact: true)
-        .fixedSize()
+        .lineLimit(1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Source: \(title)")
         .help("Session from \(title)")

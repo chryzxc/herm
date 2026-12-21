@@ -10,7 +10,7 @@ struct GatewayBotListSource: Identifiable, Equatable {
 
     var id: String { gatewayID ?? "" }
 
-    @MainActor func header(count: Int, isExpanded: Binding<Bool>?, style: DockThemePalette) -> some View {
+    @MainActor func header(count: Int?, isExpanded: Binding<Bool>?, style: DockThemePalette) -> some View {
         DockSectionHeader(
             title: name, count: count, isExpanded: isExpanded, style: style, icon: isLocal ? .desktop : .globe
         )
@@ -37,8 +37,84 @@ struct GatewayBotListSource: Identifiable, Equatable {
     }
 }
 
-/// The rest of the enabled rosters stay visible while the main part of Bots
-/// edits the selected gateway's folders and group chats.
+enum GatewayRoomStatus {
+    case loading, ready, unavailable, offline
+
+    @MainActor @ViewBuilder func notice(empty: Bool, searching: Bool) -> some View {
+        let message: String? =
+            switch self {
+            case .offline, .unavailable: empty ? "Group chats unavailable" : "Showing saved group chats"
+            case .loading: empty ? "Loading group chats…" : nil
+            case .ready: empty ? (searching ? "No matching groups" : "No group chats") : nil
+            }
+        if let message {
+            ChatSidebarNotice(text: message, loading: self == .loading).foregroundStyle(Color.dockSecondaryText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .dockPadding(.leading, DockSidebarListMetrics.gatewayContentInset)
+        }
+    }
+}
+
+/// Refresh each gateway independently, including when the agent list is not mounted.
+struct GatewayRoomRefresh: ViewModifier {
+    let source: GatewayBotListSource?
+    let store: GroupChatStore
+    @Binding var status: GatewayRoomStatus
+    @Environment(\.dockHostVisible) private var hostVisible
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(source?.connectionChanges ?? Just(true).eraseToAnyPublisher()) { online in
+                if !online && status != .offline {
+                    status = .offline
+                    store.invalidateConnection()
+                } else if online && status == .offline {
+                    status = .loading
+                }
+            }
+            .task(id: hostVisible && status != .offline ? ObjectIdentifier(store) : nil) {
+                guard hostVisible, status != .offline, source?.runtime?.isHermesConnected != false else { return }
+                status = .loading
+                while !Task.isCancelled {
+                    let refreshed = await store.refreshRooms()
+                    guard !Task.isCancelled, status != .offline else { return }
+                    status = refreshed ? .ready : .unavailable
+                    do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                }
+            }
+    }
+}
+
+struct PeerChatRooms: View {
+    let source: GatewayBotListSource
+    let store: GroupChatStore
+    let query: String
+    let style: DockThemePalette
+    let expansion: Binding<Bool>?
+    let open: (String) -> Void
+    @State private var revision = 0
+    @State private var status = GatewayRoomStatus.loading
+
+    var body: some View {
+        let _ = revision
+        let rooms = store.rooms.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+        VStack(spacing: DockSidebarListMetrics.rowSpacing) {
+            source.header(count: status == .ready ? rooms.count : nil, isExpanded: expansion, style: style)
+            if expansion?.wrappedValue != false {
+                status.notice(empty: rooms.isEmpty, searching: !query.isEmpty)
+                ForEach(rooms) { room in
+                    GroupChatSidebarRow(
+                        room: room, store: store, botMode: source.bots, style: style,
+                        isSelected: false, date: store.lastMessages[room.id]?.date ?? room.updatedAt,
+                        onOpen: { open(room.id) }, isConnected: status != .offline)
+                }
+            }
+        }
+        .onReceive(store.sidebarInventoryChanges) { _ in revision &+= 1 }
+        .modifier(GatewayRoomRefresh(source: source, store: store, status: $status))
+    }
+}
+
 struct GatewayBotSection: View {
     let source: GatewayBotListSource
     @ObservedObject var bots: BotModeModel
@@ -46,29 +122,21 @@ struct GatewayBotSection: View {
     let query: String
     let style: DockThemePalette
     let onOpen: (BotSummary) -> Void
-    var onOpenRoom: (String) -> Void = { _ in }
+    @ObservedObject var order: DockProfilePickerOrder
+    let newSession: (String) -> Void
     let onEditProfile: (BotChatProfileTarget) -> Void
     let onDeleteBot: (BotChatProfileTarget) -> Void
     @Environment(\.dockHostVisible) private var hostVisible
     @State private var isConnected = true
-    @State private var roomRevision = 0
     @State private var renameRequest: String?
     @FocusState private var focusedBotID: String?
     @Binding var isExpanded: Bool
 
-    private var groups: GroupChatStore { bots.groupChats }
-
     var body: some View {
-        let _ = roomRevision
         let visible = bots.visibleBots
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matches = { (name: String) in needle.isEmpty || name.localizedCaseInsensitiveContains(needle) }
-        // Rooms ride along so group chats, and folders that hold only rooms, show on every gateway.
-        let items = BotChatsOrdering.items(
-            visible.filter { matches($0.name) },
-            rooms: groups.rooms.filter { matches($0.name) }.map {
-                ($0, groups.lastMessages[$0.id]?.date ?? $0.updatedAt)
-            })
+        let items = order.ordered(visible).filter { matches($0.name) }.map(BotChatsItem.bot)
         let sections = BotChatsOrdering.sections(
             items, folders: folders.folders, botSections: folders.botSections, isSearching: !needle.isEmpty)
         VStack(spacing: DockSidebarListMetrics.rowSpacing) {
@@ -104,19 +172,8 @@ struct GatewayBotSection: View {
                 do { try await Task.sleep(for: .seconds(10)) } catch { return }
             }
         }
-        .task(id: hostVisible && isConnected) {
-            guard hostVisible, isConnected else { return }
-            while !Task.isCancelled {
-                await groups.refreshRooms()
-                do { try await Task.sleep(for: .seconds(10)) } catch { return }
-            }
-        }
-        .onReceive(groups.sidebarInventoryChanges) { _ in roomRevision &+= 1 }
         .onChange(of: bots.bots, initial: true) { _, roster in folders.sync(roster, model: bots) }
-        .onReceive(source.connectionChanges) {
-            isConnected = $0
-            if !$0 { groups.invalidateConnection() }
-        }
+        .onReceive(source.connectionChanges) { isConnected = $0 }
         .task(id: hostVisible && isConnected ? source.profileClient.map(ObjectIdentifier.init) : nil) {
             guard hostVisible, isConnected, source.profileClient != nil else { return }
             await bots.loadBotDeletionCapability()
@@ -124,19 +181,13 @@ struct GatewayBotSection: View {
     }
 
     private func emptyLabel(isSearching: Bool) -> String {
-        if bots.isRefreshing { return "Loading Bots…" }
+        if bots.isRefreshing { return "Loading Agents…" }
         if bots.inventory.availability != .ready { return bots.inventory.diagnostic }
-        return isSearching ? "No matching chats" : "No bots or group chats to show"
+        return isSearching ? "No matching chats" : "No agents or group chats to show"
     }
 
     @ViewBuilder private func botRow(_ item: BotChatsItem) -> some View {
-        if case .room(let room, let date) = item {
-            GroupChatSidebarRow(
-                room: room, store: groups, botMode: bots, style: style, isSelected: false, date: date,
-                onOpen: { onOpenRoom(room.id) }, isConnected: isConnected
-            )
-            .botRoomFolderDraggable(room, gatewayID: source.gatewayID)
-        } else if case .bot(let bot) = item {
+        if case .bot(let bot) = item {
             let menu = BotChatRowMenu(
                 source: source, bot: bot, style: style, onEdit: onEditProfile, onDelete: onDeleteBot,
                 chatActions: {
@@ -163,6 +214,12 @@ struct GatewayBotSection: View {
                 .accessibilityAction { onOpen(bot) }
                 .accessibilityElement(children: .combine)
                 .accessibilityHint("Open the main chat on \(source.name)")
+                Button {
+                    newSession(bot.id)
+                } label: {
+                    DockIconButtonLabel(icon: .plus, hasBackground: false, size: 24, style: style)
+                }.buttonStyle(.plain).help("New session with \(bot.name)").accessibilityLabel(
+                    "New session with \(bot.name)")
                 menu
             }
             .modifier(BotSidebarHighlight(fill: style.selectedFill, selected: false, focused: focusedBotID == bot.id))

@@ -40,6 +40,7 @@ struct SessionSidebarStickyHeaderTests {
                 sessionIDs: [], preview: nil, isActive: false)
         }
         let navigation = SessionNavigationState()
+        // A previously expanded Pinned section must not reappear after upgrading.
         navigation.sidebarDisclosure.binding(for: .pinned, rendered: false).wrappedValue = true
         navigation.hasRequestedSessionIndex = true
         navigation.recentSessionLimits[.conversations] = 40
@@ -84,45 +85,124 @@ struct SessionSidebarStickyHeaderTests {
                 host.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(100))
                 #expect(!elements(host).contains { $0.accessibilityLabel?() == "Session filter" })
-                let labels = ["Collapse Pinned", "Collapse Recents", "Collapse Projects"]
-                let scrolls = scrollViews(in: host).filter {
-                    ($0.documentView?.bounds.height ?? 0) > $0.contentView.bounds.height + 100
+                let disclosureLabels = ["Expand Pinned", "Collapse Pinned"]
+                #expect(!elements(host).contains { disclosureLabels.contains($0.accessibilityLabel?() ?? "") })
+                func viewMenuFrame() throws -> CGRect {
+                    let menu = try #require(elements(host).first { $0.accessibilityIdentifier?() == "sidebar.view" })
+                    #expect(menu.accessibilityLabel?() == "Chat view")
+                    return try #require(menu.accessibilityFrame?())
                 }
-                var pinned = Set<String>()
-                // Each section owns its scroll view. Follow its header through two scroll positions.
-                for scroll in scrolls {
-                    let clip = scroll.contentView
-                    let document = try #require(scroll.documentView)
-                    let viewportTop = window.convertToScreen(clip.convert(clip.bounds, to: nil)).maxY
-                    var previousY: [String: CGFloat] = [:]
-                    for offset in [CGFloat(100), document.bounds.height - clip.bounds.height] {
-                        clip.scroll(to: NSPoint(x: 0, y: offset))
-                        scroll.reflectScrolledClipView(clip)
-                        host.layoutSubtreeIfNeeded()
-                        try await Task.sleep(for: .milliseconds(40))
-                        let children = elements(host)
-                        for label in labels where !pinned.contains(label) {
-                            guard let element = children.first(where: { $0.accessibilityLabel?() == label }),
-                                let frame = element.accessibilityFrame?(), frame.height > 0,
-                                abs(viewportTop - frame.maxY) < 40
-                            else { continue }
-                            if let previous = previousY[label], abs(previous - frame.maxY) < 1 {
-                                pinned.insert(label)
-                                try writeSnapshot(host, name: "\(theme.rawValue)-\(Int(width))-\(label)")
-                            }
-                            previousY[label] = frame.maxY
-                        }
-                    }
+                let initial = try viewMenuFrame()
+                let pin = try #require(elements(host).first { $0.accessibilityLabel?() == "Pinned" })
+                let pinFrame = try #require(pin.accessibilityFrame?())
+                #expect(initial.maxX <= pinFrame.minX && abs(initial.midY - pinFrame.midY) < 1)
+                #expect(!elements(host).contains { ($0.accessibilityIdentifier?() ?? "").hasPrefix("sidebar.tab.") })
+                let scroll = try #require(
+                    scrollViews(in: host).first {
+                        ($0.documentView?.bounds.height ?? 0) > $0.contentView.bounds.height + 100
+                    })
+                let clip = scroll.contentView
+                let document = try #require(scroll.documentView)
+                let viewportTop = window.convertToScreen(clip.convert(clip.bounds, to: nil)).maxY
+                #expect(initial.height > 0 && initial.minY >= viewportTop - 1)
+                // Lazy rows refine the document height as they enter the viewport.
+                // Advance a page at a time using the current scroll range.
+                for step in 0..<20 {
+                    let bottom = document.bounds.height - clip.bounds.height
+                    let offset = min(bottom, clip.bounds.minY + (step == 0 ? 100 : clip.bounds.height))
+                    clip.scroll(to: NSPoint(x: 0, y: offset))
+                    scroll.reflectScrolledClipView(clip)
+                    host.layoutSubtreeIfNeeded()
+                    try await Task.sleep(for: .milliseconds(40))
+                    #expect(clip.bounds.minY > 0)
+                    let current = try viewMenuFrame()
+                    #expect(abs(current.maxY - initial.maxY) < 1)
+                    if abs(clip.bounds.maxY - document.bounds.height) < 1 { break }
                 }
-                #expect(pinned == Set(labels), "Sticky headers at \(theme.rawValue), width \(width): \(pinned)")
 
                 let visibleLabels = Set(elements(host).compactMap { $0.accessibilityLabel?() })
-                let sections: Set<String> = ["Expand Unread", "Expand Needs you", "Expand Running", "Expand Archived"]
+                let sections: Set<String> = ["Expand Unread", "Expand Running", "Expand Archived"]
                 #expect(
                     sections.isSubset(of: visibleLabels), "Missing sections: \(sections.subtracting(visibleLabels))")
                 try writeSnapshot(host, name: "\(theme.rawValue)-\(appearance.rawValue)-\(Int(width))-Filter sections")
+                if theme == .storm && width == 300 {
+                    let filter = try #require(elements(host).first { $0.accessibilityLabel?() == "Pinned" })
+                    #expect(filter.accessibilityPerformPress?() == true)
+                    try await Task.sleep(for: .milliseconds(150))
+                    host.layoutSubtreeIfNeeded()
+                    let labels = elements(host).compactMap { $0.accessibilityLabel?() }
+                    #expect(labels.contains { $0.contains("Conversation 0") })
+                    #expect(!labels.contains { disclosureLabels.contains($0) || $0 == "Collapse Recents" })
+                    try writeSnapshot(host, name: "Pinned-filter")
+                }
             }
         }
+    }
+
+    @Test func attentionAndSessionRowsKeepTheirHeightAcrossWidths() async throws {
+        let app = NSApplication.shared
+        let oldTheme = DockThemeRuntime.current
+        let oldAppearance = app.appearance
+        defer {
+            app.appearance = oldAppearance
+            DockThemeRuntime.current = oldTheme
+            DockThemeRuntime.revision &+= 1
+        }
+        let bot = BotSummary(
+            id: "editor", name: "Editor", title: nil, description: nil, model: nil, provider: nil,
+            isActive: true, chat: nil, avatarURL: nil, preview: nil, lastActive: nil, isHidden: false,
+            hasAvatar: false, isDefault: false)
+        let states: [SidebarSessionStatus] = [.working, .needsApproval, .failed, .none]
+        let titles = [
+            "Review the release checklist", "Publish the documentation update", "Check build logs", "Plan next steps",
+        ]
+        var heights: [CGFloat] = []
+        for width in [CGFloat(300), 420] {
+            let theme: DockThemeID = width == 300 ? .storm : .clean
+            app.appearance = NSAppearance(named: width == 300 ? .darkAqua : .aqua)
+            DockThemeRuntime.current = theme
+            DockThemeRuntime.revision &+= 1
+            let style = DockThemePalette(theme: theme)
+            let root = VStack(spacing: 0) {
+                SessionAttentionSection(count: 1, expanded: .constant(true), style: style) {
+                    SessionAttentionRow(
+                        title: titles[1], reason: "Approval required", owner: bot.name, bot: bot,
+                        avatar: nil, style: style, open: {})
+                }
+                ForEach(states.indices, id: \.self) { index in
+                    let session = HermesSession(
+                        id: "fixture-\(index)", title: titles[index],
+                        preview: "Review the latest changes before publishing",
+                        startedAt: nil, updatedAt: Date().addingTimeInterval(-120), messageCount: 2,
+                        source: index == 1 ? "cron" : "desktop")
+                    SessionNavSidebarSessionRow(
+                        session: session, selectedSessionID: index == 0 ? session.id : nil,
+                        sessionStatus: states[index],
+                        style: style, repositoryName: index == 1 ? "Manual" : nil, isPinned: false, isActive: false,
+                        isDeleting: false, isUpdatingVisibility: false, isRenaming: false, onSelect: { _ in },
+                        onTogglePin: { _ in }, onRename: { _, _ in false }, ownerBot: index == 3 ? nil : bot,
+                        gatewayName: index == 3 ? nil : "Remote workspace")
+                }
+                .padding(.horizontal, 6)
+            }
+            .frame(width: width)
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(\.dockHostVisible, false)
+            .background(Color.dockOpaqueCanvas)
+            .dockThemedRoot()
+            let host = NSHostingView(rootView: root)
+            host.setFrameSize(host.fittingSize)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = host
+            window.orderBack(nil)
+            defer { window.orderOut(nil) }
+            try await Task.sleep(for: .milliseconds(100))
+            host.layoutSubtreeIfNeeded()
+            heights.append(host.fittingSize.height)
+            #expect(host.fittingSize.width == width)
+            try writeSnapshot(host, name: "session-rows-\(Int(width))")
+        }
+        #expect(heights[0] == heights[1])
     }
 
     private func writeSnapshot(_ host: NSView, name: String) throws {

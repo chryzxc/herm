@@ -1,7 +1,7 @@
 import Combine
 import SwiftUI
 
-/// One row on the Bots page: a bot's main chat or a group room.
+/// One persistent conversation in Chats: an agent's main chat or a group room.
 enum BotChatsItem: Identifiable {
     case bot(BotSummary)
     case room(GroupRoom, Date)
@@ -23,6 +23,11 @@ enum BotChatsItem: Identifiable {
 
 /// Pure choices behind the Bots page, kept out of the view for tests.
 enum BotChatsOrdering {
+    static func includes(_ room: GroupRoom, profile: String?) -> Bool {
+        guard let profile else { return true }
+        return room.members.contains { !$0.isRemote && $0.profile == profile }
+    }
+
     static let lastBotKey = "herm.bots.lastMainChatBot"
     /// Set while a group room is the open chat; opening a bot clears it.
     static let lastRoomKey = "herm.bots.lastGroupRoom"
@@ -57,7 +62,7 @@ struct BotChatsPage: View, Equatable {
     @ObservedObject var bots: BotModeModel
     let groups: GroupChatStore
     let activeBotID: String?
-    let style: DockThemePalette
+    var style: DockThemePalette
     let usesWindowChrome: Bool
     @Binding var openRoomID: String
     @Binding var isCreatingBot: Bool
@@ -73,18 +78,29 @@ struct BotChatsPage: View, Equatable {
     var showsActiveGateway = true
     var onOpenPeer: (GatewayBotListSource, BotSummary) -> Void = { _, _ in }
     var onOpenPeerRoom: (GatewayBotListSource, String) -> Void = { _, _ in }
-    @State private var query = ""
+    @ObservedObject var order = DockProfilePickerOrder()
+    var newSession: (String) -> Void = { _ in }
+    var peerOrder: (GatewayBotListSource) -> DockProfilePickerOrder = { _ in DockProfilePickerOrder() }
+    var peerSession: (GatewayBotListSource, String) -> Void = { _, _ in }
+    var query = ""
+    var profile: String?
+    @State private var showBots = true
+    @State private var showRooms = true
+
+    func scoped(to profile: String?, search: String, style: DockThemePalette) -> Self {
+        var result = self
+        result.style = style
+        result.profile = profile
+        result.query = search
+        return result
+    }
     @State private var collapsedGatewayIDs: Set<String> = []
     @State private var isShowingNewGroupChat = false
     @State private var editingProfile: BotChatProfileTarget?
     @State private var pendingBotDeletion: BotChatProfileTarget?
     @State private var botDeletionError: String?
-    @State private var faceReplacement:
-        (source: GatewayBotListSource, client: HermesRPCClientProtocol, includeAccessories: Bool)?
-    @State private var includesFaceAccessories = true
-    @State private var isGeneratingFaces = false
-    @State private var faceGenerationResult: String?
-    @State private var isGatewayConnected = true
+    @State private var roomStatus = GatewayRoomStatus.loading
+    private var isGatewayConnected: Bool { roomStatus != .offline }
     @FocusState private var focusedBotID: String?
     @State private var renameRequest: String?
     @State private var roomInventoryRevision = 0
@@ -93,7 +109,9 @@ struct BotChatsPage: View, Equatable {
     /// observed bot, group and folder stores still drive this page's own updates.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         MainActor.assumeIsolated {
-            lhs.bots === rhs.bots && lhs.gatewayPicker?.options == rhs.gatewayPicker?.options
+            lhs.profile == rhs.profile && lhs.query == rhs.query
+                && lhs.bots === rhs.bots
+                && lhs.gatewayPicker?.options == rhs.gatewayPicker?.options
                 && lhs.activeGateway == rhs.activeGateway && lhs.peerGateways == rhs.peerGateways
                 && lhs.groupPeerGateways == rhs.groupPeerGateways
                 && lhs.showsActiveGateway == rhs.showsActiveGateway
@@ -108,49 +126,66 @@ struct BotChatsPage: View, Equatable {
     /// Only a room Hermes still lists; a stale id falls back to the bot chat.
     private var openRoom: GroupRoom? { groups.rooms.first { $0.id == openRoomID } }
 
-    private func activity(_ room: GroupRoom) -> Date { groups.lastMessages[room.id]?.date ?? room.updatedAt }
-
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
-
-    /// Search only narrows the list; the open chat stays put.
-    private var listedItems: [BotChatsItem] {
-        let needle = query.trimmingCharacters(in: .whitespaces)
-        let matches = { (name: String) in needle.isEmpty || name.localizedCaseInsensitiveContains(needle) }
-        return BotChatsOrdering.items(
-            visibleBots.filter { matches($0.name) },
-            rooms: groups.rooms.filter { matches($0.name) }.map { ($0, activity($0)) })
-    }
 
     var body: some View {
         let _ = roomInventoryRevision
-        VStack(spacing: 0) {
-            // Same strip as the Sessions list: the sidebar toggle beside the traffic lights.
-            HStack(spacing: 0) {
-                DockTitleLeadingControls(showsBadge: usesWindowChrome) {
-                    DockSidebarToggle(isCollapsed: $isCollapsed)
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = { (name: String) in needle.isEmpty || name.localizedCaseInsensitiveContains(needle) }
+        let rooms = groups.rooms.filter { matches($0.name) && BotChatsOrdering.includes($0, profile: profile) }
+        VStack(spacing: DockSidebarListMetrics.rowSpacing) {
+            if let profile {
+                if let bot = visibleBots.first(where: { $0.id == profile }), matches(bot.name) {
+                    itemRow(.bot(bot), selectedRoomID: openRoom?.id)
                 }
-                Spacer(minLength: 0)
-                    .frame(maxHeight: .infinity)
-                    .background { if usesWindowChrome { TitlebarDoubleClickArea() } }
+            } else {
+                DockSectionHeader(title: "Agents", isExpanded: $showBots, style: style) {
+                    addMenu
+                    AgentFacesMenu(sources: [activeGateway].compactMap { $0 }, style: style)
+                }
+                if showBots || isSearching {
+                    itemList(
+                        order.ordered(visibleBots).filter { matches($0.name) }.map(BotChatsItem.bot),
+                        selectedRoomID: openRoom?.id)
+                }
             }
-            .dockPadding(.leading, usesWindowChrome ? DockWindowChrome.sidebarToggleLeading : 6)
-            .dockPadding(.trailing, 8)
-            .frame(height: usesWindowChrome ? DockWindowChrome.titleRowHeight : 44)
-            if let gatewayPicker {
-                GatewaySidebarScopeBar(picker: gatewayPicker, style: style)
-                    .dockPadding(.top, 8)
+            if isSearching {
+                DockSectionHeader(title: "Group chats", isExpanded: $showRooms, style: style) {
+                    if groups.isAvailable {
+                        Button {
+                            isShowingNewGroupChat = true
+                        } label: {
+                            DockIconButtonLabel(icon: .plus, hasBackground: false, size: 28, style: style)
+                        }.buttonStyle(.plain).accessibilityLabel("New group chat").help("New group chat")
+                    }
+                }
+                if showRooms || isSearching {
+                    let expansion =
+                        peerGateways.isEmpty || isSearching ? nil : activeGateway.map { gatewayExpansion($0.id) }
+                    if !peerGateways.isEmpty {
+                        activeGateway?.header(
+                            count: roomStatus == .ready ? rooms.count : nil, isExpanded: expansion, style: style)
+                    }
+                    if expansion?.wrappedValue != false {
+                        roomStatus.notice(empty: rooms.isEmpty, searching: isSearching)
+                        ForEach(
+                            BotChatsOrdering.items(
+                                [], rooms: rooms.map { ($0, groups.lastMessages[$0.id]?.date ?? $0.updatedAt) })
+                        ) { item in
+                            itemRow(item, selectedRoomID: openRoom?.id)
+                        }
+                    }
+                    ForEach(peerGateways) { gateway in
+                        PeerChatRooms(
+                            source: gateway, store: gateway.bots.groupChats, query: needle, style: style,
+                            expansion: isSearching ? nil : gatewayExpansion(gateway.id)
+                        ) {
+                            onOpenPeerRoom(gateway, $0)
+                        }
+                    }
+                }
             }
-            HStack(spacing: 6) {
-                searchField
-                addMenu
-                sidebarMenu
-            }
-            .dockPadding(.horizontal, 12)
-            .dockPadding(.top, 14)
-            .dockPadding(.bottom, 8)
-            botList
         }
-        .dockShellPane()
         .environment(\.botActivityPresentation, bots.activityPresentation)
         .onReceive(groups.sidebarInventoryChanges) { _ in roomInventoryRevision &+= 1 }
         .dockSheet(isPresented: $isShowingNewGroupChat) {
@@ -173,7 +208,7 @@ struct BotChatsPage: View, Equatable {
             if let editingProfile, !owns(editingProfile) { self.editingProfile = nil }
         }
         .confirmationDialog(
-            "Delete Bot?",
+            "Delete Agent?",
             isPresented: Binding(get: { pendingBotDeletion != nil }, set: { if !$0 { pendingBotDeletion = nil } }),
             presenting: pendingBotDeletion
         ) { target in
@@ -186,43 +221,25 @@ struct BotChatsPage: View, Equatable {
             Text(
                 "Permanently delete \(target.bot.name) (@\(target.bot.id)) on \(target.source.name)"
                     + " and all its settings, credentials, memories, sessions, skills, and routines?"
-                    + " This also stops its running gateway and affects any active sessions for this Bot."
+                    + " This also stops its running gateway and affects any active sessions for this Agent."
                     + " This cannot be undone."
             )
         }
         .alert(
-            "Bot Deletion Needs Attention",
+            "Agent Deletion Needs Attention",
             isPresented: Binding(get: { botDeletionError != nil }, set: { if !$0 { botDeletionError = nil } })
         ) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(botDeletionError ?? "")
         }
-        .onReceive(activeGateway?.connectionChanges ?? Just(true).eraseToAnyPublisher()) {
-            isGatewayConnected = $0
-            if !$0 { groups.invalidateConnection() }
-        }
+        .modifier(
+            GatewayRoomRefresh(
+                source: activeGateway, store: groups, status: $roomStatus)
+        )
         .task(id: hostVisible && isGatewayConnected ? activeGateway?.profileClient.map(ObjectIdentifier.init) : nil) {
             guard hostVisible, isGatewayConnected, activeGateway?.profileClient != nil else { return }
             await bots.loadBotDeletionCapability()
-        }
-        .task(id: hostVisible && isGatewayConnected ? ObjectIdentifier(groups) : nil) {
-            // ponytail: 15s room-list poll for unread dots and previews; Hermes has no room push events.
-            guard hostVisible, isGatewayConnected else { return }
-            while !Task.isCancelled {
-                await groups.refreshRooms()
-                try? await Task.sleep(for: .seconds(15))
-            }
-        }
-        .task(id: visibleBots.map(\.id)) {
-            // Waits for the roster: an empty list opens nothing.
-            if showsActiveGateway, !isCreatingBot, openRoomID.isEmpty,
-                let bot = BotChatsOrdering.initialBot(
-                    visibleBots, activeID: activeBotID,
-                    lastID: bots.defaults.string(forKey: BotChatsOrdering.lastBotKey))
-            {
-                open(bot)
-            }
         }
         .task(id: hostVisible ? ObjectIdentifier(bots) : nil) {
             // ponytail: 10s roster poll while the page is on screen, as on the Sessions rail; Hermes has
@@ -264,11 +281,11 @@ struct BotChatsPage: View, Equatable {
     private func deleteBot(_ target: BotChatProfileTarget) async {
         let owner = target.source.bots
         guard owns(target), let bot = owner.botsByID[target.bot.id], owner.canDeleteBot(bot) else {
-            botDeletionError = "Deletion is no longer available for this Bot on \(target.source.name)."
+            botDeletionError = "Deletion is no longer available for this Agent on \(target.source.name)."
             return
         }
         if !(await owner.deleteBot(bot)) {
-            botDeletionError = owner.botDeletionError ?? "The Bot could not be deleted."
+            botDeletionError = owner.botDeletionError ?? "The Agent could not be deleted."
         } else if owner.inventory.availability == .stale {
             botDeletionError = owner.inventory.diagnostic
         }
@@ -278,7 +295,7 @@ struct BotChatsPage: View, Equatable {
     private var addMenu: some View {
         DockMenu {
             if bots.canCreateBots {
-                Button("New Bot", icon: .robot) {
+                Button("New Agent", icon: .robot) {
                     closeRoom()
                     isCreatingBot = true
                 }
@@ -291,105 +308,8 @@ struct BotChatsPage: View, Equatable {
             DockIconButtonLabel(icon: .plus, hasBackground: false, size: 28, style: style)
         }
         .fixedSize()
-        .help("New bot, group chat or folder")
-        .accessibilityLabel("New bot, group chat or folder")
-    }
-
-    private var sidebarMenu: some View {
-        DockMenu {
-            DockMenu("Generate Herm Faces", icon: .smiley) {
-                if let source = activeGateway, let client = source.profileClient {
-                    DockMenuSection(source.name) {
-                        Toggle("Include Accessories", isOn: $includesFaceAccessories)
-                            .dockMenuKeepOpen()
-                        Divider()
-                        Button("Fill Missing", icon: .userCirclePlus) {
-                            generateFaces(
-                                on: source, client: client, all: false, includeAccessories: includesFaceAccessories)
-                        }
-                        .disabled(!bots.bots.contains { !$0.hasAvatar && !$0.hasCustomAvatar })
-                        Button("Regenerate All…", icon: .arrowsClockwise) {
-                            faceReplacement = (source, client, includesFaceAccessories)
-                        }
-                    }
-                }
-            }
-            .disabled(activeGateway?.profileClient == nil || bots.bots.isEmpty)
-        } label: {
-            DockIconButtonLabel(
-                icon: .dotsThreeVertical, isBusy: isGeneratingFaces, hasBackground: false, size: 28, style: style)
-        }
-        .fixedSize()
-        .disabled(isGeneratingFaces)
-        .help("More Bots actions")
-        .accessibilityLabel("More Bots actions")
-        .confirmationDialog(
-            "Regenerate all Herm faces?",
-            isPresented: Binding(get: { faceReplacement != nil }, set: { if !$0 { faceReplacement = nil } }),
-            presenting: faceReplacement
-        ) { target in
-            Button("Regenerate All", role: .destructive) {
-                generateFaces(
-                    on: target.source, client: target.client, all: true, includeAccessories: target.includeAccessories)
-            }
-            Button("Cancel", role: .cancel) { faceReplacement = nil }
-        } message: { target in
-            let message = "Replace all bot avatars on \(target.source.name) with Herm faces, including uploaded images?"
-            Text(
-                message
-                    + (target.includeAccessories
-                        ? " Bots without a saved choice will get an accessory."
-                        : " Accessories will be removed from their live faces too.")
-            )
-        }
-        .alert(
-            "Generate Herm Faces",
-            isPresented: Binding(
-                get: { faceGenerationResult != nil }, set: { if !$0 { faceGenerationResult = nil } })
-        ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(faceGenerationResult ?? "")
-        }
-    }
-
-    private func generateFaces(
-        on source: GatewayBotListSource, client: HermesRPCClientProtocol, all: Bool, includeAccessories: Bool
-    ) {
-        guard !isGeneratingFaces else { return }
-        guard activeGateway == source, source.profileClient === client else {
-            faceGenerationResult = "Herm face generation is no longer available on \(source.name)."
-            return
-        }
-        isGeneratingFaces = true
-        Task {
-            let result = HermesDiagnosticsService.safeSummary(
-                await source.bots.populateAvatars(all: all, includeAccessories: includeAccessories))
-            faceGenerationResult = "\(source.name) · \(result)"
-            isGeneratingFaces = false
-        }
-    }
-
-    @ViewBuilder
-    private var botList: some View {
-        if visibleBots.isEmpty && groups.rooms.isEmpty && folders.folders.isEmpty && peerGateways.isEmpty {
-            if bots.isRefreshing {
-                DockLoadingState(title: "Loading Bots…")
-            } else {
-                VStack(spacing: 4) {
-                    Text("No Bots")
-                        .dockFont(.body, weight: .semibold)
-                        .foregroundStyle(style.primaryText)
-                    Text(bots.canCreateBots ? "Create one with the + button." : bots.inventory.diagnostic)
-                        .dockFont(.body)
-                        .foregroundStyle(style.metadataText)
-                }
-                .dockPadding(.horizontal, DockSpacing.group)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        } else {
-            itemList(listedItems, selectedRoomID: openRoom?.id)
-        }
+        .help("New agent, group chat or folder")
+        .accessibilityLabel("New agent, group chat or folder")
     }
 
     @ViewBuilder
@@ -402,9 +322,7 @@ struct BotChatsPage: View, Equatable {
         } else {
             let sections = BotChatsOrdering.sections(
                 items, folders: folders.folders, botSections: folders.botSections, isSearching: isSearching)
-            // Scrolling rows should not greet a stationary pointer.
-            HoverPausingScrollView {
-                // Sections sit apart so a folder's last row never reads as part of the next group.
+            Group {
                 LazyVStack(spacing: 12) {
                     let headerGateway = peerGateways.isEmpty ? nil : activeGateway
                     VStack(spacing: DockSidebarListMetrics.rowSpacing) {
@@ -425,7 +343,7 @@ struct BotChatsPage: View, Equatable {
                         if isSearching || (headerGateway.map { !collapsedGatewayIDs.contains($0.id) } ?? true) {
                             Group {
                                 if headerGateway != nil, items.isEmpty, sections.folders.isEmpty {
-                                    Text(bots.isRefreshing ? "Loading Bots…" : "No bots or group chats to show")
+                                    Text(bots.isRefreshing ? "Loading Agents…" : "No agents or group chats to show")
                                         .dockFont(.body).foregroundStyle(style.metadataText)
                                         .frame(maxWidth: .infinity, alignment: .leading).dockPadding(.horizontal, 12)
                                 }
@@ -446,7 +364,7 @@ struct BotChatsPage: View, Equatable {
                         GatewayBotSection(
                             source: gateway, bots: gateway.bots, folders: gateway.bots.folders,
                             query: query, style: style, onOpen: { onOpenPeer(gateway, $0) },
-                            onOpenRoom: { onOpenPeerRoom(gateway, $0) },
+                            order: peerOrder(gateway), newSession: { peerSession(gateway, $0) },
                             onEditProfile: editProfile, onDeleteBot: { pendingBotDeletion = $0 },
                             isExpanded: gatewayExpansion(gateway.id))
                     }
@@ -491,10 +409,6 @@ struct BotChatsPage: View, Equatable {
         renameRequest = withAnimation(BotFolderMotion.spring) { folders.create() }
     }
 
-    private var searchField: some View {
-        DockSearchField(placeholder: "Search Bots and groups", text: $query)
-    }
-
     private func open(_ bot: BotSummary) {
         closeRoom()
         isCreatingBot = false
@@ -502,7 +416,7 @@ struct BotChatsPage: View, Equatable {
         onOpen(bot)
     }
 
-    private func openRoom(_ id: String) {
+    func openRoom(_ id: String) {
         // A detached room lives in its window; bring that forward instead.
         if ConversationWindowStore.shared.focus(sessionID: QuickDestination.groupRoomTabID(id)) { return }
         isCreatingBot = false
@@ -520,7 +434,7 @@ struct BotChatsPage: View, Equatable {
         return HStack(spacing: 0) {
             BotChatSidebarRowLabel(
                 bot: bot, avatar: bots.avatarImages[bot.id], style: style, showsUnread: !isSelected,
-                source: activeGateway
+                source: activeGateway, isScoped: profile != nil
             )
             .dockTapAction { open(bot) }
             .sessionPaneDraggable(SessionPaneDrag(bot: bot, gatewayID: gatewayID))
@@ -539,6 +453,12 @@ struct BotChatsPage: View, Equatable {
             .accessibilityElement(children: .combine)
             .accessibilityHint("Open the main chat")
             .accessibilityAddTraits(isSelected ? .isSelected : [])
+            Button {
+                newSession(bot.id)
+            } label: {
+                DockIconButtonLabel(icon: .plus, hasBackground: false, size: 24, style: style)
+            }.buttonStyle(.plain).help("New session with \(bot.name)").accessibilityLabel(
+                "New session with \(bot.name)")
             menu
         }
         .modifier(BotSidebarHighlight(fill: style.selectedFill, selected: isSelected, focused: focusedBotID == bot.id))
@@ -599,7 +519,7 @@ struct BotChatRowMenu<ChatActions: View>: View {
             }
             .disabled(target == nil || source.bots.deletingBotID == bot.id)
             if !bot.isDefault && bot.id.lowercased() != "default" {
-                Button("Delete Bot…", icon: .trash, role: .destructive) {
+                Button("Delete Agent…", icon: .trash, role: .destructive) {
                     if let target { onDelete(target) }
                 }
                 .disabled(target == nil || !source.bots.canDeleteBot(bot))
@@ -647,6 +567,8 @@ struct BotChatSidebarRowLabel: View {
     let style: DockThemePalette
     var showsUnread = false
     var source: GatewayBotListSource?
+    var isScoped = false
+    @Environment(\.sidebarPickerProfileID) private var pickerProfileID
     @State private var prompt: SidebarSessionStatus?
 
     private var mainChatMood: BotMood {
@@ -665,35 +587,39 @@ struct BotChatSidebarRowLabel: View {
             .eraseToAnyPublisher()
     }
 
-    var body: some View {
-        HStack(spacing: 8) {
-            BotAvatarView(bot: bot, imageData: avatar, size: 38, mood: mainChatMood)
-                .overlay(alignment: .bottomTrailing) {
-                    if showsUnread, let source, let runtime = source.runtime, source.profileClient != nil,
-                        let session = bot.chat?.unreadSession(title: bot.name)
-                    {
-                        SessionUnreadReplyBadge(session: session, seenStore: runtime.sidebarSessionSeenStore)
-                            .environment(
-                                \.sessionUnreadReplies,
-                                SessionUnreadReplyContext(replies: runtime.sessionUnreadReplies, profileID: bot.id)
-                            )
-                            .id(
-                                "\(ObjectIdentifier(runtime)):\(runtime.botSelectionConnectionEpoch):\(bot.id):\(session.id)"
-                            )
-                            .onAppear {
-                                if let updatedAt = session.lastUpdatedAt {
-                                    runtime.sidebarSessionSeenStore.baselineCanonicalChat(
-                                        profileID: session.profileID ?? bot.id, sessionID: session.id,
-                                        updatedAt: updatedAt)
-                                }
-                            }
-                            .offset(x: 5, y: 4)
+    @ViewBuilder private var unreadBadge: some View {
+        if showsUnread, let source, let runtime = source.runtime, source.profileClient != nil,
+            let session = bot.chat?.unreadSession(title: bot.name)
+        {
+            SessionUnreadReplyBadge(session: session, seenStore: runtime.sidebarSessionSeenStore)
+                .environment(
+                    \.sessionUnreadReplies,
+                    SessionUnreadReplyContext(replies: runtime.sessionUnreadReplies, profileID: bot.id)
+                )
+                .id(
+                    "\(ObjectIdentifier(runtime)):\(runtime.botSelectionConnectionEpoch):\(bot.id):\(session.id)"
+                )
+                .onAppear {
+                    if let updatedAt = session.lastUpdatedAt {
+                        runtime.sidebarSessionSeenStore.baselineCanonicalChat(
+                            profileID: session.profileID ?? bot.id, sessionID: session.id,
+                            updatedAt: updatedAt)
                     }
                 }
-            VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
+        }
+    }
+
+    var body: some View {
+        let showsAvatar = pickerProfileID != bot.id
+        HStack(spacing: 8) {
+            if showsAvatar {
+                BotAvatarView(bot: bot, imageData: avatar, size: 38, mood: mainChatMood)
+                    .overlay(alignment: .bottomTrailing) { unreadBadge.offset(x: 5, y: 4) }
+            }
+            VStack(alignment: .leading, spacing: isScoped ? 6 : DockSidebarListMetrics.titleToPreview) {
                 HStack(spacing: 6) {
-                    Text(bot.name)
-                        .dockFont(.navigation)
+                    Text(isScoped ? "Main chat" : bot.name)
+                        .dockFont(isScoped ? .body : .navigation)
                         .foregroundStyle(style.primaryText)
                         .lineLimit(1)
                         .layoutPriority(1)
@@ -704,6 +630,7 @@ struct BotChatSidebarRowLabel: View {
                             .dockPill(compact: true)
                     }
                     Spacer(minLength: 4)
+                    if !showsAvatar { unreadBadge }
                     if let chat = bot.chat, let source, source.profileClient != nil {
                         if let prompt, let state = prompt.activityState {
                             DockActivityIndicator(state: state).accessibilityLabel(prompt.label)
@@ -721,12 +648,12 @@ struct BotChatSidebarRowLabel: View {
                 Text(BotRosterPresentation.chatPreview(bot.chat?.preview))
                     .dockFont(.body)
                     .foregroundStyle(style.metadataText)
-                    .lineLimit(1)
+                    .lineLimit(isScoped ? 2 : 1)
             }
         }
-        .dockPadding(.leading, DockSidebarListMetrics.rowLeadingWithAvatar)
-        .dockPadding(.trailing, DockSidebarListMetrics.rowTrailing)
-        .dockPadding(.vertical, DockSidebarListMetrics.rowVertical)
+        .dockPadding(.leading, isScoped ? 0 : DockSidebarListMetrics.rowLeadingWithAvatar)
+        .dockPadding(.trailing, isScoped ? 0 : DockSidebarListMetrics.rowTrailing)
+        .dockPadding(.vertical, isScoped ? 0 : DockSidebarListMetrics.rowVertical)
         .contentShape(Rectangle())
         .onReceive(promptChanges) { prompt = $0 }
     }

@@ -10,6 +10,7 @@ extension SessionRailSection {
         switch self {
         case .pinned: "Pinned"
         case .recents: "Recents"
+        case .agents: "Agents & Groups"
         case .projects: "Projects"
         case .automations: "Automations"
         case .unread: "Unread"

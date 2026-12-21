@@ -112,7 +112,7 @@ enum SessionSidebarSearch {
 
         func matches() -> [HermesSession] {
             SessionSidebarSearch.sessions(
-                matching: query, in: (conversations + pinned).filter(scope.includes), projects: projects)
+                matching: query, in: [conversations, pinned].joined(), projects: projects, scope: scope)
         }
     }
 
@@ -128,19 +128,26 @@ enum SessionSidebarSearch {
     }
 
     static func sessions(
-        matching query: String, in sessions: [HermesSession], projects: [String: String]
+        matching query: String, in sessions: some Sequence<HermesSession>, projects: [String: String],
+        scope: Scope? = nil
     ) -> [HermesSession] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var seen = Set<String>()
-        return sessions.filter { session in
-            guard !Task.isCancelled, session.appearsInSessionList, seen.insert(session.id).inserted else {
-                return false
+        var matches: [HermesSession] = []
+        for session in sessions {
+            if Task.isCancelled { return [] }
+            guard scope?.includes(session) ?? session.appearsInSessionList, seen.insert(session.id).inserted else {
+                continue
             }
-            return query.isEmpty
+            if query.isEmpty
                 || session.displayTitle.localizedCaseInsensitiveContains(query)
-                || session.displayPreview?.localizedCaseInsensitiveContains(query) == true
                 || projects[session.id]?.localizedCaseInsensitiveContains(query) == true
-        }.sorted { ($0.lastUpdatedAt ?? .distantPast) > ($1.lastUpdatedAt ?? .distantPast) }
+                || session.displayPreview?.localizedCaseInsensitiveContains(query) == true
+            {
+                matches.append(session)
+            }
+        }
+        return SidebarAgentGrouping.sortedNewestFirst(matches, tieBreakByID: false)
     }
 }
 

@@ -43,6 +43,30 @@ struct GatewayPagePicker: View {
         .accessibilityValue(currentOption?.title ?? "")
     }
 
+    func compactScope(style: DockThemePalette) -> some View {
+        DockMenu {
+            DockMenuChoices(selection: $selection) { optionRows }
+        } label: {
+            if let option = currentOption, !option.isAll {
+                HStack(spacing: 4) {
+                    DockIcon(option.icon, size: 15)
+                    Text(option.title)
+                        .dockFont(.metadata, weight: .medium)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 70)
+                }
+                .foregroundStyle(style.primaryText)
+                .dockPadding(.horizontal, 6)
+                .frame(minHeight: 32)
+                .contentShape(Rectangle())
+            } else {
+                DockIconButtonLabel(icon: .stack, hasBackground: false, size: 32, style: style)
+            }
+        }
+        .help(filterHelp).accessibilityLabel("Filter by gateway").accessibilityValue(currentOption?.title ?? "")
+    }
+
     func railTrigger(style: DockThemePalette, isSelected: Bool) -> some View {
         DockMenu {
             DockMenuChoices(selection: $selection) { optionRows }

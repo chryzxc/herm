@@ -198,7 +198,7 @@ extension DockPopover {
             if fullscreenSurface == .bots, openGroupRoom == nil,
                 let bot = botMode.botsByID[model.activeBotProfileID ?? ""]
             {
-                Button("Bot settings", icon: .gear) {
+                Button("Agent settings", icon: .gear) {
                     SessionMessageTabs.shared.open(.botSettings(bot), in: WorkspaceIdentity.session(model))
                     if !inspectorPanelIsVisible { toggleInspectorPanel() }
                 }
@@ -586,7 +586,7 @@ extension DockPopover {
         if isFullscreen {
             isMissionInspectorVisible = true
         } else if isNarrowLayout {
-            if sessionWorkspaceMode == .explorer { return }
+            if gatewayChatWorkspace == nil, sessionWorkspaceMode == .explorer { return }
             isNarrowControlVisible = true
         } else {
             isWorkspaceManuallyExpanded = true

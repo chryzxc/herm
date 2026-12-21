@@ -6,6 +6,105 @@ import Testing
 
 @MainActor
 struct SessionNavSidebarSnapshotTests {
+    @Test func projectDragOrderSurvivesDateSortFiltersAndReload() throws {
+        let suite = "chat-project-order-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let order = ChatProjectOrder(defaults: defaults)
+        let first = ProfileScopedID(profileID: "one", resourceID: "shared")
+        let second = ProfileScopedID(profileID: "two", resourceID: "shared")
+        let third = ProfileScopedID(profileID: "one", resourceID: "other")
+        let rows = [first, second, third]
+        func manual(_ store: ChatProjectOrder) -> [ProfileScopedID] {
+            store.ordered(rows, sort: .manual, id: { $0 }, activity: { _ in nil })
+        }
+        order.move(third, to: first, visible: rows)
+        #expect(manual(order) == [third, first, second])
+        order.move(second, to: first, visible: manual(order))
+        #expect(manual(ChatProjectOrder(defaults: defaults)) == [third, second, first])
+        order.move(first, to: third, visible: [third, first])
+        #expect(manual(order) == [first, second, third])
+        let dated = order.ordered(rows, sort: .date, id: { $0 }, activity: { $0 == second ? .distantFuture : nil })
+        #expect(dated == [second, first, third])
+        order.move(second, to: third, visible: [first, third])
+        #expect(manual(ChatProjectOrder(defaults: defaults)) == [first, second, third])
+        #expect(order.move(third, to: second, visible: dated, after: true))
+        #expect(manual(order) == [second, third, first])
+        #expect(!order.move(third, to: first, visible: manual(order), after: false))
+        #expect(order.move(second, to: first, visible: manual(order), after: false))
+        #expect(manual(ChatProjectOrder(defaults: defaults)) == [third, second, first])
+    }
+
+    @Test func dashboardIgnoresSidebarActionsButUpdatesForActivityAndContent() {
+        var input = inputs(sessions: [session("one")])
+        let original = SessionNavSidebarSnapshot(inputs: input)
+        input.renamingSessionID = "one"
+        input.isRefreshingProjectNavigation = true
+        #expect(SessionDashboardProjection.sameBoardInputs(original, SessionNavSidebarSnapshot(inputs: input)))
+        input.activeSessionID = "one"
+        #expect(!SessionDashboardProjection.sameBoardInputs(original, SessionNavSidebarSnapshot(inputs: input)))
+        input.activeSessionID = original.inputs.activeSessionID
+        input.sessions = [session("one", preview: "Changed")]
+        #expect(!SessionDashboardProjection.sameBoardInputs(original, SessionNavSidebarSnapshot(inputs: input)))
+    }
+
+    @Test func filteredRowsFollowScopeAndSessionChanges() {
+        let recents = SidebarScopedRecents()
+        let initial = SessionRecentsPresentation([session("a"), session("b")])
+        let scope = SessionSidebarSearch.Scope(
+            mainChatIDs: ["a"], showsAllProfiles: true, selectedBotID: nil, visibleBots: [])
+        let other = SessionSidebarSearch.Scope(
+            mainChatIDs: ["b"], showsAllProfiles: true, selectedBotID: nil, visibleBots: [])
+        #expect(recents.rows(.conversations, in: initial, scope: scope).map(\.id) == ["b"])
+        #expect(recents.rows(.conversations, in: initial, scope: other).map(\.id) == ["a"])
+        let changed = SessionRecentsPresentation([session("a", preview: "Changed")])
+        #expect(recents.rows(.conversations, in: changed, scope: other).first?.preview == "Changed")
+    }
+
+    @Test func projectRowsRefreshWhenMainChatMovesBetweenProfiles() {
+        let filter = SidebarProjectRows()
+        let bot = BotSummary(
+            id: "one", name: "Agent", title: nil, description: nil, model: nil, isActive: false,
+            chat: BotChatReference(sessionID: "shared", profileID: "one"), avatarURL: nil, preview: nil,
+            lastActive: nil, isHidden: false, hasAvatar: false, isDefault: false)
+        let chats = SessionSidebarBotChats([bot])
+        let group = SessionNavConversationGroup(
+            id: "p", title: "Project", sessions: [session("shared")], declaredSessionCount: 3,
+            projectID: "p", projectPath: nil, isLinked: true)
+        let filtered = filter.groups([group], botChats: chats, profile: "one")
+        #expect(filtered.first?.declaredSessionCount == 2)
+        #expect(filtered.first?.sessions.isEmpty == true)
+        #expect(filter.groups([group], botChats: chats, profile: "two") == [group])
+        #expect(filter.groups([], botChats: chats, profile: "two").isEmpty)
+    }
+
+    @Test func gatewayLookupKeepsFirstProjectAndScopesDuplicateSessionIDs() {
+        func project(_ id: String, profile: String) -> GatewayProject {
+            GatewayProject(
+                summary: ProjectSummary(
+                    id: id, name: id, repoCount: 1, sessionCount: 1, sessionIDs: ["shared"],
+                    preview: nil, isActive: false), profileID: profile)
+        }
+        let lookup = GatewayProjectLookup([
+            project("first", profile: "default"), project("second", profile: "default"),
+            project("other", profile: "two"),
+        ])
+        #expect(lookup.project(for: session("shared"))?.name == "first")
+        #expect(lookup.project(for: session("shared", profileID: "two"))?.name == "other")
+        #expect(lookup.project(for: session("shared", profileID: "unknown")) == nil)
+    }
+
+    @Test func gatewayRailMergesOnlyTheMatchingProfileAndKeepsLiveOnlyRows() {
+        let saved = session("shared", profileID: "one")
+        let update = session("shared", updatedAt: Date(timeIntervalSince1970: 50), profileID: "one")
+        let other = session("shared", profileID: "two")
+        let rail = SecondaryGatewayWorkspace.RailSessions(
+            indexed: [saved], live: [update.scopedID: update, other.scopedID: other], seenAt: [:])
+        let rows = rail.rows()
+        #expect(rows.map(\.scopedID) == [saved.scopedID, other.scopedID])
+        #expect(rows.first?.lastUpdatedAt == update.lastUpdatedAt)
+    }
+
     @Test func kanbanWorkersAreExcludedFromChatNavigationAndUnreadInventory() {
         let worker = session("worker", source: "kanban")
         let scannedWorker = session("scanned-worker", profileID: "rook", source: "Kanban")

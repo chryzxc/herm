@@ -24,6 +24,33 @@ struct SessionNavConversationGroup: Identifiable, Equatable, Sendable {
     let isLinked: Bool
 }
 
+/// The list can refresh for selection or activity without changing project membership.
+@MainActor
+final class SidebarProjectRows {
+    private var source: [SessionNavConversationGroup] = []
+    private var chats = SessionSidebarBotChats()
+    private var profileID: String?
+    private var result: [SessionNavConversationGroup] = []
+
+    func groups(
+        _ projects: [SessionNavConversationGroup], botChats: SessionSidebarBotChats, profile: String?
+    ) -> [SessionNavConversationGroup] {
+        if profileID == profile, chats == botChats, source == projects { return result }
+        source = projects
+        chats = botChats
+        profileID = profile
+        result = projects.map { group in
+            let sessions = group.sessions.filter { botChats.includes($0, fallbackProfileID: profile) }
+            guard sessions.count != group.sessions.count else { return group }
+            return SessionNavConversationGroup(
+                id: group.id, title: group.title, sessions: sessions,
+                declaredSessionCount: max(0, group.declaredSessionCount - (group.sessions.count - sessions.count)),
+                projectID: group.projectID, projectPath: group.projectPath, isLinked: group.isLinked)
+        }
+        return result
+    }
+}
+
 /// Immutable row input for future native and SwiftUI rail renderers. Keeping
 /// presentation text in a value type makes row equality independent from the
 /// live model graph and prevents formatters from running in every body pass.

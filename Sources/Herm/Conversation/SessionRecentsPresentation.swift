@@ -29,6 +29,29 @@ struct SessionRecentsPresentation: Equatable, Sendable {
     }
 }
 
+/// One entry per inventory. Live status, selection and disclosure updates
+/// can reuse the same immutable rows without repeating profile checks.
+@MainActor
+final class SidebarScopedRecents {
+    private struct Entry {
+        let rows: [HermesSession]
+        let scope: SessionSidebarSearch.Scope
+        let filtered: [HermesSession]
+    }
+
+    private var entries: [SessionRecentsType: Entry] = [:]
+
+    func rows(_ type: SessionRecentsType, in recents: SessionRecentsPresentation, scope: SessionSidebarSearch.Scope)
+        -> [HermesSession]
+    {
+        let rows = type == .conversations ? recents.conversations : recents.automations
+        if let entry = entries[type], entry.rows == rows, entry.scope == scope { return entry.filtered }
+        let filtered = rows.filter(scope.includes)
+        entries[type] = Entry(rows: rows, scope: scope, filtered: filtered)
+        return filtered
+    }
+}
+
 struct GatewaySidebarSession: Identifiable {
     struct ID: Hashable {
         let gatewayID: String?

@@ -52,21 +52,22 @@ struct SessionDashboardGateway: View {
     let picker: GatewayPagePicker?
     let attentionVisit: UUID?
     let onShowList: () -> Void
-    let onNew: () -> Void
+    let destinations: SessionNewChatDestinations
+    let onNew: (String) -> Void
     let onSelect: (HermesSession) -> Void
     private let selection = SessionDashboardSelection()
-    private var accessory: AnyView? { picker.map { AnyView($0) } }
 
     var body: some View {
         let model = gateway.model
         let current = gateway.canStartChat
         DockExpandedPage(
-            title: "Chats", subtitle: current ? "All bots and projects" : gateway.connectionStatusTitle,
-            onShowList: onShowList, titleAccessory: accessory, showsClose: false, close: {},
+            title: "Chats", subtitle: current ? "All agents and projects" : gateway.connectionStatusTitle,
+            onShowList: onShowList, showsClose: false, close: {},
             trailing: {
                 SessionDashboardToolbar(
-                    isLoading: !current, isRefreshing: gateway.isRefreshing,
-                    onRefresh: gateway.refresh, onNewConversation: onNew)
+                    picker: picker, isLoading: false, isRefreshing: gateway.isRefreshing,
+                    onRefresh: gateway.refresh
+                ) { destinations.menu(onPrimary: onNew) }
             },
             content: {
                 SessionDashboardList(

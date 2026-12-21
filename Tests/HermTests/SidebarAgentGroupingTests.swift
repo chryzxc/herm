@@ -3,6 +3,35 @@ import XCTest
 @testable import Herm
 
 final class SidebarAgentGroupingTests: XCTestCase {
+    func testAgentDetailUsesMatchingLiveWorkAndNewestActivity() {
+        let agent = bot("one", activeAt: 10)
+        let latest = session("child", profile: "one", at: 20)
+        let work = [
+            BotLiveWork(profileID: "two", status: .blocked, detail: "Other request"),
+            BotLiveWork(profileID: "one", status: .working, title: "Review", detail: " "),
+            BotLiveWork(profileID: "one", status: .blocked, detail: "Confirm edit"),
+        ]
+        let waiting = SessionAgentDetail(bot: agent, status: .blocked, work: work, latest: latest)
+        XCTAssertEqual(waiting.preview, "Confirm edit")
+        XCTAssertEqual(waiting.date, latest.lastUpdatedAt)
+        XCTAssertEqual(SessionAgentDetail(bot: agent, status: .working, work: work, latest: nil).preview, "Review")
+        XCTAssertNil(SessionAgentDetail(bot: agent, status: .blocked, work: [], latest: latest).preview)
+        XCTAssertNil(SessionAgentDetail(bot: agent, status: .idle, work: work, latest: latest).preview)
+    }
+
+    func testGroupScopeMatchesLocalMemberNotRemoteNamesake() {
+        let room = GroupRoom(
+            id: "room", name: "Team",
+            members: [
+                .init(memberID: "a", profile: "one", handle: "first", displayName: nil),
+                .init(memberID: "b", profile: "two", handle: "second", displayName: nil, isRemote: true),
+            ], updatedAt: .distantPast)
+        XCTAssertTrue(BotChatsOrdering.includes(room, profile: nil))
+        XCTAssertTrue(BotChatsOrdering.includes(room, profile: "one"))
+        XCTAssertFalse(BotChatsOrdering.includes(room, profile: "two"))
+        XCTAssertFalse(BotChatsOrdering.includes(room, profile: "absent"))
+    }
+
     private func session(
         _ id: String, profile: String?, at seconds: TimeInterval, isWorking: Bool = false
     ) -> HermesSession {
@@ -43,6 +72,20 @@ final class SidebarAgentGroupingTests: XCTestCase {
 
         let scoped = SidebarAgentGrouping.sessionsByBot(rows, scopeProfileID: "coder", bots: bots)
         XCTAssertEqual(scoped["coder"]?.map(\.id), ["b", "c", "a"])
+    }
+
+    @MainActor
+    func testAgentGroupingTracksScopeDefaultAndLiveChanges() {
+        let groups = SidebarAgentSessions()
+        let roster = [bot("one", isDefault: true), bot("two")]
+        let rows = [session("a", profile: nil, at: 10)]
+        XCTAssertEqual(groups.groups(rows, scopeProfileID: nil, bots: roster)["one"], rows)
+        XCTAssertEqual(groups.groups(rows, scopeProfileID: "two", bots: roster)["two"], rows)
+        let changed = [bot("one"), bot("two", isDefault: true)]
+        XCTAssertEqual(groups.groups(rows, scopeProfileID: nil, bots: changed)["two"], rows)
+        let active = [session("a", profile: nil, at: 15, isWorking: true)]
+        XCTAssertEqual(groups.groups(active, scopeProfileID: nil, bots: changed)["two"], active)
+        XCTAssertTrue(groups.groups(active, scopeProfileID: nil, bots: []).isEmpty)
     }
 
     @MainActor

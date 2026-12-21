@@ -15,6 +15,26 @@ struct GatewayProject: Identifiable, Equatable, Sendable {
     var name: String { summary.name }
 }
 
+/// Preserve the first project in navigation order when memberships overlap.
+struct GatewayProjectLookup {
+    private var owners: [String: [String: Int]] = [:]
+    private let projects: [GatewayProject]
+
+    init(_ projects: [GatewayProject]) {
+        self.projects = projects
+        for (offset, project) in projects.enumerated().reversed() {
+            for id in project.summary.sessionIDs {
+                owners[project.profileID, default: [:]][id] = offset
+            }
+        }
+    }
+
+    func project(for session: HermesSession) -> GatewayProject? {
+        guard let offset = owners[session.profileID ?? "default"]?[session.id] else { return nil }
+        return projects[offset]
+    }
+}
+
 enum GatewayReachability: Equatable {
     case connecting, connected, reconnecting, unavailable
 
@@ -173,10 +193,14 @@ final class SecondaryGatewayWorkspace: Identifiable {
     private var olderSidebarRows: [HermesSession] = []
     private var olderSidebarOffsets: [String: Int] = [:]
     private var exhaustedSidebarScopes: Set<String> = []
-    private var sidebarHistoryRevision = 0
-    private var sidebarHistoryLoading = false
+    private(set) var sidebarHistoryRevision = 0
+    private var sidebarHistoryReads: [String: UUID] = [:]
     private var firstSidebarPageIsFull = false
-    private(set) var projects: [GatewayProject] = []
+    private(set) var projects: [GatewayProject] = [] {
+        didSet { projectLookup = nil }
+    }
+    @ObservationIgnored private var projectLookup: GatewayProjectLookup?
+    @ObservationIgnored private var hiddenSessionIDs: Set<ProfileScopedID> = []
     private(set) var projectSessions: [ProfileScopedID: HermesProjectionState<[HermesSession]>] = [:]
     private(set) var projectsIssue: String?
     private(set) var isRefreshing = false
@@ -285,14 +309,22 @@ final class SecondaryGatewayWorkspace: Identifiable {
         var count: Int { indexed.count + live.count }
 
         func rows() -> [HermesSession] {
-            let keys = Set(indexed.map(\.scopedID))
-            return indexed.map { row in
-                Self.presented(row, live: live[row.scopedID], seenAt: seenAt)
-            } + live.values.filter { !keys.contains($0.scopedID) }
+            if live.isEmpty && seenAt.isEmpty { return indexed }
+            var matched: Set<ProfileScopedID> = []
+            var rows: [HermesSession] = []
+            rows.reserveCapacity(indexed.count + live.count)
+            for row in indexed {
+                let activity = live.isEmpty ? nil : live[row.scopedID]
+                if activity != nil { matched.insert(row.scopedID) }
+                rows.append(Self.presented(row, live: activity, seenAt: seenAt))
+            }
+            for row in live.values where !matched.contains(row.scopedID) { rows.append(row) }
+            return rows
         }
 
         static func presented(_ row: HermesSession, live: HermesSession?, seenAt: [String: Date]) -> HermesSession {
             let activity = live ?? row
+            if live == nil && !row.hasUnreadUpdate { return row }
             let seen = seenAt[SidebarSessionSeenStore.key(profileID: row.profileID, sessionID: row.id)]
             let alreadyRead = seen.map { $0 >= (activity.lastUpdatedAt ?? .distantPast) } ?? false
             if activity == row, !alreadyRead || !row.hasUnreadUpdate { return row }
@@ -364,25 +396,46 @@ final class SecondaryGatewayWorkspace: Identifiable {
     }
 
     func hasOlderSidebarSessions(profileID: String?) -> Bool {
-        reachability == .connected && firstSidebarPageIsFull
+        reachability == .connected && !exhaustedSidebarScopes.contains("all")
             && !exhaustedSidebarScopes.contains(profileID ?? "all")
     }
 
+    func loadingSidebarHistory(profileID: String?) -> Bool {
+        sidebarHistoryReads[profileID ?? "all"] != nil
+    }
+
+    /// A sidebar preview can be capped below the requested limit. Only the history
+    /// endpoint reports a total. Check a short preview once, and fill sparse bot
+    /// selections from that profile instead of paging through every other bot.
+    func prepareSidebarHistory(profileID: String?, type: SessionRecentsType) async {
+        guard !isRefreshing, hasOlderSidebarSessions(profileID: profileID),
+            olderSidebarOffsets[profileID ?? "all"] == nil,
+            !firstSidebarPageIsFull
+                || (profileID != nil && sidebarRecents(type, profileID: profileID).count < SidebarPage.size)
+        else { return }
+        await loadOlderSidebarSessions(profileID: profileID)
+    }
+
     func loadOlderSidebarSessions(profileID: String?) async {
-        guard hasOlderSidebarSessions(profileID: profileID), !sidebarHistoryLoading else { return }
         let scope = profileID ?? "all"
+        guard hasOlderSidebarSessions(profileID: profileID), sidebarHistoryReads[scope] == nil else { return }
         let generation = connectionGeneration
         let revision = sidebarHistoryRevision
-        sidebarHistoryLoading = true
-        defer { sidebarHistoryLoading = false }
+        let token = UUID()
+        sidebarHistoryReads[scope] = token
+        defer {
+            if sidebarHistoryReads[scope] == token { sidebarHistoryReads[scope] = nil }
+        }
         do {
+            let start = profileID == nil && firstSidebarPageIsFull ? DockModel.allBotSessionsLimit : 0
             let page = try await rpc.sidebarSessionHistory(
-                profileID: profileID, offset: olderSidebarOffsets[scope] ?? (profileID == nil ? 100 : 0))
+                profileID: profileID, offset: olderSidebarOffsets[scope] ?? start)
             guard acceptsRead(generation), revision == sidebarHistoryRevision else { return }
             olderSidebarOffsets[scope] = page.next
             if page.next == nil { exhaustedSidebarScopes.insert(scope) }
             olderSidebarRows = DockModel.mergingSidebarHistory(page.rows, with: olderSidebarRows)
-            publishIndex(.ready(DockModel.mergingSidebarHistory(indexedSessions, with: olderSidebarRows)))
+            let merged = DockModel.mergingSidebarHistory(indexedSessions, with: olderSidebarRows)
+            publishIndex(merged.isEmpty ? .empty : .ready(merged))
         } catch {
             guard acceptsRead(generation), revision == sidebarHistoryRevision else { return }
             model.actionErrors.report("Could not load more conversations", error: error)
@@ -424,6 +477,8 @@ final class SecondaryGatewayWorkspace: Identifiable {
         if hasLoadedIndex != (next != .loading) { hasLoadedIndex = next != .loading }
         if changed {
             indexedSessionsByID = Dictionary(grouping: indexedSessions, by: \.id)
+            hiddenSessionIDs = Set(
+                indexedSessions.lazy.filter { $0.isHidden || !$0.appearsInSessionList }.map(\.scopedID))
             if case .ready(let rows) = next {
                 for row in rows {
                     if let activity = liveSessions[row.scopedID], !activity.isWorking,
@@ -443,9 +498,12 @@ final class SecondaryGatewayWorkspace: Identifiable {
     }
 
     func reconnect() {
-        guard issue != nil, !isRefreshing else { return }
-        // The live client's authenticated reads redial its transport when down.
-        // Do not close the workspace, its chats, or any other connection.
+        guard !stopped, issue != nil, !isRefreshing else { return }
+        // Don't queue the authenticated read behind work from the failed connection.
+        if !isConnected {
+            cancelReads()
+            model.prepareForManualReconnect()
+        }
         refresh()
     }
 
@@ -593,6 +651,7 @@ final class SecondaryGatewayWorkspace: Identifiable {
     func refresh() {
         guard !stopped else { return }
         sidebarHistoryRevision &+= 1
+        sidebarHistoryReads.removeAll()
         olderSidebarRows = []
         olderSidebarOffsets = [:]
         exhaustedSidebarScopes = []
@@ -798,16 +857,43 @@ final class SecondaryGatewayWorkspace: Identifiable {
         }
     }
 
+    /// Date sorting must not hydrate closed folders or sort their full history.
+    func lastProjectActivity(_ project: GatewayProject) -> Date? {
+        _ = index
+        var newest: Date?
+        func consider(_ row: HermesSession) {
+            guard !row.isHidden, row.appearsInSessionList, !hiddenSessionIDs.contains(row.scopedID),
+                sidebarBotChats.includes(row), let date = row.lastUpdatedAt
+            else { return }
+            newest = max(newest ?? date, date)
+        }
+        for id in project.summary.sessionIDs {
+            for row in indexedSessionsByID[id] ?? [] where (row.profileID ?? "default") == project.profileID {
+                consider(row)
+            }
+        }
+        switch projectSessions[project.id] {
+        case .ready(let rows), .stale(let rows, _): rows.forEach(consider)
+        default: break
+        }
+        for preview in project.summary.previewSessions ?? [] { consider(session(preview, in: project)) }
+        return newest
+    }
+
     func sessions(in project: GatewayProject) -> [HermesSession] {
         let hydrated: [HermesSession]
         switch projectSessions[project.id] {
         case .ready(let rows), .stale(let rows, _): hydrated = rows
         default: hydrated = []
         }
-        let indexed = indexedSessions
-        let knownHidden = Set(indexed.lazy.filter { $0.isHidden || !$0.appearsInSessionList }.map(\.scopedID))
-        let recent = indexed.filter {
-            ($0.profileID ?? "default") == project.profileID && project.summary.sessionIDs.contains($0.id)
+        // Track index replacement even though the derived lookups are observation-ignored.
+        _ = index
+        let knownHidden = hiddenSessionIDs
+        var recent: [HermesSession] = []
+        for id in project.summary.sessionIDs {
+            for row in indexedSessionsByID[id] ?? [] where (row.profileID ?? "default") == project.profileID {
+                recent.append(row)
+            }
         }
         let preview = (project.summary.previewSessions ?? []).map { session($0, in: project) }
         var seen = Set<ProfileScopedID>()
@@ -819,9 +905,9 @@ final class SecondaryGatewayWorkspace: Identifiable {
     }
 
     func project(for session: HermesSession) -> GatewayProject? {
-        projects.first {
-            $0.profileID == (session.profileID ?? "default") && $0.summary.sessionIDs.contains(session.id)
-        }
+        let current = projects
+        if projectLookup == nil { projectLookup = GatewayProjectLookup(current) }
+        return projectLookup?.project(for: session)
     }
 
     func projectName(for session: HermesSession) -> String? {

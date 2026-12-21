@@ -42,7 +42,10 @@ final class SessionDashboardBoardModel: ObservableObject {
     init(sidebar: SessionNavSidebarModel, tilesOnly: Bool = false) {
         self.tilesOnly = tilesOnly
         rebuild(sidebar.snapshot)
-        subscription = sidebar.$snapshot.dropFirst().sink { [weak self] in self?.rebuild($0) }
+        subscription = sidebar.$snapshot
+            .removeDuplicates(by: SessionDashboardProjection.sameBoardInputs)
+            .dropFirst()
+            .sink { [weak self] in self?.rebuild($0) }
     }
 
     deinit {

@@ -15,14 +15,14 @@ struct SessionFailureWarningTests {
         return row
     }
 
-    @Test func leadingSlotUsesUnreadCountOnlyWithoutAnotherStatus() {
+    @Test func statusSlotUsesUnreadCountOnlyWithoutAnotherStatus() {
         for status in [SidebarSessionStatus.needsApproval, .needsClarification, .failed, .working] {
             #expect(!status.allowsUnreadCount)
         }
         #expect(SidebarSessionStatus.none.allowsUnreadCount)
         #expect(SidebarSessionStatus.unreadComplete.allowsUnreadCount)
-        #expect(!SessionUnreadReplyBadge.Layout.leadingSlot.showsCount(hasFailure: true))
-        #expect(SessionUnreadReplyBadge.Layout.leadingSlot.showsCount(hasFailure: false))
+        #expect(!SessionUnreadReplyBadge.Layout.statusSlot.showsCount(hasFailure: true))
+        #expect(SessionUnreadReplyBadge.Layout.statusSlot.showsCount(hasFailure: false))
     }
 
     @Test func failureSeenBoundaryAndCutoff() {

@@ -117,12 +117,7 @@ enum DesktopWorkspaceFractions {
 
 /// Use the navigation views' rendered inputs to skip repeated shell deliveries.
 struct DesktopNavigationPane: View, Equatable {
-    enum Content: Equatable {
-        case sessions(SessionNavQueue)
-        case bots(BotChatsPage)
-    }
-
-    let content: Content
+    let content: SessionNavQueue
     let history: DockNavigationHistory
     let visible: Bool
 
@@ -135,14 +130,9 @@ struct DesktopNavigationPane: View, Equatable {
     }
 
     var body: some View {
-        Group {
-            switch content {
-            case .sessions(let queue): queue.equatable()
-            case .bots(let page): page.equatable()
-            }
-        }
-        .environment(\.dockNavigationHistory, history)
-        .environment(\.dockHostVisible, visible)
+        content.equatable()
+            .environment(\.dockNavigationHistory, history)
+            .environment(\.dockHostVisible, visible)
     }
 }
 

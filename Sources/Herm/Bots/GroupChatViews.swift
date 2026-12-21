@@ -103,7 +103,7 @@ struct GroupChatSidebarRow: View {
             }
         }
         .dockPadding(.leading, DockSidebarListMetrics.rowLeadingWithAvatar)
-        .dockPadding(.trailing, DockSidebarListMetrics.rowTrailing)
+        .dockPadding(.trailing, DockSidebarListMetrics.sessionInset)
         .dockPadding(.vertical, DockSidebarListMetrics.rowVertical)
         .background(
             RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
@@ -347,7 +347,7 @@ private struct GroupPeerMemberRows: View {
     var body: some View {
         DockSectionLabel(title: gateway.name)
         if bots.visibleBots.isEmpty {
-            Text(bots.isRefreshing ? "Loading bots…" : "No bots available")
+            Text(bots.isRefreshing ? "Loading agents…" : "No agents available")
                 .dockFont(.metadata)
                 .foregroundStyle(Color.dockSecondaryText)
         } else {
@@ -498,11 +498,11 @@ struct NewGroupChatSheet: View {
     private var peerSelectionIssue: String? {
         guard !selectedPeers.isEmpty else { return nil }
         if peers.count != selectedPeers.count {
-            return "A selected bot is unavailable. Check its gateway or clear the remote selection."
+            return "A selected agent is unavailable. Check its gateway or clear the remote selection."
         }
         if chosen.isEmpty {
             return
-                "Pick a bot from \(ownerName ?? "the room’s gateway"), or switch to another gateway to host the group."
+                "Pick an agent from \(ownerName ?? "the room’s gateway"), or switch to another gateway to host the group."
         }
         return nil
     }
@@ -516,10 +516,10 @@ struct NewGroupChatSheet: View {
 
     var body: some View {
         DockModal(
-            title: mode == .create ? "New Group Chat" : "Share a Bot",
+            title: mode == .create ? "New Group Chat" : "Share an Agent",
             subtitle: mode == .create
-                ? "Bring several Bots into one conversation."
-                : "Answer a request from another gateway with one of your bots.",
+                ? "Bring several Agents into one conversation."
+                : "Answer a request from another gateway with one of your agents.",
             width: 440
         ) {
             if store.isRoomLinkEnabled {
@@ -639,7 +639,7 @@ struct NewGroupChatSheet: View {
                 GroupMemberPicker(
                     bots: bots, avatarImages: botMode.avatarImages, selected: $selected, extraCount: remote.count)
             } else {
-                Text("Bots from other gateways need RoomLink. Herm checks their availability when selected.")
+                Text("Agents from other gateways need RoomLink. Herm checks their availability when selected.")
                     .dockFont(.metadata)
                     .foregroundStyle(Color.dockSecondaryText)
                 GroupMemberList {
@@ -675,7 +675,7 @@ struct NewGroupChatSheet: View {
                 Button {
                     remote.append(RemoteDraft())
                 } label: {
-                    DockIconLabel("Add a bot by invite code", icon: .plugsConnected)
+                    DockIconLabel("Add an agent by invite code", icon: .plugsConnected)
                 }
                 .buttonStyle(.dockCompact)
                 .disabled(memberCount >= GroupChatStore.memberLimits.upperBound)
@@ -736,13 +736,13 @@ private struct ShareBotForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(
-                "Paste the request from the gateway that’s creating the group, pick a bot to share, then send the invite back."
+                "Paste the request from the gateway that’s creating the group, pick an agent to share, then send the invite back."
             )
             .dockFont(.metadata)
             .foregroundStyle(Color.dockMetadataText)
             .fixedSize(horizontal: false, vertical: true)
             DockTextField("Request code", text: $requestCode).textFieldStyle(.dockGlass)
-            DockMenuPicker("Bot", title: bots.first { $0.id == botID }?.name ?? "Choose…", selection: $botID) {
+            DockMenuPicker("Agent", title: bots.first { $0.id == botID }?.name ?? "Choose…", selection: $botID) {
                 DockMenuOption("Choose…", value: String?.none)
                 ForEach(bots) { DockMenuOption($0.name, value: Optional($0.id)) }
             }
@@ -895,11 +895,18 @@ struct GroupChatView: View {
     }
 
     /// A member's live state, naming its thread when that isn't the open one.
-    private func stateLabel(_ memberID: String) -> String? {
-        guard let entry = presence[memberID] else { return nil }
-        let place = entry.threadID ?? GroupChatStore.mainThreadID
-        let title = place == thread ? nil : threads.first { $0.id == place }?.title
-        return entry.presence.label(threadTitle: title.map { String($0.prefix(40)) })
+    private func stateLabels(
+        _ presence: [String: (presence: GroupMemberPresence, threadID: String?)]
+    ) -> [String: String] {
+        var titles: [String: String]?
+        return presence.compactMapValues { entry in
+            let place = entry.threadID ?? GroupChatStore.mainThreadID
+            guard place != thread else { return entry.presence.label(threadTitle: nil) }
+            if titles == nil {
+                titles = Dictionary(threads.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+            }
+            return entry.presence.label(threadTitle: titles?[place].map { String($0.prefix(40)) })
+        }
     }
 
     private func lastReply(of memberID: String) -> GroupRoomEvent? {
@@ -1109,6 +1116,7 @@ struct GroupChatView: View {
         // A minute tick is enough to fall asleep on time; faces animate on their own clocks.
         TimelineView(.periodic(from: .now, by: 60)) { context in
             let presence = self.presence
+            let labels = stateLabels(presence)
             let members = room?.members ?? []
             let attentive = GroupMentionTargets.attentive(draft: draft, members: members, driver: driver)
             let dozing = GroupRoomQuiet.isDozing(
@@ -1133,7 +1141,7 @@ struct GroupChatView: View {
                         }
                     GroupHeaderFace(
                         member: member, bot: bot, imageData: image, mood: mood, bounce: bounces[member.memberID] ?? 0,
-                        state: stateLabel(member.memberID), lastReply: lastReply(of: member.memberID),
+                        state: labels[member.memberID], lastReply: lastReply(of: member.memberID),
                         onMention: { insertMention(member.handle) },
                         onMessage: bot.flatMap { bot in
                             guard let onOpenBot, !member.isRemote else { return nil }
@@ -1259,6 +1267,7 @@ struct GroupChatView: View {
                     )
                 }
             }
+            .defaultScrollAnchor(.bottom)
             .animation(
                 DockMotion.animation(reduceMotion: reduceMotion, duration: 0.25),
                 // A room's history loads in bulk; animating it would leave the
@@ -1266,8 +1275,12 @@ struct GroupChatView: View {
                 value: rows.count == settledEventCount + 1 ? rows.last?.id : nil
             )
             .onChange(of: rows.count, initial: true) {
+                // The first clip measurement can precede the initial history page.
+                let opening = settledEventCount == 0 && !rows.isEmpty
                 settledEventCount = rows.count
-                if scrollPresentation.isAtBottom, scrollTarget == nil { proxy.scrollTo("bottom", anchor: .bottom) }
+                guard scrollTarget == nil else { return }
+                if opening { scrollPresentation.reset() }
+                if scrollPresentation.isAtBottom { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .onChange(of: [roomID, thread]) {
                 scrollPresentation.reset()
@@ -1595,12 +1608,14 @@ struct GroupChatView: View {
     private var mentionItems: [ComposerCompletionItem] {
         guard let token = mentionToken, token != dismissedMentionToken, let room else { return [] }
         let query = token.dropFirst().lowercased()
+        let presence = self.presence
+        let labels = stateLabels(presence)
         let rows =
             room.members.map { member in
                 let live = presence[member.memberID]?.presence ?? .idle
                 return ComposerCompletionItem(
                     text: "@\(member.handle)", display: "@\(member.handle)",
-                    meta: stateLabel(member.memberID) ?? memberDescription(member), group: "Members",
+                    meta: labels[member.memberID] ?? memberDescription(member), group: "Members",
                     bot: botInfo(member).0, mood: live == .idle ? nil : live.mood)
             } + [ComposerCompletionItem(text: "@all", display: "@all", meta: "Everyone", group: "Members")]
         guard !query.isEmpty else { return rows }
@@ -1660,12 +1675,13 @@ struct GroupChatView: View {
     private var composer: some View {
         let request = followUpRequest
         let suggestion = followUp?.request == request ? followUp : nil
+        let items = mentionItems
         return VStack(spacing: 6) {
-            if let token = mentionToken, !mentionItems.isEmpty {
+            if let token = mentionToken, !items.isEmpty {
                 ComposerCompletionPopover(
                     trigger: .mention(token),
-                    items: mentionItems,
-                    selectedIndex: min(mentionIndex, mentionItems.count - 1),
+                    items: items,
+                    selectedIndex: min(mentionIndex, items.count - 1),
                     avatarImages: botMode.avatarImages,
                     onSelect: acceptMention
                 )

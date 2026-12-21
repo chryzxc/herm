@@ -1,9 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Vertical edge autoscroll shared by Herm's dragged reorder lists: a pointer held near or past
-/// a viewport's top or bottom edge keeps the list moving, so a row can travel through rows that were
-/// offscreen when the drag started.
+/// Keeps a reorder list moving while the pointer stays near or beyond its leading or trailing edge.
 enum DockEdgeAutoscroll {
     /// How close to a viewport edge a held pointer must stay to keep scrolling.
     static let band: CGFloat = 28
@@ -17,7 +15,14 @@ enum DockEdgeAutoscroll {
 
     /// The scroll a pointer asks for, or nil beside the viewport or between the bands.
     /// A viewport too short for two bands never scrolls on its own.
-    static func direction(pointer: CGPoint, viewport: CGRect) -> Direction? {
+    static func direction(pointer: CGPoint, viewport: CGRect, axis: Axis = .vertical) -> Direction? {
+        if axis == .horizontal {
+            guard viewport.width > band * 2, pointer.y >= viewport.minY, pointer.y < viewport.maxY
+            else { return nil }
+            if pointer.x < viewport.minX + band { return .towardStart }
+            if pointer.x > viewport.maxX - band { return .towardEnd }
+            return nil
+        }
         guard viewport.height > band * 2, pointer.x >= viewport.minX, pointer.x < viewport.maxX
         else { return nil }
         if pointer.y < viewport.minY + band { return .towardStart }
@@ -25,19 +30,22 @@ enum DockEdgeAutoscroll {
         return nil
     }
 
-    /// Scroll one step within AppKit's clip limits and return the actual vertical origin change.
+    /// Scroll one step within AppKit's clip limits and return the actual origin change.
     @MainActor
-    static func scrollStep(in scrollView: NSScrollView, toward direction: Direction) -> CGFloat {
+    static func scrollStep(in scrollView: NSScrollView, toward direction: Direction, axis: Axis = .vertical) -> CGFloat
+    {
         guard scrollView.documentView != nil else { return 0 }
         let clip = scrollView.contentView
         let before = clip.bounds
-        // A flipped clip starts at a smaller origin; an unflipped one at a larger origin.
-        let sign: CGFloat = clip.isFlipped == (direction == .towardStart) ? -1 : 1
-        let proposed = before.offsetBy(dx: 0, dy: sign * step)
-        let next = clip.constrainBoundsRect(proposed).minY
-        guard next != before.minY else { return 0 }
-        clip.scroll(to: NSPoint(x: before.minX, y: next))
-        let delta = clip.bounds.minY - before.minY
+        // Only an unflipped vertical clip advances toward smaller coordinates.
+        let horizontal = axis == .horizontal
+        let sign: CGFloat = (horizontal || clip.isFlipped) == (direction == .towardStart) ? -1 : 1
+        let proposed = before.offsetBy(dx: horizontal ? sign * step : 0, dy: horizontal ? 0 : sign * step)
+        let next = clip.constrainBoundsRect(proposed)
+        let origin = NSPoint(x: horizontal ? next.minX : before.minX, y: horizontal ? before.minY : next.minY)
+        guard origin != before.origin else { return 0 }
+        clip.scroll(to: origin)
+        let delta = horizontal ? clip.bounds.minX - before.minX : clip.bounds.minY - before.minY
         if delta != 0 { scrollView.reflectScrolledClipView(clip) }
         return delta
     }

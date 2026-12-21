@@ -14,9 +14,8 @@ struct SessionDashboardVisualTests {
             DockThemeRuntime.current = theme
             for scale in [CGFloat(1), 1.25, 1.5] {
                 let toolbar = SessionDashboardToolbar(
-                    isLoading: false, isRefreshing: false,
-                    onRefresh: {}, onNewConversation: {}
-                )
+                    picker: nil, isLoading: false, isRefreshing: false, onRefresh: {}
+                ) { EmptyView() }
                 .environment(\.dockWorkspaceScale, scale)
                 let host = NSHostingView(rootView: toolbar)
                 #expect(abs(host.fittingSize.height - DockControlMetrics.compactHeight * scale) < 0.5)
@@ -88,12 +87,13 @@ struct SessionDashboardVisualTests {
                         options: [.init(id: nil, name: "Local", isLocal: true), .init(id: "remote", name: "Remote")],
                         selection: .constant(nil))
                     let root = DockExpandedPage(
-                        title: "Chats", subtitle: "All bots and projects", titleAccessory: AnyView(picker),
+                        title: "Chats", subtitle: "All bots and projects",
                         showsClose: false, close: {}
                     ) {
                         SessionDashboardToolbar(
-                            isLoading: !current, isRefreshing: false,
-                            onRefresh: {}, onNewConversation: {})
+                            picker: picker, isLoading: !current, isRefreshing: false,
+                            onRefresh: {}
+                        ) { EmptyView() }
                     } content: {
                         SessionDashboardList(
                             source: .primary(source), selection: selection, isCurrent: current, onSelect: { _ in },

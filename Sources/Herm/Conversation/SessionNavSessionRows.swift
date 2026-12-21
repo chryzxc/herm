@@ -61,7 +61,7 @@ struct SessionNavConversationSessionRow: View, Equatable {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text(session.displayTitle)
-                    .dockFont(.navigation)
+                    .dockFont(.body)
                     .foregroundStyle(style.primaryText)
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -101,12 +101,25 @@ struct SessionNavConversationSessionRow: View, Equatable {
     }
 }
 
+enum SidebarPage {
+    static let size = 10
+
+    static func additional(visible: Int, total: Int) -> Int {
+        min(size, max(0, total - visible))
+    }
+
+    static func next(visible: Int, total: Int) -> Int? {
+        let count = additional(visible: visible, total: total)
+        return count == 0 ? nil : visible + count
+    }
+}
+
 /// Project navigation is isolated from DockModel so high-frequency activity
 /// updates do not rebuild the project hierarchy.
 struct ProjectDisclosureState: Equatable {
     /// Projects the user flipped away from their default (expanded, or collapsed when empty).
     private var toggledProjectIDs: Set<String> = []
-    private var expandedSessionProjectIDs: Set<String> = []
+    private var sessionLimits: [String: Int] = [:]
 
     mutating func toggle(projectID: String) {
         if toggledProjectIDs.contains(projectID) {
@@ -120,16 +133,8 @@ struct ProjectDisclosureState: Equatable {
         isEmpty != toggledProjectIDs.contains(projectID)
     }
 
-    mutating func toggleAllSessions(projectID: String) {
-        if expandedSessionProjectIDs.contains(projectID) {
-            expandedSessionProjectIDs.remove(projectID)
-        } else {
-            expandedSessionProjectIDs.insert(projectID)
-        }
-    }
-
-    func showsAllSessions(projectID: String) -> Bool {
-        expandedSessionProjectIDs.contains(projectID)
+    mutating func advance(projectID: String, visible: Int, total: Int) {
+        sessionLimits[projectID] = SidebarPage.next(visible: visible, total: total)
     }
 
     func visibleSessions(_ sessions: [HermesSession], projectID: String, limit: Int = 10) -> [HermesSession] {
@@ -138,21 +143,27 @@ struct ProjectDisclosureState: Equatable {
     }
 
     func visibleSortedSessions(_ newestFirst: [HermesSession], projectID: String, limit: Int) -> [HermesSession] {
-        return showsAllSessions(projectID: projectID)
-            ? newestFirst
-            : Array(newestFirst.prefix(max(0, limit)))
+        Array(newestFirst.prefix(sessionLimits[projectID] ?? max(0, limit)))
     }
 }
 
 struct SessionNavProjectList: View {
     let groups: [SessionNavConversationGroup]
+    let order: ChatProjectOrder
+    @Binding var sort: ChatListSort
+    let gatewayID: String
+    let profileID: String?
+
+    private func key(_ group: SessionNavConversationGroup) -> ProfileScopedID {
+        ProfileScopedID(profileID: profileID ?? "default", resourceID: group.projectID ?? group.id)
+    }
+
     let selectedSessionID: String?
     var shownSessionIDs: Set<String> = []
     let activeSessionID: String?
     let attentionDots: [String: SessionAttentionDot]
     let sessionStatuses: [String: SidebarSessionStatus]
     let isLoadingProjects: Bool
-    let isRefreshing: Bool
     let isCreatingChat: Bool
     let style: DockThemePalette
     let isPinned: (HermesSession) -> Bool
@@ -165,9 +176,6 @@ struct SessionNavProjectList: View {
     let renamingSessionID: String?
     let creatingProjectPath: String?
     let onSelectSession: (HermesSession) -> Void
-    let onRefresh: () -> Void
-    let navigationState: SessionNavigationState
-    let onAddProject: () -> Void
     let onArchiveProject: (String) -> Void
     let onAddSourceFolder: (String, String) -> Void
     let onNewChatInProject: (String) -> Void
@@ -177,102 +185,66 @@ struct SessionNavProjectList: View {
     var onAddToProject: (HermesSession, SidebarProjectTarget) -> Void = { _, _ in }
     var loadSessions: (String) -> Void = { _ in }
     var failedProjectSessionIDs: Set<String> = []
+    let sessionOwner: (HermesSession) -> BotSummary?
+    let avatar: (BotSummary) -> Data?
     var gatewayName: String?
     var isLocalGateway = false
     var additionalProjects: AnyView?
-    var allowsAddingProject = true
     @State private var disclosureState = ProjectDisclosureState()
-    @State private var isExpanded = true
     @State private var hoveredNewChatProjectID: String?
     @State private var hoveredProjectRowID: String?
     @FocusState private var focusedProjectControl: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let sessionLimit = 10
+    private let sessionLimit = SidebarPage.size
 
-    /// Native section headers pin without wrapping the lazy project rows in a stack.
-    @ViewBuilder
     var body: some View {
-        Section {
-            Group {
-                if isExpanded {
-                    if groups.isEmpty, additionalProjects == nil {
-                        projectStatusRow(isLoadingProjects ? "Loading projects…" : "No projects")
-                    } else {
-                        ForEach(groups) { group in projectGroup(group) }
-                    }
-                    additionalProjects
-                }
+        Group {
+            if groups.isEmpty, additionalProjects == nil {
+                projectStatusRow(isLoadingProjects ? "Loading projects…" : "No projects", loading: isLoadingProjects)
+            } else {
+                let ordered = order.ordered(groups, sort: sort, id: key) { $0.sessions.first?.lastUpdatedAt }
+                let visible = ordered.map(key)
+                ForEach(ordered) { group in projectGroup(group, visible: visible) }
             }
-            // Each lazy row reveals clipped, so it doesn't slide over the rows below.
-            .transition(.dockPanelReveal)
-            .sessionSidebarRowsUnderStickyHeader()
-        } header: {
-            DockSectionHeader(
-                title: "Projects", count: additionalProjects == nil ? groups.count : nil,
-                isExpanded: $isExpanded, style: style
-            ) {
-                HStack(spacing: DockSpacing.tight) {
-                    if allowsAddingProject {
-                        DockIconButton(
-                            icon: .plus, label: "New project or add folder", size: 24, style: style,
-                            action: onAddProject)
-                    }
-                    DockIconButton(
-                        icon: .arrowsClockwise,
-                        label: isRefreshing ? "Refreshing projects…" : "Refresh projects",
-                        isBusy: isRefreshing,
-                        size: 24,
-                        style: style,
-                        action: onRefresh
-                    )
-                }
-            }
-            .sessionRailReorder(.projects, state: navigationState)
-            .frame(maxWidth: .infinity)
-            .dockPadding(.top, style.sectionSpacing)
-            .dockPadding(.bottom, isExpanded ? 2 : 0)
-            .sessionSidebarStickyBackground()
-            .accessibilityAddTraits(.isHeader)
+            additionalProjects
         }
+        .transition(.dockPanelReveal)
+        .dockPauseHitTestingWhileScrolling()
     }
 
     @ViewBuilder
-    private func projectGroup(_ group: SessionNavConversationGroup) -> some View {
+    private func projectGroup(_ group: SessionNavConversationGroup, visible: [ProfileScopedID]) -> some View {
         let sessionCount = max(group.declaredSessionCount, group.sessions.count)
         let isCollapsed = disclosureState.isCollapsed(
             projectID: group.id, isEmpty: sessionCount == 0 && group.sessions.isEmpty)
-        let sessions = disclosureState.visibleSortedSessions(group.sessions, projectID: group.id, limit: sessionLimit)
         let isCreatingHere = creatingProjectPath != nil && creatingProjectPath == group.projectPath
-        HStack(spacing: 0) {
-            Button {
-                withAnimation(reduceMotion ? nil : .dockEase(duration: 0.18)) {
-                    disclosureState.toggle(projectID: group.id)
-                }
-            } label: {
-                HStack(spacing: 7) {
-                    DockIcon(isCollapsed ? .caretRight : .caretDown, size: 11, color: style.metadataText)
-                        .frame(width: 12)
-                    DockIcon(
-                        .folder, size: 15,
-                        color: DockAccentColor.identity(for: group.title).color
-                    )
-                    .frame(width: 16)
-                    Text(group.title)
-                        .dockFont(.navigation)
-                        .foregroundStyle(style.secondaryText)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .layoutPriority(1)
-                    Spacer(minLength: 0)
-                }
-                .dockPadding(.leading, 8)
-                .dockPadding(.trailing, 8)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
+        let toggle: () -> Void = {
+            withAnimation(reduceMotion ? nil : .dockEase(duration: 0.18)) {
+                disclosureState.toggle(projectID: group.id)
             }
-            .buttonStyle(.dockHover)
-            .accessibilityLabel(isCollapsed ? "Expand project \(group.title)" : "Collapse project \(group.title)")
+        }
+        HStack(spacing: 0) {
+            HStack(spacing: 7) {
+                DockIcon(isCollapsed ? .caretRight : .caretDown, size: 11, color: style.metadataText)
+                    .frame(width: 12)
+                DockIcon(
+                    .folder, size: 15,
+                    color: DockAccentColor.identity(for: group.title).color
+                )
+                .frame(width: 16)
+                Text(group.title)
+                    .dockFont(.navigation)
+                    .foregroundStyle(style.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
+                Spacer(minLength: 0)
+            }
+            .dockPadding(.leading, 8)
+            .dockPadding(.trailing, 8)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .chatProjectDisclosure(title: group.title, expanded: !isCollapsed, toggle: toggle)
             .focused($focusedProjectControl, equals: "disclosure:\(group.id)")
             .layoutPriority(1)
 
@@ -345,7 +317,12 @@ struct SessionNavProjectList: View {
                 ? group.id
                 : (hoveredProjectRowID == group.id ? nil : hoveredProjectRowID)
         }
-        .background(Color.clear)
+        .modifier(
+            ChatProjectReorder(
+                order: order, sort: $sort, gateway: gatewayID, id: key(group),
+                title: group.title, visible: visible, trailingActions: 64,
+                toggle: toggle)
+        )
         .task(id: isCollapsed ? nil : group.projectID) {
             if !isCollapsed, let projectID = group.projectID { loadSessions(projectID) }
         }
@@ -356,37 +333,40 @@ struct SessionNavProjectList: View {
         }
         if !isCollapsed {
             if group.sessions.isEmpty {
-                projectStatusRow(projectSessionStatus(group, sessionCount: sessionCount), leading: 0)
-                    .dockPadding(.leading, 12)
+                projectStatusRow(
+                    projectSessionStatus(group, sessionCount: sessionCount), leading: 0,
+                    loading: sessionCount > 0 && !failedProjectSessionIDs.contains(group.projectID ?? "")
+                )
+                .dockPadding(.leading, 12)
             } else {
+                let sessions = disclosureState.visibleSortedSessions(
+                    group.sessions, projectID: group.id, limit: sessionLimit)
                 ForEach(sessions, id: \.[sidebarSection: group.id]) { session in
-                    sessionRow(session).dockPadding(.leading, DockSpacing.tight)
+                    sessionRow(session, group: group).dockPadding(.leading, DockSpacing.tight)
                 }
                 if group.sessions.count > sessionLimit {
+                    let more = SidebarPage.additional(visible: sessions.count, total: group.sessions.count)
                     Button {
                         withAnimation(reduceMotion ? nil : .dockEase(duration: 0.18)) {
-                            disclosureState.toggleAllSessions(projectID: group.id)
+                            disclosureState.advance(
+                                projectID: group.id, visible: sessions.count, total: group.sessions.count)
                         }
                     } label: {
                         HStack(spacing: 5) {
                             Text(
-                                disclosureState.showsAllSessions(projectID: group.id)
+                                more == 0
                                     ? "Show recent"
-                                    : "Show \(group.sessions.count - sessionLimit) more")
-                            DockIcon(
-                                disclosureState.showsAllSessions(projectID: group.id) ? .caretUp : .caretDown, size: 10,
-                                color: style.metadataText)
+                                    : "Show \(more) more")
+                            DockIcon(more == 0 ? .caretUp : .caretDown, size: 10)
                         }
-                        .dockFont(.control)
-                        .foregroundStyle(style.secondaryText)
                         .frame(minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.dockLink)
+                    .buttonStyle(.dockPaginationLink)
                     .accessibilityLabel(
-                        disclosureState.showsAllSessions(projectID: group.id)
+                        more == 0
                             ? "Show recent sessions for \(group.title)"
-                            : "Show \(group.sessions.count - sessionLimit) more sessions for \(group.title)"
+                            : "Show \(more) more sessions for \(group.title)"
                     )
                     .dockPadding(.leading, 12)
                 }
@@ -399,21 +379,21 @@ struct SessionNavProjectList: View {
         return sessionCount == 0 ? "No conversations yet" : "Loading linked sessions…"
     }
 
-    private func projectStatusRow(_ text: String, leading: CGFloat = 34) -> some View {
-        Text(text)
-            .dockFont(.body)
+    private func projectStatusRow(_ text: String, leading: CGFloat = 34, loading: Bool = false) -> some View {
+        ChatSidebarNotice(text: text, loading: loading)
             .foregroundStyle(style.metadataText)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .dockPadding(.leading, leading)
     }
 
-    private func sessionRow(_ session: HermesSession) -> some View {
-        SessionNavSidebarSessionRow(
+    private func sessionRow(_ session: HermesSession, group: SessionNavConversationGroup) -> some View {
+        let owner = sessionOwner(session)
+        return SessionNavSidebarSessionRow(
             session: session,
             selectedSessionID: selectedSessionID,
             sessionStatus: sessionStatuses[session.id] ?? .none,
             style: style,
-            repositoryName: nil,
+            repositoryName: group.title, repositoryPath: group.projectPath,
             isPinned: isPinned(session),
             isActive: session.id == activeSessionID,
             isDeleting: deletingSessionID == session.id,
@@ -429,6 +409,7 @@ struct SessionNavProjectList: View {
             isInProject: true,
             isMovingSession: isMovingSession,
             onAddToProject: onAddToProject,
+            ownerBot: owner, ownerAvatar: owner.flatMap(avatar),
             isShownInPane: shownSessionIDs.contains(session.id),
             gatewayName: gatewayName,
             isLocalGateway: isLocalGateway
@@ -506,9 +487,23 @@ struct SidebarProjectTarget: Identifiable, Equatable, Sendable {
     var id: String { path }
 }
 
+private struct SessionGatewayIcon: View {
+    let name: String
+    let isLocal: Bool
+
+    var body: some View {
+        DockIcon(isLocal ? .desktop : .globe, size: 11, color: .dockSecondaryText)
+            .dockIconBadge(size: 14)
+            .fixedSize()
+            .accessibilityLabel("Gateway: \(name)")
+            .help(name)
+    }
+}
+
 /// A conversation that belongs to a Bot: avatar on the left and a tinted card
 /// so it reads differently from the selected Bot's own conversations.
 struct SessionNavBotSessionRow: View, Equatable {
+    @Environment(\.sidebarPickerProfileID) private var pickerProfileID
     @FocusState private var rowFocused: Bool
     let session: HermesSession
     let bot: BotSummary
@@ -531,28 +526,20 @@ struct SessionNavBotSessionRow: View, Equatable {
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
-            ZStack(alignment: .trailing) {
-                Color.clear
-                if sessionStatus != .working {
-                    SidebarSessionStatusIndicator(session: session, status: sessionStatus)
-                }
+            if pickerProfileID != bot.id {
+                BotAvatarView(bot: bot, imageData: imageData, size: 30, mood: mood, orbits: session.isWorking)
             }
-            .frame(width: SessionFailureWarning.statusSlotWidth, height: 18)
-            BotAvatarView(bot: bot, imageData: imageData, size: 30, mood: mood, orbits: session.isWorking)
             VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
                 HStack(spacing: 6) {
                     Text(bot.name)
                         .underline(rowFocused)
-                        .dockFont(.navigation)
+                        .dockFont(.body)
                         .foregroundStyle(style.primaryText)
                         .lineLimit(1)
                     Text("BOT")
                         .dockPill(tint: style.accent, compact: true)
                         .fixedSize()
                     Spacer(minLength: 4)
-                    SessionActivityGlyph(
-                        isWorking: sessionStatus == .working,
-                        hasUnreadUpdate: false, session: session)
                     if let date = session.lastUpdatedAt {
                         Text(SidebarSessionTime.short(date))
                             .dockFont(.metadata).monospacedDigit()
@@ -561,14 +548,14 @@ struct SessionNavBotSessionRow: View, Equatable {
                     }
                 }
                 let preview = session.displayPreview
-                if gatewayName != nil || preview != nil {
-                    HStack(spacing: 6) {
-                        if let gatewayName { GatewaySessionPill(name: gatewayName, isLocal: isLocalGateway) }
-                        if let preview {
-                            Text(preview).dockFont(.body).foregroundStyle(style.metadataText).lineLimit(1)
-                        }
+                HStack(spacing: 6) {
+                    if let gatewayName { SessionGatewayIcon(name: gatewayName, isLocal: isLocalGateway) }
+                    if let preview {
+                        Text(preview).dockFont(.body).foregroundStyle(style.metadataText).lineLimit(1)
                     }
-                }
+                    Spacer(minLength: 0)
+                    SidebarSessionStatusIndicator(session: session, status: sessionStatus).fixedSize()
+                }.frame(minHeight: 18)
             }
         }
         .dockPadding(.horizontal, 6)
@@ -595,13 +582,14 @@ struct SessionNavBotSessionRow: View, Equatable {
         }
         .sessionPaneDraggable(SessionPaneDrag(session: session))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(gatewayName.map { "\(bot.name) bot chat, Gateway: \($0)" } ?? "\(bot.name) bot chat")
+        .accessibilityLabel(gatewayName.map { "\(bot.name) agent chat, Gateway: \($0)" } ?? "\(bot.name) agent chat")
         .dockTapAction(perform: onOpen)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
 struct SessionNavSidebarSessionRow: View, Equatable {
+    @Environment(\.sidebarPickerProfileID) private var pickerProfileID
     let session: HermesSession
     let selectedSessionID: String?
     let sessionStatus: SidebarSessionStatus
@@ -624,7 +612,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     var isInProject = false
     var isMovingSession = false
     var onAddToProject: (HermesSession, SidebarProjectTarget) -> Void = { _, _ in }
-    /// The owning bot, shown beside the title only while the rail lists every profile.
+    /// The owning agent, when available in the gateway roster.
     var ownerBot: BotSummary? = nil
     var ownerAvatar: Data? = nil
     /// Shown in a split pane. Passed in rather than observed per row: one
@@ -708,50 +696,40 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     }
     @ViewBuilder private var visibleSessionRow: some View {
         let _ = HermPerformanceRecorder.countBody("SessionNavSidebarSessionRow")
-        let repository = self.repository
-        let preview = isEditingTitle ? nil : self.preview
         let source = session.sourceBadgeTitle
         let time = session.lastUpdatedAt.map { SidebarSessionTime.short($0) }
-        HStack(alignment: .firstTextBaseline, spacing: 2) {
-            statusIndicator
-            VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
-                titleLine(time: time)
-                if !isEditingTitle,
-                    gatewayName != nil || ownerBot != nil || source != nil || repository != nil
-                        || preview != nil
-                {
-                    HStack(spacing: 6) {
-                        if let gatewayName { GatewaySessionPill(name: gatewayName, isLocal: isLocalGateway) }
-                        if let ownerBot {
-                            SessionProfilePill(bot: ownerBot, imageData: ownerAvatar)
-                        }
-                        if let source {
-                            SessionSourcePill(title: source)
-                        }
-                        if let repository { repositoryPill(repository) }
-                        if let preview {
-                            Text(preview)
-                                .dockFont(.body)
-                                .foregroundStyle(style.metadataText)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
+        VStack(alignment: .leading, spacing: DockSidebarListMetrics.titleToPreview) {
+            titleLine(time: time)
+            HStack(spacing: 5) {
+                if !isEditingTitle {
+                    if let ownerBot, ownerBot.id != pickerProfileID {
+                        BotAvatarView(bot: ownerBot, imageData: ownerAvatar, size: 14, animated: false, orbits: false)
+                            .dockIconBadge(size: 14)
+                            .accessibilityLabel("Agent: \(ownerBot.name)")
+                            .help(ownerBot.name)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if let gatewayName {
+                        SessionGatewayIcon(name: gatewayName, isLocal: isLocalGateway)
+                    }
+                    if let repository { repositoryLabel(repository) }
+                    if let source { SessionSourcePill(title: source) }
                 }
+                Spacer(minLength: 0)
+                SidebarSessionStatusIndicator(
+                    session: session,
+                    status: marker?.unread == true && sessionStatus == .none ? .unreadComplete : sessionStatus
+                )
+                .fixedSize()
             }
+            .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
         }
-        .dockPadding(.leading, DockSidebarListMetrics.rowLeading)
-        .dockPadding(.trailing, DockSidebarListMetrics.rowTrailing)
-        .dockPadding(.vertical, DockSidebarListMetrics.rowVertical)
+        .dockPadding(.horizontal, DockSidebarListMetrics.sessionInset)
+        .dockPadding(.vertical, 4)
         .frame(minHeight: Self.rowHeight)
-        .dockSelectionBackground(
-            DockThemeShape(theme: style.theme), active: isSelected, fill: style.selectedFill,
-            allowsInvert: false, theme: style.theme
-        )
         .background {
-            if isHovered && !isSelected {
-                DockThemeShape(theme: style.theme).fill(style.selectedFill.opacity(0.4))
+            if isSelected || isHovered {
+                DockThemeShape(cornerRadius: DockControlMetrics.cornerRadius)
+                    .fill(style.selectedFill.opacity(isSelected ? 1 : 0.4))
             }
         }
         .contentShape(Rectangle())
@@ -808,7 +786,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             if isEditingTitle {
                 DockTextField("Session title", text: $titleDraft)
                     .textFieldStyle(.plain)
-                    .dockFont(.navigation, weight: .medium)
+                    .dockFont(.body)
                     .foregroundStyle(style.primaryText)
                     .focused($titleFieldFocused)
                     .onSubmit { submitRename() }
@@ -820,7 +798,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
                 }
             } else {
                 Text(session.displayTitle)
-                    .dockFont(.navigation, weight: .medium)
+                    .dockFont(.body)
                     .foregroundStyle(style.primaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -841,37 +819,21 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         .frame(minHeight: DockButtonSize.inline.height)
     }
 
-    private var repository: String? { Self.nonEmpty(repositoryName) }
-    /// The title is usually derived from the first message, so a preview that repeats it adds no information.
-    private var preview: String? {
-        guard let text = Self.nonEmpty(session.displayPreview) else { return nil }
-        let title = session.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(
-            of: "…", with: "")
-        if text.range(of: title, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-            || title.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-        {
+    private var repository: String? {
+        guard let name = repositoryName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
             return nil
         }
-        return text
+        return name
     }
 
-    private static func nonEmpty(_ text: String?) -> String? {
-        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-        return text
-    }
-
-    /// Wired repo shown as a pill ahead of the last-message preview.
-    private func repositoryPill(_ name: String) -> some View {
+    private func repositoryLabel(_ name: String) -> some View {
         let tint = DockAccentColor.identity(for: name).color
         return HStack(spacing: 4) {
             DockIcon(.folder, size: 11)
-            Text(name)
-                .dockFont(.metadata, weight: .medium)
-                .lineLimit(1)
+            Text(name).lineLimit(1)
         }
         .foregroundStyle(tint)
-        .dockPill(tint: tint)
-        .fixedSize()
+        .dockPill(tint: tint, compact: true)
         .accessibilityLabel("Project: \(name)")
         .help(repositoryPath ?? name)
     }
@@ -899,26 +861,12 @@ struct SessionNavSidebarSessionRow: View, Equatable {
     private func accessibilityLabel(source: String?, time: String?) -> String {
         var parts = [session.displayTitle]
         if let gatewayName { parts.append("Gateway: \(gatewayName)") }
-        if let ownerBot { parts.append("Bot: \(ownerBot.name)") }
+        if let ownerBot { parts.append("Agent: \(ownerBot.name)") }
         if let source { parts.append("Source: \(source)") }
         if sessionStatus != .none { parts.append(sessionStatus.label) }
         if let repositoryName, !repositoryName.isEmpty { parts.append(repositoryName) }
         if let time { parts.append(time) }
         return parts.joined(separator: ", ")
-    }
-
-    /// Leading status slot. Fixed width keeps titles aligned whether or not a
-    /// row has status. Only working rows spin, so scrolling stays cheap.
-    private var statusIndicator: some View {
-        ZStack {
-            Color.clear
-            SidebarSessionStatusIndicator(
-                session: session,
-                status: marker?.unread == true && sessionStatus == .none ? .unreadComplete : sessionStatus)
-        }
-        .frame(width: SessionFailureWarning.statusSlotWidth, height: 18, alignment: .trailing)
-        // Shapes and spinners have no text baseline; center on the title's x-height so every state lines up.
-        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.5 }
     }
 
     private var actionSurface: some View {
@@ -1049,5 +997,21 @@ struct SessionNavSidebarSessionRow: View, Equatable {
         isEditingTitle = false
         renameError = nil
         titleDraft = session.displayTitle
+    }
+}
+
+/// Keep progress and the settled message in the same compact sidebar slot.
+struct ChatSidebarNotice: View {
+    let text: String
+    let loading: Bool
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if loading {
+                DockLoadingIndicator(size: 12).accessibilityHidden(true)
+            }
+            Text(text).dockFont(.body).lineLimit(2)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

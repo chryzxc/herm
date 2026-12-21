@@ -1245,6 +1245,13 @@ final class DockModel: ObservableObject {
     /// not create a second backend or bypass the normal approval/event stream.
     var controlRPCClient: HermesRPCClientProtocol { sessionRPCClient }
 
+    /// A normal connect can join a stalled dial or reuse a socket before its first pong.
+    /// Only an explicit retry of a disconnected remote should discard that transport.
+    func prepareForManualReconnect() {
+        guard !hasShutDown, !isHermesConnected, !sharesMacWorkspace else { return }
+        controlRPCClient.close()
+    }
+
     /// Keyed Hermes notifications replace their earlier card in place.
     var systemEventMessageIDs: [String: UUID] = [:]
 

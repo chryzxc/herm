@@ -14,7 +14,8 @@ struct SessionDashboard<Conversation: View>: View {
     @State private var isNewConversation = false
     @State private var activityHostID = UUID()
     @Environment(\.dockHostVisible) private var hostVisible
-    let onNewConversation: () -> Void
+    let destinations: SessionNewChatDestinations
+    let onNewConversation: (String) -> Bool
     let onOpenWorkspace: () -> Void
     let onShowList: () -> Void
     let onSelectSession: (HermesSession) -> Void
@@ -23,7 +24,8 @@ struct SessionDashboard<Conversation: View>: View {
     init(
         model: DockModel, bots: BotModeModel, control: ControlCenterModel, store: WorkspaceStore,
         picker: GatewayPagePicker? = nil, attentionVisit: UUID? = nil,
-        onNewConversation: @escaping () -> Void, onOpenWorkspace: @escaping () -> Void,
+        destinations: SessionNewChatDestinations, onNewConversation: @escaping (String) -> Bool,
+        onOpenWorkspace: @escaping () -> Void,
         onShowList: @escaping () -> Void, onSelectSession: @escaping (HermesSession) -> Void,
         @ViewBuilder conversation: @escaping () -> Conversation
     ) {
@@ -32,6 +34,7 @@ struct SessionDashboard<Conversation: View>: View {
         self.bots = bots
         self.control = control
         self.attentionVisit = attentionVisit
+        self.destinations = destinations
         self.onNewConversation = onNewConversation
         self.onOpenWorkspace = onOpenWorkspace
         self.onShowList = onShowList
@@ -59,9 +62,9 @@ struct SessionDashboard<Conversation: View>: View {
         guard model.isHermesConnected else { return "Disconnected · activity is not current" }
         switch snapshot.inputs.sessionProjectionState {
         case .loading: return "Loading sessions…"
-        case .stale where model.isLoadingSessions: return "All bots and projects · updates every 10 seconds"
+        case .stale where model.isLoadingSessions: return "All agents and projects · updates every 10 seconds"
         case .stale, .unavailable, .failed: return "Activity is not current · refresh to retry"
-        case .ready, .empty: return "All bots and projects · updates every 10 seconds"
+        case .ready, .empty: return "All agents and projects · updates every 10 seconds"
         }
     }
 
@@ -69,12 +72,13 @@ struct SessionDashboard<Conversation: View>: View {
         let _ = modelRevision
         DockExpandedPage(
             title: "Chats", subtitle: subtitle,
-            onShowList: onShowList, titleAccessory: picker.map { AnyView($0) },
+            onShowList: onShowList,
             showsClose: false, close: {}
         ) {
             SessionDashboardToolbar(
-                isLoading: selection.isLoading, isRefreshing: model.isLoadingSessions,
-                onRefresh: refresh, onNewConversation: newConversation)
+                picker: picker, isLoading: selection.isLoading, isRefreshing: model.isLoadingSessions,
+                onRefresh: refresh
+            ) { destinations.menu(onPrimary: newConversation) }
         } content: {
             sessionList
         }
@@ -169,10 +173,10 @@ struct SessionDashboard<Conversation: View>: View {
             .dockPadding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 
-    private func newConversation() {
+    private func newConversation(_ profileID: String) {
+        guard onNewConversation(profileID) else { return }
         selection = SessionDashboardSelection()
         isNewConversation = true
-        onNewConversation()
         showsConversation = true
     }
 

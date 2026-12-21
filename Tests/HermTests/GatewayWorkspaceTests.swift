@@ -189,6 +189,68 @@ struct GatewayWorkspaceTests {
         #expect(gateway.matchingSessions("Kite").isEmpty)
     }
 
+    @Test func sshShortPreviewDoesNotTruncateHistoryOrSkipCappedPages() async throws {
+        let client = GatewayWorkspaceClient(label: "Remote")
+        client.previewLimit = 2
+        client.historyLimit = 12
+        client.savedHistory = (0..<27).map {
+            ["id": "row-\($0)", "profile": "default", "title": "Chat", "last_active": 500 - $0]
+        }
+        let gateway = SecondaryGatewayWorkspace(settings: sshSettings(), client: client)
+        defer { gateway.stop() }
+        gateway.model.isHermesConnected = true
+        gateway.start()
+        try await waitUntil { gateway.canStartChat && !gateway.isRefreshing }
+        #expect(gateway.sidebarSessions.count == 2)
+        await gateway.prepareSidebarHistory(profileID: nil, type: .conversations)
+        await gateway.prepareSidebarHistory(profileID: nil, type: .conversations)
+        #expect(client.historyOffsets == [0])
+        #expect(gateway.sidebarSessions.count == 12)
+        await gateway.loadOlderSidebarSessions(profileID: nil)
+        await gateway.loadOlderSidebarSessions(profileID: nil)
+        #expect(client.historyOffsets == [0, 12, 24])
+        #expect(gateway.sidebarSessions.map(\.id) == (0..<27).map { "row-\($0)" })
+        #expect(!gateway.hasOlderSidebarSessions(profileID: nil))
+    }
+
+    @Test func sshSelectedAgentCanLoadHistoryAbsentFromSharedPreview() async throws {
+        let client = GatewayWorkspaceClient(label: "Remote")
+        client.savedHistory = (0..<115).map {
+            ["id": "row-\($0)", "profile": $0 < 100 ? "default" : "second", "title": "Chat", "last_active": 500 - $0]
+        }
+        let gateway = SecondaryGatewayWorkspace(settings: sshSettings(), client: client)
+        defer { gateway.stop() }
+        gateway.model.isHermesConnected = true
+        gateway.start()
+        try await waitUntil { gateway.canStartChat && !gateway.isRefreshing }
+        await gateway.prepareSidebarHistory(profileID: nil, type: .conversations)
+        #expect(client.historyOffsets.isEmpty)
+        #expect(gateway.sidebarRecents(.conversations, profileID: "second").isEmpty)
+        await gateway.prepareSidebarHistory(profileID: "second", type: .conversations)
+        #expect(client.historyOffsets == [0])
+        #expect(gateway.sidebarRecents(.conversations, profileID: "second").count == 15)
+        #expect(!gateway.hasOlderSidebarSessions(profileID: "second"))
+        #expect(gateway.hasOlderSidebarSessions(profileID: nil))
+    }
+
+    @Test func nativeHistoryAdvancesByTheReturnedWindow() async throws {
+        let history = try HermesNativeSessionHistory("/api/profiles/sessions?profile=all&limit=5")
+        let request = try #require(history)
+        var offsets: [Int] = []
+        let page = try await request.read { path in
+            if path == "/api/profiles" { return ["profiles": [["name": "default"]]] }
+            let query = URLComponents(string: path)?.queryItems
+            let offset = Int(query?.first { $0.name == "offset" }?.value ?? "") ?? 0
+            offsets.append(offset)
+            let rows: [[String: Any]] = (offset..<min(5, offset + 2)).map {
+                ["id": "row-\($0)", "profile": "default", "started_at": 50 - $0]
+            }
+            return ["total": 5, "sessions": rows]
+        }
+        #expect(offsets == [0, 2, 4])
+        #expect((page["sessions"] as? [[String: Any]])?.count == 5)
+    }
+
     @Test func sshRecentsOnlyReadTheNextPageOnRequest() async throws {
         let client = GatewayWorkspaceClient(label: "Remote")
         client.savedHistory = (0..<245).map {
@@ -859,6 +921,34 @@ struct GatewayWorkspaceTests {
         #expect(try store.setEnabled(saved, enabled: true).connectsAlongside == true)
     }
 
+    @Test func manualReconnectReplacesStalledRemoteTransportOnceAndPreservesLiveChats() async throws {
+        let client = GatewayWorkspaceClient(label: "Remote")
+        let workspace = SecondaryGatewayWorkspace(settings: sshSettings(), client: client)
+        defer { workspace.stop() }
+        workspace.model.isHermesConnected = true
+        workspace.start()
+        try await waitUntil { workspace.reachability == .connected && !workspace.isRefreshing }
+        workspace.model.draft = "Keep this draft"
+
+        // A failed inventory read alone must not interrupt a live chat.
+        client.sessionReadsFail = true
+        workspace.refresh()
+        try await waitUntil { workspace.issue != nil && !workspace.isRefreshing }
+        client.sessionReadsFail = false
+        workspace.reconnect()
+        try await waitUntil { workspace.reachability == .connected && !workspace.isRefreshing }
+        #expect(client.closeCount == 0)
+
+        workspace.model.isHermesConnected = false
+        client.stalledTransport = true
+        workspace.reconnect()
+        workspace.reconnect()
+        try await waitUntil { !workspace.isRefreshing }
+        #expect(client.closeCount == 1)
+        #expect(workspace.reachability == .connected)
+        #expect(workspace.model.draft == "Keep this draft")
+    }
+
     @Test func manualGatewayReconnectChecksTheAffectedGatewayAndKeepsStaleChats() async throws {
         let offlineClient = GatewayWorkspaceClient(label: "Linux")
         let otherClient = GatewayWorkspaceClient(label: "Other")
@@ -892,6 +982,7 @@ struct GatewayWorkspaceTests {
         linux.reconnect()
         try await waitUntil { linux.reachability == .connected }
         #expect(linux.sessions == saved)
+        #expect(otherClient.closeCount == 0)
         #expect(otherClient.requests.filter { $0.method == "session.list" }.count == otherReads)
         #expect(other.reachability == .connected)
     }
@@ -1305,6 +1396,8 @@ private struct PeerBotFixture {
 private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
     var savedHistory: [[String: Any]] = []
     var historyOffsets: [Int] = []
+    var previewLimit = 100
+    var historyLimit = 100
     var onEvent: ((String, [String: Any]) -> Void)?
     var label: String
     var projects: [[String: Any]] = []
@@ -1332,13 +1425,18 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
         self.usage = usage
     }
     func connect() async throws {}
-    func close() {}
+    var stalledTransport = false
+    private(set) var closeCount = 0
+    func close() {
+        closeCount += 1
+        stalledTransport = false
+    }
 
     func request(_ method: String, params: [String: Any]) async throws -> [String: Any] {
         requests.append((method, params))
         switch method {
         case "session.list":
-            if sessionReadsFail { throw HermesGateway.GatewayError.disconnected }
+            if stalledTransport || sessionReadsFail { throw HermesGateway.GatewayError.disconnected }
             return ["sessions": [[String: Any]]()]
         case "projects.tree":
             return ["projects": projects]
@@ -1417,7 +1515,7 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
             return ["session_id": "identical", "exists": true, "runtime_revision": 1, "runtime_generation": 1]
         }
         if path.hasPrefix("/api/profiles/sessions/sidebar?") {
-            if !savedHistory.isEmpty { return ["recents": ["sessions": Array(savedHistory.prefix(100))]] }
+            if !savedHistory.isEmpty { return ["recents": ["sessions": Array(savedHistory.prefix(previewLimit))]] }
             return [
                 "recents": [
                     "sessions": [
@@ -1433,7 +1531,9 @@ private final class GatewayWorkspaceClient: HermesRPCClientProtocol {
             let items = URLComponents(string: path)?.queryItems
             let offset = Int(items?.first { $0.name == "offset" }?.value ?? "") ?? 0
             historyOffsets.append(offset)
-            return ["sessions": Array(savedHistory.dropFirst(offset).prefix(100)), "total": savedHistory.count]
+            let profile = items?.first { $0.name == "profile" }?.value
+            let rows = savedHistory.filter { profile == "all" || $0["profile"] as? String == profile }
+            return ["sessions": Array(rows.dropFirst(offset).prefix(historyLimit)), "total": rows.count]
         }
         return ["messages": [[String: Any]](), "total": 0]
     }

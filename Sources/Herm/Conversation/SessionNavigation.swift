@@ -138,12 +138,27 @@ final class SessionSidebarDisclosureState: ObservableObject {
     }
 }
 
+/// Profile names are only unique within their owning gateway.
+struct SidebarPickerAgent: Equatable {
+    let gatewayID: String
+    let profileID: String
+
+    func profile(on gateway: String, sidebarVisible: Bool) -> String? {
+        sidebarVisible && gatewayID == gateway ? profileID : nil
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var sidebarPickerProfileID: String? = nil
+}
+
 /// Presentation state owned by the left navigation rail, rather than a
 /// particular split-view host. Global destinations replace their trailing
 /// content host, so keeping this state here lets the rail retain its expanded
 /// sections and local selection while the user moves between pages.
 @MainActor
 final class SessionNavigationState: ObservableObject {
+    @Published var pickerAgent: SidebarPickerAgent?
     @Published var integrationGatewayID: String?
     private(set) var integrationsWorkspace: IntegrationsWorkspaceState?
     /// A browsing preference only. Selecting a gateway here never selects a conversation.
@@ -213,11 +228,9 @@ final class SessionNavigationState: ObservableObject {
         return selectedSessionID
     }
 
-    func moveSection(_ section: SessionRailSection, before target: SessionRailSection?) {
-        guard section != target, let from = sectionOrder.firstIndex(of: section) else { return }
-        var order = sectionOrder
-        order.remove(at: from)
-        order.insert(section, at: target.flatMap { order.firstIndex(of: $0) } ?? order.endIndex)
+    func moveSection(_ section: SessionRailSection, relativeTo target: SessionRailSection, after: Bool) {
+        let order = section.moved(in: sectionOrder, relativeTo: target, after: after)
+        guard order != sectionOrder else { return }
         sectionOrder = order
         UserDefaults.standard.set(order.map(\.rawValue), forKey: SessionRailSection.storageKey)
     }
@@ -332,7 +345,25 @@ final class SessionNavigationState: ObservableObject {
 
 /// A rail section whose header can be dragged to swap places with another.
 enum SessionRailSection: String, CaseIterable, Codable, Transferable {
-    case pinned, recents, projects, automations, unread, needsYou, running, archived
+    case pinned, recents, agents, projects, automations, unread, needsYou, running, archived
+
+    var isOverviewSection: Bool {
+        switch self {
+        case .pinned, .recents, .agents, .projects, .automations: true
+        case .unread, .needsYou, .running, .archived: false
+        }
+    }
+
+    func moved(in order: [Self], relativeTo target: Self, after: Bool) -> [Self] {
+        guard self != target, isOverviewSection == target.isOverviewSection,
+            let source = order.firstIndex(of: self)
+        else { return order }
+        var result = order
+        result.remove(at: source)
+        guard let index = result.firstIndex(of: target) else { return order }
+        result.insert(self, at: index + (after ? 1 : 0))
+        return result
+    }
 
     static let storageKey = "herm.sessions.sectionOrder"
     static let pasteboardType = NSPasteboard.PasteboardType("io.github.chryzxc.Herm.session-rail-section")
@@ -352,27 +383,34 @@ struct SessionRailSectionReorder: ViewModifier {
     let section: SessionRailSection
     @ObservedObject var state: SessionNavigationState
     @State private var isTargeted = false
+    @State private var after = false
+    @State private var height: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
+        let type = SessionRailSection.pasteboardType.rawValue
         content
-            .draggable(section) { Text(section.rawValue.capitalized).dockPill().dockPadding(6) }
-            // The hovered section slides down and leaves a slot for the dragged one.
-            .dockPadding(.top, isTargeted ? 30 : 0)
-            .overlay(alignment: .top) {
-                if isTargeted {
-                    RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
-                        .fill(Color.dockAccent.opacity(0.18))
-                        .frame(height: 26)
-                        .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottom)))
-                }
+            .contentShape(Rectangle())
+            .draggable(section) { Text(section.title).dockPill().dockPadding(6) }
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                height = $0
             }
-            // Last, so the drop area grows with the gap; inside it the header would slide out from under the cursor and flicker.
+            .sidebarInsertionMarker(active: isTargeted, after: after)
             .onDrop(
-                of: [SessionRailSection.pasteboardType.rawValue],
-                delegate: SessionRailSectionDropDelegate(section: section, state: state, isTargeted: $isTargeted)
-            )
-            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.85), value: isTargeted)
+                of: [type],
+                delegate: SidebarListDropDelegate<SessionRailSection>(
+                    isTargeted: $isTargeted,
+                    onItem: { dragged, point in
+                        state.moveSection(dragged, relativeTo: section, after: point.y >= height / 2)
+                    },
+                    itemType: type,
+                    onItemHover: { point in
+                        let below = point.y >= height / 2
+                        if below != after { after = below }
+                    },
+                    animation: DockMotion.isEnabled(reduceMotion: reduceMotion) ? BotFolderMotion.spring : nil))
     }
 }
 
@@ -380,56 +418,27 @@ extension View {
     func sessionRailReorder(_ section: SessionRailSection, state: SessionNavigationState) -> some View {
         modifier(SessionRailSectionReorder(section: section, state: state))
     }
-}
 
-struct SessionRailSectionDropDelegate: DropDelegate {
-    let section: SessionRailSection?
-    let state: SessionNavigationState
-    @Binding var isTargeted: Bool
-
-    func validateDrop(info: DropInfo) -> Bool {
-        info.hasItemsConforming(to: [SessionRailSection.pasteboardType.rawValue])
-    }
-    func dropEntered(info: DropInfo) { isTargeted = true }
-    func dropExited(info: DropInfo) { isTargeted = false }
-    /// `.copy`: a SwiftUI `.draggable` source offers only copy, so a move proposal is refused.
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .copy) }
-
-    func performDrop(info: DropInfo) -> Bool {
-        isTargeted = false
-        guard let provider = info.itemProviders(for: [SessionRailSection.pasteboardType.rawValue]).first else {
-            return false
+    /// Keep the measured drop region fixed, even when several sections share the viewport.
+    func sidebarInsertionMarker(active: Bool, after: Bool = false) -> some View {
+        overlay(alignment: after ? .bottom : .top) {
+            SidebarInsertionMarker(active: active)
         }
-        let target = section
-        let state = state
-        _ = provider.loadTransferable(type: SessionRailSection.self) { result in
-            guard case .success(let dragged) = result else { return }
-            Task { @MainActor in
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
-                    state.moveSection(dragged, before: target)
-                }
-            }
-        }
-        return true
     }
 }
 
-/// A zone after the last section: dropping a header here moves it to the end.
-struct SessionRailEndDropZone: View {
-    let state: SessionNavigationState
-    @State private var isTargeted = false
+private struct SidebarInsertionMarker: View {
+    let active: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        RoundedRectangle(cornerRadius: DockControlMetrics.cornerRadius, style: .continuous)
-            .fill(isTargeted ? Color.dockAccent.opacity(0.18) : .clear)
-            // A thin idle strip so scrolling sections keep the sidebar's height; it opens while a header hovers it.
-            .frame(height: isTargeted ? 30 : 16)
-            .contentShape(Rectangle())
-            .onDrop(
-                of: [SessionRailSection.pasteboardType.rawValue],
-                delegate: SessionRailSectionDropDelegate(section: nil, state: state, isTargeted: $isTargeted)
-            )
-            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.85), value: isTargeted)
+        Rectangle()
+            .fill(Color.dockAccent)
+            .frame(height: 2)
+            .scaleEffect(x: active ? 1 : 0.6, anchor: .leading)
+            .opacity(active ? 1 : 0)
+            .animation(DockMotion.animation(reduceMotion: reduceMotion, duration: 0.16), value: active)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

@@ -42,6 +42,7 @@ enum ConversationMessageActionKind: String, CaseIterable, Identifiable {
 /// when nothing about the message or its bot attribution changed, SwiftUI
 /// skips this body entirely and never touches the Markdown render cache.
 struct ConversationMessageRow: View, Equatable {
+    @Environment(\.sidebarPickerProfileID) private var pickerProfileID
     @Environment(\.chatSharesMacFiles) private var sharesMacFiles
     let message: ChatMessage
     let changes: [ConversationChangeSummary.File]
@@ -348,16 +349,18 @@ struct ConversationMessageRow: View, Equatable {
                     if let botProfileID = attributedBotID, !isStreamingMessage {
                         let bot = botsByID[botProfileID]
                         HStack(spacing: 9) {
-                            if let bot {
-                                BotAvatarView(
-                                    bot: bot,
-                                    imageData: avatarImages[bot.id],
-                                    size: 32,
-                                    mood: isStreamingMessage ? streamingMood : nil,
-                                    orbits: isStreamingMessage
-                                )
-                            } else {
-                                BotFaceMark(id: botProfileID, size: 32, animated: true)
+                            if pickerProfileID != botProfileID {
+                                if let bot {
+                                    BotAvatarView(
+                                        bot: bot,
+                                        imageData: avatarImages[bot.id],
+                                        size: 32,
+                                        mood: isStreamingMessage ? streamingMood : nil,
+                                        orbits: isStreamingMessage
+                                    )
+                                } else {
+                                    BotFaceMark(id: botProfileID, size: 32, animated: true)
+                                }
                             }
                             let requester =
                                 message.isBotHandoffReply

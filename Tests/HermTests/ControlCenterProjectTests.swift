@@ -413,7 +413,7 @@ struct ControlCenterProjectTests {
     }
 
     @Test func projectSessionOverflowIsLimitedSortedAndIndependentPerProject() {
-        let sessions = (0..<12).map { index in
+        let sessions = (0..<32).map { index in
             HermesSession(
                 id: "session-\(index)",
                 title: "Session \(index)",
@@ -428,17 +428,21 @@ struct ControlCenterProjectTests {
 
         let recent = state.visibleSessions(sessions, projectID: "project-a")
         #expect(recent.count == 10)
-        #expect(recent.first?.id == "session-11")
-        #expect(recent.last?.id == "session-2")
-        #expect(!state.showsAllSessions(projectID: "project-b"))
+        #expect(recent.first?.id == "session-31")
+        #expect(recent.last?.id == "session-22")
+        #expect(SidebarPage.next(visible: 2, total: 75) == 12)
 
-        state.toggleAllSessions(projectID: "project-a")
+        state.advance(projectID: "project-a", visible: 10, total: sessions.count)
         state.toggle(projectID: "project-a")
-        #expect(state.visibleSessions(sessions, projectID: "project-a").count == 12)
+        #expect(state.visibleSessions(sessions, projectID: "project-a").count == 20)
         #expect(state.visibleSessions(sessions, projectID: "project-b").count == 10)
         #expect(state.isCollapsed(projectID: "project-a"))
 
-        state.toggleAllSessions(projectID: "project-a")
+        state.advance(projectID: "project-a", visible: 20, total: sessions.count)
+        #expect(state.visibleSessions(sessions, projectID: "project-a").count == 30)
+        state.advance(projectID: "project-a", visible: 30, total: sessions.count)
+        #expect(state.visibleSessions(sessions, projectID: "project-a").count == 32)
+        state.advance(projectID: "project-a", visible: 32, total: sessions.count)
         #expect(state.visibleSessions(sessions, projectID: "project-a").count == 10)
     }
 

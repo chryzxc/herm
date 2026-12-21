@@ -92,17 +92,17 @@ enum DockSidebarListMetrics {
     static let rowVertical: CGFloat = 5
     /// Gap between a row's title line and its last-message preview.
     static let titleToPreview: CGFloat = 2
-    /// Inside the highlight before a row's leading mark. A session's status indicator
-    /// brings its own space, so it starts closer to the edge than an avatar does.
+    /// Inset for rows with a leading bookmark or drop marker.
     static let rowLeading: CGFloat = 2
     static let rowLeadingWithAvatar: CGFloat = 6
     static let rowTrailing: CGFloat = 4
-    /// A session row's least height.
-    static let sessionRowHeight: CGFloat = 30
-    /// One footprint for every leading status mark (spinner, approval, question, failure, done,
+    /// Align session titles with the section heading and reserve two lines.
+    static let sessionInset: CGFloat = 8
+    static let sessionRowHeight: CGFloat = 52
+    /// One footprint for every status mark (spinner, approval, question, failure, done,
     /// unread count), so states swap in place without one reading smaller than another.
     static let statusMark: CGFloat = 14
-    /// Reserve one column in every row. A wide "99+" pill can use the leading inset.
+    /// Leading bookmark column in pinned messages.
     static let statusSlotWidth: CGFloat = 24
 }
 
@@ -453,6 +453,7 @@ struct DockIconButtonLabel: View {
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.isEnabled) private var enabled
     let icon: Ph
+    var weight: DockIcon.Weight = .regular
     var isProminent = false
     var isBusy = false
     var hasBackground = true
@@ -474,7 +475,7 @@ struct DockIconButtonLabel: View {
             if isBusy {
                 DockLoadingIndicator().controlSize(.mini)
             } else {
-                DockIcon(icon, size: size * 0.5, color: ink)
+                DockIcon(icon, size: size * 0.5, weight: weight, color: ink)
             }
         }
         .frame(

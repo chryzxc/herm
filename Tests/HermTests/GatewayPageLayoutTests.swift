@@ -469,7 +469,16 @@ struct GatewayPageLayoutTests {
         let store = WorkspaceStore(
             fileURL: root.appendingPathComponent("workspace.json"), profilePickerDefaults: defaults)
         let control = ControlCenterModel(presentationDefaults: defaults)
+        let sections = BotChatsPage(
+            bots: workspace.bots, groups: workspace.bots.groupChats, activeBotID: nil,
+            style: DockThemePalette(theme: .warmLight), usesWindowChrome: false, openRoomID: .constant(""),
+            isCreatingBot: .constant(false), isCollapsed: .constant(false), onOpen: { _ in },
+            sessionPanes: workspace.panes, folders: workspace.bots.folders,
+            activeGateway: GatewayBotListSource(
+                gatewayID: remote.id, name: remote.name, isLocal: false, bots: workspace.bots),
+            order: workspace.workspaceStore.profilePickerOrder)
         let sidebar = SessionNavQueue(
+            chatSections: sections,
             model: primary, botMode: primary.botMode, workspaceStore: store, controlCenter: control,
             agentUpdateService: HermesUpdateService.shared, navigationState: navigation, dockThemeStore: themes,
             sessionPendingDeletion: .constant(nil), activeSessionID: "fixture", activeGlobalTab: nil,
@@ -477,12 +486,45 @@ struct GatewayPageLayoutTests {
             onNewConversation: { _ in }, onSelectSession: { _ in }, gatewayWorkspaces: workspaces,
             onSelectTask: { _ in }, onOpenGlobal: { _ in }, onOpenArtifacts: {},
             onOpenBotChat: { _, _ in }, onOpenPullRequests: {}, onOpenIssues: {},
-            showsFullscreenToggle: false, isFullscreen: false,
+            onCreateBot: { _ in }, showsFullscreenToggle: false, isFullscreen: false,
             onFullscreenToggle: {}, onSelectProfile: { _ in }, isDockedWindow: true
         )
         .defaultAppStorage(defaults)
         .environment(\.dockHostVisible, false)
         try await Self.capture(sidebar, width: 360, file: "sessions-all-gateways", directory: directory, light: true)
+        themes.selectedThemeID = .slate
+        try await Self.capture(sidebar, width: 300, file: "sessions-horizontal", directory: directory)
+        navigation.selectSidebarBotGateway(remote.id)
+        navigation.sidebarGatewayProfiles[remote.id] = kite.id
+        try await Self.capture(sidebar, width: 300, file: "sessions-horizontal-selected", directory: directory)
+        #expect(navigation.sidebarGatewayID == nil)
+        #expect(navigation.sidebarProfile(on: remote.id) == kite.id)
+        defaults.set("picker", forKey: "herm.chats.inlineAgentLayout")
+        try await Self.capture(sidebar, width: 300, file: "sessions-picker-selected", directory: directory)
+        defaults.set("By project", forKey: "herm.chatLayout")
+        try await Self.capture(sidebar, width: 300, file: "projects-picker-selected", directory: directory)
+        #expect(navigation.sidebarProfile(on: remote.id) == kite.id)
+        defaults.removeObject(forKey: "herm.chatLayout")
+        defaults.set(true, forKey: "herm.chats.usesBotRail")
+        try await Self.capture(sidebar, width: 360, file: "sessions-rail-selected", directory: directory)
+        defaults.removeObject(forKey: "herm.chats.usesBotRail")
+        navigation.sidebarGatewayProfiles[remote.id] = nil
+        navigation.sidebarGatewayID = nil
+        defaults.set("picker", forKey: "herm.chats.inlineAgentLayout")
+        try await Self.capture(sidebar, width: 300, file: "sessions-picker", directory: directory)
+        defaults.set(true, forKey: "herm.chats.usesBotRail")
+        try await Self.capture(sidebar, width: 300, file: "sessions-rail", directory: directory)
+        defaults.removeObject(forKey: "herm.chats.usesBotRail")
+        defaults.removeObject(forKey: "herm.chats.inlineAgentLayout")
+        themes.selectedThemeID = .warmLight
+        for (layout, suffix) in [
+            ("Agents only", "agents"), ("Sessions only", "timeline"), ("By project", "projects"), ("Groups", "groups"),
+            ("Runs", "runs"), ("Overview", "all"),
+        ] {
+            defaults.set(layout, forKey: "herm.chatLayout")
+            try await Self.capture(sidebar, width: 360, file: "sessions-\(suffix)", directory: directory, light: true)
+        }
+        defaults.removeObject(forKey: "herm.chatLayout")
         navigation.sidebarGatewayID = remote.id
         #expect(navigation.selectedSessionID == "fixture")
         try await Self.capture(sidebar, width: 340, file: "sessions-home-linux", directory: directory, light: true)
@@ -689,7 +731,8 @@ private final class SettingsLayoutGatewayRPC: HermesRPCClientProtocol {
             return ["session_id": id, "session_key": id, "profile": "default", "messages": []]
         case "session.list": return ["sessions": [[String: Any]]()]
         case "projects.tree":
-            let projects = projectPath.map { [["id": "fixture-project", "name": $0, "profile": "default"]] } ?? []
+            let projects =
+                projectPath.map { [["id": "fixture-project", "name": $0, "profile": savedChatProfile]] } ?? []
             return ["projects": projects]
         case "profiles.list":
             return [

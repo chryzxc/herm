@@ -76,6 +76,28 @@ enum SidebarAgentGrouping {
     }
 }
 
+/// Room updates, drag feedback and live tool details do not change session ownership.
+@MainActor
+final class SidebarAgentSessions {
+    private var previous: [HermesSession]?
+    private var scope: String?
+    private var ids: Set<String> = []
+    private var defaultID: String?
+    private var result: [String: [HermesSession]] = [:]
+
+    func groups(_ sessions: [HermesSession], scopeProfileID: String?, bots: [BotSummary]) -> [String: [HermesSession]] {
+        let nextIDs = Set(bots.map(\.id))
+        let nextDefault = bots.first(where: \.isDefault)?.id
+        if scope == scopeProfileID, ids == nextIDs, defaultID == nextDefault, previous == sessions { return result }
+        scope = scopeProfileID
+        ids = nextIDs
+        defaultID = nextDefault
+        previous = sessions
+        result = SidebarAgentGrouping.sessionsByBot(sessions, scopeProfileID: scopeProfileID, bots: bots)
+        return result
+    }
+}
+
 /// Reuses the inspector's recent-session grouping across unrelated layout passes.
 @MainActor
 final class RecentSessionBotProjection {

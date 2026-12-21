@@ -27,6 +27,7 @@ extension DockPopover {
     /// through a conversation or task.
     var sessionNavQueue: SessionNavQueue {
         SessionNavQueue(
+            chatSections: botsListPanel,
             model: workspaceModel,
             botMode: botMode,
             workspaceStore: workspaceStore,
@@ -124,9 +125,16 @@ extension DockPopover {
                     fullscreenSurface = .chatGrid
                 }
             },
-            onCreateBot: {
+            onCreateBot: { gatewayID in
                 leaveIntegrations {
-                    gatewayPageSelection = nil
+                    if let gatewayID {
+                        guard let gateway = gatewayWorkspaces.workspace(gatewayID),
+                            gateway.reachability == .connected, gateway.bots.canCreateBots
+                        else { return }
+                    } else if !botMode.canCreateBots {
+                        return
+                    }
+                    gatewayPageSelection = gatewayID
                     openBotsPage()
                     openGroupRoomID = ""
                     isCreatingBot = true
@@ -853,6 +861,14 @@ extension DockPopover {
                 }))
     }
 
+    private var tilesChatDestinations: SessionNewChatDestinations {
+        SessionNewChatDestinations(
+            primary: workspaceModel, bots: botMode, store: workspaceStore, gateways: gatewayWorkspaces
+        ) {
+            openGatewayChat($0, profileID: $1)
+        }
+    }
+
     var fullscreenGlobalSurface: some View {
         Group {
             if fullscreenSurface == .chatGrid, let gateway = tilesGateway {
@@ -860,19 +876,27 @@ extension DockPopover {
                     gateway: gateway, bots: gateway.bots, picker: tilesPicker,
                     attentionVisit: panelPresentation.deepLinkAttentionVisit,
                     onShowList: { showGatewayChatSurface(gateway, conversation: gateway.activeConversation) },
-                    onNew: { openGatewayChat(gateway) },
+                    destinations: tilesChatDestinations, onNew: { startNewConversation(profileID: $0) },
                     onSelect: { openGatewayChat(gateway, session: $0) }
                 ).id(ObjectIdentifier(gateway))
             } else if fullscreenSurface == .chatGrid {
                 SessionDashboard(
                     model: workspaceModel, bots: botMode, control: controlCenter, store: workspaceStore,
                     picker: tilesPicker, attentionVisit: panelPresentation.deepLinkAttentionVisit,
-                    onNewConversation: {
+                    destinations: tilesChatDestinations,
+                    onNewConversation: { profile in
+                        botMode.selectProfile(profile)
+                        guard botMode.selectedProfileID == profile else { return false }
                         sessionNavNavigation.beginNewConversation()
                         inspectorScope = .session
                         sessionPanes.focusWorkspaceConversation()
-                        workspaceModel.newChat()
+                        if workspaceModel.profileScopeID != profile || workspaceModel.profileScopeUnavailable {
+                            changeProfileScope(profile, clearNavigation: false)
+                        } else {
+                            workspaceModel.newChat()
+                        }
                         workspaceModel.requestComposerFocus()
+                        return true
                     },
                     onOpenWorkspace: {
                         sessionNavNavigation.synchronizeActiveSession(model.navigationSessionID)
@@ -1046,7 +1070,7 @@ extension DockPopover {
     var botsListPanel: BotChatsPage {
         let local = workspaceModel.gatewaySettings
         let reports = gatewayReportSources
-        let selectedFilter = reports.first(where: { $0.id == sessionNavNavigation.sidebarGatewayID })?.id
+        let selectedFilter = reports.first(where: { $0.id == sessionNavNavigation.sidebarConversationGatewayID })?.id
         let listGateway =
             selectedFilter == nil ? selectedGatewayWorkspace : selectedFilter.flatMap(gatewayWorkspaces.workspace)
         let listGatewayID = listGateway?.id
@@ -1075,14 +1099,15 @@ extension DockPopover {
         return BotChatsPage(
             bots: bots,
             groups: bots.groupChats,
-            activeBotID: showsActiveGateway ? conversation.activeBotProfileID : nil,
+            activeBotID: fullscreenSurface == .bots && showsActiveGateway ? conversation.activeBotProfileID : nil,
             style: DockThemePalette(theme: dockThemeStore.selectedThemeID),
             usesWindowChrome: usesWindowChrome,
             openRoomID: Binding(
-                get: { gatewayPageSelection == listGatewayID ? openGroupRoomID : "" },
+                get: { fullscreenSurface == .bots && gatewayPageSelection == listGatewayID ? openGroupRoomID : "" },
                 set: { id in
                     if !id.isEmpty {
                         gatewayPageSelection = listGatewayID
+                        openBotsPage()
                         isCreatingBot = false
                     }
                     if gatewayPageSelection == listGatewayID { openGroupRoomID = id }
@@ -1094,17 +1119,13 @@ extension DockPopover {
                         gatewayPageSelection = listGatewayID
                         openGroupRoomID = ""
                     }
+                    if creating { openBotsPage() }
                     if gatewayPageSelection == listGatewayID { isCreatingBot = creating }
                 }),
             isCollapsed: chatListCollapsed,
-            // Stays on Bots: the rail keeps Bots selected while the chat changes.
             onOpen: { bot in
-                if gatewayPageSelection == listGatewayID {
-                    openScopedBotChat(bot)
-                } else {
-                    gatewayPageSelection = listGatewayID
-                    openBotsPage(with: bot)
-                }
+                gatewayPageSelection = listGatewayID
+                openBotsPage(with: bot)
             },
             sessionPanes: listGateway?.panes ?? sessionPanes,
             folders: bots.folders,
@@ -1122,6 +1143,27 @@ extension DockPopover {
                 gatewayPageSelection = gateway.gatewayID
                 isCreatingBot = false
                 openGroupRoomID = roomID
+                openBotsPage()
+            },
+            order: (listGateway?.workspaceStore ?? workspaceStore).profilePickerOrder,
+            newSession: { profile in
+                if let listGateway {
+                    openGatewayChat(listGateway, project: nil, profileID: profile)
+                } else {
+                    startNewConversation(profileID: profile)
+                }
+            },
+            peerOrder: { source in
+                (source.gatewayID.flatMap(gatewayWorkspaces.workspace)?.workspaceStore ?? workspaceStore)
+                    .profilePickerOrder
+            },
+            peerSession: { source, profile in
+                if let id = source.gatewayID {
+                    guard let gateway = gatewayWorkspaces.workspace(id) else { return }
+                    openGatewayChat(gateway, project: nil, profileID: profile)
+                } else {
+                    startNewConversation(profileID: profile)
+                }
             }
         )
     }

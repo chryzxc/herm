@@ -3,17 +3,34 @@ import XCTest
 @testable import Herm
 
 final class SessionRecentsPresentationTests: XCTestCase {
+    func testSectionDropsUseTheIndicatedEdgeIncludingBelowTheLastHeader() {
+        let order: [SessionRailSection] = [.pinned, .recents, .agents, .projects, .automations, .unread]
+        XCTAssertEqual(
+            SessionRailSection.pinned.moved(in: order, relativeTo: .automations, after: true),
+            [.recents, .agents, .projects, .automations, .pinned, .unread])
+        XCTAssertEqual(
+            SessionRailSection.projects.moved(in: order, relativeTo: .recents, after: false),
+            [.pinned, .projects, .recents, .agents, .automations, .unread])
+        XCTAssertEqual(SessionRailSection.agents.moved(in: order, relativeTo: .agents, after: true), order)
+        XCTAssertEqual(SessionRailSection.unread.moved(in: order, relativeTo: .projects, after: false), order)
+    }
+
     func testNewSectionsAppendToExistingOrder() {
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         let statuses: [SessionRailSection] = [.unread, .needsYou, .running, .archived]
-        XCTAssertEqual(SessionRailSection.stored(defaults), [.pinned, .recents, .projects, .automations] + statuses)
+        XCTAssertEqual(
+            SessionRailSection.stored(defaults), [.pinned, .recents, .agents, .projects, .automations] + statuses)
+        XCTAssertEqual(
+            SessionRailSection.stored(defaults).filter(\.isOverviewSection),
+            [.pinned, .recents, .agents, .projects, .automations])
         defaults.set(["projects", "pinned", "recents"], forKey: SessionRailSection.storageKey)
-        XCTAssertEqual(SessionRailSection.stored(defaults), [.projects, .pinned, .recents, .automations] + statuses)
+        XCTAssertEqual(
+            SessionRailSection.stored(defaults), [.projects, .pinned, .recents, .agents, .automations] + statuses)
         defaults.set(
             ["archived", "automations", "recents", "pinned", "projects"], forKey: SessionRailSection.storageKey)
         XCTAssertEqual(
             SessionRailSection.stored(defaults),
-            [.archived, .automations, .recents, .pinned, .projects, .unread, .needsYou, .running])
+            [.archived, .automations, .recents, .pinned, .projects, .agents, .unread, .needsYou, .running])
     }
 
     func testMetadataPartitionsSessionsWithoutChangingOrder() {

@@ -13,7 +13,6 @@ enum SessionFailureWarningPolicy {
 }
 
 struct SessionFailureWarning: View {
-    static let statusSlotWidth = DockSidebarListMetrics.statusSlotWidth
     private let description = "Failed turn. Open conversation for details."
 
     var body: some View {
