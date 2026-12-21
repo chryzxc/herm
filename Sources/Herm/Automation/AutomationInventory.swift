@@ -388,7 +388,7 @@ private struct AutomationBoard: View {
         let choices: [(value: ScheduleScope, title: String)] =
             [
                 (.everyone, "Everyone (\(rows.count))"),
-                (.bots, "All bots (\(rows.count - (counts["default"] ?? 0)))"),
+                (.bots, "All agents (\(rows.count - (counts["default"] ?? 0)))"),
             ]
             + profiles.map { id in
                 (ScheduleScope.profile(id), "\(name(id)) (\(counts[id] ?? 0))")

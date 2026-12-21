@@ -1134,7 +1134,7 @@ struct TurnActivityView: View, Equatable {
                                 Text(
                                     "Running for about \(elapsed)"
                                         + (crew.isEmpty
-                                            ? "" : " · \(crew.count + 1) Bots working")
+                                            ? "" : " · \(crew.count + 1) Agents working")
                                 )
                                 .dockFont(.metadata)
                                 .foregroundStyle(Color.dockMetadataText)

@@ -137,7 +137,7 @@ struct BotCreationFields: View {
                     .textFieldStyle(.dockGlass)
             }
             if draft.isTaken(in: model) {
-                ModalNote(text: "A bot named \(draft.slug) already exists.", icon: .warning, tone: .dockWarning)
+                ModalNote(text: "An agent named \(draft.slug) already exists.", icon: .warning, tone: .dockWarning)
             } else if !draft.name.isEmpty && draft.slug.isEmpty {
                 ModalNote(text: "Use at least one letter or number.", icon: .warning, tone: .dockWarning)
             }
@@ -207,7 +207,7 @@ struct BotCreationSheet: View {
     var body: some View {
         DockModal(
             badge: AnyView(BotFaceMark(id: draft.slug.isEmpty ? "new-bot" : draft.slug, size: 32, animated: true)),
-            title: "New Bot", subtitle: "A Hermes profile with its own identity and skills.", width: 460,
+            title: "New Agent", subtitle: "A Hermes profile with its own identity and skills.", width: 460,
             contentPadding: 0
         ) {
             ScrollView {
@@ -216,7 +216,7 @@ struct BotCreationSheet: View {
             .frame(minHeight: 160, idealHeight: 400, maxHeight: 400)
         } footer: {
             modalActions(
-                primaryTitle: "Create Bot", pendingTitle: "Creating…", isDisabled: !draft.canCreate(in: model),
+                primaryTitle: "Create Agent", pendingTitle: "Creating…", isDisabled: !draft.canCreate(in: model),
                 isPending: model.isCreatingBot || draft.isSettingModel, onCancel: { dismiss() }
             ) {
                 Task { await draft.create(model) }
@@ -244,7 +244,7 @@ struct BotCreationPage: View {
                     Button("Cancel", action: onCancel)
                         .buttonStyle(.dockSecondary)
                         .keyboardShortcut(.cancelAction)
-                    Button(model.isCreatingBot || draft.isSettingModel ? "Creating…" : "Create Bot") {
+                    Button(model.isCreatingBot || draft.isSettingModel ? "Creating…" : "Create Agent") {
                         Task { await draft.create(model) }
                     }
                     .buttonStyle(.dockPrimary)

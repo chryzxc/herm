@@ -122,7 +122,7 @@ struct BotProfileEditorSheet: View {
                     avatarRow
                     labeledField("Name", hint: "Shown in Herm. Leave blank to use the Hermes profile name.") {
                         DockTextField(
-                            "Bot name",
+                            "Agent name",
                             text: Binding(get: { displayNameDraft ?? currentBot.name }, set: { displayNameDraft = $0 })
                         )
                         .textFieldStyle(.dockGlass)
@@ -558,7 +558,7 @@ struct BotProfileEditorSheet: View {
         guard !avatarBusy, !isSaving, var current = detail else { return }
         let displayName = displayNameDraft?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (displayName?.count ?? 0) <= 512 else {
-            editError = "Bot names can be up to 512 characters."
+            editError = "Agent names can be up to 512 characters."
             return
         }
         if !isChangingModel {
@@ -682,10 +682,10 @@ struct BotRoutineFormSheet: View {
 
     var body: some View {
         DockModal(
-            title: "New Routine", subtitle: "Recurring work a Bot runs on a schedule.", width: 440
+            title: "New Routine", subtitle: "Recurring work an Agent runs on a schedule.", width: 440
         ) {
             modalSection("ASSIGNMENT") {
-                labeledField("Bot", hint: "The profile that owns this routine") {
+                labeledField("Agent", hint: "The profile that owns this routine") {
                     DockMenuPicker(
                         title: bots.first { $0.id == selectedProfile }?.name ?? "Choose…", selection: $selectedProfile
                     ) {
@@ -710,7 +710,7 @@ struct BotRoutineFormSheet: View {
                     DockTextField("e.g. every day 9am", text: $schedule)
                         .textFieldStyle(.dockGlass)
                 }
-                labeledField("Prompt", hint: "Instructions sent to the Bot") {
+                labeledField("Prompt", hint: "Instructions sent to the Agent") {
                     DockTextField("What should this routine do?", text: $prompt)
                         .textFieldStyle(.dockGlass)
                 }

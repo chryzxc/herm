@@ -928,7 +928,7 @@ struct ChatComposerView: View {
             HStack(spacing: 6) {
                 Text("Sent to \(delivery.botName) on \(delivery.gateway.name)")
                     .lineLimit(1)
-                Button("Open Bot Chat") {
+                Button("Open Agent Chat") {
                     if let id = destination.gatewayID, GatewayWorkspaces.shared.workspace(id) == nil {
                         model.reportAttachmentError("\(delivery.gateway.name) is no longer active.")
                     } else {
@@ -950,7 +950,7 @@ struct ChatComposerView: View {
                 Text(
                     model.isSubmittingPeerBot
                         ? "Sending to \(mention.bot.name) on \(gateway.name)…"
-                        : "To \(mention.bot.name) on \(gateway.name) · Replies in Bot Chat"
+                        : "To \(mention.bot.name) on \(gateway.name) · Replies in Agent Chat"
                 )
                 .lineLimit(1)
             }
@@ -978,7 +978,7 @@ struct ChatComposerView: View {
             if hasAttachments || model.replyQuote != nil {
                 return "Remove attachments, context, and quotes to send to another gateway."
             }
-            return "Only this request is sent to \(gateway.name). Replies appear in the Bot’s chat."
+            return "Only this request is sent to \(gateway.name). Replies appear in the Agent’s chat."
         }
         return ComposerMentionPresentation.relayNotice(
             draft: composer.text,

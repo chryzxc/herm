@@ -176,7 +176,7 @@ final class BotFolderStore: ObservableObject {
                     failure = failure ?? error
                 }
             }
-            if let failure { DockActionErrorCenter.shared.report("Could not move Bot", error: failure) }
+            if let failure { DockActionErrorCenter.shared.report("Could not move Agent", error: failure) }
             await model?.refreshNow()
             for id in botIDs where pending[id] == .some(sectionID) { pending.removeValue(forKey: id) }
             if let model { sync(model.bots) } else { recompute() }

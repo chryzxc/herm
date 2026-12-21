@@ -54,7 +54,7 @@ struct OfficeDeskView: View {
             HStack(spacing: 2) {
                 ForEach([false, true], id: \.self) { active in
                     DockTabButton(
-                        title: active ? "Active work · \(activeCount)" : "All bots · \(total)",
+                        title: active ? "Active work · \(activeCount)" : "All agents · \(total)",
                         icon: active ? .lightning : .users, isSelected: active == activeOnly,
                         selectionNamespace: tabs, fillsWidth: true
                     ) { activeOnly = active }
@@ -98,7 +98,7 @@ struct OfficeDeskView: View {
             }
             .dockPadding(.horizontal, 4)
             .dockPadding(.vertical, 6)
-            if let notice = group.notice ?? (group.agents.isEmpty ? "No bots reported" : nil) {
+            if let notice = group.notice ?? (group.agents.isEmpty ? "No agents reported" : nil) {
                 Text(notice).dockFont(.metadata).foregroundStyle(Color.dockSecondaryText).dockPadding(.horizontal, 6)
             }
             ForEach(group.agents) { agent in
@@ -249,7 +249,7 @@ struct OfficeDeskView: View {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if matching.isEmpty {
                         empty(
-                            query.isEmpty ? "No bots reported" : "No matching bots",
+                            query.isEmpty ? "No agents reported" : "No matching bots",
                             detail: query.isEmpty ? "Bots appear when Hermes reports the roster." : "Try another name.",
                             icon: .users)
                     }

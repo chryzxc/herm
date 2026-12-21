@@ -10,8 +10,8 @@ struct BotRailActivity: Equatable, Sendable {
 
     var summary: String {
         [
-            needsAttention ? "Bots need your attention" : nil,
-            working ? "Bots working" : nil,
+            needsAttention ? "Agents need your attention" : nil,
+            working ? "Agents working" : nil,
             unreadCount > 0 ? "\(unreadCount) unread" : nil,
         ].compactMap { $0 }.joined(separator: ", ")
     }
@@ -205,7 +205,7 @@ struct BotRailStatus<Content: View>: View {
     var body: some View {
         content().modifier(
             RailStatusBadge(
-                title: "Bots", summary: source.activity.summary, state: source.activity.state,
+                title: "Agents", summary: source.activity.summary, state: source.activity.state,
                 unreadCount: source.activity.unreadCount, style: style))
     }
 }

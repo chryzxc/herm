@@ -373,12 +373,12 @@ struct BotChatDestinationMenu: View {
 
     var body: some View {
         let choices = currentGatewayOnly ? router.currentGatewayBotChoices : router.botChoices
-        DockMenu("Bot chat", icon: .robot) {
+        DockMenu("Agent chat", icon: .robot) {
             BotChatPickerRows(choices: choices, onPick: onPick)
                 .frame(width: choices.contains { $0.gatewayName != nil } ? 248 : 190)
         }
         .disabled(choices.isEmpty)
-        .help(choices.isEmpty ? "No bots are available on connected gateways." : "Choose a bot and gateway")
+        .help(choices.isEmpty ? "No agents are available on connected gateways." : "Choose an agent and gateway")
     }
 }
 
