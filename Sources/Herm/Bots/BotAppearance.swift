@@ -6,13 +6,13 @@ enum BotAppearance: String, Codable, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .scout: "Grok style"
-        case .puff: "Muse style"
-        case .herm: "Herm"
+        case .scout: "Blink"
+        case .puff: "Plush"
+        case .herm: "Classic"
         }
     }
 
-    var tracking: Bool { self != .herm }
+    func tracksPointer(in mood: BotMood) -> Bool { self != .herm || mood == .happy }
     var idle: Bool { self != .herm }
     var spins: Bool { self == .herm }
 
@@ -38,7 +38,7 @@ enum BotAppearance: String, Codable, CaseIterable, Sendable {
     func eyes(for genes: HermFaceGenes) -> HermFaceGenes.Eyes {
         switch self {
         case .scout: .display
-        case .puff: .dot
+        case .puff: .pupil
         case .herm: genes.eyes
         }
     }
@@ -79,12 +79,14 @@ enum BotAppearance: String, Codable, CaseIterable, Sendable {
     func gesture(mood: BotMood, pose: BotFacePose, pointer: BotPointer? = nil) -> HermFaceGesture {
         var timed = pose
         if self == .puff { timed.t *= 0.72 }
-        var gesture = HermFaceGesture(mood: mood, pose: timed)
+        // Static activity poses can carry a fixed gaze even with the clock paused.
+        let resting = self == .scout && timed.t == 0
+        var gesture = resting ? HermFaceGesture(mood: .idle, pose: .rest) : HermFaceGesture(mood: mood, pose: timed)
         if mood == .idle, timed.t != 0, self == .scout {
             Self.scoutIdle(at: timed.t, gesture: &gesture)
         } else if mood == .idle, timed.t != 0, self == .puff {
             let phase = timed.t.truncatingRemainder(dividingBy: 6)
-            let side = phase < 3 ? 1.0 : -1.0
+            let side = phase < 3 ? -1.0 : 1.0
             let age = phase.truncatingRemainder(dividingBy: 3)
             func glance(_ delay: Double) -> Double {
                 let travel = 0.85
@@ -104,10 +106,12 @@ enum BotAppearance: String, Codable, CaseIterable, Sendable {
                 let phase = timed.t.truncatingRemainder(dividingBy: 3)
                 let nod = pow(sin(.pi * min(1, max(0, phase - 0.8) / 0.85)), 2)
                 gesture.pitch += 4 * nod
-                gesture.bob -= 2.5 * pow(sin(phase * .pi / 3), 2)
+                let float = sin(phase * .pi / 3)
+                gesture.bob -= 5 * float * float
+                gesture.tilt += 3 * sin(phase * 2 * .pi / 3)
             }
         }
-        if let pointer, tracking {
+        if let pointer, tracksPointer(in: mood) {
             // The eyes acquire the target first, the head eases in behind them.
             let weight = pointer.weight
             let focus = min(1, weight * 2)
@@ -136,9 +140,6 @@ final class BotAppearanceStore: ObservableObject {
     private struct Preferences: Codable {
         var standard = BotAppearance.herm
         var overrides: [String: BotAppearance] = [:]
-        // Missing in preferences saved before gesture controls were added.
-        var activityGestures: Bool?
-        var hoverGestures: Bool?
     }
     @Published private var preferences: Preferences {
         didSet { defaults.set(try? JSONEncoder().encode(preferences), forKey: Self.key) }
@@ -158,16 +159,6 @@ final class BotAppearanceStore: ObservableObject {
     var standard: BotAppearance {
         get { preferences.standard }
         set { preferences.standard = newValue }
-    }
-
-    var activityGestures: Bool {
-        get { preferences.activityGestures ?? true }
-        set { preferences.activityGestures = newValue }
-    }
-
-    var hoverGestures: Bool {
-        get { preferences.hoverGestures ?? true }
-        set { preferences.hoverGestures = newValue }
     }
 
     subscript(profileID: String) -> BotAppearance? {

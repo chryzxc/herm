@@ -76,7 +76,7 @@ struct HermFaceGenes: Equatable {
     }
     enum Body: Hashable { case pebble, orb, drop, bean, tile, hex, shield, cloud, ghost, capsule, triangle }
     enum Eyes: String {
-        case display, pill, dot, visor, slit
+        case display, pupil, pill, dot, visor, slit
 
         // Preserve the original order and count for exported and recognized faces.
         static let seeded: [Eyes] = [.pill, .dot, .visor, .slit]
@@ -479,7 +479,7 @@ struct BotTurnProjection {
 }
 
 /// In the flat preset the paired eyes bank together as the head turns.
-/// Keep the smaller shapes' eyes below their narrow crown.
+/// Lower the pair on tapered shapes only as it travels toward the edge.
 struct BotScoutFace {
     let shape: HermFaceGenes.Body
     let centerY: Double
@@ -489,9 +489,9 @@ struct BotScoutFace {
     init(genes: HermFaceGenes, yaw: Double) {
         shape = genes.body == .capsule ? .orb : genes.body
         let tapered = shape == .triangle || shape == .drop
-        centerY = tapered ? 60 : 48
+        centerY = 50 + (tapered ? 10 * min(1, abs(yaw) / 0.4) : 0)
         travel = tapered ? 0.58 : 0.88
-        eyeAngle = min(32, max(-32, genes.tilt * 2.2 - 54 * yaw))
+        eyeAngle = min(32, max(-32, -54 * yaw))
     }
 
     var path: Path {
@@ -500,6 +500,32 @@ struct BotScoutFace {
         case .triangle: HermFacePath.roundedPeak
         default: HermFacePath.bodies[shape]!
         }
+    }
+}
+
+/// The whites stay fixed in the face. Only the pupils follow the gaze.
+struct BotMuseEyes {
+    static let white = Path(ellipseIn: CGRect(x: -13, y: -13, width: 26, height: 26))
+    static let pupil = Path(ellipseIn: CGRect(x: -7, y: -7, width: 14, height: 14))
+    static let glint = Path(ellipseIn: CGRect(x: -4, y: -5, width: 4, height: 4))
+
+    static func offset(for gaze: CGSize) -> CGSize {
+        let scale = min(0.78, 5.5 / max(1, hypot(gaze.width, gaze.height)))
+        return CGSize(width: gaze.width * scale, height: gaze.height * scale)
+    }
+
+    static func draw(in eye: GraphicsContext, gaze: CGSize, ink: Color) {
+        eye.fill(
+            white,
+            with: .radialGradient(
+                Gradient(colors: [.white, .white, .white.opacity(0.65)]),
+                center: CGPoint(x: -3, y: -4), startRadius: 0, endRadius: 18))
+        eye.stroke(white, with: .color(ink.opacity(0.2)), lineWidth: 0.8)
+        let offset = offset(for: gaze)
+        var iris = eye
+        iris.translateBy(x: offset.width, y: offset.height)
+        iris.fill(pupil, with: .color(ink))
+        iris.fill(glint, with: .color(.white.opacity(0.88)))
     }
 }
 
@@ -558,7 +584,7 @@ extension BotFaceMark {
 
         let gesture = appearance.gesture(mood: mood, pose: pose, pointer: pointer)
         let scout = appearance == .scout ? BotScoutFace(genes: genes, yaw: gesture.yaw) : nil
-        let silhouette = scout?.shape ?? (appearance == .puff ? .cloud : genes.body)
+        let silhouette = scout?.shape ?? genes.body
         let gaze = gesture.gaze
         let bob = gesture.bob
         let accessorySway = moves ? sin(t * (mood.moves ? 5.2 : 2.6) - 0.65) * min(1, t * 5) : 0
@@ -609,24 +635,23 @@ extension BotFaceMark {
         let rx = 30 * (1 - lift * 0.4)
         shadow.fill(Path(ellipseIn: CGRect(x: 50 - rx, y: 93.4, width: rx * 2, height: 7.2)), with: .color(.black))
 
-        let heading = turnAngle + gesture.yaw
+        let heading = turnAngle + gesture.yaw * (appearance == .puff ? 0.6 : 1)
         let turn = BotTurnProjection(angle: heading)
         var body = ctx
         body.translateBy(x: 50 + gesture.dx, y: 92 + bob)
-        body.rotate(by: .degrees((scout == nil ? genes.tilt : genes.tilt * 0.45) + gesture.tilt))
+        body.rotate(by: .degrees((scout == nil ? genes.tilt : 0) + gesture.tilt))
         body.scaleBy(x: turn.width, y: 1)
         body.translateBy(x: -50, y: -92)
-        let shape =
-            scout?.path ?? (design.usesRoundedOutlines ? HermFacePath.bodies : HermFacePath.legacyBodies)[silhouette]!
-        let plush = appearance == .puff || (design.usesExpandedBodies && HermFaceTone.plush(theme))
-        if let scout {
-            let dark = tone == .gray || (tone == .hue && scout.shape == .orb && genes.gray == 0)
-            body.fill(shape, with: .color(dark ? DockAccentColor.brandGraphite : lite))
-            if dark { body.stroke(shape, with: .color(chrome.primaryText.opacity(0.3)), lineWidth: 1.5) }
-        } else if tone == .gray {
-            body.fill(shape, with: .color(lite))
-        } else if plush {
-            drawPlush(shape, in: body, color: lite, showsFibers: size >= 32)
+        let shapes = design.usesRoundedOutlines ? HermFacePath.bodies : HermFacePath.legacyBodies
+        let muse = appearance == .puff
+        let shape = muse && silhouette == .triangle ? HermFacePath.roundedPeak : (scout?.path ?? shapes[silhouette]!)
+        let plush = muse || (design.usesExpandedBodies && HermFaceTone.plush(theme))
+        let graphite = scout != nil && (tone == .gray || (tone == .hue && silhouette == .orb && genes.gray == 0))
+        let surface = graphite ? DockAccentColor.brandGraphite : lite
+        if tone == .gray {
+            body.fill(shape, with: .color(surface))
+        } else if plush || scout != nil {
+            drawSoftBody(shape, in: body, color: surface, showsFibers: plush && size >= 32)
         } else {
             body.fill(
                 shape,
@@ -639,9 +664,9 @@ extension BotFaceMark {
         }
         var inside = body
         inside.clip(to: shape)
-        let glossy = appearance == .herm && !plush && tone != .gray && HermFaceTone.glossy(theme)
+        let glossy = !plush && tone != .gray && HermFaceTone.glossy(theme)
         if glossy { inside.fill(HermFacePath.sheen, with: .color(.white.opacity(0.14))) }
-        if scout == nil, !plush, tone != .gray {
+        if appearance == .herm, !plush, tone != .gray {
             inside.fill(Path(ellipseIn: CGRect(x: -8, y: 82, width: 116, height: 48)), with: .color(deep.opacity(0.6)))
         }
         if mood == .failed {
@@ -650,6 +675,8 @@ extension BotFaceMark {
         }
         if let outline = HermFaceTone.outline(theme) {
             body.stroke(shape, with: .color(chrome.primaryText), lineWidth: outline)
+        } else if graphite && !glossy {
+            body.stroke(shape, with: .color(chrome.primaryText.opacity(0.3)), lineWidth: 1.5)
         } else if glossy {
             body.stroke(
                 shape,
@@ -657,17 +684,17 @@ extension BotFaceMark {
                     Gradient(stops: [
                         .init(color: .white.opacity(0.7), location: 0),
                         .init(color: .white.opacity(0), location: 0.45),
-                        .init(color: lite.opacity(0), location: 0.85),
-                        .init(color: lite.opacity(0.8), location: 1),
+                        .init(color: surface.opacity(0), location: 0.85),
+                        .init(color: surface.opacity(0.8), location: 1),
                     ]),
                     startPoint: CGPoint(x: 50, y: 0), endPoint: CGPoint(x: 50, y: 100)), lineWidth: 2.4)
         }
         if glossy {
             let highlight = Path(ellipseIn: CGRect(x: -11, y: -6, width: 22, height: 12))
                 .applying(CGAffineTransform(translationX: 33, y: 24).rotated(by: -24 * .pi / 180))
-            body.fill(highlight, with: .color(.white.opacity(0.55)))
-            if genes.sparkle {
-                var spark = body
+            inside.fill(highlight, with: .color(.white.opacity(0.55)))
+            if scout == nil && genes.sparkle {
+                var spark = inside
                 spark.opacity *= moves ? 0.5 + sin(t * 3) * 0.35 : 0.85
                 spark.fill(BotOrbitStar().path(in: CGRect(x: 66.5, y: 20, width: 15, height: 15)), with: .color(.white))
             }
@@ -689,6 +716,7 @@ extension BotFaceMark {
                     Gradient(colors: [.black.opacity(turn.shade * 0.25), .black.opacity(turn.shade * 1.35)]),
                     center: CGPoint(x: 50 - turn.offset * 0.75, y: 36), startRadius: 4, endRadius: 63))
         }
+        let museCenter: CGFloat = silhouette == .capsule ? 61 : silhouette == .triangle ? 58 : 49
         if scout == nil, design.usesRoundedOutlines {
             var accessoryBody = body
             if heading != 0 {
@@ -699,6 +727,11 @@ extension BotFaceMark {
             }
             if silhouette == .capsule, accessory == .beret || accessory == .beanie {
                 accessoryBody.translateBy(x: 0, y: 13)
+            }
+            if muse && (accessory == .roundGlasses || accessory == .sunglasses) {
+                accessoryBody.translateBy(x: 50, y: museCenter)
+                accessoryBody.scaleBy(x: 1.12, y: 1.12)
+                accessoryBody.translateBy(x: -50, y: -49)
             }
             if design.usesExpandedBodies {
                 drawAccessory(
@@ -714,6 +747,7 @@ extension BotFaceMark {
         // Draw the eyes over eyewear so activity and blink expressions remain legible.
         let expression: Path? =
             switch mood {
+            case .happy where appearance == .herm: nil
             case .done, .happy: HermFacePath.happy
             case .stopped: HermFacePath.flat
             case .offline, .sleepy: HermFacePath.closed
@@ -727,19 +761,14 @@ extension BotFaceMark {
         if let scout {
             face.translateBy(x: 50 + gaze.width * scout.travel, y: scout.centerY + gaze.height * 0.8)
             face.rotate(by: .degrees(scout.eyeAngle))
+        } else if muse {
+            face.translateBy(x: 50, y: museCenter)
         } else {
             face.translateBy(x: 50 + gaze.width, y: 49 + gaze.height)
         }
         let inkStroke = StrokeStyle(lineWidth: 4.4, lineCap: .round, lineJoin: .round)
         let eyes = appearance.eyes(for: genes)
         let eyeInk = scout == nil ? ink : Color.white
-        if appearance == .puff, tone != .gray {
-            for x in [29.0, 71.0] {
-                features.fill(
-                    Path(ellipseIn: CGRect(x: x - 6, y: 55, width: 12, height: 6)),
-                    with: .color(colors.fill(.coral).opacity(0.65)))
-            }
-        }
         if eyes == .visor && expression == nil && !squints {
             var visor = face
             visor.scaleBy(x: 1, y: lid)
@@ -747,7 +776,7 @@ extension BotFaceMark {
                 Path(roundedRect: CGRect(x: -20, y: -7.5, width: 40, height: 15), cornerRadius: 7.5),
                 with: .color(ink))
         }
-        let spacing = (eyes == .visor ? 9.0 : eyes == .display ? 11 : 13) - 2 * gesture.squeeze
+        let spacing = (muse ? 15.5 : eyes == .visor ? 9.0 : eyes == .display ? 11 : 13) - 2 * gesture.squeeze
         for (index, side) in [-1.0, 1.0].enumerated() {
             var eye = face
             eye.translateBy(x: side * spacing, y: 0)
@@ -760,6 +789,9 @@ extension BotFaceMark {
             } else {
                 eye.scaleBy(x: wide, y: wide * lid)
                 switch eyes {
+                case .pupil:
+                    if accessory == .roundGlasses || accessory == .sunglasses { eye.scaleBy(x: 0.8, y: 0.8) }
+                    BotMuseEyes.draw(in: eye, gaze: gaze, ink: ink)
                 case .display:
                     eye.fill(
                         Path(roundedRect: CGRect(x: -5.6, y: -12, width: 11.2, height: 24), cornerRadius: 5.6),
@@ -788,7 +820,7 @@ extension BotFaceMark {
             case .replying:
                 let ry = moves ? 1.5 + abs(sin(t * 11) * sin(t * 3.3)) * 4.5 : 3
                 features.fill(Path(ellipseIn: CGRect(x: 45, y: 68 - ry, width: 10, height: ry * 2)), with: .color(ink))
-            case .idle where appearance == .puff, .tool where appearance == .puff, .done, .happy:
+            case .done, .happy:
                 features.stroke(HermFacePath.smile, with: .color(ink), style: mouthStroke)
             case .listening, .clarify:
                 features.fill(Path(ellipseIn: CGRect(x: 47, y: 64.6, width: 6, height: 6.8)), with: .color(ink))
@@ -879,7 +911,7 @@ extension BotFaceMark {
         }
     }
 
-    private static func drawPlush(_ shape: Path, in body: GraphicsContext, color: Color, showsFibers: Bool) {
+    private static func drawSoftBody(_ shape: Path, in body: GraphicsContext, color: Color, showsFibers: Bool) {
         let light = CGPoint(x: 31, y: 25)
         body.fill(shape, with: .color(color))
         body.fill(

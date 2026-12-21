@@ -77,7 +77,7 @@ struct BotNotchFaceMotion: NSViewRepresentable {
         let appearance = profileID.flatMap { appearanceStore[$0] } ?? appearanceStore.standard
         let turns = appearance.spins && DockMotion.isEnabled(reduceMotion: environment.accessibilityReduceMotion)
         view.apply(
-            enabled && appearanceStore.activityGestures ? motion : .resting, cue: cue, turnSlot: turns ? turnSlot : nil,
+            enabled ? motion : .resting, cue: cue, turnSlot: turns ? turnSlot : nil,
             intensity: appearance.motion, accent: profileID.flatMap { BotGesture.beat(for: mood, id: $0) })
         view.face.rootView = AnyView(
             face.environment(\.botTurn, view.turn)
@@ -334,7 +334,7 @@ private struct BotStatusMotionModifier: ViewModifier {
     @State private var hopAt: Date?
 
     private var moves: Bool {
-        hostVisible && !hostResizing && !reduceMotion && appearanceStore.activityGestures
+        hostVisible && !hostResizing && !reduceMotion
     }
 
     func body(content: Content) -> some View {

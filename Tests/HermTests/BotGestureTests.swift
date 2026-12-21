@@ -96,7 +96,10 @@ struct BotGestureTests {
         }
         let host = NSHostingView(rootView: preview(visible: true))
         let size = host.fittingSize
-        #expect(size.width == 480 && size.height > 240)
+        // One preset strip, the working avatars, stack spacing and outer padding.
+        let minimumHeight: CGFloat = 88 + 56 + 12 + 40
+        #expect(size.width == 480)
+        #expect((minimumHeight...minimumHeight + 16).contains(size.height))
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
@@ -156,21 +159,20 @@ struct BotGestureTests {
         #expect(layer.animation(forKey: "bot.activityReaction") == nil)
     }
 
-    @Test func oldAppearanceChoicesSurviveIndependentGesturePreferences() throws {
+    @Test func appearanceChoicesSurviveRetiredGestureSwitches() throws {
         let suite = "BotGestureTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let override = BotAppearance.scout.rawValue
-        let data = Data(#"{"standard":"puff","overrides":{"sample":"\#(override)"}}"#.utf8)
+        let json = """
+            {"standard":"puff","activityGestures":false,"hoverGestures":false,
+             "overrides":{"sample":"\(BotAppearance.scout.rawValue)"}}
+            """
+        let data = Data(json.utf8)
         defaults.set(data, forKey: "herm.botAppearance")
         let store = BotAppearanceStore(defaults: defaults)
-        #expect(store.activityGestures && store.hoverGestures)
-        store.hoverGestures = false
+        #expect(store.standard == .puff && store["sample"] == .scout)
+        store.standard = .herm
         let saved = BotAppearanceStore(defaults: defaults)
-        #expect(saved.activityGestures && !saved.hoverGestures)
-        saved.activityGestures = false
-        let quiet = BotAppearanceStore(defaults: defaults)
-        #expect(!quiet.activityGestures && !quiet.hoverGestures)
-        #expect(quiet.standard == .puff && quiet["sample"] == .scout)
+        #expect(saved.standard == .herm && saved["sample"] == .scout)
     }
 }

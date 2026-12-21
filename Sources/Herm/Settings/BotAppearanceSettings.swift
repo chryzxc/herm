@@ -2,33 +2,19 @@ import SwiftUI
 
 struct BotAppearanceSettings: View {
     @ObservedObject private var store = BotAppearanceStore.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var compact = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            BotAppearancePicker(selection: $store.standard)
-                .dockPadding(.bottom, 8)
-            Divider().overlay(Color.dockBorderLight)
-            gestureRow(
-                "Activity gestures", "Avatars hop, lean and nod as work changes. Status expressions stay visible.",
-                isOn: $store.activityGestures)
-            Divider().overlay(Color.dockBorderLight)
-            gestureRow(
-                "Hover gestures", "Avatars greet you or follow the pointer while keeping their current status.",
-                isOn: $store.hoverGestures)
-            if reduceMotion {
-                Text("Reduce Motion is on in macOS. Bot gestures are paused.")
-                    .dockFont(.metadata).foregroundStyle(Color.dockSecondaryText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
+        BotAppearancePicker(selection: $store.standard)
     }
+}
 
-    private func gestureRow(_ title: String, _ detail: String, isOn: Binding<Bool>) -> some View {
-        SettingsPreferenceRow(title: title, detail: compact ? "" : detail) {
-            SettingsPreferenceSwitch(isOn: isOn)
-                .help(detail)
+extension BotAppearance {
+    // Fixed examples keep the three silhouettes and colors distinct across launches.
+    fileprivate var previewSeed: String {
+        switch self {
+        case .herm: "example-835"
+        case .scout: "example-92"
+        case .puff: "example-148"
         }
     }
 }
@@ -42,14 +28,20 @@ struct BotAppearancePicker: View {
         HStack(spacing: 2) {
             ForEach(BotAppearance.allCases, id: \.self) { preset in
                 let selected = selection == preset
-                DockTabSegment(isSelected: selected, showsSelectionMark: true, fillsWidth: true, height: 96, inset: 3) {
+                let greeting = preset == .herm && hovered == preset
+                DockTabSegment(isSelected: selected, showsSelectionMark: true, fillsWidth: true, height: 88, inset: 3) {
                     selection = preset
                 } label: {
-                    VStack(spacing: 6) {
+                    VStack(spacing: 4) {
                         BotFaceMark(
-                            id: preset == .scout ? "example-92" : "face-preview", size: 54,
+                            id: preset.previewSeed, size: 54,
                             animated: (hovered ?? selection) == preset,
-                            mood: preset == .herm ? .tool : .idle, showsToolRing: false, previewAppearance: preset
+                            mood: greeting ? .happy : .idle, showsToolRing: false, previewAppearance: preset
+                        )
+                        .modifier(
+                            BotHoverReaction(
+                                id: preset.previewSeed, size: 54, mood: .idle, enabled: preset == .herm,
+                                intensity: preset.motion, hovered: greeting)
                         )
                         .accessibilityHidden(true)
                         .allowsHitTesting(false)
@@ -68,6 +60,6 @@ struct BotAppearancePicker: View {
         }
         .dockTabTrack()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Bot appearance")
+        .accessibilityLabel("Agent appearance")
     }
 }

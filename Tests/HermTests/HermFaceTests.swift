@@ -7,11 +7,11 @@ import Testing
 struct HermFaceTests {
     @MainActor @Test func presetsRenderDistinctFacesAndHermKeepsTheSeed() throws {
         let id = "preview"
-        func render(_ preset: BotAppearance) throws -> Data {
+        func render(_ preset: BotAppearance, mood: BotMood = .idle, theme: DockThemeID = .clean) throws -> Data {
             let renderer = ImageRenderer(
                 content: Canvas { context, _ in
                     BotFaceMark.draw(
-                        in: &context, id: id, size: 80, mood: .idle, pose: .rest, theme: .clean,
+                        in: &context, id: id, size: 80, mood: mood, pose: .rest, theme: theme,
                         appearance: preset)
                 }.frame(width: 80, height: 80))
             let image = try #require(renderer.cgImage)
@@ -19,6 +19,12 @@ struct HermFaceTests {
         }
         let renders = try BotAppearance.allCases.map { try render($0) }
         #expect(Set(renders).count == 3)
+        let blinkSkins = try [DockThemeID.clean, .glass, .clay].map { try render(.scout, theme: $0) }
+        #expect(Set(blinkSkins).count == 3)
+        // The greeting keeps the seeded eyes and adds a smile. Completion still has closed arcs.
+        let greeting = try render(.herm, mood: .happy)
+        let completion = try render(.herm, mood: .done)
+        #expect(greeting != completion && greeting != renders[0])
         let genes = HermFaceGenes(id: id)
         #expect(BotAppearance.herm.eyes(for: genes) == genes.eyes)
         #expect(HermFaceGenes.Eyes.seeded == [.pill, .dot, .visor, .slit])

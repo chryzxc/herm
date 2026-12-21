@@ -33,7 +33,7 @@ struct BotAppearanceTests {
         #expect(old == .herm)
     }
 
-    @MainActor @Test func cursorIsBoundedAndHermRetainsItsGreeting() {
+    @MainActor @Test func classicFollowsThePointerOnlyDuringItsGreeting() {
         let point = BotPointerTracking<EmptyView>.direction(CGPoint(x: 90, y: -4), size: 48)
         #expect(point == CGSize(width: 1, height: -1))
         let pointer = BotPointer(target: point, head: point, weight: 1)
@@ -41,7 +41,16 @@ struct BotAppearanceTests {
             let turn = preset.gesture(mood: .idle, pose: .rest, pointer: pointer)
             #expect(turn.yaw > 0 && turn.pitch < 0 && !preset.spins)
         }
-        #expect(BotAppearance.herm.gesture(mood: .idle, pose: .rest, pointer: pointer).gaze == .zero)
+        #expect(BotAppearance.herm.title == "Classic")
+        let greeting = BotAppearance.herm.gesture(mood: .happy, pose: .rest, pointer: pointer)
+        #expect(greeting.gaze.width > 0 && greeting.gaze.height < 0)
+        #expect(greeting.yaw > 0 && greeting.yaw < 0.3)
+        #expect(BotGesture.hover(for: .idle) == .wave)
+        for mood in [BotMood.idle, .thinking, .approval, .tool] {
+            let initial = BotAppearance.herm.gesture(mood: mood, pose: .rest)
+            let hovered = BotAppearance.herm.gesture(mood: mood, pose: .rest, pointer: pointer)
+            #expect(hovered.gaze == initial.gaze && hovered.yaw == initial.yaw)
+        }
     }
 
     @Test func idleMotionPausesWithHost() {
@@ -56,10 +65,23 @@ struct BotAppearanceTests {
         #expect(preferences.gesture(mood: .idle, pose: BotFacePose(t: 4)).yaw < 0)
     }
 
+    @Test func pausedActivityAndIdlePausesFaceForward() {
+        for mood in [BotMood.idle, .thinking, .tool, .handoff, .subagent, .clarify, .approval] {
+            let pose = BotAppearance.scout.gesture(mood: mood, pose: .rest)
+            #expect(pose.gaze == .zero && pose.yaw == 0 && pose.tilt == 0 && pose.pitch == 0)
+        }
+        for t in [2.6, 5.5, 8.5] {
+            let pose = BotAppearance.scout.gesture(mood: .idle, pose: .at(t, busy: false))
+            #expect(pose.gaze == .zero && pose.yaw == 0 && pose.tilt == 0 && pose.pitch == 0)
+        }
+    }
+
     @Test func pairedEyesBankTogetherAndStayInsideTheCrown() {
         var shapes = Set<HermFaceGenes.Body>()
         for index in 0..<100 {
             let genes = HermFaceGenes(id: "example-\(index)")
+            let centered = BotScoutFace(genes: genes, yaw: 0)
+            #expect(centered.centerY == 50 && centered.eyeAngle == 0)
             let left = BotScoutFace(genes: genes, yaw: -0.4)
             let right = BotScoutFace(genes: genes, yaw: 0.4)
             shapes.insert(left.shape)
@@ -101,11 +123,20 @@ struct BotAppearanceTests {
         #expect(sample(9.59).gaze == .zero && sample(9.59).yaw == 0)
     }
 
-    @Test func flatFaceTurnsQuicklyAndFleeceNods() {
+    @Test func musePupilsTrackDiagonallyInsideTheWhites() {
+        #expect(BotAppearance.puff.eyes(for: HermFaceGenes(id: "sample")) == .pupil)
+        #expect(BotMuseEyes.offset(for: .zero) == .zero)
+        let offset = BotMuseEyes.offset(for: CGSize(width: -7, height: 6))
+        #expect(offset.width < 0 && offset.height > 0)
+        #expect(hypot(offset.width, offset.height) + 7 < 13)
+    }
+
+    @Test func flatFaceLooksRightWhileMuseFloatsLeft() {
         let early = BotFacePose(t: 0.5)
         let glance = BotAppearance.scout.gesture(mood: .idle, pose: early)
         let soft = BotAppearance.puff.gesture(mood: .idle, pose: early)
-        #expect(glance.yaw > soft.yaw && soft.yaw > 0)
+        #expect(glance.yaw > 0 && soft.yaw < 0)
+        #expect(soft.bob < 0 && soft.gaze.width < 0)
         let nod = BotFacePose(t: 1.7)
         #expect(BotAppearance.puff.gesture(mood: .idle, pose: nod).pitch > 3)
         #expect(BotAppearance.scout.gesture(mood: .idle, pose: nod).pitch == 0)

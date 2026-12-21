@@ -18,7 +18,7 @@ struct DockBotOrbitCanvas: View {
     var body: some View {
         let theme = themeStore.selectedThemeID
         let ink = chrome
-        BotPointerTracking(enabled: tracksPointer && appearance.tracking, size: size) { pointer in
+        BotPointerTracking(enabled: tracksPointer && appearance.tracksPointer(in: mood), size: size) { pointer in
             Canvas { context, box in
                 var avatar = context
                 avatar.translateBy(x: (box.width - size) / 2, y: (box.height - size) / 2)

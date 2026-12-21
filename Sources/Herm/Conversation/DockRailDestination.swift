@@ -5,7 +5,7 @@ enum DockRailDestination: String, CaseIterable, Identifiable {
     case tasks, kanban, github, automations, calendar, integrations, artifacts, office, usage, quota, bots
 
     static let pinsKey = "herm.navigation.pinnedDestinations.v1"
-    static let defaultPins = "bots,automations,calendar,tasks"
+    static let defaultPins = "automations,calendar,tasks"
     var id: String { rawValue }
 
     var tab: ControlTab? {
@@ -26,7 +26,7 @@ enum DockRailDestination: String, CaseIterable, Identifiable {
         switch self {
         case .github: "GitHub"
         case .artifacts: "Artifacts"
-        case .bots: "Bots"
+        case .bots: "Agents"
         default: tab?.globalRailLabel ?? rawValue
         }
     }
@@ -54,7 +54,7 @@ enum DockRailItem: Hashable, Identifiable {
             let id = String(rawValue.dropFirst(Self.pluginPrefix.count))
             guard !id.isEmpty else { return nil }
             self = .plugin(id)
-        } else if let destination = DockRailDestination(rawValue: rawValue) {
+        } else if let destination = DockRailDestination(rawValue: rawValue), destination != .bots {
             self = .builtIn(destination)
         } else {
             return nil

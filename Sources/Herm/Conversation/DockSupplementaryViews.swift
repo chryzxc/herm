@@ -132,7 +132,6 @@ struct VoiceOrbView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockHostVisible) private var hostVisible
     @Environment(\.dockHostResizing) private var resizing
-    @ObservedObject private var appearance = BotAppearanceStore.shared
     let mode: VoiceOrbMode
     let audioLevel: CGFloat
     /// The talking Bot's ID when its avatar is a Herm face (see
@@ -146,7 +145,6 @@ struct VoiceOrbView: View {
     private var moves: Bool { isActive && hostVisible && !resizing && !reduceMotion }
 
     var body: some View {
-        let followsPointer = hermFaceID == nil || appearance.hoverGestures
         if !moves {
             orb(VoiceOrbMotion.target(mode: mode, level: Double(audioLevel), time: 0), time: 0)
         } else {
@@ -158,7 +156,6 @@ struct VoiceOrbView: View {
                     orb(motion.advance(to: time, mode: mode, level: Double(audioLevel)), time: time)
                 }
                 .onContinuousHover { phase in
-                    guard followsPointer else { return }
                     switch phase {
                     case .active(let location):
                         // Normalised -1 ... 1 from the centre, clamped to the orb.
@@ -170,12 +167,6 @@ struct VoiceOrbView: View {
                         if !isHovering { isHovering = true }
                     case .ended:
                         motion.pointer = nil
-                        isHovering = false
-                    }
-                }
-                .onChange(of: followsPointer) { _, enabled in
-                    if !enabled {
-                        motion.clearHover()
                         isHovering = false
                     }
                 }

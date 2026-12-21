@@ -297,7 +297,8 @@ struct SessionNavRail: View {
     private var orderedPins: [DockRailItem] { DockRailItem.ordered(pinnedDestinations).filter(isAvailable) }
     /// Built-in destinations, then the installed Desktop plugin pages that run in Herm.
     private var menuItems: [DockRailItem] {
-        DockRailDestination.allCases.map(DockRailItem.builtIn) + desktopPlugins.pages.map { .plugin($0.id) }
+        DockRailDestination.allCases.filter { $0 != .bots }.map(DockRailItem.builtIn)
+            + desktopPlugins.pages.map { .plugin($0.id) }
     }
 
     private func isAvailable(_ item: DockRailItem) -> Bool {
@@ -402,9 +403,9 @@ struct SessionNavRail: View {
                 .dockPopover(isPresented: $showsSkinMenu, arrowEdge: .trailing) { skinMenu }
             viewMenuRow("Density", selected: false, hasSubmenu: true) { showsDensityMenu.toggle() }
                 .dockPopover(isPresented: $showsDensityMenu, arrowEdge: .trailing) { densityMenu }
-            viewMenuRow("Bot appearance", selected: false, hasSubmenu: true) { showsBotAppearanceMenu.toggle() }
+            viewMenuRow("Agent appearance", selected: false, hasSubmenu: true) { showsBotAppearanceMenu.toggle() }
                 .dockPopover(isPresented: $showsBotAppearanceMenu, arrowEdge: .trailing) {
-                    BotAppearanceSettings(compact: true).dockPadding(8).frame(width: 300)
+                    BotAppearanceSettings().dockPadding(8).frame(width: 300)
                 }
             viewMenuRow("Notch", selected: false, hasSubmenu: true) { showsNotchMenu.toggle() }
                 .dockPopover(isPresented: $showsNotchMenu, arrowEdge: .trailing) { NotchQuickMenu() }
@@ -444,7 +445,7 @@ struct SessionNavRail: View {
                 .dockPadding(8)
             skinGrid
         }
-        .frame(width: 560, height: 460)
+        .frame(width: 600, height: 460)
     }
 
     private var skinGrid: some View {
@@ -455,18 +456,10 @@ struct SessionNavRail: View {
                     Button {
                         withAnimation(.dockEase(duration: 0.16)) { dockThemeStore.selectedThemeID = theme }
                     } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            DockSkinSpecimen(theme: theme)
-                            HStack(spacing: 4) {
-                                Text(theme.title).dockFont(.body, weight: .semibold).lineLimit(1)
-                                Spacer(minLength: 0)
-                                DockIcon(.check, color: .dockAccent).opacity(selected ? 1 : 0)
-                            }
-                        }
-                        .dockCard(padding: 6, isActive: selected, tint: selected ? .dockAccent : nil)
-                        .contentShape(Rectangle())
+                        DockSkinGalleryCard(theme: theme, selected: selected) { EmptyView() }
                     }
                     .buttonStyle(.dockHover)
+                    .help(theme.title)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .dockSkinContextMenu(for: theme, store: dockThemeStore)
                 }

@@ -8,9 +8,9 @@ struct DockRailDestinationTests {
     @Test func tasksStartsPinnedAndCanBeUnpinned() {
         let defaults = DockRailDestination.defaultPins
         #expect(
-            Item.ordered(defaults) == [.builtIn(.bots), .builtIn(.automations), .builtIn(.calendar), .builtIn(.tasks)])
+            Item.ordered(defaults) == [.builtIn(.automations), .builtIn(.calendar), .builtIn(.tasks)])
         let unpinned = Item.toggling(.builtIn(.tasks), in: defaults)
-        #expect(Item.ordered(unpinned) == [.builtIn(.bots), .builtIn(.automations), .builtIn(.calendar)])
+        #expect(Item.ordered(unpinned) == [.builtIn(.automations), .builtIn(.calendar)])
     }
 
     @Test func pinningAndUnpinningRoundTripsWithoutLosingOtherChoices() {
@@ -27,18 +27,10 @@ struct DockRailDestinationTests {
         #expect(Item.toggling(.builtIn(.usage), in: "unknown,artifacts,artifacts") == "artifacts,usage")
     }
 
-    @Test func botsPinsPreservePreferencesAndOrder() {
-        let bots = Item.builtIn(.bots)
-        #expect(Item(rawValue: "bots") == bots)
-        #expect(Item.ordered("unknown,bots,github,bots") == [bots, .builtIn(.github)])
-        #expect(Item.ordered(DockRailDestination.defaultPins).first == bots)
-        let unpinned = Item.toggling(bots, in: DockRailDestination.defaultPins)
-        #expect(unpinned == "automations,calendar,tasks")
-        let pinned = Item.toggling(bots, in: unpinned)
-        #expect(pinned == "automations,calendar,tasks,bots")
-        #expect(Item.raw(Item.moving(bots, to: 0, in: Item.ordered(pinned))) == "bots,automations,calendar,tasks")
-        #expect(Item.toggling(bots, in: pinned) == unpinned)
-        #expect(DockRailDestination.bots.tab == nil)
+    @Test func retiredBotsPinLeavesOtherDestinationsInOrder() {
+        #expect(Item(rawValue: "bots") == nil)
+        #expect(Item.ordered("bots,github,bots,calendar") == [.builtIn(.github), .builtIn(.calendar)])
+        #expect(!DockRailDestination.defaultPins.contains("bots"))
     }
 
     @Test func userOrderIsPreservedAndMovesClamp() {

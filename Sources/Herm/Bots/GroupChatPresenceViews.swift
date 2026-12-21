@@ -247,10 +247,9 @@ struct GroupHeaderFace: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingCard = false
     @State private var hoverTask: Task<Void, Never>?
-    @ObservedObject private var appearance = BotAppearanceStore.shared
 
     var body: some View {
-        let motion = appearance.activityGestures && DockMotion.isEnabled(reduceMotion: reduceMotion)
+        let motion = DockMotion.isEnabled(reduceMotion: reduceMotion)
         Button {
             hoverTask?.cancel()
             if let lastReply {
@@ -482,10 +481,9 @@ struct GroupWelcome: View {
     let onMention: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var waves = 0
-    @ObservedObject private var appearance = BotAppearanceStore.shared
 
     var body: some View {
-        let motion = appearance.activityGestures && DockMotion.isEnabled(reduceMotion: reduceMotion)
+        let motion = DockMotion.isEnabled(reduceMotion: reduceMotion)
         VStack(spacing: 14) {
             HStack(spacing: 10) {
                 ForEach(Array(members.prefix(6).enumerated()), id: \.element.memberID) { index, member in

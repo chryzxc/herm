@@ -103,7 +103,8 @@ struct BotGreeting: ViewModifier {
             .overlay {
                 if hovered && enabled {
                     Color.clear.allowsHitTesting(false).task(id: id) {
-                        try? await Task.sleep(for: .milliseconds(550))
+                        // Let the short wave finish before a sustained hover starts a turn.
+                        try? await Task.sleep(for: .milliseconds(1500))
                         guard !Task.isCancelled else { return }
                         let now = Date.now
                         if let greeting, greeting.elapsed(at: now) < BotTurn.duration { return }
@@ -157,8 +158,8 @@ struct BotAvatarView: View {
         let herm = Self.showsHermFace(imageData, id: bot.id)
         let status = status
         let appearance = appearanceStore[bot.id] ?? appearanceStore.standard
-        let tracks = herm && appearance.tracking
-        let hover = animated && !bot.isHidden && appearanceStore.hoverGestures
+        let tracks = herm && appearance.tracksPointer(in: status)
+        let hover = animated && !bot.isHidden
         let face = BotAvatarPresentation.face(
             for: status, hovered: hovering && !tracks && hover, animated: animated, hidden: bot.isHidden)
         let nativeRing = animatesToolRing && herm && face == .tool
@@ -196,7 +197,7 @@ struct BotAvatarView: View {
         )
         .modifier(
             BotHoverReaction(
-                id: bot.id, size: points, mood: status, enabled: hover && size >= 20 && (status != .idle || !herm),
+                id: bot.id, size: points, mood: status, enabled: hover && size >= 20 && (status != .idle || !tracks),
                 intensity: appearance.motion, hovered: hovering)
         )
         .contentShape(Rectangle())
@@ -214,10 +215,10 @@ struct BotAvatarView: View {
             pose: pose,
             showsToolRing: showsToolRing,
             accessory: appearance.accessory(for: bot), appearance: appearance,
-            tracksPointer: animated && herm && !bot.isHidden && appearanceStore.hoverGestures
+            tracksPointer: animated && herm && !bot.isHidden
                 && indicatorFrame?.moves != false)
         let motion =
-            statusMotion && appearanceStore.activityGestures && pose.t != 0
+            statusMotion && pose.t != 0
             ? BotStatusMotion(mood: mood) : .resting
         return motion.pose(at: pose.t).adjusted(appearance.motion).applied(to: artwork, size: points)
     }
@@ -415,7 +416,7 @@ struct BotWorkingAvatarView: View {
     @State private var hovering = false
 
     private var moves: Bool {
-        hostVisible && !hostResizing && !reduceMotion && !bot.isHidden && appearanceStore.activityGestures
+        hostVisible && !hostResizing && !reduceMotion && !bot.isHidden
     }
 
     var body: some View {
@@ -432,7 +433,7 @@ struct BotWorkingAvatarView: View {
         .botFaceFrame(points)
         .modifier(
             BotHoverReaction(
-                id: bot.id, size: points, mood: activity.mood, enabled: !bot.isHidden && appearanceStore.hoverGestures,
+                id: bot.id, size: points, mood: activity.mood, enabled: !bot.isHidden,
                 intensity: appearance.motion, hovered: hovering)
         )
         .contentShape(Rectangle())
@@ -599,7 +600,6 @@ struct BotHuddle: View {
     /// each new step exactly like the solo loading avatar.
     var leadActivity: BotChatActivity? = nil
     var partnerMoods: [String: BotMood] = [:]
-    @ObservedObject private var appearanceStore = BotAppearanceStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// What each Bot is doing, keyed by Bot id, shown in its thought bubble.
@@ -694,7 +694,7 @@ struct BotHuddle: View {
         let talking = index == active
         let dimmed = index == 0 && leadDone
         // A quick hop as the bubble appears.
-        let bob = appearanceStore.activityGestures && talking && phase < 0.3 ? -3 * sin(.pi * phase / 0.3) : 0
+        let bob = talking && phase < 0.3 ? -3 * sin(.pi * phase / 0.3) : 0
         let scale = talking ? ThoughtBubbleTiming.scale(phase) : 0
         return Group {
             if index == 0, !leadDone, let leadActivity {
@@ -833,7 +833,7 @@ struct BotFaceMark: View {
         let theme = theme ?? themeStore.selectedThemeID
         let mood = self.mood ?? (busy ? .tool : .idle)
         let genes = HermFaceGenes(id: id)
-        BotPointerTracking(enabled: animated && appearance.tracking && appearanceStore.hoverGestures, size: size) {
+        BotPointerTracking(enabled: animated && appearance.tracksPointer(in: mood), size: size) {
             pointer in
             BotMotion(
                 id: id, animated: animated, busy: mood.moves, idle: mood == .idle && appearance.idle,
