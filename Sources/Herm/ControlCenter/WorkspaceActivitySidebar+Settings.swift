@@ -1166,39 +1166,20 @@ extension WorkspaceActivitySidebar {
         return Button {
             withAnimation(.dockEase(duration: 0.16)) { dockThemeStore.selectedThemeID = theme }
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                DockSkinSpecimen(theme: theme)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
-                        Text(theme.title)
-                            .dockFont(.body, weight: .semibold)
-                            .foregroundStyle(Color.dockPrimaryText)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        DockIcon(.check)
-                            .dockFont(.body, weight: .bold)
-                            .foregroundStyle(Color.dockAccent)
-                            .opacity(selected ? 1 : 0)
+            DockSkinGalleryCard(theme: theme, selected: selected) {
+                Text(theme.signature)
+                    .dockFont(.body)
+                    .foregroundStyle(Color.dockSecondaryText)
+                HStack(spacing: 4) {
+                    Text(modeLabel)
+                    if option.isHermesActive {
+                        Text("·")
+                        Text("Active in Hermes").foregroundStyle(Color.dockSecondaryText)
                     }
-                    Text(theme.signature)
-                        .dockFont(.body)
-                        .foregroundStyle(Color.dockSecondaryText)
-                        .lineLimit(1)
-                    HStack(spacing: 4) {
-                        Text(modeLabel)
-                        if option.isHermesActive {
-                            Text("·")
-                            Text("Active in Hermes").foregroundStyle(Color.dockSecondaryText)
-                        }
-                    }
-                    .dockFont(.metadata)
-                    .foregroundStyle(Color.dockMetadataText)
-                    .lineLimit(1)
                 }
+                .dockFont(.metadata)
+                .foregroundStyle(Color.dockMetadataText)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .dockCard(padding: 10, isActive: selected, tint: selected ? .dockAccent : nil)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)
         .help(theme.detail)

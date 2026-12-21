@@ -145,10 +145,8 @@ struct SkinRenderSnapshotTests {
             DockThemeRuntime.current = dark ? .terminal : .notebook
             let gallery = LazyVGrid(columns: Array(repeating: GridItem(.fixed(190)), count: 4), spacing: 16) {
                 ForEach(DockThemeID.allCases) { theme in
-                    VStack(alignment: .leading, spacing: 6) {
-                        DockSkinSpecimen(theme: theme)
-                        Text(theme.title).font(.system(size: 12, weight: .semibold))
-                        Text(theme.signature).font(.system(size: 12))
+                    DockSkinGalleryCard(theme: theme, selected: theme == DockThemeRuntime.current) {
+                        EmptyView()
                     }
                 }
             }
@@ -170,14 +168,9 @@ struct SkinRenderSnapshotTests {
             for dark in [false, true] {
                 let gallery = LazyVGrid(columns: [GridItem(.adaptive(minimum: 224), spacing: 8)], spacing: 8) {
                     ForEach(DockThemeID.allCases) { theme in
-                        VStack(alignment: .leading, spacing: 8) {
-                            DockSkinSpecimen(theme: theme)
-                            Text(theme.title).dockFont(size: 12, weight: .semibold)
-                            Text(theme.signature).dockFont(size: 12)
+                        DockSkinGalleryCard(theme: theme, selected: theme == DockThemeRuntime.current) {
+                            Text(theme.signature).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
                         }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(Rectangle().stroke(.gray, lineWidth: 1))
                     }
                 }
                 .padding(14)

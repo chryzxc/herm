@@ -1,5 +1,36 @@
 import SwiftUI
 
+/// The gallery frame follows the host skin. Only the specimen uses the candidate skin.
+struct DockSkinGalleryCard<Details: View>: View {
+    let theme: DockThemeID
+    let selected: Bool
+    @ViewBuilder let details: () -> Details
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DockSpacing.control) {
+            DockSkinSpecimen(theme: theme)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(theme.title)
+                        .dockFont(.body, weight: .semibold)
+                        .foregroundStyle(Color.dockPrimaryText)
+                    Spacer(minLength: 0)
+                    DockIcon(.check, size: 14, color: .dockAccent)
+                        .opacity(selected ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
+                details()
+            }
+            .lineLimit(1)
+            .dockPadding(.horizontal, 4)
+            .dockPadding(.bottom, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dockCard(padding: DockSpacing.group, isActive: selected, tint: selected ? .dockAccent : nil)
+        .contentShape(Rectangle())
+    }
+}
+
 /// A material, typography and Herm Faces specimen, never a projection of
 /// session activity. Explicit theme inputs let every tile render without
 /// changing the global theme.
@@ -10,6 +41,17 @@ struct DockSkinSpecimen: View {
         ("herm", .idle), ("rook", .tool), ("comms", .approval), ("aster", .done),
     ]
     @Environment(\.colorScheme) private var colorScheme
+
+    @DockChromeTheme private var chrome
+    @Environment(\.dockWorkspaceScale) private var scale
+
+    private var previewShape: DockThemeShape {
+        let inset = DockWorkspaceScale.spacing(DockSpacing.group, scale: scale)
+        var shape = DockThemeShape(theme: chrome, role: .pane, delta: -inset)
+        // Capsule panes derive their radius from height, ignoring the inset.
+        if shape.geometry == .capsule { shape.geometry = .rounded }
+        return shape
+    }
 
     private var palette: DockThemePalette { DockThemePalette(theme: theme) }
     private var style: DockThemeStyle { theme.style }
@@ -97,7 +139,7 @@ struct DockSkinSpecimen: View {
             theme.appearance == .dark || (theme.appearance == .system && colorScheme == .dark)
                 ? Color.black : Color.white
         )
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .clipShape(previewShape)
         .accessibilityHidden(true)
         .allowsHitTesting(false)
     }

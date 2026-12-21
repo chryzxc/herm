@@ -36,22 +36,9 @@ struct DockOnboardingAppearance: View {
         return Button {
             theme.selectedThemeID = skin
         } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                DockSkinSpecimen(theme: skin)
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(skin.title).dockFont(.body, weight: .semibold)
-                            .foregroundStyle(Color.dockPrimaryText)
-                        Text(skin.signature).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
-                    }
-                    .lineLimit(1)
-                    Spacer(minLength: 0)
-                    DockIcon(.check).foregroundStyle(Color.dockAccent).opacity(selected ? 1 : 0)
-                }
+            DockSkinGalleryCard(theme: skin, selected: selected) {
+                Text(skin.signature).dockFont(.body).foregroundStyle(Color.dockSecondaryText)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .dockCard(padding: 10, isActive: selected)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.dockHover)
         .accessibilityLabel("\(skin.title), \(skin.originLabel)")
