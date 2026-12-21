@@ -201,7 +201,7 @@ The expanded top island fits its toolbar beside the camera housing, with Tasks, 
 
 Activity rows in the side notch and top island have no background fill at rest, including the current session. Both previews offer a labelled **Quick message** entry. Reply controls reserve their space so activity titles stay still on hover.
 
-The top island’s black workspace band keeps its status headline, counts, and provider quota readable with every skin.
+In the floating top workspace, click the task title or an agent face to open its conversation. Open the **running** count or **Activity** menu to switch between tasks across gateways, including items in review. **Needs you** and **Finished** jump to the first matching item. The quota ring shows the lowest remaining percentage. Hover for the provider, limit window, and available reset details, or click to open Quota.
 
 Chat also shows Hermes Agent’s connector authorization and directory, MCP setup, and catalog install cards. Pending connection cards return when you reopen the chat. Connection and setup cards use the same callout styling as approval and clarification, with visible decision buttons and expandable technical details. Hermes reports the outcome back to the card, and saved tool results show read-only cards with spacing between consecutive results. Guided setup can collect your name and first-task choice in chat, and points you to Herm’s settings for Desktop-specific appearance and setup steps.
 

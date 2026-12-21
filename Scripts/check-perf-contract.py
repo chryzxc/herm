@@ -70,7 +70,7 @@ BUDGET = {
     'DockModel @Published': 118,
     'ControlCenterModel @Published': 93,
     'DockModel whole-model observers': 21,
-    'ControlCenterModel whole-model observers': 24,
+    'ControlCenterModel whole-model observers': 23,
 }
 
 

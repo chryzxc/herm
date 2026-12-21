@@ -1426,8 +1426,11 @@ rail owns its leading padding. The top island uses one status band for menu-bar
 and camera clearance, with no extra spacer. It stays visible during startup,
 with actions disabled until the workspace opens. Left of the camera, show up
 to three overlapping 22pt faces of the Bots working now (one per Bot, `+N`
-beyond; each opens its session) and the running headline. To its right, show
-attention, finished and quota chips, each only when it has a real count. Opening the
+beyond; each opens its session). Keep the active title and muted gateway together.
+On the right, the running count opens Activity, grouped by current status across
+gateways. Include review items. Keep direct attention and finished shortcuts beside
+the lowest remaining quota ring. Hide labels first on narrow displays, then fold
+task shortcuts into Activity. Retain the warning icon when attention is pending. Opening the
 workspace from the notch commits the collapsed notch shape first, then grows it with the island spring. The sidebar surface fills the side panel’s outer clearance,
 so decorative gutters do not surround the navigation and conversation list. Navigation destinations scroll on short displays while
 connection and window actions remain reachable. When a desktop chat cannot fit its list,

@@ -79,7 +79,8 @@ struct EdgeIslandStatusStrip: View {
 
     @AppStorage(NotchDisplayStyle.defaultsKey) private var displayStyle: NotchDisplayStyle = .defaultStyle
     @ObservedObject var state: EdgeNotchState
-    @ObservedObject var control: ControlCenterModel
+    let control: ControlCenterModel
+    @State private var quota: QuotaSummary?
     let height: CGFloat
     let openTask: (EdgeNotchTask) -> Void
     let openQuota: () -> Void
@@ -105,89 +106,190 @@ struct EdgeIslandStatusStrip: View {
         }
     }
 
-    private var live: [EdgeNotchTask] { state.tasks.filter(\.isStatusCurrent) }
-    private var attention: [EdgeNotchTask] { live.filter { $0.phase == .attention } }
-    private var finished: [EdgeNotchTask] { live.filter { $0.phase == .finished } }
+    struct QuotaSummary: Equatable {
+        let provider: String
+        let window: String
+        let percent: Double
+        let reset: String?
 
-    private var headline: (text: String, task: EdgeNotchTask?) {
-        if state.showingAnnouncement, let task = state.glimpseTasks.first {
-            return ("\(task.statusLabel) · \(task.title)", task)
+        static func lowest(in snapshots: [ProviderQuotaSnapshot]) -> Self? {
+            var lowest: Self?
+            for snapshot in snapshots {
+                for window in snapshot.windows {
+                    guard let value = window.remainingPercent, value.isFinite else { continue }
+                    let percent = min(100, max(0, value))
+                    guard percent < (lowest?.percent ?? .infinity) else { continue }
+                    lowest = Self(
+                        provider: snapshot.displayName, window: window.label, percent: percent,
+                        reset: window.resetsDisplay)
+                }
+            }
+            return lowest
         }
-        let working = live.filter { $0.phase == .working }
-        if let task = working.first { return ("\(working.count) running · \(task.title)", task) }
-        return (state.railActivity.title, nil)
     }
 
-    // ponytail: tightest window across every provider; scope to the active provider if it misleads.
-    private var quota: (percent: Double, provider: String)? {
-        control.providerQuotas.flatMap { snapshot in
-            snapshot.windows.compactMap { $0.remainingPercent.map { ($0, snapshot.displayName) } }
-        }.min { $0.0 < $1.0 }
+    typealias Sections = [EdgeNotchTask.Section: [EdgeNotchTask]]
+
+    static func sections(_ tasks: [EdgeNotchTask]) -> Sections {
+        Dictionary(grouping: tasks.filter(\.isStatusCurrent), by: \.section)
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            let headline = headline
-            let crew = Self.crew(state.tasks, bots: state.bots)
-            HStack(spacing: 8) {
-                if crew.isEmpty {
-                    EdgeNotchStatusIndicator(
-                        activity: state.railActivity, style: displayStyle, axis: .horizontal, part: .primary,
-                        botAvatars: state.railBotAvatars)
-                } else {
-                    crewStack(crew)
-                }
-                let title = Text(headline.text)
-                    .foregroundStyle(Self.palette.primaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .contentTransition(.opacity)
-                    .animation(.dockEase(duration: 0.25), value: headline.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Group {
-                    if let task = headline.task {
-                        Button {
-                            openTask(task)
-                        } label: {
-                            HStack(spacing: 4) {
-                                title
-                                if let name = task.gatewayName { GatewaySessionPill(name: name) }
-                            }
-                            .contentShape(Rectangle())
-                        }
+        let sections = Self.sections(state.tasks)
+        let crew = Self.crew(sections[.inProgress] ?? [], bots: state.bots)
+        let announcement = state.showingAnnouncement ? state.glimpseTasks.first : nil
+        let task = announcement ?? sections[.inProgress]?.first
+        GeometryReader { proxy in
+            let gap = state.notchSize.width + 24
+            let side = max(0, (proxy.size.width - gap) / 2)
+            HStack(spacing: gap) {
+                HStack(spacing: 8) {
+                    if crew.isEmpty {
+                        EdgeNotchStatusIndicator(
+                            activity: state.railActivity, style: displayStyle, axis: .horizontal, part: .primary,
+                            botAvatars: state.railBotAvatars)
                     } else {
-                        title.dockFont(.control)
+                        crewStack(crew)
+                    }
+                    if let task {
+                        headline(task, announcement: announcement != nil, width: side)
+                    } else {
+                        Text(state.railActivity.title).dockFont(.body).lineLimit(1)
                     }
                 }
-                .help(headline.text)
+                .frame(width: side, alignment: .leading)
+                .clipped()
+                ViewThatFits(in: .horizontal) {
+                    controls(sections, mode: .full)
+                    controls(sections, mode: .compact)
+                    controls(sections, mode: .minimal)
+                }
+                .frame(width: side, alignment: .trailing)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Color.clear.frame(width: state.notchSize.width + 24)
-            HStack(spacing: 10) {
-                if let first = attention.first {
-                    chip("exclamationmark.circle.fill", "\(attention.count)", tint: Self.palette.warning) {
-                        openTask(first)
-                    }
-                    .help("\(attention.count) need\(attention.count == 1 ? "s" : "") your attention")
-                }
-                if let first = finished.first {
-                    chip("checkmark.circle.fill", "\(finished.count)", tint: Self.palette.success) { openTask(first) }
-                        .help("\(finished.count) finished · open \(first.title)")
-                }
-                if let quota {
-                    chip(
-                        "gauge.with.dots.needle.33percent", "\(Int(quota.percent.rounded()))%",
-                        tint: quota.percent < 20 ? Self.palette.warning : Self.palette.secondaryText, action: openQuota
-                    )
-                    .help("\(quota.provider): \(Int(quota.percent.rounded()))% quota left")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .frame(height: height)
         }
-        .buttonStyle(.dockHover)
-        .dockFont(.body, weight: .medium)
-        .foregroundStyle(Self.palette.secondaryText)
         .frame(height: height)
+        .foregroundStyle(Self.palette.primaryText)
+        .buttonStyle(.dockHover)
+        .dockThemedRoot(surface: .cameraNotch)
+        .onReceive(control.$providerQuotas) { snapshots in
+            let next = QuotaSummary.lowest(in: snapshots)
+            if quota != next { quota = next }
+        }
+    }
+
+    private func headline(_ task: EdgeNotchTask, announcement: Bool, width: CGFloat) -> some View {
+        let detail = [task.statusLabel, task.title, task.gatewayName].compactMap { $0 }.joined(separator: " · ")
+        return Button {
+            openTask(task)
+        } label: {
+            HStack(spacing: 8) {
+                if announcement {
+                    Text(task.statusLabel)
+                        .dockFont(.metadata, weight: .medium)
+                        .foregroundStyle(task.tone.color(in: .island))
+                        .frame(maxWidth: width * 0.32, alignment: .leading)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                Text(task.title)
+                    .dockFont(.body, weight: .medium)
+                    .foregroundStyle(Self.palette.primaryText)
+                    .truncationMode(.tail)
+                if width >= 320, let gateway = task.gatewayName {
+                    HStack(spacing: 4) {
+                        DockIcon(.stackSimple, size: 12)
+                        Text(gateway).dockFont(.metadata).truncationMode(.middle)
+                    }
+                    .foregroundStyle(Self.palette.secondaryText)
+                    .frame(maxWidth: 108, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .lineLimit(1)
+            .frame(height: min(height, 28))
+            .contentShape(Rectangle())
+        }
+        .help(detail)
+        .accessibilityLabel(detail)
+    }
+
+    private enum ControlMode { case full, compact, minimal }
+
+    private func controls(_ sections: Sections, mode: ControlMode) -> some View {
+        let attention = sections[.attention] ?? []
+        let finished = sections[.finished] ?? []
+        let running = sections[.inProgress]?.count ?? 0
+        return DockToolGroup {
+            if !sections.isEmpty {
+                DockMenu {
+                    ForEach(EdgeNotchTask.Section.allCases, id: \.self) { section in
+                        if let tasks = sections[section] {
+                            DockMenuSection(section.title) {
+                                ForEach(tasks, id: \.presentationID) { task in
+                                    activityRow(task)
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if mode == .minimal, !attention.isEmpty {
+                            DockIcon(.warningCircle, size: 15, weight: .fill, color: Self.palette.warning)
+                        } else {
+                            DockIcon(
+                                .pulse, size: 15, color: running > 0 ? Self.palette.info : Self.palette.secondaryText)
+                        }
+                        if mode != .minimal {
+                            Text(running > 0 ? "\(running) running" : "Activity")
+                                .dockFont(.metadata, weight: .medium)
+                                .monospacedDigit()
+                                .foregroundStyle(Self.palette.primaryText)
+                        }
+                        DockIcon(.caretDown, size: 10, color: Self.palette.secondaryText)
+                    }
+                    .dockPadding(.horizontal, 5)
+                    .frame(height: min(height, 28))
+                }
+                .help("Browse activity across gateways")
+                .accessibilityLabel(
+                    "Activity, \(running) running, \(attention.count) need attention, \(finished.count) finished")
+            }
+            if mode != .minimal {
+                chip(.warningCircle, "Needs you", tasks: attention, tint: Self.palette.warning, labeled: mode == .full)
+                chip(.checkCircle, "Finished", tasks: finished, tint: Self.palette.success, labeled: mode == .full)
+            }
+            if let quota {
+                if !sections.isEmpty {
+                    Self.palette.divider.frame(width: 1, height: 14).dockPadding(.horizontal, 4)
+                }
+                quotaButton(quota, showProvider: mode == .full)
+            }
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func activityRow(_ task: EdgeNotchTask) -> some View {
+        let context = [task.bot(in: state.bots)?.name, task.gatewayName, task.statusLabel]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return Button {
+            openTask(task)
+        } label: {
+            HStack(spacing: 8) {
+                DockStatusDot(tone: task.tone, muted: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(task.title).lineLimit(1)
+                    if !context.isEmpty {
+                        Text(context).dockFont(.metadata).foregroundStyle(Self.palette.secondaryText).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                if task.isCurrent { DockIcon(.check, size: 12).accessibilityLabel("Current") }
+            }
+            .frame(width: 290, alignment: .leading)
+            .dockPadding(.vertical, 4)
+        }
+        .help(task.title)
     }
 
     /// Overlapping faces of the working Bots; each opens the session it is running.
@@ -225,15 +327,56 @@ struct EdgeIslandStatusStrip: View {
         }
     }
 
-    private func chip(_ symbol: String, _ text: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol).foregroundStyle(tint)
-                Text(text).monospacedDigit().foregroundStyle(Self.palette.primaryText)
+    @ViewBuilder
+    private func chip(_ icon: Ph, _ title: String, tasks: [EdgeNotchTask], tint: Color, labeled: Bool) -> some View {
+        if let first = tasks.first {
+            Button {
+                openTask(first)
+            } label: {
+                HStack(spacing: 5) {
+                    DockIcon(icon, size: 14, weight: .fill, color: tint)
+                    if labeled { Text(title).dockFont(.metadata).foregroundStyle(Self.palette.secondaryText) }
+                    Text("\(tasks.count)").dockFont(.metadata, weight: .semibold)
+                        .monospacedDigit().foregroundStyle(Self.palette.primaryText)
+                }
+                .dockPadding(.horizontal, 6)
+                .frame(height: min(height, 28))
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(title), \(tasks.count). Open \(first.title)")
+            .help("\(title) · \(tasks.count) · Open \(first.title)")
+        }
+    }
+
+    private func quotaButton(_ value: QuotaSummary, showProvider: Bool) -> some View {
+        let percent = "\(Int(value.percent.rounded()))%"
+        let detail = [value.provider, value.window, "\(percent) quota left", value.reset]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let threshold = ProviderQuotaWindow.threshold(forRemaining: value.percent)
+        return Button(action: openQuota) {
+            HStack(spacing: 6) {
+                QuotaRingArc(
+                    arc: .init(label: value.window, remaining: value.percent, threshold: threshold), lineWidth: 2
+                )
+                .frame(width: 13, height: 13)
+                .accessibilityHidden(true)
+                if showProvider {
+                    Text(value.provider).dockFont(.metadata).foregroundStyle(Self.palette.secondaryText)
+                        .frame(maxWidth: 90).fixedSize(horizontal: true, vertical: false)
+                }
+                Text(percent).dockFont(.metadata, weight: .medium).monospacedDigit()
+                    .foregroundStyle(
+                        threshold == .healthy
+                            ? Self.palette.primaryText
+                            : Self.palette.color(
+                                threshold == .critical ? .coral : .orange))
             }
             .dockPadding(.horizontal, 6)
+            .frame(height: min(height, 28))
             .contentShape(Rectangle())
         }
+        .help(detail)
+        .accessibilityLabel(detail)
     }
 }
 

@@ -36,6 +36,38 @@ struct EdgeIslandCrewTests {
             avatarURL: nil, preview: nil, lastActive: nil, isHidden: false, hasAvatar: false, isDefault: isDefault)
     }
 
+    @Test func activityMenuKeepsGatewayRowsDistinctAndExcludesStaleWork() {
+        var local = task("shared", phase: .working, profile: "pilot")
+        local.gatewayID = "local"
+        var remote = local
+        remote.gatewayID = "remote"
+        let groups = EdgeIslandStatusStrip.sections([
+            local, remote, task("old", phase: .attention, profile: nil, current: false),
+            task("review", phase: .pending, profile: nil), task("done", phase: .finished, profile: nil),
+        ])
+        #expect(groups[.inProgress]?.map(\.presentationID) == [local.presentationID, remote.presentationID])
+        #expect(groups[.attention] == nil)
+        #expect(groups[.review]?.first?.id == "review")
+        #expect(groups[.finished]?.first?.id == "done")
+    }
+
+    @Test func quotaKeepsTheLimitingWindowAndSkipsUnknownReadings() {
+        func snapshot(_ name: String, _ values: [Double?]) -> ProviderQuotaSnapshot {
+            ProviderQuotaSnapshot(
+                provider: name, displayName: name, model: nil, updatedAt: .now,
+                windows: values.enumerated().map { index, percent in
+                    ProviderQuotaWindow(
+                        id: String(index), label: "Window \(index)", remainingPercent: percent,
+                        remainingDisplay: nil, limitDisplay: nil, resetsAt: nil, resetsDisplay: "Later")
+                }, safeDetail: nil)
+        }
+        typealias Summary = EdgeIslandStatusStrip.QuotaSummary
+        #expect(Summary.lowest(in: [snapshot("a", [nil, .nan])]) == nil)
+        let value = Summary.lowest(in: [snapshot("a", [45]), snapshot("b", [90, 0])])
+        #expect(value == Summary(provider: "b", window: "Window 1", percent: 0, reset: "Later"))
+        #expect(Summary.lowest(in: [snapshot("a", [120])])?.percent == 100)
+    }
+
     @Test func showsEachWorkingBotOnceAndSkipsStaleOrIdleRows() {
         let bots = [bot("pilot", isDefault: true), bot("kite")]
         let crew = EdgeIslandStatusStrip.crew(
