@@ -322,9 +322,10 @@ The inspector and expanded layer share a workspace bound to a specific DockModel
 gateway workspace, profile and runtime session. Herm owns each artwork file,
 keyed by a digest of the local profile and runtime session. No chat state is copied.
 The inspector and the app’s headless `--design` command use the same validator,
-file lock, revision check and atomic replacement. Design prompts and selection
-references include the scoped command for the local terminal tool. A successful
-terminal receipt for that chat reveals the inspector and refreshes its document.
+file lock, revision check and atomic replacement. Local text turns include a scoped Canvas command so
+the agent can interpret requests in conversation context. The open command
+returns editing instructions and reveals the inspector through its live terminal
+receipt. Only a save receipt signals a document change.
 Manual changes and agent updates never require a plugin. The legacy importer
 only reads the prior database when the native artwork is missing.
 

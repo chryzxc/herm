@@ -39,7 +39,7 @@ Unread session badges and the floating “new messages” control count AI respo
 
 The Bots list shows gateway-scoped unread reply counts, a spinner for active work, and approval or clarification indicators when a chat needs a response. Group unread counts reflect member replies.
 
-The session list keeps unread counts and status icons in a narrow leading column so titles have more room. The unread count appears only when there is no approval, question, running, or error indicator. In long histories, a verified unread count can appear while earlier failed turns are still being checked. An unseen failed turn shows a red triangle there, including in All profiles. Opening the conversation acknowledges the history warning and retains the error details in the transcript.
+Session titles line up with the section heading. Status icons and unread counts appear below the timestamp on the right. The unread count appears only when there is no approval, question, running, or error indicator. In long histories, a verified unread count can appear while earlier failed turns are still being checked. An unseen failed turn shows a red triangle there, including in All profiles. Opening the conversation acknowledges the history warning and retains the error details in the transcript.
 Read, idle sessions with verified counts check their history less often. Changes to the session or its read status still refresh the badge.
 
 [![Herm driving a shared browser with a live agent cursor](docs/media/browser-demo-poster.webp)](docs/media/browser-demo.mp4)
@@ -317,11 +317,15 @@ and suppress repeat submission. See [the loading-state audit](docs/loading-state
 
 ### Generative UI
 
-Written chats, including group chats and bot mentions, use ordinary Markdown. Saved
-generated replies show readable text in the transcript. You can still open their
-original cards from Artifacts. Hermes inline widgets in finished replies render
-in place when Generative UI is on, including HTML files the session's remote
-gateway can serve.
+With Generative UI on, written chats, bot replies and group chats automatically
+turn compatible Markdown tables into sortable tables, labelled lists into fact
+sheets and alerts into callouts. Simple answers stay in Markdown. The agent can
+choose a chart for trends, a checklist for a plan or a comparison for a decision
+without an explicit request for a card.
+
+Completed replies show generated cards, Mermaid diagrams and Hermes inline widgets
+in place, including HTML files the session's remote gateway can serve. Turn
+Generative UI off to read text fallbacks. Original cards remain in Artifacts.
 Inline widgets scroll with the transcript when they fit. Larger widgets use a
 scrollbar that follows Herm’s theme.
 
@@ -341,7 +345,7 @@ read-only visuals alongside the spoken reply. Control visual previews in
 | Input | Forms with text, number, choice, multiple-choice, and yes/no fields |
 | Connected records | Cards that open loaded pull requests and issues, Kanban tasks, Calendar items, usage reports, and the session Timeline in Herm's existing views |
 | Interactive HTML | Self-contained HTML apps that use your Herm theme colors |
-| Mermaid diagrams | Voice mode and Talk can preview finished Mermaid diagrams. Written chat shows their source as a code block. Rendering is offline with the bundled [Mermaid](https://mermaid.js.org) 11.17.2 (MIT) |
+| Mermaid diagrams | Preview diagrams in chat and switch to the source code. Rendering is offline with the bundled [Mermaid](https://mermaid.js.org) 11.17.2 (MIT) |
 
 Sections group related components, and metadata labels **Fictional data**, assumptions, source, and observation date when supplied. Generated status is the assistant's claim: a workflow step marked passed needs supplied evidence and is labelled a reported snapshot, never live state.
 
@@ -470,7 +474,7 @@ effects, and Retro, Pixel, High Contrast, and E-Ink keep their controls still.
 Choose from the skin gallery in **Settings → Appearance**. Each card is labeled **Built-in** or **Imported** and previews
 its own material, geometry, and selection treatment. Switching skins
 keeps the Appearance page selected while the new skin applies immediately. The gallery
-reflows into fewer columns in narrow windows, keeping previews inside their cards. The built-in skins
+reflows into fewer columns in narrow windows. The skin picker, Settings, and onboarding keep previews, labels, and checkmarks clear of card corners. The built-in skins
 range from Hermes' desktop look (Nous blue with the etched backdrop from Hermes
 desktop) and Ares' oxblood panels to folded
 Origami, ruled Notebook, molded Clay, and silver-beveled Retro. Phosphor keeps the green scanlines
@@ -590,23 +594,33 @@ Focusing an open column keeps each chat’s reading position. Open tabs keep the
 unsent drafts when you switch tabs or move between Chats and Bots. Older chat
 pages prepare in the background and reuse the navigator’s existing rows.
 Waiting history continues preparing if you resize the conversation at the edge.
-The session sidebar places **New chat** above Pinned. Navigation distinguishes Chats (speech bubbles), Integrations (puzzle piece),
+Click the view name beside the sliders icon below **Search chats** to choose **All**, **Inbox**, **Agents & Groups**, **Sessions only**,
+**Projects only**, or **Runs**. Herm remembers the view. Choosing a view clears search
+and exits **Pinned**. The pin icon filters to **Pinned** in **Inbox**, **Sessions only**, and **Projects only**. Click it again to clear the filter.
+**All** combines Pinned, Recents, Agents & Groups, Projects, and Automations. Each section scrolls independently so its header stays visible. Click a header to expand or collapse it. Drag it onto the upper or lower half of another header to place it before or after that section. Agents and groups appear directly under their section without gateway headings. Drag a project name onto another project in the same gateway. The highlighted line shows where it will land.
+
+An amber warning triangle and count mark **Needs you** above the menu when a session needs input. Expand it to see the reason and agent for each request. **New chat** sits beside search.
+
+Navigation distinguishes Chats (speech bubbles), Integrations (puzzle piece),
 Artifacts (stacked files), and Bots (a robot). Chats shows a small
 spinner for running sessions and a count of completed chats with unread updates
 for the selected bot. Both appear together when work is running and results await
 review; opening a completed chat clears its unread badge. Use **Mark all as read**
-beside refresh in the **Recents** header to clear unread updates across the selected
-bot’s loaded Recents, including conversations under Show more. Badge calculations are
+beside Refresh in the **Inbox** toolbar to clear unread updates across loaded
+conversations in the current scope, including those under Show more. Badge calculations are
 cached independently of transcript updates; status polling pauses while the
 workspace is hidden or Hermes is disconnected.
 Approval and clarification icons clear after a confirmed answer, including in
 the session picker and dashboard. Old activity does not restore a cleared icon.
 The **Chats** and **Bots** sidebars share a gateway filter. In **Chats**, choose a
-gateway to narrow the bot picker and the session list.
+gateway to narrow the agent list and conversations. Use the stacked layers icon to the right of **New chat**
+to choose a gateway. When filtered, the gateway’s name appears there. Hover for the
+full name or open the menu and choose **All gateways** to clear the filter.
+The menu stays available if a gateway disconnects.
 With the bot rail on, its top icon and small **All** caption open the gateway menu. With one gateway, the All bots button shows just **All**. The avatars below
 follow the selected gateway, or show bots from all gateways when unfiltered.
-Choose **All gateways** to browse sessions across gateways, or **All bots** to
-browse the selected gateway without a bot filter. **All bots** stacks avatars
+Choose **All gateways** to browse sessions across gateways, or **All agents** to
+browse the selected gateway without an agent filter. **All agents** stacks avatars
 from the current gateway scope, keeping each face distinct where they overlap. In **All gateways**, the bot
 picker lists every visible bot under its gateway name. To start a chat from
 **All gateways**, click **New chat**, choose a gateway, then search for or
@@ -617,14 +631,13 @@ when it has focus to expand or collapse it.
 Brief activity banners beside Chats search lead with a status icon, followed by
 the bot's avatar and name. They show running, finished, waiting for input,
 approval, and clarification.
-Recents, Projects, and Automations use a 6pt gap between
-header action buttons. In the bot picker, drag a profile's handle to reorder it,
+Inbox shows conversations directly below the toolbar and agent switcher. Main chat and session titles use the same regular text size as previews. In the bot picker, drag a profile's handle to reorder it,
 or focus the handle and use the arrow keys. In **All gateways**, each bot can
 move within its gateway group and each gateway keeps its own order. Drag it to the top or bottom edge and hold
 there to scroll through a long list's hidden profiles in the same drag. The order is saved locally across restarts without changing the
-selected profile or its conversations. Choose **All bots** at the top of the
-bot picker to merge every bot's pinned and recent conversations into one list; each
-row then shows a pill with its bot's avatar and name, and opening it switches to
+selected profile or its conversations. Choose **All agents** at the top of the
+agent picker to merge every bot's pinned and recent conversations into one list; each
+row shows its agent’s avatar. Hover for the name. Opening the chat switches to
 that bot. The sidebar reuses its Recents and Automations groups and unread inventory while you hover, scroll, or search. Each section header stays at the top of the scrolling
 list until the next section replaces it; rows remain lazily rendered. Click a
 section header to expand or collapse it even while the list is still scrolling.
@@ -652,6 +665,16 @@ memory. The opening preview includes bot replies received while you were away.
 Herm gives running sessions priority when it preloads bot main chats, pinned
 chats and recent sessions. It shows the latest available messages while Hermes
 confirms live state. Text still in transit appears when Hermes delivers it.
+In **Agents & Groups**, use **+** to create an agent, group chat, or folder. With several gateways, choose the destination in the submenu. The **…** menu offers **Generate Herm Faces**.
+In **Projects only**, use **+** to create a project or add a folder. Refresh is beside it above the project list.
+**Runs** puts refresh and mark-all-read beside the view menu. The smaller, muted **Show more** links reveal up to ten additional sessions at a time, including under agents and projects.
+For additional gateways, Chats checks saved history when the sidebar preview is short. Selecting an agent with few recent chats checks that agent’s own history. In **Agents & Groups**, expand an agent or use **Show more** to reach older sessions.
+
+In **Agents & Groups**, choose **All gateways** to see rooms under each gateway’s name.
+If the connected profile has no rooms, Herm also checks the gateway’s default profile. Collapse a gateway to reach the next one. Search includes rooms under collapsed
+headings. Each gateway refreshes independently and shows when its list is empty,
+unavailable, or displaying saved rooms.
+
 Group chats render messages as you scroll and reuse recent messages from the sidebar or the last visit. Opening
 a long room starts with 100 log entries, with earlier history available on demand.
 A complete, already-read preload can show immediately on the first visit while
@@ -856,22 +879,29 @@ and project names in the selected bot scope. Results include pinned and project
 conversations beyond the ten recent rows. Clear the field or press Escape to restore
 the normal sections. Search runs in the background against the loaded session index.
 
-Use **Show sidebar sections** in the sidebar ellipsis to choose what appears. Only **Pinned** and **Projects** are enabled by default.
-**Pinned** starts collapsed and remembers your choice while navigating.
+Click **Pinned** beside the chat filters to see pinned chats and messages. Click it again to return to your previous list.
+Use **Show sidebar sections** in the sidebar ellipsis to choose which other sections appear.
 The menu stays open while you change multiple sections.
 **Unread**, **Needs you** (approval), **Running**, and **Archived** open directly
 in the list and follow the selected bot scope. Open **Archived** to load it and search its
-conversations. Recents is always enabled. **Bot switcher layout** switches between
-Bot rail and Bot menu.
+conversations. Recents is always enabled. In **Inbox**, **Sessions only**, and **Projects only**, open the **…** menu beside **Pinned** to change how you switch agents.
+Herm remembers the layout on this Mac. In all three layouts, selecting an agent puts **Main chat** above the conversation list. The larger Main chat card shows up to two preview lines. When the picker shows a selected agent, its avatar is hidden in Main chat, session rows and that agent’s message headers. In **Inbox**, the agent’s sessions appear directly below it. Right-click **Main chat** to refresh conversations or mark them all as read.
+
+- **Horizontal list** is the default. Click an avatar to filter chats. Click **All** or the highlighted agent again to clear the filter. Right-click for **Open main chat**. Drag left or right to reorder agents.
+  With multiple gateways, each avatar shows a local or remote icon. Hover for the gateway name.
+  Hold near either edge to scroll. The list and rail share the same saved order for the selected gateway.
+  In **All gateways**, you can drag agents across gateways without changing the order inside each gateway.
+- **Agent picker** filters the list by agent. Click **×** to clear the filter.
+- **Agent rail** keeps agents in a column with the gateway menu at the top.
 
 Drag a conversation within **Pinned** to set its saved order. Recents and
 Projects list conversations by last update. Hover over a project pill to see
-its repository path. Session rows keep unread counts, approvals, and running
-spinners in a compact column so titles stay aligned.
+its repository path. Hover over a session to reveal its actions in place of the time.
+Session rows show circular badges for the agent avatar and gateway icon, with compact pills for the project and source. Hover over the row to preview the message or over the gateway icon to see its name.
 
-The bold vertical ellipsis beside **Chat tiles** lets you choose **Bot menu** or **Bot rail**.
+The **…** menu beside **Chat tiles** also offers **Agent switcher layout**.
 Horizontal and vertical three-dot menu icons use the same heavier weight across Herm.
-Bot rail replaces the picker above the session list with a wider column and roomier rows for bot avatars and badges.
+The agent rail has room for avatars and activity badges.
 The ring around a working Herm face spins in both the Bot rail and the conversation in every skin, unless Reduce Motion is enabled.
 Click an avatar to switch bots, or choose the **All** tile at the top to see
 sessions across profiles. Scroll to see more avatars and drag them to reorder the rail.
@@ -887,7 +917,7 @@ or **Show chat list** in the Tiles header to return to List. **Settings → Chat
 view** chooses which layout the Chats rail button opens. Tiles cover every bot's
 loaded sessions that need attention or review or are in progress, with no bot picker;
 with several bots each tile shows its bot avatar and name. It is not a complete historical archive.
-With multiple gateways, use the picker beside **Chats** to switch boards.
+Use the gateway picker at the right end of the Chats header to switch boards. For **New chat**, choose a gateway when several are available, then search for and select an agent.
 Tiles follows the sidebar gateway selection and defaults to the primary gateway
 when the sidebar shows all. Remote tiles and **New chat** open directly in the
 selected gateway’s workspace. The sheet controls below apply to the primary gateway.
@@ -1390,9 +1420,7 @@ Setup: run `Scripts/setup-simulator-bridge.sh` (plus `brew install facebook/fb/i
 
 ### Bots
 
-The Chats rail badge follows regular conversations. The Bots rail badge follows
-Bot Chats, bot workers, and group rooms; work on both can appear at once.
-When the Bots sidebar is empty, roster diagnostics wrap inside its side margins.
+The Chats rail badge follows regular conversations. Agent main chats and group rooms now appear in the Chats sidebar rather than on a separate rail destination.
 
 Recognized bot mentions show their avatar-and-name pill inside your sent message bubble, whether picked from the **@** menu or typed manually. Saved history uses the current bot roster to recognize mentions. Picker selections follow unsent drafts and queued messages. A single resolved bot mention is submitted to that profile’s canonical Bot Chat, including when sent from another bot’s session. Queued mentions retain their recipient and wait their turn. Herm verifies the recipient’s profile and session before sending, and shows its reply in the current conversation. A busy or unconfirmed recipient shows an error. Selected bots accept one text request per message; attachments or multiple recipients keep the draft with an explanation.
 
@@ -1418,14 +1446,14 @@ The forward-message composer keeps the insertion point with newly typed text whe
 
 When multiple gateways are registered, bot rail hover cards identify the owning gateway. In All gateways, avatars also show a desktop or globe badge. Selecting a bot filters conversations while keeping the rail on All gateways. Choose All gateways again to clear the bot filter.
 
-- **Bots** in the rail’s **…** menu opens the bot chats page. It lists bot main chats and group rooms in order of recent activity. Bot rows show the avatar, name, role, last message, time, and unread count. Click a bot to open its main chat beside the list. The page reopens your last bot or the default bot. Other bot conversations appear in **Chats**.
+- In **Chats**, choose **Agents & Groups** for the full list. Click an agent for its main chat or the pencil to start a separate chat. Click a gateway heading to collapse or expand its agents. Its working count stays visible. Branches link recent sessions to their agent. The arrow collapses them and **Show more** reveals older ones. Drag an agent by its name or avatar onto another agent in the same gateway to change the order. Filtering by agent also narrows **Groups** to its rooms. **Needs you** appears above the roster only when a conversation needs input, across agents in the current gateway scope.
 - Bot rows show **No message yet** in the usual preview line when there’s no message to preview.
   On the same uninterrupted connection, clicking the already-open, healthy Bot Chat with the same confirmed session pointer leaves it in place. After a reconnect, the next selection reloads it. Retry and Refresh still reload it.
-- **Folders** on the Bots page group bots and group chats: use the disclosure arrow or folder header to expand or collapse, drag bot or group rows in and out within their gateway, including in **All Gateways** (folders open under a drag, spring open when collapsed and bounce as a row lands), drag folders to reorder, and use their menu to rename or delete them. In **All Gateways**, the gateway heading’s context menu can create its first folder. Row menus also offer **Move to Folder**. Folders are Hermes Agent Desktop's bot sections: a bot's folder is saved on its profile and syncs with Hermes Agent Desktop and other clients, while folder order, collapse state and group-chat placement stay on this Mac. The **+** menu creates a bot, a group chat or a folder; **New Bot** opens a form in the chat area with a live face preview and a model picker. If a created bot's role cannot be confirmed, retrying finishes the role rather than creating another profile. If creation itself cannot be confirmed, check the Hermes roster before starting a new request.
+- **Agents & Groups** lists folders, agents, and group chats together per gateway. Choose **Manual order** to drag them into place. Drop on a folder’s center to file an item or near its edge to place it alongside the folder. **Newest first** sorts by activity and preserves the manual order. Reorderable pinned chats have their own sort menu. In **Projects only** and **All**, dropping a project into a new position switches the list to **Manual order**. **Newest first** uses the latest loaded conversation in each project. The **…** menu separates **Agent layout** from **Agent order**. The **+** menu creates an agent, a group chat or a folder; **New Agent** opens a form in the chat area with a live face preview and a model picker. If a created agent's role cannot be confirmed, retrying finishes the role rather than creating another profile. If creation itself cannot be confirmed, check the Hermes roster before starting a new request.
 - On a bot's main chat, the toolbar shows its avatar and name. On a remote gateway, the gateway badge stays beside them. If the bot has no chat yet, opening it prepares the chat on its gateway and shows **No messages yet** until you send the first message. **Bot settings** in the toolbar ⋯ menu opens the bot's profile editor as a tab, with a full-height scrolling form and a compact save footer.
 - Use ⋮ or right-click a bot row for its conversation, folder, and profile actions. **Edit Profile…** and **Delete Bot…** follow the bot’s gateway. Editable fields include avatar, title, model, `SOUL.md`, skills, toolsets, and MCP servers. Deletion requires Hermes support and asks you to confirm which profile and data to remove. The default bot is protected.
 - The bot editor keeps vertical space around model actions so Keep and Edit sit clear of the card border and dividers.
-- **Group chats** bring selected bots into a shared room, with member replies, tool activity, unread indicators, and pending approvals. In-view messages remain visible as the transcript updates. Split panes and pop-outs showing the same room share its live refresh, and replies reuse indexed member tool activity. Scroll up to read earlier messages. The floating **Scroll to bottom** button counts new bot replies in the current thread and returns you to the latest. The empty composer can offer an Apple Intelligence follow-up based on the open group thread. Press **Tab** to insert it as a draft. When there’s no suggestion, the mention hint appears. Attach files with **+ → Attach File**, by dragging them onto the composer, or by pasting copied files or clipboard images, when the gateway supports room attachments (up to 15 MB each). Review or remove uploaded files before sending. Open rooms restore attachment controls after reconnecting. The composer offers Stop while a send is pending or turns are running; Hermes decides whether it can stop the work. Errors appear as toast notifications. They live on the Bots page beside the bots' main chats; start one with **+** next to the search field. Rooms and their history stay in Hermes. Existing rooms stay listed during a reconnect or while their gateway’s room driver starts. The driver must be ready to send messages or create a room. In a group room, use the inspector’s **Conversation** picker to open a session beside it. **Edit Group** saves roster changes in place for idle groups with local members on supported gateways. Messages with attachments clear from the composer when Hermes accepts them. Member replies show image and video previews and file actions for delivered documents, using the same reply renderer as Chats.
+- **Group chats** bring selected bots into a shared room, with member replies, tool activity, unread indicators, and pending approvals. Rooms open at the latest message. Scrolling up keeps your place as new replies arrive. Split panes and pop-outs showing the same room share its live refresh, and replies reuse indexed member tool activity. Scroll up to read earlier messages. The floating **Scroll to bottom** button counts new bot replies in the current thread and returns you to the latest. The empty composer can offer an Apple Intelligence follow-up based on the open group thread. Press **Tab** to insert it as a draft. When there’s no suggestion, the mention hint appears. Attach files with **+ → Attach File**, by dragging them onto the composer, or by pasting copied files or clipboard images, when the gateway supports room attachments (up to 15 MB each). Review or remove uploaded files before sending. Open rooms restore attachment controls after reconnecting. The composer offers Stop while a send is pending or turns are running; Hermes decides whether it can stop the work. Errors appear as toast notifications. They live on the Bots page beside the bots' main chats; start one with **+** next to the search field. Rooms and their history stay in Hermes. Existing rooms stay listed during a reconnect or while their gateway’s room driver starts. The driver must be ready to send messages or create a room. In a group room, use the inspector’s **Conversation** picker to open a session beside it. **Edit Group** saves roster changes in place for idle groups with local members on supported gateways. Messages with attachments clear from the composer when Hermes accepts them. Member replies show image and video previews and file actions for delivered documents, using the same reply renderer as Chats.
   Sent messages and their list previews show **Pending** until confirmed. If a send fails, the message stays visible and copyable as **Send failed**; a matching room-log message replaces it without a duplicate.
   Long rooms keep their thread history current while you read.
   If remote-bot setup fails after a group is created, **Retry Setup** resumes the unfinished registrations in that room. Closing the sheet leaves the room and confirmed registrations intact.
@@ -1436,8 +1464,7 @@ When multiple gateways are registered, bot rail hover cards identify the owning 
   - A reply that lands while its room is off screen posts a notification with the member's face; clicking it opens the room at that message.
 - **Routines** for each bot, backed by Hermes cron jobs.
 - The welcome screen shares the voice orb’s animated Herm face and pointer reactions for the selected Bot, only when Hermes reports the `hermes-bots` plugin enabled. Disabled or unconfirmed plugin status keeps the plain orb.
-- **Bot appearance** — Open the gear menu → **Bot appearance** or **Settings → Appearance**. Hover over a face to preview it, then click to select its look and motion together. **Herm** is the default and keeps each bot’s original face. **Grok style** pairs a solid shape with two white eyes that glance ahead of each head turn. It hides profile accessories while keeping your choices saved. **Muse style** has a fluffy cloud shape and gentle nods. Grok and Muse both follow the pointer over the face. Reduce Motion keeps them still.
-- **Bot gestures**. The gear menu’s **Bot appearance** panel and **Settings → Appearance** have separate switches for **Activity gestures** and **Hover gestures**. Both start on and apply to all avatars on this Mac, including bots with individual looks and uploaded portraits. Turn off activity gestures to keep expressions and status marks without the hops and tilts. macOS Reduce Motion takes priority.
+- **Bot appearance** — Open the gear menu → **Bot appearance** or **Settings → Appearance**. Hover over a face to preview it, then click to select its look and motion together. **Classic** is the default. Idle bots keep their original eyes open, smile and give a short wave on hover. **Blink** pairs a softly shaded shape with two white eyes that rest upright in the center and glance ahead of each head turn. It hides profile accessories while keeping your choices saved. **Plush** has a soft fleece finish and round white eyes with dark pupils. Blink and Plush both follow the pointer over the face. Reduce Motion keeps them still.
 - **Individual looks** — In **Edit Profile**, enable **Custom appearance on this Mac**, choose a preset and save. Turn it off and save to use the shared preset again. Local choices follow the profile ID across gateways. Uploaded images and saved PNGs stay unchanged.
 - **Herm Faces**: Open ⋮ beside the Bots search field and choose **Generate Herm Faces**. **Fill Missing** saves faces for bots without an avatar on the named gateway. **Regenerate All…** asks before replacing every avatar on that gateway, including uploads. Bots without uploaded art get a face seeded from their profile ID, with nine silhouettes including a capsule, rounded triangle, and rounded hexagon. If a bot has no saved accessory choice, its live Herm Face gets one automatically. Existing Herm Faces don’t need regeneration. Use **Edit Profile → Name** to change how a bot is named in Herm without changing its Hermes profile ID or chats. The large avatar preview updates as you type, and the saved name shapes the live Herm Face in chat and the notch. Uploaded artwork stays unchanged. Clear the field to restore the Hermes name and face. In **Edit Profile**, choose **None**, **Beret**, **Round glasses**, **Bow tie**, **Headphones**, **Beanie**, **Sunglasses**, or **Scarf** and preview it before saving. Herm saves the accessory choice on the bot’s Hermes profile and applies it to live Herm Faces. The **Include Accessories** checkbox in **Generate Herm Faces** includes each bot’s saved choice in its PNG and assigns an accessory to bots without a saved choice. A bot explicitly set to **None** stays plain. Turn it off when generating to remove accessories from the affected live faces and their PNGs. Generate with it on again to restore saved choices. Uploaded artwork keeps its original appearance. Herm Face accessories are black with neutral shading. Eyes move first and the head turns to follow. Faces glance up while thinking, look side to side during tool use, tilt to listen and nod while replying. Working bots also peek sideways and skip, with very little stretch. Each accessory has its own motion. Reduce Motion keeps these effects still. The Clay skin gives live faces a soft fleece finish. Live full-color faces use an approved fill from the seeded face palette, stable by ID and shared with Office. The face shows what Hermes reports: thinking, running a tool, replying, done, failed, stopped, waiting on you, needs your approval, needs your answer, compressing context, queued, and voice listening. Existing faces update immediately when you switch skins. It follows your skin: hued on most skins, gray on E-Ink and Monochrome, accent-tinted on Phosphor and HUD, with ink outlines on Cartoon, Brutalist and E-Ink. Older glossy faces and pre-Herm Faces blobs saved to Hermes are recognized and drawn live; Regenerate All re-saves every Bot's face.
 - Choosing a bot in the navigation header limits conversations, projects, and new chats to that bot.
@@ -1609,8 +1636,10 @@ No plugin setup is needed.
 To watch the agent work, ask “Design three editable posters in Herm Design,
 one artboard at a time.” Agent editing uses the local terminal tool to call
 Herm’s built-in Design command. Approve it if your terminal policy prompts.
-A request like “Draft a new UI for this page” opens Design when the local
-agent starts the turn. The first successful edit can also open the tab. As the agent saves, artboards and
+The agent uses the conversation to decide when to open Canvas for a visual
+draft or a revision. You can follow up with “Try a quieter version” while
+working on a design. Canvas opens when the agent runs the local open command
+or saves its first edit. As the agent saves, artboards and
 layers appear in sequence. A pointer labeled **Herm** follows the saved layers
 and fades out. Click, pan or zoom to skip ahead. With macOS Reduce
 Motion enabled, each save appears immediately. **Fit Artboards** starts on
@@ -1654,7 +1683,7 @@ Use **Copy** to put a board image on the clipboard or drag the icon into another
 This version supports text, rectangles and ellipses. The canvas belongs to the
 local Hermes profile and session ID. A new session ID starts a separate canvas.
 
-Choose **Screen** (the monitor icon in narrow chats) beside the gateway name to open **Agent screen** in the side panel. Use the expand button for full screen and press **Esc** to return to chat. You can watch over SSH, through a direct gateway or Cloud, or on a local gateway with a supported sandbox. Viewing starts without keyboard or mouse input. If packages are missing on the gateway, review its setup command, run it in the server terminal, then choose **Reconnect**. Take control only when needed. In remote sessions, **Use this Mac…** lets the session request local commands. Review the working directory, command, and input each time: approved commands run with your Mac account’s permissions.
+Choose **Screen** (the monitor icon in narrow chats) beside the gateway name to open **Agent screen** in the active chat’s side panel, including when you’re connected to a secondary gateway. Use the expand button for full screen and press **Esc** to return to chat. You can watch over SSH, through a direct gateway or Cloud, or on a local gateway with a supported sandbox. Viewing starts without keyboard or mouse input. If packages are missing on the gateway, review its setup command, run it in the server terminal, then choose **Reconnect**. Take control only when needed. In remote sessions, **Use this Mac…** lets the session request local commands. Review the working directory, command, and input each time: approved commands run with your Mac account’s permissions.
 
 **Hermes Desktop plugin pages and panes.** Compatible full-page plugins such as [hermes-whiteboard](https://github.com/Adolanium/hermes-whiteboard) appear in the **…** destinations menu and can be pinned to the side rail. Pane plugins such as **Memory** open from the **+** menu or the empty tab picker in a local chat’s inspector. Pane tabs are scoped to the chat, can be reordered and closed like other inspector tabs, and don’t create side-rail destinations on their own. Integrations → Plugins shows which surfaces Herm can open. The host uses Hermes Desktop’s SDK and components in an isolated web view with Herm’s skin. Plugins reach Hermes through Herm’s connection and their own `/api/plugins/<id>` routes, with no direct network access. Themes and composer slots aren’t hosted. A surface that fails to load offers Reload. Release builds bundle the host from a Hermes checkout using `Scripts/build-desktop-plugin-host.sh` (requires `bun`). See [the ADR](docs/adr/0001-desktop-plugin-pages.md).
 
@@ -1690,7 +1719,7 @@ Recents, pins, and archives come from profiles the connected gateway can serve. 
 
 To use your Mac and a remote Hermes instance together, open **Settings → Gateway → Add gateway**. Choose **Remote gateway** for a Tailscale HTTPS URL, **Connect via SSH** for key-based SSH to the Tailscale host, or **Hermes Cloud** for a hosted agent. Choose **Save and connect** to keep the main gateway connected. Herm restores enabled gateways at launch and retries each independently after a disconnect.
 
-Click the connection icon in the sidebar rail to see each enabled gateway’s status, connection type, and Hermes version. The popover also shows the local messaging gateway’s process ID when available, offers a status refresh and confirmed restart, and links directly to **Settings → Gateway**. An unavailable gateway shows a recovery view in the chat with its name and a **Reconnect** button. The sidebar shows a compact status row and hides session results for that gateway until it recovers. Reconnect retries only that gateway. Other gateways stay visible, and open tabs and drafts are preserved. The rail popover shows the full diagnostic. After an SSH host reboot, reconnect asks Hermes Agent to reopen the tunnel. The connection check can start while a chat is loading.
+Click the connection icon in the sidebar rail to see each enabled gateway’s status, connection type, and Hermes version. The popover also shows the local messaging gateway’s process ID when available, offers a status refresh and confirmed restart, and links directly to **Settings → Gateway**. An unavailable gateway shows a recovery view in the chat with its name and a **Reconnect** button. The sidebar shows a compact status row and hides session results for that gateway until it recovers. Reconnect starts a fresh connection to a disconnected remote gateway immediately, even if an automatic retry is still pending. Other gateways stay visible, and open tabs and drafts are preserved. The rail popover shows the full diagnostic. After an SSH host reboot, reconnect asks Hermes Agent to reopen the tunnel. The connection check can start while a chat is loading.
 
 The connection indicator shows when macOS has no network path or is in Low Data
 Mode. Local Hermes remains usable. A remote chat keeps its draft and pauses

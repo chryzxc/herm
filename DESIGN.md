@@ -841,6 +841,8 @@ Selected items retain a stronger tonal fill and focused inputs have a clearer ri
 Clean Dark uses the same hierarchy with graphite surfaces and softer edges. Open-layout
 skins retain their unboxed treatment rather than inheriting Glass panel chrome.
 
+The skin popover, Appearance settings, and onboarding share a gallery card. Use a group inset around the preview, match its corners to the host card, and inset captions and checkmarks another 4pt horizontally and 2pt below. Keep the candidate skin’s controls inside the preview.
+
 **Skin identities.** Each skin has a short material signature in the gallery.
 Glass is native Liquid Glass with a neutral graphite tint (it absorbed the old macOS skin); Clean is porcelain.
 Hermes mirrors the Hermes desktop: GitHub Default neutrals, Nous blue, 4pt
@@ -981,17 +983,17 @@ session list. The avatar rows below follow the scope and keep each gateway’s
 saved bot order. In All gateways, the rail is one list: dragging an avatar
 moves it above or below bots of any gateway, and that cross-gateway order is
 saved separately, so single-gateway orders do not change. New bots start in
-their gateway's own order, primary gateway first. When the rail is off,
-and on the Bots page, put the shared neutral gateway chip and clear action
-at the top of the sidebar, outside the scroll view. Reserve the
-label width and clear action slot across selections so the controls and list
-below stay aligned. The clear action is shown only when filtered. The Chats
-bot picker comes next, then full-width
-search and compose. Brief activity pills overlay the search row without moving
+their gateway's own order, primary gateway first. With the rail off, place the gateway
+menu immediately to the right of New chat in a shared tool group beside search.
+Use matching 32pt targets with quiet icons. A stack represents All gateways.
+For a single selected gateway, show its device or network icon and a short name.
+Keep the full name available on hover and to VoiceOver. Keep the menu enabled
+when search and compose are unavailable. The Bots page keeps its
+gateway chip and clear action above the list. Brief activity pills overlay the search row without moving
 it. The shared activity icon leads each pill, followed by the bot's avatar, name,
 and status text. Approval and clarification requests take precedence over a generic
 waiting notice. The picker lists only bots on the chosen gateway and offers
-All bots within that gateway. The All bots label stacks up to three actual
+All agents within that gateway. The All agents label stacks up to three actual
 avatars from the current scope, with one per gateway before repeating a gateway.
 Each foreground avatar cuts out the layer behind it so faces never bleed through one another.
 It keeps the same footprint as a single avatar. In All gateways, it lists all visible bots grouped
@@ -1008,7 +1010,10 @@ show progress in the same row. Replace an unavailable gateway's rows with this s
 until its first or recovery refresh finishes. In All gateways, keep
 other gateways' rows and counts visible.
 For saved SSH gateways, Settings tests and popover reconnects use the same
-Hermes Agent relay. Reconnect verifies access while a chat is loading. Session
+Hermes Agent relay. A manual retry replaces a disconnected remote gateway’s
+pending attempt immediately. If the connection is live and only the session
+list failed, retry the read without disconnecting open chats.
+Reconnect verifies access while a chat is loading. Session
 and project refreshes can wait for the foreground transcript.
 Keep Unread, Needs you, Running and Archived in the existing section order.
 They follow the selected gateway filter. Needs you shows open approvals and questions
@@ -2506,6 +2511,61 @@ While dragging, the Chats list follows the divider as layout time allows and kee
 its scroll position. Open chat columns reflow during the drag on separate ticks.
 Feature-local AppKit splits keep their own frame-sized pane hosts and transitions.
 
+Below search, group the sliders icon, current view name, and down caret into one compact, unboxed menu on the left. Align the view actions on the right.
+The menu displays the saved view and offers All, Inbox, Agents & Groups, Sessions only,
+Projects only, and Runs. Selecting a view clears search and exits
+Pinned. Use an icon-only pin with a tooltip and accessible name in Inbox, Sessions only, and Projects only.
+In All, stack independently scrolling sections with sticky, draggable Pinned, Recents, Agents & Groups, Projects, and Automations headers. Omit gateway headings in All and show directory rows regardless of gateway collapse state in Agents & Groups. Start with Recents and Automations expanded. Keep actions in each expanded header.
+Anchor the insertion line to the top or bottom half of the hovered header. Keep drop targets stationary during hover, including the last header. Animate the reorder on drop.
+Runs opens automation history directly, with refresh and mark-all-read in the view toolbar.
+Show more reveals at most ten more sessions per click in recents, runs, dated lists, agents and projects.
+Use underlined 11pt metadata text for Chats pagination links, brightening to primary text on hover. Keep each agent and project limit independent. Show fewer restores the initial limit.
+Inbox, Sessions only, and Projects only offer the layout menu beside Pinned.
+Hide the layout menu during search and in Pinned. Group the switcher menu under Agent layout and Agent order.
+In Projects only, put Sort, Add, and Refresh in the view toolbar alongside the pin.
+In All and Projects only, drag the project icon or name within its gateway. Dim the source, show a folder preview, and mark the insertion edge. Use folder spring motion unless Reduce Motion is enabled. A successful move switches to Manual order from the visible order. Clicking toggles disclosure. Keep trailing actions outside the drag target. Preserve hidden profile positions and keep session ordering independent.
+Newest first uses the newest loaded session in each project without fetching collapsed histories. Show the agent-filtered project tree directly below the picker, with a disclosure for each folder. Switching between Horizontal list, Agent picker,
+and Agent rail preserves the view. Default to the horizontal list. With multiple
+gateways, mark the lower right of each avatar with the local or remote icon
+and include the gateway name in help and accessibility text. Clicking an
+avatar in the horizontal list or rail filters by agent and gateway. Highlight
+the selected agent and keep the full roster in place. Click again to clear
+the filter while retaining the explicit gateway scope. Preserve selection
+across layouts. Start the horizontal list with a non-draggable All tile
+that clears the agent filter. In all three layouts, show the selected agent’s
+Main chat as a larger card with a two-line preview above the conversation list.
+When the picker shows the selected agent, omit the duplicate avatar in Main chat,
+matching sessions and that agent’s message headers on the same gateway. Keep unread
+and activity marks visible. Align agent and group timestamps at the trailing edge.
+Use 14pt glyphs in 28pt square targets with 2pt spacing for trailing Chats view actions. Share the bare icon hover treatment and horizontal ellipsis. Fill the pin when Pinned is active.
+In Inbox, show conversations directly without a Recents heading, count, or disclosure.
+Place Mark all as read and Refresh before the pin and layout controls in the Inbox toolbar.
+With an agent selected, show Main chat above the list and keep both actions in its context menu.
+Offer Open main chat in the horizontal avatar context menu.
+Drag an avatar or its label horizontally to reorder it without selecting it. Keep the lifted item under the pointer as neighbors
+move. Holding at either horizontal edge scrolls the list. Share the rail’s
+per-gateway and All gateways orders, including VoiceOver adjustments.
+The picker replaces the list in the same area and
+filters by agent. Keep a selected agent visible with a clear action across views.
+The rail replaces both inline presentations. Show Needs you above the menu only for actionable requests.
+Use a filled amber warning triangle and a matching count beside Needs you. Align request avatars under the triangle and titles under the heading. Keep the reason and agent on a separate line. Leave space around the divider above the view menu.
+
+In Agents & Groups, mix folders, rooms, and agents at the top level per gateway.
+Indent folder members. Drop at an edge to reorder, or in the center of a folder to file a row.
+Default to Manual order. Newest first sorts siblings by activity, including the latest child
+of an agent or folder, and leaves saved positions intact. Give reorderable pinned sessions and
+the agent switcher independent order choices. Use the gateway header for group loading
+progress and compact inline indicators for pending sidebar lists.
+Use one search field and one creation menu for New Agent, New Group Chat, and New Folder.
+Offer a gateway submenu for multiple destinations. Keep Generate Herm Faces under More.
+Start each gateway expanded.
+Collapsing a gateway keeps its counts visible and preserves its agents’ session disclosures. Show the visible working count when
+positive, a working ring, a live detail when available, and Waiting for blocked
+agents. Use the latest activity time. Opening an agent and starting a new chat
+are distinct actions. Connect the newest two sessions to each agent with
+curved branches. Place status marks at the trailing edge beneath the time. Preserve session actions. Allow collapse
+and expansion to older sessions. Drag an agent onto another agent or its nested sessions to reorder within a gateway. Keep the order shared with the gateway picker and rail.
+
 Keep preview text at body size. A timestamp or selection change must not shift
 the row’s title. Use the same hover region for row actions and the full preview.
 Collapsible section labels accept Space and Return when focused. Underline the
@@ -2542,12 +2602,12 @@ gateway reconnects.
 
 Working and unread activity follows each session through selection, pinned rows,
 and project summaries; the notch uses the same session activity state.
-Each leading status slot shows one mark. Approval, clarification, running, and failure
+Each session row shows at most one status mark below the timestamp. Approval, clarification, running, and failure
 icons take precedence over the unread count. An unseen failed turn from history
-shows a red triangle using `dockDestructive` in that slot, including in All profiles. Status icons
-and unread counts share a 14pt mark size in a fixed 24pt column. Session titles start 2pt after
-the column and line up on rows with or without a mark. A wide `99+` badge can extend into the
-leading inset. Opening the session acknowledges
+shows a red triangle using `dockDestructive` in that slot, including in All profiles. Use a 14pt status mark and let unread counts grow inward.
+Align session titles with the section heading. Use regular body text for session titles, inline renaming, and Main chat. Replace the time with actions on hover or focus.
+Use a subtle rounded selection fill without a border. Give the agent avatar and gateway icon separate circular badges with 14pt content and equal compact insets. Keep project and source in separate compact pills, with the colored folder and project name together. Keep the message excerpt in the hover card. Let the project name use the space left by the badges, source, and trailing status. Use this same row under agents and projects.
+Opening the session acknowledges
 the history warning while retaining error details in the transcript.
 Approval and clarification marks follow open requests, not historical activity
 names. A confirmed answer clears the mark and refreshes the Needs you list.
@@ -2556,7 +2616,7 @@ Canonical Bot Chats belong to Bots and do not appear in Sessions, even if a
 gateway reports them as visible or pinned. Ordinary sessions owned by bots remain
 in Sessions. Match roster chat IDs within the owning gateway and profile.
 
-A fixed Search sessions field below the Bot header filters loaded session titles,
+A fixed Search chats field beside New chat filters loaded session titles,
 previews, and project names case-insensitively in the selected Bot scope. Nonempty
 search replaces the normal sections with deduplicated results in newest-first order,
 including pins and project sessions, independent of section disclosure and the recent
@@ -2564,10 +2624,11 @@ row limit. A count and no-match state describe loaded sessions; projection failu
 remain visible. Clearing search or pressing Escape restores existing disclosures.
 While the first search runs, use its results heading for the loading status.
 Search is transient presentation state and does not fetch transcript history.
-The sidebar ellipsis groups Bot rail and Bot menu under Bot switcher layout.
+The sidebar ellipsis also offers Agent switcher layout.
 Show sidebar sections remembers each section's visibility and stays open while
-checkboxes update the list. Only Pinned and Projects are enabled by default.
-Pinned starts collapsed and keeps its disclosure state while navigating.
+checkboxes update the list. Pinned is a filter only. Its button opens chats and
+message bookmarks directly, without a section header or disclosure. Keep it out
+of the section visibility menu and ignore saved Pinned disclosure preferences.
 Unread, Needs you
 (approval), Running, and Archived collapse independently in the selected Bot scope.
 They start collapsed. Recents cannot be hidden. Expanded live sections share one
@@ -2636,15 +2697,13 @@ when the inspector opens, using a 360pt conversation minimum (520pt in
 fullscreen). Expanding the inspector must not replace the conversation.
 Only the narrow single-workspace layout switches between those panes.
 
-The 56pt header bar holds the Bot switcher (avatar, name over role,
-chevrons-up-down when more than one Bot is visible). While a Bot's saved avatar is
+The inline agent picker shows the avatar, name, and a disclosure arrow. While a Bot's saved avatar is
 still loading, the avatar slot shows a small spinner instead of a stand-in face; a
 Bot whose avatar Hermes cannot serve shows its face. Each profile in the switcher
 has a drag handle; rows animate into their new order while dragging, unless Reduce
 Motion is enabled. The focused handle also supports arrow keys and accessibility
 adjustment. The local order survives restarts without changing selection
-or conversations. A labeled New chat button
-sits above Pinned in the session list. Top-level
+or conversations. New chat sits beside search. Top-level
 destinations (Today, Inbox, Kanban, the Tools group, and the Quota and
 Settings footer) are `DockNavRow`s. Settings shows the "Update" pill when a
 Hermes update is available. Tools, Pinned, Conversations, and Projects all use
@@ -2665,30 +2724,27 @@ for the rest. Keep project and session rows cardless and preserve 44pt action
 targets.
 
 The session-title popover uses `SessionNavSidebarSessionRow`, matching the
-Recents sidebar’s typography, status slot, timestamp, inline project pill, preview,
+Recents sidebar’s typography, status slot, timestamp, inline project label, preview,
 selection, and Pin/More actions. Search and refresh remain in the popover header.
 
 Session management follows a progressive action hierarchy: Pin is the only
 direct session-management control and shares the profile-scoped pinned store
-with the Pinned section. Rename, Hide/Show, and Delete live in the row’s More
+with the Pinned filter. Rename, Hide/Show, and Delete live in the row’s More
 menu and native context menu. Rename edits inline; visibility and deletion
 remain Hermes-authoritative mutations, with a shared confirmation/error
 surface. Runtime controls (steer, branch, compress, interrupt, and model
 changes) stay with the active-session workspace rather than navigation.
 
-Conversations uses the same outline language as Projects: one collapsible
-header with count and refresh, ten newest sessions by default, and independent
-Show more/Show recent expansion. Show Mark all as read beside refresh when a completed
-conversation is unread; the Recents context menu also offers the action. It
-which updates seen timestamps and clears unread flags for all loaded conversations in that
-bot’s Recents, including rows under Show more. Preserve working, approval,
+Inbox shows the ten newest conversations by default. Show Mark all as read beside
+Refresh when a completed conversation is unread. It updates seen timestamps and
+clears unread flags for all loaded conversations in scope, including rows under Show more. Preserve working, approval,
 clarification, and failure states.
 Each session is a 50pt two-line row. The
 second line may combine relative time, an inline repository identity, and a
 single-line preview; missing values do not leave separators behind. Project
-pills show the saved repository path on hover. Repository
+labels show the saved repository path on hover. Repository
 identity is inline metadata rather than a capsule so the list remains calm at
-narrow sidebar widths. The Pinned section remains a separate presentation.
+narrow sidebar widths. The Pinned filter keeps its own ordering.
 Drag a Pinned row above or below another Pinned row to set its local order for
 the current bot or All scope. Use the same opaque drag pill and drop spring
 as folder reordering. The insertion line grows into place at the destination
@@ -2709,15 +2765,17 @@ one-shot executions, delegated subagent runs, per-member group runs, and Kanban
 workers are excluded from chat navigation, including pins, projects, archives
 and search. Scheduled runs remain under Automations.
 
-When an additional gateway is registered, session rows show a compact gateway
-pill with the saved name and device or network glyph. The gateway pill precedes
-profile, source, and project metadata. Pinned, Recents, Projects, Automations,
+Session rows show only the device or network
+glyph before source and project metadata at every width. Expose the gateway name on hover and to VoiceOver. Pinned, Recents, Projects, Automations,
 and search accept loaded sessions from the additional gateways. Each gateway
 also has a collapsible section with its own new-chat and refresh actions.
 Recents, Automations, and Search merge those rows by last update before
 limiting the visible list. Show more reveals ten rows per click and requests an
 older page when the loaded rows run short. The first read is bounded and keeps
-pinned conversations available.
+pinned conversations available. A short additional-gateway preview does not establish
+the end of saved history. Check the first history page when the list becomes visible.
+Use a separate cursor for each agent, starting at zero when a shared preview has few matches.
+Stop at the reported total and keep the gateway’s preview visible if a history read fails.
 Pinned preserves its manual ordering and Projects preserves its folder groups.
 The main gateway section starts collapsed since its chats already appear
 above it. A remote gateway shows a connection issue in its own section and
@@ -2734,8 +2792,7 @@ by the workspace toggle at the trailing edge.
 The sidebar shows the bot header and the enabled sections for the selected bot.
 Automations contains automation sessions separately from Recents, with its own
 disclosure and row limit. Unread, Needs you, Running, and Archived follow the
-existing sections by default. Recents, Projects, and Automations use a 6pt gap between their header
-action buttons. Saved section ordering remains customizable. Recents read every bot's
+existing sections by default. Inbox, Projects, and Runs use the shared Chats toolbar spacing. Saved section ordering remains customizable. Recents read every bot's
 chats from one all-profile sidebar read merged with the selected bot's fresher
 list. Other bots' history is baselined once from that read so first use shows no
 unread flood. Drag a section header onto another to change their order; the order
@@ -2744,16 +2801,15 @@ is a local preference. Bot folders reorder the same way on the Bots list.
 When more than one Bot is visible, the Bot switcher starts with a fixed
 "All" row (not reorderable) whose mark lines up to three Bot avatars in
 one row, the selected Bot first, with no overlap or backing. The choice is a local preference. It merges every
-Bot's pins into one Pinned section and every Bot's chats into Recents and
+Bot's pins into the Pinned list and every Bot's chats into Recents and
 search. The selected Bot's pins come from its own pinned list; other Bots' pins
 come from the all-profile read's `pinned` flag. While a Bot switch is still
 waiting for that Bot's own pin list, Pinned keeps the rows it already showed and
 takes the selected Bot's scan rows as a preview, so moving between pinned chats
 never empties the section. A scan row for the same chat settles its pin either
 way; a chat the bounded scan omits keeps the pin Herm last showed. Pin keys are profile-scoped. In
-this scope each row's second line starts with a compact profile pill (14pt
-avatar and Bot name in `.dockPill(compact:)`) before the source and repository
-identity. Opening a row switches to its owning profile and keeps the merged
+this scope the second line starts with a 14pt avatar. The accessible label
+and hover card identify the agent by name. Opening a row switches to its owning profile and keeps the merged
 scope. Picking a single Bot leaves the merged scope.
 
 In All gateways, the picker uses the same drag handles and saved order as
@@ -2822,22 +2878,23 @@ Older Hermes runtimes must show support as unavailable, never local-only pins.
 
 **Bot appearance** follows Density in the rail’s gear menu and in
 Settings → Appearance. Both show three labeled previews in one row.
-Herm comes first and is the default. A checkmark marks the saved choice. Hovering previews another preset without
+Classic comes first and is the default. A checkmark marks the saved choice. Hovering previews another preset without
 changing the selection. A click selects the artwork and motion together.
-Grok style draws paired white eyes directly on a solid seeded silhouette.
-The pair tilts together and follows the head around the contour. Narrow crowns
-keep the eyes lower and closer to center. Eyes lead each turn and occasionally shift
+Blink draws paired white eyes on a softly shaded silhouette. It shares Plush’s
+rounded lighting, Classic’s Glass reflections and the Clay skin’s fleece finish.
+The eyes rest upright at the center of every shape. They tilt with turns
+and dip on tapered shapes as they approach the edge. Eyes lead each turn and occasionally shift
 while the head holds still. This preset hides accessories and their picker
 without changing the saved profile accessory.
-Muse style uses a fleecy cloud with slower glances and a gentle nod. Herm
-keeps the original seeded shape, eyes and hover spin. Both new presets
+Plush has a fleece finish and round white eyes with moving dark pupils.
+Classic keeps the original shape and eyes. Idle avatars smile, look toward
+the pointer and wave once. A sustained hover can then start a full turn.
+The Classic tile previews the open-eyed smile and wave. Blink and Plush
 follow the pointer over the face and glance around while idle. Reduce Motion,
 hidden hosts and live resizing pause motion. Saved PNGs and uploads stay intact.
-The quick menu and Appearance share two independent, initially enabled switches.
-The Activity gestures switch controls whole-avatar movement and stride tiles.
-The Hover gestures switch controls greetings, pointer tracking and acknowledgments. These preferences apply
-across gateways on this Mac and preserve per-profile appearance choices. Status
-expressions and indicators remain available with either switch off.
+Both pickers show only the three presets. Classic previews an orange tile, Blink a
+blue circle and Plush a violet cloud on full-color skins. Activity and hover
+gestures run automatically when motion is enabled.
 
 Shared configuration reads and saves use the selected gateway and profile.
 Show the gateway’s supported choices, including plugin terminal backends.
@@ -3297,9 +3354,10 @@ creates the chat, keep the active Canvas tab open and save the artwork and
 undo history under its stored session ID. A runtime alias change must not
 switch documents.
 Agent edits use Herm’s built-in command through the local terminal tool.
-Open Design when the foreground local chat starts a requested visual draft,
-including UI mockups and redesigns. Keep the picker and first successful
-live design change as additional ways to reveal the canvas. Replay and background chats
+Let the agent interpret visual drafting requests and follow-ups in context.
+Reveal Canvas when its open command succeeds in the foreground local chat.
+Keep the picker and first successful live edit as additional ways to reveal
+the canvas. Replay and background chats
 must not steal focus. The inspector and its expanded page share selection, camera
 and text draft. Use the window's expanded page stack, with a sheet in narrow layouts.
 Keep controls in the toolbar and put the selected layer's actions below the canvas.
@@ -3690,16 +3748,14 @@ reply content must not replace or restyle this activity presentation.
 
 ### Generated replies
 
-Written chats, including bot and group chats, use ordinary Markdown. Existing
-generated surfaces project their readable text in the transcript without changing
-canonical Hermes records. The original artifacts remain accessible separately.
-Hermes inline widget directives in finished replies are the exception.
-
-Settings → Chat → Replies has a Generative UI toggle, on by default. Voice mode
-and Talk keep their generated visual previews. The dedicated review guide and
-artifact library retain their own presentation. Legacy rendering instructions
-remain hidden in chat. The shared session rule sets the Markdown default;
-written submissions do not append visual guidance.
+Settings → Chat → Replies has a Generative UI toggle, on by default. Written
+chats, including bot and group replies, enhance compatible Markdown tables,
+alerts and fact lists on completion. Show validated cards, diagrams and inline
+widgets alongside the prose. Keep streaming surfaces read-only and defer
+interactive content until completion. Disabling the setting restores readable
+Markdown without changing canonical Hermes records. Voice mode and Talk retain
+their visual previews when enabled. The review guide and artifact library keep
+their own presentation.
 
 Hermes owns execution and transcripts; there is no additional workflow engine
 or operational store. Rendering instructions travel through
@@ -3784,8 +3840,7 @@ A finished ```mermaid fence in a generated preview can render as a `.dockCard` w
 toolbar: the `mermaid` language label in metadata ink, a `DockSegmentedPicker`
 (Preview / Code), and compact secondary Copy and Expand actions. Preview is a
 native image scaled to fit the column (max 640 pt tall); Expand opens a
-`DockExpandedPage` at full size with scrolling. Written chat keeps the fence as an
-ordinary code block. Render failures show
+`DockExpandedPage` at full size with scrolling. With Generative UI off, written chat shows the source as a code block. Render failures show
 "Diagram unavailable", the reason, and a Show code link in the same card.
 Mermaid runs in one shared offscreen WebKit page with no network or storage, strict
 security level and SVG-only labels; the PNG result is cached per source and appearance.
@@ -4277,23 +4332,18 @@ the menu bare.
 
 ### Bots
 
-Bots shows each enabled gateway's roster in one scrollable list. The active
-gateway and its peers use the same collapsible section header with an icon and
-count. Under a header, the gateway's folders, Other heading and rows sit
-12pt further in, so they read as that section's contents. Every section
-lists its group chats as well as its bots, so a folder holding only rooms is
-never blank. Empty folders keep their header and actions. Disclosure follows the gateway when a different bot opens. Search matches
-bots across gateways and keeps results visible even in previously collapsed
-sections. The labeled gateway picker above search shares its selection with
-Sessions. Its menu shows All gateways and the individual gateways, with a check
-on the current scope. Selecting a bot opens its owning gateway. Each folder and
-group chat is edited on its owning gateway. The Bots sidebar reads the room
-list independently of driver readiness when the gateway advertises room
-listing. It keeps known rooms through reconnects and refreshes them when the
-connection returns. An open room shows driver unavailability in its subtitle
-while sending is unavailable. A gateway heading’s context menu
-can create a folder, even when the section is empty. Bot and group rows can be
-dragged into and out of that gateway's folders, and their Move to Folder menus remain available.
+Chats owns the only conversation sidebar. Under search, show **Needs you** only for actionable sessions across agents in the current gateway scope. Use the warning token only for the count. Keep the disclosure and All agents scope muted. Align request titles with session titles and show the reason before the small agent avatar and name on the second line. Open the exact owning session. The roster is separate from the scope picker: All agents shows **Agents**, while a single profile keeps its main chat shortcut. The plus action starts a separate session. Keep folders and picker ordering on their owning gateway. Show group chats alongside agents and match scoped rooms by local membership, not remote handles. Never auto-open an agent when the roster refreshes.
+
+In Groups, All gateways shows a collapsible heading for every gateway, including
+those with no rooms. Search expands the results without changing saved disclosure
+choices. Refresh each visible gateway’s group inventory independently of the
+agent roster, on connection and every 15 seconds while visible. Keep saved rooms
+available with a stale notice on disconnect. Show a zero count only after a
+successful read. If the connected profile lists no rooms, check the default
+profile on that gateway. Route subsequent room reads and actions to the profile
+that listed the room. A room opens on its owning gateway even when room IDs match.
+Open the transcript at the newest message unless a specific event was requested.
+Keep the current reading position when replies arrive while reading older messages.
 
 New Group Chat lists members under their gateway names and labels the room
 owner. Mixed groups include a bot on the owner gateway. Check the owner and
@@ -4378,9 +4428,7 @@ A move shows at once and drops back with a toast if Hermes rejects the write. Th
 order. Each is a flat sidebar group, not a card: a disclosure button and 12pt semibold name header
 with a folder mark at the trailing edge (open while expanded; the count follows
 the name when collapsed) that a more menu (Rename, New Folder, Delete Folder)
-replaces on hover. Its rows sit unindented under the header.
-Sections are 12pt apart, and once a folder exists the unfiled rows get an
-"Other" header in the same style so they never read as the last folder's. Clicking the header
+replaces on hover. Unfiled rows sit at the top level without an extra header. Clicking the header
 collapses it; New Folder starts an inline rename. Drag a row onto a folder to file it,
 onto the top-level area to take it out, and drag a folder header onto another
 to place it before that one (or onto the top-level area to move it last). Rows
@@ -4633,8 +4681,8 @@ The group composer's Files action is labeled **Attach File**. An open room reche
 Sent group messages appear in the conversation and list preview as Pending until confirmed. A failed send stays copyable with Send failed; an exact room-log match replaces the local message without a duplicate.
 
 In the Sessions title strip, a vertical ellipsis beside the Chat tiles button
-opens the themed Bot picker layout menu. Mark the active choice in the
-popover. **Bot menu** shows the inline picker. **Bot rail** replaces it with a
+opens the Agent switcher layout menu. Mark the active choice in the
+popover. **Agent rail** replaces the horizontal list or picker with a
 scrollable 72pt avatar column between the main navigation rail and the session list.
 Keep **All** above the scroll area when several bots are visible. Center the
 label on a neutral avatar tile the same size as the bot avatars. Both use a
@@ -4815,7 +4863,8 @@ answer rows in order. A question already present in the transcript keeps its row
 
 Desktop controls share the composer tray background. Keep the gateway name on
 one line with middle truncation and the full name in its tooltip. The monitor
-button opens Agent screen. Keep Use this Mac… and Stop Mac access labeled
+button opens Agent screen in the focused chat’s inspector, even when a secondary
+gateway is selected. Keep Use this Mac… and Stop Mac access labeled
 in remote chats, with command details and approval actions below.
 
 The composer background-process tray uses a shared disclosure with a terminal icon,
@@ -6646,8 +6695,8 @@ header switch the current view. Opening Chats from the rail or reopening Herm
 restores the default. One Chats rail destination is selected for either layout.
 Explicit session links and sidebar New chat open the conversation workspace
 without overwriting the preferred layout. The grid's page title is Chats, with New chat
-control and no modal Close action. There is no bot picker: tiles show every bot's chats at once. Use `DockExpandedPage`
-for the title row. When multiple gateways are available, the title accessory
+control and no modal Close action. Tiles show every agent’s chats at once. New chat offers a gateway choice when needed, followed by the shared searchable agent picker. Use `DockExpandedPage`
+for the title row. When multiple gateways are available, the picker at the right end of the toolbar
 selects one gateway and follows the Chats sidebar scope, defaulting to the primary
 gateway when the sidebar shows all. Switching gateways resets the grid identity.
 Secondary gateways use their existing session index, live events, projects, bots,
@@ -6662,7 +6711,7 @@ Keep the toolbar in place while the first tile set prepares. Show loading inside
 the existing tiles visible while an updated inventory or search result is prepared.
 The Tiles header uses a Show chat list icon to return to List. New chat uses a plus icon. When several bots exist, each tile
 shows its bot avatar (16pt) and name beside its project in the reserved metadata line. The Ready to review section header carries a trailing 24pt
-checks `DockIconButton` (Mark all as read), matching the sidebar Recents header.
+checks `DockIconButton` (Mark all as read), matching the Inbox toolbar.
 Refresh and New chat share the compact 28pt toolbar size and an 8pt gap. Narrow
 panels stack these actions when needed.
 A manual refresh keeps loaded tiles current; only a failed refresh marks them not current.
@@ -6875,8 +6924,10 @@ Use the documented data attributes when custom markup needs an explicit role.
 
 ### Generative visualization refinements
 
-Written chat does not request generated surfaces. Voice mode and Talk keep
-their visual previews, and the plugin keeps the catalog available on demand.
+Written chat favors Markdown for simple answers and requests a useful visual
+when interaction or structure helps. The plugin supplies the catalog on demand.
+Without it, written composer submissions use compact guidance in the hidden
+settings note. Spoken turns and dedicated artifact requests keep their own guidance.
 
 A native `map` block shows a verified place pin with a spoken-friendly title. Voice
 previews disable map interaction and fit the map in the existing glance slot.
