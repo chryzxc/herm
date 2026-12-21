@@ -1,5 +1,85 @@
 # Changelog
 
+## [0.9.0](https://github.com/chryzxc/herm/compare/v0.8.0...v0.9.0) (2026-12-21)
+
+
+### Features
+
+* **activity:** filter work records and rank model usage ([9dd4bbc](https://github.com/chryzxc/herm/commit/9dd4bbc177879442bb242cc51b4605b081e9d7a4))
+* **appearance:** update agent presets and move controls into rail settings ([4a3e952](https://github.com/chryzxc/herm/commit/4a3e9527d5b6f2f176309d0c8ed1214fed7f3d95))
+* **automation:** add workflow outlines, schedule inspector and failed-run filtering ([f46450c](https://github.com/chryzxc/herm/commit/f46450c33fe4df2bdc996d731ad32c901e494e42))
+* **automation:** derive fallback workflows from schedule instructions ([972021b](https://github.com/chryzxc/herm/commit/972021beadbcc4a599c38308cda72a715d72c172))
+* **browser:** share the active page across fullscreen and viewport changes ([e5e9c4a](https://github.com/chryzxc/herm/commit/e5e9c4a5a7982473853aeea4b6fd41bd1f0e9f9b))
+* **canvas:** open the owning inspector on confirmed design commands ([d0d16c6](https://github.com/chryzxc/herm/commit/d0d16c62bb9b4f94a2aaa26eeebd684928e0512e))
+* **chat:** render interactive written replies with fallback guidance ([f1399df](https://github.com/chryzxc/herm/commit/f1399df587ad93ae3917759ea3d853fae69c74ff))
+* **chats:** default to all and streamline sidebar updates ([28b8ba6](https://github.com/chryzxc/herm/commit/28b8ba6a59417ee536498afe028f9ebb43ffa892))
+* **chats:** unify agent and group navigation with scoped history and project ordering ([6929801](https://github.com/chryzxc/herm/commit/69298018f1ff77bfdd82396309e07a9e616721de))
+* **desktop:** add remote screen controls and per-command approvals ([#440](https://github.com/chryzxc/herm/issues/440)) ([32f7626](https://github.com/chryzxc/herm/commit/32f7626de5f5c6c3f622610485e93cac79e8ede9))
+* **island:** group activity across gateways and show limiting quota ([a7b10de](https://github.com/chryzxc/herm/commit/a7b10de9d3ea50aceb2da28e74c352b907839cbd))
+* **kanban:** add search and filters across board and list views ([d084e51](https://github.com/chryzxc/herm/commit/d084e51fe773c6a787dcb9c7741c33a49347ce04))
+* **office:** group idle bots and identify gateway rosters ([31ee769](https://github.com/chryzxc/herm/commit/31ee76905d670371f02780b57631bcb32ee5968f))
+* per-section sidebar scrolling, brand source marks and session hover card ([#436](https://github.com/chryzxc/herm/issues/436)) ([54e43b8](https://github.com/chryzxc/herm/commit/54e43b840408fd043312d76b3b450812d64ca46c))
+* **plugins:** support bundled routes and match native theme selection ([a544688](https://github.com/chryzxc/herm/commit/a5446882d79a19efa80d2bc6b5745e31512f56d5))
+* **sessions:** reorder overview sections and filter changed files ([3cb9f9d](https://github.com/chryzxc/herm/commit/3cb9f9d9aed3dc4e268dd5d6770cd81a5f2484ff))
+* show automation schedules across profiles and chart recent runs ([#435](https://github.com/chryzxc/herm/issues/435)) ([7af00cd](https://github.com/chryzxc/herm/commit/7af00cdd36aff3d4873f341c696d6e3f4372b14a))
+* **ui:** add compact pagination links and circular icon badges ([c1861af](https://github.com/chryzxc/herm/commit/c1861afd12e624915e79d960f2c53176ba7ac829))
+* **workspace:** add project actions, session shortcuts and review tools ([#437](https://github.com/chryzxc/herm/issues/437)) ([924ff71](https://github.com/chryzxc/herm/commit/924ff71e20722af47c160b1594475da1c8a954ab))
+* **workspace:** integrate gateway sessions, bot appearance and office activity ([c659750](https://github.com/chryzxc/herm/commit/c6597501f5677e776c2ddbfe26d9d08bfce610b8))
+* **workspace:** move workspace actions into the conversation menu ([1700603](https://github.com/chryzxc/herm/commit/1700603f6d262a4e0bda58f2cf6dd1a8acde1321))
+* **workspace:** scope new chats and automation navigation to the selected gateway ([cdf813a](https://github.com/chryzxc/herm/commit/cdf813ae8441a5b254f0f84e1d638e7b02817740))
+
+
+### Bug Fixes
+
+* **appearance:** keep skin previews inside the active gallery theme ([93abd7c](https://github.com/chryzxc/herm/commit/93abd7c8ae3ad5f2153bc3b48fcc15f7cd483f00))
+* **app:** protect local data and streamline GitHub refreshes ([#439](https://github.com/chryzxc/herm/issues/439)) ([d4b0b1a](https://github.com/chryzxc/herm/commit/d4b0b1a2d515fbac25bed5292ce1e06d10b145df))
+* **canvas:** default to the hand tool on each visit ([4ef58ff](https://github.com/chryzxc/herm/commit/4ef58ffdaa522c51e66d5d950d07557c4452f003))
+* **chat:** publish external tool updates without waiting for new messages ([13ea3d7](https://github.com/chryzxc/herm/commit/13ea3d7c8f9b4bc180fb543b1b7abba24ee74a67))
+* **chat:** reconcile background sends without confirming queued prompts ([3e0df11](https://github.com/chryzxc/herm/commit/3e0df114efb8658e6122348f23e54d35e59bdfbf))
+* **chats:** add horizontal padding to the sidebar view menu ([49fd9ea](https://github.com/chryzxc/herm/commit/49fd9eaebda994607855f845cccf25dcde8507be))
+* **chats:** centralize needs you status for pending session input ([24e8b7b](https://github.com/chryzxc/herm/commit/24e8b7b1deb4a993ae78c34e2c62983bff01e447))
+* **chats:** increase shared session titles to navigation size ([b1e311a](https://github.com/chryzxc/herm/commit/b1e311aebbdf4421e57277de9c8292f508d836db))
+* **chats:** keep stacked bot banners inside the session pane ([7f92bbb](https://github.com/chryzxc/herm/commit/7f92bbbfed3647580a819e3c1f658bc740e744a0))
+* **compatibility:** track display and lease methods used by the client ([821a313](https://github.com/chryzxc/herm/commit/821a3130325d210fcf0c83ebd26e9c5c3fb52c0c))
+* **desktop:** authorize SSH screen streams and load the async viewer ([d9550b1](https://github.com/chryzxc/herm/commit/d9550b153965779516f0c6a36a5ac6162e520143))
+* **desktop:** bind screen presentation to the selected connection and explain remote actions ([3dc86e3](https://github.com/chryzxc/herm/commit/3dc86e31632d2dcc547f1ab0cb464168cf8989e9))
+* **desktop:** support direct gateways and local sandbox screens ([4735ade](https://github.com/chryzxc/herm/commit/4735ade7cf3c30e7c7cdcae74aaedb7ffb6de8ba))
+* distinguish session headings, titles and timestamps ([00ac215](https://github.com/chryzxc/herm/commit/00ac2153770ae85ebf78547ddab2535938fe0899))
+* **gateway:** wait for network recovery before retrying remote connections ([00db1bd](https://github.com/chryzxc/herm/commit/00db1bd16eb84670712b699021e429276baf9b0b))
+* **groups:** keep default profile routes for rooms on named gateways ([d027c70](https://github.com/chryzxc/herm/commit/d027c7034efa089e40c90bf933281e4ea998d5c6))
+* **history:** advance capped pages and preserve the requested profile ([a3cf055](https://github.com/chryzxc/herm/commit/a3cf055e83bfadde768480e359bfe1693f79b7d9))
+* **inspector:** defer device discovery until the simulator tab is active ([29b0133](https://github.com/chryzxc/herm/commit/29b0133f53509d96869b94f626e175654e285aba))
+* **inspector:** resolve screen requests against the active gateway chat ([7f3f5de](https://github.com/chryzxc/herm/commit/7f3f5deac2e2372d0927f2e400b306108fe1df53))
+* **kanban:** retain step and dependency metadata on combined boards ([b7fe575](https://github.com/chryzxc/herm/commit/b7fe57539be5d00d8bd4ab7c84e4356f3f84b7e0))
+* **markdown:** preserve literal code and prevent passive transcript scrolling ([868f980](https://github.com/chryzxc/herm/commit/868f9805fbe30d162dd77475cd02bc1916b23ca5))
+* **office:** assign indoor overflow desks and let blocked walkers pass ([2cea24b](https://github.com/chryzxc/herm/commit/2cea24b40308e992f2b74a4bcadfc5ffb9bad024))
+* open design drafts and local html previews in the chat inspector ([ce77855](https://github.com/chryzxc/herm/commit/ce77855bfb438f3d8f5d5d2be92c4bbd9bb9060d))
+* **preview:** synchronize linked plans and adapt file headers to narrow panels ([d100981](https://github.com/chryzxc/herm/commit/d100981eff02791c34bc3d86e85a567a26665ade))
+* **sidebar:** replace section focus rings with a keyboard focus underline ([f6ffe19](https://github.com/chryzxc/herm/commit/f6ffe19db3037618166554dc00a834ddf0e3aad8))
+* **status-bar:** skip simulator polling until Xcode setup is complete ([6d47137](https://github.com/chryzxc/herm/commit/6d47137e37da0b553b8dd0fb72174a1472eba16e))
+* **tasks:** distinguish loading and unavailable boards from empty results ([d458858](https://github.com/chryzxc/herm/commit/d458858e33981b998be568bdfe84aaa6672a730e))
+* **theme:** improve glass contrast in light and dark appearances ([3e12eca](https://github.com/chryzxc/herm/commit/3e12eca8df3fc4c70249fdd21e890b9c94ba191b))
+* **ui:** align menu commands with themed icons across Herm ([dbf04f9](https://github.com/chryzxc/herm/commit/dbf04f90e6f4af63b8e4fa6150410a6bae3a3bf6))
+* **ui:** align themed controls, keyboard navigation and avatar imports ([51b2638](https://github.com/chryzxc/herm/commit/51b2638099867055146e4676000029e29c3171c8))
+* **ui:** integrate workspace updates and resolve desktop plugin theme crash ([b7745ca](https://github.com/chryzxc/herm/commit/b7745ca53ee340da3305f8184921c5631831edb6))
+* **ui:** keep actions, GitHub views and plugins consistent across skins ([#438](https://github.com/chryzxc/herm/issues/438)) ([ff67df6](https://github.com/chryzxc/herm/commit/ff67df63249f65ef2cf45240d240ae0ce5a188ba))
+* **ui:** keep status badges and card labels readable across themes ([7278bef](https://github.com/chryzxc/herm/commit/7278befc5f39cac75f30f51942b16e9ad49588d9))
+* **ui:** stabilize control sizing and improve theme contrast ([b0fb0e2](https://github.com/chryzxc/herm/commit/b0fb0e2b8652858ab5444c8f75c4a27d68eedd33))
+* **ui:** suppress system focus rings across herm and guard keyboard cues ([3331ff8](https://github.com/chryzxc/herm/commit/3331ff88d8a9c50e48ceb5f4bfccfcfcd7409e21))
+* **workspace:** clarify action types, scope and save controls in the editor ([e03e93e](https://github.com/chryzxc/herm/commit/e03e93ec4e441db59383f31431d19b80fbaf945b))
+* **workspace:** explain conversation and workspace actions on hover ([f307f8b](https://github.com/chryzxc/herm/commit/f307f8bd79d072747a10bb56c034fbf0f0d1b393))
+
+
+### Performance Improvements
+
+* **app:** skip unchanged preference and agent catalog updates ([6453f1c](https://github.com/chryzxc/herm/commit/6453f1cedc3896cbc2d1d6559af890734dd4f7fb))
+* **chat:** reduce redundant navigator pointer checks and guard scroll position ([e663c89](https://github.com/chryzxc/herm/commit/e663c89a49b5402582c9e3dc0a6613b1c141ce8e))
+* **chats:** reduce sidebar drawing and menu work while scrolling ([8bcb764](https://github.com/chryzxc/herm/commit/8bcb7646c55f5ee316b6cf71d895428dddc3f9b3))
+* **design:** index scene layers and reuse canvas text measurements ([8046152](https://github.com/chryzxc/herm/commit/80461523c49be63d01a82d2ee888f4591e4423cc))
+* **github:** reuse pull request indexes during refresh ([27e1a0d](https://github.com/chryzxc/herm/commit/27e1a0d633f938e3a84f19a403e2ef32421c1edf))
+* **projects:** parse off the main actor and batch membership updates ([fc4c6e4](https://github.com/chryzxc/herm/commit/fc4c6e459b03ee740cd5ac648ba06201855cd867))
+* **review:** skip redundant diff gutter redraws ([42cad7f](https://github.com/chryzxc/herm/commit/42cad7f7d741f269b02f083e600e6e8c36b9b555))
+
 ## [0.8.0](https://github.com/chryzxc/herm/compare/v0.7.0...v0.8.0) (2026-12-17)
 
 
