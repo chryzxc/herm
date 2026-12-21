@@ -2136,17 +2136,23 @@ extension ButtonStyle where Self == DockSecondaryButtonStyle {
 
 /// Inline navigation and disclosure stay recognizable in monochrome themes too.
 struct DockLinkButtonStyle: ButtonStyle {
+    var isPagination = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dockWorkspaceScale) private var workspaceScale
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovering = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let tint = configuration.role == .destructive ? Color.dockDestructive : Color.dockAccent
+        let linkColor = isPagination ? (isHovering ? Color.dockPrimaryText : Color.dockMetadataText) : Color.dockAccent
+        let tint = configuration.role == .destructive ? Color.dockDestructive : linkColor
         configuration.label
-            .dockFont(.control)
+            .dockFont(isPagination ? .metadata : .control)
             .foregroundStyle(tint)
             .underline(true, color: tint)
+            .frame(
+                minHeight: isPagination
+                    ? DockWorkspaceScale.points(DockButtonSize.compact.height, scale: workspaceScale) : nil
+            )
             .contentShape(Rectangle())
             .opacity(isEnabled ? (configuration.isPressed ? 0.7 : isHovering ? 0.85 : 1) : 0.42)
             .animation(reduceMotion ? nil : .dockFeedback(isHovering), value: isHovering)
@@ -2158,6 +2164,7 @@ struct DockLinkButtonStyle: ButtonStyle {
 
 extension ButtonStyle where Self == DockLinkButtonStyle {
     static var dockLink: Self { Self() }
+    static var dockPaginationLink: Self { Self(isPagination: true) }
 }
 
 extension TextFieldStyle where Self == DockGlassTextFieldStyle {
@@ -2429,15 +2436,25 @@ extension View {
         }
     }
 
+    /// Equal insets around a square icon keep the compact capsule circular at every density.
+    @MainActor
+    func dockIconBadge(size: CGFloat) -> some View {
+        frame(width: size, height: size).dockChrome { view, theme in
+            view.dockPill(
+                tint: nil, solid: false, compact: true, outline: nil, emphasized: false, theme: theme, circular: true)
+        }
+    }
+
     @MainActor
     private func dockPill(
-        tint: Color?, solid: Bool, compact: Bool, outline: Color?, emphasized: Bool, theme: DockThemeID
+        tint: Color?, solid: Bool, compact: Bool, outline: Color?, emphasized: Bool, theme: DockThemeID,
+        circular: Bool = false
     ) -> some View {
         let glassChip = !solid && theme.usesNativeMaterial
         let metrics = DockPillMetrics(compact: compact)
         return dockFont(DockPillMetrics.role, weight: .regular, design: .default)
             .environment(\.dockPillMetrics, metrics)
-            .dockPadding(.horizontal, metrics.horizontal)
+            .dockPadding(.horizontal, circular ? metrics.vertical : metrics.horizontal)
             .dockPadding(.vertical, metrics.vertical)
             .background {
                 if glassChip {

@@ -25,7 +25,7 @@ struct SessionInspectorEmptyView<ConversationCard: View>: View {
                 }
                 if entries.count > initialEntries.count {
                     Button(showsAll ? "Show less" : "Show more") { showsAll.toggle() }
-                        .buttonStyle(.dockSecondary)
+                        .buttonStyle(.dockPaginationLink)
                 }
             }
             .frame(maxWidth: 480)
