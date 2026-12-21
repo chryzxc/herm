@@ -2623,7 +2623,7 @@ and project summaries; the notch uses the same session activity state.
 Each session row shows at most one status mark below the timestamp. Approval, clarification, running, and failure
 icons take precedence over the unread count. An unseen failed turn from history
 shows a red triangle using `dockDestructive` in that slot, including in All profiles. Use a 14pt status mark and let unread counts grow inward.
-Align session titles with the section heading. Use regular body text for session titles, inline renaming, and Main chat. Replace the time with actions on hover or focus.
+Align session titles with the section heading. Use regular 13pt navigation text for session titles, inline renaming, Needs you titles, and Main chat. Keep previews at the 12pt body size. Replace the time with actions on hover or focus.
 Use a subtle rounded selection fill without a border. Give the agent avatar and gateway icon separate circular badges with 14pt content and equal compact insets. Keep project and source in separate compact pills, with the colored folder and project name together. Keep the message excerpt in the hover card. Let the project name use the space left by the badges, source, and trailing status. Use this same row under agents and projects.
 Opening the session acknowledges
 the history warning while retaining error details in the transcript.

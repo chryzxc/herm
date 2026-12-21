@@ -61,7 +61,7 @@ struct SessionNavConversationSessionRow: View, Equatable {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text(session.displayTitle)
-                    .dockFont(.body)
+                    .dockFont(.navigation)
                     .foregroundStyle(style.primaryText)
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -591,7 +591,7 @@ struct SessionNavBotSessionRow: View, Equatable {
                 HStack(spacing: 6) {
                     Text(bot.name)
                         .underline(rowFocused)
-                        .dockFont(.body)
+                        .dockFont(.navigation)
                         .foregroundStyle(style.primaryText)
                         .lineLimit(1)
                     Text("BOT")
@@ -844,7 +844,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             if isEditingTitle {
                 DockTextField("Session title", text: $titleDraft)
                     .textFieldStyle(.plain)
-                    .dockFont(.body)
+                    .dockFont(.navigation)
                     .foregroundStyle(style.primaryText)
                     .focused($titleFieldFocused)
                     .onSubmit { submitRename() }
@@ -856,7 +856,7 @@ struct SessionNavSidebarSessionRow: View, Equatable {
                 }
             } else {
                 Text(session.displayTitle)
-                    .dockFont(.body)
+                    .dockFont(.navigation)
                     .foregroundStyle(style.primaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)

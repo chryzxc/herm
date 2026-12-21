@@ -70,7 +70,7 @@ struct SessionAttentionRow: View {
                 .frame(width: 20)
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title).dockFont(.body).foregroundStyle(style.primaryText)
+                    Text(title).dockFont(.navigation).foregroundStyle(style.primaryText)
                     HStack(spacing: 5) {
                         Text(reason).layoutPriority(1)
                         Text("·")

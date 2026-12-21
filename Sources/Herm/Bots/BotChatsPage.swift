@@ -619,7 +619,7 @@ struct BotChatSidebarRowLabel: View {
             VStack(alignment: .leading, spacing: isScoped ? 6 : DockSidebarListMetrics.titleToPreview) {
                 HStack(spacing: 6) {
                     Text(isScoped ? "Main chat" : bot.name)
-                        .dockFont(isScoped ? .body : .navigation)
+                        .dockFont(.navigation)
                         .foregroundStyle(style.primaryText)
                         .lineLimit(1)
                         .layoutPriority(1)
