@@ -831,37 +831,34 @@ struct SessionNavQueue: View, Equatable {
                 .dockPadding(.trailing, 12)
             }
 
-            HStack(spacing: 6) {
-                sessionSearchField.disabled(!selectedGatewayIsReady)
-                DockToolGroup {
-                    sidebarNewChat(style: style)
-                        .disabled(!selectedGatewayIsReady)
-                        .accessibilityIdentifier("sidebar.newChat")
-                    if !showsBotRail && !gatewayWorkspaces.workspaces.isEmpty {
-                        sidebarGatewayPicker.compactScope(style: style)
-                            .accessibilityIdentifier("sidebar.gateway")
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    sessionSearchField.disabled(!selectedGatewayIsReady)
+                    DockToolGroup {
+                        sidebarNewChat(style: style)
+                            .disabled(!selectedGatewayIsReady)
+                            .accessibilityIdentifier("sidebar.newChat")
+                        if !showsBotRail && !gatewayWorkspaces.workspaces.isEmpty {
+                            sidebarGatewayPicker.compactScope(style: style)
+                                .accessibilityIdentifier("sidebar.gateway")
+                        }
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                 }
-                .fixedSize(horizontal: true, vertical: false)
-            }
-            .dockPadding(.horizontal, 12)
-            .dockPadding(.top, 4)
-            .dockPadding(.bottom, DockSpacing.tight)
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if includesPrimaryGateway, selectedGatewayIsReady { BotActivityBanner(roster: botMode) }
-                    ForEach(readySidebarGateways) { gateway in
-                        BotActivityBanner(roster: gateway.bots)
-                    }
-                }
-                .dockPadding(.horizontal, 8)
-                .allowsHitTesting(false)
-            }
-            .zIndex(1)
+                .dockPadding(.horizontal, 12)
+                .dockPadding(.top, 4)
+                .dockPadding(.bottom, DockSpacing.tight)
 
-            attentionSection(style: style, request: liveRequest)
-            globalRailBar(style: style)
-                .dockButtonSize(.standard)
+                attentionSection(style: style, request: liveRequest)
+                globalRailBar(style: style)
+                    .dockButtonSize(.standard)
+            }
+            .sessionActivityBanners {
+                if includesPrimaryGateway, selectedGatewayIsReady { BotActivityBanner(roster: botMode) }
+                ForEach(readySidebarGateways) { gateway in
+                    BotActivityBanner(roster: gateway.bots)
+                }
+            }
         }
         .frame(maxWidth: .infinity)
     }

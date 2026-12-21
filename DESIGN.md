@@ -2529,6 +2529,8 @@ The menu defaults to All, restores the saved view, and offers All, Inbox, Agents
 Projects only, and Runs. Selecting a view clears search and exits
 Pinned. Use an icon-only pin with a tooltip and accessible name in Inbox, Sessions only, and Projects only.
 Use overlapping chat bubbles for All in the menu. Reserve the four-square grid for Chat tiles.
+Anchor transient bot activity near the lower edge of search. Stack notices downward
+across gateways and clip the overlay to the session pane, clear of the window toolbar.
 In All, stack independently scrolling sections with sticky, draggable Pinned, Recents, Agents & Groups, Projects, and Automations headers. Omit gateway headings in All and show directory rows regardless of gateway collapse state in Agents & Groups. Start with Recents and Automations expanded. Keep actions in each expanded header.
 Anchor the insertion line to the top or bottom half of the hovered header. Keep drop targets stationary during hover, including the last header. Animate the reorder on drop.
 Runs opens automation history directly, with refresh and mark-all-read in the view toolbar.

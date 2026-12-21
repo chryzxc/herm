@@ -6,6 +6,47 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct SessionSidebarStickyHeaderTests {
+    @Test func activityBannersGrowDownFromSearchWithoutEnteringTheToolbar() async throws {
+        _ = NSApplication.shared
+        var firstTop: CGFloat?
+        for count in [1, 4, 12] {
+            var frames: [Int: CGRect] = [:]
+            let pane = Color.clear.frame(width: 300, height: 240)
+                .sessionActivityBanners {
+                    ForEach(0..<count, id: \.self) { index in
+                        Text("Agent \(index) is running").frame(height: 26)
+                            .onGeometryChange(for: CGRect.self) {
+                                $0.frame(in: .named("session"))
+                            } action: {
+                                frames[index] = $0
+                            }
+                    }
+                }
+                .coordinateSpace(name: "session")
+            let host = NSHostingView(rootView: pane)
+            host.setFrameSize(host.fittingSize)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = host
+            window.orderBack(nil)
+            defer { window.orderOut(nil) }
+            host.layoutSubtreeIfNeeded()
+            let deadline = ContinuousClock.now + .seconds(2)
+            while frames.count < count, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let top = try #require(frames[0]?.minY)
+            if let firstTop { #expect(top == firstTop) }
+            firstTop = top
+            var bottom: CGFloat = 0
+            for index in 0..<count {
+                let frame = try #require(frames[index])
+                #expect(frame.minY >= bottom)
+                if count <= 4 { #expect(frame.maxY <= 240) }
+                bottom = frame.maxY
+            }
+        }
+    }
+
     @Test func headersStayAtTheScrollViewportAcrossThemesAndWidths() async throws {
         let app = NSApplication.shared
         let oldAccessibility = app.value(forKey: "accessibilityEnhancedUserInterface")

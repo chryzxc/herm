@@ -629,7 +629,8 @@ select a bot on that gateway. Changing gateways keeps the
 sidebar header in place and does not switch the open chat. The sidebar stacks enabled session sections below
 search for the current scope. Click a section title or press Space or Return
 when it has focus to expand or collapse it.
-Brief activity banners beside Chats search lead with a status icon, followed by
+Brief activity banners stack downward from Chats search, keeping the toolbar clear.
+Each banner leads with a status icon, followed by
 the bot's avatar and name. They show running, finished, waiting for input,
 approval, and clarification.
 Inbox shows conversations directly below the toolbar and agent switcher. Main chat and session titles use the same regular text size as previews. In the bot picker, drag a profile's handle to reorder it,

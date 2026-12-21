@@ -36,6 +36,21 @@ extension View {
     }
 }
 
+extension View {
+    /// Keep every gateway's activity inside the session pane, including during transitions.
+    func sessionActivityBanners<Banners: View>(@ViewBuilder _ banners: () -> Banners) -> some View {
+        overlay {
+            VStack(alignment: .leading, spacing: 4, content: banners)
+                .fixedSize(horizontal: false, vertical: true)
+                .dockPadding(.horizontal, 8)
+                .dockPadding(.top, 16)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 /// The short-lived activity pills in the session navigation.
 struct BotActivityBanner: View {
     @ObservedObject var roster: BotModeModel
