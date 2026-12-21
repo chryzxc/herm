@@ -2519,7 +2519,7 @@ While dragging, the Chats list follows the divider as layout time allows and kee
 its scroll position. Open chat columns reflow during the drag on separate ticks.
 Feature-local AppKit splits keep their own frame-sized pane hosts and transitions.
 
-Below search, group the sliders icon, current view name, and down caret into one compact, unboxed menu on the left. Align the view actions on the right.
+Below search, group the sliders icon, current view name, and down caret into one compact, unboxed menu on the left. Keep 10pt of horizontal padding on each side inside the hover area. Align the view actions on the right.
 The menu defaults to All, restores the saved view, and offers All, Inbox, Agents & Groups, Sessions only,
 Projects only, and Runs. Selecting a view clears search and exits
 Pinned. Use an icon-only pin with a tooltip and accessible name in Inbox, Sessions only, and Projects only.

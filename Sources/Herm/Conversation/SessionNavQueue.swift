@@ -647,6 +647,7 @@ struct SessionNavQueue: View, Equatable {
                 DockIcon(.caretDown, size: 10, color: .dockSecondaryText)
             }
             .foregroundStyle(Color.dockPrimaryText)
+            .dockPadding(.horizontal, 10)
             .frame(minHeight: DockLayout.iconControlSize)
             .contentShape(Rectangle())
         }

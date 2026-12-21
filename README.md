@@ -597,7 +597,7 @@ Focusing an open column keeps each chat’s reading position. Open tabs keep the
 unsent drafts when you switch tabs or move between Chats and Bots. Older chat
 pages prepare in the background and reuse the navigator’s existing rows.
 Waiting history continues preparing if you resize the conversation at the edge.
-Click the view name beside the sliders icon below **Search chats** to choose **All**, **Inbox**, **Agents & Groups**, **Sessions only**,
+Click anywhere in the view menu below **Search chats**, from the sliders icon to the arrow, to choose **All**, **Inbox**, **Agents & Groups**, **Sessions only**,
 **Projects only**, or **Runs**. Chats defaults to **All** and remembers your last choice. Choosing a view clears search
 and exits **Pinned**. The pin icon filters to **Pinned** in **Inbox**, **Sessions only**, and **Projects only**. Click it again to clear the filter.
 **All** combines Pinned, Recents, Agents & Groups, Projects, and Automations. Each section scrolls independently so its header stays visible. Click a header to expand or collapse it. Drag it onto the upper or lower half of another header to place it before or after that section. Agents and groups appear directly under their section without gateway headings. Drag a project name onto another project in the same gateway. The highlighted line shows where it will land.
