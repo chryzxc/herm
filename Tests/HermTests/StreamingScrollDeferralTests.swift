@@ -30,8 +30,13 @@ struct StreamingScrollDeferralTests {
         streams[1].appendPresentation(" latest")
         streams[2].clearPresentation()
         #expect(presentations[2].snapshot(for: streams[2]).text.isEmpty)
-        try await Task.sleep(for: .milliseconds(120))
+        // A busy main actor may resume this test before the deferred sibling redraw.
+        let deadline = ContinuousClock.now + .seconds(3)
+        while presentations[1].snapshot(for: streams[1]).text != streams[1].text, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(presentations[1].snapshot(for: streams[1]).text == "Initial update latest")
+        #expect(presentations[1].snapshot(for: streams[1]).chunks == streams[1].chunks)
         #expect(presentations[2].snapshot(for: streams[2]).text.isEmpty)
     }
 
