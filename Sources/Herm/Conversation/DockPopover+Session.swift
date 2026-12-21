@@ -863,7 +863,7 @@ extension DockPopover {
             DockSectionHeader(
                 title: "Recents",
                 count: recent.isEmpty ? nil : recent.count,
-                style: style
+                style: style, titleRole: .navigation
             ) {
                 DockIconButton(
                     icon: .arrowsClockwise,

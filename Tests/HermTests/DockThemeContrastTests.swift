@@ -8,6 +8,21 @@ import Testing
 /// surfaces they sit on. Ratios are WCAG contrast.
 @MainActor
 struct DockThemeContrastTests {
+    @Test func sessionTitlesReservePrimaryInkForSelectionAndUpdates() {
+        for theme in [DockThemeID.glass, .clean, .storm, .mono] {
+            let palette = DockThemePalette(theme: theme)
+            #expect(palette.sessionTitleColor(selected: false, unread: false) == palette.secondaryText)
+            #expect(palette.sessionTitleColor(selected: true, unread: false) == palette.primaryText)
+            #expect(palette.sessionTitleColor(selected: false, unread: true) == palette.primaryText)
+            for status in [
+                SidebarSessionStatus.unreadComplete, .needsInput, .needsApproval, .needsClarification, .failed,
+            ] {
+                #expect(
+                    palette.sessionTitleColor(selected: false, unread: false, status: status) == palette.primaryText)
+            }
+        }
+    }
+
     private func resolve(_ color: Color, dark: Bool, opaque: Bool = true) -> NSColor {
         var out = NSColor.black
         NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {

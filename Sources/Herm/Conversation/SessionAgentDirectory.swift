@@ -147,7 +147,7 @@ struct SessionAgentDirectory<SessionRow: View>: View {
                 DockSectionHeader(
                     title: source.name, count: rooms.count + visible.count,
                     isExpanded: needle.isEmpty ? $isExpanded : nil,
-                    style: style
+                    style: style, titleRole: .navigation
                 ) {
                     if roomStatus == .loading && rooms.isEmpty && (isExpanded || !needle.isEmpty) {
                         DockLoadingIndicator().controlSize(.mini)

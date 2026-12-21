@@ -687,14 +687,15 @@ struct DockSectionHeader<Actions: View>: View {
     /// Hermes Desktop sets sidebar group labels (PINNED, SESSIONS) as tracked caps.
     private var capsLabel: Bool { theme.style.flatShell && !isContentHeader && icon == nil }
 
+    private var prominentTitle: Bool { isContentHeader || icon != nil || titleRole == .navigation }
+
     private func label(isExpanded: Bool?) -> some View {
         HStack(spacing: 6) {
             if let icon {
                 DockIcon(icon, size: 12, color: tint)
             }
-            // Sentence case, quiet weight: a label, not a banner.
             Text(title)
-                .dockFont(titleRole, weight: isContentHeader || icon != nil ? .semibold : .medium)
+                .dockFont(titleRole, weight: prominentTitle ? .semibold : .medium)
                 .underline(labelFocused && !isHovering)
                 .textCase(capsLabel ? .uppercase : nil)
                 .tracking(capsLabel ? 1 : 0)
@@ -702,7 +703,7 @@ struct DockSectionHeader<Actions: View>: View {
                 .truncationMode(.tail)
                 .layoutPriority(1)
                 .foregroundStyle(
-                    isContentHeader || icon != nil
+                    prominentTitle
                         ? style.primaryText
                         : (isHovering && isExpanded != nil ? style.secondaryText : style.metadataText))
             if let count {
@@ -727,11 +728,12 @@ struct DockSectionHeader<Actions: View>: View {
 extension DockSectionHeader where Actions == EmptyView {
     init(
         title: String, count: Int? = nil, isExpanded: Binding<Bool>? = nil, style: DockThemePalette,
-        isContentHeader: Bool = false, icon: Ph? = nil, tint: Color = .dockAccent
+        isContentHeader: Bool = false, titleRole: DockTypography.Role = .body, icon: Ph? = nil,
+        tint: Color = .dockAccent
     ) {
         self.init(
             title: title, count: count, isExpanded: isExpanded, style: style, isContentHeader: isContentHeader,
-            icon: icon, tint: tint
+            titleRole: titleRole, icon: icon, tint: tint
         ) { EmptyView() }
     }
 }

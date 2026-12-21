@@ -633,7 +633,7 @@ Brief activity banners stack downward from Chats search, keeping the toolbar cle
 Each banner leads with a status icon, followed by
 the bot's avatar and name. They show running, finished, waiting for input,
 approval, and clarification.
-Inbox shows conversations directly below the toolbar and agent switcher. Main chat and session titles are one point larger than previews throughout the chat lists. In the bot picker, drag a profile's handle to reorder it,
+Inbox shows conversations directly below the toolbar and agent switcher. Main chat and session titles are one point larger than previews throughout the chat lists. Semibold section headings separate the lists, and selected and unread chats stand out from ordinary rows. In the bot picker, drag a profile's handle to reorder it,
 or focus the handle and use the arrow keys. In **All gateways**, each bot can
 move within its gateway group and each gateway keeps its own order. Drag it to the top or bottom edge and hold
 there to scroll through a long list's hidden profiles in the same drag. The order is saved locally across restarts without changing the

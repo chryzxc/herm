@@ -16,7 +16,7 @@ struct SessionAttentionSection<Content: View>: View {
                     DockIcon(.warning, size: 16, weight: .fill, color: amber)
                         .frame(width: 20)
                         .accessibilityHidden(true)
-                    Text("Needs you").dockFont(.body, weight: .medium)
+                    Text("Needs you").dockFont(.navigation, weight: .semibold)
                     Text("\(count)").monospacedDigit()
                         .dockStatusPill(tint: style.fill(.amber), compact: true)
                     Spacer(minLength: 0)

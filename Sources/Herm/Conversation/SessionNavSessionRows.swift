@@ -4,6 +4,15 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension DockThemePalette {
+    func sessionTitleColor(selected: Bool, unread: Bool, status: SidebarSessionStatus = .none) -> Color {
+        if selected || unread || status == .unreadComplete || status.requiresInput || status == .failed {
+            return primaryText
+        }
+        return secondaryText
+    }
+}
+
 struct SessionNavConversationSessionRow: View, Equatable {
     let session: HermesSession
     let isSelected: Bool
@@ -62,7 +71,10 @@ struct SessionNavConversationSessionRow: View, Equatable {
             HStack(spacing: 6) {
                 Text(session.displayTitle)
                     .dockFont(.navigation)
-                    .foregroundStyle(style.primaryText)
+                    .foregroundStyle(
+                        style.sessionTitleColor(
+                            selected: isSelected, unread: session.hasUnreadUpdate || attentionDot != nil)
+                    )
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 SessionRowActivityIndicators(session: session, attention: attentionDot)
@@ -592,7 +604,11 @@ struct SessionNavBotSessionRow: View, Equatable {
                     Text(bot.name)
                         .underline(rowFocused)
                         .dockFont(.navigation)
-                        .foregroundStyle(style.primaryText)
+                        .foregroundStyle(
+                            style.sessionTitleColor(
+                                selected: isSelected || rowFocused, unread: session.hasUnreadUpdate,
+                                status: sessionStatus)
+                        )
                         .lineLimit(1)
                     Text("BOT")
                         .dockPill(tint: style.accent, compact: true)
@@ -857,7 +873,11 @@ struct SessionNavSidebarSessionRow: View, Equatable {
             } else {
                 Text(session.displayTitle)
                     .dockFont(.navigation)
-                    .foregroundStyle(style.primaryText)
+                    .foregroundStyle(
+                        style.sessionTitleColor(
+                            selected: isSelected || isHovered || rowFocused,
+                            unread: session.hasUnreadUpdate || marker?.unread == true, status: sessionStatus)
+                    )
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .modifier(WorkingTitleShimmer(isActive: sessionStatus == .working, color: style.accent))

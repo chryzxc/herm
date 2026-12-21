@@ -38,7 +38,9 @@ struct GroupChatSidebarRow: View {
                     Text(room.name)
                         .underline(rowFocused)
                         .dockFont(.navigation, weight: isSelected || isUnread ? .medium : .regular)
-                        .foregroundStyle(isSelected ? style.primaryText : style.primaryText.opacity(0.88))
+                        .foregroundStyle(
+                            style.sessionTitleColor(selected: isSelected || rowFocused || isHovered, unread: isUnread)
+                        )
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)

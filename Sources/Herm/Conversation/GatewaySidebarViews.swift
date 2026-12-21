@@ -155,7 +155,7 @@ struct GatewaySidebarRows: View {
                     title: gateway.settings.name,
                     count: gateway.reachability == .connected ? gateway.sidebarSessions.count : nil,
                     isExpanded: $isExpanded,
-                    style: style, icon: gateway.settings.mode == .local ? .desktop : .globe
+                    style: style, titleRole: .navigation, icon: gateway.settings.mode == .local ? .desktop : .globe
                 ) {
                     DockIconButton(
                         icon: .notePencil, label: "New chat on \(gateway.settings.name)", hasBackground: false,

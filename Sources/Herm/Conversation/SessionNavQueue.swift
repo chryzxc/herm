@@ -1749,7 +1749,9 @@ struct SessionNavQueue: View, Equatable {
             }
             .sessionSidebarRowsUnderStickyHeader()
         } header: {
-            DockSectionHeader(title: section.title, count: list?.count, isExpanded: expanded, style: style) {
+            DockSectionHeader(
+                title: section.title, count: list?.count, isExpanded: expanded, style: style, titleRole: .navigation
+            ) {
                 if let list {
                     conversationActions(list, type: type, style: style)
                 } else if open && section == .projects {
@@ -2439,7 +2441,7 @@ struct SessionNavQueue: View, Equatable {
                     && (count > 0
                         || (message == nil && unavailablePeers.isEmpty && !archiveLoading && !attentionLoading))
                     ? count : nil,
-                isExpanded: expanded, style: style
+                isExpanded: expanded, style: style, titleRole: .navigation
             )
             .frame(maxWidth: .infinity)
             .dockPadding(.top, style.sectionSpacing)

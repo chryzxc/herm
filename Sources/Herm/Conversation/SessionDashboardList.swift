@@ -271,7 +271,7 @@ struct SessionDashboardList: View, Equatable {
             isExpanded: Binding(
                 get: { !collapsed.contains(group) },
                 set: { if $0 { collapsed.remove(group) } else { collapsed.insert(group) } }),
-            style: style
+            style: style, titleRole: .navigation
         ) {
             Spacer(minLength: 0)
             if group == .review, let model {
