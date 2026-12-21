@@ -833,7 +833,7 @@ final class HermesControlRPC {
         else { throw HermesGateway.GatewayError.malformedResponse }
         let raw = UncheckedTranscriptValue(value: rows)
         let sessions = try await Task.detached {
-            try DockModel.parseAllBotSessions(["recents": ["sessions": raw.value]])
+            try DockModel.parseAllBotSessions(["recents": ["sessions": raw.value]], fallbackProfileID: profileID)
         }.value
         let next = offset + min(100, rows.count)
         return (sessions, next < total ? next : nil)

@@ -189,7 +189,9 @@ struct HermesNativeSessionHistory {
                     if !archived || row["archived"] as? Bool == true { count += 1 }
                 }
             }
-            cursor += size
+            // A named gateway may cap a page below the requested size. Appended
+            // pins beyond the requested window must not advance the cursor.
+            cursor += min(size, page.rows.count)
             if sidebar || (archived ? count : cursor) >= min(expected, want) { return (collected, expected) }
             guard seen.count > before, cursor <= 100_000 else { throw Invalid.response }
         } while true

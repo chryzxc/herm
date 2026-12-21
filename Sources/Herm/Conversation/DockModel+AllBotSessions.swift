@@ -299,7 +299,9 @@ extension DockModel {
 
     /// Parses `/api/profiles/sessions/sidebar`. A failed scan omits
     /// `recents.sessions`, so that shape throws instead of reading as empty.
-    nonisolated static func parseAllBotSessions(_ body: [String: Any]) throws -> [HermesSession] {
+    nonisolated static func parseAllBotSessions(_ body: [String: Any], fallbackProfileID: String? = nil) throws
+        -> [HermesSession]
+    {
         guard let recents = body["recents"] as? [String: Any],
             let rows = recents["sessions"] as? [[String: Any]]
         else {
@@ -308,7 +310,8 @@ extension DockModel {
         var seen = Set<ProfileScopedID>()
         return rows.compactMap { row in
             guard !isModellessFeed(row),
-                let session = parseSession(row, profileID: normalizedProfileID(row["profile"] as? String)),
+                let session = parseSession(
+                    row, profileID: normalizedProfileID(row["profile"] as? String) ?? fallbackProfileID),
                 seen.insert(session.scopedID).inserted
             else { return nil }
             return session
