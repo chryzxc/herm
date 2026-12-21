@@ -82,7 +82,7 @@ struct DesignSurface: View {
         }
         .task(id: visible) {
             guard visible else { return }
-            await workspace.refresh()
+            await workspace.activateCanvas()
         }
         .onReceive(DistributedNotificationCenter.default().publisher(for: DesignCommand.published)) { note in
             guard visible, workspace.owner.draft == nil, note.object as? String == workspace.owner.file.key else {

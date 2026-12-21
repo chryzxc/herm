@@ -168,6 +168,29 @@ struct DesignWorkspaceTests {
         #expect(state.editable && state.scene == scene)
     }
 
+    @Test func canvasStartsInPanModeAndRestoresItOnlyOnEntry() async throws {
+        let client = DesignFixtureClient()
+        try client.seed()
+        let model = DockModel(initialSessionID: "design-chat", loadArchives: false, rpcClient: client)
+        defer { model.shutdown() }
+        let workspace = DesignWorkspace(model: model, owner: try #require(DesignOwner(model)), file: client.file)
+        #expect(workspace.handTool)
+        workspace.handTool = false
+        await workspace.refresh()
+        #expect(!workspace.handTool)
+        workspace.placingPin = true
+        await workspace.activateCanvas()
+        #expect(workspace.handTool && !workspace.placingPin)
+        let count = try #require(workspace.scene?.boards.count)
+        workspace.addBoard(format: .desktop)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while workspace.saving && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(workspace.scene?.boards.count == count + 1)
+        #expect(workspace.handTool)
+    }
+
     @Test func nativeHandoffIncludesBoardAndNeverFollowsAReusedModel() async throws {
         let client = DesignFixtureClient()
         try client.seed()

@@ -1627,9 +1627,9 @@ Plugins and hub-installed skills show **New version available** when Hermes repo
 
 **Canvas** is built into Herm and updates with the app. In a local chat,
 open **+ → Canvas** and pick Desktop, Phone, Square or Letter before sending a
-message. **Add → Artboard presets** offers the same sizes later. Choose the
-hand tool to pan over artwork without moving layers. Press Escape to return
-to selection. Wider canvases also show text, rectangle and ellipse tools.
+message. **Add → Artboard presets** offers the same sizes later. Each time
+you open or return to Canvas, the hand tool lets you drag anywhere to pan.
+Press Escape or choose the arrow to select layers. Wider canvases also show text, rectangle and ellipse tools.
 The canvas stays in memory with the new chat draft until Hermes creates the
 session. Send a message before quitting Herm to save the artwork with that chat.
 No plugin setup is needed.
@@ -1672,7 +1672,7 @@ includes PDF export, refresh and deletion of the selected layer.
 With the canvas focused, ⌘Z and ⇧⌘Z undo and redo up to 20 manual edits
 in this chat. Each successful agent update starts a fresh history.
 
-Drag boards and layers, drop plain text onto a
+In selection mode, drag boards and layers, drop plain text onto a
 board, or double-click text to edit. Pan by scrolling, pinch to zoom and use
 **Fit** to follow new boards. With the canvas focused, ⌘0 fits, ⌘− and ⌘=
 zoom, arrow keys move a selection (Shift for ten pixels), and Return edits text.

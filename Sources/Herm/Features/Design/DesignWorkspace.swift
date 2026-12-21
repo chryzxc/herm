@@ -62,10 +62,16 @@ final class DesignWorkspace: ObservableObject {
         let target = followingAgent ? scene?.node(agentBoardID)?.frame : nil
         return .fit(target ?? scene?.bounds ?? .null, in: size)
     }
-    @Published var handTool = false
+    @Published var handTool = true
     @Published var placingPin = false
     @Published private(set) var pin: DesignPin?
     private(set) var review: DesignReview?
+
+    func activateCanvas() async {
+        placingPin = false
+        handTool = true
+        await refresh()
+    }
 
     func focus(_ node: DesignNode, in viewport: CGSize) {
         guard let scene, scene.node(node.id) == node else { return }
@@ -273,7 +279,6 @@ final class DesignWorkspace: ObservableObject {
         guard editable, let scene else { return }
         let start = scene.bounds.isNull ? .zero : CGPoint(x: scene.bounds.maxX + 80, y: scene.bounds.minY)
         camera = nil
-        handTool = false
         if let format {
             let board = DesignNode(
                 id: UUID().uuidString, kind: .board, board: nil,

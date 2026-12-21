@@ -3389,6 +3389,8 @@ selection. Escape exits the hand and pin tools. Wider canvases expose quick
 insert buttons for text, rectangles and ellipses when the target is clear.
 Extend the dotted workspace beneath floating control groups. Put creation and
 history at top left, feedback, review and workspace actions at top right.
+Activate the hand tool each time Canvas becomes visible so dragging over artwork pans.
+Keep the chosen tool during artwork refreshes.
 Keep tools and Layers at bottom left and zoom out, a live percentage menu,
 zoom in and Fit at bottom right. Show the artboard pager between them when
 it fits. Keep previous and next in Layers at every width. Float selection
@@ -3406,7 +3408,7 @@ properties on the canvas until Apply or Cancel. A newer revision invalidates
 the preview and disables Apply. Canvas undo and redo (⌘Z and ⇧⌘Z) apply only
 to recent manual edits since the last agent change.
 
-Drop plain text onto a board to add a layer. Drag a layer or board to move it.
+Drop plain text onto a board to add a layer. In selection mode, drag a layer or board to move it.
 Double-click text or press Return to edit. Preserve unsaved text across revisions
 and require review before saving against newer content. Ask Herm appends the
 selection as a removable context chip to the originating draft. The paperclip includes the rendered artboard.
