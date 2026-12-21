@@ -36,13 +36,13 @@ struct WorkActivityLoadingTests {
         let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
         let month = Calendar.current.dateInterval(of: .month, for: Date())!.start
         let previous = Calendar.current.date(byAdding: .month, value: -1, to: month)!
-        control.refreshWorkCalendar(month: month, repoPaths: [])
+        control.refreshWorkCalendar(month: month, repoPaths: [], loadPullRequests: { _, _ in [] })
         let first = control.workCalendarTask
         try await waitUntil { control.workCalendar?.month == month && client.pending.count == 1 }
         #expect(control.workCalendarLoadedAt[month] == nil)
-        control.refreshWorkCalendar(month: previous, repoPaths: [])
+        control.refreshWorkCalendar(month: previous, repoPaths: [], loadPullRequests: { _, _ in [] })
         let second = control.workCalendarTask
-        control.refreshWorkCalendar(month: month, repoPaths: [])
+        control.refreshWorkCalendar(month: month, repoPaths: [], loadPullRequests: { _, _ in [] })
         let third = control.workCalendarTask
         try await waitUntil { client.pending.count >= 2 }
         #expect(client.sessionCalls >= 2)
@@ -58,7 +58,7 @@ struct WorkActivityLoadingTests {
         let client = ControlledActivityClient()
         let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
         let month = Calendar.current.dateInterval(of: .month, for: Date())!.start
-        control.refreshWorkCalendar(month: month, repoPaths: [])
+        control.refreshWorkCalendar(month: month, repoPaths: [], loadPullRequests: { _, _ in [] })
         let task = control.workCalendarTask
         try await waitUntil { control.workCalendar?.month == month && !client.pending.isEmpty }
         client.releaseAll(failure: true)
@@ -68,11 +68,27 @@ struct WorkActivityLoadingTests {
         #expect(control.workCalendar?.range(from: month, to: .distantFuture).sessions.count == 1)
     }
 
+    @Test func failedPullRequestReadKeepsMonthRetryable() async throws {
+        let client = ControlledActivityClient()
+        let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
+        guard control.usesMacSources else { return }
+        let month = try #require(Calendar.current.dateInterval(of: .month, for: Date())?.start)
+        control.refreshWorkCalendar(month: month, repoPaths: []) { _, _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        let task = control.workCalendarTask
+        try await waitUntil { !client.pending.isEmpty }
+        client.releaseAll()
+        await task?.value
+        #expect(control.workCalendarSources[month]?.usage.first?.inputTokens == 123)
+        #expect(control.workCalendarLoadedAt[month] == nil)
+    }
+
     @Test func oldUsageCannotPublishAfterRebinding() async throws {
         let client = ControlledActivityClient()
         let control = ControlCenterModel(rpc: HermesControlRPC(client: client))
         let month = Calendar.current.dateInterval(of: .month, for: Date())!.start
-        control.refreshWorkCalendar(month: month, repoPaths: [])
+        control.refreshWorkCalendar(month: month, repoPaths: [], loadPullRequests: { _, _ in [] })
         let task = control.workCalendarTask
         try await waitUntil { control.workCalendar?.month == month && !client.pending.isEmpty }
         let dock = DockModel(rpcClient: WorkActivityLoadingClient())
@@ -121,7 +137,7 @@ struct WorkActivityLoadingTests {
         let month = Calendar.current.dateInterval(of: .month, for: Date())!.start
         let clock = ContinuousClock()
         let start = clock.now
-        control.refreshWorkCalendar(month: month, repoPaths: [])
+        control.refreshWorkCalendar(month: month, repoPaths: [], loadPullRequests: { _, _ in [] })
         let pending = control.workCalendarTask
         defer { pending?.cancel() }
         for _ in 0..<100 where !client.sessionsReturned || !client.usageStarted {

@@ -160,7 +160,12 @@ extension ControlCenterModel {
     }
 
     /// Shares in-flight month reads and reuses successful sources for one minute.
-    func refreshWorkCalendar(month: Date, repoPaths: [String], force: Bool = false) {
+    func refreshWorkCalendar(
+        month: Date, repoPaths: [String], force: Bool = false,
+        loadPullRequests: @escaping @Sendable (Date, Date) async throws -> [WorkPullRequest] = { start, end in
+            try await GitHubCodeHostService().mergedPullRequests(since: start, until: end)
+        }
+    ) {
         let calendar = Calendar.current
         let monthStart = calendar.dateInterval(of: .month, for: month)?.start ?? calendar.startOfDay(for: month)
         let monthEnd = calendar.date(byAdding: .month, value: 1, to: monthStart) ?? monthStart
@@ -214,9 +219,7 @@ extension ControlCenterModel {
                 let readsMacSources = usesMacSources
                 async let commits =
                     readsMacSources ? RepositoryService.commits(paths: paths, since: monthStart, until: monthEnd) : []
-                async let pullRequests =
-                    readsMacSources
-                    ? GitHubCodeHostService().mergedPullRequests(since: monthStart, until: monthEnd) : []
+                async let pullRequests = readsMacSources ? loadPullRequests(monthStart, monthEnd) : []
                 async let sessions = Self.workCalendarSessions(rpc: rpc, since: monthStart)
                 let usageDays = (calendar.dateComponents([.day], from: monthStart, to: Date()).day ?? -1) + 1
                 async let usage = Self.workCalendarUsage(rpc: rpc, days: usageDays)
