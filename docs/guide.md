@@ -563,7 +563,9 @@ remain editable, and the conversation menu offers retry if loading fails.
 The session-title popover reuses the sidebar session row, with matching typography,
 status marks, timestamps, inline project pills, previews, and session actions.
 
-![Chats sidebar and a conversation about offline maps](media/workspace-conversation.webp)
+[Explore the full workspace in dark and light Glass](workspace.md)
+
+![Sessions only with an offline maps conversation](media/workspace-sessions.webp)
 
 Workspace pages share Calendar’s top titlebar treatment, with sidebar toggles aligned
 beside the traffic lights. Chat uses three full-height panes: the session list,
@@ -699,7 +701,7 @@ Chats groups and sorts background session activity off the main thread.
 Focusing an already-loaded split column keeps both conversations live while
 the inspector follows the selected column.
 
-![New inspector tab choices](media/inspector.webp)
+![New inspector tab choices](media/workspace-tabs.webp)
 
 The inspector’s **Open a new tab** grid puts **Canvas** among its primary tools where available. Hovering or focusing a card highlights its edge while keeping the text and icons at their usual contrast. Use **Show more** for **Source Control** and the remaining tools, including Pull requests and Issues.
 Voice runs while the Talk tab shows. Choose **Conversation** from the inspector’s
@@ -1235,7 +1237,7 @@ records exist; ordinary outages and rate limits retain their existing error UI.
 
 ### Execution timeline
 
-![A session timeline comparing two parallel workers](media/timeline.webp)
+![A session timeline comparing two parallel workers](media/workspace-trace.webp)
 
 **Show slowest step** jumps directly to the longest comparable finished tool or model step, even when search or a lane filter would hide it.
 

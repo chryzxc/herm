@@ -10,7 +10,12 @@
 
 [Download for Mac](https://github.com/chryzxc/herm/releases/latest) · [Nightly build](https://github.com/chryzxc/herm/releases/tag/nightly) · [User guide](docs/guide.md) · [All 26 skins](docs/skins.md)
 
-![Herm’s Chats sidebar, a trail guide conversation and the message composer](docs/media/workspace-conversation.webp)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/skins/glass.webp">
+  <img src="docs/media/workspace-glass-dark.webp" alt="Herm in Glass with Agents &amp; Groups on the left, an offline map comparison in chat and two parallel workers in Timeline">
+</picture>
+
+[Dark Glass](docs/media/workspace-glass-dark.webp) · [Light Glass](docs/media/skins/glass.webp) · [Explore the workspace](docs/workspace.md)
 
 *The screenshots use fictional sessions and sample data. This tour follows the development build. Stable releases and earlier recordings may look different.*
 
@@ -30,15 +35,15 @@ Hover over the side notch or top island to see which sessions need a decision, w
 | --- | --- |
 | ![Top island showing bots working on two gateways](docs/media/notch-tasks.webp) | ![Top island showing provider allowances and reset times](docs/media/notch-quota.webp) |
 
-[Watch the side notch](docs/media/notch-side.mp4) · [Set up Voice mode](docs/voice-native.md) · [Customize the companion](docs/guide.md#hermes-companion)
+[See the side notch in Tasks and Quota](docs/workspace.md#the-notch) · [Watch the side notch](docs/media/notch-side.mp4) · [Set up Voice mode](docs/voice-native.md) · [Customize the companion](docs/guide.md#hermes-companion)
 
 ## Chats and inspector tabs
 
-Use **Chat tiles** to scan active conversations, or filter the list by bot, project or unread replies. Drag a chat into the conversation area to work in up to three columns. Each column keeps its own tabs and composer. The inspector follows the selected conversation.
+Choose **Agents & Groups** above the chat list to see group conversations and expand each agent’s sessions. Use **Chat tiles** to scan active conversations, or filter the list by bot, project or unread replies. Drag a chat into the conversation area to work in up to three columns. Each column keeps its own tabs and composer. The inspector follows the selected conversation.
 
 | Open an inspector tab | Follow a run in Timeline |
 | --- | --- |
-| ![Inspector tab choices including Talk, Conversation, Browser and Canvas](docs/media/inspector.webp) | ![Timeline showing overlapping tool calls and subagent work](docs/media/timeline.webp) |
+| ![Inspector tab choices including Talk, Conversation, Browser and Canvas](docs/media/workspace-tools.webp) | ![Timeline showing overlapping tool calls and subagent work](docs/media/workspace-trace.webp) |
 
 | To do this | Open |
 | --- | --- |
@@ -110,7 +115,7 @@ Turn a suggestion from **Tasks → To plan** into a task when you’re ready. As
 
 | Tasks grouped by status | Calendar in Week view |
 | --- | --- |
-| ![Current work with the active step and its owner](docs/media/tasks.webp) | ![Scheduled agent runs and a day agenda](docs/media/calendar.webp) |
+| ![Current work with the active step and its owner](docs/media/tasks.webp) | ![Scheduled agent runs and a day agenda](docs/media/workspace-week.webp) |
 
 **Automation** lists schedules by owner. Open one to inspect its instructions, delivery and recorded output, or pause it before the next run.
 
@@ -122,14 +127,11 @@ Turn a suggestion from **Tasks → To plan** into a task when you’re ready. As
 
 ## Appearance
 
-Choose a skin in **Settings → Appearance**. Try Notebook for ruled paper, Phosphor for green scanlines or High Contrast for stronger outlines. **Compact** density reduces spacing while keeping text at the same size. You can also [import a T3Code palette](docs/guide.md#appearance).
+Choose a skin in **Settings → Appearance**. See the workspace in [dark and light Glass](docs/workspace.md) or compare [Brutalist and Cartoon](docs/skins.md#paper-and-print) with [Storm](docs/media/skins/storm.webp). **Compact** density reduces spacing while keeping text at the same size. You can also [import a T3Code palette](docs/guide.md#appearance).
 
-<a href="docs/skins.md">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/skins-dark.webp">
-    <img src="docs/media/skins.webp" alt="The 26 built-in skin previews in Settings, from Glass and Clean through Hi-Fi and High Contrast" width="650">
-  </picture>
-</a>
+| Cartoon | Brutalist | Storm |
+| --- | --- | --- |
+| [![Cartoon with ink outlines](docs/media/skins/cartoon.webp)](docs/media/skins/cartoon.webp) | [![Brutalist with yellow accents](docs/media/skins/brutalist.webp)](docs/media/skins/brutalist.webp) | [![Storm with a dark blue workspace](docs/media/skins/storm.webp)](docs/media/skins/storm.webp) |
 
 [Compare the same conversation in every skin](docs/skins.md) · [Watch a skin change](docs/media/skins-demo.mp4)
 

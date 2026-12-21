@@ -4,11 +4,13 @@
 
 Open **Settings → Appearance** or choose **Skins** from the sidebar gear. The 26 built-in skins change the sidebar, messages, controls and composer. Compare them below using the same trail guide chat. Select any image to see the full-size capture.
 
-The examples use Herm’s native sidebar, transcript and composer with fictional messages from a temporary Hermes Agent database. The groups below are for browsing this guide. Skins that follow the system show one appearance here.
+The screenshots use fictional messages from a temporary Hermes Agent database. Glass, Brutalist, Cartoon and Storm show the full window with **Agents & Groups** and **Timeline**. The other previews focus on the conversation and composer. [Tour the workspace in dark and light Glass](workspace.md). The groups below are for browsing this guide. Skins that follow the system show one appearance here.
 
 [System and neutral](#system-and-neutral) · [Paper and print](#paper-and-print) · [Terminals and instruments](#terminals-and-instruments) · [Color and material](#color-and-material)
 
 ## System and neutral
+
+[View dark Glass at full size](media/workspace-glass-dark.webp)
 
 | Glass | Clean |
 | --- | --- |
