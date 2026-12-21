@@ -299,12 +299,13 @@ extension DockModel {
     }
 
     struct SessionAttention: Equatable {
-        let status: HermesStatus
+        let status: SidebarSessionStatus
         let summary: String
         let requestID: String?
         /// Answers the notch can send without opening the chat; empty when it must open.
         var choices: [String] = []
         var responseTarget: AttentionRequest? = nil
+        var profileID: String? = nil
     }
 
     func refreshSessionAttention() {
@@ -312,14 +313,23 @@ extension DockModel {
             SessionAttention(
                 status: .needsClarification, summary: String($0.transcriptText.prefix(180)), requestID: $0.requestID,
                 choices: $0.batch.count > 1 || $0.multiSelect ? [] : $0.choices,
-                responseTarget: $0.responseTarget)
+                responseTarget: $0.responseTarget, profileID: $0.profileID)
         }
         for (id, approval) in pendingApprovalsBySessionID {
             let what = approval.detail.isEmpty ? approval.title : "\(approval.title): \(approval.detail)"
             requests[id] = SessionAttention(
                 status: .needsApproval, summary: String(what.prefix(180)),
                 requestID: approval.presentation.requestID,
-                choices: [ApprovalChoice.once, ApprovalChoice.deny], responseTarget: approval.responseTarget)
+                choices: [ApprovalChoice.once, ApprovalChoice.deny], responseTarget: approval.responseTarget,
+                profileID: approval.profileID)
+        }
+        // Never copy a command, field name, login, or response into shared surfaces.
+        if let owner = sessionID, promptSessionIDs.contains(owner), requests[owner] == nil,
+            let id = valuePrompt?.requestID ?? desktopInteractions.pendingRequestID
+        {
+            requests[owner] = SessionAttention(
+                status: .needsInput, summary: "Open the chat to provide input.", requestID: id,
+                profileID: sessionProfileID ?? profileScopeID ?? "default")
         }
         let liveRequests = Set(requests.values.compactMap(\.responseTarget))
         let answers = attentionAnswers.filter { liveRequests.contains($0.key) }
@@ -328,21 +338,34 @@ extension DockModel {
         pendingPromptChanges.send()
     }
 
+    func currentAttention(in requests: [String: SessionAttention]) -> SessionAttention? {
+        promptSessionIDs.compactMap { requests[$0] }.filter {
+            $0.ownerProfileID == nil || isCurrentApprovalProfile($0.ownerProfileID)
+        }.max {
+            SessionAttentionPolicy.priority($0.status) < SessionAttentionPolicy.priority($1.status)
+        }
+    }
+
+    func indexedAttention(_ requests: [String: SessionAttention]) -> [String: SessionAttention] {
+        Dictionary(
+            requests.map { (rowSessionID($0.key), $0.value) },
+            uniquingKeysWith: { first, second in
+                SessionAttentionPolicy.priority(first.status) >= SessionAttentionPolicy.priority(second.status)
+                    ? first : second
+            })
+    }
+
     func sidebarPrompts(_ requests: [String: SessionAttention]) -> [ProfileScopedID: SidebarSessionStatus] {
         var result: [ProfileScopedID: SidebarSessionStatus] = [:]
         for (owner, request) in requests {
             let runtimeID = request.responseTarget?.sessionID ?? owner
             guard
-                let profileID = request.responseTarget?.profileID
-                    ?? pendingApprovalsBySessionID[owner]?.profileID
-                    ?? pendingClarificationsBySessionID[owner]?.profileID
+                let profileID = request.ownerProfileID
                     ?? quickSessionOwners[runtimeID]?.profileID
                     ?? (promptSessionIDs.contains(runtimeID) ? sessionProfileID ?? profileScopeID ?? "default" : nil)
             else { continue }
             let key = ProfileScopedID(profileID: profileID, resourceID: rowSessionID(runtimeID))
-            if result[key] != .needsApproval {
-                result[key] = request.status == .needsApproval ? .needsApproval : .needsClarification
-            }
+            result[key] = SessionAttentionPolicy.preferred(result[key] ?? .none, request.status)
         }
         return result
     }

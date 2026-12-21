@@ -297,12 +297,11 @@ struct OfficeMainSession: Equatable, Sendable, Identifiable {
     var lane: OfficePreviewLane { Self.lane(for: state) }
 
     static func lane(for state: String) -> OfficePreviewLane {
-        switch state.lowercased() {
+        if SessionAttentionPolicy.reported(state) != nil { return .blocked }
+        return switch state.lowercased() {
         case "idle", "completed", "done": .done
         case "working", "running", "active", "busy", "streaming": .running
-        case "needs_approval", "needs_clarification", "blocked", "failed", "error", "waiting_for_approval",
-            "waiting_for_input":
-            .blocked
+        case "failed", "error": .blocked
         default: .unknown
         }
     }

@@ -32,7 +32,7 @@ enum SidebarSessionStatus: Equatable, Codable, Sendable {
     var help: String { label }
 
     var requiresInput: Bool {
-        self == .needsApproval || self == .needsClarification || self == .needsInput || self == .blocked
+        SessionAttentionPolicy.priority(self) > 0
     }
 }
 
@@ -52,10 +52,7 @@ enum SidebarSessionStatusResolver {
         let isLive = session.isWorking
         if attention == .failure, !isLive { return .failed }
 
-        if session.id == activeSessionID {
-            if activeStatus == .needsApproval { return .needsApproval }
-            if activeStatus == .needsClarification { return .needsClarification }
-        }
+        if session.id == activeSessionID, let input = activeStatus?.attentionStatus { return input }
 
         let lifecycle: SessionLifecycleStatus = {
             if session.id == activeSessionID, let activeStatus {

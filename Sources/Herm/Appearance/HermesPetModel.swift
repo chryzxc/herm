@@ -104,9 +104,9 @@ final class HermesPetModel: ObservableObject {
             }
             self.updatePose()
         }.store(in: &subscriptions)
-        Publishers.Merge3(
+        Publishers.Merge4(
             model.$status.map { _ in () }, model.activityPresentation.$revision.map { _ in () },
-            model.$backgroundTasks.map { _ in () }
+            model.$backgroundTasks.map { _ in () }, model.$sessionAttention.map { _ in () }
         )
         .receive(on: RunLoop.main).sink { [weak self] in self?.updatePose() }.store(in: &subscriptions)
         eventID = model.eventRouter.subscribe { [weak self, weak model] type, params in
@@ -134,7 +134,8 @@ final class HermesPetModel: ObservableObject {
             visible
             ? Self.activityPose(
                 online: online && !stale,
-                attention: notchAttention || dock?.status == .needsApproval || dock?.status == .needsClarification,
+                attention: notchAttention || dock?.status.attentionStatus != nil
+                    || dock?.sessionAttention.isEmpty == false,
                 working: notchWorking || dock?.status == .working
                     || dock?.backgroundTasks.contains { $0.status == .running } == true,
                 tool: dock?.activeToolCalls.contains { !$0.isComplete } == true,

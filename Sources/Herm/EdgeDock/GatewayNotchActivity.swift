@@ -256,9 +256,10 @@ final class GatewayNotchActivity {
         let online = model.isHermesConnected
         let sessions = workspace.activitySessions
         let requests = model.sessionAttention
+        let indexed = model.indexedAttention(requests)
         var rows = EdgeNotchTask.build(
             current: nil, sessions: sessions, currentSessionIDs: [],
-            isOnline: online, attention: requests)
+            isOnline: online, attention: indexed)
         func sessionRow(id: String, profileID: String?) -> HermesSession {
             if let row = sessions.first(where: { $0.id == id && $0.profileID == profileID }) { return row }
             let reference = HermesSession(
@@ -268,14 +269,19 @@ final class GatewayNotchActivity {
         }
         var represented = Set(rows.compactMap(\.attentionRequest))
         for (owner, decision) in requests.sorted(by: { $0.key < $1.key }) {
-            guard let target = decision.responseTarget, represented.insert(target).inserted else { continue }
-            let session = sessionRow(id: model.rowSessionID(owner), profileID: target.profileID)
+            let target = decision.responseTarget
+            let session = sessionRow(id: model.rowSessionID(owner), profileID: decision.ownerProfileID)
+            if let target {
+                guard represented.insert(target).inserted else { continue }
+            } else if decision.profileID == nil || rows.contains(where: { $0.session?.scopedID == session.scopedID }) {
+                continue
+            }
             rows.append(
                 EdgeNotchTask(
-                    id: session.id, title: session.displayTitle, phase: .attention, statusLabel: decision.status.title,
+                    id: session.id, title: session.displayTitle, phase: .attention, statusLabel: decision.status.label,
                     detail: decision.summary, updatedAt: session.lastUpdatedAt, isCurrent: false,
                     isStatusCurrent: online, session: session, choices: decision.choices, attentionRequest: target,
-                    attentionState: decision.status == .needsClarification ? .clarification : .approval))
+                    attentionState: decision.status.activityState))
         }
         for failure in failures where failure.gatewayID == workspace.id {
             let session = sessionRow(id: failure.sourceID, profileID: failure.profileID)

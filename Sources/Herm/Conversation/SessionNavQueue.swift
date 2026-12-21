@@ -2139,9 +2139,9 @@ struct SessionNavQueue: View, Equatable {
             case .unread: return session.hasUnreadUpdate
             case .running:
                 return gateway.reachability == .connected && session.isWorking
-                    && attention[sidebarOwner(of: session)] == nil
+                    && attention[sidebarOwner(of: session)]?.requiresInput != true
             case .needsYou:
-                return gateway.reachability == .connected && attention[sidebarOwner(of: session)] != nil
+                return gateway.reachability == .connected && attention[sidebarOwner(of: session)]?.requiresInput == true
             case .archived: return true
             default: return false
             }

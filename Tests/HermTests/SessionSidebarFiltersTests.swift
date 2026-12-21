@@ -131,6 +131,52 @@ struct SessionSidebarFiltersTests {
         #expect(settled.results(rows, section: .needsYou, query: "", scope: scope, projectNames: [:]).isEmpty)
     }
 
+    @MainActor
+    @Test(arguments: ["sudo", "secret", "vault.unlock_prompt", "vault.save_login", "vault.code"])
+    func privatePromptsOverrideRunningUntilMatchingExpiry(method: String) throws {
+        let model = DockModel(initialSessionID: "runtime", loadArchives: false)
+        defer { model.shutdown() }
+        model.sessionStorageID = "stored"
+        model.status = .working
+        model.receiveGatewayEvent(
+            "prompt.request",
+            params: [
+                "session_id": "runtime",
+                "payload": ["method": method, "request_id": "request", "command": "private marker"],
+            ])
+        let request = try #require(model.sessionAttention["runtime"])
+        #expect(request.status == .needsInput)
+        #expect(request.responseTarget == nil && request.choices.isEmpty)
+        #expect(!request.summary.contains("private marker"))
+        let owner = session("stored", profile: "default", time: 1)
+        let other = session("stored", profile: "other", time: 1)
+        var snapshot = inputs(profile: "default")
+        snapshot.pendingPrompts = model.sidebarPrompts(model.sessionAttention)
+        let inventory = SessionSidebarFilterInventory(inputs: snapshot, confirmedRunning: [owner.scopedID])
+        #expect(inventory.status(for: owner) == .needsInput)
+        #expect(inventory.status(for: other) == .none)
+        let scope = SessionSidebarSearch.Scope(
+            mainChatIDs: [], showsAllProfiles: true, selectedBotID: nil, visibleBots: [])
+        snapshot.sessions = [owner, other]
+        #expect(
+            inventory.results(snapshot.sessions, section: .needsYou, query: "", scope: scope, projectNames: [:])
+                == [owner])
+        #expect(!inventory.matches(owner, section: .running))
+        let board = SessionDashboardBoard(snapshot: SessionNavSidebarSnapshot(inputs: snapshot))
+        #expect(board.rows.filter { $0.section == .attention }.map(\.session.scopedID) == [owner.scopedID])
+        let tasks = EdgeNotchTask.build(
+            current: nil, sessions: [owner, other], currentSessionIDs: [], isOnline: true,
+            attention: model.indexedAttention(model.sessionAttention))
+        #expect(tasks.count == 1)
+        #expect(tasks.first?.phase == .attention)
+        #expect(tasks.first?.session?.scopedID == owner.scopedID)
+        for id in ["stale", "request"] {
+            model.receiveGatewayEvent(
+                "prompt.expire", params: ["session_id": "runtime", "payload": ["request_id": id]])
+            #expect(model.sessionAttention.isEmpty == (id == "request"))
+        }
+    }
+
     private func inputs(profile: String) -> SessionNavSidebarSnapshot.Inputs {
         .init(
             activeSessionID: nil, activeStatus: nil, profileScopeID: profile,

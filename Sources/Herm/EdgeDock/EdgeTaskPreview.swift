@@ -290,24 +290,23 @@ struct EdgeNotchTask: Identifiable, Equatable {
                 return !currentSessionIDs.contains(session.id)
                     && !(current.isInProgress && session.isWorking && session.displayTitle == current.title)
             }
-            .filter { $0.isWorking || $0.hasUnreadUpdate || attention[$0.id] != nil }
-            .map { session in
-                EdgeNotchTask(
+            .compactMap { session -> EdgeNotchTask? in
+                let prompt = attention[session.id].flatMap { $0.matches(session) ? $0 : nil }
+                guard session.isWorking || session.hasUnreadUpdate || prompt != nil else { return nil }
+                return EdgeNotchTask(
                     id: session.id,
                     title: session.displayTitle,
-                    phase: attention[session.id] != nil ? .attention : session.isWorking ? .working : .finished,
-                    statusLabel: attention[session.id]?.status.title ?? (session.isWorking ? "Working" : "Finished"),
-                    detail: attention[session.id]?.summary
+                    phase: prompt != nil ? .attention : session.isWorking ? .working : .finished,
+                    statusLabel: prompt?.status.label ?? (session.isWorking ? "Working" : "Finished"),
+                    detail: prompt?.summary
                         ?? (session.isWorking ? activity[session.id] : session.displayPreview),
                     updatedAt: session.lastUpdatedAt,
                     isCurrent: false,
                     isStatusCurrent: isOnline,
                     session: session,
-                    choices: attention[session.id]?.choices ?? [],
-                    attentionRequest: attention[session.id]?.responseTarget,
-                    attentionState: attention[session.id].map {
-                        $0.status == .needsClarification ? .clarification : .approval
-                    }
+                    choices: prompt?.choices ?? [],
+                    attentionRequest: prompt?.responseTarget,
+                    attentionState: prompt?.status.activityState
                 )
             }
         return ([current].compactMap { $0 } + others).sorted { lhs, rhs in

@@ -237,12 +237,12 @@ struct ChatComposerView: View {
         // Session attachment can report working or offline while a saved exchange is already visible.
         let canReadSavedHistory =
             hasSavedHistory && !model.sessionActionsReady && model.streamingMessageID == nil
-            && model.status != .needsApproval && model.status != .needsClarification
+            && model.status.attentionStatus == nil
         let canReadLiveHistory = model.sessionActionsReady && !model.isRestoringSession && model.status == .idle
         return followUpSuggestionsEnabled && hostVisible && composer.text.isEmpty
             && model.composerIsEmptyForRecovery
             && model.sessionID != nil && (canReadSavedHistory || canReadLiveHistory)
-            && returnApprovalID == nil && model.valuePrompt == nil
+            && returnApprovalID == nil && model.currentAttention(in: model.sessionAttention) == nil
             && !model.isSending && model.currentSessionQueuedPrompts.isEmpty
             && !completions.isPresented && !dictation.isRecording && !speechInput.isRecording
     }

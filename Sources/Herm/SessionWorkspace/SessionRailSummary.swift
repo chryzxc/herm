@@ -64,7 +64,7 @@ struct SessionRailSummary: Equatable {
             DockModel.change(model.$status), DockModel.change(model.$isRestoringSession),
             DockModel.change(model.$isSending), DockModel.change(model.$isHermesConnected),
             DockModel.change(model.$approvalTitle), DockModel.change(model.$approvalText),
-            DockModel.change(model.$clarificationQuestion), DockModel.change(model.$valuePrompt),
+            DockModel.change(model.$clarificationQuestion), DockModel.change(model.$sessionAttention),
             DockModel.change(model.$todoPlan), model.latestPlanPromptChanges, workers,
             DockModel.change(model.$pinnedMessages), DockModel.change(model.$messagePinError),
             DockModel.change(workflow.$repository), DockModel.change(workflow.$changes),
@@ -110,8 +110,9 @@ struct SessionRailSummary: Equatable {
         if model.status == .needsClarification, let question = model.clarificationQuestion {
             summary.attention.append(.init(id: "question", title: "Question", detail: question))
         }
-        if let prompt = model.valuePrompt {
-            summary.attention.append(.init(id: prompt.requestID, title: prompt.title, detail: prompt.message))
+        if let prompt = model.currentAttention(in: model.sessionAttention), prompt.status == .needsInput {
+            summary.attention.append(
+                .init(id: prompt.requestID ?? "input", title: prompt.status.label, detail: prompt.summary))
         }
         if let plan = model.currentTodoPlan, !plan.items.isEmpty { summary.plan = plan }
         if let outputs, outputs.owner == owner { summary.outputs = outputs.records }

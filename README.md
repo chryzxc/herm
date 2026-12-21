@@ -37,7 +37,7 @@ Performance captures record callback timing and workspace updates locally. Enabl
 
 Unread session badges and the floating “new messages” control count AI responses only. User messages, tools, activity, system notices, errors, and empty streaming placeholders do not increase the count. Opening an unread session takes you to its first unread reply and marks the captured updates reviewed; a blue-tinted unread divider remains visible for that visit. A session you already viewed since Herm launched reopens where you left it instead; the divider still marks the first unread reply. The Bot picker counts unread sessions per Bot in a red badge, with a plus sign when the available session inventory is incomplete. Scrolling to the latest reply clears the floating count.
 
-The Bots list shows gateway-scoped unread reply counts, a spinner for active work, and approval or clarification indicators when a chat needs a response. Group unread counts reflect member replies.
+The Bots list shows gateway-scoped unread reply counts, a spinner for active work, and indicators for pending input when a chat needs a response. Group unread counts reflect member replies.
 
 Session titles line up with the section heading. Status icons and unread counts appear below the timestamp on the right. The unread count appears only when there is no approval, question, running, or error indicator. In long histories, a verified unread count can appear while earlier failed turns are still being checked. An unseen failed turn shows a red triangle there, including in All profiles. Opening the conversation acknowledges the history warning and retains the error details in the transcript.
 Read, idle sessions with verified counts check their history less often. Changes to the session or its read status still refresh the badge.
@@ -178,7 +178,7 @@ The notch changes to reflect what Hermes is doing, so you don't have to keep a t
 |---|---|
 | **Idle** | A thin, quiet rail on the screen edge. |
 | **Working** | A live indicator while Hermes is running a turn, a tool, or a background task. |
-| **Needs you** | The Chats sidebar lists sessions waiting for approval, clarification, or other input reported by the gateway. |
+| **Needs you** | The Chats sidebar, dashboard, and notch flag approvals, questions, and other pending input even while a tool is running. Open the chat to answer password, vault, and setup requests. |
 | **Finished** | A short announcement when a session completes, which stays marked until you open the result. Tool and background-task progress stays compact. |
 | **Offline** | A clear indicator when the local Hermes runtime isn't reachable. |
 

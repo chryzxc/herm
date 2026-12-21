@@ -49,7 +49,7 @@ extension DockModel {
         }
         var attention: [String: String?] = [:]
         for (sessionID, request) in sessionAttention {
-            attention[rowSessionID(sessionID)] = request.responseTarget?.profileID
+            attention[rowSessionID(sessionID)] = request.ownerProfileID
         }
         botMode.updateActivitySignals(
             BotActivitySignals(sessions: rows, attention: attention, scopeProfileID: profileScopeID),

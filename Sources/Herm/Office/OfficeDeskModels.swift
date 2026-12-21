@@ -220,11 +220,19 @@ extension OfficeSessionActivity {
                     id: id, title: model.sessions.first(where: { $0.id == id })?.displayTitle ?? "Current conversation",
                     state: "unknown", preview: nil, profileID: currentProfile))
         }
+        let prompts = model.sidebarPrompts(model.sessionAttention)
         return summaries.map { session in
             let id = canonicalID(session.id)
             let current = id == currentID
             let state: String
-            if current {
+            let scope = ProfileScopedID(profileID: session.profileID, resourceID: id)
+            if let prompt = prompts[scope], prompt.requiresInput {
+                switch prompt {
+                case .needsApproval: state = "needs_approval"
+                case .needsClarification: state = "needs_clarification"
+                default: state = "waiting_for_input"
+                }
+            } else if current {
                 switch model.status {
                 case .working: state = "working"
                 case .needsApproval: state = "needs_approval"

@@ -10,12 +10,9 @@ enum SessionDashboardSection: String, CaseIterable, Identifiable, Sendable {
     var id: Self { self }
 
     static func section(for status: SidebarSessionStatus) -> Self {
-        switch status {
-        case .needsApproval, .needsClarification, .needsInput, .blocked, .failed: .attention
-        case .unreadComplete: .review
-        case .working: .working
-        case .none: .recent
-        }
+        if status.requiresInput || status == .failed { return .attention }
+        if status == .unreadComplete { return .review }
+        return status == .working ? .working : .recent
     }
 }
 
@@ -118,12 +115,19 @@ enum SessionDashboardProjection {
         sessions: [HermesSession], statuses: [String: SidebarSessionStatus],
         projects: [String: String], query: String = "", project: String? = nil
     ) -> [SessionDashboardRow] {
+        rows(sessions: sessions, projects: projects, query: query, project: project) { statuses[$0.id] ?? .none }
+    }
+
+    static func rows(
+        sessions: [HermesSession], projects: [String: String], query: String = "", project: String? = nil,
+        status: (HermesSession) -> SidebarSessionStatus
+    ) -> [SessionDashboardRow] {
         var seen = Set<ProfileScopedID>()
         let rows = sessions.compactMap { session -> SessionDashboardRow? in
             guard session.appearsInSessionList, seen.insert(session.scopedID).inserted, !session.isHidden
             else { return nil }
             return SessionDashboardRow(
-                session: session, status: statuses[session.id] ?? .none, project: projects[session.id])
+                session: session, status: status(session), project: projects[session.id])
         }.sorted {
             let left = $0.sortDate
             let right = $1.sortDate
@@ -175,14 +179,14 @@ struct SessionDashboardBoard: Equatable, Sendable {
         let activeByID = Dictionary(
             inputs.activeSessions.map { (canonical($0.id), $0) }, uniquingKeysWith: { first, _ in first })
         let activeID = inputs.activeSessionID.map(canonical)
-        var statuses: [String: SidebarSessionStatus] = [:]
+        var statuses: [ProfileScopedID: SidebarSessionStatus] = [:]
         statuses.reserveCapacity(sessions.count)
-        for session in sessions where statuses[session.id] == nil {
+        for session in sessions where statuses[session.scopedID] == nil {
             if Task.isCancelled { return }
             let summary = activeByID[session.id]
             let owner = session.profileID ?? inputs.profileScopeID
             let prompt = inputs.pendingPrompts[ProfileScopedID(profileID: owner ?? "default", resourceID: session.id)]
-            statuses[session.id] =
+            statuses[session.scopedID] =
                 prompt
                 ?? SidebarSessionStatusResolver.resolve(
                     session: session, summary: summary, activeSessionID: activeID,
@@ -194,8 +198,10 @@ struct SessionDashboardBoard: Equatable, Sendable {
         var projects = snapshot.projectNameBySessionID
         for (alias, id) in aliases where projects[id] == nil { projects[id] = projects[alias] }
         // Settled history belongs to List. Skip sorting, summarizing and searching it in Tiles.
-        let candidates = tilesOnly ? sessions.filter { statuses[$0.id] != SidebarSessionStatus.none } : sessions
-        rows = SessionDashboardProjection.rows(sessions: candidates, statuses: statuses, projects: projects)
+        let candidates = tilesOnly ? sessions.filter { statuses[$0.scopedID] != SidebarSessionStatus.none } : sessions
+        rows = SessionDashboardProjection.rows(sessions: candidates, projects: projects) {
+            statuses[$0.scopedID] ?? .none
+        }
         indexPreviews(previous)
 
         for request in inputs.attention where request.state == .open {

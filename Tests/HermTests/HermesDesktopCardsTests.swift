@@ -159,6 +159,7 @@ struct HermesDesktopCardsTests {
             rpcClient: CardRPC())
         let pending = snapshot(targets: [connector()])
         model.restoreOpenConversationPrompts(from: ["pending_connection": pending], for: "chat-a")
+        #expect(model.sessionAttention["chat-a"]?.status == .needsInput)
         #expect(model.desktopInteractions.connection?.targets.first?.authorizationURL?.host == "example.test")
         #expect(!model.recentEvents.contains { $0.detail.contains("example.test") })
 
@@ -183,6 +184,7 @@ struct HermesDesktopCardsTests {
         model.receiveGatewayEvent("connection.update", params: ["session_id": "chat-a", "payload": settled])
         model.receiveGatewayEvent("connection.request", params: ["session_id": "chat-a", "payload": pending])
         #expect(model.desktopInteractions.connection?.settled == true)
+        #expect(model.sessionAttention.isEmpty)
         #expect(model.desktopInteractions.connection?.targets.first?.state == "connected")
     }
 

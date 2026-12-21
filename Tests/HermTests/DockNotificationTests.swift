@@ -195,7 +195,10 @@ struct DockNotificationTests {
             ])
 
         model.respondToClarification("Work")
-        await Task.yield()
+        let deadline = ContinuousClock.now + .seconds(2)
+        while model.clarificationQuestion != nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
 
         let request = try #require(client.requests.first(where: { $0.method == "request.answer" }))
         #expect(request.params["id"] as? String == "clarify-123")
@@ -245,6 +248,7 @@ struct DockNotificationTests {
             ]))
         model.receiveGatewayEvent(sudo.type, params: sudo.params)
         #expect(model.valuePrompt?.isSecret == true)
+        #expect(model.sessionAttention["session-clarify"]?.status == .needsInput)
 
         model.respondToValuePrompt("hunter2")
         for _ in 0..<5 { await Task.yield() }
@@ -252,6 +256,7 @@ struct DockNotificationTests {
         #expect(answer.params["id"] as? String == "srq-sudo")
         #expect((answer.params["result"] as? [String: Any])?["value"] as? String == "hunter2")
         #expect(model.valuePrompt == nil)
+        #expect(model.sessionAttention.isEmpty)
 
         model.receiveGatewayEvent(
             "prompt.request",

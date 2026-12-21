@@ -27,7 +27,7 @@ enum SessionProjectMove {
 
     /// Whether a conversation in this status must not be moved.
     static func isBlocked(status: SidebarSessionStatus) -> Bool {
-        status == .working || status == .needsApproval || status == .needsClarification
+        status == .working || status.requiresInput
     }
 
     /// The project a conversation shows under: Hermes membership, else its local link.

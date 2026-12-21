@@ -343,12 +343,7 @@ struct BotActivityEvent: Identifiable, Equatable, Sendable {
         let visible = Set(board.order)
         for (session, status) in prompts {
             guard let botID = session.profileID, visible.contains(botID), status.requiresInput else { continue }
-            let previous = statuses[botID]
-            if previous == nil || previous == .needsInput || status == .needsApproval
-                || (previous == .blocked && status == .needsClarification)
-            {
-                statuses[botID] = status
-            }
+            statuses[botID] = SessionAttentionPolicy.preferred(statuses[botID] ?? .none, status)
         }
         return statuses
     }

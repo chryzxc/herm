@@ -29,8 +29,6 @@ extension SessionRailSection {
 /// IDs: the live/attention inputs and the seen store have different owners.
 struct SessionSidebarFilterInventory {
     let inputs: SessionNavSidebarSnapshot.Inputs
-    private let approvals: Set<ProfileScopedID>
-    private let clarifications: Set<ProfileScopedID>
     private let waiting: [ProfileScopedID: SidebarSessionStatus]
     private let running: Set<ProfileScopedID>
     private let unreadSessions: Set<ProfileScopedID>
@@ -54,15 +52,17 @@ struct SessionSidebarFilterInventory {
             identities[row.id, default: []].insert(key)
             identities[key.resourceID, default: []].insert(key)
         }
-        var approvals = Set<ProfileScopedID>()
-        var clarifications = Set<ProfileScopedID>()
+        var waiting = confirmedAttention ?? [:]
+        func record(_ status: SidebarSessionStatus, for key: ProfileScopedID) {
+            waiting[key] = SessionAttentionPolicy.preferred(waiting[key] ?? .none, status)
+        }
         var running = confirmedRunning ?? []
         for item in inputs.attention where item.state == .open {
             guard let id = item.reference.sessionID, let keys = identities[id], keys.count == 1,
                 let key = keys.first
             else { continue }
-            if item.kind == .approval, confirmedAttention == nil { approvals.insert(key) }
-            if item.kind == .clarification { clarifications.insert(key) }
+            if item.kind == .approval, confirmedAttention == nil { record(.needsApproval, for: key) }
+            if item.kind == .clarification { record(.needsClarification, for: key) }
         }
         for row in inputs.activeSessions where confirmedRunning == nil {
             let id = row.storedSessionID ?? row.id
@@ -74,12 +74,9 @@ struct SessionSidebarFilterInventory {
             // The foreground conversation can finish before the next active-list read.
             running.remove(active)
             if inputs.activeStatus == .working { running.insert(active) }
-            if inputs.activeStatus == .needsApproval { approvals.insert(active) }
-            if inputs.activeStatus == .needsClarification { clarifications.insert(active) }
+            if let status = inputs.activeStatus?.attentionStatus { record(status, for: active) }
         }
-        self.approvals = approvals
-        self.clarifications = clarifications
-        waiting = confirmedAttention ?? [:]
+        self.waiting = waiting
         self.running = running
     }
 
@@ -126,8 +123,6 @@ struct SessionSidebarFilterInventory {
         let key = ProfileScopedID(
             profileID: session.profileID ?? inputs.profileScopeID ?? "default", resourceID: session.id)
         if let prompt = inputs.pendingPrompts[key] { return prompt }
-        if approvals.contains(key) || waiting[key] == .needsApproval { return .needsApproval }
-        if clarifications.contains(key) { return .needsClarification }
         if let status = waiting[key] { return status }
         if running.contains(key) { return .working }
         if session.isWorking { return .working }
@@ -147,15 +142,7 @@ struct SessionSidebarLiveStatus: Equatable, Sendable {
     var isIncomplete = false
 
     static func attentionStatus(for state: String) -> SidebarSessionStatus? {
-        switch state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            .replacingOccurrences(of: "-", with: "_")
-        {
-        case "needs_approval": .needsApproval
-        case "needs_clarification": .needsClarification
-        case "waiting", "waiting_for_input": .needsInput
-        case "blocked": .blocked
-        default: nil
-        }
+        SessionAttentionPolicy.reported(state)
     }
 }
 

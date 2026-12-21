@@ -60,6 +60,7 @@ final class DockModel: ObservableObject {
                 if !isHermesConnected, isBotModeLoaded { botMode.canonicalChatActivity.reset() }
                 if !isHermesConnected {
                     allBotPendingActivity.removeAll()
+                    valuePrompt = nil
                     desktopInteractions.card = nil
                     desktopInteractions.connection = nil
                     conversationAutoRefreshTask?.cancel()
@@ -197,9 +198,13 @@ final class DockModel: ObservableObject {
     @Published var clarificationMultiSelect = false
     /// "Question 2 of 3" while answering a batch.
     @Published var clarificationProgress: String?
-    let desktopInteractions = ConversationDesktopInteractions()
+    private(set) lazy var desktopInteractions = ConversationDesktopInteractions { [weak self] in
+        self?.refreshSessionAttention()
+    }
     /// A sudo / secret / vault prompt Hermes is blocked on.
-    @Published var valuePrompt: ValuePrompt?
+    @Published var valuePrompt: ValuePrompt? {
+        didSet { if oldValue != valuePrompt { refreshSessionAttention() } }
+    }
     @Published var valuePromptError: String?
     @Published var isRespondingToValuePrompt = false
     /// Hermes assigns this identifier to the blocking clarify request. A reply

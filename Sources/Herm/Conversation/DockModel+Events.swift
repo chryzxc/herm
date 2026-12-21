@@ -2681,6 +2681,7 @@ extension DockModel {
             }
         }
         releaseStoppedTurnPrompts()
+        valuePrompt = nil
         desktopInteractions.connection = nil
         desktopInteractions.card = nil
         compactingSessionID = nil

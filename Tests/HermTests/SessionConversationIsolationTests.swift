@@ -434,6 +434,17 @@ struct SessionConversationIsolationTests {
         try await waitUntil { model.sessionID == "bot-runtime" && model.sessionActionsReady }
         let event = try #require(HermesGateway.event(forServerRequest: openRequest))
         func expectOpen() {
+            let expected: SidebarSessionStatus =
+                switch method {
+                case "approval": .needsApproval
+                case "clarify": .needsClarification
+                default: .needsInput
+                }
+            #expect(model.currentAttention(in: model.sessionAttention)?.status == expected)
+            #expect(
+                model.sidebarPrompts(model.sessionAttention).contains {
+                    $0.key.resourceID == stored && $0.value == expected
+                })
             switch method {
             case "approval":
                 #expect(model.currentConversationApproval?.target?.sessionID == stored)

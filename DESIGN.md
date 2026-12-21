@@ -1016,9 +1016,11 @@ list failed, retry the read without disconnecting open chats.
 Reconnect verifies access while a chat is loading. Session
 and project refreshes can wait for the foreground transcript.
 Keep Unread, Needs you, Running and Archived in the existing section order.
-They follow the selected gateway filter. Needs you shows open approvals and questions
-and sessions the gateway reports as waiting for input. A waiting session still belongs
-in the list when the type of input is unknown. Resolved prompts clear after the next live read.
+They follow the selected gateway filter. Needs you uses the shared session attention policy
+for approvals, clarifications, password and vault prompts, desktop cards, pending connections
+and gateway-reported waits or blockers. A live request takes precedence over running work.
+Clear it on answer, expiry or settlement. Keep private input in its owning chat and show
+only a generic request to open the chat elsewhere.
 Disclose unavailable sources rather
 than displaying a misleading zero. Read actions affect only the visible gateway scope. Pinned messages appear directly
 under Pinned alongside pinned conversations. Each bookmark row shows its
@@ -1733,7 +1735,8 @@ Activity lists every session that is working, waiting on the user, or finished
 with a result the user has not opened. The list has no cap; the body scrolls.
 
 - The sections appear in this order, each with a `DockSectionLabel` and a live count:
-  - **Needs your attention:** unresolved approvals and clarification questions.
+  - **Needs your attention:** the same outstanding session requests as Needs you in Chats.
+    Only approvals and supported clarification choices offer inline answers.
   - **In progress:** working sessions and the working Bot count from
     `BotActivityBoard`. Show working Bots without current session rows as
     read-only avatars and names beside the count when space allows. Wrap them

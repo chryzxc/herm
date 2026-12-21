@@ -40,7 +40,7 @@ struct SessionDashboardCard: View, Equatable {
     }
 
     private var attention: DockModel.SessionAttention? {
-        if let owner = live.attention?.responseTarget?.profileID,
+        if let owner = live.attention?.ownerProfileID,
             owner != (row.session.profileID ?? profileID ?? "default")
         {
             return nil
@@ -57,12 +57,13 @@ struct SessionDashboardCard: View, Equatable {
     private var isWorking: Bool { isCurrent && row.status == .working }
     private var replyUnavailableReason: String? {
         if !isCurrent { return "Activity is not current. Refresh to retry." }
+        if row.status.requiresInput { return "Open the chat to respond." }
         if isWorking { return "Reply when this turn finishes." }
         return model?.quickMessageUnavailableReason(for: row.session)
     }
 
     private var needsPreview: Bool {
-        isCurrent && hostVisible && request == nil && attention?.responseTarget == nil
+        isCurrent && hostVisible && request == nil && attention == nil
     }
 
     var body: some View {
@@ -121,6 +122,8 @@ struct SessionDashboardCard: View, Equatable {
         VStack(alignment: .leading, spacing: 8) {
             if let attention, let target = attention.responseTarget, isCurrent {
                 attentionBody(attention, target: target)
+            } else if let attention, isCurrent {
+                Text(attention.summary).dockFont(.body).lineLimit(3)
             } else if let request {
                 Text(request.title).dockFont(.body, weight: .semibold).lineLimit(1)
                 Text(request.detail).dockFont(.body).lineLimit(3)

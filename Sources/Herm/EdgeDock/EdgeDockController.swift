@@ -269,9 +269,10 @@ final class EdgeDockController: NSObject {
                 self.updateDetail()
                 if hasNewRequest {
                     for (owner, request) in changedRequests {
+                        guard let kind = request.noticeKind else { continue }
                         self.announce(
                             notice: self.model.interruptionNotice(
-                                request.status == .needsApproval ? .approval : .clarification,
+                                kind,
                                 owner: owner, eventID: request.requestID,
                                 profileID: request.responseTarget?.profileID,
                                 executionGeneration: request.responseTarget?.executionGeneration))
@@ -813,7 +814,7 @@ final class EdgeDockController: NSObject {
         let activity = state.activity
         var current: EdgeNotchTask?
         let currentSessionIDs = model.currentSessionIDs
-        let request = currentSessionIDs.compactMap { latestAttention[$0] }.first
+        let request = model.currentAttention(in: latestAttention)
         let phase: EdgeNotchTask.Phase? =
             (request != nil || activity.attention)
             ? .attention
@@ -830,7 +831,7 @@ final class EdgeDockController: NSObject {
             let mainBot = model.workspaceChatBot(in: model.botMode.botsByID)
             let label: String =
                 switch phase {
-                case .attention: request?.status.title ?? activity.status.title
+                case .attention: request?.status.label ?? activity.status.title
                 case .working: activity.status == .working ? "Working" : activity.title
                 case .pending, .finished: activity.title
                 }
@@ -840,7 +841,7 @@ final class EdgeDockController: NSObject {
                 isStatusCurrent: activity.status != .offline, session: nil, choices: request?.choices ?? [],
                 attentionRequest: request?.responseTarget,
                 profileID: mainBot?.id ?? model.activeBotProfileID ?? model.sessionProfileID,
-                attentionState: request.map { $0.status == .needsClarification ? .clarification : .approval },
+                attentionState: request?.status.activityState,
                 isBotMainChat: indexed?.hasBotChatRoot == true
                     || indexed?.title == BotService.canonicalBotChatTitle
                     || title == BotService.canonicalBotChatTitle || mainBot != nil)
@@ -850,7 +851,7 @@ final class EdgeDockController: NSObject {
                 current: current, sessions: latestSessions,
                 activity: latestActivityLabels,
                 currentSessionIDs: currentSessionIDs,
-                isOnline: activity.status != .offline, attention: latestAttention)
+                isOnline: activity.status != .offline, attention: model.indexedAttention(latestAttention))
                 + EdgeNotchTask.botRows(
                     records: model.botActivityBySessionID[model.sessionStorageID ?? model.sessionID ?? "", default: []],
                     steps: model.botLiveSteps, isOnline: activity.status != .offline,
@@ -887,10 +888,10 @@ final class EdgeDockController: NSObject {
                     preview: "", startedAt: nil, messageCount: 0, source: HermesFeatureIDs.sessionSource)
             var row = EdgeNotchTask(
                 id: session.id, title: session.displayTitle, phase: .attention,
-                statusLabel: request.status.title, detail: request.summary, updatedAt: nil, isCurrent: false,
+                statusLabel: request.status.label, detail: request.summary, updatedAt: nil, isCurrent: false,
                 isStatusCurrent: activity.status != .offline, session: session, choices: request.choices,
                 attentionRequest: target,
-                attentionState: request.status == .needsClarification ? .clarification : .approval)
+                attentionState: request.status.activityState)
             row.answerState = latestAnswers[target]
             tasks.append(row)
         }
@@ -948,7 +949,7 @@ final class EdgeDockController: NSObject {
             model.updateLiveBotWork([])
             return
         }
-        let hasCurrentTurn = hasCurrentRequest || [.working, .needsApproval, .needsClarification].contains(status)
+        let hasCurrentTurn = hasCurrentRequest || status == .working || status.attentionStatus != nil
         let scope = model.profileScopeID ?? model.botMode.bots.first(where: \.isDefault)?.id
         var work = tasks.compactMap { task -> BotLiveWork? in
             guard !task.isCurrent || hasCurrentTurn else { return nil }
@@ -964,7 +965,7 @@ final class EdgeDockController: NSObject {
             }
             let rows = EdgeNotchTask.build(
                 current: nil, sessions: background, activity: latestActivityLabels,
-                currentSessionIDs: [], isOnline: true, attention: latestAttention)
+                currentSessionIDs: [], isOnline: true, attention: model.indexedAttention(latestAttention))
             work += EdgeNotchTask.merged(rows).compactMap {
                 $0.liveBotWork(scopeProfileID: nil, currentSessionID: nil)
             }
@@ -1154,7 +1155,7 @@ final class EdgeDockController: NSObject {
                 notice: model.interruptionNotice(
                     status == .needsApproval ? .approval : .clarification,
                     profileID: model.currentSessionIDs.compactMap {
-                        model.sessionAttention[$0]?.responseTarget?.profileID
+                        model.sessionAttention[$0]?.ownerProfileID
                     }.first))
         } else {
             position(animated: true)
@@ -1249,7 +1250,7 @@ final class EdgeDockController: NSObject {
         deferredCompletionDetail = nil
         state.sessionTitle = model.currentSessionTitle ?? (model.sessionID == nil ? "Herm" : "Current session")
         state.updateTitle = state.activity.title
-        if state.activity.attention {
+        if state.activity.attention || !model.currentSessionIDs.isDisjoint(with: latestAttention.keys) {
             state.detail = "Open this session to review and respond"
         } else if state.activity.working, let tool = model.activeToolCalls.last {
             let step = ToolStep.describe(tool)
@@ -1454,7 +1455,7 @@ final class EdgeDockController: NSObject {
         let matches = Set(
             owner.sessionAttention.compactMap { key, attention -> AttentionRequest? in
                 guard owner.rowSessionID(key) == notice.sourceID,
-                    (attention.status == .needsApproval ? HermNotice.Kind.approval : .clarification) == notice.kind,
+                    attention.noticeKind == notice.kind,
                     let target = attention.responseTarget, target.profileID == notice.profileID,
                     target.requestID == notice.eventID,
                     target.executionGeneration == notice.executionGeneration
@@ -1953,13 +1954,11 @@ struct EdgeNotchActivity: Equatable {
     var quiet: Bool { !working && !attention && !hasUpdate && status == .idle }
 
     func shouldAnnounce(after previous: Self) -> Bool {
-        status != previous.status && (status == .needsApproval || status == .needsClarification)
+        status != previous.status && status.attentionStatus != nil
     }
 
     var attentionState: DockActivityState {
-        if status == .needsApproval { return .approval }
-        if status == .needsClarification { return .clarification }
-        return sessionAttentionState ?? .approval
+        status.attentionStatus?.activityState ?? sessionAttentionState ?? .approval
     }
 
     var working: Bool {
@@ -1968,11 +1967,11 @@ struct EdgeNotchActivity: Equatable {
             || agentUpdatePhase.ambientStatus?.isRunning == true
     }
     var attention: Bool {
-        status == .needsApproval || status == .needsClarification || kanbanNeedsAttention || sessionNeedsAttention
+        status.attentionStatus != nil || kanbanNeedsAttention || sessionNeedsAttention
             || agentUpdatePhase.ambientStatus?.isRunning == false
     }
     var title: String {
-        if status == .needsApproval || status == .needsClarification { return status.title }
+        if status.attentionStatus != nil { return status.title }
         if sessionNeedsAttention { return attentionState.label }
         if kanbanNeedsAttention { return "Kanban card blocked" }
         if let update = agentUpdatePhase.ambientStatus { return update.title }
@@ -1990,7 +1989,7 @@ struct EdgeNotchActivity: Equatable {
         return "Open Herm"
     }
     var symbol: Ph {
-        if status == .needsApproval || status == .needsClarification { return attentionState.icon ?? .warningCircle }
+        if status.attentionStatus != nil { return attentionState.icon ?? .warningCircle }
         if sessionNeedsAttention { return attentionState.icon ?? .warningCircle }
         if kanbanNeedsAttention { return .warningCircle }
         if status != .needsApproval && agentUpdatePhase.ambientStatus?.isRunning == false { return .warningCircle }
